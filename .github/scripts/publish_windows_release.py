@@ -960,7 +960,7 @@ def main(argv=None):
         if requires_macos(manifest["version"]):
             notes += (f"\nPer macOS scaricare **NewPat-{version}-macos-arm64.pkg** (Apple Silicon) "
                       f"oppure **NewPat-{version}-macos-x86_64.pkg** (Intel). I pacchetti applicativi "
-                      "usano lo stesso archivio scientifico e provengono dallo stesso commit. "
+                      "provengono dallo stesso commit. "
                       "I controlli nativi dei pacchetti macOS sono registrati nei report per architettura; "
                       "non attestano l'esecuzione della macchina virtuale su un Mac fisico. "
                       "Le prove effettivamente effettuate e quelle ancora da svolgere sono distinte "

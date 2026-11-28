@@ -318,6 +318,26 @@ class FiveModuleAcceptanceTests(unittest.TestCase):
         del installers["linux_clean_install_check"]
         self.assertEqual(acceptance.template(installers, 123)["linux_clean_install_check_sha256"], "")
 
+    def test_baseline_requires_the_linux_receipt_for_its_version(self):
+        upgrade = "linux_upgrade_check_sha256"
+        clean = "linux_clean_install_check_sha256"
+        for version, expected, other in (("0.9.10", upgrade, clean), ("0.9.99", clean, upgrade),
+                                         ("0.9.100", clean, upgrade)):
+            with self.subTest(version=version):
+                record = copy.deepcopy(self.record)
+                record.update(version=version, publication_channel="stable", reviewed_source_changes=[],
+                              windows_zip_sha256="e" * 64, windows_payload_sha256="f" * 64)
+                record[expected] = record.pop(upgrade)
+                record["scientific_analysis_qualification"]["reference_source_commit"] = acceptance.CPI_REFERENCE_COMMIT
+                files = {acceptance.source_path(path, version): b"unchanged"
+                         for path in acceptance.REQUIRED_OPERATIVE_PATHS}
+                files["distribution-files.txt"] = "\n".join(sorted(files.keys() | {"distribution-files.txt"})).encode()
+                result = acceptance.verify_baseline(record, lambda commit, path: files[path])
+                self.assertEqual(result["unchanged_files_verified"], len(files) - 1)
+                record[other] = record.pop(expected)
+                with self.assertRaisesRegex(ValueError, "record fields"):
+                    acceptance.verify_baseline(record, lambda commit, path: files[path])
+
     def check_gui_template(self, version):
         installers = dict(self.legacy.installer_set, version=version,
                           windows_zip={"sha256": "e" * 64}, windows_payload={"sha256": "f" * 64})
