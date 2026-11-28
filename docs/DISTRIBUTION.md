@@ -1,6 +1,6 @@
 # Distribution and system requirements
 
-For a published version, open **Assets** on the [latest stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest). Match the version in the filename to the release tag and choose your operating system and processor. GitHub's **Source code** downloads are for developers. The table describes the 0.9.99 packages. During qualification, use the package and checksum from the same candidate build.
+For a published version, open **Assets** on the [latest stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest). Match the version in the filename to the release tag and choose your operating system and processor. GitHub's **Source code** downloads are for developers. During qualification, use the package and checksum from the same candidate build.
 
 | System | Package | Scientific environment |
 | --- | --- | --- |
@@ -10,7 +10,7 @@ For a published version, open **Assets** on the [latest stable release](https://
 | macOS 14 or later, Intel | `NewPat-<version>-macos-x86_64.pkg` | AMD64 Lima VM and Docker Engine |
 | Ubuntu 24.04 LTS, x86_64 | `newpat-desktop_<version>_amd64.deb` | Local system Docker Engine and Compose v2 |
 
-Each package includes a Linux image with R, samtools, the analysis scripts and their dependencies. NewPat 0.9.99 uses an image built for the target CPU architecture. Each analysis container runs offline, reads selected inputs through read-only mounts and writes to its own run directory.
+Each package includes a Linux image with R, samtools, the analysis scripts and their dependencies. NewPat uses an image built for the target CPU architecture. Each analysis container runs offline, reads selected inputs through read-only mounts and writes to its own run directory.
 
 ## Install
 

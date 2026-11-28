@@ -2,7 +2,7 @@ name: newpat
 
 services:
   scientific:
-    image: ${NEWPAT_RUNTIME_IMAGE:-newpat-scientific-runtime:0.9.99}
+    image: ${NEWPAT_RUNTIME_IMAGE:-newpat-scientific-runtime:0.9.100}
     build:
       context: .
       dockerfile: docker/scientific-runtime/Dockerfile

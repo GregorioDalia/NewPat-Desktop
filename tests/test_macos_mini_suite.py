@@ -42,7 +42,7 @@ def test_mini_records_failures_and_completes_independent_cases(tmp_path, monkeyp
     output.mkdir()
     commit, image = "a" * 40, "sha256:" + "b" * 64
     write(app / ".distribution/macos-manifest.json", {"architecture": "arm64", "scientific_platform": "linux/arm64",
-                                                      "source_commit": commit, "version": "0.9.99"})
+                                                      "source_commit": commit, "version": "0.9.100"})
     pinned = tmp_path / "source-commit"
     pinned.write_text("c" * 40 if problem == "wrong-build" else commit)
     state = tmp_path / "Library/Application Support/NewPat-Desktop/.runtime/macos/runtime.json"
@@ -98,7 +98,7 @@ def test_mini_records_failures_and_completes_independent_cases(tmp_path, monkeyp
 
 def test_downloadable_kit_matches_the_tested_sources_and_launches_from_finder():
     paths = ["installer/macos/Mini-Test-NewPat.command", "scripts/mini_suite_macos.py", "docs/MINI_SUITE_MAC.md"]
-    archive = ROOT / "docs/validation/NewPat-0.9.99-Mini-Test-Mac.zip"
+    archive = ROOT / "docs/validation/NewPat-0.9.100-Mini-Test-Mac.zip"
     with ZipFile(archive) as kit:
         assert sorted(kit.namelist()) == sorted(Path(path).name for path in paths)
         for path in paths:

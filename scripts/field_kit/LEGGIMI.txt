@@ -1,0 +1,77 @@
+Collaudo NewPat 0.9.100 – Windows 11 e Mac Apple Silicon
+
+Primo avvio
+-----------
+Scarica l'installer della 0.9.100 per il tuo sistema e il kit di collaudo.
+Installa la candidata, apri NewPat una volta e completa la preparazione del runtime. Annota il commit mostrato dal collaudo. Per confrontare i due PC
+usate la stessa build, lo stesso profilo e gli stessi input. Il kit usa Python
+e il motore distribuiti con NewPat.
+
+Estrai lo ZIP in una cartella locale. Su Windows apri Avvia-Collaudo-Windows.cmd.
+Se Windows chiede di individuare NewPat, seleziona current.json nella cartella
+NewPat creata dall'installazione ZIP oppure NewPat.exe per il setup classico.
+Sul Mac M1 estrai il kit con Finder e apri Avvia-Collaudo-Mac.command.
+
+Input
+-----
+Tieni disponibili ID16_11.bam, ID22_11.bam, i loro indici BAM e il riferimento
+FASTA indicizzato usato per l'allineamento (per i BAM Sapienza, GRCh37).
+Usa gli stessi file del collaudo precedente, compreso il pannello DNP. Sul Mac
+mettili in una cartella locale accessibile al runtime NewPat. Sul PC il kit
+riconosce i nomi consueti in Download/FileSapienzaTest. Se il nome o la
+posizione differiscono, si apre la finestra per scegliere il file richiesto.
+La console riepiloga i percorsi usati. Gli indici devono accompagnare i BAM e
+il riferimento sul disco (.fai per il FASTA, anche .gzi se BGZF). Il kit
+genera gli input sintetici nella sessione.
+
+Per i profili standard ed esteso, scegliete lo stesso pannello SNP originale
+su entrambe le macchine oppure premete Invio su entrambe per derivare le
+posizioni di un pannello tecnico dal DNP. Quest'ultimo serve a confrontare il
+carico. Il profilo rapido usa soltanto ID16, il riferimento e il pannello DNP.
+
+Quale prova eseguire
+--------------------
+1. Rapido. ID16, DNP e contaminazione, con riferimento seriale e modalità
+   automatica. Inizia qui per verificare i tempi del pileup osservati sulla
+   precedente candidata Windows.
+2. Standard (Invio). Include il carico sui due BAM reali e il carico misto con
+   BAM sintetici. Gregorio e Letizia possono usare questo profilo per il
+   confronto principale. Collegate l'alimentazione e lasciate terminare la suite.
+3. Esteso. Aggiunge un confronto con due worker e con due esperimenti
+   simultanei. È il profilo più lungo. Per stimare la variabilità dei tempi
+   programmate più ripetizioni sullo stesso computer a parità di condizioni.
+
+I numeri sulla tastiera selezionano il profilo. Da terminale, nella cartella
+estratta, puoi anche scegliere il profilo e le ripetizioni con un comando.
+
+Windows PowerShell
+  .\Avvia-Collaudo-Windows.cmd --profile quick
+  .\Avvia-Collaudo-Windows.cmd --profile extended --repeats 3
+
+Terminale Mac
+  ./Avvia-Collaudo-Mac.command --profile quick
+  ./Avvia-Collaudo-Mac.command --profile extended --repeats 3
+
+Per confrontare più limiti di concorrenza sullo stesso dispositivo, aggiungi
+--worker-caps 2 4 al comando del profilo esteso. Ogni limite aggiunge prove.
+
+Con --output puoi scegliere una cartella locale con spazio sufficiente per
+log e file di lavoro. Tieni la destinazione separata dai dati originali. Il controllo delle impronte
+legge ciascun input prima e dopo le prove; questo tempo resta fuori dal confronto
+tra modalità. I profili con più BAM possono richiedere ore e molto spazio.
+
+Esito
+-----
+La suite stampa il percorso della sessione. La destinazione predefinita è
+%LOCALAPPDATA%\NewPat-Desktop\collaudi su Windows e ~/Downloads/Collaudi-NewPat
+su Mac. Ogni avvio crea una sessione distinta. Conserva i report di entrambi i
+computer. Il report.json contiene i risultati e le misure confrontabili; confronto.csv
+serve per l'analisi dei tempi. Condividi soltanto i report sintetici. Lascia
+BAM, tabelle di calling, log estesi e percorsi personali sul tuo dispositivo.
+
+Nella lettura dei risultati verifica prima che le tabelle prodotte in automatico
+concordino con il riferimento seriale. Confronta poi, sullo stesso dispositivo,
+tempo totale e del pileup, processi effettivamente simultanei e memoria. Il
+numero di processi previsto può differire da quello osservato. Nel carico con
+due esperimenti usa anche il tempo necessario a completarli entrambi. Mantieni
+in evidenza le misure che il runtime ha indicato come non disponibili.

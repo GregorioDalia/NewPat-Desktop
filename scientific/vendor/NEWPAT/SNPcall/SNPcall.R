@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 # SNPcall 2.0 scientific core from NEWPAT ce59f4beeeec710b1b42d425cb87d7aad729f71d.
-# Modified by NewPat contributors, 2026-11-10, to accept a prepared pileup and
-# process read groups in parallel while preserving the upstream likelihood model.
+# Modified by NewPat contributors on 2026-11-10 and 2026-11-28 for prepared
+# pileups and batched parallel read grouping with the upstream likelihood model.
 # The byte-identical upstream source is frozen in tests/reference_r/2.0.
 suppressPackageStartupMessages({
   library(optparse)
@@ -25,31 +25,54 @@ newpat_snp_empty <- function(panel) {
 }
 
 newpat_snp_group_reads <- function(observations) {
-  aggregate_reads <- function(x) x %>%
-    group_by(SNP_id, df.V7) %>%
-    summarise(df.V5 = paste(df.V5, collapse = "|"),
-              df.qual = paste(df.qual, collapse = "|"), .groups = "drop")
-  workers <- newpat_parallel_workers(max(1L, nrow(observations)),
-    memory_mib = as.numeric(object.size(observations)) * 3 / 1024^2)
-  if (workers <= 1L || nrow(observations) < 2L) {
-    return(newpat_parallel_lapply(list(NULL), function(task) aggregate_reads(observations),
-      label = "snp-read-groups", workers = 1L)[[1L]])
+  # The caller sorts by locus, QNAME and window position. Keep groups whole
+  # both when splitting work and when combining their bases and qualities.
+  n <- nrow(observations)
+  first <- integer()
+  if (n) {
+    previous <- seq_len(n - 1L)
+    following <- previous + 1L
+    first <- c(1L, following[observations$SNP_id[previous] != observations$SNP_id[following] |
+                             observations$df.V7[previous] != observations$df.V7[following]])
   }
-  # Input is sorted by SNP_id, QNAME and position_order. Adjacent comparisons
-  # build complete group IDs without duplicating long read-name strings.
-  previous <- seq_len(nrow(observations) - 1L)
-  following <- previous + 1L
-  boundaries <- c(TRUE,
-    observations$SNP_id[previous] != observations$SNP_id[following] |
-    observations$df.V7[previous] != observations$df.V7[following])
-  group_ids <- cumsum(boundaries)
-  task_count <- min(max(group_ids), 2L * workers)
-  rows <- split(seq_len(nrow(observations)), (group_ids - 1L) %% task_count)
-  parts <- newpat_parallel_lapply(rows,
-    function(index) aggregate_reads(observations[index, , drop = FALSE]),
-    label = "snp-read-groups", workers = workers,
-    memory_mib = as.numeric(object.size(observations)) * 3 / 1024^2)
-  bind_rows(parts) %>% arrange(SNP_id, df.V7)
+  widths <- diff(c(first, n + 1L))
+  regular <- all(widths <= 3L) && !anyNA(observations$df.V5) && !anyNA(observations$df.qual)
+  aggregate_reads <- function(groups) {
+    starts <- first[groups]
+    if (regular && length(groups)) {
+      # A regular read contributes one, two or three entries. Join each
+      # positional column in a single vector operation for all such reads.
+      pairs <- which(widths[groups] == 2L)
+      triples <- which(widths[groups] == 3L)
+      collapse_window <- function(values) {
+        result <- as.character(values[starts])
+        if (length(pairs)) {
+          i <- starts[pairs]
+          result[pairs] <- paste(values[i], values[i + 1L], sep = "|")
+        }
+        if (length(triples)) {
+          i <- starts[triples]
+          result[triples] <- paste(values[i], values[i + 1L], values[i + 2L], sep = "|")
+        }
+        result
+      }
+      return(tibble(SNP_id = observations$SNP_id[starts], df.V7 = observations$df.V7[starts],
+                    df.V5 = collapse_window(observations$df.V5),
+                    df.qual = collapse_window(observations$df.qual)))
+    }
+    # Preserve the original parser's treatment of missing or repeated entries.
+    rows <- if (length(groups)) seq.int(starts[1L], max(starts + widths[groups] - 1L)) else integer()
+    observations[rows, , drop = FALSE] %>% group_by(SNP_id, df.V7) %>%
+      summarise(df.V5 = paste(df.V5, collapse = "|"),
+                df.qual = paste(df.qual, collapse = "|"), .groups = "drop")
+  }
+  memory_mib <- as.numeric(object.size(observations)) * 3 / 1024^2
+  workers <- newpat_parallel_workers(max(1L, n), memory_mib = memory_mib)
+  tasks <- if (workers == 1L || length(first) <= 1L) list(seq_along(first)) else
+    parallel::splitIndices(length(first), min(length(first), 2L * workers))
+  parts <- newpat_parallel_lapply(tasks, aggregate_reads, label = "snp-read-groups",
+                                  workers = min(workers, length(tasks)), memory_mib = memory_mib)
+  bind_rows(parts)
 }
 
 validate_panel <- function(x) {

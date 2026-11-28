@@ -1,4 +1,4 @@
-"""Run the three short acceptance cases against an installed NewPat 0.9.99."""
+"""Run the three short acceptance cases against an installed NewPat 0.9.100."""
 from __future__ import annotations
 
 import argparse
@@ -268,8 +268,8 @@ def run_suite(project, output, expected_commit=None):
         manifest = read(project / ".distribution/macos-manifest.json")
         report.update(version=manifest["version"], commit=manifest["source_commit"])
         require(sys.platform == "darwin" and platform.machine() == manifest.get("architecture") == "arm64"
-                and manifest.get("scientific_platform") == "linux/arm64" and manifest["version"] == "0.9.99",
-                "Questa mini-suite richiede NewPat 0.9.99 per Mac Apple Silicon.")
+                and manifest.get("scientific_platform") == "linux/arm64" and manifest["version"] == "0.9.100",
+                "Questa mini-suite richiede NewPat 0.9.100 per Mac Apple Silicon.")
         if expected_commit:
             require(expected_commit.read_text().strip() == report["commit"], "La build installata differisce dal kit.")
         sys.path[:0] = [str(project / "src"), str(project / "scripts/acceptance")]

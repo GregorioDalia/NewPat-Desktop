@@ -616,8 +616,8 @@ newpat_dnp_acquisition_budget <- function(chromosomes, samples, settings, refere
     available <- remaining / 2
     plan$workload_model <- "joint-bam-bounded-depth-reference-and-rss"
   }
-  # Higher scientific limits may use this pool only after the acquisition
-  # helper checks that every input fits the measured depth envelope.
+  # Above the measured depth envelope the helper must bound the actual
+  # workers' memory, or verify the input depth before using this allocation.
   if (settings$max_depth == 0L || settings$max_depth > 8000L) plan$verify_depth_limit <- 8000L
   plan$input_bams <- samples
   plan$memory_per_worker_mib <- estimate

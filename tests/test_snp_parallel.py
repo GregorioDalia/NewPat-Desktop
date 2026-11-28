@@ -308,15 +308,15 @@ class SnpParallelTests(unittest.TestCase):
         subprocess.run(["samtools", "index", str(source)], check=True)
         positions = [("chr1", 13), ("chr1", 14)] + [("chr1", i) for i in range(30, 1030)]
         self.assertEqual(_indexed_observations(source, positions, {"chr1": 10000}, self.root,
-                                               "sparse", _ProbeWindow(_Cancellation())), (22, 4))
+                                               "sparse", _ProbeWindow(_Cancellation())), ((22, 4), "measured"))
 
         sam.write_text(header + "".join(
             f"high{i}\t0\tchr1\t10\t60\t10M\t*\t0\t0\tAAAAAAAAAA\tIIIIIIIIII\n"
             for i in range(2100)))
         subprocess.run(["samtools", "view", "-b", "-o", str(source), str(sam)], check=True)
         subprocess.run(["samtools", "index", str(source)], check=True)
-        self.assertIsNone(_indexed_observations(source, positions[:1], {"chr1": 10000}, self.root,
-                                                "saturated", _ProbeWindow(_Cancellation())))
+        self.assertEqual(_indexed_observations(source, positions[:1], {"chr1": 10000}, self.root,
+                                                "saturated", _ProbeWindow(_Cancellation())), (None, "coverage-outside-qualified-range"))
 
     def test_expiring_optional_probe_reaps_a_stubborn_descendant_and_does_not_cancel_analysis(self):
         source = self.root / "reads.bam"
@@ -337,8 +337,8 @@ class SnpParallelTests(unittest.TestCase):
         fake.chmod(0o755)
         real = _Cancellation()
         with patch.dict(os.environ, self.environment), patch("newpat_scientific.snp_parallel._PROBE_SECONDS", .7):
-            self.assertIsNone(_indexed_observations(source, [("chr1", 12)], {"chr1": 100}, self.root,
-                                                    "timeout", _ProbeWindow(real)))
+            self.assertEqual(_indexed_observations(source, [("chr1", 12)], {"chr1": 100}, self.root,
+                                                    "timeout", _ProbeWindow(real)), (None, "coverage-timeout"))
         self.assertIsNone(real.signum)
         self.assertTrue(ext.exists())
         self.assert_descendants_stopped(self.root)

@@ -18,6 +18,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -40,6 +41,38 @@ MPILEUP_OPTIONS = ["--output-QNAME", "--no-output-ins", "--no-output-del", "--no
 
 class PileupError(RuntimeError):
     pass
+
+
+def _watch_guarded_pool(active, parallel):
+    """Record memory and stop individual workers approaching their hard limits."""
+    rss = 0
+    largest = 0
+    for child, started, record in active.values():
+        if child.poll() is not None:
+            continue
+        try:
+            status = Path(f"/proc/{child.pid}/status").read_text()
+        except FileNotFoundError:
+            if child.poll() is not None:
+                continue
+            status = ""
+        except OSError:
+            status = ""
+        vm = re.search(r"^VmPeak:\s+(\d+) kB$", status, re.MULTILINE)
+        resident = re.search(r"^VmRSS:\s+(\d+) kB$", status, re.MULTILINE)
+        if vm is None or resident is None:
+            if child.poll() is None:
+                record["retry_reason"] = "memory-readings-unavailable"
+                _stop_processes([(child, started)])
+            continue
+        peak = int(vm[1]) * 1024
+        largest = max(largest, peak)
+        rss += int(resident[1]) * 1024
+        if peak >= parallel["worker_address_limit_bytes"] * 0.9:
+            record["retry_reason"] = "near-address-space-limit"
+            _stop_processes([(child, started)])
+    parallel["sampled_pool_rss_peak_bytes"] = max(rss, parallel.get("sampled_pool_rss_peak_bytes", 0))
+    parallel["sampled_worker_vm_peak_bytes"] = max(largest, parallel.get("sampled_worker_vm_peak_bytes", 0))
 
 
 class Cancelled(KeyboardInterrupt):
@@ -283,6 +316,23 @@ def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancell
     limit = parallel["budget"].get("verify_depth_limit")
     if limit is None or parallel["workers"] < 2 or len(targets) < 2:
         return
+    # The engine runs in Linux on all desktop platforms. Divide only the R
+    # coordinator's acquisition allowance among its admitted workers. An OS
+    # address-space limit bounds even fast-growing children between RSS samples.
+    # This retains the original mpileup depth, BAQ and target coordinates.
+    budget = parallel["budget"]
+    pool = budget.get("acquisition_pool_budget_mib")
+    estimate = budget.get("memory_per_worker_mib")
+    workers = min(parallel["workers"], len(targets))
+    if (sys.platform == "linux" and shutil.which("prlimit") and
+            type(pool) in (int, float) and math.isfinite(pool) and 0 < pool < 2**40 and
+            type(estimate) in (int, float) and math.isfinite(estimate) and
+            0 < estimate <= pool / workers and
+            all(all(Path(p).stat().st_mtime_ns >= bam.stat().st_mtime_ns
+                    for p in sample["index_candidates"]) for bam, sample in zip(bams, samples))):
+        parallel.update(depth_budget="limited-address-space", workers=workers,
+                        worker_address_limit_bytes=math.floor(pool * 2**20 / workers))
+        return
     deadline = time.monotonic() + 5
     for bam, sample in zip(bams, samples):
         try:
@@ -362,11 +412,16 @@ def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation,
 def _parallel_chromosomes(contigs, command, staging, output, cancellation, document, metadata, *,
                           monitor=None, inputs=(), stream_serial=False, regions=None):
     """Bound concurrent samtools processes and assemble targets in dictionary order."""
-    workers = document["parallel"]["workers"]
+    parallel = document["parallel"]
+    workers = parallel["workers"]
+    address_limit = parallel.get("worker_address_limit_bytes")
+    initial_command = (["prlimit", f"--as={address_limit}", "--core=0", "--", *command]
+                       if address_limit is not None else command)
     if regions is None:
         regions = {}
     active = {}
     paths = []
+    retries = []
     next_index = 0
     try:
         while next_index < len(contigs) or active:
@@ -391,7 +446,7 @@ def _parallel_chromosomes(contigs, command, staging, output, cancellation, docum
                 started = time.monotonic()
                 try:
                     with (path.open("xb") if path is not None else nullcontext(output)) as handle:
-                        process = subprocess.Popen([*command, "-r", region, *inputs],
+                        process = subprocess.Popen([*initial_command, "-r", region, *inputs],
                                                    stdin=subprocess.DEVNULL, stdout=handle)
                 except BaseException:
                     record.update(outcome="failed", finished_at_unix=time.time(),
@@ -408,6 +463,8 @@ def _parallel_chromosomes(contigs, command, staging, output, cancellation, docum
                 _write_json(metadata, document)
             if monitor is not None:
                 monitor(process for process, _, _ in active.values())
+            if address_limit is not None:
+                _watch_guarded_pool(active, parallel)
             completed = []
             failed = None
             for index, (process, started, record) in active.items():
@@ -417,7 +474,11 @@ def _parallel_chromosomes(contigs, command, staging, output, cancellation, docum
                 process.wait()
                 _finish_record(record, process, started, cancellation)
                 completed.append(index)
-                if code and failed is None:
+                if address_limit is not None and (code or "retry_reason" in record):
+                    cancellation.check()
+                    record.setdefault("retry_reason", "limited-worker-failed")
+                    retries.append(index)
+                elif code and failed is None:
                     failed = record
             for index in completed:
                 del active[index]
@@ -428,6 +489,22 @@ def _parallel_chromosomes(contigs, command, staging, output, cancellation, docum
                 raise PileupError(f"samtools chromosome {failed['contig']} failed with exit code {failed['returncode']}; see stderr")
             if active and not completed:
                 time.sleep(0.05)
+        if retries:
+            # Discard the incomplete fragments. Retry these chromosomes alone
+            # with the ordinary serial invocation; completed shards stay private
+            # and are reused. Permanent errors still fail before publication.
+            parallel["serial_retry"] = {"workers": 1, "tasks": len(retries)}
+            _write_json(metadata, document)
+            for index in sorted(retries):
+                cancellation.check()
+                contig = contigs[index]
+                region = regions.get(contig, contig)
+                record = {"stage": "mpileup-chromosome", "task_index": index + 1,
+                          "contig": contig, "attempt": "serial-retry"}
+                if region != contig:
+                    record["region"] = region
+                with paths[index].open("wb") as handle:
+                    _tracked_execute([*command, "-r", region, *inputs], handle, cancellation, document, record)
         # Concatenate in BAM dictionary order, never completion or lexical order.
         # Read fixed-size chunks, including when a high-depth pileup line is huge.
         for path in paths:

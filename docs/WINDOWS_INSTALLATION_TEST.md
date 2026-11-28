@@ -1,6 +1,6 @@
 # Test an installed Windows release
 
-For a short desktop check in 0.9.99, choose **Environment and help → Open demo**, then review and start the experiment. The [Italian quick start](QUICKSTART_IT.md) gives the expected counts.
+For a short desktop check, choose **Environment and help → Open demo**, then review and start the experiment. The [Italian quick start](QUICKSTART_IT.md) gives the expected counts.
 
 For a full installation check, the package includes a synthetic suite for the six current modules and their workflows. It creates its own inputs. Finish setup, open **Windows PowerShell as your regular user** and select the instructions for your installation.
 
@@ -34,7 +34,7 @@ The PowerShell execution policy option applies only to the process used for the 
 
 ## Expected results
 
-On 0.9.99 the suite schedules 70 runs and expects 86 passing checks, including six expected input rejections, nine reproducibility comparisons and seven setup and integrity checks. A complete pass has zero failed, blocked or interrupted checks.
+The installed acceptance suite schedules 70 runs and expects 86 passing checks, including six expected input rejections, nine reproducibility comparisons and seven setup and integrity checks. A complete pass has zero failed, blocked or interrupted checks.
 
 It verifies:
 

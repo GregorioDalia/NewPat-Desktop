@@ -41,6 +41,7 @@ docs/PERFORMANCE.md
 docs/QUICKSTART_IT.md
 docs/README.md
 docs/RELEASE_0.9.99.md
+docs/RELEASE_0.9.100.md
 docs/RESOURCES.md
 docs/ROADMAP.md
 docs/RUNS.md

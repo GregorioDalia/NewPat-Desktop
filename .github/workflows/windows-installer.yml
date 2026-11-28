@@ -788,7 +788,6 @@ jobs:
 
   macos-final-trial:
     needs: [installer-required, release-source]
-    if: needs.release-source.outputs.version == '0.9.99'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -820,9 +819,21 @@ jobs:
           if-no-files-found: error
       - name: Provide the final field-trial download
         env:
+          TRIAL_VERSION: ${{ needs.release-source.outputs.version }}
           TRIAL_URL: ${{ steps.trial.outputs.artifact-url }}
         run: |
-          echo "[NewPat 0.9.99 · Kit finale Mac Apple Silicon]($TRIAL_URL)" >> "$GITHUB_STEP_SUMMARY"
+          echo "[NewPat $TRIAL_VERSION · Kit finale Mac Apple Silicon]($TRIAL_URL)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the field benchmark for this exact Windows and macOS candidate
+        run: python scripts/field_kit/build.py --source-commit "$GITHUB_SHA" --output build/NewPat-Field-Benchmark.zip
+      - name: Retain the Windows and macOS benchmark
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: NewPat-Field-Benchmark
+          path: build/NewPat-Field-Benchmark.zip
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
 
   macos-runtime:
     # Only a deliberate dispatch of the reviewed release source may reach trusted

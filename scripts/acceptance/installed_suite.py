@@ -152,7 +152,7 @@ class SuiteStopped(RuntimeError):
 
 
 class Suite:
-    def __init__(self, app, session, commit, *, installation_version="0.9.99", installation_commit=None):
+    def __init__(self, app, session, commit, *, installation_version="0.9.100", installation_commit=None):
         self.app, self.session, self.commit = app.resolve(), session.resolve(), commit
         if installation_commit is None:
             installation_commit = commit

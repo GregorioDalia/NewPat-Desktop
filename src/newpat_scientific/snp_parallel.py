@@ -90,20 +90,24 @@ def _indexed_observations(source, positions, reference, directory, identifier, p
     """Measure each three-base window; overlapping windows may overcount."""
     from newpat_scientific.executor import _run_process
 
-    if len(positions) > _MAX_PROBE_SITES or probe.signum is not None:
-        return None
+    if len(positions) > _MAX_PROBE_SITES:
+        return None, "panel-exceeds-probe-limit"
+    if probe.signum is not None:
+        return None, "probe-budget-exhausted"
     indexes = [p for ext in (".bai", ".csi")
                for p in (Path(str(source) + ext), source.with_suffix(ext)) if p.is_file()]
-    if not indexes or any(p.stat().st_mtime_ns < source.stat().st_mtime_ns for p in indexes):
-        return None
+    if not indexes:
+        return None, "missing-index"
+    if any(p.stat().st_mtime_ns < source.stat().st_mtime_ns for p in indexes):
+        return None, "stale-index"
     header = directory / f"coverage-{identifier}.sam"
     log = directory / f"coverage-{identifier}.log"
     if _run_process(["samtools", "view", "--no-PG", "-H", "-o", str(header), str(source)],
                     directory, log, probe) or probe.signum is not None:
-        return None
+        return None, "header-timeout" if probe.signum else "header-command-failed"
     sequences, sorted_header = read_bam_dictionary(header, source)
     if not sorted_header:
-        return None
+        return None, "unsorted-bam"
     require_bam_targets(source, sequences, {chrom for chrom, _ in positions}, reference)
     bed = directory / f"coverage-{identifier}.bed"
     output = directory / f"coverage-{identifier}.tsv"
@@ -116,24 +120,28 @@ def _indexed_observations(source, positions, reference, directory, identifier, p
     command = ["samtools", "bedcov", "-g", "0x704", "-c", "--max-depth", str(_PROBE_DEPTH),
                str(bed), str(source)]
     if _run_process(command, directory, output, probe) or probe.signum is not None:
-        return None
+        return None, "coverage-timeout" if probe.signum else "coverage-command-failed"
     total = peak = count = 0
     with output.open(encoding="utf-8") as rows:
         for row in rows:
             fields = row.rstrip("\n").split("\t")
             if count >= len(positions) or len(fields) != 5:
-                return None
+                return None, "invalid-coverage-rows"
             chrom, position = positions[count]
             if fields[:3] != [chrom, str(position - 2), str(position + 1)] or not all(
                     x.isdecimal() for x in fields[3:]):
-                return None
+                return None, "invalid-coverage-rows"
             coverage, reads = map(int, fields[3:])
-            if reads >= _PROBE_DEPTH // 2 or coverage > 3 * reads:
-                return None
+            if reads >= _PROBE_DEPTH // 2:
+                return None, "coverage-outside-qualified-range"
+            if coverage > 3 * reads:
+                return None, "invalid-coverage-rows"
             total += coverage
             peak = max(peak, reads)
             count += 1
-    return (total, peak) if count == len(positions) else None
+    if count != len(positions):
+        return None, "invalid-coverage-rows"
+    return (total, peak), "measured"
 
 
 def _sample_estimate(step, source, directory, cancellation):
@@ -166,7 +174,8 @@ def _sample_estimate(step, source, directory, cancellation):
     # A whole-file/depth upper bound is enough for small jobs. Across a large
     # sparse panel it can overstate the workload by orders of magnitude.
     if observations is None or observations * _BYTES_PER_OBSERVATION > _SAMPLE_BASE_BYTES:
-        measured = _indexed_observations(source, positions, reference, directory, step["id"], cancellation)
+        measured, evidence["probe_status"] = _indexed_observations(
+            source, positions, reference, directory, step["id"], cancellation)
         if measured is not None:
             observations, peak = measured
             basis = "indexed-window-coverage"
@@ -187,12 +196,14 @@ def _query_budget(steps, samples, directory, cancellation):
         if cancellation.signum is not None:
             raise KeyboardInterrupt
         source = Path(samples[step["inputs"]["sample"]])
+        started = time.monotonic()
         try:
             size, evidence = _sample_estimate(step, source, directory, probe)
         except (OSError, ValidationError, UnicodeError):
             # Normal execution retains the detailed scientific/input error.
             size, evidence = None, {"basis": "sample-size-unavailable"}
-        estimates[step["id"]] = {**evidence, "memory_mib": (size + _MIB - 1) // _MIB if size else None}
+        estimates[step["id"]] = {**evidence, "estimate_seconds": time.monotonic() - started,
+                                 "memory_mib": (size + _MIB - 1) // _MIB if size else None}
     if cancellation.signum is not None:
         raise KeyboardInterrupt
     sizes = [item["memory_mib"] for item in estimates.values() if item["memory_mib"] is not None]

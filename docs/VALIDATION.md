@@ -116,7 +116,7 @@ Test cancellation through both the supported interface and CLI. A failed run mus
 
 ## Isolation, updates and resource settings
 
-Use a clean profile for 0.9.99. Record package checksum and commit, verify the default paths, complete the demo, reopen its results and check a known scientific output. For a later NewPat update, identify both builds and confirm that paths, preferences and results survive the handoff.
+Qualify the candidate on a clean profile. Record package checksum and commit, verify the default paths, complete the demo, reopen its results and check a known scientific output. For a later NewPat update, identify both builds and confirm that paths, preferences and results survive the handoff.
 
 For resource configuration, record physical RAM, saved and effective VM settings and container limits. Test preview cancellation, saving with restart deferred and applying after confirmation. Verify backups and unrelated settings. Coordinate a WSL restart with work running in other distributions.
 

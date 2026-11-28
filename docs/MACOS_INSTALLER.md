@@ -62,7 +62,7 @@ Initial preparation checks the archive and engine contracts. Run `self-test` exp
 
 ## Compare worker settings on an Apple Silicon Mac
 
-NewPat 0.9.99 provisions its dedicated ARM64 guest with Rosetta disabled. R and samtools run natively. The starting Lima allocation is half the host RAM, capped at 8 GiB, and up to four CPUs, keeping one host CPU free when possible. An existing VM retains its own allocation. Check the actual values with the installed launcher:
+NewPat provisions its dedicated ARM64 guest with Rosetta disabled. R and samtools run natively. The starting Lima allocation is half the host RAM, capped at 8 GiB, and up to four CPUs, keeping one host CPU free when possible. An existing VM retains its own allocation. Check the actual values with the installed launcher:
 
 ```sh
 "/Applications/NewPat.app/Contents/Resources/NewPat.command" resources inspect
@@ -97,7 +97,7 @@ A separate VM-allocation comparison can then change either the Lima CPU count or
 
 Use **Check for updates**, then **Download and verify**. After verification the desktop shows the full path to the PKG. Choose **Show in Finder**, wait for running experiments to finish and quit all NewPat sessions. Open the selected PKG in Finder to start Installer. The app bundle and the account's data directory are separate.
 
-**Setting up 0.9.99.** Install the PKG, then open NewPat from Applications. First launch prepares the NewPat workspace and Lima instance listed above. Previous experiments and preferences are outside this installation.
+**First installation.** Install the PKG, then open NewPat from Applications. First launch prepares the NewPat workspace and Lima instance listed above. Previous experiments and preferences are outside this installation.
 
 **Moving from a candidate to a stable build with the same version number.** The updater only offers higher version numbers. Compare `source_commit` in `/Applications/NewPat.app/Contents/Resources/app/.distribution/macos-manifest.json` with the full commit of the published release tag. If they differ, download the published PKG for your architecture, verify its SHA-256 against the release checksums, close NewPat and run Installer. Recheck the installed manifest before recording stable-build test results.
 

@@ -45,7 +45,7 @@ class MacosReleaseTests(unittest.TestCase):
             package.write_bytes(b"reviewed arm64 package")
             commit = "a" * 40
             sha = release.digest(package)
-            record = {"version": "0.9.99", "source_commit": commit, "publication_authorized": False,
+            record = {"version": macos_trial.VERSION, "source_commit": commit, "publication_authorized": False,
                       "macos_arm64": {"file": package.name, "size": package.stat().st_size, "sha256": sha}}
             evidence = folder / "installer-set-check.json"
             evidence.write_text(json.dumps(record))

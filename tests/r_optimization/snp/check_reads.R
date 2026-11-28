@@ -120,6 +120,22 @@ for (configuration in configurations) {
   stopifnot(identical(small_blocks, expected$result))
 }
 Sys.setlocale("LC_COLLATE", original_locale)
+# Incomplete read windows and repeated pileup rows must retain the exact
+# grouping semantics, including NA and order across worker boundaries.
+for (widths in list(c(1L, 2L, 3L, 1L), c(1L, 4L, 2L, 3L))) {
+  obs <- tibble(SNP_id = rep(c(1L, 1L, 2L, 2L), widths),
+                df.V7 = rep(c("a", "b", "a", "b"), widths),
+                df.V5 = rep(c("A", "G", "@"), length.out = sum(widths)),
+                df.qual = seq_len(sum(widths)))
+  if (max(widths) == 4L) obs$df.qual[4L] <- NA_integer_
+  expected <- obs %>% group_by(SNP_id, df.V7) %>%
+    summarise(df.V5 = paste(df.V5, collapse = "|"), df.qual = paste(df.qual, collapse = "|"),
+              .groups = "drop")
+  for (configuration in configurations) {
+    Sys.setenv(NEWPAT_EXECUTION_MODE = configuration[[1L]], NEWPAT_MAX_WORKERS = configuration[[2L]])
+    stopifnot(identical(candidate$newpat_snp_group_reads(obs), expected))
+  }
+}
 # Independent assertions prevent an accidentally empty oracle comparison.
 stopifnot(results$shared_distant_windows$total_count == c(4L, 4L))
 stopifnot(results$shared_overlapping_windows$total_count == c(2L, 2L))

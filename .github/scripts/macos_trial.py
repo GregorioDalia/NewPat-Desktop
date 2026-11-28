@@ -7,12 +7,13 @@ import re
 import shutil
 import stat
 import tempfile
+import tomllib
 import zipfile
 
 from macos_release import read_json, require
 
 PROJECT = Path(__file__).resolve().parents[2]
-VERSION = "0.9.99"
+VERSION = tomllib.loads((PROJECT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 PACKAGE = f"NewPat-{VERSION}-macos-arm64.pkg"
 LAUNCHER = "Mini-Test-NewPat.command"
 
@@ -31,7 +32,7 @@ def build_kit(evidence, packages, commit, output):
     record = read_json(evidence)
     require(re.fullmatch(r"[0-9a-f]{40}", commit) and record.get("source_commit") == commit
             and record.get("version") == VERSION and record.get("publication_authorized") is False,
-            "The trial must use the verified 0.9.99 candidate for this exact source")
+            f"The trial must use the verified {VERSION} candidate for this exact source")
     arm = record["macos_arm64"]
     package = packages / PACKAGE
     require(arm.get("file") == PACKAGE and package.is_file() and not package.is_symlink()

@@ -11,7 +11,7 @@ Analyses run on your computer. NewPat packages R and samtools with the scientifi
 
 ## Download
 
-Open **Assets** on the [latest stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest) and choose the package for your system. Match the version in the filename to the release tag. If you are testing 0.9.99 before publication, use the installer supplied with the candidate kit. Check its commit and checksum when reporting results.
+Open **Assets** on the [latest stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest) and choose the package for your system. Match the version in the filename to the release tag. If you are testing 0.9.100 before publication, use the installer supplied with the candidate kit. Check its commit and checksum when reporting results.
 
 | System | Release asset | Installation guide |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ Open **Assets** on the [latest stable release](https://github.com/GregorioDalia/
 | macOS 14 or later, Intel | `NewPat-<version>-macos-x86_64.pkg` | [macOS and Lima](docs/MACOS_INSTALLER.md) |
 | Ubuntu 24.04 LTS, x86_64 | `newpat-desktop_<version>_amd64.deb` | [Ubuntu and Docker Engine](docs/LINUX_INSTALLER.md) |
 
-[Stable release checksums](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest/download/SHA256SUMS) · [NewPat 0.9.99 release notes](docs/RELEASE_0.9.99.md)
+[Stable release checksums](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest/download/SHA256SUMS) · [NewPat 0.9.100 release notes](docs/RELEASE_0.9.100.md)
 
 ## What you can analyze
 
@@ -33,7 +33,7 @@ Open **Assets** on the [latest stable release](https://github.com/GregorioDalia/
 | **Postnatal CPI** | Mother, alleged father and child count tables, sample trios, and population allele frequencies | One CPI per trio, its base-10 logarithm and a table of included and excluded sites |
 | **Fetal sex** | Maternal DNP counts for autosomes and X (one file or two), plus maternal Y SNP counts | F, M or Undetermined, three ratios and three site tables |
 
-For fetal sex, NewPat 0.9.99 accepts separate autosomal and X DNP tables, a combined autosomal/X table, or input from both callers running directly on the maternal BAM.
+For fetal sex, NewPat accepts separate autosomal and X DNP tables, a combined autosomal/X table, or input from both callers running directly on the maternal BAM.
 
 Run a module on its own or build a workflow. DNPcall and SNPcall can share BAM inputs and feed separate analyses. Each branch uses its own panels and population frequencies. For parentage analyses, assign samples to family roles explicitly.
 

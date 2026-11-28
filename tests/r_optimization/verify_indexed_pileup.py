@@ -272,10 +272,13 @@ def audit(project: Path, root: Path, samtools: str) -> dict:
 
     def compare_budget(name, bams, workers, *, mode="auto", panel=None, reference=None,
                        strategy="indexed-chromosomes", reason=None, expected_contigs=None,
-                       require_overlap=False, verify_depth=False):
+                       require_overlap=False, verify_depth=False, guarded_pool=False):
         budget = process_budget(workers, mode)
         if verify_depth:
             budget["verify_depth_limit"] = 8000
+        if guarded_pool:
+            budget.update(verify_depth_limit=8000, acquisition_pool_budget_mib=512 * workers,
+                          memory_per_worker_mib=512)
         work, bamlist, output, metadata, command = arguments(
             name, bams, budget=budget, panel=panel, reference=reference)
         oracle = [samtools, "mpileup", "-l", str(panel or paths["bed"]),
@@ -320,6 +323,10 @@ def audit(project: Path, root: Path, samtools: str) -> dict:
         details = compare_budget("verified-depth-" + source, [paths[source]], 2, verify_depth=True)
         if details["parallel"]["workers"] != expected_workers:
             raise AssertionError(f"Incorrect pool for {source} input: {details['parallel']}")
+    guarded = compare_budget("memory-guarded-unbounded-depth", [paths["dense"]], 2,
+                             require_overlap=True, guarded_pool=True)
+    if guarded["parallel"].get("depth_budget") != "limited-address-space" or guarded["parallel"].get("serial_retry"):
+        raise AssertionError(f"Dense parallel acquisition failed to stay within its budget: {guarded['parallel']}")
     compare("indexed-multiple", [paths["sparse"], paths["dense"]], "indexed-disk")
     missing = root / "missing-index.bam"
     shutil.copyfile(paths["dense"], missing)

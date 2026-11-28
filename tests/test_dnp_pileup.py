@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -40,6 +41,12 @@ elif stage == 'mpileup':
     if os.environ.get('MPILEUP_SLEEP'):
         time.sleep(60)
     contig = args[args.index('-r') + 1] if '-r' in args else None
+    if contig and contig == os.environ.get('FAIL_LIMITED_CONTIG'):
+        import resource
+        ceiling = resource.getrlimit(resource.RLIMIT_AS)[0]
+        if ceiling == int(os.environ['EXPECTED_WORKER_CAP']):
+            sys.stdout.buffer.write(b'partial under the limit\n')
+            raise SystemExit(86)
     if os.environ.get('MPILEUP_EMPTY'):
         raise SystemExit(0)
     if contig == os.environ.get('MPILEUP_FAIL_CONTIG', ''):
@@ -168,6 +175,50 @@ class DnpPileupTests(unittest.TestCase):
         with patch.object(dnp_pileup.subprocess, "run") as run:
             self.assertEqual(dnp_pileup._probe_rows(["samtools"], time.monotonic() - 1, cancel), [])
             run.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == 'linux' and shutil.which("prlimit"), "needs the Linux memory guard")
+    def test_full_r_budget_guards_unbounded_depth_and_retries_only_unpublished_output(self):
+        self.samples([True])
+        self.bed.write_text('chr1\t0\t10\nchr2\t0\t10\n')
+        budget = {"mode": "auto", "workers": 2, "verify_depth_limit": 8000,
+                  "memory_per_worker_mib": 256, "acquisition_pool_budget_mib": 768}
+        for fail_contig in ('', 'chr1'):
+            with self.subTest(fail=fail_contig), patch.dict(os.environ, FAIL_LIMITED_CONTIG=fail_contig,
+                    EXPECTED_WORKER_CAP=str(384 * 2**20)), patch.object(dnp_pileup, "_probe_rows") as probe:
+                result = self.generate(budget)
+                probe.assert_not_called()
+                parallel = result["parallel"]
+                self.assertEqual(parallel["depth_budget"], "limited-address-space")
+                self.assertEqual(parallel["worker_address_limit_bytes"], 384 * 2**20)
+                self.assertEqual(parallel["observed_max_processes"], 2)
+                self.assertGreater(parallel["sampled_pool_rss_peak_bytes"], 0)
+                self.assertEqual("serial_retry" in parallel, bool(fail_contig))
+                if fail_contig:
+                    self.assertEqual(parallel["serial_retry"], {"workers": 1, "tasks": 1})
+                    failed = [p for p in result["processes"] if p.get("retry_reason")]
+                    self.assertEqual([(p["contig"], p["returncode"]) for p in failed], [("chr1", 86)])
+                    retries = [p for p in result["processes"] if p.get("attempt") == "serial-retry"]
+                    self.assertEqual([p["contig"] for p in retries], ["chr1"])
+                    first_wave = [p for p in result["processes"] if p not in retries]
+                    self.assertLessEqual(max(p["finished_at_unix"] for p in first_wave), retries[0]["started_at_unix"])
+                self.assertEqual(self.output.read_bytes(), b'chr2:reads-0\nchr1:reads-0\n')
+                self.assertEqual(list(self.scratch.iterdir()), [self.output])
+                self.output.unlink()
+                self.metadata.unlink()
+
+    @unittest.skipUnless(sys.platform == 'linux', "needs Linux process memory counters")
+    def test_live_guard_stops_a_worker_approaching_its_limit(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+        try:
+            parallel = {"worker_address_limit_bytes": 1024}
+            record = {}
+            dnp_pileup._watch_guarded_pool({0: (child, time.monotonic(), record)}, parallel)
+            self.assertEqual(record["retry_reason"], "near-address-space-limit")
+            self.assertIsNotNone(child.poll())
+            self.assertGreater(parallel["sampled_worker_vm_peak_bytes"], 1024)
+        finally:
+            child.kill()
+            child.wait()
 
     def test_custom_acquisition_settings_apply_with_and_without_budget(self):
         self.samples([True, True])

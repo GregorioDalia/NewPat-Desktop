@@ -1,6 +1,6 @@
 # NewPat documentation
 
-For a first run, install the package for your operating system, then open the guided demo with the three bundled samples. [Guida rapida in italiano](QUICKSTART_IT.md) · [English demo instructions](GUI.md#try-the-shared-example) · [0.9.99 release notes](RELEASE_0.9.99.md)
+For a first run, install the package for your operating system, then open the guided demo with the three bundled samples. [Guida rapida in italiano](QUICKSTART_IT.md) · [English demo instructions](GUI.md#try-the-shared-example) · [0.9.100 release notes](RELEASE_0.9.100.md)
 
 <a id="installare"></a>
 

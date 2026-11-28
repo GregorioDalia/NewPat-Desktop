@@ -168,7 +168,7 @@ jobs:
         id: python_tests
         run: |
           mkdir -p build/quality
-          python -m coverage run -m pytest tests
+          python -m coverage run -m pytest tests scripts/field_benchmark
       - name: Record branch coverage without an arbitrary percentage gate
         id: coverage_reports
         if: ${{ !cancelled() && (steps.python_tests.outcome == 'success' || (steps.python_tests.outcome == 'failure' && hashFiles('.coverage') != '')) }}
