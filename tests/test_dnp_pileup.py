@@ -182,9 +182,22 @@ class DnpPileupTests(unittest.TestCase):
         self.bed.write_text('chr1\t0\t10\nchr2\t0\t10\n')
         budget = {"mode": "auto", "workers": 2, "verify_depth_limit": 8000,
                   "memory_per_worker_mib": 256, "acquisition_pool_budget_mib": 768}
+        release = self.root / "observed-rss"
+        watch = dnp_pileup._watch_guarded_pool
+
+        def release_after_sample(active, parallel):
+            watch(active, parallel)
+            if parallel["sampled_pool_rss_peak_bytes"] > 0:
+                release.touch()
+
         for fail_contig in ('', 'chr1'):
+            # Keep chr2 alive until the real Linux monitor samples resident memory.
+            # A short-lived child can finish before the next poll on a busy runner.
+            release.unlink(missing_ok=True)
             with self.subTest(fail=fail_contig), patch.dict(os.environ, FAIL_LIMITED_CONTIG=fail_contig,
-                    EXPECTED_WORKER_CAP=str(384 * 2**20)), patch.object(dnp_pileup, "_probe_rows") as probe:
+                    EXPECTED_WORKER_CAP=str(384 * 2**20), MPILEUP_RELEASE_FILE=str(release)), patch.object(
+                    dnp_pileup, "_watch_guarded_pool", side_effect=release_after_sample), patch.object(
+                    dnp_pileup, "_probe_rows") as probe:
                 result = self.generate(budget)
                 probe.assert_not_called()
                 parallel = result["parallel"]
