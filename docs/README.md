@@ -6,12 +6,12 @@ For a first run, install the package for your operating system, then open the gu
 
 ## Install NewPat
 
-For the published version, choose the installer under **Assets** on the release page. Each platform guide explains how to prepare the local environment that runs R and samtools. [Latest stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest)
+Choose your file in the [installer download table](../README.md#installers-by-platform), then follow the guide for your system to prepare the local environment that runs R and samtools.
 
 | Platform | Guide |
 | --- | --- |
-| Windows 10 or 11, x64 | [Windows setup, WSL2 and the complete ZIP](WINDOWS_INSTALLER.md) |
-| macOS, Apple Silicon or Intel | [macOS packages and Lima](MACOS_INSTALLER.md) |
+| Windows 11 x64 or Windows 10 22H2 x64 (build 19045) | [Windows setup, WSL2 and the complete ZIP](WINDOWS_INSTALLER.md) |
+| macOS 14 or later, Apple Silicon or Intel | [macOS packages and Lima](MACOS_INSTALLER.md) |
 | Ubuntu 24.04, x86_64 | [Ubuntu package and Docker Engine](LINUX_INSTALLER.md) |
 
 [System requirements and package formats](DISTRIBUTION.md) · [Check a Windows installation with synthetic data](WINDOWS_INSTALLATION_TEST.md)

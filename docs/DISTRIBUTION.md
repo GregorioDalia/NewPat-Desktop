@@ -1,16 +1,16 @@
 # Distribution and system requirements
 
-For a published version, open **Assets** on the [latest stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest). Match the version in the filename to the release tag and choose your operating system and processor. GitHub's **Source code** downloads are for developers. During qualification, use the package and checksum from the same candidate build.
+Choose your operating system and processor in the [installer download table](../README.md#installers-by-platform). Each filename links directly to the published file. Compare its SHA-256 with the entry for that filename in the checksum list linked below the table. GitHub’s **Source code** archives are for developers.
 
 | System | Package | Scientific environment |
 | --- | --- | --- |
-| Windows 10 22H2 x64 (build 19045) or Windows 11 x64 | `NewPat-Setup.exe` | NewPat-managed WSL2 distribution with Docker Engine |
-| Same Windows systems, local folder installation | `NewPat-<version>-Windows-complete.zip` | Same WSL2 runtime; complete archives included |
-| macOS 14 or later, Apple Silicon | `NewPat-<version>-macos-arm64.pkg` | ARM64 Lima VM and native Linux ARM64 scientific image |
-| macOS 14 or later, Intel | `NewPat-<version>-macos-x86_64.pkg` | AMD64 Lima VM and Docker Engine |
-| Ubuntu 24.04 LTS, x86_64 | `newpat-desktop_<version>_amd64.deb` | Local system Docker Engine and Compose v2 |
+| Windows 10 22H2 x64 (build 19045) or Windows 11 x64 | Online setup (`NewPat-Setup.exe`) | Downloads the application and prepares a NewPat-managed WSL2 distribution with Docker Engine |
+| Same Windows systems, local folder installation | Complete Windows ZIP | Includes the application, WSL filesystem and scientific image |
+| macOS 14 or later, Apple Silicon | ARM64 PKG | ARM64 Lima VM and native Linux ARM64 scientific image |
+| macOS 14 or later, Intel | x86_64 PKG | AMD64 Lima VM and Linux AMD64 scientific image |
+| Ubuntu 24.04 LTS, x86_64 | AMD64 DEB | Local system Docker Engine and Compose v2 |
 
-Each package includes a Linux image with R, samtools, the analysis scripts and their dependencies. NewPat uses an image built for the target CPU architecture. Each analysis container runs offline, reads selected inputs through read-only mounts and writes to its own run directory.
+The scientific image contains R, samtools, the analysis scripts and their dependencies. NewPat uses an image built for the target CPU architecture. Each analysis container runs offline, reads selected inputs through read-only mounts and writes to its own run directory.
 
 ## Install
 

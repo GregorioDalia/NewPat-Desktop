@@ -5,22 +5,34 @@
 
 # NewPat
 
-NewPat is a desktop application for research on genetic markers and parentage. It calls genotypes at sites in a supplied SNP or DNP panel, estimates contamination and fetal sex, and calculates prenatal and postnatal combined paternity indices. Researchers can configure an experiment in the desktop window, inspect the reads in the integrated IGV viewer, and export the tables and plots.
+NewPat is a desktop application for research on genetic markers and parentage. It calls genotypes at sites in a supplied SNP or DNP panel, estimates contamination and fetal sex, and calculates prenatal and postnatal combined paternity indices. In the desktop window you can set up an experiment, inspect read alignments in IGV, and export tables, plots and PDF reports.
 
 Analyses run on your computer. NewPat packages R and samtools with the scientific engine. After you prepare the runtime, you can analyze local files offline. A command-line interface supports scripted runs using the same inputs and settings.
 
 ## Download
 
-Open **Assets** on the [latest stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest) and choose the package for your system. Match the version in the filename to the release tag and verify the download against the checksums on that release.
+Choose your installer in the table below. For the newest version, GitHub provides the [latest stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest), the [Windows online setup](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest/download/NewPat-Setup.exe) and the [matching SHA-256 checksums](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest/download/SHA256SUMS).
 
-| System | Release asset | Installation guide |
+<details>
+<summary>Finding an installer in the Assets list of another release</summary>
+
+Use the version number from the tag in place of `<version>`. The complete Windows archive is `NewPat-<version>-Windows-complete.zip`. On macOS, choose `NewPat-<version>-macos-arm64.pkg` for Apple Silicon or `NewPat-<version>-macos-x86_64.pkg` for Intel. On Ubuntu, choose `newpat-desktop_<version>_amd64.deb`. Verify the file against `SHA256SUMS` from that same release.
+
+</details>
+
+## Installers by platform
+
+| System | Download for NewPat 0.9.100 | How to install |
 | --- | --- | --- |
-| Windows 11 x64 or Windows 10 22H2 x64 (build 19045) | `NewPat-<version>-Windows-complete.zip` or [NewPat-Setup.exe](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest/download/NewPat-Setup.exe) | [Windows and WSL2](docs/WINDOWS_INSTALLER.md) |
-| macOS 14 or later, Apple Silicon (M-series) | `NewPat-<version>-macos-arm64.pkg` | [macOS and Lima](docs/MACOS_INSTALLER.md) |
-| macOS 14 or later, Intel | `NewPat-<version>-macos-x86_64.pkg` | [macOS and Lima](docs/MACOS_INSTALLER.md) |
-| Ubuntu 24.04 LTS, x86_64 | `newpat-desktop_<version>_amd64.deb` | [Ubuntu and Docker Engine](docs/LINUX_INSTALLER.md) |
+| Windows 11 x64 or Windows 10 22H2 x64 (build 19045) | [NewPat-0.9.100-Windows-complete.zip](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/NewPat-0.9.100-Windows-complete.zip) | [Extract the ZIP and run `1_INSTALL.cmd`](docs/WINDOWS_INSTALLER.md#complete-zip-installation) |
+| Same Windows versions, online setup | [NewPat-Setup.exe](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/NewPat-Setup.exe) | [Run the guided setup](docs/WINDOWS_INSTALLER.md#guided-setup) |
+| macOS 14 or later, Apple Silicon (M-series) | [NewPat-0.9.100-macos-arm64.pkg](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/NewPat-0.9.100-macos-arm64.pkg) | [Open the Apple Silicon package](docs/MACOS_INSTALLER.md#install-and-start) |
+| macOS 14 or later, Intel | [NewPat-0.9.100-macos-x86_64.pkg](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/NewPat-0.9.100-macos-x86_64.pkg) | [Open the Intel package](docs/MACOS_INSTALLER.md#install-and-start) |
+| Ubuntu 24.04 LTS, x86_64 | [newpat-desktop_0.9.100_amd64.deb](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/newpat-desktop_0.9.100_amd64.deb) | [Install the DEB with APT](docs/LINUX_INSTALLER.md#install-and-start) |
 
-[Stable release checksums](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest/download/SHA256SUMS) · [NewPat 0.9.100 release notes](docs/RELEASE_0.9.100.md)
+The Windows ZIP contains the application and scientific runtime for 0.9.100. The online setup downloads the stable application package available when you run it.
+
+[SHA-256 checksums for 0.9.100](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/SHA256SUMS) · [Release notes](docs/RELEASE_0.9.100.md) · [All files for 0.9.100](https://github.com/GregorioDalia/NewPat-Desktop/releases/tag/v0.9.100)
 
 ## What you can analyze
 
