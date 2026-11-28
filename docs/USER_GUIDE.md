@@ -151,7 +151,7 @@ Choose the existing-tables option in the workflow or use `workflow analyze --cal
 
 ## Fetal sex from maternal cfDNA
 
-For a maternal cfDNA BAM, run both callers on the same sample. Include autosomal and X loci in the DNP panel and Y loci in the SNP panel. With several BAMs, the ID after `--fetal-sex` selects the maternal one. NewPat reuses its counts for this estimate. Use X and Y markers previously validated for specificity.
+In the desktop wizard, choosing **Fetal sex** with a maternal cfDNA BAM automatically enables both DNP and SNP calling for the experiment. From the command line, run both callers on the same sample. Include autosomal and X loci in the DNP panel and Y loci in the SNP panel. With several BAMs, the ID after `--fetal-sex` selects the maternal one. NewPat reuses its counts for this estimate. Use X and Y markers previously validated for specificity.
 
 ```powershell
 & $newpat workflow analyze --caller both --sample Mother ".\maternal.bam" `

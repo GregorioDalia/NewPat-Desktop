@@ -34,6 +34,8 @@ Nella cartella `synthetic-trio`, il `README.md` spiega come provare anche **Cont
 
 ## Per gli esperimenti successivi
 
+In **Nuovo esperimento**, i comandi **Indietro** e **Continua** sono in alto accanto ai passaggi. Se parti dal BAM materno, selezionando **Sesso fetale** attivi i conteggi DNP e SNP per l’esperimento. Per la stima seleziona il campione materno e indica un pannello DNP per autosomi e cromosoma X e un pannello SNP per il cromosoma Y.
+
 Se hai già i conteggi DNP e SNP, scegli **Tabelle di calling** nella schermata dei file di **Nuovo esperimento** e aggiungi ogni file una sola volta. Assegna lo stesso ID alle tabelle dello stesso campione. In **Analisi**, per il sesso fetale seleziona il cfDNA materno e indica quali tabelle contengono i DNP degli autosomi e di X e gli SNP di Y. Puoi usare una sola tabella DNP per autosomi e X oppure due tabelle separate. Se selezioni anche il CPI, assegna i campioni ai ruoli della coppia o del trio.
 
 Per esportare i risultati, apri l’esperimento e scegli **Esporta report PDF**. Spunta le analisi da includere e controlla campione o famiglia, marcatori e pannello. Con **Report sintetico** ogni risultato ha una pagina propria. Con **Report dettagliato** ogni risultato inizia su una nuova pagina, con lo spazio necessario per grafici e tabelle. **Sintesi e dettagli** inserisce ogni sintesi subito prima dei relativi dettagli. Premi **Salva PDF** una volta. Ad esempio, selezionando DNP, contaminazione e CPI prenatale ottieni un unico PDF con tre sintesi consecutive.

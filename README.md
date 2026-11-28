@@ -11,7 +11,7 @@ Analyses run on your computer. NewPat packages R and samtools with the scientifi
 
 ## Download
 
-Open **Assets** on the [latest stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest) and choose the package for your system. Match the version in the filename to the release tag. If you are testing 0.9.100 before publication, use the installer supplied with the candidate kit. Check its commit and checksum when reporting results.
+Open **Assets** on the [latest stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest) and choose the package for your system. Match the version in the filename to the release tag and verify the download against the checksums on that release.
 
 | System | Release asset | Installation guide |
 | --- | --- | --- |

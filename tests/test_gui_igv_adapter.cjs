@@ -26,19 +26,22 @@ const environment = {
     createBrowser: async (_container, config) => {
       lastConfig=config;
       const browser=viewer(config);active.push(browser);
-      if(failCreation)throw new Error('bad index');
+      if(failCreation)throw failCreation;
       if(pendingResolve)await new Promise(resolve=>{pendingResolve=resolve;});
       return browser;
     },
     removeBrowser: browser=>{removed.push(browser);active=active.filter(b=>b!==browser);},
-    getAllBrowsers: ()=>active
+    removeAllBrowsers: ()=>{removed.push(...active);active=[];}
   }
 };
 environment.window=environment;
 vm.createContext(environment);
 vm.runInContext(source, environment);
 const api=environment.NewPatIGV;
-const container={replaceChildren(){this.resets=(this.resets||0)+1;}};
+const container={
+  ownerDocument:{createElement(){return {};}},
+  replaceChildren(...children){this.children=children;}
+};
 const config={reference:{id:'reference',name:'GRCh38 locale',fastaURL:'/files/secret1/ref.fa',indexURL:'/files/secret2/ref.fa.fai'},
  tracks:[{id:'sample1',name:'Campione 1',format:'bam',url:'/files/secret3/a.bam',indexURL:'/files/secret4/a.bam.bai'}],locus:'chr1:100-200'};
 const copy=()=>JSON.parse(JSON.stringify(config));
@@ -168,9 +171,11 @@ const rejects=(call,code)=>assert.rejects(call, e=>e.code===code);
   assert.equal(api.getNavigation().locus,'X:100-200');
   await api.back();
   assert.equal(api.getNavigation().locus,'all');
-  failCreation=true;
-  await rejects(()=>api.mount(container,copy()),'igv_load');
+  failCreation=Object.assign(new Error('Error accessing resource: http://127.0.0.1/private-token'),{status:409});
+  await assert.rejects(()=>api.mount(container,copy()),e=>
+    e.code==='igv_load' && e.message.includes('HTTP 409') && !e.message.includes('private-token'));
   assert.equal(active.length,0);
+  assert.equal(container.children.length,0);
   failCreation=false;
   api.setLanguage('en');
   await assert.rejects(()=>api.mount(container,{reference:{}}),/Select a FASTA/);

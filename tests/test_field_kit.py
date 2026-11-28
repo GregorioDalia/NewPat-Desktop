@@ -47,7 +47,7 @@ class FieldKitTests(unittest.TestCase):
 
     def test_windows_compact_run_passes_only_three_user_inputs_and_checks_build(self):
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             project = root / "app"
             dist = project / ".distribution"
             dist.mkdir(parents=True)
@@ -77,7 +77,7 @@ class FieldKitTests(unittest.TestCase):
 
     def test_mac_discovers_id16_and_its_reference_and_panel_without_prompts(self):
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             app = root / "app"
             dist = app / ".distribution"
             dist.mkdir(parents=True)

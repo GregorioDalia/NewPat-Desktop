@@ -246,6 +246,28 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  app.onValue({dataset:{field:'source'},type:'select-one',value:'tables'});check(app.state.draft.caller==='tables'&&app.state.draft.samples.length===0,'Tables path excludes raw input calling');app.state.sampleKind='dnp-table';dialogPaths=['/counts/A.txt'];await app.action('add-samples',{});app.onValue({dataset:{branch:'DNP|cpin'},type:'checkbox',checked:true});check(app.selectedModules().join(',')==='cpin','Tables-only CPIN does not run DNP or SNP');
  await app.navigate('settings');await app.action('save-preferences',{});check(requests.some(r=>r.method==='preferences.save'&&r.params.baseline),'Preferences save uses concurrency baseline');await app.navigate('environment');app.state.runtimeMemory=4096;app.state.runtimeCpus=2;await app.action('preview-resources',{});check(!requests.some(r=>r.method==='resources.apply'),'Resource preview makes no mutation');await app.action('apply-resources',{});check(requests.at(-2).method==='resources.apply'&&requests.at(-2).params.confirmed,'Resources apply only confirmed preview');await app.action('check-updates',{});await app.action('download-update',{});await app.action('confirm-install-update',{});check(requests.at(-1).method==='app.close','Successful install handoff requests native close');
  const previousCheck=handlers['updates.check'],previousDownload=handlers['updates.download'],previousLanguage=env.NewPatI18n.language;
+ for(const [status, warnings, wantsDialog] of [
+  ['applied', [], false],
+  ['saved-restart-required', [], false],
+  ['saved-restart-required', ['Running environments changed'], true],
+  ['verification-required', ['Could not restart fixture <VM>'], true],
+  ['verification-required', [], true],
+ ]){
+  handlers['resources.apply']=()=>({status,warnings});
+  await app.action('preview-resources',{});
+  await app.action('apply-resources',{});
+  const message=env.NewPatI18n.t(status==='applied'?'saved':status==='verification-required'?'resourceVerification':'resourceRestart');
+  if(wantsDialog){
+   const dialog=element('modal-root').innerHTML;
+   check(dialog.includes(message)&&warnings.every(w=>dialog.includes(w.replace('<','&lt;').replace('>','&gt;'))),
+     'Resource confirmation shows the actual outcome and its warnings: '+status);
+   await app.action('close-modal',{});
+  }else{
+   check(!element('modal-root').innerHTML&&element('toast').textContent===message,
+     'Resource confirmation distinguishes verified success from pending restart: '+status);
+  }
+ }
+
  for(const [language,architecture,caption] of [['it','arm64','Mostra nel Finder'],['en','x86_64','Show in Finder']]){
   env.NewPatI18n.setLanguage(language);
   handlers['updates.check']=()=>({status:'available',offer_id:architecture,offer:{version:'0.9.11',channel:'stable',asset:{platform:'darwin-'+architecture}}});

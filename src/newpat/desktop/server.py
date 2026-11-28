@@ -12,10 +12,13 @@ import base64
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
 import mimetypes
+import os
 from pathlib import Path
 import re
 import secrets
+import sys
 import tempfile
 import threading
 from urllib.parse import unquote, urlsplit
@@ -40,6 +43,7 @@ class LocalResource:
     name: str
     attachment: bool = False
     expected_identity: dict | None = None
+    handle_identity: dict | None = None
 
 
 def _reject_nonfinite_json(value):
@@ -85,6 +89,7 @@ class DesktopServer:
         self.token = secrets.token_urlsafe(32)
         self.resources: dict[str, LocalResource] = {}
         self._resource_lock = threading.Lock()
+        self._logged_resource_change = False
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -114,9 +119,12 @@ class DesktopServer:
 
             def _json(self, code, value):
                 data = json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
-                self._headers(code, "application/json; charset=utf-8", len(data))
-                if self.command != "HEAD":
-                    self.wfile.write(data)
+                try:
+                    self._headers(code, "application/json; charset=utf-8", len(data))
+                    if self.command != "HEAD":
+                        self.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    self.close_connection = True
 
             def _path(self):
                 if self.headers.get("Host") != owner.host:
@@ -166,9 +174,14 @@ class DesktopServer:
                     return
                 try:
                     with resource.path.open("rb") as stream:
-                        import os
                         info = os.fstat(stream.fileno())
-                        if resource.expected_identity is not None and input_stat_snapshot(info) != resource.expected_identity:
+                        if resource.expected_identity is not None and (
+                                input_stat_snapshot(info) != resource.handle_identity
+                                or input_stat_snapshot(resource.path.stat()) != resource.expected_identity):
+                            with owner._resource_lock:
+                                if not owner._logged_resource_change:
+                                    logging.getLogger(__name__).warning("IGV file identity changed; denied request (HTTP 409).")
+                                    owner._logged_resource_change = True
                             self._json(409, {"error": "The selected file changed. Reopen the reference."})
                             return
                         size = info.st_size
@@ -272,7 +285,6 @@ class DesktopServer:
                 except (NewPatError, ValueError, KeyError, OSError, RuntimeError) as exc:
                     self._json(200, {"id": identifier, "error": {"code": type(exc).__name__, "message": str(exc)}})
                 except Exception:
-                    import logging
                     logging.getLogger(__name__).exception("Desktop operation failed: %s", payload["method"])
                     self._json(200, {"id": identifier, "error": {"code": "internal_error", "message": "Operazione non riuscita. Consulta il registro dell’applicazione."}})
 
@@ -288,10 +300,28 @@ class DesktopServer:
         path = Path(path).expanduser().resolve(strict=True)
         if not path.is_file():
             raise ValueError("Seleziona un file, non una cartella.")
+        handle_identity = None
+        if expected_identity is not None:
+            # Python 3.12 on Windows reports creation time in stat(path).st_ctime
+            # and change time in fstat(fd).st_ctime. Pin both to the same file.
+            with path.open("rb") as stream:
+                opened = os.fstat(stream.fileno())
+                named = path.stat()
+                # On other platforms (and once the two Windows calls agree)
+                # different change times can indicate a concurrent modification.
+                same_timestamp = (named.st_ctime_ns == opened.st_ctime_ns
+                                  or (sys.platform == "win32"
+                                      and named.st_ctime_ns == getattr(opened, "st_birthtime_ns", None)))
+                if (input_stat_snapshot(named) != expected_identity or not os.path.samestat(named, opened)
+                        or named.st_size != opened.st_size or named.st_mtime_ns != opened.st_mtime_ns
+                        or not same_timestamp):
+                    raise ValueError("Il file selezionato è cambiato durante la preparazione di IGV.")
+                handle_identity = input_stat_snapshot(opened)
         file_id = secrets.token_urlsafe(24)
         guessed = mime or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         with self._resource_lock:
-            self.resources[file_id] = LocalResource(path, guessed, path.name, attachment, expected_identity)
+            self.resources[file_id] = LocalResource(path, guessed, path.name, attachment,
+                                                    expected_identity, handle_identity)
         return {"url": self.base_url + "resources/" + file_id, "name": path.name,
                 "mime": guessed, "size": path.stat().st_size}
 

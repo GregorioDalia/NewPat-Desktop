@@ -2,9 +2,12 @@
 from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
+import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from urllib.parse import quote, urlsplit
 
 from newpat.errors import RuntimeExecutionError
@@ -119,6 +122,25 @@ class DesktopTransportTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body), {"id": 12, "error": {
             "code": "ValueError", "message": "Selection unavailable"}})
+
+    def test_disconnected_window_does_not_retry_the_response_or_hide_dispatch_errors(self):
+        handler = self.server.httpd.RequestHandlerClass
+        with (patch.object(handler, "end_headers", side_effect=BrokenPipeError) as send_headers,
+              patch.object(self.server.httpd, "handle_error") as uncaught):
+            with self.assertRaises(http.client.RemoteDisconnected):
+                self.rpc({"method": "catalog.get"})
+            send_headers.assert_called_once()
+            uncaught.assert_not_called()
+        self.assertEqual(self.calls, [("catalog.get", {})])
+
+        def interrupted_dependency(method, params):
+            raise BrokenPipeError("Scientific runtime disconnected")
+
+        self.server.dispatcher = interrupted_dependency
+        status, _, body = self.rpc({"id": 5, "method": "runtime"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"id": 5, "error": {
+            "code": "BrokenPipeError", "message": "Scientific runtime disconnected"}})
 
     def test_foreign_or_missing_origin_and_non_json_never_dispatch(self):
         payload = json.dumps({"id": 1, "method": "analysis.start", "params": {}})
@@ -237,6 +259,50 @@ class DesktopTransportTests(unittest.TestCase):
         replacement.write_bytes(b">a\nTTTT\n")
         replacement.replace(source)
         self.assertEqual(self.request("GET", route, headers={"Range": "bytes=3-6"})[0], 409)
+
+    def test_reference_serves_windows_path_and_handle_times_then_rejects_changed_handle(self):
+        from newpat.experiments.tracking import input_stat_snapshot
+        source = self.root / "genome.fa"
+        source.write_bytes(b">a\nACGT\n")
+        expected = input_stat_snapshot(source.stat())
+        fstat = os.fstat
+        change_time = expected["ctime_ns"] + 20_000_000
+
+        def windows_handle_info(fd):
+            info = fstat(fd)
+            return SimpleNamespace(st_dev=info.st_dev, st_ino=info.st_ino, st_size=info.st_size,
+                                   st_mtime_ns=info.st_mtime_ns, st_ctime_ns=change_time,
+                                   st_birthtime_ns=expected["ctime_ns"])
+
+        with (patch("newpat.desktop.server.os.fstat", side_effect=windows_handle_info),
+              patch("newpat.desktop.server.sys.platform", "win32")):
+            route = urlsplit(self.server.register(source, expected_identity=expected)["url"]).path
+            headers = {"Range": "bytes=3-6"}
+            self.assertEqual(self.request("HEAD", route, headers=headers)[0], 206)
+            self.assertEqual(self.request("GET", route, headers=headers)[0::2], (206, b"ACGT"))
+            change_time += 10_000_000
+            with self.assertLogs("newpat.desktop.server", level="WARNING") as captured:
+                self.assertEqual(self.request("GET", route, headers=headers)[0], 409)
+                self.assertEqual(self.request("GET", route, headers=headers)[0], 409)
+            self.assertEqual([row.getMessage() for row in captured.records],
+                             ["IGV file identity changed; denied request (HTTP 409)."])
+            with patch("newpat.desktop.server.sys.platform", "linux"), self.assertRaises(ValueError):
+                self.server.register(source, expected_identity=expected)
+
+    def test_registration_rejects_stale_path_snapshot_or_different_opened_file(self):
+        from newpat.experiments.tracking import input_stat_snapshot
+        reference = self.root / "genome.fa"
+        other = self.root / "other.fa"
+        for path in (reference, other):
+            path.write_bytes(b">a\nACGT\n")
+        expected = input_stat_snapshot(reference.stat())
+        with self.assertRaises(ValueError):
+            self.server.register(reference, expected_identity={**expected, "ctime_ns": expected["ctime_ns"] + 1})
+        with other.open("rb") as stream:
+            different_file = os.fstat(stream.fileno())
+        with patch("newpat.desktop.server.os.fstat", return_value=different_file), self.assertRaises(ValueError):
+            self.server.register(reference, expected_identity=expected)
+        self.assertFalse(self.server.resources)
 
     def test_unsatisfiable_range_empty_file_and_removed_resource(self):
         path = self.root / "empty.bam"

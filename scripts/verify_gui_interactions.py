@@ -455,6 +455,15 @@ def verify_grouped_reports(page, picker, directory, evidence, check):
     picker.report_path = None
 
 
+def fetal_option_help(page):
+    checkbox = page.locator("[data-fetal-option]")
+    description = checkbox.get_attribute("aria-describedby")
+    assert description, "Fetal sex must expose its input requirements before selection"
+    help_text = page.locator(f'[id="{description}"]')
+    assert help_text.is_visible()
+    return help_text.inner_text().lower()
+
+
 def verify_fetal_sex_form(page, probe, picker, check, directory):
     page.locator('nav [data-view="new"]').click()
     for language, label, options, marker_question in (
@@ -493,6 +502,10 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         picker.paths = []
         page.locator("#experiment-name").fill("Maternal cfDNA")
         page.locator('[role="tab"][data-index="1"]').click()
+        if mode == "combined":
+            description = fetal_option_help(page)
+            check(all(word in description for word in ("tabell", "dnp", "autosomi", "cromosoma x", "snp", "cromosoma y")),
+                  "Before selection, the table-based analysis explains which maternal tables it uses")
         page.locator("[data-fetal-option]").check()
         page.locator("#fetal-sample-id").select_option("Maternal")
         page.locator("#fetal-table-layout").select_option(mode)
@@ -594,7 +607,7 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
     picker.paths = []
 
 
-def verify_fetal_sex_from_bam(page, probe, picker, check, directory):
+def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir, evidence):
     folder = directory / "maternal-bam"
     alignment = create_alignment_fixture(folder, chromosomes=("1", "X", "Y"))
     dnp, snp = folder / "dnp.tsv", folder / "snp.tsv"
@@ -612,14 +625,53 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory):
     page.locator('[data-action="choose-path"][data-key="resource.DNP.panel"]').click()
     probe.wait("Boolean(NewPatApp.state.draft.resources.DNP.panel)")
     page.locator('[role="tab"][data-index="1"]').click()
+    for language in ("en", "it"):
+        page.locator(f'.language-picker label[lang="{language}"]').click()
+        probe.wait(f"document.documentElement.lang==='{language}'")
+        description = fetal_option_help(page)
+        check(all(word in description for word in ("bam", "dnp", "snp", "automat"))
+              and not page.locator("[data-fetal-option]").is_checked(),
+              f"Before selection, the {language} BAM explanation identifies both automatic marker analyses")
+    analyses = report_dir / "wizard-analyses.png"
+    page.screenshot(path=str(analyses), full_page=True)
+    evidence["screenshots"].append(analyses.name)
     page.locator("[data-fetal-option]").check()
     check(page.locator("#fetal-maternal-bam").input_value() == "Mother"
+          and probe.evaluate("NewPatApp.state.draft.caller") == "both"
           and page.locator('[data-action="choose-path"][data-key^="fetal."]').count() == 0,
           "Choosing fetal sex uses the only maternal BAM without asking for count tables")
+    page.get_by_role("button", name="Continua", exact=True).click()
+    check(page.locator('[role="tab"][data-index="1"]').get_attribute("aria-selected") == "true"
+          and "SNP" in page.locator('main [role="alert"]').inner_text(),
+          "Continue keeps the analysis step open and explains the missing SNP panel")
     picker.paths = [snp]
     page.locator('[data-action="choose-path"][data-key="resource.SNP.panel"]').click()
     probe.wait("Boolean(NewPatApp.state.draft.resources.SNP.panel)")
-    page.locator('[role="tab"][data-index="3"]').click()
+    page.get_by_role("button", name="Continua", exact=True).click()
+    parameters = report_dir / "wizard-parameters.png"
+    page.screenshot(path=str(parameters))
+    evidence["screenshots"].append(parameters.name)
+    viewport = page.viewport_size
+    for width in (1280, 800):
+        page.set_viewport_size({"width": width, "height": 720})
+        panel = page.locator(".form-layout .panel")
+        page.evaluate("window.scrollTo(0, 0)")
+        check(panel.locator('details[open] [data-parameter]').first.is_visible()
+              and panel.evaluate("p => p.querySelector('.panel-body').getBoundingClientRect().bottom > innerHeight"),
+              f"The expanded parameter form extends beyond the {width} px viewport")
+        for offset in (0, 550):
+            page.evaluate("y => window.scrollTo(0, y)", offset)
+            check(panel.evaluate("""panel => {
+                const buttons = [...panel.querySelectorAll('button[data-action="step"]:not([role="tab"])')];
+                return buttons.length === 2 && buttons.every(button => {
+                    const rect = button.getBoundingClientRect();
+                    const hit = document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2);
+                    return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth &&
+                        rect.top >= 0 && rect.bottom <= innerHeight && button.contains(hit);
+                });
+            }"""), f"Back and Continue remain reachable at {width} px, scroll offset {offset}")
+    page.set_viewport_size(viewport)
+    page.get_by_role("button", name="Continua", exact=True).click()
     page.locator('[data-action="validate-plan"]').click()
     page.locator(".plan-list li").first.wait_for()
     preview = probe.evaluate("NewPatApp.state.preview")
@@ -673,8 +725,12 @@ def run_verification(report_path, executable):
                 page.on("request", lambda request: evidence["external_requests"].append(request.url)
                         if request.url.startswith(("http://", "https://")) and not request.url.startswith(f"http://{app.server.host}/") else None)
                 page.on("pageerror", lambda error: evidence["errors"].append(str(error)))
+                simulated_conflicts = set()
                 def console_message(message):
-                    if message.type == "error" and "favicon.ico" not in message.location.get("url", ""):
+                    url = message.location.get("url", "")
+                    if url in simulated_conflicts and "status of 409" in message.text:
+                        return
+                    if message.type == "error" and "favicon.ico" not in url:
                         evidence["errors"].append(message.text)
                 page.on("console", console_message)
                 methods = []
@@ -803,12 +859,26 @@ def run_verification(report_path, executable):
                 page.locator('[data-action="igv-add-track"]').click()
                 picker.paths = [Path(selection["tracks"][0]["path"])]
                 page.locator('[data-action="choose-path"][data-key="igv-track.0.path"]').click()
+                resources_url = app.server.base_url + "resources/*"
+                def reject_resource(route):
+                    simulated_conflicts.add(route.request.url)
+                    route.fulfill(status=409, body="Reference identity changed")
+                page.route(resources_url, reject_resource)
+                try:
+                    page.locator('[data-action="igv-load"]').click()
+                    error = page.locator("#igv-container").get_by_text("HTTP 409", exact=False)
+                    error.wait_for(state="visible")
+                    check(app.server.token not in error.inner_text() and
+                          page.locator("#igv-container").get_by_text("Select Tracks", exact=True).count() == 0,
+                          "An interrupted local FAI load leaves a visible error without a stale renderer or private URL")
+                finally:
+                    page.unroute(resources_url)
                 page.locator('[data-action="igv-load"]').click()
                 probe.wait("window.NewPatApp.state.igv.loaded")
                 discovered = probe.evaluate("({reference:NewPatApp.state.igv.reference,tracks:NewPatApp.state.igv.tracks})")
                 check(discovered["reference"]["index"].endswith(".fa.fai") and discovered["tracks"][0]["index"].endswith(".bam.bai"), "Reference and BAM indices discovered through actual backend")
                 check(page.locator('#igv-chromosome').input_value() == "all", "Initial custom navigation shows whole-genome overview")
-                check(probe.evaluate("() => {const root=document.querySelector('#igv-container').shadowRoot;const location=root?.querySelector('.igv-navbar-genomic-location'),zoom=root?.querySelector('[class^=igv-zoom-widget]');return !!location&&!!zoom&&[location,zoom].every(n=>getComputedStyle(n).display==='none')}"), "Duplicate native locus controls are hidden")
+                check(probe.evaluate("() => {const root=document.querySelector('#igv-container').firstElementChild?.shadowRoot;const location=root?.querySelector('.igv-navbar-genomic-location'),zoom=root?.querySelector('[class^=igv-zoom-widget]');return !!location&&!!zoom&&[location,zoom].every(n=>getComputedStyle(n).display==='none')}"), "Duplicate native locus controls are hidden")
                 check(page.get_by_text("Select Tracks", exact=True).is_visible(), "IGV track display tools remain available")
                 page.locator('#igv-chromosome').select_option('1')
                 probe.wait("NewPatIGV.getNavigation().chromosome==='1'")
@@ -980,7 +1050,7 @@ def run_verification(report_path, executable):
                 verify_grouped_reports(page, picker, report_path.parent, evidence, check)
                 verify_report_igv_capture(page, app, check)
                 verify_fetal_sex_form(page, probe, picker, check, directory)
-                verify_fetal_sex_from_bam(page, probe, picker, check, directory)
+                verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_path.parent, evidence)
                 verify_archive_pages(page, probe, service, methods, check)
                 check(not evidence["external_requests"], "All browser resources and genomic byte ranges stay on the local service")
                 check(not evidence["errors"], "No JavaScript exceptions or unexpected browser console errors")

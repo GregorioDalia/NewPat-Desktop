@@ -110,7 +110,19 @@
 
   function message(code) { return TEXT[code][language === 'en' ? 1 : 0]; }
   function fail(code, cause) {
-    const error = new Error(message(code));
+    let detail = message(code);
+    if (code === 'load' && Number.isInteger(cause?.status) && cause.status >= 400 && cause.status < 600) {
+      // xhr error messages contain the session's private resource URL.
+      const status = cause.status;
+      if (status === 409) {
+        detail = language === 'en' ? 'The local viewer could not confirm the identity of a file (HTTP 409). Reopen the reference and its index.'
+          : 'Il visualizzatore locale non ha potuto confermare l’identità di un file (HTTP 409). Riapri il riferimento e il suo indice.';
+      } else {
+        detail = language === 'en' ? `The viewer could not read a local file (HTTP ${status}). Check the selected files and their indexes.`
+          : `Il visualizzatore non ha potuto leggere un file locale (HTTP ${status}). Verifica i file selezionati e i relativi indici.`;
+      }
+    }
+    const error = new Error(detail);
     error.code = 'igv_' + code;
     if (cause) error.cause = cause;
     return error;
@@ -256,10 +268,11 @@
       chromosomes = []; history = []; wasDragging = false; restoringHistory = false;
       navigationQueue = Promise.resolve();
       currentReference = null; currentSources.clear(); notifyNavigation();
-      container.replaceChildren();
-      const before = new Set(global.igv.getAllBrowsers ? global.igv.getAllBrowsers() : []);
+      // IGV owns this child's shadow DOM. The outer container also displays errors.
+      const host = container.ownerDocument.createElement('div');
+      container.replaceChildren(host);
       try {
-        const instance = await global.igv.createBrowser(container, {
+        const instance = await global.igv.createBrowser(host, {
           reference, tracks, ...(locus ? {locus} : {}),
           loadDefaultGenomes: false, genomeList: [], search: false,
           queryParametersSupported: false, enableWebSocket: false,
@@ -270,7 +283,7 @@
         });
         if (ticket !== generation) { global.igv.removeBrowser(instance); return null; }
         browser = instance;
-        configureNavigation(container);
+        configureNavigation(host);
         currentReference = {id: reference.id, name: reference.name};
         currentSources = new Map(tracks.map(track => [track.id, {id: track.id, name: track.name, type: track.type, format: track.format}]));
         refreshMenus(instance);
@@ -284,11 +297,10 @@
         recordNavigation(instance);
         return instance;
       } catch (error) {
-        // createBrowser registers its instance before reading FASTA/indices.
-        // Dispose that half-created instance so failed files leave no stale view.
-        if (global.igv.getAllBrowsers) for (const instance of global.igv.getAllBrowsers()) {
-          if (!before.has(instance)) global.igv.removeBrowser(instance);
-        }
+        // createBrowser registers its instance before reading the FAI. Each
+        // window has one viewer; report capture runs IGV in a separate iframe.
+        browser = null;
+        try { global.igv.removeAllBrowsers(); } catch { /* An incomplete instance may also fail to dispose. */ }
         container.replaceChildren();
         throw fail('load', error);
       }
