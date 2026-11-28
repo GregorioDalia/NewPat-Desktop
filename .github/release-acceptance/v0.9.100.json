@@ -1,0 +1,2517 @@
+{
+  "schema_version": 7,
+  "version": "0.9.100",
+  "source_commit": "9bdfcc6fa65c890a4d2673d312012220412230a2",
+  "installer_manifest_sha256": "55e6f5f00daf35c3ffcd753cad71d29fdb564028e4f32b4a8a00f0d027213e49",
+  "scientific_archive_sha256": "5894aa63053fc3e6094cfc9587f47ab0b6bd887fbdb021ad8983a085eb9ad76e",
+  "windows_installer_sha256": "073e8d04dca6f51aeff53475f51fcfa06ddc1a779bf2e5db77284d668df14ab3",
+  "linux_installer_sha256": "9ca30185c299de73c108ce6828383f8eb432d4af165e463a8a43d0e73fc16d1d",
+  "macos_arm64_installer_sha256": "58aa72ac97a8c855b374a1ab0bef11e42689f85844051bd4a3839608f580c060",
+  "macos_x86_64_installer_sha256": "46168aeecac61f36f4633f33797e8cb288d351c8b03e8e165801a6ac788aec12",
+  "windows_zip_sha256": "f9fd1fa3b9f54790b75ef29ec8d447785988d58263a37148eae4c28b06c96d8c",
+  "windows_payload_sha256": "773a295493ff86c29aba6a3422b61bdf188f5ed19e54142ab745b4eaf56bafe0",
+  "build_run_id": 46177708909,
+  "decision": "accepted-for-research",
+  "scope": "pre-1.0-research",
+  "review": {
+    "reviewer": "Codex (authorized by GregorioDalia)",
+    "reviewed_at": "2026-11-28T19:29:24Z",
+    "evidence": [
+      "https://github.com/GregorioDalia/NewPat-Desktop/actions/runs/46177708909/attempts/1",
+      "https://github.com/GregorioDalia/NewPat-Desktop/actions/runs/46177708909/job/141089875760",
+      "https://github.com/GregorioDalia/NewPat-Desktop/actions/runs/46177708909/job/141082681806",
+      "https://github.com/GregorioDalia/NewPat-Desktop/actions/runs/46177708909/job/141080167409",
+      "https://github.com/GregorioDalia/NewPat-Desktop/blob/9bdfcc6fa65c890a4d2673d312012220412230a2/docs/RELEASE_0.9.100.md",
+      "https://github.com/GregorioDalia/NewPat-Desktop/pull/90"
+    ]
+  },
+  "observed_baseline": {
+    "source_commit": "d19e6bf58941a349d26d2f32ebb79bd24b6b7fcc",
+    "observations": [
+      "installation_ready",
+      "runtime_diagnostics",
+      "scientific_self_tests",
+      "dnp_sample_analysis",
+      "automatic_workflow_sample_analysis"
+    ],
+    "evidence": [
+      "https://github.com/GregorioDalia/nipat-desktop/blob/ea7029742afcb3e376968e1d360202915fa88248/docs/AUDIT_0.8.70.md",
+      "https://github.com/GregorioDalia/nipat-desktop/releases/tag/v0.8.60",
+      "https://github.com/GregorioDalia/NewPat-Desktop/blob/9bdfcc6fa65c890a4d2673d312012220412230a2/.github/release-acceptance/v0.9.10.json",
+      "https://github.com/GregorioDalia/NewPat-Desktop/actions/runs/46177708909/job/141080066834"
+    ],
+    "role": "historical-platform-evidence",
+    "source_comparison_scope": "reviewed-operative-changes-with-versioned-scientific-models-v1"
+  },
+  "reviewed_source_changes": [
+    {
+      "path": ".gitattributes",
+      "before_sha256": "ff8773624aea67988f16c74bd4a9d924ebc0dee0e4a0f3b4334a585172b57e5e",
+      "after_sha256": "4c4c629da2850fadd9f40a653c4672eaa9e6d16b0057543e83f17c8820d74921"
+    },
+    {
+      "path": ".gitignore",
+      "before_sha256": "39716ec010d281b5ac52c11e91167d0845732b6322436f4c92940e6d1ecec03b",
+      "after_sha256": "49a6bacb19c9cac674213a4987cc533f89465dcac2f8539840f711c287b3bbdc"
+    },
+    {
+      "path": "1_SETUP.cmd",
+      "before_sha256": "84243b80a6e6bd78c02a8c2678ff61a0f62159fa06bcde91ab74c22ea9f79023",
+      "after_sha256": "c9eb0fa6557ab95e4fce984b3982ce885edddedfb3f634fbce2c764d6205d659"
+    },
+    {
+      "path": "2_AVVIA.cmd",
+      "before_sha256": "34c5180ed8cbe4978a7dda761b961ddb276d18d7c6204ac90836a5ca60e60474",
+      "after_sha256": null
+    },
+    {
+      "path": "2_LAUNCH.cmd",
+      "before_sha256": null,
+      "after_sha256": "c4adb101c687c7b8a8fcbb77b1cff705e9477ae6a1d6ffb6e1ef2c1e39d82884"
+    },
+    {
+      "path": "assets/branding/build_assets.py",
+      "before_sha256": "df5403a430ecb2d28959e0ccda39f6843711df558a86be75dec59c423db7d276",
+      "after_sha256": "aae647278700dd63b973744fee3b96e74a4da1f594b0548d0d0a4f79fe28d5c4"
+    },
+    {
+      "path": "assets/branding/newpat-app-icon-small.svg",
+      "before_sha256": null,
+      "after_sha256": "5bd5c1ce6c6651bb7006eb8ff1b935afb9601bda0e66f0c966943e93aa2043c1"
+    },
+    {
+      "path": "assets/branding/newpat-app-icon.svg",
+      "before_sha256": null,
+      "after_sha256": "d81400771fc1a7365531d20916c60f355a3ab265d3e278ab5b13f378e7c68d18"
+    },
+    {
+      "path": "assets/branding/newpat-icon-small.png",
+      "before_sha256": null,
+      "after_sha256": "2476f600ce3ded3503849848919f33a598979eaf896763f42693ea3e4eeb5001"
+    },
+    {
+      "path": "assets/branding/newpat-icon.ico",
+      "before_sha256": null,
+      "after_sha256": "2db6ae77fb3b69fb173325903b333d5390b05694fb5f1d3d460c15853ca10a5f"
+    },
+    {
+      "path": "assets/branding/newpat-icon.png",
+      "before_sha256": null,
+      "after_sha256": "d92246580771f9ae7caf06c958cd5fcd0f358a1467462a2bcca8682030f5660a"
+    },
+    {
+      "path": "assets/branding/newpat-logo-dark.svg",
+      "before_sha256": null,
+      "after_sha256": "d1bc52c6a585896588d5c73cb76a6cb6028bd35c5e7b75ec554b491909df8064"
+    },
+    {
+      "path": "assets/branding/newpat-logo.svg",
+      "before_sha256": null,
+      "after_sha256": "f56228450a169018e5596a8c996655c193fd9d0d7a751b8e8a9f684abc0a767c"
+    },
+    {
+      "path": "assets/branding/newpat-symbol.svg",
+      "before_sha256": null,
+      "after_sha256": "515f04a41f1db63162aa0024439f35ac0b5c25c1124eb80224527e581bcf1efb"
+    },
+    {
+      "path": "assets/branding/nipat-icon.ico",
+      "before_sha256": "806a0cd235e52b861c05f75ce37b41c1dbb6ca99e14fddad8b1175372f05643c",
+      "after_sha256": null
+    },
+    {
+      "path": "assets/branding/nipat-icon.png",
+      "before_sha256": "719ad87315df9bc0587d267d28c17e3186f95237030414850545de0bbfd21847",
+      "after_sha256": null
+    },
+    {
+      "path": "assets/branding/nipat-logo-dark.svg",
+      "before_sha256": "3919509cdbe809e9b4ac8cc0d9e676938197677f1640af060908a32c2ed3183e",
+      "after_sha256": null
+    },
+    {
+      "path": "assets/branding/nipat-logo.svg",
+      "before_sha256": "4f2a0d9367575529c91057870248f14fdc95727ffcba8723bb49d0fd24b7e125",
+      "after_sha256": null
+    },
+    {
+      "path": "assets/branding/nipat-symbol.svg",
+      "before_sha256": "9b7d1c27daa9e952ff2807e528f5bb18166e2674af068075be1ffbf46b9ce967",
+      "after_sha256": null
+    },
+    {
+      "path": "compose.yaml",
+      "before_sha256": "3f2c4107e2cb4c350675e57309b8f1409d8bcce3b699c72fe361ed0638b1ebd8",
+      "after_sha256": "74077aecb6a2294c213146a7d72e57d82e1f63f85dc95681b2abead0e0c89987"
+    },
+    {
+      "path": "config/defaults.toml",
+      "before_sha256": "73d53b704a2571177816fc0ca1bca997070fc6da31bbc8672a72a93a090a5f28",
+      "after_sha256": "e53d6990730a457c4282c1c0043bc7fd913c8f1d96902ae0fd2603684705047a"
+    },
+    {
+      "path": "docker/scientific-runtime/Dockerfile",
+      "before_sha256": "7328efff0bf8058a3f9a0100e620372b39810a5ef1e6b34ec71f3470f96a0539",
+      "after_sha256": "0c614ca66e9e32d4f6899d09ea2def7c7a59d5a51fd5e04c2f70f2cd83770a43"
+    },
+    {
+      "path": "docker/scientific-runtime/verify-packages.R",
+      "before_sha256": "ef30c69555f6871f7c38c89baba5b52e1ef7d82fd02aaf206ae4568e2f686af7",
+      "after_sha256": "77f179e6cb711ce4a0480c82dc466a397187b0154553efa0b523ecf895a574bb"
+    },
+    {
+      "path": "docs/validation/0.8.12-rootless.json",
+      "before_sha256": "42542aca3dba157ee2c18050d26711d88c0c53e52d02d8046456ee28d7538677",
+      "after_sha256": null
+    },
+    {
+      "path": "docs/validation/0.8.13-rootless.json",
+      "before_sha256": "80af66a574e503e5df59caa9f1ddc50043c626499adc4814befe54fafe6c966d",
+      "after_sha256": null
+    },
+    {
+      "path": "docs/validation/0.8.14-microbenchmarks.json",
+      "before_sha256": "a9c6e5c2810e9f258baa13853121904e599b54ca0765a01dfe0eb7081c8823ba",
+      "after_sha256": null
+    },
+    {
+      "path": "docs/validation/0.8.14-rootless.json",
+      "before_sha256": "a5174636efd5c8499b036278257d0daf238ddabc80b6ebbc3035f9cd48b6d144",
+      "after_sha256": null
+    },
+    {
+      "path": "docs/validation/0.8.50-development.json",
+      "before_sha256": "7a18a818eb846b46157deb0fdeda0fa1e0e901f66736fa86e5cd83d72aa8b15e",
+      "after_sha256": null
+    },
+    {
+      "path": "docs/validation/0.9.10-apple-silicon-timing.json",
+      "before_sha256": null,
+      "after_sha256": "f025a1a735fc0accc4cf02707678c41360d4e553dc205601b9c573c5167d0d29"
+    },
+    {
+      "path": "engine/main.py",
+      "before_sha256": "5667313e61ee8f13eedc026e0fd374f98a96fc6a852f77f234d53ff215417532",
+      "after_sha256": "9a6a7fcccf258c08b5a0f5c4385c9fc7c87bd45911a497facf08252992530f4e"
+    },
+    {
+      "path": "examples/newpat-synthetic-trio.zip",
+      "before_sha256": null,
+      "after_sha256": "f1a5b1aa51664982e93f9954e8d936758f251ab985020c9c0a09e8f855280ff7"
+    },
+    {
+      "path": "examples/newpat-synthetic-trio.zip.sha256",
+      "before_sha256": null,
+      "after_sha256": "2ca14e9cbf70f292e3618252e754c740ae0758ca49e4d2d699a89ed27587f7b6"
+    },
+    {
+      "path": "installer/linux/launch.py",
+      "before_sha256": "251ce2f17aaff1f8c97f3bb7514d4f5f4ca9845c46e7767bfdcf322ea5d2d07d",
+      "after_sha256": "6d69e5d5f92dea5985309a596088d4d61164fd1900bd3b2633f369db5bf8090b"
+    },
+    {
+      "path": "installer/macos/NIPAT.command",
+      "before_sha256": "d39042dcee80eeca4f05f0bd253a426ce069bc6fea3e184fe6918ac569876072",
+      "after_sha256": null
+    },
+    {
+      "path": "installer/macos/NewPat.command",
+      "before_sha256": null,
+      "after_sha256": "d3f885695ff82c9f8852d162aefbd1dfa626dc7f19e861ab951da98b9900dc43"
+    },
+    {
+      "path": "installer/macos/Run-Mac-Comparison.command",
+      "before_sha256": null,
+      "after_sha256": "cf8fcdad03e99686c18534b81972d9cccfcf6b9fecf3241b0a83778995666ad2"
+    },
+    {
+      "path": "installer/macos/launch.py",
+      "before_sha256": "7dbb3d810ae7c5e9d400f25f66a2db922b7331d573b99acdb91f8a4a3247507b",
+      "after_sha256": "ac8aafb845562fb6ed99d920796243a9dddfd974323bc2318ff7c8a7bca74899"
+    },
+    {
+      "path": "installer/macos/launcher.c",
+      "before_sha256": "4fb401bd27e93550b445930aa39f2d5a793418c2503ae66e73e0ccb515f79424",
+      "after_sha256": "76e474539ab3c86bed02bdb62fab26e9e088035ac6d34678f759ba2f65e1e11d"
+    },
+    {
+      "path": "installer/macos/package-guard.c",
+      "before_sha256": "944da94994d8e04f0c89a7b8dc3d545e4ef15f1806b42fb5efc2a6f22dcd9208",
+      "after_sha256": "f940c6c64e4d5b314e04e3442918077a80e4dc151e1b7b444b50ca17f9b91b08"
+    },
+    {
+      "path": "installer/runtime/Dockerfile",
+      "before_sha256": "dedbf8460acf92a1648555fe6b0dfdc3e0a649ddb0799c61f0352e69bc6783fb",
+      "after_sha256": "ba0723d6c8dc122f34eb8f1ce6ed259d584ae4578ca93cc89fdd492b8254f679"
+    },
+    {
+      "path": "installer/runtime/component.py",
+      "before_sha256": "7b1971920a0b38fba02d43c9ff605009cf2fa11c8577f0fa3ea60f31cca512ad",
+      "after_sha256": "42e644520e4238d5fdee2b01d9b17ef426a9f60927d568f9567ee09c94e35583"
+    },
+    {
+      "path": "installer/runtime/newpat-engine",
+      "before_sha256": null,
+      "after_sha256": "f6c88481b96f21aeebfc27574d448a63be54b0f11835ccd15bf32bb8f6584ec4"
+    },
+    {
+      "path": "installer/runtime/nipat-engine",
+      "before_sha256": "180417dbfb790388ebfd37f177374e767ab0f5db7d4adca168cc45e626c77af0",
+      "after_sha256": null
+    },
+    {
+      "path": "installer/runtime/write-provenance.py",
+      "before_sha256": "65d65acc38e198c2cff352df396120b5fb49d326755005b36d3b044339d2f1a0",
+      "after_sha256": "e610a29a9b157ccae8869234a8cc64698bb3a3b23be134374686d508e962eed1"
+    },
+    {
+      "path": "installer/windows/ActivityNative.cs",
+      "before_sha256": "1e51148137047ec2dc999508e93f2a13099261b7a70f6a2efa9dd0d41d50492c",
+      "after_sha256": null
+    },
+    {
+      "path": "installer/windows/EnableWsl.cs",
+      "before_sha256": "7b4e3d59754608d3269559b85d709e3c4d1d5c758c2e4a22153d31993727f2ad",
+      "after_sha256": null
+    },
+    {
+      "path": "installer/windows/EnableWsl.manifest",
+      "before_sha256": "6fe3ed5de7a152d78522faf6ceae46817d353dd092c39178d06c4eeb46ec645b",
+      "after_sha256": null
+    },
+    {
+      "path": "installer/windows/NIPAT.iss",
+      "before_sha256": "b14f6b8b88c5e6f8c823d93ae6de8c592940df26c4a3a2f7ddb1bbdb8b244589",
+      "after_sha256": null
+    },
+    {
+      "path": "installer/windows/NewPat.iss",
+      "before_sha256": null,
+      "after_sha256": "fb590e1b98964957ce20bb9ce7e93a49a8ec705e3fd97242ec580b800632c55b"
+    },
+    {
+      "path": "installer/windows/NewPatLauncher.cs",
+      "before_sha256": null,
+      "after_sha256": "a40ae54a3eda36e25f4bd6cca8dac559de539c458aba8c9f2b56f035bf904ef1"
+    },
+    {
+      "path": "installer/windows/NewPatLauncher.manifest",
+      "before_sha256": null,
+      "after_sha256": "51d2afd1f69956b1ce89217e8a4856728cc0ac69864566d3cccbdc0cbd15b3f3"
+    },
+    {
+      "path": "installer/windows/NipatLauncher.cs",
+      "before_sha256": "e3c0b2da393691ec5b6510e2aec9b094e90a574d1fcbf3b0b01e53aab6682345",
+      "after_sha256": null
+    },
+    {
+      "path": "installer/windows/NipatLauncher.manifest",
+      "before_sha256": "247914adc5a0b12c37fc1c119e0de330b021857d5e479466ce37da1e47ba7fd3",
+      "after_sha256": null
+    },
+    {
+      "path": "installer/windows/activity-lock.ps1",
+      "before_sha256": "87df878590c018ace5679a1503a5912c582ca195b3da404329d54585c5f95118",
+      "after_sha256": "5d172834c7fc3f55c11128ede27d4a92ff91e4dfb6ec65e7a81d1a65ac99f4c6"
+    },
+    {
+      "path": "installer/windows/bootstrap-common.ps1",
+      "before_sha256": "150671b1e1a037e87b830eb84218a245d666a18c0bba6ec364701834367580b6",
+      "after_sha256": "a9a470704f28ee938a88c0ac491c9b5cb62f441635bfdc7881c8b6c1288bc5df"
+    },
+    {
+      "path": "installer/windows/bootstrap-migration.ps1",
+      "before_sha256": "4e572c14f7160287d0363fa3fef9e50993d70f7c3d1f291f9b490a7346583992",
+      "after_sha256": "588e5005598ca0b857789b1816b6f14e0f810b27bc5f11380459ab82223b2704"
+    },
+    {
+      "path": "installer/windows/bootstrap-profile.iss",
+      "before_sha256": null,
+      "after_sha256": "b4acaf75ec9391ab1d4669acc28b6d3f00e71df11b18e45630c3e9f54cf34c1c"
+    },
+    {
+      "path": "installer/windows/bootstrap.ps1",
+      "before_sha256": "f701c08f95a01471d2831d4d5ed0ebf3485d2e505b09ed8262b2f34267b05ec1",
+      "after_sha256": "336caf6340f852f5d59bd21202453663b75ae54a933973b4351a62d599e08354"
+    },
+    {
+      "path": "installer/windows/bootstrap_download.py",
+      "before_sha256": null,
+      "after_sha256": "c73b4d1e5fdb39f5c2d7db6bbc21520ab22f2f3458574a05c4bd737b3e379978"
+    },
+    {
+      "path": "installer/windows/build-compiler.ps1",
+      "before_sha256": "770c18911bc850121c2a27014d024c1811b6f4ad56056e87013977ab12aeeff9",
+      "after_sha256": "b365d19b80510bd77ba0018bb2b41bef60c0ec02a557d97c39327a7a1e9dfdf1"
+    },
+    {
+      "path": "installer/windows/build-launcher.ps1",
+      "before_sha256": "33a32c2a47f89c79b2d84d6279c581ea2035f9b2e1a54fdb0e5273f7a7285569",
+      "after_sha256": "39253114a6dd4ac54966ace88d03e5d70148996d83323a9b5d986d961081dc09"
+    },
+    {
+      "path": "installer/windows/build-native.ps1",
+      "before_sha256": "a572c99b509b192850d3aecf74665f1fb8c117e8b24649a4dc007ef98d1d6440",
+      "after_sha256": null
+    },
+    {
+      "path": "installer/windows/build-wsl-helper.ps1",
+      "before_sha256": "59b93053c473f311f49b717900ba8ee8db82ca6da6729c4445671300b8512ba0",
+      "after_sha256": null
+    },
+    {
+      "path": "installer/windows/collect-windows-security.ps1",
+      "before_sha256": "f0824ce66c94711d6b0d19bebb3ac04317d91430bd50e71d5e8287742c4e902d",
+      "after_sha256": "a2d3d0c91b10eaf4242ebf09252f0f0f5107099ef59dd8ccd97f6ce7fdff0d16"
+    },
+    {
+      "path": "installer/windows/desktop_payload.py",
+      "before_sha256": null,
+      "after_sha256": "19a77b61ab7d0e6f063e25ff89624a8b34c14c08512cb4783f692073ba4c22c7"
+    },
+    {
+      "path": "installer/windows/install-layout.ps1",
+      "before_sha256": "941e577850e35620aa68abb9dec5e21777ba3ea295d4cc2da492a55b3096cbb2",
+      "after_sha256": "02bb6cea451915bab1e327332a6d21d97000502a72b5b2fea2781ef262e2943e"
+    },
+    {
+      "path": "installer/windows/install-profile.json",
+      "before_sha256": "2a1d18ca9af6b9b044f34d8a86e435c54af238dda8d4a51e13b1d6890a5e7c52",
+      "after_sha256": "1bc12b23af90d9ece7a94d66f13be15be3edb8be0f5b1b2b1804b9e675292ea2"
+    },
+    {
+      "path": "installer/windows/install-profile.ps1",
+      "before_sha256": "08b94b29f54a41c08d8780e69ab67d4ee560dfdd4e4793da05bcf317149a6cbb",
+      "after_sha256": "37fb04d674f7cd0692dbf4b86d2dca3db5e2f67e2b598934328a293ad8f1319b"
+    },
+    {
+      "path": "installer/windows/install-testing.ps1",
+      "before_sha256": null,
+      "after_sha256": "655fd8b7ccb49d0ec26fd4d47dd934bae350fb7e11504d9fb011b6bea8078a1d"
+    },
+    {
+      "path": "installer/windows/install-zip.ps1",
+      "before_sha256": null,
+      "after_sha256": "d9a04750f3c1ec33e9ec80a29c8ddde9a7dc2d08a269ed0e2068917d2f3bccad"
+    },
+    {
+      "path": "installer/windows/launch.ps1",
+      "before_sha256": "0dbb56667ec143869f2ba1977966d6e4fbb1063d95025667f661bf52c59e52f5",
+      "after_sha256": "3e94c6b8a3dcca4f43cbe18a8f38088735590da2701b59c5bab23e31eb23f3cc"
+    },
+    {
+      "path": "installer/windows/launcher-version.txt",
+      "before_sha256": null,
+      "after_sha256": "d0a8532cee9a114b8d2dff47de4e675f077aea9137f6958fb5264c1096630e6d"
+    },
+    {
+      "path": "installer/windows/maintenance.ps1",
+      "before_sha256": "6f45df0eab722feaef13a415efa5f768964633a60398a94e2984c6021971eed4",
+      "after_sha256": "cd964a065cfeb412e4293ec73ce00a74a7d6c14e7af888e3da0dd84e84ba89f1"
+    },
+    {
+      "path": "installer/windows/repair-installation.ps1",
+      "before_sha256": "8a98e7335757ce8a4be912b6d08ae13b6670396a00d6a04c1dbb40f15efd6851",
+      "after_sha256": "68b8b0bf071f7b90a6440b62ca93b85ea6d57b48219f0358e955ea8385b425bd"
+    },
+    {
+      "path": "installer/windows/test-activity-lock.ps1",
+      "before_sha256": "04aecfbd5440675de6140a53c3aea1c388411dabd359e13b44f2535c32f09948",
+      "after_sha256": "66321c97872ce955118a4235b9f1daa1d63462736f73241798a4497cf7b30659"
+    },
+    {
+      "path": "installer/windows/test-bootstrap.ps1",
+      "before_sha256": "43a1871cfcaf6e8ec35010091f19da071009a060e142610cb39872716d5faa10",
+      "after_sha256": "826e4ea6c995ec0c578fb4edcd896a4b84ca5b71d99e3ca41d5524167802eb35"
+    },
+    {
+      "path": "installer/windows/test-compiled-installer.ps1",
+      "before_sha256": "cbf126130889a1c18a003691b317701859cab8c377767111b347d7dc70a2ea66",
+      "after_sha256": "3ea6c088d22ccee4268953d6506bdd1234a89faf36f60fb4bff21e9e17359f1f"
+    },
+    {
+      "path": "installer/windows/test-install-layout.ps1",
+      "before_sha256": "02b6f9318f9387dbd004bc59d90d7c9b4e83fbc2a695fe4ccdddfab23d30e04f",
+      "after_sha256": "c44bdd09cec1f6a329acb5d3dd3358e1c10904d1aa292d064abf55d2f2f9c67d"
+    },
+    {
+      "path": "installer/windows/test-installer-layout.ps1",
+      "before_sha256": "71793d5eda856d33393ad806f63debaf58d873179d00690b5bf30fcab45b06ac",
+      "after_sha256": "86603558e23de62c6e2c01ecfb5800f2f3066ff0f6ffc2f59a1b61e6a2b37415"
+    },
+    {
+      "path": "installer/windows/test-launcher.ps1",
+      "before_sha256": "0cbd78a73f023ecfe1d7d086ae41f012f0d6b3ba2eb02a9e4649052372fd42f1",
+      "after_sha256": "94400510d7824da936616c56433dbd608179edce81f4f221fa073a0fe96cc2c8"
+    },
+    {
+      "path": "installer/windows/test-maintenance.ps1",
+      "before_sha256": "3d37528c66284ec9b88bc3c5697a99ecfd1456764ae8133712500f71eb8d292c",
+      "after_sha256": "635f4a63f4a58b576a0536d9572daa1b0e71aad53b18304110155f9acfdfbc90"
+    },
+    {
+      "path": "installer/windows/test-migration.ps1",
+      "before_sha256": "238d50431db04adb179cc0e46c8ed0501ce9bb13016fd30a686beea1b619dbf7",
+      "after_sha256": "37f90e96bcfaca33892dbb82ffd92cd00714bb59c5eb6a7915078bcda6046bfe"
+    },
+    {
+      "path": "installer/windows/test-native-build.ps1",
+      "before_sha256": "2a8785ec7773b706f43be9917c6ddaa63a97d49db9a07ee77f9ca3847ed0f885",
+      "after_sha256": null
+    },
+    {
+      "path": "installer/windows/test-packaged-client.ps1",
+      "before_sha256": "7675f4530c855c89fda5e841ad24cf072f4bcc124e3144d172d0f21604aa99de",
+      "after_sha256": "e64ec7ce585f06a62277f561a225c42f337b417d04ede782d46779e6533f0907"
+    },
+    {
+      "path": "installer/windows/test-repair-installation.ps1",
+      "before_sha256": "bf4e54afd15c6dbf4861d51d06772cc2e51cd3ca5deabbf8fe57facad73a83b3",
+      "after_sha256": "e1e15d6b1a39443255dfccfd11d0b8de26fc999904db2d0e2125f52e61d4515e"
+    },
+    {
+      "path": "installer/windows/test-runtime-image.ps1",
+      "before_sha256": "7f8d38df1358d06c88be4166f3fc716a802d189e8f8999645a5a7a4546299ddd",
+      "after_sha256": "8dd8b437cac9dfcb495e139e053ccf48fa5088414beecb23487b5e86cf924b56"
+    },
+    {
+      "path": "installer/windows/test-scientific-image.ps1",
+      "before_sha256": "73685f1b8c9eebc81e8b9885213deaaf66d7814f4f19f257fa0cbe196e866de3",
+      "after_sha256": "42df8ae72f9475a7e5b22175c502596a83c3d1adb30aff4598ac87c5ebf337e5"
+    },
+    {
+      "path": "installer/windows/test-testing-install.ps1",
+      "before_sha256": null,
+      "after_sha256": "5c4dc11ffa7e0e6cfbb3c16d64e3c616ae3c150289eec03b5c7fb8a15d6ce11f"
+    },
+    {
+      "path": "installer/windows/test-uninstall.ps1",
+      "before_sha256": "997632f77e1b1a434a738b61ed670c372329dfe1d3550bd9955dc034933c6f7d",
+      "after_sha256": "dd9ee62b981f23ebf20c5780b25cfefdf6965c81a0972b9ce82761225d677908"
+    },
+    {
+      "path": "installer/windows/test-update-handoff.ps1",
+      "before_sha256": "0fe6f4c2dacd8811b0a88c98d0d1a83aeb6701144669972102ead01f7448acd2",
+      "after_sha256": "ef1faa2dced9fbbb52d20f687337c58ccc317315bdc1713805cdeed84c01b285"
+    },
+    {
+      "path": "installer/windows/test-windows-environment.ps1",
+      "before_sha256": "c6a90cbb1a3d19150a685cf477318fc1dc49d896d0e8c4c53adbbe46b8ad4e3e",
+      "after_sha256": "1d8239462061caf212fae1ce6b4855f50224f6dbe0f836cdb04081f05bdea73e"
+    },
+    {
+      "path": "installer/windows/test-zip-install.ps1",
+      "before_sha256": null,
+      "after_sha256": "b07c5d49768d17b3f3acc627f7cebea84518d5a6e5aa883c1de888258c3b2c47"
+    },
+    {
+      "path": "installer/windows/test-zip-package.ps1",
+      "before_sha256": null,
+      "after_sha256": "7f9c84af7f6bfc2cf7953754a06cbc24e31c69758fbb204abf99b14754c8657a"
+    },
+    {
+      "path": "installer/windows/testing-install.cmd",
+      "before_sha256": null,
+      "after_sha256": "4426fefdf8aa4c3786131fbd9fe5938598728323b21f79a7aed5877e02e5dfbb"
+    },
+    {
+      "path": "installer/windows/testing-readme.txt",
+      "before_sha256": null,
+      "after_sha256": "821e04fb38ce4e54091d9aab6791ea0f49cf39b5a70b169919e546f6d0436507"
+    },
+    {
+      "path": "installer/windows/testing_package.py",
+      "before_sha256": null,
+      "after_sha256": "3a43d339d1c43bb06d7d5bd02ef8a50b2863221fbebbd5baeaf4e45bf9c4fd5f"
+    },
+    {
+      "path": "installer/windows/uninstall-runtime.ps1",
+      "before_sha256": "eaa1e571300509c3c2ba0dfc59e1a5645b03c094c723efc9bf4a17d15dd87248",
+      "after_sha256": "2644c4b466b1c39b2985fa415fa077f24d213b02b64fcd62fb3d350da28962de"
+    },
+    {
+      "path": "installer/windows/update-handoff.ps1",
+      "before_sha256": "8a66b9befc9fe6bcf7924a8e4213a8832f72bb82b1303b68f75e3cf98b6faacc",
+      "after_sha256": "bfa02a395fe4b56eae5b941e1665a2829b9e044bfb99624b5d93e0641255c3dd"
+    },
+    {
+      "path": "installer/windows/validate-install-layout.ps1",
+      "before_sha256": "0d827efd80374a5eff000e2516653f9e5e7ed2428f7b35e7af64e5a086f06d37",
+      "after_sha256": "24d2c82daf4409fb9a2d907305865a6395285456945e163a2c35e2d4049eaa4a"
+    },
+    {
+      "path": "installer/windows/zip-common.ps1",
+      "before_sha256": null,
+      "after_sha256": "5b3260450e4b47d26207cb072df59e5b376631eea9a2217eb4dbb71c2924b96b"
+    },
+    {
+      "path": "installer/windows/zip-entry.ps1",
+      "before_sha256": null,
+      "after_sha256": "b9bc03bb4205040175c130756d402984e7bf2ca2193a25372d5277087d92493e"
+    },
+    {
+      "path": "installer/windows/zip-install.cmd",
+      "before_sha256": null,
+      "after_sha256": "e1e904f2fe1087925fb9654f9eed1723ab6432305c62b403fc579c2511e971ce"
+    },
+    {
+      "path": "installer/windows/zip-readme.txt",
+      "before_sha256": null,
+      "after_sha256": "e7c77917055058aee3814a40c7abbec2c3e529b40543c0cafcaa4d5bc16761e8"
+    },
+    {
+      "path": "installer/windows/zip_package.py",
+      "before_sha256": null,
+      "after_sha256": "6dd2c48ba5915cd262007f047b5d70f792bb58e89120da9fc94be1d5eee12465"
+    },
+    {
+      "path": "newpat.cmd",
+      "before_sha256": null,
+      "after_sha256": "70ec4cda1e6f988af3671e7be9195ba9a340d41cd87af355b04950813c053970"
+    },
+    {
+      "path": "nipat.cmd",
+      "before_sha256": "70ec4cda1e6f988af3671e7be9195ba9a340d41cd87af355b04950813c053970",
+      "after_sha256": null
+    },
+    {
+      "path": "pyproject.toml",
+      "before_sha256": "b3868e9837eb0decc5e2002e7b87f3e922751928ffd3c63ae07edb9e5c15cba2",
+      "after_sha256": "4bd439887e10d4d05671376508670636f5963a57f8e7aac712f1eff828f4474e"
+    },
+    {
+      "path": "scientific/SHA256SUMS",
+      "before_sha256": "22500bebef02c717cb8e31abef4963be0a37dc7100849695b303269bae94d5b6",
+      "after_sha256": "193ab78f33f8534d083548fc614ae6e44d4b403e6564a899493e110a6972acc5"
+    },
+    {
+      "path": "scientific/vendor/DNPcall/DNPcall.R",
+      "before_sha256": "4904721e258190ace5cb0fc7df367c0d6f2f68abfc5d794aea83ed0a43db2088",
+      "after_sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0"
+    },
+    {
+      "path": "scientific/vendor/NEWPAT/CPI_from_cffDNA/cfDNA_CPI_estimator.R",
+      "before_sha256": "d5a7518e5d4b41a2c1b2a780c186595edc617a0963ff7cdb63843f202f1c4f10",
+      "after_sha256": "059b3784eaedf96a5f36a37db9e305eda1b6fa1a1ccdeb38ece3143aede320fd"
+    },
+    {
+      "path": "scientific/vendor/NEWPAT/CPI_postnatal/Postnatal_CPI.R",
+      "before_sha256": "947723633cbd9563fee34d638522fe0edb37498ca0e3eb00aef1b21900f4d10c",
+      "after_sha256": "ad398b6a3ff395bd60df45c70d2db5c76b322e0f608175d31f30179d06d9a490"
+    },
+    {
+      "path": "scientific/vendor/NEWPAT/Fetal_sex/Fetal_sex.R",
+      "before_sha256": null,
+      "after_sha256": "cc4ad06d8d5df9feb021b37264a8b13459e30ec11aad7d77ee9dd0735ba3fd46"
+    },
+    {
+      "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
+      "before_sha256": "e27981da3e4c061068f1d17751e45223674b1a1fa01c177f1c5f858162f62c73",
+      "after_sha256": "a4d2c362b4fa379fbb7bcd35ca304940221232763c9466ed7cb835840eceadb4"
+    },
+    {
+      "path": "scientific/vendor/NEWPAT/contamination/detect_contamination.R",
+      "before_sha256": "3660122faa2a07984ef26c2adbb6c3407928976c634c21fa8574c3630371dca0",
+      "after_sha256": "d9c46923db75b78ca3fa141d33f9473b893106911aa305557435a0a69119acc3"
+    },
+    {
+      "path": "scripts/acceptance/bundle-manifest.json",
+      "before_sha256": "d6c40349c21bd8218ed348fd286ad2279ac9c5088389d661ce24c0e683a07dc2",
+      "after_sha256": "6bf219dc9087cc4ba58b9480748b1aa4e58116344afd15eacef4ddce6a99df41"
+    },
+    {
+      "path": "scripts/acceptance/fixtures.json",
+      "before_sha256": "a820357e9de658e466bb136ecfbed02bb20d5a5b1deb3806c130839b8df86554",
+      "after_sha256": "d594e3884c760630aa19151c4d645c8596d26d0fe9ab4407f3d01a5926d69270"
+    },
+    {
+      "path": "scripts/acceptance/installed_models.py",
+      "before_sha256": "7d5f1aae8faf76b7b7093874d2d644e9ca4f05b91d55cb25a9964bd53acb5b8b",
+      "after_sha256": "d1b5b79e0704af9712a8a8b28a36013c5c534b9b24544637e40ee2faa9870067"
+    },
+    {
+      "path": "scripts/acceptance/installed_suite.py",
+      "before_sha256": "e78178b70af9fe17efb12c3e7a21b2e21515aabd1ab94ef5ea4c1227dbd7631a",
+      "after_sha256": "990826812c31ed96fcd8e76b1258240c0dfd817b683a30191f3a77b8a37faac9"
+    },
+    {
+      "path": "scripts/acceptance/installed_workflows.py",
+      "before_sha256": "985b26f66f9f3ede061485ca4c6c4b677add70ae2f34f0be1dd44963e13d8189",
+      "after_sha256": "025ea39815fd54069da0a609275cac072dfa2487c80d18a13c2a85533e63ff2a"
+    },
+    {
+      "path": "scripts/benchmark_macos_candidate.py",
+      "before_sha256": null,
+      "after_sha256": "098912355245f98cae5b7a585b48dfb9812a4e8607ae3b38d7c745b911507be9"
+    },
+    {
+      "path": "scripts/benchmark_macos_dnp.py",
+      "before_sha256": null,
+      "after_sha256": "da06496649a4c7010666f6043f3983e583f324d262bfd27e49dc693a11601705"
+    },
+    {
+      "path": "scripts/benchmark_workflows.py",
+      "before_sha256": "3b3dd9e3d6e5a1767dce681a26c7f26977a9f40992f7eae21972d0b29bb08025",
+      "after_sha256": "65cd3353a77d69478a7409ab3d219fe825c16bf6aa4c09621312484e4395ed0f"
+    },
+    {
+      "path": "scripts/build_linux_installer.py",
+      "before_sha256": "bc5dc50ab26624b3efd02a52f30592301310eee71d2246953ef58d867a4f0f19",
+      "after_sha256": "69299c863b0176407de3f6a3afe5a1fc41537a3b2972dd4085f144d7fe10c061"
+    },
+    {
+      "path": "scripts/build_macos_installer.py",
+      "before_sha256": "e615428308b2b1ec272d1bfb018c885bd5f217f9032bd4a46f8aee3294abf59e",
+      "after_sha256": "6eb7d2196b0c6979e1ef8c15e071806378b616d730cb81a646966164967d2455"
+    },
+    {
+      "path": "scripts/build_windows_installer_assets.py",
+      "before_sha256": "b62db58a84fb5fdce5d38dfbd74324f0995806dfe577bd22cfa8d68186c179b0",
+      "after_sha256": "d4f7da308ebcf3d6af982d644583ab77bcd03c5885137c63e7774dfe410df6e4"
+    },
+    {
+      "path": "scripts/distribution_support.py",
+      "before_sha256": "bae7b4969275f956c2dcac000b67ada0b4bc2d63db5407ef38edceafe6a0138b",
+      "after_sha256": "d23fcd8b444029619bfd83747a2f7a058c34714ac1033a41ae836a1e0d7c0403"
+    },
+    {
+      "path": "scripts/scientific_worker_evidence.py",
+      "before_sha256": null,
+      "after_sha256": "072b2a3a56ebd2253c5b2c6008bc03b639f58118dd2308aae15525cbc5183d03"
+    },
+    {
+      "path": "scripts/verify_caller_acquisition.py",
+      "before_sha256": null,
+      "after_sha256": "b86a3191ac48a0ab033ad86259b7038fe79e79ecebe0e1ffa50c91930b428288"
+    },
+    {
+      "path": "scripts/verify_contamination_update.py",
+      "before_sha256": "363772980b1c1ea128e582f883a12fcc6612dbe0c2889bb7f3ef2474145e4698",
+      "after_sha256": "6d0d2413a451f9bef2574768840656cfb20915933b9eab7e89d7a15c0dd48c0c"
+    },
+    {
+      "path": "scripts/verify_cpi_engine.py",
+      "before_sha256": "867559c809a9cdebbbebcd3dff4f3313f815c69d5f7f61754f2169fe5c9438ce",
+      "after_sha256": "3a08832d36f625908d545521e69ef621798741dec091b57b8994c59057b5c05e"
+    },
+    {
+      "path": "scripts/verify_cpi_update.py",
+      "before_sha256": "450e31861f62e69bcb8f4259b2f608d0e85130d1ac250274985247bca48b630a",
+      "after_sha256": "4ec4904000cd330df72b82c24e77d4492df1c5402f05ad01e43f742dce37161b"
+    },
+    {
+      "path": "scripts/verify_cpin_update.py",
+      "before_sha256": "22d68e6a0851d1ee1fb00799dc9447bdbffbc17645061ff03deaf7875dab6cbf",
+      "after_sha256": "0e4276ecf1b47e505e664d82abaaf7fe90de145c85d153200ec2ca9d5f074857"
+    },
+    {
+      "path": "scripts/verify_dnp_engine.py",
+      "before_sha256": "e377f83cbbb84e05dd3f76fb02c216918758d2b672c3f208f6bd84a2a4f20e49",
+      "after_sha256": "54c547fa2144d3e9ac965155d49cc9414ff77a1784ad05de8ddb0770a7cf2e09"
+    },
+    {
+      "path": "scripts/verify_engine_package.py",
+      "before_sha256": "14c5bbd78723fbd0dc58090487067b52b1eb82151164c7aa2e479d7f7a8398da",
+      "after_sha256": "68f11d0777bf859732daf42ade5c9a0d0bf30db436d03d97d8882020b2cf3a88"
+    },
+    {
+      "path": "scripts/verify_fetal_sex_update.py",
+      "before_sha256": null,
+      "after_sha256": "64e204b12930e5f822419e08df2e2d3b3529d6101a5bc7618e9d04a87b415095"
+    },
+    {
+      "path": "scripts/verify_five_module_workflow.py",
+      "before_sha256": "e5ee6684b1c0702e18336fb5c694d8490e8747c2d3db6d3f3962241baaf7ca56",
+      "after_sha256": "f675ffd02da6db97c2c5b5c0870203a1b914b0a1ee0193b84b5f48a9f431fd77"
+    },
+    {
+      "path": "scripts/verify_gui_app.py",
+      "before_sha256": null,
+      "after_sha256": "cf29e6be12ebb5e63b4e0a6593784f25ab37efb98090ee52ea367ee6d20f3c92"
+    },
+    {
+      "path": "scripts/verify_gui_distribution.py",
+      "before_sha256": null,
+      "after_sha256": "6dabe6484d71d185ba1f5eb851fe4a124c5b0de1574d89037841976131c6c255"
+    },
+    {
+      "path": "scripts/verify_input_modes.py",
+      "before_sha256": "c07d6199e24b213bcd3b3c1ddbe4966275def0efb3303bc1ba63f824b20baf30",
+      "after_sha256": "e138e8d9747efea47b4d8008985fed21baac6e34a7056dc7fe1989ce9658de50"
+    },
+    {
+      "path": "scripts/verify_linux_dependencies.py",
+      "before_sha256": "4b9c5c816de03318870c3db79901200108323eb66b7bc3345b6a54a0aa822f81",
+      "after_sha256": "47cfab7ee394c08fdacb4aa98176d23e8939723830a3e7cc485b0db716748376"
+    },
+    {
+      "path": "scripts/verify_linux_installer.py",
+      "before_sha256": "5c3fd1439c7e983dd13a981e88aec2d4a5b26a3646e8e670f33afbf85da1f588",
+      "after_sha256": "da95d8454490790bfc9e5883f176c62b4416e7dfde8c13d5cccb6287bc9b504a"
+    },
+    {
+      "path": "scripts/verify_linux_upgrade.py",
+      "before_sha256": "a97fa48a9a4d623388ce90362d4fc89dd8c842a30db334a177c30bcd41e52745",
+      "after_sha256": null
+    },
+    {
+      "path": "scripts/verify_macos_package.py",
+      "before_sha256": "ea4f347190439db9443d1c74141488d9bc555a79a682f5ce10a7c9b4c62f8abc",
+      "after_sha256": "d718e40b86411e7a40e2a886352f784c47b466f66b0d5b7233f34901e9f47c1c"
+    },
+    {
+      "path": "scripts/verify_macos_runtime.py",
+      "before_sha256": "c2d419ddb587365e4aca9e674b83771dddb3411f2ae5201095a8a3db8752bf6d",
+      "after_sha256": "ea5cf0c4abce7181ee989c1ee33c47e16c987b6fd82ecfaa49982dbe0765ced7"
+    },
+    {
+      "path": "scripts/verify_performance.py",
+      "before_sha256": "974452ee8b5010110c322f35f0afd95e65a035d4a6e5defb8e6d1f94691c6886",
+      "after_sha256": "bdbe2e390e077df53a3990c67212e51fc246b99c63cc8ae387e50c8f370815ec"
+    },
+    {
+      "path": "scripts/verify_presentation.py",
+      "before_sha256": "cfacb4e3bd10348959a151cd6c59525f3f26690e6c21854dd918f86e979cb0f3",
+      "after_sha256": "654c37a9bf48a7f12b77d237f46b9ffb46096f3fe0e1dc37c319ba696fae2a0d"
+    },
+    {
+      "path": "scripts/verify_snp_example.py",
+      "before_sha256": "aeaecfac97ee9ec2764278e0860bc44a314a46dac23b32e9ff323d059d2074b1",
+      "after_sha256": "9c31b6c9203b59cb30efef052d506864fcca81a9a1982205d6b1ecabdeab3bd4"
+    },
+    {
+      "path": "scripts/verify_snp_workflow.py",
+      "before_sha256": "2467c8a50c177efdcbe35a1eca05771cf1964b15cc1e449739f957fe52175fe5",
+      "after_sha256": "62a7bef20c26e5424ddbfd312a90b9ba8287860cb73aceca7dcc3eff3f3ec0b3"
+    },
+    {
+      "path": "scripts/verify_windows_payload.py",
+      "before_sha256": "74f6f3a360bf54a6c0f1088d625b1fbb5a6c771b1d11973f992b27561158b37d",
+      "after_sha256": "5d54e29a4e255bf6bd2acf8aa6a9322c1a8e96df2b7efb323099fab86de9ac59"
+    },
+    {
+      "path": "scripts/verify_workflow_execution.py",
+      "before_sha256": "138074650283a264423bb0c8a06b4ffad2f6e25f3d33ebc69fb6bb60dc54376a",
+      "after_sha256": "a3d9e184068c1474cc94dcc60f2e315e060aa73612451b455d91534c7627fa51"
+    },
+    {
+      "path": "scripts/windows/common.ps1",
+      "before_sha256": "1a7b0c5250a7d0789d961b820d09a1c6163d453f3c0719fc2081b35e77437367",
+      "after_sha256": "fa8517047ffd8eb4a5c7449a06701f901219667a2ffa713c83bd9553bf219c0d"
+    },
+    {
+      "path": "scripts/windows/gui-launch.py",
+      "before_sha256": null,
+      "after_sha256": "83005852cab8bda636258426cc68a0a6a7217ef416174c5b4a458b349e7e3bd4"
+    },
+    {
+      "path": "scripts/windows/repair-0850-self-test.ps1",
+      "before_sha256": "06851eccfa325dcd35f86254d96923033b01f163d8d9d7ffe9a8ac33dabbc917",
+      "after_sha256": null
+    },
+    {
+      "path": "scripts/windows/run.ps1",
+      "before_sha256": "4038abee060a05b3483757ccbdbee1f1c3e141ad7c30e52c451f12ac47a40587",
+      "after_sha256": "b5529ac338a4106b4103e91e51904a28606db0bd2163893a2d2e0a52df87cc36"
+    },
+    {
+      "path": "scripts/windows/setup.ps1",
+      "before_sha256": "374a7fdd3948b652e05b3834255f945721f0aed3c38d4a3e92112778f17ce216",
+      "after_sha256": "ff2fb0653231516da068c8a349c175a555aa781d26870a49884fb77902d82f0a"
+    },
+    {
+      "path": "scripts/windows/test-installed.ps1",
+      "before_sha256": "fb234a00ada9cd87858da5e0c34c43d3132b4af5116b009adc25a0259ed4ddf9",
+      "after_sha256": "7616ecc77e60e0ef8eea817debc671d26de2b230eeafa5e88cc9c6968c5efe6a"
+    },
+    {
+      "path": "src/newpat/__init__.py",
+      "before_sha256": null,
+      "after_sha256": "99db7538ace07d3f68eee52691566475ed89365e8127acce46daa4b41197e0c9"
+    },
+    {
+      "path": "src/newpat/__main__.py",
+      "before_sha256": null,
+      "after_sha256": "a469d7f07593533a41688f1f5c674cc2dd53765518feb6b7b6026993f163a65b"
+    },
+    {
+      "path": "src/newpat/activity.py",
+      "before_sha256": null,
+      "after_sha256": "b05c4fc6ed6c4b967a11d77eba19c402c397ac76bdd1492144725a62b041749b"
+    },
+    {
+      "path": "src/newpat/adapters/__init__.py",
+      "before_sha256": null,
+      "after_sha256": "4ddac8a3799d49c0db68ffcf5ebfab1f2d1001503dccd2c8e9ae64f00d4c9f81"
+    },
+    {
+      "path": "src/newpat/adapters/panels.py",
+      "before_sha256": null,
+      "after_sha256": "51d08b7ffbcff882bd95b4ef880072b169e5ee4f55c8353bf078a88f00c0dd42"
+    },
+    {
+      "path": "src/newpat/analysis_forms.py",
+      "before_sha256": null,
+      "after_sha256": "1fcf4ca7e85608ad88baf1d0b7aecb9b43e008dd3d9e0fe153d99ffcd8ce98a9"
+    },
+    {
+      "path": "src/newpat/branding.py",
+      "before_sha256": null,
+      "after_sha256": "543f9cb2df2e2faf24083ee18944f2da5496b8f04438a71a418ff46cdc3700c7"
+    },
+    {
+      "path": "src/newpat/catalog_ui.py",
+      "before_sha256": null,
+      "after_sha256": "5107d0dfba4de51fc83587426dd86ce93d6494462a037dee732b43cf99b5f9dd"
+    },
+    {
+      "path": "src/newpat/cli.py",
+      "before_sha256": null,
+      "after_sha256": "d25e412fef09a4625aaa7925790cb4bed54c4e184f6879f49ed1e00b6ba8984a"
+    },
+    {
+      "path": "src/newpat/desktop/__init__.py",
+      "before_sha256": null,
+      "after_sha256": "ef4b1fde748b9015ee276dc3e7e5ab9909c22af4c7bdd105ede295f6f626a419"
+    },
+    {
+      "path": "src/newpat/desktop/admission.py",
+      "before_sha256": null,
+      "after_sha256": "6b913d5072da1f6fbdca739ca517acf608fa7d22668dce9919b2c425b7247333"
+    },
+    {
+      "path": "src/newpat/desktop/analysis_report.py",
+      "before_sha256": null,
+      "after_sha256": "0ff35fc633fa59e17e975fdffec157ff80d0fcac8488a6cbf46d9db5f1bdc6f8"
+    },
+    {
+      "path": "src/newpat/desktop/app.py",
+      "before_sha256": null,
+      "after_sha256": "b6dbb767cf6f257c5989e42a84fd305622b642855e95dc34031660b0b28fa88c"
+    },
+    {
+      "path": "src/newpat/desktop/diagnostics.py",
+      "before_sha256": null,
+      "after_sha256": "a19516d0aff19bd964a4886cd48a119ac9a66deb04df843b3c12a5356e1f6c95"
+    },
+    {
+      "path": "src/newpat/desktop/examples.py",
+      "before_sha256": null,
+      "after_sha256": "56ba087040e3b053983088fd7710b3f502a4c3250dc90b262ba9e707c07bbc18"
+    },
+    {
+      "path": "src/newpat/desktop/host.py",
+      "before_sha256": null,
+      "after_sha256": "87c15a0dc6cebe76993810d5641ee8b0e1ba0e1169d12c9c44bfb8be877d0357"
+    },
+    {
+      "path": "src/newpat/desktop/igv.py",
+      "before_sha256": null,
+      "after_sha256": "23745978e1598f6ffb6be7fd1b43c7ad3019f83684ffabaf7a1294864b466b6e"
+    },
+    {
+      "path": "src/newpat/desktop/jobs.py",
+      "before_sha256": null,
+      "after_sha256": "87bb5198df13b70f2f35aec72de6821648ba8a4f6d8891582de6ba842bd9f30f"
+    },
+    {
+      "path": "src/newpat/desktop/lifecycle.py",
+      "before_sha256": null,
+      "after_sha256": "ff90c9ec64721a4f5673a614dd445f83192998bcc49f1b19d4c9ea48cf88c895"
+    },
+    {
+      "path": "src/newpat/desktop/linux_host.py",
+      "before_sha256": null,
+      "after_sha256": "c978c41a075aacba744e8656f403c4e96851b0b2d2a39e02d1df206e9ac0852b"
+    },
+    {
+      "path": "src/newpat/desktop/macos_host.py",
+      "before_sha256": null,
+      "after_sha256": "0b20a25e4a56a2b18b662fb789ff8d4f30075f21153801de0160b327f66dc26b"
+    },
+    {
+      "path": "src/newpat/desktop/native/windows/LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55"
+    },
+    {
+      "path": "src/newpat/desktop/native/windows/dependencies.json",
+      "before_sha256": null,
+      "after_sha256": "c7cee66ed968ade74699c7d60c575f8e7feb1ed54db611d06128735249e635a4"
+    },
+    {
+      "path": "src/newpat/desktop/native/windows/x64/MicrosoftEdgeWebview2Setup.exe",
+      "before_sha256": null,
+      "after_sha256": "cf2f2445fef0c5c14e372045f84998771eeb8bb01d59be4afd00692fa160082e"
+    },
+    {
+      "path": "src/newpat/desktop/native/windows/x64/WebView2Loader.dll",
+      "before_sha256": null,
+      "after_sha256": "d3fce90bdeecb08596e377dea6a316354dd8949e32ff09b89d51be00c14e21b6"
+    },
+    {
+      "path": "src/newpat/desktop/plan.py",
+      "before_sha256": null,
+      "after_sha256": "1b5fdcf0ff6a671a0b5d9625567f55e1435f4074408c32f873b04d0ccbb9ba57"
+    },
+    {
+      "path": "src/newpat/desktop/reference_downloads.py",
+      "before_sha256": null,
+      "after_sha256": "b7a4cac5d4cd72014e899ce78ce948d1761ae00b70306e73cc6c9e33f40e2892"
+    },
+    {
+      "path": "src/newpat/desktop/references.py",
+      "before_sha256": null,
+      "after_sha256": "ebe62de6785db3c3be1df4b78b61649f9d2946fcb054be12b4a957fdf80fd07a"
+    },
+    {
+      "path": "src/newpat/desktop/report_bundle.py",
+      "before_sha256": null,
+      "after_sha256": "3d5168d053ce0bc535d20c4357e6eebecec565324092b5960ddb15ff5fc7ac01"
+    },
+    {
+      "path": "src/newpat/desktop/report_charts.py",
+      "before_sha256": null,
+      "after_sha256": "8116e45d2774c57b795d4005f400c8b7fa45b258f6d4f6c14e29a214a6154c32"
+    },
+    {
+      "path": "src/newpat/desktop/report_igv.py",
+      "before_sha256": null,
+      "after_sha256": "d86aac9fe6356f7cefe61ee52d6d5a4c561b5e74d5a2ad91fa435e4a2a2cf9f9"
+    },
+    {
+      "path": "src/newpat/desktop/results.py",
+      "before_sha256": null,
+      "after_sha256": "cf705cca1448ffefa56f76a00cacbf1c43c4a55de4e4221b6d4b8c9409e84797"
+    },
+    {
+      "path": "src/newpat/desktop/server.py",
+      "before_sha256": null,
+      "after_sha256": "d2e92c72e9cce1f2ad236cd7cc5441755744713ae1ab40801bd00e8dd31e1487"
+    },
+    {
+      "path": "src/newpat/desktop/service.py",
+      "before_sha256": null,
+      "after_sha256": "983aa940f4f8188380338e2bb9a33e9becb9661159193ce3efaae371c36f4378"
+    },
+    {
+      "path": "src/newpat/desktop/startup.py",
+      "before_sha256": null,
+      "after_sha256": "8d7278a772371148e65fe3e77b4ed4bfc67f874f8147bf2ab122c5cfeb8e3647"
+    },
+    {
+      "path": "src/newpat/desktop/web/app.js",
+      "before_sha256": null,
+      "after_sha256": "df13691cab7018f8af52b4e8b53599f1636b39dab536ac9aa342a5be039a2f1c"
+    },
+    {
+      "path": "src/newpat/desktop/web/i18n.js",
+      "before_sha256": null,
+      "after_sha256": "829d6829bd1c73593569a32e39f79fcb8f499a1a272ad27ff4adcc380fd63bbf"
+    },
+    {
+      "path": "src/newpat/desktop/web/igv-view.js",
+      "before_sha256": null,
+      "after_sha256": "34823a409bf07768c7b02900e5345ec7da8ea9665e7dcc95ca3eff50d9b4526b"
+    },
+    {
+      "path": "src/newpat/desktop/web/index.html",
+      "before_sha256": null,
+      "after_sha256": "98b4fb8f25613a596dd57d581c0f4f81716226cb50cb1ecf9234eb845d7773d9"
+    },
+    {
+      "path": "src/newpat/desktop/web/newpat-wordmark.svg",
+      "before_sha256": null,
+      "after_sha256": "f56228450a169018e5596a8c996655c193fd9d0d7a751b8e8a9f684abc0a767c"
+    },
+    {
+      "path": "src/newpat/desktop/web/report-igv.html",
+      "before_sha256": null,
+      "after_sha256": "c370f5736e70bbf962c2649cf0ec205da348a541ba6a0a5fc1aff8e107448d57"
+    },
+    {
+      "path": "src/newpat/desktop/web/report-igv.js",
+      "before_sha256": null,
+      "after_sha256": "ff1f5027a92c690e1a96793033d0ae0838877c3f33a4bf24fb2c2eddbb821fd6"
+    },
+    {
+      "path": "src/newpat/desktop/web/reports.js",
+      "before_sha256": null,
+      "after_sha256": "ce74100105485c17038e0803fbbf11df1c2c8ea0dff26975cf06fd1954a95ac0"
+    },
+    {
+      "path": "src/newpat/desktop/web/style.css",
+      "before_sha256": null,
+      "after_sha256": "d934eb03bfbd4b075a020a2cc68a01ca10d187ad67f91b077e1668ebb7f172a3"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/igv.LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "fd69572836ffc3e7e17d19177bcd55c62c74c5c8a3db0d7a5f867759d7f9d443"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/igv.min.js",
+      "before_sha256": null,
+      "after_sha256": "240c31f8dc20d233b023e8482cb4b388f87679f69779afe3685a5c0c979e93ff"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/canvas2svg.LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "e74ea1f767c879c2e6c8a787ffe2868f9323ddd5b507e18878e52c5876c2da1e"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/circular-view.LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "718a9c12726a4cc7c88859c365778bedeb2988aa7c6d9b3c8ac41b19b0b8b495"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/cram-bundle.js.LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "89f37b2690ea830d3a1437d5a57903e765037b7efb135aaf183ce52f686518f0"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/dompurify-3.4.16-LICENSE-MPL.txt",
+      "before_sha256": null,
+      "after_sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/dompurify-3.4.16-LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/gmod-cram.LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "404439bb6a5c127f0a99ae2ddda56b0a1926f75e0065f9f6ce85a09855aa19f5"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/hdf5-indexed-reader.LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "24424412c2098bd787de2603a9c7f04f0cdfaaa77546762f88fcdff918ea7ad3"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/hic-straw-2.1.3-LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "feb87a2e0c305de3464cc44077da5393c52d8ca6362d37427157d04ec6f4510d"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/igv-utils.package.json",
+      "before_sha256": null,
+      "after_sha256": "153570b0d7680dc950ceebd0b41043b98f9d817a23711cfbf8e658ec671ab1be"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/pako-2.0.4-LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "a04665b3b2de56c66730c1f720f528175739e4104f79073614aa611da1e85539"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/pako-2.1.0-LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "a04665b3b2de56c66730c1f720f528175739e4104f79073614aa611da1e85539"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/regenerator-runtime-0.14.1-LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "51887a3d47051ac2fce1210562e5b9fe0830a8a8fabeb272c2d586eeb18a05fd"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/sources.json",
+      "before_sha256": null,
+      "after_sha256": "d0cf2bdc769a43cafafc709ffe6391dac0baad4aca70b99f6f2cc98d4ce5d3a9"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/twobit-js.LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "404439bb6a5c127f0a99ae2ddda56b0a1926f75e0065f9f6ce85a09855aa19f5"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/vanilla-picker-2.12.1-LICENSE.md.txt",
+      "before_sha256": null,
+      "after_sha256": "a4294f0f987ce43d315e3d6db2bd46a2254fdec0b8996427daaa8a910ca1d7ca"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/licenses/vanilla-picker-2.12.3-LICENSE.md.txt",
+      "before_sha256": null,
+      "after_sha256": "a4294f0f987ce43d315e3d6db2bd46a2254fdec0b8996427daaa8a910ca1d7ca"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/manifest.json",
+      "before_sha256": null,
+      "after_sha256": "e55c2ad14abc66fbd69c98342d768e2586ea6005c55b1ab6b0f98bdf7aace47b"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/pdfmake/BUNDLED-NOTICES.txt",
+      "before_sha256": null,
+      "after_sha256": "96def4577398c7bc66bc595c2eb883e59269a52fc29c8c4e48c4bec38693b06e"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/pdfmake/Roboto.OFL.txt",
+      "before_sha256": null,
+      "after_sha256": "061402327a96aadb0bfb694a960ed289ecd38d383e396243831ab81feb109c41"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/pdfmake/manifest.json",
+      "before_sha256": null,
+      "after_sha256": "1346374178f4198472004fbdd31071a161b56bc9a19c6defa30de43fede57e37"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/pdfmake/pdfmake.LICENSE.txt",
+      "before_sha256": null,
+      "after_sha256": "ab919430421c2e244dbb8694d70916eae16235b75c0ea07e9a6c67cd4265c954"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/pdfmake/pdfmake.min.js",
+      "before_sha256": null,
+      "after_sha256": "a3453acc05b244d2a9264d1231abf7e53f869c56a834553046be56a514a7e0f6"
+    },
+    {
+      "path": "src/newpat/desktop/web/vendor/pdfmake/vfs_fonts.js",
+      "before_sha256": null,
+      "after_sha256": "f3db5ac36ce8c9a6a3f55d5d00c2a0e21a3d7698db149dff22f4e670ffcfd5c4"
+    },
+    {
+      "path": "src/newpat/desktop/windows_host.py",
+      "before_sha256": null,
+      "after_sha256": "ce3468d4f221f6b25e2274215a0062b327bdee9c3eefc1a2f65eed9505e81881"
+    },
+    {
+      "path": "src/newpat/distribution.py",
+      "before_sha256": null,
+      "after_sha256": "a05b52149f25fc85e5359187db81f7781c892da3ed5a57ba936c1761dfb87996"
+    },
+    {
+      "path": "src/newpat/environment.py",
+      "before_sha256": null,
+      "after_sha256": "60e10026d4bc623f730cdbfc60134a42a55cc744da468877276c34313e96f931"
+    },
+    {
+      "path": "src/newpat/errors.py",
+      "before_sha256": null,
+      "after_sha256": "15e02fbf476d0361ee98f7dd7c630f57a718dcb914d8108f7821202a6e3a25e4"
+    },
+    {
+      "path": "src/newpat/experiments/__init__.py",
+      "before_sha256": null,
+      "after_sha256": "920eae8326072da50f8558231cf714c6aa26225d219235664d2d7f00d9f74654"
+    },
+    {
+      "path": "src/newpat/experiments/analysis_plan.py",
+      "before_sha256": null,
+      "after_sha256": "41079d68f0d7cda73d5963a50988d897b60371be898b11ba09b72551bbf76104"
+    },
+    {
+      "path": "src/newpat/experiments/diagnostics.py",
+      "before_sha256": null,
+      "after_sha256": "91af6fd2891c7ff6a30e7617c7ebaf744b5ef0566a558467b54affd4a4429099"
+    },
+    {
+      "path": "src/newpat/experiments/mounts.py",
+      "before_sha256": null,
+      "after_sha256": "673899a11e66bfd634f876f9aa96adcfc1115354cb0584ca3bdae89571f24333"
+    },
+    {
+      "path": "src/newpat/experiments/options.py",
+      "before_sha256": null,
+      "after_sha256": "fa1b3b4c52c5d10ddbb834c9a5b9216d3cea49d072d0c50f78a1118343d61a1c"
+    },
+    {
+      "path": "src/newpat/experiments/performance.py",
+      "before_sha256": null,
+      "after_sha256": "8c88cd2f9f54d5ad2c9ab769f9681cf383842cd56470c5ba91e63a0b977b8180"
+    },
+    {
+      "path": "src/newpat/experiments/progress.py",
+      "before_sha256": null,
+      "after_sha256": "32c5a2719ffeccf591f1db7fd0f072c531beb0c08f49d3befc1bc24357d470fb"
+    },
+    {
+      "path": "src/newpat/experiments/recovery.py",
+      "before_sha256": null,
+      "after_sha256": "5c500f879df4794f2ab26161c106db9a5801f0dd274fa2aae002bc4a7cc66c62"
+    },
+    {
+      "path": "src/newpat/experiments/runner.py",
+      "before_sha256": null,
+      "after_sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+    },
+    {
+      "path": "src/newpat/experiments/tracking.py",
+      "before_sha256": null,
+      "after_sha256": "fd238e91bf019e4ab191cc4ae86b5cc04632b66457d25699142e846dc180eba6"
+    },
+    {
+      "path": "src/newpat/experiments/transport.py",
+      "before_sha256": null,
+      "after_sha256": "515b59e5f726f0ecfe5ed52586bda5cb816506fa8b6b0774eaf5a13f784badbe"
+    },
+    {
+      "path": "src/newpat/experiments/workflows.py",
+      "before_sha256": null,
+      "after_sha256": "f617dcdc728cad9444fcfeb507fa663512f72acf7965010bede8ccf61fa6dd39"
+    },
+    {
+      "path": "src/newpat/i18n.py",
+      "before_sha256": null,
+      "after_sha256": "c29cc46fddf46d4fca2f402d462cf6a267999b1e0ddfe279b1ff2523c5caa8c2"
+    },
+    {
+      "path": "src/newpat/installation.py",
+      "before_sha256": null,
+      "after_sha256": "298f9b2ea754b3257f54f962537e391f65c280161f272728efc4c87e5771b855"
+    },
+    {
+      "path": "src/newpat/linux_update.py",
+      "before_sha256": null,
+      "after_sha256": "1924d62f5f63c5ace86dd2a5f380b940ba08e0d4298d8d873990464edaa24c06"
+    },
+    {
+      "path": "src/newpat/macos_runtime.py",
+      "before_sha256": null,
+      "after_sha256": "748b4e00510dc299fc87f4951372cb7d753db4b9968756bf3c5512da88add747"
+    },
+    {
+      "path": "src/newpat/paths.py",
+      "before_sha256": null,
+      "after_sha256": "86f90d051fb35c6ceb3e0405c400334907ec18b64ec490beedad5256ff6aedc8"
+    },
+    {
+      "path": "src/newpat/preferences.py",
+      "before_sha256": null,
+      "after_sha256": "465e93897b0061d1186cdaa6f753c94e9f6c695b54280b1258600633ec7cd3ad"
+    },
+    {
+      "path": "src/newpat/processes.py",
+      "before_sha256": null,
+      "after_sha256": "8abd1d77e95ea6908dccf3a6b0f2f3ffefc25038c9732929abfce8b641394793"
+    },
+    {
+      "path": "src/newpat/recovery_ui.py",
+      "before_sha256": null,
+      "after_sha256": "2c207948e87c88207b112306ce58a46963fae76e71dfe1150758991d7227d35f"
+    },
+    {
+      "path": "src/newpat/repository.py",
+      "before_sha256": null,
+      "after_sha256": "d91ed0f0463486a038b6f64854b21704fe160cc9190735da717a4be38ce4ae8d"
+    },
+    {
+      "path": "src/newpat/resource_ui.py",
+      "before_sha256": null,
+      "after_sha256": "4fc7232f3ecc5d8901e324b04f166ac1f38be4731222e9c28cd69cec7d5cce28"
+    },
+    {
+      "path": "src/newpat/resources.py",
+      "before_sha256": null,
+      "after_sha256": "37a8f88e50255c125954d973b2856475019b313d9f9d0fbd6c928b58b606be35"
+    },
+    {
+      "path": "src/newpat/results.py",
+      "before_sha256": null,
+      "after_sha256": "26f269c38fe760f0cc33ce7703712e9f5df8e77b2d3c6a82b830c372ad9283b7"
+    },
+    {
+      "path": "src/newpat/run_report.py",
+      "before_sha256": null,
+      "after_sha256": "5ff83f9853b5f3393e447e733a1a40e4876402887bccb8cf362eb2b3ccd4b8f1"
+    },
+    {
+      "path": "src/newpat/scientific_options.py",
+      "before_sha256": null,
+      "after_sha256": "b88685c8272bf2d2776ab435d204c0522715363720b3d658612d88a7983d7566"
+    },
+    {
+      "path": "src/newpat/storage.py",
+      "before_sha256": null,
+      "after_sha256": "c497d11de83d2c446fd2099c6d51c581821c7d0e475a4f657cf9cc7173ddc991"
+    },
+    {
+      "path": "src/newpat/terminal.py",
+      "before_sha256": null,
+      "after_sha256": "a773cb5596ebd4bef48986a8a5b8ae4ad56ec272836dec530699f361bbb9cc65"
+    },
+    {
+      "path": "src/newpat/update_handoff.py",
+      "before_sha256": null,
+      "after_sha256": "83c9566c3f99d4c5700ea767b5207d27f621257f41c4bce9d4b3ed34023390f3"
+    },
+    {
+      "path": "src/newpat/update_ui.py",
+      "before_sha256": null,
+      "after_sha256": "b4e3f44356b35ac30a404f07f94495e047464d79f04b8675f94992412823a65b"
+    },
+    {
+      "path": "src/newpat/updates.py",
+      "before_sha256": null,
+      "after_sha256": "be1be60b6915d9e3d65cbea61431885b66428461e524580db5958cccde86e31f"
+    },
+    {
+      "path": "src/newpat/validation/__init__.py",
+      "before_sha256": null,
+      "after_sha256": "863504de5b7cb105d122e90d8162acc8be06783aae444cec52099ad66ab2e4a1"
+    },
+    {
+      "path": "src/newpat/validation/files.py",
+      "before_sha256": null,
+      "after_sha256": "436f76e23fd8ca50eed08253257b82f5570d06f7edf1b3f311581727f68a69b0"
+    },
+    {
+      "path": "src/newpat/validation/integrity.py",
+      "before_sha256": null,
+      "after_sha256": "98c5b15801dd37007cf17d7dd693a89d0c734cd755acaded437c60629462af4b"
+    },
+    {
+      "path": "src/newpat/validation/self_test.py",
+      "before_sha256": null,
+      "after_sha256": "47d6a166f7d4579d59b848c8c751d8f5bacecfe819b0f36759b8e858228706b3"
+    },
+    {
+      "path": "src/newpat/windows_install_activity.py",
+      "before_sha256": null,
+      "after_sha256": "9476365af1212f6caf97721be250cefc5ac58d2b03a32f7e4161713d532be1bb"
+    },
+    {
+      "path": "src/newpat/windows_setup_check.py",
+      "before_sha256": null,
+      "after_sha256": "0ba80fe6d866e2c48d7b2c14dd8331fab99f8775eae786970aef12782f4655a3"
+    },
+    {
+      "path": "src/newpat/windows_wsl_prerequisites.py",
+      "before_sha256": null,
+      "after_sha256": "bbda4b9c44e7593773d18a851e4319d21c1230f0bce9589ff4d47d056683a49a"
+    },
+    {
+      "path": "src/newpat/wizard.py",
+      "before_sha256": null,
+      "after_sha256": "219a99b5b220321e79a7976fdde4ccd1e1c304b9721116886bf73ba3943ea430"
+    },
+    {
+      "path": "src/newpat/wizard_forms.py",
+      "before_sha256": null,
+      "after_sha256": "36b66ad12d2c5d2b8ec0cb97cc1aef1ab332f3eb23a1f4e6c3d932a502dd350f"
+    },
+    {
+      "path": "src/newpat/wizard_settings.py",
+      "before_sha256": null,
+      "after_sha256": "39d4237260d5d9d2c2945577e13a4c3b173d0ed8be15609c4552c58871bcc2f6"
+    },
+    {
+      "path": "src/newpat/workflow_forms.py",
+      "before_sha256": null,
+      "after_sha256": "cb9dc95fab3cbea0478de4ea12826b2777817533c318873b196be9f34adaf514"
+    },
+    {
+      "path": "src/newpat_scientific/__init__.py",
+      "before_sha256": null,
+      "after_sha256": "8301723fab927956764f9fcf8726c449c2bc17e8c5aaa8333143eb8af9a17a23"
+    },
+    {
+      "path": "src/newpat_scientific/catalog.py",
+      "before_sha256": null,
+      "after_sha256": "7d4b2bdc0d55982d0245c234b3ac3f2ddf78dbada26ab892ced8841b10ba390c"
+    },
+    {
+      "path": "src/newpat_scientific/catalog_data/contamination.json",
+      "before_sha256": null,
+      "after_sha256": "9e21b82a406388d79bc391cf2cd409791560790933a267c67ee351a6ac575f17"
+    },
+    {
+      "path": "src/newpat_scientific/catalog_data/cpi.json",
+      "before_sha256": null,
+      "after_sha256": "9881120003dc4270d15ad176f2d265064b4c000971280c37abdfeee05a9c47a6"
+    },
+    {
+      "path": "src/newpat_scientific/catalog_data/cpin.json",
+      "before_sha256": null,
+      "after_sha256": "cffe346ad689ca556e577222af86cfc226cfe00728f6ce2bc91cd30888598689"
+    },
+    {
+      "path": "src/newpat_scientific/catalog_data/dnp-call.json",
+      "before_sha256": null,
+      "after_sha256": "215f21e0fb679dab0a62a54086a5f8a96518ff3bd0e7de0a78be2f023478c122"
+    },
+    {
+      "path": "src/newpat_scientific/catalog_data/fetal-sex.json",
+      "before_sha256": null,
+      "after_sha256": "94224daa89a1defa2eb7b0b42c48126b2a6bd8d79316860fe6176e9e928021e5"
+    },
+    {
+      "path": "src/newpat_scientific/catalog_data/snp-call.json",
+      "before_sha256": null,
+      "after_sha256": "3052a4e14a19c8438c3536dfa16b3c1eac80203046a6af7b45b2988ed7679f37"
+    },
+    {
+      "path": "src/newpat_scientific/contamination.py",
+      "before_sha256": null,
+      "after_sha256": "2a91b4e8bc786a2ac3fcd4d7b9d42180da22ff03848dc41c5d6a68af64638e6b"
+    },
+    {
+      "path": "src/newpat_scientific/cpi.py",
+      "before_sha256": null,
+      "after_sha256": "0ec701dd42de0908458c5a35b96e14f77e15fc17c048c4fb5930dee2c80a6db8"
+    },
+    {
+      "path": "src/newpat_scientific/cpin.py",
+      "before_sha256": null,
+      "after_sha256": "cb5371f875a95e29da6e39eedce6b8abf4a255380482e1a02a16851938dbd62c"
+    },
+    {
+      "path": "src/newpat_scientific/desktop_scheduling.py",
+      "before_sha256": null,
+      "after_sha256": "2de2c8e0af80a69860fe053b090f5875d6a7a203e221782775b1309696b9aed0"
+    },
+    {
+      "path": "src/newpat_scientific/dnp.py",
+      "before_sha256": null,
+      "after_sha256": "b0077a3cbc5023c269b7c59950337407cbe4aed526736eeb43914b917977899e"
+    },
+    {
+      "path": "src/newpat_scientific/dnp_blocks.R",
+      "before_sha256": null,
+      "after_sha256": "6c8f1511b4acdf54f1837b8518b42c2ddd03469e5028003ed1a4504a9ef0d597"
+    },
+    {
+      "path": "src/newpat_scientific/dnp_pileup.py",
+      "before_sha256": null,
+      "after_sha256": "5a9ba6405d6696f4c8c36e8f069ba7d4b1afdcff15d203620c562dbd4a57d97e"
+    },
+    {
+      "path": "src/newpat_scientific/errors.py",
+      "before_sha256": null,
+      "after_sha256": "7fda69b949cd3f9a5682ff7cf8d13b9a7c4c88ce85cdbebf5bead435219c9ce0"
+    },
+    {
+      "path": "src/newpat_scientific/executor.py",
+      "before_sha256": null,
+      "after_sha256": "aef287c549ded718593627a04b62dc004c2b59c5832c9982a62921561bf65b15"
+    },
+    {
+      "path": "src/newpat_scientific/fetal_sex.py",
+      "before_sha256": null,
+      "after_sha256": "8732832280ce4b6b35c4696bf213b63f37618511f0caea5216382657e1fe7f1c"
+    },
+    {
+      "path": "src/newpat_scientific/files.py",
+      "before_sha256": null,
+      "after_sha256": "b2335f2d8e2ea8c1d66e8d1d0c98781f7e49bafd34e2008ab4fa5d2ed93d8927"
+    },
+    {
+      "path": "src/newpat_scientific/outputs.py",
+      "before_sha256": null,
+      "after_sha256": "1dc7e8502a4746f3d9e8cd4182c1adc3b4f7a97d3d851763400fb3cbeaf3b723"
+    },
+    {
+      "path": "src/newpat_scientific/panels.py",
+      "before_sha256": null,
+      "after_sha256": "b6e20e66b5eb4fe77588119ff400890ef39008794436c293a451321b3d1b8cea"
+    },
+    {
+      "path": "src/newpat_scientific/parallel.R",
+      "before_sha256": null,
+      "after_sha256": "9267aaa3ec7548727ae3ae7031d6580bd5e1864f61583def5b66930a1e566932"
+    },
+    {
+      "path": "src/newpat_scientific/parallel.py",
+      "before_sha256": null,
+      "after_sha256": "ded8a919041c529c9941df7d1ada53e04903afe7d380b7fad42489a596b03c77"
+    },
+    {
+      "path": "src/newpat_scientific/performance.py",
+      "before_sha256": null,
+      "after_sha256": "b7e7b9d005de190db7a32fef13f903ba09aa33220d0fcaea869f67d514cc6a0c"
+    },
+    {
+      "path": "src/newpat_scientific/plan.py",
+      "before_sha256": null,
+      "after_sha256": "8ed794f94393e3c3628519ce5a76b0ff27e2777cddd13b2c3e4d26722fb3d8f7"
+    },
+    {
+      "path": "src/newpat_scientific/plots.R",
+      "before_sha256": null,
+      "after_sha256": "739be2556eb1917d855f327c15604722c9b90995bd593d8f3db8d7e2a37da540"
+    },
+    {
+      "path": "src/newpat_scientific/presentation.R",
+      "before_sha256": null,
+      "after_sha256": "c6b2ef8132e5e32deeae59b59d2cc829103801d1e75a03afbdeedd6470773137"
+    },
+    {
+      "path": "src/newpat_scientific/presentation.py",
+      "before_sha256": null,
+      "after_sha256": "cc53853d8154dcea1eba48317f3990a149a0590bc0e3f26894569bd1e56ac046"
+    },
+    {
+      "path": "src/newpat_scientific/progress.R",
+      "before_sha256": null,
+      "after_sha256": "4b15904fe5245da04f580fcd7a0eeeb9b94cb2ae8dacd21a2d51024a354f0014"
+    },
+    {
+      "path": "src/newpat_scientific/progress.py",
+      "before_sha256": null,
+      "after_sha256": "242d45fc7a8b99e7e82be64b3de63b955783768372b391dbc76bf103b6977126"
+    },
+    {
+      "path": "src/newpat_scientific/scratch.py",
+      "before_sha256": null,
+      "after_sha256": "d29c4dbbc14600089a2605b7be8c9cfcf1091f87ae95c9d90a030fdd946f1b63"
+    },
+    {
+      "path": "src/newpat_scientific/settings.R",
+      "before_sha256": null,
+      "after_sha256": "f89a401eb35536a9d6f2a08282ba6b6227791da8d49f521b9f98aec5528cfe44"
+    },
+    {
+      "path": "src/newpat_scientific/settings.py",
+      "before_sha256": null,
+      "after_sha256": "becfd9167cbc3baaa2f72d53f5db837bbea69248805f8b76192b4d584367183d"
+    },
+    {
+      "path": "src/newpat_scientific/settings_data.json",
+      "before_sha256": null,
+      "after_sha256": "e210031cfe557a1da9c65ffba63c4072984852d26bf9f988646264c7d889eeef"
+    },
+    {
+      "path": "src/newpat_scientific/snp.py",
+      "before_sha256": null,
+      "after_sha256": "150566c6915da40ab4428945ebe5a13f3f1649f4ff7aa423be67a8e04c672fc5"
+    },
+    {
+      "path": "src/newpat_scientific/snp_parallel.py",
+      "before_sha256": null,
+      "after_sha256": "4f69dceca604305f5d24304d203215b3a928a66d561ab1a73e0a38f41de2d0cb"
+    },
+    {
+      "path": "src/newpat_scientific/snp_summary.py",
+      "before_sha256": null,
+      "after_sha256": "2f45a9ea516299c74751a560e8dede6ff970a8aa38cb0867b7d2c6007f32d425"
+    },
+    {
+      "path": "src/nipat/__init__.py",
+      "before_sha256": "647afed1865dff3f937029baca1aca21c181910f79cdb8181514dbc0a4e8d349",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/__main__.py",
+      "before_sha256": "8f748ae74fc56bb45ff6d8c959621c99c66379460427fc44c6ba34985bd9d176",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/activity.py",
+      "before_sha256": "b9adb269e234ca736dcb6985d57dbef0f2c0dd0f2b3910035e90ca2826c80880",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/adapters/__init__.py",
+      "before_sha256": "4ddac8a3799d49c0db68ffcf5ebfab1f2d1001503dccd2c8e9ae64f00d4c9f81",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/adapters/panels.py",
+      "before_sha256": "128d0d275ca9b99dcfbf260d014c4d46f93937ef43680fea6e3e825b040d4313",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/analysis_forms.py",
+      "before_sha256": "efd34307b4c416d32b420d84d6cf79cca360acdd66fcc03fa62093eaa9361c28",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/catalog_ui.py",
+      "before_sha256": "3fc7914d0e897c714716fd61101fc6a8e227ab4a6d115fd633b6b5f80542c3b3",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/cli.py",
+      "before_sha256": "1c64c65cf1020a00e654c98c0d1d5e17804b721514ecc86ea852a69c2f7652c7",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/distribution.py",
+      "before_sha256": "b16fe45f8754805160af773eb73453ef48185bfceb625c634fd828aa8ebc295c",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/errors.py",
+      "before_sha256": "45849c4e14863bc3e74e9722a53e4b015998b58ce6d481795ad3688e6b51b364",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/execution/__init__.py",
+      "before_sha256": "920eae8326072da50f8558231cf714c6aa26225d219235664d2d7f00d9f74654",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/execution/analysis_plan.py",
+      "before_sha256": "dfbc6980618474e584a534db95bcd7cfc958d87ee9089f45e84027e9e3d3bd20",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/execution/diagnostics.py",
+      "before_sha256": "a416cd9c6a7f9466471cfc6f7c2e5a610d95834596ac4d952865d35ab15c0b67",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/execution/mounts.py",
+      "before_sha256": "0e02fad04415d425df91373974b7a429e950b094dde272fa0e1db3a84f3dd117",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/execution/options.py",
+      "before_sha256": "0a53d636dc26461b15807f5f8ec54f1719367ddc4d76412eaa137428ff4ae972",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/execution/performance.py",
+      "before_sha256": "7d4ed41360a242de4942f782eeb00246518ed29d866aac3686c95044736b2e59",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/execution/progress.py",
+      "before_sha256": "2e12b564c0e945bf8a28f1311659ffa9b612ade2e81c5c388cc95c907a0f7d6e",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/execution/recovery.py",
+      "before_sha256": "5d8a9d0d4a0e0c6cceaaac7009bdad9f475b6c5193e44610af30e9677514823c",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/execution/runner.py",
+      "before_sha256": "b10793c827f0892556ea075ff2bc49f11d96cf46ddbb23b040e78c055cc09830",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/execution/tracking.py",
+      "before_sha256": "3b3c0e979df17391cc300ea186fd11e7aee0b5d47346b54ff16461987a531001",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/execution/transport.py",
+      "before_sha256": "46d89ca43d9e65858cae2905cc769ff12f72a51861f8e916e73717bcf5de00be",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/execution/workflows.py",
+      "before_sha256": "2bd16b0ee2e20c38ac6d43828ae4598951e83dcdd9a9535138de11988877a034",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/i18n.py",
+      "before_sha256": "d3a2261f4dab304863364c53c2d3e61fb36437bbd49420ca3df367de2a6e06a0",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/installation.py",
+      "before_sha256": "889bbe96be1042624ffc3bb7661b87fe953b22cd8a335abb833086d7a25d50d8",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/linux_update.py",
+      "before_sha256": "be274d30d566ad91f287288c34b1b34f2ecec839248f3d8e1edca2e56d02c6c3",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/macos_runtime.py",
+      "before_sha256": "a2a38be8ce4d471c91ba635da828e0ea5a105cb963860ed3078f7e66df1fffcb",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/paths.py",
+      "before_sha256": "b2ed4874a5294213ccfc5f6dc91200a5e57bd963066bd64227c84c2dbb8554a6",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/preferences.py",
+      "before_sha256": "f79e130b9da8f321fb1445d86727e82064dbc29e29060d77165590e7541f8a7d",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/recovery_ui.py",
+      "before_sha256": "c21597e1610cf74fb02f06c9c2a485fb83397b679b7e900d07eca4e503514189",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/resource_ui.py",
+      "before_sha256": "49e091d544ebb4b478494df03c467a6da7fac83ddc8e19aa25f2d5530aca3521",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/resources.py",
+      "before_sha256": "1315ea0ee7bcf48400c584c43b43bcfd9e8d738140c7d746bbe00e432e9b5479",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/results.py",
+      "before_sha256": "15e36644cf2620e776a4b83075586b21a174ae7bc4894a0b0a22ab343a84b8f5",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/run_report.py",
+      "before_sha256": "45394eabf4cdeef60fe56c253405e6452933accbb0cd3f45222c2d6ed523fa0b",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/scientific_options.py",
+      "before_sha256": "7144e738a35a5a2cee0620be43f75a9c78f70aab7bcc3dcff013af9295b7a0a0",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/storage.py",
+      "before_sha256": "efc18f1d9064bbf7bb1e9d52c4681b9e2bc65e54d0b6f1035f2d05e649beb38b",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/terminal.py",
+      "before_sha256": "2daeaff2f3fa02bb7150d1d46238fd1ed94f44654974612eaf8e1590242dcbd0",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/update_handoff.py",
+      "before_sha256": "cc73c33c42e12fe1f2db28b05434228dee3f40f97aad03c4be2e00c2dace4616",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/update_ui.py",
+      "before_sha256": "d48a2b4c17989a0c7b5110dc3f68461e24bc1e71d3e643b0305fc82d1f24dea7",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/updates.py",
+      "before_sha256": "00f43e9e981ce5e56d380f717ee02787c386acc1380b03584a883faee6af0db1",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/validation/__init__.py",
+      "before_sha256": "863504de5b7cb105d122e90d8162acc8be06783aae444cec52099ad66ab2e4a1",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/validation/files.py",
+      "before_sha256": "8834ac7fe447339ee4f5531f14c5a03a30c9bb5e441ab36b8072ae622394ea4b",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/validation/integrity.py",
+      "before_sha256": "2aef253a4136e9bc10aef9c6b1abaf8582a912c46eff078a77bed365a660842f",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/validation/self_test.py",
+      "before_sha256": "09d0782e7e31cd117f3f8022952415f14e9da4dcc50bc6d1edfbc7a6fb323d49",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/wizard.py",
+      "before_sha256": "410422e72069f24387825eefeca04afb25875c146fa8c46bb316aceedcd21ac9",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/wizard_forms.py",
+      "before_sha256": "bdf58420c79a921e7571769e0092a5e18d3aa1a5ebc556bdc25cc3c47a722e94",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/wizard_settings.py",
+      "before_sha256": "74ca539d80ad80f3a106f5d7a20df991ec69117c970d753c5be008fa13061e3a",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat/workflow_forms.py",
+      "before_sha256": "527818ac7df680c28e6cad5c57aeff11f46e1bb37c210565fbe8fb438aa8d677",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/__init__.py",
+      "before_sha256": "8301723fab927956764f9fcf8726c449c2bc17e8c5aaa8333143eb8af9a17a23",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/catalog.py",
+      "before_sha256": "6c2a89aae82e0f9382342b9266ea1a72a5e12bd161570a6585b7af8bf339e28d",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/catalog_data/contamination.json",
+      "before_sha256": "9727f1b8d7167e21c3d25382b631fd2afcf300a933d4ee104602c9b9a2a1acff",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/catalog_data/cpi.json",
+      "before_sha256": "0cf06e791acc62e3324897872349103c5c82fd8facaad2869d8e0e55ecfeb7f8",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/catalog_data/cpin.json",
+      "before_sha256": "45325482725641b0b21ff14e071543c6065d8caf0c25c41fbe7392c266189add",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/catalog_data/dnp-call.json",
+      "before_sha256": "b3a90b32f89d42834940524111e69434c63c001f244f10cd2e9a0fba4f0816be",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/catalog_data/snp-call.json",
+      "before_sha256": "af7b856fb72a3df4804e8a0f006b130277a615af6dfb1b5d9150cce9f919681a",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/contamination.py",
+      "before_sha256": "9a003fed6043cbbf0cd68ffe7b708dbbe4aeaa45552b07a3e8e89d78cea6b307",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/cpi.py",
+      "before_sha256": "e15ea2eeaa02f184e03512875c74c5d92052f4e25821b36b4a43facfa038b4e7",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/cpin.py",
+      "before_sha256": "a0a53975759336d9fa46e72a936624906fbb56f19ae2fc73f0a9d522313fc775",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/dnp.py",
+      "before_sha256": "33684104949046d2726d749971e9a19c17bcba0f54269948172668035adf8b46",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/dnp_blocks.R",
+      "before_sha256": "717fbe409caf1b80f1a6fa1734b454ea5e31da910b67fcf0db8b7e72294441ca",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/dnp_pileup.py",
+      "before_sha256": "8f0da5988f7b203ae2d37057e38c2ab4f6c15c434757b3dd0ae7f021b5a7b762",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/errors.py",
+      "before_sha256": "f004343c7d2cfa7994431cc8c0dcf59e592262063146a3cf5ad717747e68367f",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/executor.py",
+      "before_sha256": "452bcfbeadbf725b886e0768f2cccdea5178a7fd6df8bc92afc8ac7490f00665",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/files.py",
+      "before_sha256": "cb6d5e52658233b8f20f8f86739710a3a7af84d7901d02821f33e1fd182447d0",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/outputs.py",
+      "before_sha256": "2778f6a453de036bbd1eb73161db6b2d8924cc42d524c757f714b29788cd6651",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/panels.py",
+      "before_sha256": "c05735970f78fa4527a195f599dc58d198872b557a64105f191e939e26699c65",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/parallel.R",
+      "before_sha256": "2e8ebb3c0ccfa36e5e67f64392e5d8da166f149667d7b1d559de95054d307e42",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/parallel.py",
+      "before_sha256": "bcdf3866e76419ac0b2879bf292be2a45eeb69ec6a590332652423f1aade87f7",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/performance.py",
+      "before_sha256": "2ad9c227734caebac0fe358c7eb3ce6f86342584bd3570b88ab013eb3a783382",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/plan.py",
+      "before_sha256": "cc0a126a19f10c8315d367df7a328bf7b8730d1a2e0d705c124bd35ac8d4ebcd",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/plots.R",
+      "before_sha256": "4bb6d65e05d4cc6d69a0a8160b4405e48a7bab549bfe9cbe4ea7d7185ffa35a3",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/presentation.R",
+      "before_sha256": "eb56110e3f793666cd9550e9112488ee662f8fecac0995ce06ab402ba46bb08b",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/presentation.py",
+      "before_sha256": "fb01b23f6183c3478ab97d869dfafcb11692428be63453e378f9a7742bb78c0a",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/progress.R",
+      "before_sha256": "f8171a8db9d24b057fe859e78b47c03694c512bf2480ca0f09ebf753c65f19e0",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/progress.py",
+      "before_sha256": "bdf580cdce8c88efbf93a10116d851162260c09d7b07d5713ea0f6c6c1200bec",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/scratch.py",
+      "before_sha256": "03b109cf778899a7c03de1ccf0753358b6890dae42feccc4ae8ec3be560c2dd6",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/settings.R",
+      "before_sha256": "d4e0db860501861132aa3fde280d371ab84a5fe7944d94482b7499f29687c392",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/settings.py",
+      "before_sha256": "21fd42ad2c04e8f7bf7bf3f08e01aa88df27416f7fbd104aeae6439ba7cd8f88",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/settings_data.json",
+      "before_sha256": "e1284fe3489dc55b19c13a806ca461cbfc712c6047fb2499d8c3ac2c86692123",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/snp.py",
+      "before_sha256": "d508ce9ad617f27976941c870ff41edb9fea950a1dc3514fab5be53d8cd2541c",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/snp_parallel.py",
+      "before_sha256": "f8493ce29953ce44c0fbad945305ede8afdd20bd7bcabb4d089e151bf49b2ae1",
+      "after_sha256": null
+    },
+    {
+      "path": "src/nipat_scientific/snp_summary.py",
+      "before_sha256": "1269920773e53f4e658fd95680d6929fdd8c32eac487b263be7a9f2901527945",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/inputs/Female_fetus_X.txt",
+      "before_sha256": null,
+      "after_sha256": "1fd05c6ded2147a549ac2b4db1327bee3443c0a056b49e9c95ee1e876b2964a9"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/inputs/Female_fetus_Y.txt",
+      "before_sha256": null,
+      "after_sha256": "9dad6e51145de6e05d0a9370715afa0014ffe45602e07d61a9469fc49f78d5f8"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/inputs/Female_fetus_autosomes.txt",
+      "before_sha256": null,
+      "after_sha256": "b2a479d8dd9ecfea51f61295a5952a6b369bc1ee003ef6b98d605f39fee5e30c"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/inputs/Male_fetus_X.txt",
+      "before_sha256": null,
+      "after_sha256": "7ea85e05980af0526a09ecc00cd41d6b3b3762b7ce83292dfa976172d2f22ef8"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/inputs/Male_fetus_Y.txt",
+      "before_sha256": null,
+      "after_sha256": "b647802e8a8a42f45634d07dd79edf9bea5d85996fe41b3f33582e74655fbc04"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/inputs/Male_fetus_autosomes.txt",
+      "before_sha256": null,
+      "after_sha256": "b2a479d8dd9ecfea51f61295a5952a6b369bc1ee003ef6b98d605f39fee5e30c"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/outputs/Female_fetus/Autosomal_informative_sites.txt",
+      "before_sha256": null,
+      "after_sha256": "b74120027e75a8ac9c1434c7a4e97a595fcdbbcee8d26847fb1a90dae2315644"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/outputs/Female_fetus/Fetal_sex_summary.txt",
+      "before_sha256": null,
+      "after_sha256": "9cecf2e2d26bc54e54cdd100e5765b9703179c30aa5a64a91349e31f078f2eaf"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/outputs/Female_fetus/X_informative_sites.txt",
+      "before_sha256": null,
+      "after_sha256": "d8916bf4a1d271897e93e84f767a0d4f703c408ebaef9866698b07859865f642"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/outputs/Female_fetus/Y_sites.txt",
+      "before_sha256": null,
+      "after_sha256": "2c0505378eb803bdc750265c0a62568ab5358db0c764727caf0f29c00792001a"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/outputs/Male_fetus/Autosomal_informative_sites.txt",
+      "before_sha256": null,
+      "after_sha256": "b74120027e75a8ac9c1434c7a4e97a595fcdbbcee8d26847fb1a90dae2315644"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/outputs/Male_fetus/Fetal_sex_summary.txt",
+      "before_sha256": null,
+      "after_sha256": "aa8fc45fdae2be10013879e1cdd7d9bca36eb46b8c0fab029b19b98bb0665416"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/outputs/Male_fetus/X_informative_sites.txt",
+      "before_sha256": null,
+      "after_sha256": "5a43cab67145f04a297c8572ea5c0ba487601174b32b3ef3997fbb29849daa19"
+    },
+    {
+      "path": "tests/fixtures/fetal_sex/outputs/Male_fetus/Y_sites.txt",
+      "before_sha256": null,
+      "after_sha256": "088cf8704b5561245433fe7dc889621bd8d50a0af19eb5494676fd866a9f1f6c"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/inputs/DNP/FatherA1.txt",
+      "before_sha256": null,
+      "after_sha256": "a94fb6e66e61ec971ad6cd0356a155a4816b36f9a341a28a4c74815ad462eb80"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/inputs/DNP/MotherA1.txt",
+      "before_sha256": null,
+      "after_sha256": "72c311ed5602d15c520352c12a7a31faf5c04fbd17ad02ab5504d6b36f21f365"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/inputs/DNP/markers.txt",
+      "before_sha256": null,
+      "after_sha256": "5ecb8575a8d8a209699c120567db0c58702f6520d710151262f5b806aeacbf20"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/inputs/DNP/population_frequencies.txt",
+      "before_sha256": null,
+      "after_sha256": "49077c6518323f2a5036cb5b6a07db623d5515ab99f2825d8cd757012e5a4bf3"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/inputs/SNP/FatherA1.txt",
+      "before_sha256": null,
+      "after_sha256": "4b494790e054a70afb3a1768689bb8fbabdee2d4581578c417bae6669e9fc077"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/inputs/SNP/MotherA1.txt",
+      "before_sha256": null,
+      "after_sha256": "3744896dd01f15a31a4aa5e7ba84ec248394c91df149597b97396a24a2fa57b1"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/inputs/SNP/markers.txt",
+      "before_sha256": null,
+      "after_sha256": "15682097669e1303111866b0f7f554a513db3dcf3577a89c1b3a974f15a16d1b"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/inputs/SNP/population_frequencies.txt",
+      "before_sha256": null,
+      "after_sha256": "a26d01b74ad56445e21eafabd5b194824ba05409e022c6edeadb4431da38b12c"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/outputs/DNP/MotherA1-FatherA1_DNPs_CPI_iterations.csv",
+      "before_sha256": null,
+      "after_sha256": "2ee6e94dead118ce42be0df0673f1b7892941ee306290566598d47ac39120eaa"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/outputs/DNP/MotherA1-FatherA1_DNPs_HOM_child_sites.txt",
+      "before_sha256": null,
+      "after_sha256": "95613198ed2a6df69628c871219a7f93db3c0df68990a7d4fd1a723554ba4be9"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/outputs/DNP/Summary_FetalFraction_CPI.csv",
+      "before_sha256": null,
+      "after_sha256": "388bc74a78978d14bd9b90ff0dff3e674781600267a49ad5af19cd1f645d62b0"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/outputs/SNP/MotherA1-FatherA1_SNPs_CPI_iterations.csv",
+      "before_sha256": null,
+      "after_sha256": "f908ad9e774de145d5a630e6146b8640b15f21eecbd6c28653d839f70a8053bc"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/outputs/SNP/MotherA1-FatherA1_SNPs_HOM_child_sites.txt",
+      "before_sha256": null,
+      "after_sha256": "c8964d4d42db810491afda5a166c4227b82fe4f6e81ec0e0c282d20d6e955ab8"
+    },
+    {
+      "path": "tests/fixtures/prenatal_cpi/outputs/SNP/Summary_FetalFraction_CPI.csv",
+      "before_sha256": null,
+      "after_sha256": "104ac2907c91336a68cb2a1b1de7b103296542667ced6a78bc702c99b5569d65"
+    },
+    {
+      "path": "tests/snp_output_helpers.py",
+      "before_sha256": "cdc5cf0dbead157ffd95def61dd56ec8c5a2d4759e0c9dbb5ab1cf4c52743a96",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_activity.py",
+      "before_sha256": "8ae656c448863770fd39e9165d94a83fa4151f23b468fe8a5ff20f6a510d8c2c",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_benchmark_workflows.py",
+      "before_sha256": "14148e1b19822e616652488d76815f78b817ee88e2cdbb36fe5cc3785ab21c47",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_bundled_runner.py",
+      "before_sha256": "b3053f64a4ace585a7d573b14303124dd385c0530a2fde5b5077a0dcfdc871fd",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_cli_validation.py",
+      "before_sha256": "1bb9bfb8230510d0de96f22735b92331bafc113eb0dce6858e12301f25d9c5e0",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_client_reliability.py",
+      "before_sha256": "dd1722b30e66c5393f395bb664e763621774955d7451aea966052dfd33e59e16",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_contamination_engine.py",
+      "before_sha256": "72cd9c20e17621069942a10094beb7257807938438592bc2bd896b249e79cbe3",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_contamination_workflow.py",
+      "before_sha256": "8f8934b855e7521419ae49d3d2f51ce656e31da0adff03076ca6a42756ab909a",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_cpi_engine.py",
+      "before_sha256": "9efa52aec1506926b698c65c524f210a6d9487043e38a1fcec3ce171518eb685",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_distribution.py",
+      "before_sha256": "a8df596fd5421aa69ab127c99dc96126a8b01309650fd50ce17fde986b8b1803",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_dnp_engine.py",
+      "before_sha256": "19b11d67963955b2fda152ca466efb4b1e46211f20a6e6e26cf5d8e1a7bb4079",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_dnp_pileup.py",
+      "before_sha256": "2f08a6cfcef1df8eca6f245feaf4a9a95270f96f5292e77f2d2540b2cbd21fd5",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_dnp_workflow.py",
+      "before_sha256": "a9dbc52e858ce77e8387df1a7daa923d56324013ba2f30d679c27f13ff780b7b",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_engine_package.py",
+      "before_sha256": "5a59fc6690284f8282a808ddc1d09ff1e82653c9d56b3559718dcc0adc673fec",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_engine_performance.py",
+      "before_sha256": "6cdf19f1968aa1b00eb6a668605baa38c6b49b59a6d5892ff05bbbdf6790347c",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_engine_progress.py",
+      "before_sha256": "ea5b9fc7595856da5e7147be115b6b5b0eda5123f9ea0881d8525959ef1ffd87",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_execution_diagnostics.py",
+      "before_sha256": "47b31311c3c2e5abee4e5331f5b3488af37e04a6857be04578295770bbc73079",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_execution_policy.py",
+      "before_sha256": "8a89ce2b975e40e01eaebe007cc11beff3f4d77925b65648571f818df39c77ad",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_execution_progress.py",
+      "before_sha256": "71b9be93da83239e4e12f9a5330c3918097688a27d6ee8c50d27cc0c4ffd5172",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_experimental_distribution.py",
+      "before_sha256": "ea32a034530bce4c0243e0bb6089d2c0b14382f019018e137f4692e63c42e8f4",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_input_modes.py",
+      "before_sha256": "f211a1ff30cae1aa1f4d767fd37eb5df1178018e4f194a2ea150d0e7c60e389f",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_input_mounts.py",
+      "before_sha256": "5c6da18ba3af91d13c8cd99400782cf2ef075e52667e24d9ec38b89d420875a3",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_installation_client.py",
+      "before_sha256": "772fe8b6868c3fd8983289b51b40438c8faa734051a948e2649bddc5e4f818d7",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_installer_assets.py",
+      "before_sha256": "36e329300c82925d10ba4940bb0c41dc238ecf9d0cd19ec3859350e7832ce550",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_lima_transport.py",
+      "before_sha256": "b2e8e2133412c83003a96cbf5e5967bcc6f1275221c243a915c1bfeb571928c4",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_linux_dependencies.py",
+      "before_sha256": "d3ac58c32e2c662d69b377e3e563675f728c99de71627ec6e7df142814b4f9bd",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_linux_installation_check.py",
+      "before_sha256": "247513a0b37241cc1e0aef477b9d1642fc94c4ba0a3f6f2a26ff38f761d609f7",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_linux_installer.py",
+      "before_sha256": "cd60eeb2067e1e41882bc1ca60acaea16db2a73fa5ed59e0532d58c78f10e60a",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_linux_launcher.py",
+      "before_sha256": "5bddd22da875a124b88733d3c3e982e3a8b9df30aa7b7117768865d1cf1e21e1",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_linux_updates.py",
+      "before_sha256": "c753c60d84b2e93d5e534e6d3d5ecd6b95aea54c21068e96445fdd03a1aa2646",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_linux_upgrade.py",
+      "before_sha256": "1641121bf895e3d9b279cb5f02d2c2c4e92927267ea13deeb00af252a9cf30cb",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_macos_installer.py",
+      "before_sha256": "aac6af4ca9c4d0735de09f05fde478d3f21707e78ba305a6ba8eed51d52a5e0a",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_macos_runtime.py",
+      "before_sha256": "fbe16f7727720ca5eef73207f746e88f9b12cd72602bb09d07d2cc6410dab43e",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_panels.py",
+      "before_sha256": "6818332491f82c8f5da543a6e11d8ea861b765db638c522b1cedebc403b8568c",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_parallel_client.py",
+      "before_sha256": "04251c3d7ec4e9aef19b7e67fab346212a05205796f03a8c88318ae454c15239",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_parallel_runtime.py",
+      "before_sha256": "0b14f0c20a847140ef881f6c2f5bfba9ee51dcf3943e3464b34aa1f450e1ff63",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_paths.py",
+      "before_sha256": "18f8d2519862ae3fa4c9956ee3eb27c69abdc5dc4c7900c167a2d37ce9366c1b",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_performance_observer.py",
+      "before_sha256": "ad388846bac9092e3b70981ed54ef5d31aad552d4e794906ec1b530ac4f5bbda",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_performance_options.py",
+      "before_sha256": "ccd46199af8f4eea79353b9b26839fe261ddaaeeaea2db65cfa0cacdebae2db1",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_performance_verification.py",
+      "before_sha256": "b3b291618f82d31eeafa6c63f97e2e77630ecf7aab419f1912d26659a4510282",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_preferences.py",
+      "before_sha256": "e444f777ac196eb968ae482a1e76af972cb94494f6ce87580a37c44703d5b1dc",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_resource_ui.py",
+      "before_sha256": "b5fea34eef626ae71e06be69aa30415da0fb759ce10bf8ed6df211e345f40432",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_resources.py",
+      "before_sha256": "bfa4adbe0b972f878df2f5a56aeb9c6ac6e09160d6d12b094383a3d8bb1204a0",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_results.py",
+      "before_sha256": "de9786a83dd995ae9613328533ec43f7617c1bdd1a8ae6695bdf5ce074421d94",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_run_recovery.py",
+      "before_sha256": "b4d0c35e5a39368ff58338344fd8918b18cda48aa1790fb63e0df4e0d0d6b0de",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_run_report.py",
+      "before_sha256": "dba79e62d3909f2a06c9a6098183e4d7adf4745ac6d18e5126478a01a021dfc8",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_run_tracking.py",
+      "before_sha256": "0a53e37085a0f40d68409a7b7280948a9c5e280165847e7e22b638eaef9cca33",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_runtime_component.py",
+      "before_sha256": "733ff9a049d8f3b8adde6984f7907f417f32fe72f5c53c7723e5338cee017533",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_scientific_catalog.py",
+      "before_sha256": "f371a2b7f46ae2ee46f7cdaeaa20c5c1c4244a0218cedbb730d41be1d4a2527c",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_scientific_outputs.py",
+      "before_sha256": "f2171637b9a961655006b6c42c05c089fbb9f5532bfdd6149598db5c1f6c3288",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_scientific_preflight.py",
+      "before_sha256": "0b42c411ac5fd4d14737addf7e5701176b9dc4ee4512b6c3f89ceedf2e4ddaae",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_scientific_presentation.py",
+      "before_sha256": "f8004ef0400cf09d5f60e2dc08ac55ffc0c190833f4b6acfc25d699cff2ea438",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_scientific_scratch.py",
+      "before_sha256": "4d0ac3dad951e342c9983b38a51f32e311d87d65c4db00cdd69b3687ef01ae27",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_snp_engine.py",
+      "before_sha256": "d54ebbebf53f8afb0316d48cd5e967e93f60dd24670389b752879e3953aea12b",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_snp_parallel.py",
+      "before_sha256": "b78f35f16d0ff37b006c734f5526ecbfe3ba29037cfd06010a7691004ec1af9c",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_snp_summary.py",
+      "before_sha256": "29c98b42549cc1d94d68489f6bc69719e6798204c38362d41070fcd6f6d1e2cf",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_snp_workflow_execution.py",
+      "before_sha256": "db43ec1dd54f7a539f1cc5783db44e4a923e0ba2516bcd4706b99c56e1361365",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_terminal.py",
+      "before_sha256": "bc77f9161e5f190a7d600cfe820550bfaf5f6b01557a1f8e0357a165cdfca1cf",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_update_handoff.py",
+      "before_sha256": "3fe01c9e96ced16f48fec61af1914ed7881e16425d2e39ce9eabcd412a823c73",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_update_ui.py",
+      "before_sha256": "f6ca8f6e9e137d12283ca5fa92fd08a416c49a4ad3ef6f7c1eb7798a289006ee",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_updates.py",
+      "before_sha256": "9c2032492b9c3932be59f3479db2609c10b1f5282ce9f192f67770a749a747a0",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_validation.py",
+      "before_sha256": "1681993b7137a3d5e88cd2af35782fd18100e43286ee84d2a483de9143bb76a8",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_windows_payload.py",
+      "before_sha256": "3555902f320557b9987368104fc73e56b30d04c8c3b567ec30654a3efe2c2191",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_wizard_guidance.py",
+      "before_sha256": "81c1084c1c56b53636f31d7b1b386678d4da6d34f5bba80eb86b857ccbaddefa",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_wizard_settings.py",
+      "before_sha256": "cf9b5ce6924e17d2bd28ce3497b0dfc887bdacd5601a390ea8ca79869d09445d",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_workflow_client.py",
+      "before_sha256": "16335ec08582de76d4a2b059bbd81570fc95f5ea3e41178092ef2f0f8886b5d2",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_workflow_execution.py",
+      "before_sha256": "59ee58490bdb7bdadac4720af3956beeb90b4be6987b7d5dc69ad941c91cd46c",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_workflow_plan.py",
+      "before_sha256": "6fde6a2293b11e67bba0952aa9c4a922dcb7e2d4b24b2bdc81cc8cd021606e52",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_workflow_wizard.py",
+      "before_sha256": "f054f15fbf8f33f3cc84aabdfe9b21f028fb83d7484c4b749d10ddc26468e3bd",
+      "after_sha256": null
+    },
+    {
+      "path": "tests/test_wsl_transport.py",
+      "before_sha256": "83f2639e30fbe291bf9e04b6b82801cde59ce8b07a4b09d132951f4be1fd4ae3",
+      "after_sha256": null
+    }
+  ],
+  "deferred_desktop_scenarios": [
+    "ubuntu_clean_dependencies",
+    "ubuntu_existing_docker",
+    "ubuntu_reinstall_removal",
+    "windows_clean_wsl",
+    "windows_reinstall_removal",
+    "windows_stable_coexistence"
+  ],
+  "domain_validation": "pending-domain-researchers",
+  "qualification_evidence_sha256": "8c88228306014e202737b0efdac8180a03f39e978614fb95ffaf96ea6502fb15",
+  "linux_clean_install_check_sha256": "3d76961fd31d56bb1862d4f81a98dfca5fc7b71664cb033b92568cec4830e208",
+  "macos_validation": {
+    "arm64": {
+      "status": "not-performed",
+      "evidence": []
+    },
+    "x86_64": {
+      "status": "not-performed",
+      "evidence": []
+    }
+  },
+  "scientific_equivalence": {
+    "reference_source_commit": "eafadf7002a9c7d7c1b9af9ccafc47d698a059e5",
+    "report_path": "scientific/_temp/newpat-r-equivalence-check/artifacts/r-equivalence.json",
+    "report_sha256": "9380aeaf9969333d5d82541afdbe9116053bc1a50b058dc9010e95c20016e2bd",
+    "runtime_image": "sha256:d899ed5eb0761c7015b78f9ab7d212d75555ca8e5acc2516b2c07d22c46213de"
+  },
+  "scientific_analysis_qualification": {
+    "reference_source_commit": "c753afc4be62dfc0b81b8cb683a6e850516f5ffd",
+    "report_path": "scientific/_temp/newpat-five-modules-check/artifacts/five-module-qualification.json",
+    "report_sha256": "01301923c93a4cb2828217ff6395180cadcd63207ca9c36529beb64fc1912193",
+    "runtime_image": "sha256:d899ed5eb0761c7015b78f9ab7d212d75555ca8e5acc2516b2c07d22c46213de"
+  },
+  "publication_channel": "stable"
+}
