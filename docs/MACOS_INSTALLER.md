@@ -1,11 +1,11 @@
 # Install NewPat on macOS
 
-NewPat supports **macOS 14 or later** on Intel and Apple Silicon. Choose the package for the Mac's processor from the [stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest). In **Apple menu → About This Mac**, an Apple M-series chip means Apple Silicon.
+NewPat supports **macOS 14 or later**. In **Apple menu → About This Mac**, look for **Chip** or **Processor**, then choose the corresponding PKG in the [installer download table](../README.md#installers-by-platform).
 
-| Processor | Release asset (match the version to the release tag) | Scientific runtime |
+| About This Mac | Package to choose | Scientific runtime |
 | --- | --- | --- |
-| Apple Silicon | `NewPat-<version>-macos-arm64.pkg` | ARM64 Lima guest and Linux ARM64 scientific image |
-| Intel | `NewPat-<version>-macos-x86_64.pkg` | AMD64 Lima guest running the Linux AMD64 image |
+| Apple M-series chip | Apple Silicon (`arm64`) | ARM64 Lima guest and Linux ARM64 scientific image |
+| Intel processor | Intel (`x86_64`) | AMD64 Lima guest and Linux AMD64 scientific image |
 
 The package includes native Python and Lima, the graphical application, CLI and scientific image. The first launch needs virtualization, internet access for guest preparation and sufficient storage for the application, VM disk, image, input files and results. Homebrew, Docker Desktop and separate R or samtools installations are unnecessary.
 

@@ -1,6 +1,6 @@
 # Install NewPat on Ubuntu
 
-The supported system is **Ubuntu 24.04 LTS on x86_64/amd64**. Download the `newpat-desktop_<version>_amd64.deb` package from the [stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest). The package contains the desktop client, documentation and the Linux image with R, samtools and the scientific dependencies. Its APT package name is `newpat-desktop`.
+The supported system is **Ubuntu 24.04 LTS on x86_64/amd64**. Choose the Ubuntu DEB in the [installer download table](../README.md#installers-by-platform). The package contains the desktop client, documentation and the Linux image with R, samtools and the scientific dependencies. Its APT package name is `newpat-desktop`.
 
 ## Install and start
 

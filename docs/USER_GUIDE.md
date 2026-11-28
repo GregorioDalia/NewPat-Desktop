@@ -8,7 +8,7 @@ This guide covers input formats and repeatable commands for the six scientific m
 
 | Platform | How to start |
 | --- | --- |
-| Windows x64 | Start **NewPat** from the Start menu for the desktop. Use `newpat.cmd` in the installed application directory for commands. [Windows guide](WINDOWS_INSTALLER.md) |
+| Windows x64 | With the online setup, open **NewPat** from Start. With the complete ZIP, open `NewPat.lnk` in the installed `NewPat` folder. For commands, use `newpat.cmd` as shown below. [Windows guide](WINDOWS_INSTALLER.md) |
 | macOS 14 or later | Open **NewPat** in Applications. For commands use `"/Applications/NewPat.app/Contents/Resources/NewPat.command"`. Select the installer for your Mac's processor. [macOS guide](MACOS_INSTALLER.md) |
 | Ubuntu 24.04 x86_64 | Run `newpat` for the desktop, `newpat wizard` for the text menu, or `newpat --help` for commands. [Ubuntu guide](LINUX_INSTALLER.md) |
 
@@ -63,7 +63,7 @@ The DNP panel contains five space- or tab-separated fields per line and no heade
 
 For single-nucleotide polymorphism (SNP) calling, supply a SNP panel and either a BAM with its indexed reference or a single-sample pileup. The panel is tab-separated with headers `chr`, `pos`, `ref`, `alt`. It can also contain `pos`, `ref`, `alt` with a coordinate such as `chr1:1770788` in `pos`. Each coordinate must be unique, with distinct reference and alternate bases. The chromosome name excludes whitespace and colons. For the three-base window, positions range from 2 through 2147483646.
 
-Imported pileups are tab-separated, have no header and include QNAME (read names) in column seven. Their acquisition filters come from the command that generated them. For BAM input NewPat generates the pileup with read names; the default SNP acquisition uses `samtools mpileup -d 0`.
+Imported pileups are tab-separated, have no header and include QNAME (read names) in column seven. Their acquisition filters come from the command that generated them. For BAM input NewPat generates the pileup with read names. Both callers default to 2147483647 reads per BAM per position, passed to samtools 1.21 as `-d 0`.
 
 ```powershell
 & $newpat snp-call --pileup ".\sample.pileup" --panel ".\snp-panel.tsv"
@@ -159,10 +159,15 @@ In the desktop wizard, choosing **Fetal sex** with a maternal cfDNA BAM automati
   --fetal-sex Mother
 ```
 
-You can also start from existing count tables. When the DNPcall panel includes both autosomal and X positions, supply its per-sample DNP table and the Y SNP table. NewPat assigns every DNP row to its region using the chromosome column, then applies the usual scientific filters. You can also supply separate autosomal and X DNP tables.
+With two existing tables, pass the maternal sample ID, the combined autosomal/X DNP table and the Y SNP table in that order. NewPat assigns DNP rows to regions using the chromosome column, then applies the scientific filters.
 
 ```powershell
-& $newpat fetal-sex --dnp ".\maternal_DNP.txt" --y ".\maternal_Y.txt"
+& $newpat workflow analyze --caller tables --fetal-sex Mother ".\maternal_DNP.txt" ".\maternal_Y.txt"
+```
+
+If autosomal and X DNP counts are in separate tables, supply the three files by name.
+
+```powershell
 & $newpat fetal-sex --autosomes ".\maternal_autosomes.txt" --x ".\maternal_X.txt" --y ".\maternal_Y.txt"
 ```
 

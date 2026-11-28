@@ -1,8 +1,8 @@
 # Install NewPat on Windows
 
-Choose the complete Windows ZIP (`NewPat-<version>-Windows-complete.zip`) or the guided setup (`NewPat-Setup.exe`). The separate `-payload.zip` file is for the guided installer. Use an empty application directory. During candidate testing, use the files from the reviewed build.
+The [installer download table](../README.md#installers-by-platform) offers two Windows packages. Choose the **complete ZIP** to install the application and scientific runtime from a single archive. Choose **NewPat-Setup.exe** for a guided online installation with a Start menu shortcut. The setup downloads the stable payload during installation. The separate `-payload.zip` file is for that setup.
 
-For the published version, choose the ZIP under **Assets** or download the setup directly. [Release assets](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest) · [NewPat-Setup.exe](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest/download/NewPat-Setup.exe) · [SHA256SUMS](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest/download/SHA256SUMS)
+For the latest stable version, use the [release assets](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest), [online setup](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest/download/NewPat-Setup.exe) and [matching SHA256SUMS](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest/download/SHA256SUMS). For an older or candidate build, use its own package and checksums.
 
 ## Requirements
 

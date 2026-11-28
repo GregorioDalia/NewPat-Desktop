@@ -117,4 +117,4 @@ For a transient failure on the same commit, review the job logs and rerun failed
 
 ## Release repository
 
-Build and publish from `GregorioDalia/NewPat-Desktop` (GitHub repository ID `1307623649`). Check the full source commit and package checksums against the acceptance record. Once published, verify that all installers and the matching checksum file are downloadable. [Release assets](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest)
+Build and publish from `GregorioDalia/NewPat-Desktop` (GitHub repository ID `1307623649`). Check the full source commit and package checksums against the acceptance record. When a new stable release becomes **Latest**, update the version, direct installer links, release notes and checksum link in the [README download table](../README.md#installers-by-platform). Use the published asset names and check that each download and `SHA256SUMS` resolve under the same tag. [Release assets](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest)
