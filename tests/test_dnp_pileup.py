@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -10,8 +11,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from nipat_scientific import dnp_pileup
-from nipat_scientific.settings import settings_context
+from newpat_scientific import dnp_pileup
+from newpat_scientific.settings import settings_context
 
 
 FAKE_SAMTOOLS = r'''
@@ -40,6 +41,12 @@ elif stage == 'mpileup':
     if os.environ.get('MPILEUP_SLEEP'):
         time.sleep(60)
     contig = args[args.index('-r') + 1] if '-r' in args else None
+    if contig and contig == os.environ.get('FAIL_LIMITED_CONTIG'):
+        import resource
+        ceiling = resource.getrlimit(resource.RLIMIT_AS)[0]
+        if ceiling == int(os.environ['EXPECTED_WORKER_CAP']):
+            sys.stdout.buffer.write(b'partial under the limit\n')
+            raise SystemExit(86)
     if os.environ.get('MPILEUP_EMPTY'):
         raise SystemExit(0)
     if contig == os.environ.get('MPILEUP_FAIL_CONTIG', ''):
@@ -125,18 +132,112 @@ class DnpPileupTests(unittest.TestCase):
         commands = {x['stage']: x['args'] for x in self.commands()}
         self.assertEqual(commands['view'], ['view', '--no-PG', '-u', '-M', '-L', str(self.bed), str(bams[0])])
         self.assertEqual(commands['mpileup'], ['mpileup', '-l', str(self.bed), '-f', str(self.reference),
-                                             *dnp_pileup.MPILEUP_OPTIONS, '-'])
+                                             *dnp_pileup.MPILEUP_OPTIONS, '-d', '0', '-'])
         self.assertEqual([x['returncode'] for x in result['processes']], [0, 0, 0])
         self.assertIsNone(result['samples'][0]['selected_bytes'])
         self.assertEqual(result['staged_bytes'], 0)
         self.assertEqual(list(self.scratch.iterdir()), [self.output])
         self.assertEqual(json.loads(self.metadata.read_text()), result)
 
+    def test_depth_probe_uses_all_inputs_and_falls_back_without_changing_scientific_depth(self):
+        bams = self.samples([True, True])
+        samples = [{"index_candidates": [str(bam) + ".bai"]} for bam in bams]
+        targets = {"chr1": 100, "chr2": 100}
+        windows = [("chr1", 21, 24), ("chr2", 31, 34)]
+        at_limit = [["chr1", "20", "24", "16000", "4000"], ["chr2", "30", "34", "0", "0"]]
+        oversized = [["chr1", "20", "24", "16004", "4001"], at_limit[1]]
+        for other, workers in ((at_limit, 2), (oversized, 1), ([], 1), (at_limit[::-1], 1)):
+            with self.subTest(other=other):
+                parallel = {"budget": {"verify_depth_limit": 8000}, "workers": 2}
+                with patch.object(dnp_pileup, "_probe_rows", side_effect=[at_limit, other]) as probe:
+                    dnp_pileup._verify_depth_budget(bams, samples, self.bed, windows, targets,
+                                                    "samtools", dnp_pileup.Cancellation(), parallel)
+                self.assertEqual(probe.call_count, 2)
+                self.assertEqual(parallel["workers"], workers)
+                self.assertEqual(samples[0]["depth_evidence"]["upper_bound"], 8000)
+        os.utime(samples[0]["index_candidates"][0], (1, 1))
+        with patch.object(dnp_pileup, "_probe_rows") as probe:
+            parallel = {"budget": {"verify_depth_limit": 8000}, "workers": 2}
+            dnp_pileup._verify_depth_budget(bams, samples, self.bed, windows, targets,
+                                            "samtools", dnp_pileup.Cancellation(), parallel)
+            probe.assert_not_called()
+            self.assertEqual(parallel["workers"], 1)
+
+    def test_large_panel_uses_one_indexed_count_and_honours_the_probe_deadline(self):
+        bam, = self.samples([True])
+        indexes = [str(bam) + ".bai"]
+        windows = [("chr1", 21, 24)] * 2049
+        cancel = dnp_pileup.Cancellation()
+        with patch.object(dnp_pileup, "_probe_rows", return_value=[["8500"]]) as probe:
+            self.assertEqual(dnp_pileup._sample_depth_evidence(bam, indexes, self.bed, windows,
+                             8000, "samtools", time.monotonic() + 5, cancel), ("indexed-panel-count", 8500))
+            self.assertEqual(probe.call_args.args[0][1:5], ["view", "-c", "-M", "-L"])
+        with patch.object(dnp_pileup.subprocess, "run") as run:
+            self.assertEqual(dnp_pileup._probe_rows(["samtools"], time.monotonic() - 1, cancel), [])
+            run.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == 'linux' and shutil.which("prlimit"), "needs the Linux memory guard")
+    def test_full_r_budget_guards_unbounded_depth_and_retries_only_unpublished_output(self):
+        self.samples([True])
+        self.bed.write_text('chr1\t0\t10\nchr2\t0\t10\n')
+        budget = {"mode": "auto", "workers": 2, "verify_depth_limit": 8000,
+                  "memory_per_worker_mib": 256, "acquisition_pool_budget_mib": 768}
+        release = self.root / "observed-rss"
+        watch = dnp_pileup._watch_guarded_pool
+
+        def release_after_sample(active, parallel):
+            watch(active, parallel)
+            if parallel["sampled_pool_rss_peak_bytes"] > 0:
+                release.touch()
+
+        for fail_contig in ('', 'chr1'):
+            # Keep chr2 alive until the real Linux monitor samples resident memory.
+            # A short-lived child can finish before the next poll on a busy runner.
+            release.unlink(missing_ok=True)
+            with self.subTest(fail=fail_contig), patch.dict(os.environ, FAIL_LIMITED_CONTIG=fail_contig,
+                    EXPECTED_WORKER_CAP=str(384 * 2**20), MPILEUP_RELEASE_FILE=str(release)), patch.object(
+                    dnp_pileup, "_watch_guarded_pool", side_effect=release_after_sample), patch.object(
+                    dnp_pileup, "_probe_rows") as probe:
+                result = self.generate(budget)
+                probe.assert_not_called()
+                parallel = result["parallel"]
+                self.assertEqual(parallel["depth_budget"], "limited-address-space")
+                self.assertEqual(parallel["worker_address_limit_bytes"], 384 * 2**20)
+                self.assertEqual(parallel["observed_max_processes"], 2)
+                self.assertGreater(parallel["sampled_pool_rss_peak_bytes"], 0)
+                self.assertEqual("serial_retry" in parallel, bool(fail_contig))
+                if fail_contig:
+                    self.assertEqual(parallel["serial_retry"], {"workers": 1, "tasks": 1})
+                    failed = [p for p in result["processes"] if p.get("retry_reason")]
+                    self.assertEqual([(p["contig"], p["returncode"]) for p in failed], [("chr1", 86)])
+                    retries = [p for p in result["processes"] if p.get("attempt") == "serial-retry"]
+                    self.assertEqual([p["contig"] for p in retries], ["chr1"])
+                    first_wave = [p for p in result["processes"] if p not in retries]
+                    self.assertLessEqual(max(p["finished_at_unix"] for p in first_wave), retries[0]["started_at_unix"])
+                self.assertEqual(self.output.read_bytes(), b'chr2:reads-0\nchr1:reads-0\n')
+                self.assertEqual(list(self.scratch.iterdir()), [self.output])
+                self.output.unlink()
+                self.metadata.unlink()
+
+    @unittest.skipUnless(sys.platform == 'linux', "needs Linux process memory counters")
+    def test_live_guard_stops_a_worker_approaching_its_limit(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+        try:
+            parallel = {"worker_address_limit_bytes": 1024}
+            record = {}
+            dnp_pileup._watch_guarded_pool({0: (child, time.monotonic(), record)}, parallel)
+            self.assertEqual(record["retry_reason"], "near-address-space-limit")
+            self.assertIsNotNone(child.poll())
+            self.assertGreater(parallel["sampled_worker_vm_peak_bytes"], 1024)
+        finally:
+            child.kill()
+            child.wait()
+
     def test_custom_acquisition_settings_apply_with_and_without_budget(self):
         self.samples([True, True])
         settings = {"min_base_quality": 21, "min_mapping_quality": 17, "max_depth": 500,
                     "baq": False, "count_overlaps": True, "include_orphans": True}
-        for budget in (None, {"schema_version": 1, "interface": "nipat-parallel-v1",
+        for budget in (None, {"schema_version": 1, "interface": "newpat-parallel-v1",
                              "mode": "serial", "workers": 1}):
             with self.subTest(budget=budget), settings_context("dnp-call", settings, self.root / "settings"):
                 result = self.generate(budget)
@@ -288,7 +389,7 @@ class DnpPileupTests(unittest.TestCase):
             outputs = []
             for optimized_io, workers in (('', 1), ('1', 1), ('1', 2)):
                 with self.subTest(empty=empty, optimized_io=optimized_io, workers=workers), patch.dict(
-                        os.environ, MPILEUP_EMPTY=empty, NIPAT_DNP_OPTIMIZED_IO=optimized_io):
+                        os.environ, MPILEUP_EMPTY=empty, NEWPAT_DNP_OPTIMIZED_IO=optimized_io):
                     result = self.generate({'mode': 'auto', 'workers': workers})
                     direct = result['parallel'].get('output_strategy') == 'direct-dictionary-order'
                     self.assertEqual(direct, bool(optimized_io) and workers == 1)
@@ -308,7 +409,7 @@ class DnpPileupTests(unittest.TestCase):
         self.bed.write_text("tiny\t5\t10\nspread\t100\t110\ncluster\t1000040\t1000050\n"
                             "spread\t1800000\t1800004\ncluster\t50\t54\n")
         for flag, expected in (("", "cluster"), ("1", "{cluster}:51-1000050")):
-            with self.subTest(flag=flag), patch.dict(os.environ, NIPAT_DNP_OPTIMIZED_IO=flag):
+            with self.subTest(flag=flag), patch.dict(os.environ, NEWPAT_DNP_OPTIMIZED_IO=flag):
                 result = self.generate({"mode": "auto", "workers": 1})
                 args = [item["args"] for item in self.commands() if item["stage"] == "mpileup"]
                 self.assertEqual([cmd[cmd.index("-r") + 1] for cmd in args], [expected, "spread", "tiny"])
@@ -324,7 +425,7 @@ class DnpPileupTests(unittest.TestCase):
     def test_streamed_failure_on_second_contig_discards_first_contig(self):
         self.samples([True])
         self.bed.write_text('chr2\t0\t10\nchr1\t0\t10\n')
-        with patch.dict(os.environ, MPILEUP_FAIL_CONTIG='chr1', NIPAT_DNP_OPTIMIZED_IO='1'):
+        with patch.dict(os.environ, MPILEUP_FAIL_CONTIG='chr1', NEWPAT_DNP_OPTIMIZED_IO='1'):
             with self.assertRaises(dnp_pileup.PileupError):
                 self.generate({'mode': 'auto', 'workers': 1})
         result = json.loads(self.metadata.read_text())
@@ -430,7 +531,7 @@ class DnpPileupTests(unittest.TestCase):
                 os.kill(item['pid'], 0)
 
     def test_streamed_cancellation_discards_output_and_reaps_child(self):
-        with patch.dict(os.environ, NIPAT_DNP_OPTIMIZED_IO='1'):
+        with patch.dict(os.environ, NEWPAT_DNP_OPTIMIZED_IO='1'):
             self.check_chromosome_cancellation(1)
 
     def test_parallel_cancellation_reaps_all_children_and_records_partial_evidence(self):

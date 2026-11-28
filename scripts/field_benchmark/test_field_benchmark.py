@@ -1,0 +1,242 @@
+"""Exercise the field runner and its actual installed-output checker on a disposable command client."""
+import argparse
+import csv
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import field_benchmark as bench
+from measurements import read_run_metrics
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/acceptance")]
+from installed_workflows import check_plan
+from installed_suite import verify_run
+from newpat.experiments.tracking import project_evidence
+
+
+def write(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj), encoding="utf-8")
+
+
+def sample(i):
+    timestamp = f"2026-11-28T12:00:0{i}+00:00"
+    proc = {"pid": 2, "start_time_ticks": 1, "name": "samtools", "user_cpu_ticks": i, "system_cpu_ticks": 0}
+    cgroup = {"cpu": {"usage_usec": 1000000*i}, "memory_events": {"oom_kill": 0},
+              "io_devices": [{"device": "8:0", "rbytes": 100*i, "wbytes": 10*i}]}
+    return {"observed_utc": timestamp, "elapsed_seconds": i, "proc": {"available": True, "processes": [proc]},
+            "cgroup": cgroup}
+
+
+def fake_cli(argv):
+    """Produce genuine-format manifests, scientific artifacts and optionally a deliberate discrepancy."""
+    def value(flag):
+        return argv[argv.index(flag)+1]
+
+    name = value("--run-name")
+    mode = value("--execution-mode")
+    run = Path(value("--runs-dir")) / name
+    root = run / "output/workflow"
+    aliases = [(argv[i+1], Path(argv[i+2])) for i, arg in enumerate(argv) if arg == "--sample"]
+    mounts = [{"host_path": str(bam), "container_path": "/inputs/"+alias, "read_only": True} for alias, bam in aliases]
+    for option in ("--reference", "--dnp-panel", "--snp-panel"):
+        if option in argv:
+            host = value(option)
+            if option == "--reference" and aliases[0][1].read_bytes() == b"wrong-reference":
+                host = value("--dnp-panel")
+            mounts.append({"host_path": host, "container_path": "/inputs/" + option[2:], "read_only": True})
+    plan = {"samples": [{"id": alias, "path": "/inputs/" + alias} for alias, _ in aliases], "steps": []}
+    state = {"status": "succeeded", "exit_code": 0, "steps": []}
+    kinds = ["dnp-call", "contamination"] if value("--caller") == "dnp" else ["dnp-call", *(["snp-call"] * len(aliases))]
+    for ix, kind in enumerate(kinds):
+        step = root / "steps" / str(ix)
+        out = step / "output"
+        settings = {"workflow": kind, "parameters": {"max_depth": 2147483647} if kind in {"dnp-call", "snp-call"} else {}}
+        write(step / "work/effective-scientific-settings.json", settings)
+        write(out / "scientific-settings.json", settings)
+        plan["steps"].append({"id": str(ix), "workflow": kind,
+                              "inputs": {"reference": "/inputs/reference", "panel": "/inputs/"+kind.split("-")[0]+"-panel"}})
+        arts = {}
+        label = kind.split("-")[0]
+        rows = []
+        step_samples = [aliases[ix - 1]] if kind == "snp-call" else aliases
+        for alias, bam in step_samples:
+            path = out / (alias + ".txt")
+            data = b"different" if mode == "auto" and bam.read_bytes() == b"mismatch" else b"chr1\t2\tA\n"
+            path.write_bytes(data)
+            rows.append(dict(path=path.relative_to(root).as_posix(), sample=alias, sha256=bench.digest(path)))
+        arts[label+"-tables"] = rows
+        if kind == "contamination":
+            arts["summary"] = rows[0]
+        else:
+            write(step / "work/dnp-pileup.json", {"elapsed_seconds": 1.2, "parallel": {"workers": 2, "observed_max_processes": 2}})
+        state["steps"].append(dict(id=str(ix), workflow=kind, status="succeeded", exit_code=0,
+                                   finished_utc="2026-11-28T12:00:03+00:00", artifacts=arts))
+    write(root / "plan.json", plan)
+    state["plan_sha256"] = bench.digest(root / "plan.json")
+    write(root / "workflow-state.json", state)
+    image = "sha256:" + "b"*64
+    app = Path(value("--fake-app"))
+    backend = value("--fake-backend")
+    source = project_evidence(app)
+    write(run / "run.json", dict(status="succeeded", runtime={"image_id": image, "backend": backend},
+          source=source, execution_options={"execution_mode": mode, "performance_diagnostics": True,
+          "max_workers": int(value("--max-workers")) if "--max-workers" in argv else None},
+          engine_verification="verified", input_mounts=mounts, commands=[{"status": "succeeded", "argv": ["execute-plan"]}]))
+    perf = run / "performance/engine"
+    write(perf / "summary.json", {"status": "complete", "interval_seconds": 1, "observed_kernel_memory_peak_bytes": 10*2**20,
+                                  "started_utc": "2026-11-28T12:00:00+00:00", "finished_utc": "2026-11-28T12:00:03+00:00"})
+    if aliases[0][1].read_bytes() == b"incomplete-telemetry":
+        evidence = bench.read(perf / "summary.json")
+        del evidence["finished_utc"]
+        write(perf / "summary.json", evidence)
+    (perf / "samples.jsonl").write_text("".join(json.dumps(sample(i))+"\n" for i in range(4)), encoding="utf-8")
+
+
+class FieldRunnerTests(unittest.TestCase):
+    def test_compact_schedule_and_worker_cap(self):
+        self.assertEqual(bench.schedule(), (("id16", "serial"), ("id16", "auto"), ("synthetic", "serial"),
+                                            ("synthetic", "auto"), ("synthetic", "cap2"), ("synthetic", "dual")))
+        install = bench.Installation(Path("."), ["newpat"], "lima", "a"*40, "b"*64, [])
+        samples = {s: Path("bam/" + s + ".bam") for s in ("SYN01", "SYN02")}
+        cmd = bench.command(install, Path("session"), "trial", "cap2", samples, Path("ref"), Path("dnp"), Path("snp"), "synthetic")
+        self.assertEqual([cmd[n+1] for n, v in enumerate(cmd) if v == "--sample"], list(samples))
+        self.assertEqual(cmd[cmd.index("--caller")+1], "both")
+        self.assertIn("--performance-diagnostics", cmd)
+        self.assertEqual(cmd[cmd.index("--max-workers")+1], "2")
+
+    def test_missing_samples_have_no_invented_measurements(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = read_run_metrics(Path(d))
+        self.assertIsNone(out["oom_kill_delta"])
+        self.assertIsNone(out["sampled_block_io_read_bytes"])
+        self.assertEqual(out["telemetry_status"], "unavailable")
+
+    @staticmethod
+    def prepare_fixture(data, *, docker_prefix, runtime_image):
+        synthetic = data / "generated"
+        synthetic.mkdir()
+        for name in ("ref.fa", "ref.fa.fai", "dnp.tsv", "snp.tsv", "SYN01.bam", "SYN02.bam", "SYN01.bam.bai", "SYN02.bam.bai"):
+            (synthetic / name).write_text(name)
+        return (synthetic / "ref.fa", synthetic / "dnp.tsv", synthetic / "snp.tsv",
+                {a: synthetic / (a + ".bam") for a in ("SYN01", "SYN02")})
+
+    def perform(self, work, bam_bytes, backend="wsl", invalid_identity=False, oracle_error=None):
+        app = work / "install"
+        app.mkdir()
+        (app / "pyproject.toml").write_text('version = "0.9.100"', encoding="utf-8")
+        commit = "a" * 40
+        hashes = project_evidence(app)["file_sha256"]
+        write(bench.manifest_path(app), {"version": bench.VERSION, "source_commit": commit, "source_sha256": hashes})
+        if backend == "wsl":
+            write(app / "release.json", {"source_git": {"commit": "b"*40 if invalid_identity else commit}})
+        elif invalid_identity:
+            (app / "pyproject.toml").write_text("unexpected change", encoding="utf-8")
+        inputs = work / "inputs"
+        inputs.mkdir()
+        for name, data in (("ID16_11.bam", bam_bytes), ("ID16_11.bai", b"index"), ("reference", b"AC"),
+                           ("reference.fai", b"fai"), ("panel", b"panel")):
+            (inputs/name).write_bytes(data)
+        cli = [sys.executable, str(Path(__file__).resolve()), "--fake", "--fake-app", str(app), "--fake-backend", backend]
+        install = bench.Installation(app, cli, backend, commit,
+                                     "sha256:"+"b"*64, [])
+        with (patch.object(bench, "installation", return_value=(install, verify_run, check_plan)),
+              patch.object(bench, "run_downstream", return_value={"status": "PASS"}) as family,
+              patch.object(bench, "prepare_synthetic", side_effect=self.prepare_fixture) as generator,
+              patch.object(bench, "check_synthetic_calls", side_effect=oracle_error) as oracle):
+            code = bench.main(["--app", str(app), "--output", str(work/"sessions"), "--id16", str(inputs/"ID16_11.bam"),
+                               "--reference", str(inputs/"reference"), "--dnp-panel", str(inputs/"panel")])
+        session, = (work/"sessions").iterdir()
+        report = bench.read(session/"report.json")
+        self.assertNotIn(str(work), json.dumps(report))
+        self.assertNotIn("ID16_11.bam", json.dumps(report))
+        generator.assert_called_once_with(session / "data", docker_prefix=[], runtime_image=install.image)
+        family.assert_called_once_with(install, session, execute_wave=bench.execute_wave, check_client_identity=bench.check_client_identity)
+        self.assertTrue(all(call.args[0] in {"SYN01", "SYN02"} for call in oracle.call_args_list))
+        if code == 0:
+            self.assertEqual(oracle.call_count, 5 * 2 * 2)
+        self.assertEqual((inputs/"ID16_11.bam").read_bytes(), bam_bytes)
+        return code, report, session
+
+    def test_full_plan_isolated_inputs_dual_throughput_and_exact_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, report, session = self.perform(Path(tmp), b"input")
+            self.assertEqual((code, report["status"], report["inputs_unchanged"]), (0, "PASS", True))
+            self.assertTrue((session/"confronto.csv").is_file())
+            self.assertEqual(len(report["summary"]), 6)
+            self.assertEqual(len(report["runs"]), 7)
+            for row in report["runs"]:
+                self.assertEqual(row["samples"], ["ID16"] if row["case"] == "id16" else ["SYN01", "SYN02"])
+            auto = next(r for r in report["runs"] if r["case"] == "synthetic" and r["mode"] == "auto")
+            dual = report["waves"][-1]
+            throughput = round(2*auto["wall_seconds"]/dual["wall_seconds"], 3)
+            with (session/"confronto.csv").open(encoding="utf-8-sig") as stream:
+                batch_csv = list(csv.DictReader(stream))[-1]
+            self.assertEqual((dual["throughput_vs_isolated_auto"], batch_csv["throughput_vs_isolated_auto"]),
+                             (throughput, str(throughput)))
+            self.assertEqual(batch_csv["single_run_wall_seconds"], "")
+            self.assertEqual(batch_csv["speedup_vs_serial"], "")
+            self.assertEqual(float(batch_csv["batch_wall_seconds"]), dual["wall_seconds"])
+            self.assertEqual(batch_csv["telemetry_status"], "complete")
+            for row in report["runs"]:
+                self.assertEqual(row["parity"], "MATCH")
+                self.assertEqual(row["metrics"]["memory_kernel_peak_mib"], 10)
+                self.assertEqual(row["metrics"]["sampled_block_io_read_bytes"], 300)
+                self.assertEqual(row["metrics"]["mean_container_cpu_cores"], 1)
+
+    def test_mac_packaged_client_without_release_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, report, _ = self.perform(Path(tmp), b"input", backend="lima")
+        self.assertEqual((code, report["status"]), (0, "PASS"))
+        self.assertEqual([row["parity"] for row in report["runs"]], ["MATCH"] * 7)
+
+    def test_mismatched_client_identity_rejected_on_each_platform(self):
+        for backend in ("lima", "wsl"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp:
+                code, report, _ = self.perform(Path(tmp), b"input", backend=backend, invalid_identity=True)
+                self.assertEqual((code, report["status"], report["runs"][0]["parity"]), (1, "FAIL", "UNVERIFIED"))
+
+    def test_command_success_is_not_scientific_parity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, report, _ = self.perform(Path(tmp), b"mismatch")
+        self.assertEqual((code, report["status"], report["runs"][-1]["parity"]), (1, "FAIL", "DIFFERENT"))
+
+    def test_wrong_panel_or_reference_rejected_even_if_outputs_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, report, _ = self.perform(Path(tmp), b"wrong-reference")
+            self.assertEqual((code, report["status"], report["runs"][0]["parity"]), (1, "FAIL", "UNVERIFIED"))
+
+    def test_missing_timestamps_keep_scientific_evidence_and_mark_telemetry_partial(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, report, _ = self.perform(Path(tmp), b"incomplete-telemetry")
+            self.assertEqual((code, report["status"]), (1, "TELEMETRIA_INCOMPLETA"))
+            self.assertTrue(all(row["parity"] == "MATCH" for row in report["runs"]))
+            self.assertEqual(report["summary"][0]["telemetry_status"], "partial")
+
+    def test_synthetic_oracle_rejects_consistent_but_wrong_serial_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, report, _ = self.perform(Path(tmp), b"input", oracle_error=ValueError("bad synthetic depth"))
+            self.assertEqual((code, report["status"], report["runs"][-1]["case"], report["runs"][-1]["parity"]),
+                             (1, "FAIL", "synthetic", "UNVERIFIED"))
+            self.assertFalse(report["summary"][-1]["scientific_outputs_verified"])
+
+    def test_wrong_real_bam_rejected_before_any_workflow_or_runtime_preparation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            other = folder / "different.bam"
+            other.touch()
+            args = argparse.Namespace(app=folder, id16=other)
+            with patch.object(bench, "installation") as setup, self.assertRaisesRegex(ValueError, "ID16_11.bam"):
+                bench.run(args, folder, {})
+            setup.assert_not_called()
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--fake"]:
+        fake_cli(sys.argv[2:])
+    else:
+        unittest.main()
