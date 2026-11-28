@@ -52,7 +52,10 @@ def select_file(title, directory, filter_spec):
 
 def required_input(supplied, directory, default_name, title, filter_spec):
     if supplied:
-        return supplied.expanduser().resolve(strict=True)
+        selected = supplied.expanduser().resolve(strict=True)
+        if not selected.is_file():
+            raise ValueError(f"È richiesto un file. {title}")
+        return selected
     candidate = directory / default_name
     if candidate.is_file():
         return candidate
@@ -73,32 +76,14 @@ def read_identity(app):
     return commit
 
 
-def profile_from_terminal():
-    print("1. Rapido: ID16, DNP + contaminazione, seriale e automatico.")
-    print("2. Standard: aggiunge ID22, il calling DNP/SNP e due campioni sintetici.")
-    print("3. Esteso: aggiunge il limite di due worker e due esperimenti simultanei.")
-    choices = {"1": "quick", "2": "standard", "3": "extended", "": "standard"}
-    while True:
-        answer = input("Profilo [1/2/3, Invio per standard]: ").strip()
-        if answer in choices:
-            return choices[answer]
-
-
-def arguments():
-    parser = argparse.ArgumentParser(description=__doc__)
+def arguments(argv=None):
+    parser = argparse.ArgumentParser(description="Collaudo compatto NewPat con ID16_11 e campioni sintetici.")
     parser.add_argument("--app", type=Path, required=True)
-    parser.add_argument("--profile", choices=("quick", "standard", "extended"))
-    parser.add_argument("--repeats", type=int, default=1)
-    parser.add_argument("--worker-caps", type=int, nargs="+", help="Limiti da provare nel profilo esteso, ad esempio 2 4.")
-    parser.add_argument("--id16", type=Path)
-    parser.add_argument("--id22", type=Path)
-    parser.add_argument("--reference", type=Path)
-    parser.add_argument("--dnp-panel", type=Path)
-    snp = parser.add_mutually_exclusive_group()
-    snp.add_argument("--snp-panel", type=Path)
-    snp.add_argument("--snp-tecnico", action="store_true", help="Deriva il pannello SNP per il carico di prova.")
-    parser.add_argument("--output", type=Path)
-    return parser.parse_args()
+    parser.add_argument("--id16", type=Path, help="Percorso di ID16_11.bam")
+    parser.add_argument("--reference", type=Path, help="FASTA indicizzato usato con ID16_11")
+    parser.add_argument("--dnp-panel", type=Path, help="Pannello DNP usato con ID16_11")
+    parser.add_argument("--output", type=Path, help="Cartella locale per le sessioni di collaudo")
+    return parser.parse_args(argv)
 
 
 def run(options):
@@ -107,55 +92,31 @@ def run(options):
     app = options.app.expanduser().resolve(strict=True)
     commit = read_identity(app)
     print(f"NewPat {VERSION} | {commit}\nInstallazione: {app}", flush=True)
-    profile = options.profile or profile_from_terminal()
-    if not 1 <= options.repeats <= 20:
-        raise ValueError("Scegli da 1 a 20 ripetizioni.")
-    if options.worker_caps and (profile != "extended" or any(n < 2 or n > 32 for n in options.worker_caps)
-                                or len(set(options.worker_caps)) != len(options.worker_caps)):
-        raise ValueError("--worker-caps richiede il profilo esteso e valori distinti tra 2 e 32.")
     base = Path.home() / "Downloads" / "FileSapienzaTest"
-    bam_filter = "BAM (*.bam)|*.bam"
-    panel_filter = "Pannelli|*.txt;*.tsv;*.tab;*.bed|Tutti i file|*.*"
-    id16 = required_input(options.id16, base, "ID16_11.bam", "Seleziona il BAM di ID16", bam_filter)
+    id16 = required_input(options.id16, base, "ID16_11.bam", "Seleziona ID16_11.bam", "ID16_11.bam|ID16_11.bam")
+    if id16.name.casefold() != "id16_11.bam":
+        raise ValueError(f"Questo collaudo richiede ID16_11.bam. Hai selezionato {id16.name}.")
     base = id16.parent
-    paths = {"--id16": id16}
-    if profile != "quick":
-        paths["--id22"] = required_input(options.id22, base, "ID22_11.bam", "Seleziona il BAM di ID22", bam_filter)
-    paths["--reference"] = required_input(options.reference, base, "Homo_sapiens.GRCh37.dna.primary_assembly.fa",
-                                           "Seleziona il riferimento FASTA associato ai BAM", "FASTA|*.fa;*.fasta;*.fna;*.gz;*.bgz;*.bgzf|Tutti i file|*.*")
-    paths["--dnp-panel"] = required_input(options.dnp_panel, base, "DNPs_list_newpat_.txt",
-                                           "Seleziona il pannello DNP usato per questi BAM", panel_filter)
-    if profile != "quick":
-        if options.snp_panel:
-            paths["--snp-panel"] = options.snp_panel.expanduser().resolve(strict=True)
-        elif not options.snp_tecnico:
-            while True:
-                answer = input("Pannello SNP: Invio per derivarlo dal DNP, P per scegliere il file originale: ").strip().upper()
-                if answer in {"", "P"}:
-                    break
-            if answer:
-                paths["--snp-panel"] = select_file("Seleziona il pannello SNP originale", base, panel_filter)
+    reference = required_input(options.reference, base, "Homo_sapiens.GRCh37.dna.primary_assembly.fa",
+                               "Seleziona il riferimento FASTA usato con ID16_11",
+                               "FASTA|*.fa;*.fasta;*.fna;*.gz;*.bgz;*.bgzf|Tutti i file|*.*")
+    dnp = required_input(options.dnp_panel, base, "DNPs_list_newpat_.txt",
+                         "Seleziona il pannello DNP usato con ID16_11",
+                         "Pannelli|*.txt;*.tsv;*.tab;*.bed|Tutti i file|*.*")
     if options.output:
         output = options.output.expanduser().resolve()
     elif sys.platform == "win32":
         output = Path(os.environ["LOCALAPPDATA"]) / "NewPat-Desktop" / "collaudi"
     else:
         output = Path.home() / "Downloads" / "Collaudi-NewPat"
-    paths["--output"] = output
-    print(f"\nProfilo: {profile} | Ripetizioni: {options.repeats}")
-    for key, path in paths.items():
-        print(f"{key[2:]}: {path}")
-    if profile != "quick" and "--snp-panel" not in paths:
-        print("Pannello SNP di prova generato dal DNP.")
+    print(f"\nBAM: {id16}\nRiferimento: {reference}\nPannello DNP: {dnp}\nRisultati: {output}", flush=True)
+    print("Collaudo: un controllo di famiglia sintetico, due analisi di ID16_11 (seriale e automatica) "
+          "e cinque analisi su BAM sintetici.", flush=True)
     driver = KIT / "field_benchmark" / "field_benchmark.py"
     if not driver.is_file():
         raise ValueError("Estrai l'intero kit prima di avviare il collaudo.")
     command = [sys.executable, "-I", "-B", "-X", "utf8", "-u", str(driver), "--app", str(app),
-               "--profile", profile, "--repeats", str(options.repeats)]
-    if options.worker_caps:
-        command += ["--worker-caps", *map(str, options.worker_caps)]
-    for option, path in paths.items():
-        command.extend([option, str(path)])
+               "--id16", str(id16), "--reference", str(reference), "--dnp-panel", str(dnp), "--output", str(output)]
     return subprocess.run(command).returncode
 
 

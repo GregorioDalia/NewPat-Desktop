@@ -10,9 +10,11 @@ SNPcall batches the assembly of short base and quality windows in R. On a synthe
 
 ## Windows 11 and Apple Silicon field measurements
 
-The field kit compares serial and automatic execution on the installed application. Each tester supplies their two local BAMs, indexed reference and DNP panel. Supply the same SNP panel on both platforms, or use the technical SNP panel derived by the kit on both. The benchmark also exercises two synthetic alignments on the selected reference. Keep original BAMs and reference files on the testing device. The full installer workflow provides the matching `NewPat-Field-Benchmark` artifact. Extract it, open the included ZIP and follow `LEGGIMI.txt`.
+The compact field kit uses one local sample, `ID16_11.bam`, with its existing index, indexed reference and DNP panel. For the real sample it runs DNPcall and contamination once in serial mode and once in automatic mode. Each machine uses the same inputs and settings in both runs. The kit records their fingerprints and checks them again at the end.
 
-Record the application build, effective guest resources, input identities, experiment status, table comparisons, wall time, stage durations and observed worker concurrency. Compare modes within each machine before comparing Windows and macOS. Retain separate results for the single-BAM DNP path, the two-BAM workload and the mixed workload. A difference in scientific tables or a failed experiment needs investigation before interpreting a shorter duration.
+The other timing cases use two deterministic synthetic BAMs, an artificial reference and independent DNP and SNP panels. They compare serial, automatic and two-worker execution, then run two automatic experiments together to measure throughput and actual overlap. A separate check exercises downstream analyses on synthetic family data. Extract the compact kit for the installed commit and follow `LEGGIMI.txt`. The ZIP originally attached to installer build #119 predates this suite.
+
+Compare wall time, stage durations, CPU and memory use and observed worker concurrency within each machine. Verify table equality and telemetry status first. There is one measurement per isolated mode, with serial followed by automatic on the real sample. Cache effects and run-to-run variability can affect the ratio. Synthetic throughput describes the generated workload and should be reported separately from the time to process the real BAM.
 
 The 0.9.99 Windows field run on one BAM took 333.68 seconds, including 242.05 seconds of DNP acquisition with one simultaneous samtools process. Block calculation took 55.30 seconds with seven workers. These are field observations for that revision and machine. The 0.9.100 timings on Windows 11 and M1 are measured with the field kit.
 

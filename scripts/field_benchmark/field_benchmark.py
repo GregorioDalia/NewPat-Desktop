@@ -1,4 +1,4 @@
-"""Measure the installed NewPat on local research BAMs and generated reference-only reads."""
+"""Measure installed NewPat on ID16_11 and a fully artificial, compact two-sample benchmark."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +12,6 @@ from pathlib import Path
 import platform
 import re
 import signal
-import statistics
 import subprocess
 import sys
 import time
@@ -20,9 +19,9 @@ import uuid
 
 # The embedded Windows Python and the Mac launcher run in isolated mode (-I).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from downstream import run_downstream
 from measurements import read_run_metrics, wave_metrics
-from synthetic import prepare_synthetic
-from technical_panel import derive_snp
+from synthetic import check_synthetic_calls, prepare_synthetic
 
 VERSION = "0.9.100"
 
@@ -64,6 +63,9 @@ def installation(app, session):
     commit = manifest.get("source_commit", "")
     require(manifest.get("version") == VERSION and re.fullmatch("[0-9a-f]{40}", commit),
             "Il manifest deve identificare l’installazione NewPat " + VERSION)
+    stamp = Path(__file__).resolve().parents[1] / "source-commit.txt"
+    if stamp.is_file():
+        require(stamp.read_text(encoding="ascii").strip() == commit, "Il kit e la build installata hanno commit diversi.")
     if sys.platform == "win32":
         from newpat.experiments.transport import WslDockerTransport
         state = read(app / ".runtime/installer/state.json")
@@ -147,15 +149,7 @@ def command(install, session, name, mode, samples, reference, dnp, snp, case):
     return cmd
 
 
-def scientific_signatures(run, samples, case, install, mode, helpers):
-    verify_run, check_plan = helpers
-    verify_run(run, install.image)
-    record = read(run / "run.json")
-    expected_mode = "serial" if mode == "serial" else "auto"
-    opts = record["execution_options"]
-    require(opts["execution_mode"] == expected_mode and opts["performance_diagnostics"]
-            and opts.get("max_workers") == (int(mode[3:]) if mode.startswith("cap") else None),
-            "Il motore non ha eseguito il profilo richiesto.")
+def check_client_identity(record, install):
     source = record["source"]
     require(record["runtime"]["backend"] == install.backend and source["newpat_version"] == VERSION,
             "Backend o versione inattesi.")
@@ -174,12 +168,30 @@ def scientific_signatures(run, samples, case, install, mode, helpers):
         git = release.get("source_git") if isinstance(release, dict) else None
         require(isinstance(git, dict) and git.get("commit") == install.commit,
                 "Il commit del run non corrisponde alla build installata.")
+
+
+def scientific_signatures(run, samples, case, install, mode, helpers, *, reference, dnp_panel, snp_panel):
+    verify_run, check_plan = helpers
+    verify_run(run, install.image)
+    record = read(run / "run.json")
+    expected_mode = "serial" if mode == "serial" else "auto"
+    opts = record["execution_options"]
+    require(opts["execution_mode"] == expected_mode and opts["performance_diagnostics"]
+            and opts.get("max_workers") == (int(mode[3:]) if mode.startswith("cap") else None),
+            "Il motore non ha eseguito il profilo richiesto.")
+    check_client_identity(record, install)
     workflows = ["dnp-call", "contamination"] if case == "id16" else ["dnp-call", *["snp-call"] * len(samples)]
     root, plan, state = check_plan(run, workflows)
     require([s["id"] for s in plan["samples"]] == list(samples), "Identità dei campioni diversa dal piano.")
     mounts = {m["container_path"]: Path(m["host_path"]).resolve() for m in record["input_mounts"] if m["read_only"]}
     for sample in plan["samples"]:
         require(mounts.get(sample["path"]) == samples[sample["id"]].resolve(), "BAM diverso dal campione richiesto.")
+    panels = {"dnp-call": dnp_panel, "snp-call": snp_panel}
+    for step in plan["steps"]:
+        if step["workflow"] in panels:
+            inputs = step["inputs"]
+            require(mounts.get(inputs["reference"]) == reference and mounts.get(inputs["panel"]) == panels[step["workflow"]],
+                    "Il riferimento o il pannello usato nel calcolo non corrisponde alla prova richiesta.")
     tables, settings = {}, {}
     for step in state["steps"]:
         kind = step["workflow"].split("-")[0]
@@ -191,7 +203,9 @@ def scientific_signatures(run, samples, case, install, mode, helpers):
         for item in artifacts[kind + "-tables"]:
             key = kind + "/" + item["sample"]
             require(key not in tables and item["sample"] in samples, "Tabella duplicata o campione inatteso.")
-            # check_plan checked the actual bytes of each retained artifact.
+            # check_plan verified the retained bytes. Artificial reads also give a known numerical oracle.
+            if case == "synthetic":
+                check_synthetic_calls(item["sample"], kind, root / item["path"])
             tables[key] = item["sha256"]
         if kind == "contamination":
             tables["contamination-summary"] = artifacts["summary"]["sha256"]
@@ -277,57 +291,60 @@ def compare(report):
 
 def summary(session, report):
     compare(report)
-    groups = {}
-    for row in report["runs"]:
-        if row["execution"] == "PASS" and row["parity"] == "MATCH":
-            groups.setdefault((row["case"], row["mode"]), []).append(row)
+    by_mode = {}
+    for run in report["runs"]:
+        by_mode.setdefault((run["case"], run["mode"]), []).append(run)
+    columns = (
+        "case", "mode", "runs", "scientific_outputs_verified", "telemetry_status", "single_run_wall_seconds",
+        "batch_wall_seconds", "speedup_vs_serial", "throughput_vs_isolated_auto",
+        "peak_overlapping_engines", "engine_overlap_seconds", "peak_cpu_active_interval_experiments",
+        "cpu_active_interval_overlap_seconds", "dnp_pileup_seconds", "dnp_index_seconds", "dnp_r_seconds",
+        "peak_dnp_samtools", "peak_dnp_r", "peak_snp_sample_steps", "mean_cpu_cores", "peak_kernel_memory_mib",
+        "peak_sampled_memory_mib",
+    )
     rows = []
-    for (case, mode), runs in sorted(groups.items()):
-        if mode == "dual":
-            continue  # parallel wave throughput is reported separately
-        med = statistics.median(r["wall_seconds"] for r in runs)
-        serial = groups.get((case, "serial"))
-        metrics = [r["metrics"] for r in runs]
-        dnp = [step for m in metrics for step in m["steps"] if step["kind"] == "dnp-call"]
-        def aggregate(records, key, reducer):
-            values = [r[key] for r in records if r.get(key) is not None]
-            return round(reducer(values), 3) if values else None
-        rows.append(dict(case=case, mode=mode, runs=len(runs), median_seconds=round(med, 3),
-                         speedup_vs_serial=round(statistics.median(r["wall_seconds"] for r in serial) / med, 3)
-                         if med and serial else None,
-                         median_dnp_pileup_seconds=aggregate(dnp, "pileup_seconds", statistics.median),
-                         median_dnp_index_seconds=aggregate(dnp, "index_seconds", statistics.median),
-                         median_dnp_r_seconds=aggregate(dnp, "r_seconds", statistics.median),
-                         peak_dnp_samtools=aggregate(dnp, "observed_samtools", max),
-                         peak_dnp_r=aggregate(dnp, "observed_r", max),
-                         peak_snp_sample_steps=aggregate(metrics, "peak_overlapping_snp_steps", max),
-                         median_cpu_cores=aggregate(metrics, "mean_container_cpu_cores", statistics.median),
-                         peak_kernel_memory_mib=aggregate(metrics, "memory_kernel_peak_mib", max)))
-    report["summary"] = rows
     for wave in report["waves"]:
-        if wave["mode"] == "dual":
-            solo = groups.get((wave["case"], "auto"))
-            wave["throughput_vs_isolated_auto"] = (
-                round(2 * statistics.median(r["wall_seconds"] for r in solo) / wave["wall_seconds"], 3)
-                if solo and wave["wall_seconds"] and wave.get("verified") else None)
+        case, mode = wave["case"], wave["mode"]
+        runs = by_mode[case, mode]
+        row = dict(case=case, mode=mode, runs=len(runs), scientific_outputs_verified=wave["verified"],
+                   telemetry_status=wave["telemetry_status"])
+        for key in ("peak_overlapping_engines", "engine_overlap_seconds",
+                    "peak_cpu_active_interval_experiments", "cpu_active_interval_overlap_seconds"):
+            row[key] = wave.get(key)
+        if mode == "dual":
+            solo = by_mode.get((case, "auto"), [])
+            wave["throughput_vs_isolated_auto"] = None
+            if (wave["verified"] and wave["wall_seconds"] and len(solo) == 1
+                    and solo[0]["execution"] == "PASS" and solo[0]["parity"] == "MATCH"):
+                wave["throughput_vs_isolated_auto"] = round(len(runs) * solo[0]["wall_seconds"] / wave["wall_seconds"], 3)
+            row.update(batch_wall_seconds=wave["wall_seconds"],
+                       throughput_vs_isolated_auto=wave["throughput_vs_isolated_auto"])
+        else:
+            run, = runs
+            elapsed = run["wall_seconds"]
+            metrics = run["metrics"]
+            dnp = next((step for step in metrics["steps"] if step["kind"] == "dnp-call"), {})
+            row.update(single_run_wall_seconds=elapsed, dnp_pileup_seconds=dnp.get("pileup_seconds"),
+                       dnp_index_seconds=dnp.get("index_seconds"), dnp_r_seconds=dnp.get("r_seconds"),
+                       peak_dnp_samtools=dnp.get("observed_samtools"), peak_dnp_r=dnp.get("observed_r"),
+                       peak_snp_sample_steps=metrics.get("peak_overlapping_snp_steps"),
+                       mean_cpu_cores=metrics.get("mean_container_cpu_cores"),
+                       peak_kernel_memory_mib=metrics.get("memory_kernel_peak_mib"),
+                       peak_sampled_memory_mib=metrics.get("memory_sampled_mib"))
+            serial = by_mode.get((case, "serial"), [])
+            if wave["verified"] and elapsed and len(serial) == 1 and serial[0]["parity"] == "MATCH":
+                row["speedup_vs_serial"] = round(serial[0]["wall_seconds"] / elapsed, 3)
+        rows.append(row)
+    report["summary"] = rows
     with (session / "confronto.csv").open("w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, list(rows[0]) if rows else ["case", "mode", "runs", "median_seconds", "speedup_vs_serial"])
+        writer = csv.DictWriter(f, columns)
         writer.writeheader()
         writer.writerows(rows)
 
 
-def schedule(profile, repeats, worker_caps=(2,)):
-    cases = ["id16"] if profile == "quick" else ["id16", "pair", "mixed"]
-    for rep in range(repeats):
-        modes = ["serial", "auto"]
-        if profile == "extended":
-            modes.extend("cap" + str(cap) for cap in worker_caps)
-        offset = rep % len(modes)
-        for case in cases:
-            for mode in modes[offset:] + modes[:offset]:
-                yield rep + 1, case, mode
-        if profile == "extended":
-            yield rep + 1, "pair", "dual"
+def schedule():
+    return (("id16", "serial"), ("id16", "auto"), ("synthetic", "serial"), ("synthetic", "auto"),
+            ("synthetic", "cap2"), ("synthetic", "dual"))
 
 
 def run(args, session, report):
@@ -335,46 +352,56 @@ def run(args, session, report):
     if app.suffix == ".app":
         app = app / "Contents/Resources/app"
     sys.path[:0] = [str(app / "src"), str(app / "scripts/acceptance")]
+    real_bam = args.id16.expanduser().resolve(strict=True)
+    require(real_bam.name.casefold() == "id16_11.bam", "Seleziona il campione ID16_11.bam.")
+    reference = args.reference.expanduser().resolve(strict=True)
+    dnp = args.dnp_panel.expanduser().resolve(strict=True)
+    real_samples = {"ID16": real_bam}
+    files = input_files(real_samples, reference, dnp, None)
+    durations = report["preparation_seconds"] = {}
+    start = time.perf_counter()
     install, verify_run, check_plan = installation(app, session)
+    durations["runtime"] = round(time.perf_counter() - start, 3)
     report.update(commit=install.commit, runtime_image=install.image, backend=install.backend)
     data = session / "data"
     data.mkdir()
-    samples = {"ID16": args.id16.resolve(strict=True)}
-    reference, dnp = args.reference.resolve(strict=True), args.dnp_panel.resolve(strict=True)
-    snp = None
-    if args.profile != "quick":
-        require(args.id22, "Seleziona anche il BAM ID22 per questo profilo.")
-        samples["ID22"] = args.id22.resolve(strict=True)
-        require(not os.path.samefile(samples["ID16"], samples["ID22"]), "ID16 e ID22 devono essere due BAM distinti.")
-        if args.snp_panel:
-            snp = args.snp_panel.resolve(strict=True)
-            report["snp_panel"] = "supplied"
-        else:
-            snp = data / "pannello-SNP-tecnico.tsv"
-            report["derived_snp_sites"] = derive_snp(dnp, snp)
-            report["snp_panel"] = "derived-from-dnp"
-    files = input_files(samples, reference, dnp, snp)
-    print("Verifica delle impronte di BAM, indici, FASTA e pannelli, fuori dai tempi del benchmark…", flush=True)
+    print("Preparazione del riferimento, dei pannelli e dei due BAM artificiali…", flush=True)
+    start = time.perf_counter()
+    synth_ref, synth_dnp, synth_snp, synth_samples = prepare_synthetic(
+        data, docker_prefix=install.docker, runtime_image=install.image)
+    require(list(synth_samples) == ["SYN01", "SYN02"], "La generazione deve produrre i due campioni sintetici attesi.")
+    synth_files = input_files(synth_samples, synth_ref, synth_dnp, synth_snp)
+    require(all(path.resolve().is_relative_to(data) for path in synth_files.values()),
+            "I file sintetici devono appartenere alla sessione corrente.")
+    durations["synthetic_generation"] = round(time.perf_counter() - start, 3)
+    files.update({"synthetic/" + label: path for label, path in synth_files.items()})
+    print("Verifica delle impronte di BAM, indici, FASTA e pannelli, fuori dai tempi delle analisi…", flush=True)
+    start = time.perf_counter()
     before = snapshot(files)
-    if args.profile != "quick":
-        require(before["ID16"]["sha256"] != before["ID22"]["sha256"], "I due BAM selezionati hanno la stessa impronta.")
-        synthetic = prepare_synthetic(data, reference, dnp, snp, template_bam=samples["ID16"],
-                                      docker_prefix=install.docker, runtime_image=install.image)
-        require(len(synthetic) == 2, "Attesi due BAM sintetici.")
-        for alias, bam in zip(("SYN01", "SYN02"), synthetic):
-            samples[alias] = bam
-            extra = {alias: bam, **{alias + i.suffix: i for i in bam_indexes(bam)}}
-            before.update(snapshot(extra))
-            files.update(extra)
+    durations["input_hashes_before"] = round(time.perf_counter() - start, 3)
     report["inputs"] = before
     report["inputs_unchanged"] = None
     save(session, report)
+    workloads = {"id16": (real_samples, reference, dnp, None),
+                 "synthetic": (synth_samples, synth_ref, synth_dnp, synth_snp)}
     try:
-        for rep, case, mode in schedule(args.profile, args.repeats, args.worker_caps):
-            labels = {"id16": ["ID16"], "pair": ["ID16", "ID22"], "mixed": list(samples)}[case]
-            selected = {label: samples[label] for label in labels}
-            names = [f"r{rep:02}-{case}-{mode}-{i+1}" for i in range(2 if mode == "dual" else 1)]
-            jobs = [(n, command(install, session, n, mode, selected, reference, dnp, snp, case)) for n in names]
+        print("Controllo iniziale sul trio sintetico…", flush=True)
+        report["synthetic_family"] = {"status": "IN_CORSO"}
+        save(session, report)
+        try:
+            report["synthetic_family"] = run_downstream(
+                install, session, execute_wave=execute_wave, check_client_identity=check_client_identity)
+        except KeyboardInterrupt:
+            report["synthetic_family"]["status"] = "INTERROTTO"
+            raise
+        except Exception:
+            report["synthetic_family"]["status"] = "FAIL"
+            raise
+        save(session, report)
+        for case, mode in schedule():
+            selected, ref, dnp_panel, snp_panel = workloads[case]
+            names = [f"{case}-{mode}-{i+1}" for i in range(2 if mode == "dual" else 1)]
+            jobs = [(n, command(install, session, n, mode, selected, ref, dnp_panel, snp_panel, case)) for n in names]
             print("Avvio " + ", ".join(names), flush=True)
             done, wall = execute_wave(install, session, jobs)
             metrics = []
@@ -385,20 +412,28 @@ def run(args, session, report):
                 folder = session / "runs" / name
                 measured = read_run_metrics(folder)
                 metrics.append(measured)
-                row = dict(name=name, case=case, mode=mode, repeat=rep, exit_code=code, wall_seconds=elapsed,
+                row = dict(name=name, case=case, mode=mode, samples=list(selected), exit_code=code, wall_seconds=elapsed,
                            execution="FAIL", metrics=measured, parity="UNVERIFIED")
                 wave_rows.append(row)
                 report["runs"].append(row)
                 try:
                     require(code == 0, f"{name}: il client è terminato con codice {code}.")
-                    row["signatures"] = scientific_signatures(folder, selected, case, install, mode, (verify_run, check_plan))
+                    row["signatures"] = scientific_signatures(folder, selected, case, install, mode, (verify_run, check_plan),
+                                                              reference=ref, dnp_panel=dnp_panel, snp_panel=snp_panel)
                     require(not measured.get("oom_kill_confirmed") and not measured.get("oom_kill_delta")
                             and not measured.get("engine_oom_kill_delta"), "Il motore ha rilevato una terminazione per memoria.")
                     row["execution"] = "PASS"
                 except (ValueError, AssertionError, OSError, KeyError) as exc:
                     errors.append(f"{name}: {exc}")
             compare(report)
-            wave = dict(case=case, mode=mode, repeat=rep, wall_seconds=wall, **wave_metrics(metrics))
+            wave = dict(case=case, mode=mode, wall_seconds=wall, **wave_metrics(metrics))
+            statuses = {m["telemetry_status"] for m in metrics}
+            health = next(iter(statuses)) if len(statuses) == 1 else "partial"
+            if health == "complete" and (wave["engine_intervals_observed"] != len(metrics) or
+                    any(m.get("mean_container_cpu_cores") is None or
+                        (m.get("memory_kernel_peak_mib") is None and m.get("memory_sampled_mib") is None) for m in metrics)):
+                health = "partial"
+            wave["telemetry_status"] = health
             wave["verified"] = all(row["parity"] == "MATCH" for row in wave_rows) and not errors
             report["waves"].append(wave)
             save(session, report)
@@ -408,32 +443,27 @@ def run(args, session, report):
                     "Le tabelle o le impostazioni effettive differiscono dal riferimento seriale.")
     finally:
         print("Verifica finale delle impronte degli input…", flush=True)
+        start = time.perf_counter()
         report["inputs_unchanged"] = snapshot(files) == before
+        durations["input_hashes_after"] = round(time.perf_counter() - start, 3)
     require(report["inputs_unchanged"], "Gli input sono cambiati durante il collaudo.")
     require(read(manifest_path(app))["source_commit"] == install.commit, "Installazione cambiata durante il collaudo.")
     require(all(row["parity"] == "MATCH" for row in report["runs"]), "Riferimento seriale incompleto.")
-    statuses = [r["metrics"]["telemetry_status"] for r in report["runs"]]
-    return "PASS" if all(s == "complete" for s in statuses) else "TELEMETRIA_INCOMPLETA"
+    return "PASS" if all(w["telemetry_status"] == "complete" for w in report["waves"]) else "TELEMETRIA_INCOMPLETA"
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    for key in ("app", "output", "id16", "id22", "reference", "dnp-panel", "snp-panel"):
-        p.add_argument("--" + key, type=Path, required=key not in ("id22", "snp-panel"))
-    p.add_argument("--profile", choices=("quick", "standard", "extended"), default="standard")
-    p.add_argument("--repeats", type=int, default=1)
-    p.add_argument("--worker-caps", nargs="+", type=int, default=[2],
-                   help="profili con un limite di worker, per --profile extended; esempio: --worker-caps 2 4")
+    for key in ("app", "output", "id16", "reference", "dnp-panel"):
+        p.add_argument("--" + key, type=Path, required=True)
     args = p.parse_args(argv)
-    if any(n < 2 or n > 32 for n in args.worker_caps) or len(set(args.worker_caps)) != len(args.worker_caps):
-        p.error("--worker-caps richiede numeri distinti tra 2 e 32")
-    if not 1 <= args.repeats <= 20:
-        p.error("--repeats deve essere compreso tra 1 e 20")
-    session = args.output.expanduser().resolve() / ("Benchmark-NewPat-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
+    start = time.perf_counter()
+    session = args.output.expanduser().resolve() / (
+        "NewPat-ID16-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
     session.mkdir(parents=True)
-    report = dict(schema_version=1, version=VERSION, platform=sys.platform, os_release=platform.release(),
-                  macos=platform.mac_ver()[0] or None, architecture=platform.machine(), profile=args.profile,
-                  repeats=args.repeats, started_utc=datetime.now(timezone.utc).isoformat(),
+    report = dict(schema_version=2, version=VERSION, platform=sys.platform, os_release=platform.release(),
+                  macos=platform.mac_ver()[0] or None, architecture=platform.machine(), profile="compact-id16",
+                  started_utc=datetime.now(timezone.utc).isoformat(),
                   status="IN_CORSO", runs=[], waves=[])
     print(f"Sessione locale: {session}", flush=True)
     save(session, report)
@@ -448,6 +478,7 @@ def main(argv=None):
         print(f"Errore: {exc}", file=sys.stderr)
         report["status"] = "FAIL"
     finally:
+        report["total_wall_seconds"] = round(time.perf_counter() - start, 3)
         summary(session, report)
         save(session, report)
         print(f"{report['status']} · Report condivisibile: {session / 'report.json'}", flush=True)

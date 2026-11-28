@@ -1,6 +1,11 @@
 # Usare current.json di una installazione ZIP oppure NewPat.exe di un setup.
 $ErrorActionPreference = 'Stop'
 
+$stamp = Join-Path $PSScriptRoot 'source-commit.txt'
+$kitCommit = if (Test-Path -LiteralPath $stamp -PathType Leaf) {
+    (Get-Content -LiteralPath $stamp -Raw -Encoding ASCII).Trim()
+}
+
 function Test-Candidate([string]$App) {
     if (-not $App) { return $false }
     $manifest = Join-Path $App '.distribution\installer-manifest.json'
@@ -9,7 +14,9 @@ function Test-Candidate([string]$App) {
         -not (Test-Path -LiteralPath $python -PathType Leaf)) { return $false }
     try {
         $record = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
-        return ($record.version -ceq '0.9.100' -and $record.source_commit -cmatch '^[a-f0-9]{40}$')
+        return ($record.version -ceq '0.9.100' -and
+                $record.source_commit -cmatch '^[a-f0-9]{40}$' -and
+                (-not $kitCommit -or $record.source_commit -ceq $kitCommit))
     } catch { return $false }
 }
 
@@ -41,7 +48,7 @@ function Find-Installation {
         if (Test-Path -LiteralPath $pointer -PathType Leaf) {
             $app = (Get-Content -LiteralPath $pointer -Raw -Encoding UTF8 | ConvertFrom-Json).app_dir
         }
-        if (-not (Test-Candidate $app)) { throw 'Questa cartella non contiene la candidata 0.9.100 installata.' }
+        if (-not (Test-Candidate $app)) { throw 'Scegli l''installazione NewPat 0.9.100 corrispondente alla build del kit.' }
         return $app
     } finally { $dialog.Dispose() }
 }

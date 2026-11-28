@@ -1,77 +1,72 @@
-Collaudo NewPat 0.9.100 – Windows 11 e Mac Apple Silicon
+Collaudo compatto NewPat 0.9.100 con ID16_11
+Windows 11 e macOS Apple Silicon
 
-Primo avvio
------------
-Scarica l'installer della 0.9.100 per il tuo sistema e il kit di collaudo.
-Installa la candidata, apri NewPat una volta e completa la preparazione del runtime. Annota il commit mostrato dal collaudo. Per confrontare i due PC
-usate la stessa build, lo stesso profilo e gli stessi input. Il kit usa Python
-e il motore distribuiti con NewPat.
-
-Estrai lo ZIP in una cartella locale. Su Windows apri Avvia-Collaudo-Windows.cmd.
-Se Windows chiede di individuare NewPat, seleziona current.json nella cartella
-NewPat creata dall'installazione ZIP oppure NewPat.exe per il setup classico.
-Sul Mac M1 estrai il kit con Finder e apri Avvia-Collaudo-Mac.command.
-
-Input
+Avvio
 -----
-Tieni disponibili ID16_11.bam, ID22_11.bam, i loro indici BAM e il riferimento
-FASTA indicizzato usato per l'allineamento (per i BAM Sapienza, GRCh37).
-Usa gli stessi file del collaudo precedente, compreso il pannello DNP. Sul Mac
-mettili in una cartella locale accessibile al runtime NewPat. Sul PC il kit
-riconosce i nomi consueti in Download/FileSapienzaTest. Se il nome o la
-posizione differiscono, si apre la finestra per scegliere il file richiesto.
-La console riepiloga i percorsi usati. Gli indici devono accompagnare i BAM e
-il riferimento sul disco (.fai per il FASTA, anche .gzi se BGZF). Il kit
-genera gli input sintetici nella sessione.
+1. Usa la candidata già installata abbinata allo ZIP. Il kit controlla il
+   commit esatto. Se è il primo avvio di NewPat, apri l'app e completa la
+   preparazione del runtime.
+2. Estrai l'intero ZIP in una nuova cartella locale. Collega il computer
+   all'alimentazione e chiudi eventuali esperimenti NewPat in esecuzione.
+3. Su Windows apri Avvia-Collaudo-Windows.cmd con un doppio clic. Se appare
+   la richiesta dell'installazione, scegli current.json nella cartella creata
+   dall'installer ZIP oppure NewPat.exe per l'installazione da setup.
+   Su Mac estrai lo ZIP con Finder e apri Avvia-Collaudo-Mac.command.
+   In alternativa, dalla cartella estratta nel Terminale, esegui
+       /bin/sh ./Avvia-Collaudo-Mac.command
 
-Per i profili standard ed esteso, scegliete lo stesso pannello SNP originale
-su entrambe le macchine oppure premete Invio su entrambe per derivare le
-posizioni di un pannello tecnico dal DNP. Quest'ultimo serve a confrontare il
-carico. Il profilo rapido usa soltanto ID16, il riferimento e il pannello DNP.
+File da tenere disponibili
+--------------------------
+* ID16_11.bam con il suo indice .bai o .csi nella stessa cartella.
+* Il FASTA usato per allineare ID16_11 (GRCh37 per il campione Sapienza),
+  con il suo .fai accanto e, se compresso BGZF, il relativo .gzi.
+* Il pannello DNP già usato per ID16_11.
 
-Quale prova eseguire
+Il kit cerca ID16_11.bam in Downloads/FileSapienzaTest e i due file ausiliari
+accanto al BAM. Se manca un file, scegli quello richiesto nella finestra che
+si apre. Usa file locali accessibili al runtime. La console mostra i tre
+percorsi selezionati. Su entrambe le macchine usa gli stessi file.
+
+Prove
+-----
+La suite comprende due esecuzioni reali, cinque esecuzioni sintetiche
+cronometrate e un controllo di famiglia. All'avvio confronta i risultati di
+contaminazione, CPI prenatale, CPI postnatale e sesso fetale con gli esiti
+attesi di una famiglia sintetica.
+
+Su ID16_11 esegue DNP e contaminazione una volta in seriale e una volta con
+parallelismo automatico. Verifica che le tabelle coincidano e misura il tempo
+di ciascuna modalità sullo stesso computer.
+
+Per le altre misure il kit genera localmente due BAM sintetici riproducibili,
+un piccolo riferimento con indice e pannelli DNP e SNP dedicati. Esegue
+il calling DNP/SNP tre volte (seriale, automatico e con un limite di due
+worker), poi avvia due esperimenti automatici simultanei sugli stessi BAM.
+Su un sito il chiamante deve contare esattamente 4.096 letture per ciascuno
+dei due alleli. Il tempo di generazione dei dati e di controllo delle
+impronte è registrato separatamente dai tempi di analisi.
+Il numero di processi pianificati e il parallelismo effettivamente osservato
+sono misure distinte. Una singola esecuzione per modalità è indicativa.
+Alimentazione, cache e applicazioni aperte incidono sui tempi.
+
+Risultati da inviare
 --------------------
-1. Rapido. ID16, DNP e contaminazione, con riferimento seriale e modalità
-   automatica. Inizia qui per verificare i tempi del pileup osservati sulla
-   precedente candidata Windows.
-2. Standard (Invio). Include il carico sui due BAM reali e il carico misto con
-   BAM sintetici. Gregorio e Letizia possono usare questo profilo per il
-   confronto principale. Collegate l'alimentazione e lasciate terminare la suite.
-3. Esteso. Aggiunge un confronto con due worker e con due esperimenti
-   simultanei. È il profilo più lungo. Per stimare la variabilità dei tempi
-   programmate più ripetizioni sullo stesso computer a parità di condizioni.
+Attendi il messaggio finale. PASS indica che confronti e telemetria sono
+completi. TELEMETRIA_INCOMPLETA indica che i confronti sono riusciti ma
+mancano misure delle risorse. Il kit stampa la nuova cartella di sessione.
+Le cartelle predefinite sono
+  Windows    %LOCALAPPDATA%\NewPat-Desktop\collaudi
+  Mac        ~/Downloads/Collaudi-NewPat
 
-I numeri sulla tastiera selezionano il profilo. Da terminale, nella cartella
-estratta, puoi anche scegliere il profilo e le ripetizioni con un comando.
+Da quella sessione condividi report.json e confronto.csv. Il JSON contiene
+l'esito delle verifiche, tempi, risorse osservate e il tempo per completare i
+due esperimenti simultanei. Nel CSV la riga dual riporta il tempo complessivo
+della coppia, la sovrapposizione osservata e il rapporto di produttività
+rispetto a due esecuzioni automatiche consecutive.
+Se compare FAIL, conserva anche errore-locale.log quando presente per
+diagnosticare il problema. Questo log può contenere percorsi personali.
+Lascia sul computer BAM, FASTA e cartelle di lavoro con le tabelle di calling.
 
-Windows PowerShell
-  .\Avvia-Collaudo-Windows.cmd --profile quick
-  .\Avvia-Collaudo-Windows.cmd --profile extended --repeats 3
-
-Terminale Mac
-  ./Avvia-Collaudo-Mac.command --profile quick
-  ./Avvia-Collaudo-Mac.command --profile extended --repeats 3
-
-Per confrontare più limiti di concorrenza sullo stesso dispositivo, aggiungi
---worker-caps 2 4 al comando del profilo esteso. Ogni limite aggiunge prove.
-
-Con --output puoi scegliere una cartella locale con spazio sufficiente per
-log e file di lavoro. Tieni la destinazione separata dai dati originali. Il controllo delle impronte
-legge ciascun input prima e dopo le prove; questo tempo resta fuori dal confronto
-tra modalità. I profili con più BAM possono richiedere ore e molto spazio.
-
-Esito
------
-La suite stampa il percorso della sessione. La destinazione predefinita è
-%LOCALAPPDATA%\NewPat-Desktop\collaudi su Windows e ~/Downloads/Collaudi-NewPat
-su Mac. Ogni avvio crea una sessione distinta. Conserva i report di entrambi i
-computer. Il report.json contiene i risultati e le misure confrontabili; confronto.csv
-serve per l'analisi dei tempi. Condividi soltanto i report sintetici. Lascia
-BAM, tabelle di calling, log estesi e percorsi personali sul tuo dispositivo.
-
-Nella lettura dei risultati verifica prima che le tabelle prodotte in automatico
-concordino con il riferimento seriale. Confronta poi, sullo stesso dispositivo,
-tempo totale e del pileup, processi effettivamente simultanei e memoria. Il
-numero di processi previsto può differire da quello osservato. Nel carico con
-due esperimenti usa anche il tempo necessario a completarli entrambi. Mantieni
-in evidenza le misure che il runtime ha indicato come non disponibili.
+Per usare una destinazione diversa, dalla cartella estratta esegui ad esempio
+  Windows PowerShell    .\Avvia-Collaudo-Windows.cmd --output "D:\Collaudi-NewPat"
+  Terminale Mac         /bin/sh ./Avvia-Collaudo-Mac.command --output "$HOME/Downloads/Collaudi-NewPat"
