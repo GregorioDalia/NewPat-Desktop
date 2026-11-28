@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/acceptance")]
 from installed_workflows import check_plan
 from installed_suite import verify_run
+from newpat.experiments.tracking import project_evidence
 
 
 def write(path, obj):
@@ -67,8 +68,11 @@ def fake_cli(argv):
     state["plan_sha256"] = bench.digest(root / "plan.json")
     write(root / "workflow-state.json", state)
     image = "sha256:" + "b"*64
-    write(run / "run.json", dict(status="succeeded", runtime={"image_id": image, "backend": "wsl"},
-          source={"newpat_version": "0.9.100"}, execution_options={"execution_mode": mode, "performance_diagnostics": True},
+    app = Path(value("--fake-app"))
+    backend = value("--fake-backend")
+    source = project_evidence(app)
+    write(run / "run.json", dict(status="succeeded", runtime={"image_id": image, "backend": backend},
+          source=source, execution_options={"execution_mode": mode, "performance_diagnostics": True},
           engine_verification="verified", input_mounts=[{"host_path": str(bam), "container_path": "/inputs/"+alias,
           "read_only": True} for alias, bam in aliases], commands=[{"status": "succeeded", "argv": ["execute-plan"]}]))
     perf = run / "performance/engine"
@@ -96,16 +100,24 @@ class FieldRunnerTests(unittest.TestCase):
         self.assertIsNone(out["sampled_block_io_read_bytes"])
         self.assertEqual(out["telemetry_status"], "unavailable")
 
-    def perform(self, work, bam_bytes):
+    def perform(self, work, bam_bytes, backend="wsl", invalid_identity=False):
         app = work / "install"
+        app.mkdir()
+        (app / "pyproject.toml").write_text('version = "0.9.100"', encoding="utf-8")
         commit = "a" * 40
-        write(bench.manifest_path(app), {"version": bench.VERSION, "source_commit": commit})
+        hashes = project_evidence(app)["file_sha256"]
+        write(bench.manifest_path(app), {"version": bench.VERSION, "source_commit": commit, "source_sha256": hashes})
+        if backend == "wsl":
+            write(app / "release.json", {"source_git": {"commit": "b"*40 if invalid_identity else commit}})
+        elif invalid_identity:
+            (app / "pyproject.toml").write_text("unexpected change", encoding="utf-8")
         inputs = work / "inputs"
         inputs.mkdir()
         for name, data in (("private-real-name.bam", bam_bytes), ("private-real-name.bai", b"index"), ("reference", b"AC"),
                            ("reference.fai", b"fai"), ("panel", b"panel")):
             (inputs/name).write_bytes(data)
-        install = bench.Installation(app, [sys.executable, str(Path(__file__).resolve()), "--fake"], "wsl", commit,
+        cli = [sys.executable, str(Path(__file__).resolve()), "--fake", "--fake-app", str(app), "--fake-backend", backend]
+        install = bench.Installation(app, cli, backend, commit,
                                      "sha256:"+"b"*64, [])
         with patch.object(bench, "installation", return_value=(install, verify_run, check_plan)):
             code = bench.main(["--app", str(app), "--output", str(work/"sessions"), "--id16", str(inputs/"private-real-name.bam"),
@@ -128,6 +140,18 @@ class FieldRunnerTests(unittest.TestCase):
                 self.assertEqual(row["metrics"]["memory_kernel_peak_mib"], 10)
                 self.assertEqual(row["metrics"]["sampled_block_io_read_bytes"], 300)
                 self.assertEqual(row["metrics"]["mean_container_cpu_cores"], 1)
+
+    def test_mac_packaged_client_without_release_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, report, _ = self.perform(Path(tmp), b"input", backend="lima")
+        self.assertEqual((code, report["status"]), (0, "PASS"))
+        self.assertEqual([row["parity"] for row in report["runs"]], ["MATCH", "MATCH"])
+
+    def test_mismatched_client_identity_rejected_on_each_platform(self):
+        for backend in ("lima", "wsl"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp:
+                code, report, _ = self.perform(Path(tmp), b"input", backend=backend, invalid_identity=True)
+                self.assertEqual((code, report["status"], report["runs"][0]["parity"]), (1, "FAIL", "UNVERIFIED"))
 
     def test_command_success_is_not_scientific_parity(self):
         with tempfile.TemporaryDirectory() as tmp:

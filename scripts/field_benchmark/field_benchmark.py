@@ -156,11 +156,24 @@ def scientific_signatures(run, samples, case, install, mode, helpers):
     require(opts["execution_mode"] == expected_mode and opts["performance_diagnostics"]
             and opts.get("max_workers") == (int(mode[3:]) if mode.startswith("cap") else None),
             "Il motore non ha eseguito il profilo richiesto.")
-    require(record["runtime"]["backend"] == install.backend and record["source"]["newpat_version"] == VERSION,
+    source = record["source"]
+    require(record["runtime"]["backend"] == install.backend and source["newpat_version"] == VERSION,
             "Backend o versione inattesi.")
-    source_commit = record["source"].get("release", {}).get("source_git", {}).get("commit")
-    if source_commit:
-        require(source_commit == install.commit, "Build modificata durante il confronto.")
+    release = source.get("release")
+    if install.backend == "lima" and release is None:
+        # The Mac PKG uses its distribution manifest instead of release.json.
+        # project_evidence records release=null and the installed client file hashes.
+        manifest = read(manifest_path(install.app))
+        hashes = source.get("file_sha256")
+        expected = manifest.get("source_sha256")
+        require(manifest.get("source_commit") == install.commit and isinstance(expected, dict)
+                and isinstance(hashes, dict) and "pyproject.toml" in hashes
+                and all(path in expected and expected[path] == digest for path, digest in hashes.items()),
+                "Le impronte del client Mac non corrispondono alla build installata.")
+    else:
+        git = release.get("source_git") if isinstance(release, dict) else None
+        require(isinstance(git, dict) and git.get("commit") == install.commit,
+                "Il commit del run non corrisponde alla build installata.")
     workflows = ["dnp-call", "contamination"] if case == "id16" else ["dnp-call", *["snp-call"] * len(samples)]
     root, plan, state = check_plan(run, workflows)
     require([s["id"] for s in plan["samples"]] == list(samples), "Identità dei campioni diversa dal piano.")
