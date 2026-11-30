@@ -42,12 +42,12 @@ jobs:
     steps:
       - &review-checkout
         name: Checkout the requested release source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - &review-python
         name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - &review-source
@@ -79,11 +79,11 @@ jobs:
           git config --global core.autocrlf false
           git config --global core.eol lf
       - name: Checkout exact source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Record the exact checkout identity
@@ -94,7 +94,7 @@ jobs:
         run: ./.github/scripts/check_windows.ps1
       - name: Retain native desktop dependency evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-windows-gui-dependencies
           path: build/gui/
@@ -102,7 +102,7 @@ jobs:
           if-no-files-found: ignore
       - name: Retain compiled installer fixture results, including failures
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-windows-installer-fixture
           path: build/windows-installer-fixture/
@@ -122,11 +122,11 @@ jobs:
       NEWPAT_RUNTIME_IMAGE: newpat-scientific-runtime:installer-test
     steps:
       - name: Checkout exact source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Record the exact checkout identity
@@ -150,7 +150,7 @@ jobs:
         run: bash -n installer/runtime/newpat-engine
       - &review-buildx
         name: Set up Buildx
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Restore verified CI qualification for the exact source and image
         id: scientific_reuse
         env:
@@ -307,7 +307,7 @@ jobs:
             -AssetDirectory build/assets `
             -RootfsImage newpat-wsl-rootfs:exported-test
       - name: Retain runtime assets for reviewed release or offline setup
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-runtime-assets
           path: build/assets/
@@ -315,7 +315,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
       - name: Retain exact app and trusted manifest for Windows compilation
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-installer-inputs
           path: build/windows-installer/
@@ -325,7 +325,7 @@ jobs:
           if-no-files-found: error
       - name: Retain regression logs and metadata
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-scientific-check-logs
           path: |
@@ -356,25 +356,25 @@ jobs:
           git config --global core.autocrlf false
           git config --global core.eol lf
       - name: Checkout exact source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Download staged app and trusted manifest
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-installer-inputs
           path: build/windows-installer
       - name: Download exact runtime archives for the independent Windows packages
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-runtime-assets
           path: build/assets
       - name: Download the compiled installer fixture evidence
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-windows-installer-fixture
           path: build/output
@@ -479,7 +479,7 @@ jobs:
             -InstallerPath 'build/output/NewPat-Setup.exe' `
             -OutputPath 'build/output/windows-trust-check.json'
       - name: Retain installer for review (no release publication)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-windows-setup
           path: build/output/
@@ -488,7 +488,7 @@ jobs:
           if-no-files-found: error
       - name: Retain packaged Windows client diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-windows-client-logs
           path: |
@@ -509,15 +509,15 @@ jobs:
       PYTHONPATH: src
     steps:
       - name: Checkout exact source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Download the exact runtime archives used by Windows
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-runtime-assets
           path: build/assets
@@ -564,7 +564,7 @@ jobs:
               --report "$GITHUB_WORKSPACE/build/linux-output/linux-native-smoke.json" \
               --screenshot "$GITHUB_WORKSPACE/build/linux-output/linux-native-smoke.png"
       - name: Retain the Ubuntu package and installation evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-linux-setup
           path: build/linux-output/
@@ -573,7 +573,7 @@ jobs:
           if-no-files-found: error
       - name: Retain Linux installation and scientific diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-linux-installation-logs
           path: |
@@ -616,11 +616,11 @@ jobs:
       PYTHONPATH: src
     steps:
       - name: Checkout exact source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up native Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Check native client (no Linux VM on hosted runners)
@@ -628,7 +628,7 @@ jobs:
           EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
         run: python .github/scripts/check_macos.py --output build/macos-client-check.json
       - name: Download the scientific archive for this Mac
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ matrix.asset }}
           path: build/assets
@@ -648,7 +648,7 @@ jobs:
             --manifest build/assets/installer-manifest.json \
             --report build/macos-output/macos-package-verification.json
       - name: Retain the package and bound verification report
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-macos-setup-${{ matrix.architecture }}
           path: build/macos-output/
@@ -657,7 +657,7 @@ jobs:
           if-no-files-found: error
       - name: Retain native client diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-macos-client-${{ matrix.architecture }}
           path: |
@@ -686,55 +686,55 @@ jobs:
               raise SystemExit(f"Every official installer must pass: {results}")
           PY
       - name: Checkout exact source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Download the Windows installer
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-windows-setup
           path: build/windows-output
       - name: Download the Ubuntu package
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-linux-setup
           path: build/linux-output
       - name: Download the Apple Silicon package
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-macos-setup-arm64
           path: build/macos-arm64
       - name: Download the Intel package
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-macos-setup-x86_64
           path: build/macos-x86_64
       - name: Download the shared runtime identity
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-runtime-assets
           path: build/assets
       - name: Download synthetic scientific diagnostics
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-scientific-check-logs
           path: build/evidence/scientific
       - name: Download staged Windows client diagnostics
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-windows-client-logs
           path: build/evidence/windows
       - name: Download installed Linux diagnostics
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-linux-installation-logs
           path: build/evidence/linux
       - name: Download the identity recorded by the native ARM64 oracle producer
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-arm64-scientific-identity
           path: build/arm-identity
@@ -761,7 +761,7 @@ jobs:
             --source synthetic-fixtures tests/fixtures \
             --redact-root "$GITHUB_WORKSPACE" --redact-root "$RUNNER_TEMP"
       - name: Retain candidate evidence without authorizing publication
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-installer-set-evidence
           path: build/verified-installers/
@@ -774,7 +774,7 @@ jobs:
             --run-id "$GITHUB_RUN_ID" --output build/acceptance-for-review.json
       - name: Retain the pending acceptance record separately
         id: acceptance_template
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-acceptance-template-${{ github.run_attempt }}
           path: build/acceptance-for-review.json
@@ -794,12 +794,12 @@ jobs:
       - *review-checkout
       - *review-python
       - name: Download the reviewed Apple Silicon package
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-macos-setup-arm64
           path: build/macos-arm64
       - name: Download the verified installer set from the same build
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-installer-set-evidence
           path: build/evidence
@@ -810,7 +810,7 @@ jobs:
             --output build/NewPat-Mac-Final-Trial.zip
       - name: Retain the Apple Silicon field trial
         id: trial
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: NewPat-Mac-Final-Trial
           path: build/NewPat-Mac-Final-Trial.zip
@@ -827,7 +827,7 @@ jobs:
       - name: Build the field benchmark for this exact Windows and macOS candidate
         run: python scripts/field_kit/build.py --source-commit "$GITHUB_SHA" --output build/NewPat-Field-Benchmark.zip
       - name: Retain the Windows and macOS benchmark
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: NewPat-Field-Benchmark
           path: build/NewPat-Field-Benchmark.zip
@@ -862,15 +862,15 @@ jobs:
       PYTHONPATH: src
     steps:
       - name: Checkout the manually selected trusted source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up native Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Download the verified package from this exact build
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-macos-setup-${{ matrix.architecture }}
           path: build/qualified-macos
@@ -887,7 +887,7 @@ jobs:
             --output build/macos-runtime-verification.json
       - name: Retain actual runtime evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-macos-runtime-${{ matrix.architecture }}
           path: |
@@ -921,7 +921,7 @@ jobs:
       - name: Stage the exact source and both offline archives
         run: *export-and-stage
       - name: Transfer ZIP inputs to Windows
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-windows-review-inputs
           path: |
@@ -940,14 +940,14 @@ jobs:
       - *review-checkout
       - *review-python
       - name: Download ZIP inputs from this run
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: newpat-windows-review-inputs
           path: build
       - *review-inventory
       - *review-zip
       - name: Retain the tested ZIP for local review
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-windows-review-zip
           path: |
