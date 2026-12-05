@@ -212,19 +212,20 @@ class NativeCallerOracle(unittest.TestCase):
                      ("three-extra", ["--output-extra", "FLAG,POS,MAPQ"], [mother]),
                      ("both", [], [mother, father]))
             for name, flags, bams in cases:
-                pileup = root / (name + ".pileup")
-                pileup.write_bytes(subprocess.check_output([*command, *flags, *bams], stderr=subprocess.PIPE))
-                if name == "both":
-                    native_output = root / "raw.tsv"
-                    raw = subprocess.run([sys.executable, str(PAYLOAD / "engine/main.py"), "run", "snp-call", "--",
-                                          "--pileup", str(pileup), "--snplist", str(panel), "--out", str(native_output)],
-                                         capture_output=True, text=True, timeout=90)
-                    self.assertNotEqual(raw.returncode, 0)
-                    self.assertIn("data row 1 has 11 columns", raw.stderr)
-                    self.assertFalse(native_output.exists())
-                else:
-                    sources, locus = samples["father" if name == "father" else "mother"]
-                    self.run_and_check(1, root / ("call-" + name), sources, [locus], {}, imported=pileup)
+                with self.subTest(pileup_case=name):
+                    pileup = root / (name + ".pileup")
+                    pileup.write_bytes(subprocess.check_output([*command, *flags, *bams], stderr=subprocess.PIPE))
+                    if name == "both":
+                        native_output = root / "raw.tsv"
+                        raw = subprocess.run([sys.executable, str(PAYLOAD / "engine/main.py"), "run", "snp-call", "--",
+                                              "--pileup", str(pileup), "--snplist", str(panel), "--out", str(native_output)],
+                                             capture_output=True, text=True, timeout=90)
+                        self.assertNotEqual(raw.returncode, 0)
+                        self.assertIn("data row 1 has 11 columns", raw.stderr)
+                        self.assertFalse(native_output.exists())
+                    else:
+                        sources, locus = samples["father" if name == "father" else "mother"]
+                        self.run_and_check(1, root / ("call-" + name), sources, [locus], {}, imported=pileup)
             canonical = (root / "call-mother/output/SNPcall_output.txt").read_bytes()
             for name in ("flags", "three-extra"):
                 self.assertEqual((root / ("call-" + name) / "output/SNPcall_output.txt").read_bytes(), canonical)
