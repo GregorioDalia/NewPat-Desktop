@@ -1330,7 +1330,7 @@ class ReleaseGuards(unittest.TestCase):
         create.assert_not_called()
 
     def run_single_pass_publication(self, *, tamper=None, qualification_error=False, upload_error=False, decision=None,
-                                    retry=False):
+                                    retry=False, manual_check=None):
         """Exercise main, package qualification and both phases with a fake remote."""
         linux, evidence, actual, validator, record = self.multiplatform_fixture()
         if decision is not None:
@@ -1340,6 +1340,8 @@ class ReleaseGuards(unittest.TestCase):
                     **{f"newpat-macos-setup-{arch}": path for arch, path in self.native_directories.items()}}
         self.single_pass = state = {"downloads": [], "mutations": [], "reads": 0, "release": None}
         version = self.manifest["version"]
+        preparation_commit = "b" * 40
+        procedure_commit = preparation_commit
         run = {"id": 123, "head_sha": COMMIT, "status": "completed", "conclusion": "success",
                "event": "workflow_dispatch", "path": ".github/workflows/windows-installer.yml",
                "repository": OFFICIAL_REPO, "head_repository": OFFICIAL_REPO,
@@ -1347,7 +1349,7 @@ class ReleaseGuards(unittest.TestCase):
 
         def command(*args):
             if args == ("git", "rev-parse", "HEAD"):
-                return "b" * 40
+                return procedure_commit
             if args[:3] == ("gh", "run", "download"):
                 for index, value in enumerate(args):
                     if value == "--name":
@@ -1411,15 +1413,22 @@ class ReleaseGuards(unittest.TestCase):
                     requires_windows_audit=original_load(name, path).requires_windows_audit)
             return original_load(name, path)
 
+        def source_at(revision, path):
+            if path.startswith(".github/release-acceptance/"):
+                acceptance = json.dumps(record).encode()
+                if manual_check == "changed-acceptance" and revision != preparation_commit:
+                    return acceptance + b"\n"
+                return acceptance
+            return b"reviewed notes" if revision == preparation_commit else b"later notes"
+
         with ExitStack() as stack:
             stack.enter_context(patch("sys.argv", ["publisher", "--operation", "prepare-and-publish", "--run-id", "123",
                 "--source-commit", COMMIT, "--channel", "stable"]))
             stack.enter_context(patch.dict(os.environ, {**OFFICIAL_CONTEXT,
                 "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch"}, clear=True))
-            stack.enter_context(patch.object(publisher.subprocess, "run"))
+            git = stack.enter_context(patch.object(publisher.subprocess, "run"))
             stack.enter_context(patch.object(publisher, "committed_version", return_value=version))
-            stack.enter_context(patch.object(publisher, "source_bytes", side_effect=lambda commit, path:
-                json.dumps(record).encode() if path.startswith(".github/release-acceptance/") else b"reviewed notes"))
+            stack.enter_context(patch.object(publisher, "source_bytes", side_effect=source_at))
             stack.enter_context(patch.object(publisher, "command", side_effect=command))
             stack.enter_context(patch.object(publisher, "current_latest", return_value=None))
             stack.enter_context(patch.object(publisher, "api", side_effect=api))
@@ -1435,11 +1444,26 @@ class ReleaseGuards(unittest.TestCase):
             phases = stack.enter_context(patch.object(publisher, "process_release", wraps=publisher.process_release))
             try:
                 publisher.main()
-                if retry:
+                if retry or manual_check:
                     from automatic_release import publication_arguments
                     self.assertCountEqual(state["downloads"], fixtures)
                     state["downloads"].clear()
-                    publisher.main(publication_arguments(record, state["release"]))
+                    args = publication_arguments(record, state["release"])
+                    if manual_check:
+                        procedure_commit = "c" * 40
+                        if manual_check == "changed-provenance":
+                            asset = next(a for a in state["release"]["assets"] if a["name"] == "release-provenance.json")
+                            asset["digest"] = "sha256:" + "f" * 64
+                        publisher.main([*args, "--preparation-commit", preparation_commit])
+                        git.assert_any_call(["git", "merge-base", "--is-ancestor", preparation_commit, "HEAD"], check=True)
+                        git.assert_any_call(["git", "merge-base", "--is-ancestor", COMMIT, preparation_commit], check=True)
+                    else:
+                        event_file = self.root / "event.json"
+                        event_file.write_text("{}")
+                        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "workflow_run", "GITHUB_EVENT_PATH": str(event_file)}), \
+                                patch("automatic_release.accepted_paths", return_value=[validator.acceptance_path(version)]), \
+                                patch("acceptance_ci.read_record", return_value=record):
+                            publisher.main(args)
             finally:
                 state.update(set_verifications=verify_set.call_count, bundle_verifications=verify_bundle.call_count,
                              phases=[call.args[0] for call in phases.call_args_list])
@@ -1459,6 +1483,36 @@ class ReleaseGuards(unittest.TestCase):
         self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
         self.assertEqual(self.single_pass["set_verifications"], 2)
         self.assertEqual(self.single_pass["bundle_verifications"], 2)
+
+    def test_manual_public_verification_uses_original_preparation_from_later_main(self):
+        self.run_single_pass_publication(manual_check="intact")
+        self.assertEqual(self.single_pass["phases"], ["prepare", "publish", "verify-public"])
+        self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
+
+    def test_manual_public_verification_rejects_changed_acceptance(self):
+        with self.assertRaisesRegex(ValueError, "acceptance changed"):
+            self.run_single_pass_publication(manual_check="changed-acceptance")
+        self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
+
+    def test_manual_public_verification_rejects_changed_provenance(self):
+        with self.assertRaisesRegex(ValueError, "integrity mismatch"):
+            self.run_single_pass_publication(manual_check="changed-provenance")
+        self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
+
+    def test_manual_public_verification_requires_a_trusted_preparation_on_main(self):
+        args = ["--operation", "verify-public", "--run-id", "123", "--source-commit", COMMIT, "--release-id", "42"]
+        env = {**OFFICIAL_CONTEXT, "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch"}
+        with patch.dict(os.environ, env, clear=True), patch.object(publisher, "api") as remote:
+            for value, reason in (("", "original preparation SHA"), ("malformed", "Full preparation SHA")):
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, reason):
+                    publisher.main([*args, "--preparation-commit", value])
+            foreign = "e" * 40
+            with patch.object(publisher, "command", return_value="c" * 40), \
+                    patch.object(publisher.subprocess, "run", side_effect=[None, subprocess.CalledProcessError(1, "git")]) as git, \
+                    self.assertRaises(subprocess.CalledProcessError):
+                publisher.main([*args, "--preparation-commit", foreign])
+            git.assert_called_with(["git", "merge-base", "--is-ancestor", foreign, "HEAD"], check=True)
+            remote.assert_not_called()
 
     def test_single_pass_does_not_prepare_or_publish_failed_qualification(self):
         with self.assertRaisesRegex(ValueError, "Qualification mismatch"):

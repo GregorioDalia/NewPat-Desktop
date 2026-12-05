@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import urllib.error
 
 from acceptance_ci import read_record
@@ -123,8 +124,16 @@ def main():
         record = read_record(path, revision)
         publisher.require(publisher.source_bytes(current, path) == publisher.source_bytes(revision, path),
                           "The accepted publication record changed while queued")
-        args = publication_arguments(record, existing_release(record["version"]))
-        publisher.main(args)
+        existing = existing_release(record["version"])
+        args = publication_arguments(record, existing)
+        try:
+            publisher.main(args)
+        except (ValueError, subprocess.CalledProcessError) as error:
+            if existing is not None and existing["draft"] is False:
+                error.add_note("If this release was prepared on a different main revision, dispatch verify-public "
+                               "with its public release ID and the original preparation SHA from the trusted "
+                               "Actions summary. Verification still requires the complete accepted inventory.")
+            raise
 
 
 if __name__ == "__main__":

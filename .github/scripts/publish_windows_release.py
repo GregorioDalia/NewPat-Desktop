@@ -868,6 +868,8 @@ def main(argv=None):
             and os.environ.get("GITHUB_REF") == "refs/heads/main"
             and os.environ.get("GITHUB_EVENT_NAME") in {"workflow_dispatch", "workflow_run"},
             "Publication must run through an authorized workflow on this repository's main branch")
+    if verifying_public and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+        require(args.preparation_commit, "Manual verification requires the original preparation SHA from the Actions summary")
     commit = args.source_commit
     procedure_commit = command("git", "rev-parse", "HEAD")
     require(re.fullmatch(r"[0-9a-f]{40}", procedure_commit), "Invalid publication procedure commit")
@@ -881,13 +883,13 @@ def main(argv=None):
                 and not args.preparation_commit,
                 "Automatic publication must use the acceptance verified by the completed main CI")
         validate_publication(read_record(record_path, procedure_commit), args.run_id, commit, args.channel)
-    require(args.operation == "publish" or not args.preparation_commit,
+    require(args.operation in {"publish", "verify-public"} or not args.preparation_commit,
             "Preparation uses the current main commit; leave preparation_commit empty")
     # Keep the generated provenance byte-for-byte stable across the two phases.
     # Current main still supplies the procedure and must retain the same acceptance.
     publication_commit = args.preparation_commit or procedure_commit
     subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], check=True)
-    if args.operation == "publish":
+    if args.preparation_commit:
         subprocess.run(["git", "merge-base", "--is-ancestor", publication_commit, "HEAD"], check=True)
         subprocess.run(["git", "merge-base", "--is-ancestor", commit, publication_commit], check=True)
     version = committed_version(commit)
@@ -899,10 +901,10 @@ def main(argv=None):
         if validator.explicit_publication_contract(version):
             require(acceptance["publication_channel"] == args.channel,
                     "Publication channel differs from the committed acceptance")
-        if args.operation == "publish":
+        if args.preparation_commit and publication_commit != procedure_commit:
             _, current_acceptance_bytes = validator.load(version, commit, int(args.run_id), procedure_commit, source_bytes)
             require(acceptance_bytes == current_acceptance_bytes,
-                    "Committed acceptance changed since preparation; publishing is blocked")
+                    "Committed acceptance changed since preparation")
     require_publication_supported(version, acceptance, commit, int(args.run_id))
     if acceptance is not None:
         verify_research_baseline(acceptance, validator)

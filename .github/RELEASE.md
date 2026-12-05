@@ -81,8 +81,11 @@ Use `reviewed-operative-changes-with-versioned-scientific-models-v1` for the sch
 | `prepare-and-publish` | Installer `run_id`, full `source_commit`, `channel`; leave `preparation_commit` empty. | Verify the packages, prepare a draft, re-read and verify its exact assets, then publish. |
 | `prepare` (default) | Same build and channel inputs; leave `preparation_commit` empty. | Verify, upload a draft and report its ID and preparation commit. Review its notes, channel, commit and assets. An interrupted preparation may resume a matching `draft_release_id`. |
 | `publish` | Same build/channel, exact `draft_release_id` and `preparation_commit` from the prepare summary. | Verify existing draft metadata, acceptance, files, sizes and remote digests, then publish. Missing or altered assets stop publication. |
+| `verify-public` | Original build ID, source SHA and channel, public release ID in `draft_release_id`, and the original `preparation_commit` from the trusted Actions summary. | A read-only job verifies the existing public release against the accepted build. It checks ancestry and requires the same acceptance bytes on the current revision of `main`. |
 
 Both routes serialize publication. Preparation uses the release notes of the preparation commit. The built source commit and preparation commit can be different. Publication preserves the verified draft notes and assets. A plain push of an application branch or tag does not authorize a release.
+
+Automatic retries use the original acceptance event's revision. If another authorized workflow prepared the release on a different revision, use `verify-public` with that workflow's preparation SHA. The release page and its downloadable provenance are verification targets. Obtain the expected SHA from the original trusted workflow summary. Verification on either route requires the original build artifacts.
 
 ## Public assets and updates
 
