@@ -168,6 +168,38 @@ class NativeCallerInputs(unittest.TestCase):
                 self.assertEqual([item["stage"] for item in evidence["processes"]], ["header", "header"])
                 self.assertFalse((output / "work/scientific-validation.json").exists())
 
+    def test_snp_reads_chr_y_site_lists_with_or_without_a_header(self):
+        pileup = self.root / "reads.pileup"
+        pileup.write_text("".join(
+            f"chrY\t{pos}\tA\t4\t{bases}\tI?5I\tshared,ref,alt,other\n"
+            for pos, bases in ((49, "...."), (50, ".GG."), (51, "T.T."), (52, "...."))))
+        panel = self.root / "sites.tsv"
+        output = self.root / "calls.tsv"
+        args = ["--pileup", str(pileup), "--snplist", str(panel), "--out", str(output)]
+        records = "chrY\t50\tA\tG\nchrY\t51\tA\tT\n"
+        calls = []
+        for content in (records, "chr\tpos\tref\talt\n" + records,
+                        "pos\tref\talt\nchrY:50\tA\tG\nchrY:51\tA\tT\n"):
+            with self.subTest(content=content):
+                output.unlink(missing_ok=True)
+                panel.write_text(content)
+                result = self.run_r("NEWPAT/SNPcall/SNPcall.R", args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                rows = [(r["pos"], r["ALT"], r["N_REF"], r["N_ALT"], r["GT"]) for r in table(output)]
+                self.assertEqual(rows, [("50", "G", "2", "2", "0/1"), ("51", "T", "2", "2", "0/1")])
+                calls.append(output.read_bytes())
+        self.assertEqual(len(set(calls)), 1)
+        for extra, message in (("Y\t050\tA\tC", "Duplicate SNP coordinates"),
+                               ("chrX\t52\tA\tC", "only chromosome Y"),
+                               ("chrY\t52\tA\tC\textra", "malformed tab-separated SNP list")):
+            with self.subTest(extra=extra):
+                output.unlink(missing_ok=True)
+                panel.write_text(records + extra + "\n")
+                result = self.run_r("NEWPAT/SNPcall/SNPcall.R", args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(output.exists())
+
     def test_snp_preserves_names_and_rejects_wrong_ref_or_repeated_names(self):
         snp = self.root / "panel.tsv"
         pileup = self.root / "pileup.tsv"

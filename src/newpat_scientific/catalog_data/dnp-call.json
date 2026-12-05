@@ -828,9 +828,9 @@
         "path": "src/newpat_scientific/panels.py",
         "source_lines": [
           1,
-          281
+          307
         ],
-        "sha256": "b6e20e66b5eb4fe77588119ff400890ef39008794436c293a451321b3d1b8cea"
+        "sha256": "712c9b286401147920554c46ea72e1e13da9ad3d605553fc6da541248c889a7d"
       }
     },
     {
@@ -1031,7 +1031,7 @@
           201,
           217
         ],
-        "sha256": "b2335f2d8e2ea8c1d66e8d1d0c98781f7e49bafd34e2008ab4fa5d2ed93d8927"
+        "sha256": "6c82a75957eb9ece958016bd74b44410a17a9b523465a561ed2ffc94f9dc1269"
       }
     },
     {
@@ -1628,7 +1628,7 @@
               473,
               480
             ],
-            "sha256": "9a6a7fcccf258c08b5a0f5c4385c9fc7c87bd45911a497facf08252992530f4e"
+            "sha256": "5d785786cf040cf23d6996e0e3651e3e44908c9cfb95b773e9f74024e9f93ab9"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",

@@ -14,7 +14,7 @@ A new run contains the generated results. For your own BAM, select BAM, FASTA an
 
 ## Inputs and results
 
-A tab-separated panel uses `chr,pos,ref,alt`, or `pos,ref,alt` with coordinates such as `chr1:1770788`. Positions range from 2 to 2147483646, inclusive. REF and ALT are distinct single A/C/G/T bases, normalized to uppercase in a working copy. The pileup includes reference, bases, Phred qualities and QNAME in columns 3, 5, 6 and 7. The caller associates three-base observations with their SNP, then groups by SNP and read name. Overlapping windows can use the same observation. The reference resolves the `.` and `,` pileup symbols. An indel anywhere in a retained window can exclude the read.
+A tab-separated panel uses `chr,pos,ref,alt`, or `pos,ref,alt` with coordinates such as `chr1:1770788`. A Y-only list may omit the header when the four fields are in `chr,pos,ref,alt` order. Positions range from 2 to 2147483646, inclusive. REF and ALT are distinct single A/C/G/T bases, normalized to uppercase in a working copy. The pileup includes reference, bases, Phred qualities and QNAME in columns 3, 5, 6 and 7. The caller associates three-base observations with their SNP, then groups by SNP and read name. Overlapping windows can use the same observation. The reference resolves the `.` and `,` pileup symbols. An indel anywhere in a retained window can exclude the read.
 
 | Columns in `output/SNPcall_output.txt` | Meaning |
 | --- | --- |
