@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from native_evidence import SUPPORT as NATIVE_SUITE_SUPPORT
+
 
 LAYERS = ("client", "scientific", "runtime", "packaging")
 ACCEPTANCE_PATH = re.compile(r"\.github/release-acceptance/v[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+)?\.json")
@@ -60,6 +62,30 @@ SCIENTIFIC_FILES = {
     ".github/scripts/scientific_reuse.py", ".github/scripts/test_scientific_reuse.py",
     ".github/scripts/test_scientific_reuse_workflows.py",
 }
+
+
+# Inputs consumed by the installed scientific image, native oracles and Mac package preview.
+NATIVE_FILES = IMAGE_NOTICES | NATIVE_SUITE_SUPPORT | {
+    ".dockerignore", "engine/main.py", "pyproject.toml", "distribution-files.txt",
+    ".github/workflows/ci.yml", ".github/workflows/native-scientific-parity.yml",
+    ".github/scripts/ci_changes.py", ".github/scripts/test_ci_changes.py",
+    ".github/scripts/ci_control.py", ".github/scripts/test_ci_control.py",
+    ".github/scripts/compare_native_oracles.py", ".github/scripts/test_compare_native_oracles.py",
+    ".github/scripts/native_evidence.py", ".github/scripts/test_native_evidence.py",
+    ".github/scripts/export_arm_science.py", "scripts/build_macos_installer.py",
+    "scripts/build_windows_installer_assets.py", "scripts/distribution_support.py",
+    "scripts/verify_macos_package.py", "scripts/benchmark_macos_candidate.py", "scripts/mini_suite_macos.py",
+    "docs/MINI_SUITE_MAC.md", "docs/MACOS_CANDIDATE_TEST.md", "src/newpat/macos_runtime.py",
+    "src/newpat/experiments/transport.py", "src/newpat/experiments/runner.py",
+}
+NATIVE_PREFIXES = ("docker/scientific-runtime/", "scientific/", "src/newpat_scientific/",
+                   "tests/fixtures/", "tests/test_native_r_", "installer/macos/")
+
+
+def requires_native_parity(paths):
+    # changed_paths includes both names on a rename; an unavailable diff must still qualify.
+    return not paths or any(path in NATIVE_FILES or (path.startswith(NATIVE_PREFIXES) and not is_documentation(path))
+                            for path in paths)
 
 
 def affects_scientific(path):
@@ -166,7 +192,9 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     paths = changed_paths(args.base, args.head)
-    decision, reason = select_layers(paths, force=args.event == "workflow_dispatch")
+    manual = args.event == "workflow_dispatch"
+    decision, reason = select_layers(paths, force=manual)
+    parity = manual or requires_native_parity(paths)
     desktop, caller_smoke = desktop_checks(paths, decision)
     metadata = acceptance_only(paths) and args.event != "workflow_dispatch"
     records = []
@@ -179,13 +207,15 @@ def main():
     with args.output.open("a", encoding="utf-8") as handle:
         for name, selected in decision.items():
             handle.write(f"{name}={str(selected).lower()}\n")
+        handle.write(f"native_parity={str(parity).lower()}\n")
         handle.write(f"desktop_scope={desktop}\n")
         handle.write(f"caller_smoke={str(caller_smoke).lower()}\n")
         handle.write(f"reason={reason}\n")
         handle.write(f"acceptance_only={str(metadata).lower()}\n")
         handle.write(f"documentation_scope={docs}\n")
         handle.write(f"acceptance_paths={json.dumps(records)}\n")
-    print(json.dumps({**decision, "desktop_scope": desktop, "caller_smoke": caller_smoke, "reason": reason}))
+    print(json.dumps({**decision, "native_parity": parity, "desktop_scope": desktop,
+                      "caller_smoke": caller_smoke, "reason": reason}))
 
 
 if __name__ == "__main__":

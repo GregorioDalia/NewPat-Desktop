@@ -76,6 +76,30 @@ class ScientificSelection(unittest.TestCase):
                             "--output", str(output)], cwd=self.root, check=True, capture_output=True)
             return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
+    def test_native_parity_covers_the_installed_payload_oracles_and_preview(self):
+        for path in ("engine/main.py", "src/newpat_scientific/panels.py", "docker/scientific-runtime/Dockerfile",
+                     "tests/test_native_r_fetal_sex.py", "tests/test_scientific_settings.py", "tests/native_r_helpers.py",
+                     "tests/native_engine_helpers.py", "tests/downstream_oracle_tables.py", "tests/fixtures/cpin/data",
+                     ".github/scripts/check_native_r.py", ".github/scripts/native_evidence.py",
+                     "docs/MINI_SUITE_MAC.md", "docs/MACOS_CANDIDATE_TEST.md"):
+            self.assertTrue(changes.requires_native_parity([path]), path)
+        self.assertFalse(changes.requires_native_parity(["docs/USER_GUIDE.md"]))
+        self.assertFalse(changes.requires_native_parity([".github/scripts/publish_windows_release.py"]))
+        self.assertTrue(changes.requires_native_parity([]))
+        self.assertTrue(changes.requires_native_parity(None))
+
+    def test_native_parity_cli_handles_mixed_changes_deleted_inputs_and_manual_runs(self):
+        self.write("docs/USER_GUIDE.md", "guide")
+        self.assertEqual(self.selection()["native_parity"], "false")
+        self.write("docs/USER_GUIDE.md", "revised guide")
+        self.assertEqual(self.selection(event="workflow_dispatch")["native_parity"], "true")
+        path = "tests/test_native_r_new_oracle.py"
+        self.write(path, "new oracle")
+        self.assertEqual(self.selection()["native_parity"], "true")
+        self.base = self.git("rev-parse", "HEAD")
+        (self.root / path).unlink()
+        self.assertEqual(self.selection()["native_parity"], "true")
+
     def test_guide_and_shipped_readmes_use_the_documentation_job(self):
         for path in ("docs/archive/guide.md", "docs/WORKFLOW_CONTRACT.md", "engine/README.md",
                      "scientific/vendor/NEWPAT/SNPcall/README.md", "installer/windows/zip-readme.txt",
@@ -84,6 +108,7 @@ class ScientificSelection(unittest.TestCase):
         values = self.selection()
         self.assertEqual(values["documentation_scope"], "guides")
         self.assertTrue(all(values[layer] == "false" for layer in changes.LAYERS))
+        self.assertEqual(values["native_parity"], "false")
         self.assertEqual(values["acceptance_only"], "false")
 
     def test_mixed_documents_and_code_keep_native_and_applicable_integration(self):
@@ -146,6 +171,7 @@ class ScientificSelection(unittest.TestCase):
                         if file.is_file():
                             name = file.relative_to(root).as_posix()
                             self.assertIn("scientific", changes.layers_for_path(name), name)
+                            self.assertTrue(changes.requires_native_parity([name]), name)
 
     def test_scientific_validator_and_its_evidence_dependencies_request_real_execution(self):
         for path in (".github/scripts/check_native_r.py", ".github/scripts/qualification_evidence.py",

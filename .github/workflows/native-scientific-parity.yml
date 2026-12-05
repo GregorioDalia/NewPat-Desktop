@@ -1,26 +1,16 @@
 name: Native scientific parity
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - '.github/workflows/native-scientific-parity.yml'
-      - '.github/scripts/compare_native_oracles.py'
-      - '.github/scripts/test_compare_native_oracles.py'
-      - 'docker/scientific-runtime/**'
-      - '.github/scripts/export_arm_science.py'
-      - 'scripts/build_macos_installer.py'
-      - 'scripts/verify_macos_package.py'
-      - 'scripts/benchmark_macos_candidate.py'
-      - 'scripts/mini_suite_macos.py'
-      - 'docs/MINI_SUITE_MAC.md'
-      - 'installer/macos/**'
-      - 'src/newpat/macos_runtime.py'
-      - 'src/newpat/experiments/transport.py'
-      - 'src/newpat/experiments/runner.py'
-      - 'scientific/**'
-      - 'src/newpat_scientific/**'
   workflow_call:
+    inputs:
+      comparison_only:
+        description: Omit the ARM64 installer export when running source CI without a package preview.
+        type: boolean
+        default: false
+    outputs:
+      qualified_commit:
+        description: Exact checkout whose AMD64 and ARM64 oracle reports passed comparison.
+        value: ${{ jobs.compare.outputs.qualified_commit }}
   workflow_dispatch:
 
 permissions:
@@ -53,7 +43,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
       - name: Require native runner and Docker daemon
         run: |
           test "$(uname -m)" = "$MACHINE"
@@ -93,10 +83,10 @@ jobs:
             --entrypoint python3 "$IMAGE" /qualification/.github/scripts/check_native_r.py \
             --report /evidence/native-r.json 2>&1 | tee "$RUNNER_TEMP/evidence/native-r.log"
       - name: Export the tested ARM64 image for the Apple Silicon installer
-        if: matrix.arch == 'arm64' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/'))
+        if: matrix.arch == 'arm64' && !inputs.comparison_only
         run: python3 .github/scripts/export_arm_science.py "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/arm-assets"
       - name: Store the native installer inputs
-        if: matrix.arch == 'arm64' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/'))
+        if: matrix.arch == 'arm64' && !inputs.comparison_only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: newpat-arm64-runtime-assets
@@ -105,7 +95,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Retain the independently produced ARM64 identity
-        if: matrix.arch == 'arm64' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/'))
+        if: matrix.arch == 'arm64' && !inputs.comparison_only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: newpat-arm64-scientific-identity
@@ -125,22 +115,27 @@ jobs:
   compare:
     name: Same scientific oracle cases pass on both architectures
     needs: native
+    outputs:
+      qualified_commit: ${{ steps.comparison.outputs.qualified_commit }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: scientific-oracles-*
           path: ${{ runner.temp }}/oracles
       - name: Verify both reports against the tested checkout and compare coverage
-        run: python3 .github/scripts/compare_native_oracles.py "$RUNNER_TEMP/oracles" >> "$GITHUB_STEP_SUMMARY"
+        id: comparison
+        run: |
+          python3 .github/scripts/compare_native_oracles.py "$RUNNER_TEMP/oracles" >> "$GITHUB_STEP_SUMMARY"
+          echo "qualified_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   macos-preview:
-    name: Apple Silicon candidate package and clean-install checks
+    name: Build and verify the Apple Silicon candidate package
     if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')
     needs: compare
     runs-on: macos-15
@@ -148,7 +143,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -173,7 +168,7 @@ jobs:
           cp scripts/mini_suite_macos.py docs/MINI_SUITE_MAC.md build/preview/
           cp docs/MACOS_CANDIDATE_TEST.md build/preview/README.md
           git rev-parse HEAD > build/preview/source-commit
-          (cd build/preview && shasum -a 256 *.pkg > SHA256SUMS)
+          (cd build/preview && shasum -a 256 "NewPat-$version-macos-arm64.pkg" > SHA256SUMS)
           (cd build/preview && zip -q -0 ../NewPat-Apple-Silicon-Trial.zip ./*)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

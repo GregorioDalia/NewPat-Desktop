@@ -21,6 +21,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      source_commit: ${{ steps.source.outputs.source_commit }}
+      native_parity: ${{ steps.select.outputs.native_parity }}
       run_checks: ${{ steps.ownership.outputs.run_checks }}
       duplicate_pr: ${{ steps.ownership.outputs.duplicate_pr }}
       ownership_reason: ${{ steps.ownership.outputs.ownership_reason }}
@@ -569,12 +571,19 @@ jobs:
           python -m unittest discover -s tests -p 'test_distribution.py' -v
           python -m unittest discover -s .github/scripts -p 'test_verify_installer_set.py' -v
 
+  native-parity:
+    needs: changes
+    if: needs.changes.outputs.run_checks == 'true' && needs.changes.outputs.native_parity == 'true'
+    uses: ./.github/workflows/native-scientific-parity.yml
+    with:
+      comparison_only: ${{ github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release/') }}
+
   required:
     # Branch protection requires this stable job name, including documentation-only PRs.
     # A delegated branch push cannot satisfy the protected PR/main context.
     name: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && 'branch-required' || 'required' }}
     if: always()
-    needs: [changes, documentation, linux-checks, windows-checks, macos-checks, scientific, caller-smoke, runtime, packaging, acceptance]
+    needs: [changes, documentation, linux-checks, windows-checks, macos-checks, scientific, caller-smoke, runtime, packaging, acceptance, native-parity]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
