@@ -154,6 +154,27 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  check(requests.slice(beforeStart).map(r=>r.method).filter(m=>m==='plan.preview'||m==='analysis.start').join(',')==='plan.preview,analysis.start','Repeated clicks share one validated launch');
  check(app.state.view==='activity'&&requests.some(r=>r.method==='analysis.start'&&r.params.preview_id==='preview-1'),'Execution requires reviewed preview token');check(app.jobProgress(jobs[0])===50,'Observed phase progress, no fabricated overall completion');
  check(app.renderNew().includes('condividono CPU, memoria e disco')&&app.renderNew().includes('Il calcolo attende'),'Additional launches explain shared resources and waiting');
+ const assigned={method:'private-target-index',planned_workers:3,workers:3,reason:'indexed-chromosomes'};
+ const reduced={method:'sequential-scan',planned_workers:3,workers:1,reason:'target-index-unavailable'};
+ jobs[0].dnp_acquisitions=[assigned];
+ check(!app.renderActivity().includes('processi ridotti'),'Full DNP allocation shows no warning');
+ jobs[0].dnp_acquisitions=[reduced];
+ check(app.renderActivity().includes('processi ridotti da 3 a 1')&&app.renderActivity().includes('indici temporanei'),
+       'Activity identifies the actual DNP reduction and its cause');
+ for(const [language,explanation,unavailable,route] of [
+  ['it','sovrapposizioni di queste letture appaiate','non può verificare','Lettura sequenziale delle regioni'],
+  ['en','correct overlaps between these paired reads','cannot verify','Sequential scan of reads selected']
+ ]){
+  env.NewPatI18n.setLanguage(language);
+  jobs[0].dnp_acquisitions=[{...reduced,method:'private-target-scan',reason:'paired-read-overlap'}];
+  const known=app.renderActivity();
+  check(known.includes(explanation)&&known.includes(route),'Read-overlap fallback explains why paired reads stay together in '+language);
+  jobs[0].dnp_acquisitions[0].reason='overlap-check-unavailable';
+  const unknown=app.renderActivity();
+  check(unknown.includes(unavailable)&&unknown.includes(route),'An unavailable overlap check explains the conservative choice in '+language);
+ }
+ env.NewPatI18n.setLanguage('it');
+ delete jobs[0].dnp_acquisitions;
  const previousJobs=app.state.jobs;
  app.state.jobs=[...Array.from({length:5},(_,i)=>({id:'queued-'+i,name:'Pending '+i,status:'queued'})),
   {id:'capacity',name:'Waiting for capacity',status:'running',progress:{phase:'waiting-for-resources'}},jobs[0]];
@@ -167,6 +188,13 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  await app.loadRun('run-1');check(element('main').innerHTML.includes('Analisi non eseguita'),'Unexecuted modules explicitly identified');await app.action('result-module',{module:'snp-call|SNP'});check(element('main').innerHTML.includes('Non disponibile')&&element('main').innerHTML.includes('0'),'NA and zero remain distinct');check(app.metricValue({value:'0.025',scale:100,unit:'%'})==='2,5 %','Percent conversion occurs once');check(app.metricValue({value:'0.0353553390593274',scale:100,unit:'punti %'}).includes('punti %'),'SD carries percentage-point unit');check(app.metricValue({value:null,scale:100})==='Non disponibile','Missing metric not coerced to zero');
  await app.action('result-module',{module:'cpi|DNP'});check(element('main').innerHTML.includes('log₁₀(CPI) alla soglia mediana di letture fetali')&&element('main').innerHTML.includes('0,602'),'Prenatal CPI field remains logarithmic');await app.action('result-module',{module:'cpin|DNP'});check((element('main').innerHTML.match(/class="curve-line"/g)||[]).length===3,'Postnatal CPI curve has original three inclusive intervals');check(element('main').innerHTML.includes('Genotipo paterno non assegnato'),'Site exclusion reasons human-readable');
  app.state.tableSearch='father_unassigned';await app.loadTable(0);check(app.state.table.matched===1&&app.state.table.row_numbers[0]===1,'Search pagination preserves original row identity');await app.action('row-details',{file:'sites',row:'1'});check(element('modal-root').innerHTML.includes('Genotipo paterno non assegnato'),'Row details use original row offset');await app.action('open-file',{id:'plot'});check(element('modal-root').innerHTML.includes('<iframe class="pdf-preview"'),'PDF stays inside app dialog');await app.action('export-file',{id:'plot'});check(requests.at(-1).method==='files.export','Export handled by native scoped service');await app.action('export-run',{});check(requests.at(-1).method==='runs.export','Complete original output export available');
+ app.state.run.dnp_acquisitions=[assigned];
+ check(app.renderRun().includes('indici temporanei creati dai BAM')&&!app.renderRun().includes('processi ridotti'),
+       'Archive explains verified input access without warning when the full allocation ran');
+ app.state.run.dnp_acquisitions=[reduced];
+ check(app.renderRun().includes('processi ridotti da 3 a 1')&&app.renderRun().includes('Lettura sequenziale dei BAM'),
+       'A saved DNP reduction names both the worker counts and the chosen access path');
+ delete app.state.run.dnp_acquisitions;
  const reportChoices=[
   {id:'a',label:'Prenatal CPI · DNP · Family 1',module:'cpi',marker:'DNP',file_id:'cpi-summary',row_number:0},
   {id:'b',label:'Postnatal CPI · SNP · Family <2>',module:'cpin',marker:'SNP',file_id:'other-summary',row_number:7}

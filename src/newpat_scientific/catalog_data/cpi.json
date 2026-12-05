@@ -1056,10 +1056,10 @@
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              109,
-              119
+              125,
+              135
             ],
-            "sha256": "87bb5198df13b70f2f35aec72de6821648ba8a4f6d8891582de6ba842bd9f30f"
+            "sha256": "fb0ab47a74582e5d6bf573fd7aa5250674b8f3446570a5711aff0e06e25c5bd0"
           },
           {
             "path": "src/newpat/desktop/admission.py",

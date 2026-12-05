@@ -477,6 +477,29 @@ class GuiJobTests(GuiRuntimeFixture):
         self.assertEqual([r["name"] for r in service.call("runs.list")["runs"]], ["Copy"])
         self.assertTrue(all((p / "run.json").is_file() for p in (job.run_dir, copied)))
 
+    def test_dnp_dispatch_is_visible_in_activity_after_preparation(self):
+        job = Job(prepare_analysis(self.draft(), self.layout))
+        job.run_dir = self.root / "example"
+        step = next(s["id"] for s in job.prepared.preview["steps"] if s["workflow"] == "dnp-call")
+        metadata = job.run_dir / "output/workflow/steps" / step / "work/dnp-pileup.json"
+        metadata.parent.mkdir(parents=True)
+        for phase in ("dnp-target-selection", "dnp-pileup", "dnp-processing"):
+            if phase == "dnp-target-selection":
+                metadata.write_text(json.dumps({"schema_version": 1, "strategy": "planning"}))
+            elif phase == "dnp-pileup":
+                metadata.write_text(json.dumps({"schema_version": 1, "index_access": "sequential-scan",
+                    "parallel": {"workers": 1, "planned_workers": 3, "reason": "target-index-unavailable"}}))
+            else:
+                metadata.unlink()
+            job.progressed(ProgressSnapshot(status="running", elapsed_seconds=1, phase=phase,
+                                          sample_ids=(), workflow="dnp-call", step_id=step))
+            decisions = job.snapshot(include_logs=False)["dnp_acquisitions"]
+            if phase == "dnp-target-selection":
+                self.assertEqual(decisions, [])
+            else:
+                self.assertEqual(decisions, [{"step_id": step, "method": "sequential-scan",
+                    "workers": 1, "planned_workers": 3, "reason": "target-index-unavailable"}])
+
     def test_activity_summary_and_on_demand_log_cursor(self):
         manager = JobManager()
         job = Job(prepare_analysis(self.draft(), self.layout))

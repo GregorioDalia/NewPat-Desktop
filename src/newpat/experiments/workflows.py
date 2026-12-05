@@ -32,8 +32,8 @@ from newpat_scientific.plan import validate_plan
 def _bind_bam(mounts: InputMounts, bam: Path, target: PurePosixPath) -> list[Path]:
     mounts.bind_file(bam, target=target)
     inputs = [bam]
-    # These workflows use mpileup -l without -r: BAM indexes are optional.
-    # Include an available standard index without requiring or creating one.
+    # Keep optional source indexes in the experiment input record.
+    # Scientific callers build their own indexes when they need regional reads.
     for suffix in (".bai", ".csi"):
         for candidate in (Path(str(bam) + suffix), bam.with_suffix(suffix)):
             if candidate.is_file():

@@ -531,10 +531,10 @@
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          193,
-          291
+          220,
+          318
         ],
-        "sha256": "150566c6915da40ab4428945ebe5a13f3f1649f4ff7aa423be67a8e04c672fc5"
+        "sha256": "85972cd8aef7bd6d5a8c8c8d672945c4df2bee2cfaca61469d08d4df947afe3b"
       }
     },
     {
@@ -613,10 +613,10 @@
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          193,
-          291
+          220,
+          318
         ],
-        "sha256": "150566c6915da40ab4428945ebe5a13f3f1649f4ff7aa423be67a8e04c672fc5"
+        "sha256": "85972cd8aef7bd6d5a8c8c8d672945c4df2bee2cfaca61469d08d4df947afe3b"
       }
     },
     {
@@ -634,24 +634,32 @@
       "applies_to": "bam",
       "origin": "newpat_engine",
       "description": {
-        "it": "Il comando usa FASTA e regioni BED, include QNAME e normalizza indel e fine lettura. -d 0 disattiva il limite di profondità per file e posizione, come SNPcall 2.0; le qualità sono conservate per le likelihood. In modalità automatica, un BAM ordinato e indicizzato con almeno due cromosomi target idonei permette di eseguire un mpileup per cromosoma con lo stesso BED e gli stessi parametri. Le porzioni vengono unite nell’ordine del dizionario BAM. Il pool riceve al massimo metà del budget residuo dopo il coordinatore. Se l’indice manca o è meno recente del BAM, il pool è limitato a un processo o la sua RSS supera la quota, viene usata la scansione sequenziale.",
-        "en": "The command uses the FASTA and BED regions, includes QNAME and normalizes indels and read ends. -d 0 disables the depth cap per file and position, matching SNPcall 2.0; qualities are retained for likelihoods. In automatic mode, a sorted, indexed BAM with at least two eligible target chromosomes permits one mpileup per chromosome with the same BED and options. The pieces are joined in BAM dictionary order. The pool may use up to half of the work budget remaining after coordinator memory. A missing or older index, a single-worker budget, or a pool exceeding its RSS allowance selects the sequential scan."
+        "it": "Il comando usa FASTA e regioni BED, include QNAME e normalizza indel e fine lettura. -d 0 disattiva il limite di profondità per file e posizione, come SNPcall 2.0; le qualità sono conservate per le likelihood. Con più cromosomi idonei e risorse sufficienti, NewPat scansiona il BAM attuale e prepara gli allineamenti sovrapposti al BED con un indice CSI privato. I processi cromosomici usano questi target e ricompongono il risultato nell’ordine del dizionario. Con un solo worker, in caso di preparazione fallita o se il pool supera il limite di memoria, il BAM originale viene letto in sequenza. Una scansione unica dei target conserva la gestione delle sovrapposizioni quando samtools deve seguire lo stesso template tra cromosomi.",
+        "en": "The command uses the FASTA and BED regions, includes QNAME and normalizes indels and read ends. -d 0 disables the depth cap per file and position, matching SNPcall 2.0; qualities are retained for likelihoods. With multiple eligible chromosomes and sufficient resources, NewPat scans the current BAM for BED-overlapping alignments and writes a private CSI index. Chromosome tasks use these private targets and join results in dictionary order. An original BAM scan handles a single worker, preparation failure or a pool exceeding its memory allowance. A single scan of the private targets preserves overlap handling when samtools needs to follow the same template across chromosomes."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          193,
-          291
+          220,
+          318
         ],
-        "sha256": "150566c6915da40ab4428945ebe5a13f3f1649f4ff7aa423be67a8e04c672fc5",
+        "sha256": "85972cd8aef7bd6d5a8c8c8d672945c4df2bee2cfaca61469d08d4df947afe3b",
         "dependencies": [
           {
             "path": "src/newpat_scientific/snp.py",
             "source_lines": [
-              45,
-              179
+              46,
+              206
             ],
-            "sha256": "150566c6915da40ab4428945ebe5a13f3f1649f4ff7aa423be67a8e04c672fc5"
+            "sha256": "85972cd8aef7bd6d5a8c8c8d672945c4df2bee2cfaca61469d08d4df947afe3b"
+          },
+          {
+            "path": "src/newpat_scientific/dnp_pileup.py",
+            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748",
+            "source_lines": [
+              507,
+              560
+            ]
           }
         ]
       }
@@ -683,11 +691,11 @@
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          193,
-          291
+          220,
+          318
         ],
         "url": "https://www.htslib.org/doc/1.21/samtools-mpileup.html",
-        "sha256": "150566c6915da40ab4428945ebe5a13f3f1649f4ff7aa423be67a8e04c672fc5",
+        "sha256": "85972cd8aef7bd6d5a8c8c8d672945c4df2bee2cfaca61469d08d4df947afe3b",
         "dependencies": [
           {
             "path": "docker/scientific-runtime/Dockerfile",
@@ -753,10 +761,10 @@
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          193,
-          291
+          220,
+          318
         ],
-        "sha256": "150566c6915da40ab4428945ebe5a13f3f1649f4ff7aa423be67a8e04c672fc5"
+        "sha256": "85972cd8aef7bd6d5a8c8c8d672945c4df2bee2cfaca61469d08d4df947afe3b"
       }
     },
     {
@@ -991,9 +999,9 @@
             "path": "src/newpat_scientific/snp_parallel.py",
             "source_lines": [
               45,
-              262
+              268
             ],
-            "sha256": "4f69dceca604305f5d24304d203215b3a928a66d561ab1a73e0a38f41de2d0cb"
+            "sha256": "dac7bb885e0de1469d53addf529bf9ecf89c93ef6cac3d204759d2a88d559378"
           },
           {
             "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
@@ -1006,10 +1014,10 @@
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              109,
-              119
+              125,
+              135
             ],
-            "sha256": "87bb5198df13b70f2f35aec72de6821648ba8a4f6d8891582de6ba842bd9f30f"
+            "sha256": "fb0ab47a74582e5d6bf573fd7aa5250674b8f3446570a5711aff0e06e25c5bd0"
           },
           {
             "path": "src/newpat/desktop/admission.py",
@@ -1061,20 +1069,20 @@
         "failure": "stop active worker process groups and do not launch pending samples",
         "state_collection": "read only after worker exit; retry read/JSON failures up to 20 times, 50 ms between attempts",
         "group_cleanup": "Darwin EPERM is ignored only after worker exit; permission errors on live workers remain fatal",
-        "workload_estimate": "Individual costs from pileup bytes and panel sites, or BAM observations bounded by input size, configured depth or indexed per-window coverage and largest target chromosome. Evidence in parallel/snp/sample-estimates.json.",
+        "workload_estimate": "Individual costs from pileup bytes and panel sites, or BAM observations bounded by input size, configured depth or per-window coverage measured on independently scanned, privately indexed targets and largest target chromosome. Evidence in parallel/snp/sample-estimates.json.",
         "admission": "Require two usable sample estimates; charge the greater of each estimate and the shared R minimum. Admit ready tasks within available memory and worker count, or run an unestimated/incompatible sample alone.",
         "sample_estimates": "Per-sample estimation time in seconds and, when an indexed probe is attempted, its outcome or reason for falling back."
       },
       "description": {
-        "it": "Il coordinatore può eseguire insieme passaggi SNP pronti e indipendenti, anche quando il piano comprende analisi successive. Quando dispone di almeno due stime, assegna a ciascun campione il maggiore fra il costo stimato e il minimo stabilito dal budget R. Un campione può partire quando il suo costo si somma a quello dei campioni attivi entro il budget e un worker è disponibile. Un campione più piccolo può partire mentre uno più grande attende. Per un pileup usa la dimensione su disco e i siti del pannello. Per un BAM usa la lunghezza del cromosoma target maggiore e un limite alle osservazioni basato sui byte decompressi per input piccoli, sulla profondità configurata o sulla copertura misurata con samtools bedcov nelle finestre di tre basi. Il controllo indicizzato considera fino a 2.048 siti e ha cinque secondi di tempo complessivo per il lotto. Per usare la misura devono esserci meno di 1.024 letture in ogni finestra. Registra le stime, i tempi di stima e l’esito delle sonde indicizzate in parallel/snp/sample-estimates.json. Ogni interprete worker possiede il proprio passaggio e gruppo di processi; samtools e R restano entro quel gruppo. I campioni contemporanei usano un worker di calcolo ciascuno. I campioni con costo sconosciuto o troppo grandi per la condivisione vengono elaborati da soli con il normale budget interno. Il coordinatore conserva identità e ordine nello stato, propaga errori e interruzioni e ferma il lavoro attivo prima di terminare. Con un solo campione o una stima insufficiente, il calcolo interno può utilizzare il budget disponibile. Lo stato del singolo worker viene letto dopo la sua uscita, con tentativi limitati per errori temporanei di lettura; gli errori persistenti conservano file e causa originale. Un errore di lettura durante la chiusura non sostituisce il guasto principale e non impedisce la finalizzazione degli altri campioni.",
-        "en": "The coordinator can process ready, independent SNP steps together, including in plans with downstream analyses. When at least two costs are available, it charges each sample the greater of its estimate and the minimum set by the R budget. A waiting sample can run when its cost fits together with active samples and a worker is available. The coordinator can admit a later, smaller sample while a larger one waits. For a pileup, this uses input bytes and panel size. For a BAM, it accounts for the largest target chromosome and an observation bound from decompressed bytes for small inputs, configured depth, or coverage measured with samtools bedcov across three-base windows. The indexed probe accepts up to 2,048 sites and has a five-second time budget across the batch. Every window must have fewer than 1,024 reads to use this measurement. It records estimates in parallel/snp/sample-estimates.json. Each worker interpreter owns one step and process group; samtools and R remain within that group. Concurrent samples use one computational worker each. Samples of unknown cost or too large to share run alone with the ordinary internal budget. The coordinator preserves identity and order in state, propagates errors and cancellation and stops active work before exiting. For one sample or insufficient sample estimates, internal computation can use the available budget. Individual worker state is read after exit, with bounded retries for transient read failures; persistent errors retain the filename and original cause. A cleanup read error does not replace the primary failure or prevent the remaining samples from being finalized. Each estimate includes its elapsed time and the outcome of any indexed probe."
+        "it": "Il coordinatore può eseguire insieme passaggi SNP pronti e indipendenti, anche quando il piano comprende analisi successive. Quando dispone di almeno due stime, assegna a ciascun campione il maggiore fra il costo stimato e il minimo stabilito dal budget R. Un campione può partire quando il suo costo si somma a quello dei campioni attivi entro il budget e un worker è disponibile. Un campione più piccolo può partire mentre uno più grande attende. Per un pileup usa la dimensione su disco e i siti del pannello. Per un BAM usa la lunghezza del cromosoma target maggiore e un limite alle osservazioni basato sui byte decompressi per input piccoli, sulla profondità configurata o sulla copertura misurata con samtools bedcov nelle finestre di tre basi. La stima scansiona il BAM attuale e crea un indice privato delle letture sovrapposte alle finestre. Il controllo indicizzato considera fino a 2.048 siti e ha cinque secondi di tempo complessivo per il lotto. Per usare la misura devono esserci meno di 1.024 letture in ogni finestra. Registra le stime, i tempi di stima e l’esito delle sonde indicizzate in parallel/snp/sample-estimates.json. Ogni interprete worker possiede il proprio passaggio e gruppo di processi; samtools e R restano entro quel gruppo. I campioni contemporanei usano un worker di calcolo ciascuno. I campioni con costo sconosciuto o troppo grandi per la condivisione vengono elaborati da soli con il normale budget interno. Il coordinatore conserva identità e ordine nello stato, propaga errori e interruzioni e ferma il lavoro attivo prima di terminare. Con un solo campione o una stima insufficiente, il calcolo interno può utilizzare il budget disponibile. Lo stato del singolo worker viene letto dopo la sua uscita, con tentativi limitati per errori temporanei di lettura; gli errori persistenti conservano file e causa originale. Un errore di lettura durante la chiusura non sostituisce il guasto principale e non impedisce la finalizzazione degli altri campioni.",
+        "en": "The coordinator can process ready, independent SNP steps together, including in plans with downstream analyses. When at least two costs are available, it charges each sample the greater of its estimate and the minimum set by the R budget. A waiting sample can run when its cost fits together with active samples and a worker is available. The coordinator can admit a later, smaller sample while a larger one waits. For a pileup, this uses input bytes and panel size. For a BAM, it accounts for the largest target chromosome and an observation bound from decompressed bytes for small inputs, configured depth, or coverage measured with samtools bedcov across three-base windows. The probe first scans the current BAM and indexes its target reads in scratch. It accepts up to 2,048 sites and has a five-second time budget across the batch. Every window must have fewer than 1,024 reads to use this measurement. It records estimates in parallel/snp/sample-estimates.json. Each worker interpreter owns one step and process group; samtools and R remain within that group. Concurrent samples use one computational worker each. Samples of unknown cost or too large to share run alone with the ordinary internal budget. The coordinator preserves identity and order in state, propagates errors and cancellation and stops active work before exiting. For one sample or insufficient sample estimates, internal computation can use the available budget. Individual worker state is read after exit, with bounded retries for transient read failures; persistent errors retain the filename and original cause. A cleanup read error does not replace the primary failure or prevent the remaining samples from being finalized. Each estimate includes its elapsed time and the outcome of any indexed probe."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp_parallel.py",
-        "sha256": "4f69dceca604305f5d24304d203215b3a928a66d561ab1a73e0a38f41de2d0cb",
+        "sha256": "dac7bb885e0de1469d53addf529bf9ecf89c93ef6cac3d204759d2a88d559378",
         "source_lines": [
           1,
-          500
+          507
         ],
         "dependencies": [
           {
@@ -1099,6 +1107,14 @@
             "source_lines": [
               1,
               603
+            ]
+          },
+          {
+            "path": "src/newpat_scientific/dnp_pileup.py",
+            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748",
+            "source_lines": [
+              507,
+              511
             ]
           }
         ]
