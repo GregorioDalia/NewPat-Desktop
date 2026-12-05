@@ -52,6 +52,36 @@ def test_fetal_sex_accepts_upstream_total_above_read_sum_and_percent_only(tmp_pa
     assert not Path(argv[argv.index("--out") + 1]).exists()
 
 
+@pytest.mark.parametrize("role,first,second", [
+    ("autosomes", "chr1\t10\t11\tAC\tGT", "1\t10\t11\tAC\tGT"),
+    ("x", "X\t10\t11\tAC\tGT", "CHRX\t10\t11\tAC\tGT"),
+    ("y", "chrY\t10\tC\tT", "chrY\t10\tC\tT"),
+    ("y", "chrY\t10\tC\tT", "Y\t010\tC\tT"),
+    ("y", "chrY\t10\tC\tT", "chrY\t10\tC\tG"),
+])
+def test_regional_duplicates_report_both_input_lines(tmp_path, role, first, second):
+    request = request_at(tmp_path)
+    header = Path(request[role]).read_text().splitlines()[0]
+    source = tmp_path / "input.tsv"
+    source.write_text(f"{header}\n{first}\t30\t0\t0\t30\n\n{second}\t30\t0\t0\t30\n")
+    request[role] = str(source)
+    with pytest.raises(ValidationError, match=r"input.tsv: duplicate marker on lines 2 and 4"):
+        prepare_fetal_sex(request)
+    assert not Path(request["out_dir"]).exists()
+
+
+@pytest.mark.parametrize("ref,alt", [("A", "C,G"), ("A", "a"), ("N", "C"), ("", "T")])
+def test_imported_y_snp_requires_two_distinct_single_bases(tmp_path, ref, alt):
+    request = request_at(tmp_path)
+    header = Path(request["y"]).read_text().splitlines()[0]
+    source = tmp_path / "input.tsv"
+    source.write_text(f"{header}\nchrY\t10\t{ref}\t{alt}\t1\t2\t0\t3\n")
+    request["y"] = str(source)
+    with pytest.raises(ValidationError, match="distinct single SNP bases on line 2"):
+        prepare_fetal_sex(request)
+    assert not Path(request["out_dir"]).exists()
+
+
 def test_fetal_sex_validates_sample_settings_and_site_counts(tmp_path):
     request = request_at(tmp_path)
     out = tmp_path / "output"

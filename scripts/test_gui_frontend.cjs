@@ -702,6 +702,17 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
   app.state.module=null;
   const cards=app.renderRun();
   check((cards.match(/class="outcome-preview"/g)||[]).length===3&&cards.includes('Family &lt;1&gt;')&&cards.includes('Family 3')&&!cards.includes('Family 4')&&cards.includes(it?'Altri risultati nella scheda di analisi':'More results in the analysis tab'),'Module cards show named subjects and link to additional entries '+lang);
+  const archiveGroup=app.state.overview.modules[0];
+  archiveGroup.warnings=['output/<sample>: '+(it?'Riepilogo non verificabile':'Unverified summary')];
+  const mixedCard=app.renderRun();
+  check(mixedCard.includes('output/&lt;sample&gt;')&&mixedCard.includes('Family 3')&&mixedCard.includes('data-action="choose-report"'),
+        'Archive overview shows a scoped warning alongside other reportable rows '+lang);
+  archiveGroup.entries=[];
+  archiveGroup.files=[{kind:'table'}];
+  const rejectedCard=app.renderRun();
+  check(rejectedCard.includes('output/&lt;sample&gt;')&&rejectedCard.includes('>'+env.NewPatI18n.t('noResults')+'<')&&
+        !rejectedCard.includes('>'+env.NewPatI18n.t('available')+'<')&&!rejectedCard.includes('data-action="choose-report"'),
+        'An archived summary that failed verification cannot be advertised as available '+lang);
  }
  // Verify the plan that crosses the RPC boundary when the user starts a family analysis.
  const pair = {id: 'pair', mother: 'M', father: 'F'};
