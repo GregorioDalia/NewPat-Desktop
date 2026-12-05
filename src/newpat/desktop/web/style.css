@@ -102,6 +102,7 @@
 .outcome-support dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
 .module-card:has(.outcome-previews){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:var(--s2)}
 .module-card>div.outcome-previews{grid-column:1/-1;display:grid;align-items:stretch;justify-content:stretch;gap:var(--s2);min-width:0}
+.outcome-previews>.notice{overflow-wrap:anywhere}
 .outcome-preview{display:grid;padding-top:var(--s2);border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
 .outcome-preview strong{font-size:18px;line-height:1.35;font-variant-numeric:tabular-nums}
 .outcome-preview small,.outcome-previews>small{color:var(--muted)}

@@ -298,6 +298,7 @@ def test_prenatal_guides_require_valid_recorded_parameters_and_completed_step(ar
     write_json(run / "run.json", {**metadata, "status": status})
     write_json(run / "output/scientific-settings.json", {"schema_version": 1, "workflow": workflow,
                "parameters": {"log_cpi_lower": lower, "log_cpi_upper": upper}})
+    validation(run, "cpi", {"scientific-settings": artifact(run, "output/scientific-settings.json")})
     table(run / "output/Summary_FetalFraction_CPI.csv", ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
           [["family", "2", 10, 5]])
     entry = ResultsStore(archive).overview("example")["modules"][0]["entries"][0]
@@ -310,7 +311,7 @@ def test_prenatal_workflow_steps_do_not_share_guides(archive):
     run = make_run(archive, "analysis")
     source = plan_for("SNP", called=False)
     prenatal = next(step for step in source["steps"] if step["workflow"] == "cpi")
-    source["steps"] = [{**prenatal, "id": name} for name in ("first", "second")]
+    source["steps"] = [{**prenatal, "id": name} for name in ("first", "second", "legacy")]
     del source["presentation"]
     plan = validate_plan(source)["plan"]
     expected = [{"id": s["id"], "workflow": s["workflow"]} for s in plan["steps"]]
@@ -319,16 +320,24 @@ def test_prenatal_workflow_steps_do_not_share_guides(archive):
         "sample_mapping": [{"sample_id": s["id"], "original_path": s["id"] + ".tsv", "container_path": s["path"]}
                            for s in plan["samples"]]}
     write_json(run / "run.json", metadata)
-    write_json(run / "output/workflow/workflow-state.json", {"schema_version": 1, "interface": "workflow-plan-execution-v2",
-               "status": "succeeded", "steps": [{**s, "status": "succeeded", "artifacts": {}} for s in expected]})
-    for name, upper in [("first", 1), ("second", 4)]:
-        output = run / "output/workflow/steps" / name / "output"
+    workflow_root = run / "output/workflow"
+    observed = []
+    for step in expected:
+        upper = 4 if step["id"] == "second" else 1
+        relative = f"steps/{step['id']}/output/scientific-settings.json"
+        output = (workflow_root / relative).parent
         write_json(output / "scientific-settings.json", {"schema_version": 1, "workflow": "cpi",
                    "parameters": {"log_cpi_lower": -1, "log_cpi_upper": upper}})
         table(output / "Summary_FetalFraction_CPI.csv", ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
               [["family", "3", "2", "1"]])
+        artifacts = {} if step["id"] == "legacy" else {"scientific-settings": artifact(workflow_root, relative)}
+        observed.append({**step, "status": "succeeded", "artifacts": artifacts})
+    write_json(workflow_root / "workflow-state.json", {"schema_version": 1, "interface": "workflow-plan-execution-v2",
+               "status": "succeeded", "steps": observed})
     entries = ResultsStore(archive).overview("example")["modules"][0]["entries"]
-    assert [(e["step_id"], e["summary"]["guide_band"]["position"]) for e in entries] == [("first", "above"), ("second", "between")]
+    bands = {entry["step_id"]: entry["summary"]["guide_band"] for entry in entries}
+    assert bands["first"]["position"] == "above" and bands["second"]["position"] == "between"
+    assert bands["legacy"] is None
 
 
 def test_summaries_with_insufficient_sites_keep_original_cells(archive):

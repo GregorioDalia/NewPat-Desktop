@@ -710,8 +710,9 @@ function outcomePanel(entry,compact=false){
  const value=complete?outcomeValue(summary,metric):t('outcomeIncomplete');
  const sites=complete&&metric.available&&total?.available?' / '+metricValue(total):'';
  const label=summary.kind==='genotypes'?t('sitesWithGenotype'):metric.label;
+ const verificationNote=summary.guide_note?`<small class="help">${esc(summary.guide_note)}</small>`:'';
  const outcome=`<span class="outcome-label"${metric.description?` title="${esc(metric.description)}"`: ''}>${esc(label)}</span><strong data-outcome-value>${value}${sites}</strong>`;
- if(compact)return `<div class="outcome-preview" data-outcome="${summary.kind}"><b>${esc(entryLabel(entry))}</b><span class="outcome-label">${esc(label)}</span><strong>${value}${sites}</strong>${bandKey?`<small>${t(summary.kind==='postnatal_cpi'?'logReferenceBand':'plotBand')} · ${t(bandKey)}</small>`:''}</div>`;
+ if(compact)return `<div class="outcome-preview" data-outcome="${summary.kind}"><b>${esc(entryLabel(entry))}</b><span class="outcome-label">${esc(label)}</span><strong>${value}${sites}</strong>${bandKey?`<small>${t(summary.kind==='postnatal_cpi'?'logReferenceBand':'plotBand')} · ${t(bandKey)}</small>`:''}${verificationNote}</div>`;
  const interval=bandKey?(summary.kind==='postnatal_cpi'? `[${esc(band.lower)}, ${esc(band.upper)}]` : `(${esc(band.lower)}, ${esc(band.upper)})`):'';
  const guideText=bandKey?`<div class="outcome-band" data-band="${esc(band.position)}"><span class="guide-scale" aria-hidden="true"><i></i><i></i><i></i></span><span><b>${t(summary.kind==='postnatal_cpi'?'logReferenceBand':'plotBand')}</b> · ${t(bandKey)} ${interval}</span></div>`:'';
  const guideNote=summary.kind==='prenatal_cpi'&&bandKey&&['at_lower','at_upper'].includes(band.position)?`<p class="help">${t('roundedBoundary')}</p>`:'';
@@ -722,7 +723,7 @@ function outcomePanel(entry,compact=false){
   if(reads)secondary.push(reads);
  }
  return `<section class="outcome-panel" data-outcome="${summary.kind}" aria-label="${t('resultOverview')}">
-  <div class="outcome-main">${outcome}</div>${guideText}${guideNote}
+  <div class="outcome-main">${outcome}</div>${guideText}${guideNote}${verificationNote}
   ${complete&&secondary.length?`<dl class="outcome-support">${secondary.map(item=>`<div><dt>${esc(item.label)}</dt><dd>${outcomeValue(summary,item)}</dd></div>`).join('')}</dl>`:''}
  </section>`;
 }
@@ -730,11 +731,14 @@ function reportButton(){return button(t('exportReport'),'choose-report',{},'','f
 function renderResultsSummary(){
  const groups=state.overview?.modules||[];
  const cards=groups.map(group=>{
-  const available=group.entries?.length||(group.files||[]).some(file=>['table','pdf'].includes(file.kind));
+  const entries=group.entries||[],warnings=group.warnings||[];
+  const available=entries.length||(!warnings.length&&(group.files||[]).some(file=>['table','pdf'].includes(file.kind)));
   const title=moduleName(group.module)+(group.module.endsWith('-call')?'':' · '+group.marker);
   const status=group.status==='pending'?(L.language==='it'?'In attesa':'Pending'):t(group.status||'planned');
-  const entries=group.entries||[], previews=entries.slice(0,3).map(entry=>outcomePanel(entry,true)).join('');
-  return `<article class="module-card"><div><h3>${esc(title)}</h3><p>${esc(status)}</p></div><div>${previews?'':`<span class="help">${t(available?'available':'noResults')}</span>`}${button(t(available?'openResults':'details'),'result-module',{module:group.module+'|'+group.marker},'primary small','arrow')}</div>${previews?`<div class="outcome-previews">${previews}${entries.length>3||group.summary_truncated?`<small>${t('moreResultsInModule')}</small>`:''}</div>`:''}</article>`;
+  const previews=entries.slice(0,3).map(entry=>outcomePanel(entry,true)).join('');
+  const more=previews&&(entries.length>3||group.summary_truncated)?`<small>${t('moreResultsInModule')}</small>`:'';
+  const notices=warnings.map(w=>notice(typeof w==='string'?w:w.message,'warning')).join('');
+  return `<article class="module-card"><div><h3>${esc(title)}</h3><p>${esc(status)}</p></div><div>${previews?'':`<span class="help">${t(available?'available':'noResults')}</span>`}${button(t(available?'openResults':'details'),'result-module',{module:group.module+'|'+group.marker},'primary small','arrow')}</div>${previews||notices?`<div class="outcome-previews">${notices}${previews}${more}</div>`:''}</article>`;
  }).join('');
  const missing=Object.keys(state.settings).filter(module=>!groups.some(group=>group.module===module));
  const additional=missing.map(module=>`<div class="section-title"><h3>${esc(moduleName(module))}</h3>${button(t('prepareAnalysis'),'prepare-module',{module},'small','plus')}</div>`).join('');

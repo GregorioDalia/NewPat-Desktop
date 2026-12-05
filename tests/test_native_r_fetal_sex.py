@@ -289,6 +289,41 @@ class NativeFetalSex(unittest.TestCase):
                 self.assertEqual([row[key] for key in ("N_Y_covered_sites", "N_Y_sites_used", "MFF_Y", "Fetal_sex")],
                                  ["1", used, mean, outcome])
 
+    def test_imported_y_preserves_text_identifiers_and_counts_each_site_once(self):
+        inputs = example("Male_fetus")
+        for chromosome, ref, alt in (("Y", "T", "C"), ("chrY", "A", "T")):
+            with self.subTest(chromosome=chromosome):
+                source = self.root / (chromosome + ".tsv")
+                source.write_text("chr\tpos\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\tID\n"
+                                  f"{chromosome}\t0010\t{ref}\t{alt}\t30\t0\t0\t30\t0007\n"
+                                  f"{chromosome}\t0020\t{ref}\t{alt}\t6\t0\t0\t6\t0008\n")
+                run = self.root / chromosome
+                result = execute_workflow("fetal-sex", run, **dict(inputs, y=str(source)))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                with (run / "output/Fetal_sex_summary.txt").open() as stream:
+                    summary, = csv.DictReader(stream, delimiter="\t")
+                self.assertEqual([summary[key] for key in ("N_Y_sites", "Reads_Y", "MFF_Y", "Ratio_B", "Fetal_sex")],
+                                 ["2", "36", "18", "0.9", "Undetermined"])
+                with (run / "output/Y_sites.txt").open() as stream:
+                    rows = list(csv.DictReader(stream, delimiter="\t"))
+                self.assertEqual([(r["chr"], r["pos"], r["REF"], r["ALT"], r["ID"]) for r in rows],
+                                 [(chromosome, "0010", ref, alt, "0007"), (chromosome, "0020", ref, alt, "0008")])
+
+    def test_native_entrypoint_rejects_ambiguous_marker_tables(self):
+        inputs = example("Male_fetus")
+        cases = (("y", "chrY\t10\tC\tT", "Y\t010\tC\tG", "data rows 1 and 2"),
+                 ("y", "chrY\t10\tC\tT", "chrY\t20\tA\tC,G", "distinct single SNP bases"),
+                 ("x", "X\t10\t11\tAC\tGT", "chrX\t10\t11\tAC\tGT", "data rows 1 and 2"))
+        for index, (role, first, second, reason) in enumerate(cases):
+            with self.subTest(role=role, second=second):
+                source = self.root / f"ambiguous-{index}.tsv"
+                header = Path(inputs[role]).read_text().splitlines()[0]
+                source.write_text(f"{header}\n{first}\t30\t0\t0\t30\n{second}\t6\t0\t0\t6\n")
+                result, out = self.invoke(f"reject-{index}", dict(inputs, **{role: str(source)}))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertFalse(out.exists())
+
     def test_rejects_wrong_chromosomes_and_inconsistent_thresholds(self):
         inputs = example("Male_fetus")
         for name, source, options, reason in (

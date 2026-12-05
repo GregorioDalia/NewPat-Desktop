@@ -9,7 +9,7 @@ import re
 import shutil
 
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.files import detect_marker_type, nonnegative_integer, require_file, table_rows, write_input_report
+from newpat_scientific.files import detect_marker_type, locus_key, nonnegative_integer, require_file, table_rows, write_input_report
 from newpat_scientific.settings import normalize_settings
 
 ROLES = ("autosomes", "x", "y")
@@ -34,8 +34,12 @@ def input_roles(fields):
     return ("dnp", "y") if isinstance(fields, dict) and "dnp" in fields else ROLES
 
 
+def _chromosome_code(chromosome):
+    return re.sub("^chr", "", chromosome, flags=re.IGNORECASE)
+
+
 def chromosome_region(chromosome: str) -> str | None:
-    chromosome = re.sub("^chr", "", chromosome, flags=re.IGNORECASE)
+    chromosome = _chromosome_code(chromosome)
     return "autosomes" if chromosome in AUTOSOMES else {"X": "x", "Y": "y"}.get(chromosome)
 
 
@@ -44,7 +48,7 @@ def _check_table(path: Path, role: str, split_files=None, *, caller_warnings=Non
     markers = _marker_columns(role)
     regions = {"autosomes", "x"} if role == "dnp" else {role}
     observed = set()
-    seen = set()
+    seen = {}
     writers = {}
     empty_totals = 0
     first_empty_total = None
@@ -54,13 +58,18 @@ def _check_table(path: Path, role: str, split_files=None, *, caller_warnings=Non
             if caller_warnings is not None and role in {"dnp", "y"}:
                 continue
             raise ValidationError(f"{path.name}: chromosome on line {number} does not belong to {role}.")
-        key = tuple(row[col] for col in markers)
-        if role == "dnp":
-            # An autosome or X locus written with both chromosome spellings is still one marker.
-            key = (re.sub("^chr", "", row["chr"], flags=re.IGNORECASE), *key[1:])
-        if any(v in {"", "NA"} for v in key) or key in seen:
-            raise ValidationError(f"{path.name}: missing or duplicate marker on line {number}.")
-        seen.add(key)
+        marker_type = "SNP" if role == "y" else "DNP"
+        chromosome, *positions = locus_key(row, path, number, marker_type)
+        key = (_chromosome_code(chromosome), *positions)
+        if key in seen:
+            raise ValidationError(f"{path.name}: duplicate marker on lines {seen[key]} and {number}.")
+        seen[key] = number
+        ref_allele, alt_allele = row["REF"].upper(), row["ALT"].upper()
+        if role == "y" and (ref_allele not in {"A", "C", "G", "T"} or alt_allele not in {"A", "C", "G", "T"}
+                            or ref_allele == alt_allele):
+            raise ValidationError(f"{path.name}: REF and ALT must be distinct single SNP bases on line {number}.")
+        if ref_allele in {"", "NA"} or alt_allele in {"", "NA"}:
+            raise ValidationError(f"{path.name}: missing marker allele on line {number}.")
         observed.add(region)
         ref, alt, other = (nonnegative_integer(row[col], path, number, col) for col in COUNTS[:3])
         if role != "y" and caller_warnings is not None and row["total_count"] == "NA" and not (ref or alt or other):
@@ -182,7 +191,7 @@ def prepare_fetal_sex(request: dict, *, caller_warnings=(), caller_normalization
         autosomes, x = sources["autosomes"], sources["x"]
     out.mkdir(parents=True, exist_ok=True)
     write_input_report(work, "fetal-sex", list(caller_warnings), normalized=normalized)
-    # The unmodified script requires a new destination even when the client has already created out.
+    # The R script requires a new destination even when the client has already created out.
     argv = ["--autosomes", str(autosomes), "--X", str(x), "--Y", str(sources["y"]),
             "--out", str(out / ".native-fetal-sex")]
     for key, flag in NATIVE_FLAGS.items():

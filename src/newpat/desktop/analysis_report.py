@@ -195,12 +195,9 @@ def _cases(store, run_id, *, notes=None):
     overview = store.overview(run_id)
     lang = store.language
     for group in overview["modules"]:
-        if group.get("summary_truncated") and notes is not None:
+        if notes is not None:
             scope = " · ".join(str(x) for x in (group["label"], group["marker"]) if x)
-            notes.append(scope + " — " + _text(lang, "L’elenco mostra fino a 10.000 righe per tabella. "
-                                               "Le altre righe sono consultabili nella tabella originale.",
-                                               "The list shows up to 10,000 rows per table. "
-                                               "Additional rows are available in the original table."))
+            notes.extend(f"{scope} — {warning}" for warning in group["warnings"])
         files = {item["id"]: item for item in group["files"]}
         for entry in group["entries"]:
             summary = entry["summary"]
@@ -227,6 +224,10 @@ def _cases(store, run_id, *, notes=None):
             identity = [run_id, group["module"], marker, step_id, source["id"], entry.get("row_number"),
                         family, entry.get("sample_id"), subject, row, summary.get("guide_band"),
                         [(m["key"], m["value"]) for m in summary["metrics"]]]
+            if "row" in entry and source.get("recorded_sha256") is not None:
+                identity.append(source["recorded_sha256"])
+            if summary.get("guide_note"):
+                identity.append("unverified_cpi_guides")
             case_id = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
             selection = " · ".join(selection)
             label = " · ".join(str(s) for s in (group["label"], marker, subject, selection) if s)
@@ -520,10 +521,12 @@ def build_report(store, run_id, case_id, *, detailed=False):
     def t(it, en):
         return _text(lang, it, en)
 
-    selected = next((row for row in _cases(store, run_id) if row[0]["id"] == case_id), None)
+    notes = []
+    selected = next((row for row in _cases(store, run_id, notes=notes) if row[0]["id"] == case_id), None)
     if selected is None:
-        raise ValueError(t("Seleziona un risultato completato. Aggiorna l’elenco se l’esperimento è cambiato.",
-                           "Select a completed result. Refresh the list if the experiment has changed."))
+        message = t("Seleziona un risultato completato. Aggiorna l’elenco se l’esperimento è cambiato.",
+                    "Select a completed result. Refresh the list if the experiment has changed.")
+        raise ValueError(" ".join([message, *notes]))
     return _build_selected_report(store, run_id, selected, store.get_run(run_id), detailed=detailed)
 
 
@@ -532,12 +535,13 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
     def t(it, en):
         return _text(lang, it, en)
 
-    case, group, entry, _ = selected
+    case, group, entry, source = selected
     case_id = case["id"]
     step_id = case["step_id"]
     if not any(s["id"] == step_id and s["status"] == "succeeded" for s in record["steps"]):
         raise ValueError(t("La fase selezionata non è completata.", "The selected step has not completed."))
-    metrics = {m["key"]: _pair(m["label"], _display(m["value"], m, lang, concise=not detailed,
+    guide_note = entry["summary"].get("guide_note")
+    metrics = {m["key"]: _pair(m["label"], _display(m["value"], m, lang, concise=not detailed and not guide_note,
                                                    guides=entry["summary"].get("guide_band")))
                for m in entry["summary"]["metrics"]}
     for metric in entry["metrics"]:
@@ -553,6 +557,9 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
         for key in facts[case["module"]]:
             if key in metrics:
                 metrics[key] = _pair(t("Posizioni del DNA confrontate", "DNA positions compared"), metrics[key]["value"])
+        if guide_note:
+            indices = ("CPI_medianFF",) if case["module"] == "cpi" else ("CPI", "Log10_CPI")
+            facts[case["module"]] = (*indices, *facts[case["module"]])
     category, headline, explanation = _outcome(entry, case["module"], lang, concise=not detailed)
     if record["status"] != "succeeded":
         explanation += t(" La fase selezionata è completata; l’esperimento nel suo insieme non risulta completato.",
@@ -562,6 +569,10 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
               "subject": case["subject"], "selection": case["selection"], "outcome_category": category, "headline": headline, "explanation": explanation,
               "facts": [metrics[k] for k in facts[case["module"]] if k in metrics], "metrics": [], "chart": None,
               "table": None, "notes": []}
+    if source.get("verification_note"):
+        result["notes"].append(source["verification_note"])
+    if guide_note:
+        result["notes"].append(guide_note)
     family = next((f for f in record["families"] if f["id"] == entry.get("family_id") and f["step_id"] == step_id
                    and f["native_id"] == entry.get("native_family")), None)
     result["subjects"] = []

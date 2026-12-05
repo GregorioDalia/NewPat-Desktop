@@ -207,7 +207,8 @@ class NativeREdgeCases(unittest.TestCase):
                     self.assertEqual((row["N_sites_father"], row["CPI_medianFF"]), ("0", "NA"))
                 else:
                     rows = table(output / "Summary_Postnatal_CPI.txt")
-                    self.assertTrue(all(row["N_sites"] == "0" and row["Log10_CPI"] == "NA" for row in rows))
+                    self.assertEqual([(row["Trio"], row["N_sites"], row["CPI"], row["Log10_CPI"]) for row in rows],
+                                     [("MotherM1-FatherF1-ChildC1_SNPs", "0", "NA", "NA")])
 
     def test_cpin_tiny_positive_frequencies_preserve_finite_log_cpi(self):
         for marker in ("SNP", "DNP"):

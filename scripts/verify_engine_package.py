@@ -187,7 +187,7 @@ def check_metadata(identifier: str) -> dict:
         "snp_alleles": "uppercase-working-copy",
         "snp_model": "SNPcall-2.0",
         "snp_output_columns": 17,
-        "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt"],
+        "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt", "headerless-Y-chr-pos-ref-alt"],
     }:
         raise ValueError("The image lacks the current semantic input/output contract.")
     preparation = description.get("preparation", {})

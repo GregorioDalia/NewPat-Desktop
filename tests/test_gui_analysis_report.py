@@ -308,3 +308,131 @@ def test_revised_prenatal_pdf_uses_valid_sites_and_only_the_selected_hom_panel(t
         assert any("experimental" in note for note in report["notes"])
         short = build_report(store, "example", case["id"])
         assert short["facts"] == [{"label": "DNA positions compared", "value": "1"}]
+
+
+@pytest.mark.parametrize(("module", "filename", "headers", "cells", "replacement"), [
+    ("cpin", "Summary_Postnatal_CPI.txt",
+     ["Trio", "Marker_type", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
+     ["Family", "SNP", "1", "0", "3", "0.001"], ["Family", "SNP", "100000", "5", "3", "0.001"]),
+    ("cpi", "Summary_FetalFraction_CPI.csv", ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
+     ["Family", "0", "3", "3"], ["Family", "5", "3", "3"]),
+    ("contamination", "contamination_summary.txt", ["individuo", "mean_contamination", "informative_sites"],
+     ["Father", "0", "2"], ["Father", "0.5", "2"]),
+    ("fetal-sex", "Fetal_sex_summary.txt", ["Sample", "Fetal_sex", "N_A_sites", "N_X_sites", "N_Y_sites_used"],
+     ["Plasma", "F", "16", "4", "10"], ["Plasma", "M", "16", "4", "10"]),
+])
+def test_archive_checks_summary_at_selection_and_export(tmp_path, module, filename, headers, cells, replacement):
+    from newpat.desktop.report_bundle import build_bundle
+    from newpat.errors import ValidationError
+
+    run = make_run(tmp_path, module, marker="SNP")
+    relative = "output/" + filename
+    path = run / relative
+    table(path, headers, [cells])
+    evidence = {"summary": artifact(run, relative)}
+    validation(run, module, evidence)
+    store = ResultsStore(tmp_path, language="en")
+    case, = report_cases(store, "example")
+    selected = [case["id"]]
+    report = build_bundle(store, "example", selected, "summary")["results"][0]
+    assert not any("verify this summary" in note for note in report["notes"])
+
+    table(path, headers, [replacement])
+    for reason in ("has changed", "unavailable"):
+        if reason == "unavailable":
+            path.unlink()
+        fresh = report_case_options(ResultsStore(tmp_path, language="en"), "example")
+        assert fresh["cases"] == []
+        assert any(filename in note and reason in note for note in fresh["notes"])
+        with pytest.raises(ValidationError, match=filename):
+            build_bundle(store, "example", selected, "combined")
+        with pytest.raises(ValueError, match=filename):
+            build_report(store, "example", selected[0])
+
+    table(path, headers, [cells])
+    assert report_cases(store, "example")[0]["id"] == selected[0]
+    validation(run, module, {"summary": {"path": relative, "sha256": 4}})
+    assert not report_case_options(store, "example")["cases"]
+    validation(run, module, {"summary": {"path": relative}})
+    legacy = report_case_options(store, "example")
+    assert len(legacy["cases"]) == 1 and any(filename in note and "no SHA-256" in note for note in legacy["notes"])
+    with pytest.raises(ValidationError, match=filename):
+        build_bundle(store, "example", selected, "summary")
+    bundle = build_bundle(store, "example", [legacy["cases"][0]["id"]], "combined")
+    for model in (bundle["results"][0], bundle["summary_results"][0]):
+        assert model["headline"] == report["headline"]
+        assert any("no SHA-256" in note for note in model["notes"])
+
+
+@pytest.mark.parametrize(("module", "filename", "headers", "cells"), [
+    ("cpin", "Summary_Postnatal_CPI.txt", ["Trio", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
+     ["Family", "1000", "3", "7", "0.001"]),
+    ("cpi", "Summary_FetalFraction_CPI.csv", ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
+     ["Family", "3", "7", "2"]),
+])
+@pytest.mark.parametrize(("state", "reason"), [
+    ("changed", "failed verification"), ("missing", "is missing"), ("legacy", "no SHA-256"),
+    ("invalid_contents", "failed verification"), ("invalid_digest", "failed verification"),
+])
+def test_unverifiable_settings_preserve_cpi_and_withhold_interpretation(tmp_path, module, filename, headers, cells, state, reason):
+    from newpat.desktop.report_bundle import build_bundle
+    from newpat.errors import ValidationError
+
+    run = make_run(tmp_path, module, marker="SNP")
+    relative = "output/" + filename
+    settings = "output/scientific-settings.json"
+    table(run / relative, headers, [cells])
+    document = {"schema_version": 1, "workflow": module, "parameters": {"log_cpi_lower": -4, "log_cpi_upper": 4}}
+    write_json(run / settings, document)
+    evidence = {"summary": artifact(run, relative), "scientific-settings": artifact(run, settings)}
+    validation(run, module, evidence)
+    store = ResultsStore(tmp_path, language="en")
+    original, = report_cases(store, "example")
+    assert build_report(store, "example", original["id"])["outcome_category"] == "inconclusive"
+    if state == "missing":
+        (run / settings).unlink()
+    else:
+        # A log CPI of 3 would favor paternity if the unverified upper limit of 2 were used.
+        document["parameters"]["log_cpi_upper"] = 2
+        write_json(run / settings, document)
+        if state == "legacy":
+            del evidence["scientific-settings"]["sha256"]
+        elif state == "invalid_contents":
+            (run / settings).write_text("{", encoding="utf-8")
+            evidence["scientific-settings"] = artifact(run, settings)
+        elif state == "invalid_digest":
+            evidence["scientific-settings"]["sha256"] = 4
+        validation(run, module, evidence)
+    entry, = store.overview("example")["modules"][0]["entries"]
+    note = entry["summary"]["guide_note"]
+    assert "scientific-settings.json" in note and reason in note
+    assert entry["summary"]["guide_band"] is None
+    options = report_case_options(store, "example")
+    replacement, = options["cases"]
+    assert any(note in warning for warning in options["notes"])
+    with pytest.raises(ValidationError, match="scientific-settings.json"):
+        build_bundle(store, "example", [original["id"]], "combined")
+    bundle = build_bundle(store, "example", [replacement["id"]], "combined")
+    for model in (bundle["results"][0], bundle["summary_results"][0]):
+        assert model["outcome_category"] == "nonassessable" and note in model["notes"]
+        assert "3" in [fact["value"] for fact in model["facts"]]
+        if module == "cpin":
+            assert "1000" in [fact["value"] for fact in model["facts"]]
+
+
+def test_archived_summary_digest_covers_undisplayed_rows_and_exact_csv_bytes(tmp_path, monkeypatch):
+    from newpat.desktop import results
+
+    run = make_run(tmp_path, "contamination")
+    relative = "output/contamination_summary.txt"
+    path = run / relative
+    # Match the underlying CRLF bytes, including BOM and a quoted multiline identifier.
+    raw = b'\xef\xbb\xbfindividuo\tmean_contamination\tinformative_sites\r\n"first\r\nrow"\t0.2\t3\r\n'
+    path.write_bytes(raw + b"second\t0.1\t2\r\n" * 10000)
+    validation(run, "contamination", {"summary": artifact(run, relative)})
+    monkeypatch.setattr(results, "_MAX_SUMMARY", 1)
+    store = ResultsStore(tmp_path, language="en")
+    assert len(report_cases(store, "example")) == 1
+    with path.open("ab") as stream:
+        stream.write(b"last\t0.3\t2\r\n")
+    assert report_cases(store, "example") == []

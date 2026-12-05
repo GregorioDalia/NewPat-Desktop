@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
+from itertools import islice
 import json
 import os
 import re
@@ -275,25 +277,35 @@ def column_description(key: str, *, language="it", samples: dict | None = None, 
     return result
 
 
-def _cpi_guides(run, descriptor, workflow):
-    """Read the two guides emitted by R for this step, including older models."""
+def _cpi_guides(run, descriptor, workflow, language):
+    """Return verified step-specific guides or a reportable reason for their absence."""
+    if descriptor is None:
+        return None, _translation((
+            "scientific-settings.json manca. Le soglie per interpretare il CPI non sono disponibili.",
+            "scientific-settings.json is missing. The thresholds for interpreting the CPI are unavailable."
+        ), language)
+    if descriptor.get("recorded_sha256") is None:
+        return None, _translation((
+            "Manca l’impronta SHA-256 di scientific-settings.json. Le soglie per interpretare il CPI non sono verificabili.",
+            "The archive has no SHA-256 digest for scientific-settings.json. The thresholds for interpreting the CPI cannot be verified."
+        ), language)
     try:
         path = _scoped(run, descriptor["relative_path"], file=True)
         settings = _json(path, max_bytes=4 * 1024 * 1024, parse_float=Decimal,
-                         expected_sha256=descriptor.get("recorded_sha256"))
-        if (type(settings.get("schema_version")) is not int or settings["schema_version"] != 1
-                or settings.get("workflow") != workflow):
-            return None
-        parameters = settings["parameters"]
-        values = [parameters[name] for name in ("log_cpi_lower", "log_cpi_upper")]
-        if any(type(v) not in (int, Decimal) for v in values):
-            return None
-        lower, upper = map(Decimal, values)
-        if lower.is_finite() and upper.is_finite() and lower < upper:
-            return lower, upper
+                         expected_sha256=descriptor["recorded_sha256"])
+        if (type(settings.get("schema_version")) is int and settings["schema_version"] == 1
+                and settings.get("workflow") == workflow):
+            values = [settings["parameters"][name] for name in ("log_cpi_lower", "log_cpi_upper")]
+            if all(type(value) in (int, Decimal) for value in values):
+                lower, upper = map(Decimal, values)
+                if lower.is_finite() and upper.is_finite() and lower < upper:
+                    return (lower, upper), None
     except (OSError, ValueError, KeyError, TypeError, InvalidOperation):
         pass
-    return None
+    return None, _translation((
+        "Le soglie in scientific-settings.json non hanno superato la verifica. Il CPI non può essere classificato.",
+        "The thresholds in scientific-settings.json failed verification. The CPI cannot be classified."
+    ), language)
 
 
 def _prenatal_support_fields(row):
@@ -391,18 +403,53 @@ def _lines(stream):
 
 def _rows(path: Path) -> Iterator[dict]:
     """Stream native cells with bounded individual rows and exact decimal strings."""
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        yield from _stream_rows(stream, path.suffix)
+
+
+def _stream_rows(stream, suffix):
     try:
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            reader = csv.DictReader(_lines(stream), delimiter="," if path.suffix.lower() == ".csv" else "\t", strict=True)
-            columns = reader.fieldnames or []
-            if not columns or len(columns) != len(set(columns)) or any(not c for c in columns):
-                raise ValueError("La tabella ha colonne mancanti o duplicate.")
-            for number, row in enumerate(reader, 2):
-                if None in row or any(value is None for value in row.values()):
-                    raise ValueError(f"La riga {number} della tabella non è completa.")
-                yield row
+        reader = csv.DictReader(_lines(stream), delimiter="," if suffix.lower() == ".csv" else "\t", strict=True)
+        columns = reader.fieldnames or []
+        if not columns or len(columns) != len(set(columns)) or any(not c for c in columns):
+            raise ValueError("La tabella ha colonne mancanti o duplicate.")
+        for number, row in enumerate(reader, 2):
+            if None in row or any(value is None for value in row.values()):
+                raise ValueError(f"La riga {number} della tabella non è completa.")
+            yield row
     except (UnicodeError, csv.Error) as exc:
         raise ValueError("Il formato della tabella non è leggibile.") from exc
+
+
+class _DigestReader(io.RawIOBase):
+    """Hash the original bytes passed to the CSV decoder, including any BOM and line endings."""
+
+    def __init__(self, source):
+        self.source = source
+        self.digest = hashlib.sha256()
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        count = self.source.readinto(buffer)
+        self.digest.update(memoryview(buffer)[:count])
+        return count
+
+
+def _summary_rows(path, expected_digest, language):
+    if expected_digest is None:
+        return list(islice(_rows(path), _MAX_SUMMARY + 1))
+    with path.open("rb") as source:
+        reader = _DigestReader(source)
+        with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", newline="") as stream:
+            rows = list(islice(_stream_rows(stream, path.suffix), _MAX_SUMMARY + 1))
+            # The decoder may already have read beyond the last displayed row.
+            # Finish the same hash from the same binary stream, without reopening the path.
+            if hashlib.file_digest(source, lambda: reader.digest).hexdigest() != expected_digest:
+                raise ValueError(_translation(("Il riepilogo è cambiato dopo la verifica dell’esperimento.",
+                                               "The summary has changed since the experiment was verified."), language))
+    return rows
 
 
 def _columns(path: Path) -> list[str]:
@@ -1057,8 +1104,9 @@ class ResultsStore:
                             used = support.get("paternal_used_at_median")
                             if type(used) is int and used >= 0:
                                 record["paternal_used_at_median"] = used
-                        if isinstance(value.get("sha256"), str):
-                            record["recorded_sha256"] = value["sha256"]
+                        if "sha256" in value:
+                            # A malformed fingerprint is distinct from an old record without one.
+                            record["recorded_sha256"] = value["sha256"] if isinstance(value["sha256"], str) else ""
                         index[relative] = {**index.get(relative, {}), **record}
             for key, item in value.items():
                 if key not in {"source", "request", "command", "script_sha256"}:
@@ -1107,7 +1155,7 @@ class ResultsStore:
                                         and name not in {"work", "inputs", "parallel", "__pycache__"})
                 for name in sorted(files):
                     path = current / name
-                    if _is_link(path) or not stat.S_ISREG(path.stat().st_mode):
+                    if _is_link(path) or not path.is_file():
                         continue
                     paths.append(path)
         # Standalone runs keep artifact identities and quality warnings here;
@@ -1144,7 +1192,10 @@ class ResultsStore:
             sample = info.get("sample_id")
             family = next((f for f in families if f["id"] == info.get("family_id") and f.get("step_id") == info.get("step_id")), None)
             display = samples.get(sample, {}).get("label", sample)
-            size = path.stat().st_size
+            try:
+                size = path.stat().st_size
+            except FileNotFoundError:
+                continue
             descriptors.append({"id": hashlib.sha256(relative.encode("utf-8")).hexdigest()[:32],
                                 "relative_path": relative, "name": path.name, "kind": _file_kind(path),
                                 "label": _file_label(path.name, self.language), "size_bytes": size,
@@ -1439,20 +1490,40 @@ class ResultsStore:
                 continue
             name = {"fetal-sex": "Fetal_sex_summary.txt", "contamination": "contamination_summary.txt", "cpi": "Summary_FetalFraction_CPI.csv", "cpin": "Summary_Postnatal_CPI.txt"}[key[0]]
             prefixes = {step["id"]: step["output_prefix"] for step in group["steps"]}
-            guides = {f["step_id"]: _cpi_guides(context["run"], f, key[0]) for f in relevant
-                      if key[0] in {"cpi", "cpin"} and f.get("step_id") in prefixes and step_status[f["step_id"]] == "succeeded"
-                      and f["relative_path"] == prefixes[f["step_id"]] + "scientific-settings.json"}
-            for summary in (f for f in relevant if f.get("step_id") in prefixes
-                            and f["relative_path"] == prefixes[f["step_id"]] + name):
+            settings_files = {f["step_id"]: f for f in relevant if f.get("step_id") in prefixes
+                              and f["relative_path"] == prefixes[f["step_id"]] + "scientific-settings.json"}
+            summaries = {f["step_id"]: f for f in relevant if f.get("step_id") in prefixes
+                         and f["relative_path"] == prefixes[f["step_id"]] + name}
+            for step_id in prefixes:
+                summary = summaries.get(step_id)
+                if summary is None:
+                    if step_status[step_id] == "succeeded":
+                        group["warnings"].append(f"{prefixes[step_id]}{name}: " + _translation((
+                            "Il riepilogo non è disponibile.", "The summary is unavailable."), self.language))
+                    continue
                 try:
                     path = _scoped(context["run"], summary["relative_path"], file=True)
-                    if key[0] == "fetal-sex" and summary.get("recorded_sha256"):
-                        self.verify_count_table(path, summary["recorded_sha256"])
-                    count = 0
-                    for count, row in enumerate(_rows(path), 1):
-                        if count > _MAX_SUMMARY:
-                            group["warnings"].append("Riepilogo limitato a 10000 righe; tutte le righe restano consultabili nella tabella originale.")
-                            break
+                    digest = summary.get("recorded_sha256")
+                    rows = _summary_rows(path, digest, self.language)
+                    group.setdefault("summary_truncated", False)
+                    if len(rows) > _MAX_SUMMARY:
+                        group["summary_truncated"] = True
+                        group["warnings"].append(_translation((
+                            "L’elenco mostra fino a 10.000 righe per tabella. Le altre righe sono consultabili nella tabella originale.",
+                            "The list shows up to 10,000 rows per table. Additional rows are available in the original table."
+                        ), self.language))
+                    if digest is None:
+                        summary["verification_note"] = _translation((
+                            "L’archivio non contiene l’impronta SHA-256 per verificare questo riepilogo.",
+                            "The archive contains no SHA-256 digest to verify this summary."
+                        ), self.language)
+                        group["warnings"].append(f"{summary['relative_path']}: {summary['verification_note']}")
+                    guides, guide_note = None, None
+                    if key[0] in {"cpi", "cpin"} and step_status[step_id] == "succeeded":
+                        guides, guide_note = _cpi_guides(context["run"], settings_files.get(step_id), key[0], self.language)
+                        if guide_note:
+                            group["warnings"].append(f"{step_id} — {guide_note}")
+                    for count, row in enumerate(islice(rows, _MAX_SUMMARY), 1):
                         entry = {"file_id": summary["id"], "row": row, "row_number": count - 1, "metrics": [],
                                  "step_id": summary.get("step_id"), "curve_file_ids": [], "plot_file_ids": []}
                         if key[0] == "fetal-sex":
@@ -1519,12 +1590,12 @@ class ResultsStore:
                             "metrics": [self._summary_metric(field, row) for field in summary_keys],
                         }
                         if key[0] == "cpi" or key[0] == "cpin" and "Mismatch_probability" in row:
-                            entry["summary"]["guide_band"] = _reported_cpi_band(
-                                row, guides.get(summary.get("step_id")), key[1], key[0])
+                            entry["summary"]["guide_band"] = _reported_cpi_band(row, guides, key[1], key[0])
+                            if guide_note:
+                                entry["summary"]["guide_note"] = guide_note
                         group["entries"].append(entry)
-                    group["summary_truncated"] = group.get("summary_truncated", False) or count > _MAX_SUMMARY
                 except (OSError, ValueError) as exc:
-                    group["warnings"].append(str(exc))
+                    group["warnings"].append(f"{summary['relative_path']}: {exc}")
         return {"run_id": run_id, "modules": list(groups.values()), "warnings": context["warnings"],
                 "not_run": [m for m in MODULE_LABELS if m not in {s["module"] for s in context["steps"]}],
                 "interpretation": {k: _translation(text, self.language) for k, text in {

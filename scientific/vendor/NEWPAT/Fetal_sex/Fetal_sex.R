@@ -163,6 +163,7 @@ read_table <- function(path, required_columns) {
   x <- read.delim(
     path,
     header = TRUE,
+    colClasses = "character",
     stringsAsFactors = FALSE,
     check.names = FALSE
   )
@@ -207,13 +208,9 @@ read_calling <- function(path, marker_type, region) {
     stop("Missing marker identifiers in: ", path)
   }
 
-  if (anyDuplicated(x[, key, drop = FALSE])) {
-    stop("Duplicated markers in: ", path)
-  }
-
   for (column in count_columns) {
 
-    values <- x[[column]]
+    values <- type.convert(x[[column]], as.is = TRUE)
 
     if (!is.numeric(values) ||
         any(!is.finite(values)) ||
@@ -222,6 +219,7 @@ read_calling <- function(path, marker_type, region) {
 
       stop("Invalid read counts in: ", path)
     }
+    x[[column]] <- values
   }
 
   if (any(x$total_count <
@@ -245,6 +243,34 @@ read_calling <- function(path, marker_type, region) {
 
   if (region == "Y" && any(chr != "Y")) {
     stop("Non-Y markers in: ", path)
+  }
+
+  positions <- if (marker_type == "SNP") "pos" else c("pos1", "pos2")
+  coordinates <- lapply(x[positions], function(position) {
+    value <- suppressWarnings(as.numeric(position))
+    if (any(!is.finite(value) | value < 1 | value != floor(value))) {
+      stop("Invalid marker position in: ", path)
+    }
+    value
+  })
+  if (marker_type == "DNP" && any(coordinates$pos2 <= coordinates$pos1)) {
+    stop("Expected pos2 greater than pos1 in: ", path)
+  }
+  loci <- do.call(paste, c(list(chr), coordinates, sep = ":"))
+  duplicate <- anyDuplicated(loci)
+  if (duplicate) {
+    stop("Duplicate marker in ", path, " at data rows ", match(loci[duplicate], loci),
+         " and ", duplicate, " (excluding the header).")
+  }
+  if (marker_type == "SNP") {
+    ref <- toupper(x$REF)
+    alt <- toupper(x$ALT)
+    bases <- c("A", "C", "G", "T")
+    invalid <- which(!ref %in% bases | !alt %in% bases | ref == alt)
+    if (length(invalid)) {
+      stop("REF and ALT must be distinct single SNP bases in ", path,
+           " at data row ", invalid[1], " (excluding the header).")
+    }
   }
 
   return(x)

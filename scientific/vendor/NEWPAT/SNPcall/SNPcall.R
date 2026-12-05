@@ -95,10 +95,28 @@ validate_panel <- function(x) {
 call_sample <- function(pileup_file, snplist_file, block_observations = 131072L) {
 cat(">> reading snp list...\n")
 snp_input <- readr::read_tsv(
-  snplist_file,
+  snplist_file, col_names = FALSE,
   col_types = readr::cols(.default = readr::col_character()),
   na = character(), show_col_types = FALSE, num_threads = 1L
 )
+if (nrow(snp_input) == 0L || nrow(readr::problems(snp_input)) > 0L) {
+  stop("Empty or malformed tab-separated SNP list")
+}
+fields <- c("chr", "pos", "ref", "alt")
+first <- vapply(snp_input, `[[`, character(1), 1L, USE.NAMES = FALSE)
+headerless_y <- length(first) == 4L && grepl("^(?i:chr)?Y$", first[1L], perl = TRUE)
+if (headerless_y) {
+  names(snp_input) <- fields
+  if (!all(grepl("^(?i:chr)?Y$", snp_input$chr, perl = TRUE))) {
+    stop("A headerless SNP site list must contain only chromosome Y")
+  }
+} else {
+  if (!identical(first, fields) && !identical(first, fields[-1L])) {
+    stop("Expected SNP columns chr, pos, ref, alt or pos, ref, alt, or four headerless Y fields")
+  }
+  names(snp_input) <- first
+  snp_input <- snp_input[-1L, , drop = FALSE]
+}
 # Three-column panels encode the chromosome and position in a single field.
 if (identical(names(snp_input), c("pos", "ref", "alt"))) {
   keys <- strsplit(snp_input$pos, ":", fixed = TRUE)
@@ -138,20 +156,31 @@ fake_DNP <- snp_input %>%
     ref,
     alt
   )
-if (anyDuplicated(fake_DNP$pos)) {
+if (anyDuplicated(if (headerless_y) positions_numeric else fake_DNP$pos)) {
   stop("Duplicate SNP coordinates")
 }
 cat(">> reading pileup...\n")
 if (file.info(pileup_file)$size == 0) return(newpat_snp_empty(snp_input))
-pileup_arguments <- list(file = pileup_file, quote = "", row.names = NULL,
-                        stringsAsFactors = FALSE, header = FALSE, sep = "\t", na.strings = NULL)
-probe <- do.call(read.csv, c(pileup_arguments, list(nrows = 5L)))
-if (ncol(probe) < 7L) stop("SNP pileup requires seven columns including qualities and QNAME")
-# Optional trailing mpileup fields need not be materialized in memory.
-classes <- c("character", "integer", "character", "integer", "character", "character",
-             "character", rep("NULL", ncol(probe) - 7L))
-df <- do.call(read.csv, c(pileup_arguments, list(colClasses = classes)))
-rm(probe)
+# Keep the first seven fields in memory. The parser also records skipped columns
+# in its schema and reports rows that depart from that schema.
+df <- suppressWarnings(readr::read_tsv(
+  pileup_file, col_names = FALSE, col_types = readr::cols_only(
+    X1 = "c", X2 = "i", X3 = "c", X4 = "i", X5 = "c", X6 = "c", X7 = "c"),
+  quote = "", trim_ws = FALSE, na = character(), lazy = FALSE, num_threads = 1L))
+width <- length(readr::spec(df)$cols)
+if (!width && !nrow(df)) return(newpat_snp_empty(snp_input))
+# samtools repeats at least three fields per BAM after the three site fields.
+# A composite count of at least six can describe two or more sample groups.
+sample_fields <- width - 3L
+ambiguous <- sample_fields >= 6L && any(sample_fields %% seq.int(2L, floor(sqrt(sample_fields))) == 0L)
+schema <- "Regenerate from a single BAM with --output-QNAME and no extra fields."
+if (width < 7L || ambiguous) stop(basename(pileup_file), ": data row 1 has ", width,
+                                 " columns. The layout must identify one sample with QNAME in column seven. ", schema)
+issues <- readr::problems(df)
+if (nrow(issues)) stop(basename(pileup_file), ": data row ", issues$row[1L], ", column ", issues$col[1L],
+                       ": expected ", issues$expected[1L], ", got ", issues$actual[1L], ". ", schema)
+df <- as.data.frame(df)
+names(df) <- paste0("V", seq_len(7L))
 depth <- suppressWarnings(as.numeric(df$V4))
 if (any(!is.finite(depth) | depth < 0 | depth != floor(depth))) stop("Invalid pileup depth")
 df <- df[depth > 0, , drop = FALSE]
@@ -229,8 +258,11 @@ marked_bases <- gsub('[.,actgACTG]([+-]\\d+)+', '@', marked_bases)
 base_parts <- strsplit(marked_bases, "", fixed = TRUE)
 name_parts <- strsplit(as.character(df2$df.V7), ",", fixed = TRUE)
 # One QNAME cannot distinguish overlapping mates at the same coordinate.
-if (any(vapply(name_parts, anyDuplicated, integer(1)) > 0L))
-  stop("SNP pileup repeats a QNAME at one coordinate. Generate it with overlap removal enabled.")
+duplicate_row <- match(TRUE, vapply(name_parts, anyDuplicated, integer(1)) > 0L)
+if (!is.na(duplicate_row))
+  stop("SNP pileup repeats a QNAME at one coordinate (", df2$df.chr[duplicate_row],
+       "). SNPcall cannot distinguish these observations. For overlapping mates, check both ",
+       "overlap removal and the minimum base quality; a threshold of zero can retain a suppressed mate.")
 quality_parts <- strsplit(as.character(df2$df.qual), "", fixed = TRUE)
 sizes <- lengths(base_parts)
 direct <- all(!is.na(marked_bases) & !is.na(df2$df.V7) & !is.na(df2$df.qual)) &&
