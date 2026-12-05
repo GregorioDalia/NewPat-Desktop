@@ -92,7 +92,7 @@ def prepare_cpi_fixtures(layout):
                 writer.writerows(rows)
             return {"path": relative, "sha256": hashlib.sha256(target.read_bytes()).hexdigest()}
         if module == "cpi":
-            write_table("output/Summary_FetalFraction_CPI.csv",
+            summary = write_table("output/Summary_FetalFraction_CPI.csv",
                 ["Pair", "Median_fetal_fraction_percent", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
                 [[native, "6", "0.602", "10", "9"]])
             write_json(run / "output/scientific-settings.json", {"schema_version": 1, "workflow": "cpi",
@@ -105,7 +105,7 @@ def prepare_cpi_fixtures(layout):
             artifacts = {"cpi-pairs": [{"pair": "M:F", "native_pair": native,
                 "mother": {"sample": "M"}, "father": {"sample": "F"}, "curves": [{**curve, "cutoff": None}]}]}
         else:
-            write_table("output/Summary_Postnatal_CPI.txt", [
+            summary = write_table("output/Summary_Postnatal_CPI.txt", [
                 "Trio", "Marker_type", "N_sites", "N_hom_hom", "N_hom_het", "N_het_hom", "N_het_het",
                 "Matching_sites", "Mismatching_sites", "No_obligatory_allele_sites", "Maternal_incompatible_sites",
                 "Log10_CPI", "CPI", "Mismatch_probability", "Min_coverage", "Include_hom_hom", "Include_hom_het",
@@ -120,7 +120,7 @@ def prepare_cpi_fixtures(layout):
                  ["1", 200, 201, "quality_filter", "NA", "NA"]])
             artifacts = {"cpin-trios": [{"trio": "family", "native_trio": native, "sites": sites}]}
         write_json(run / "work/scientific-validation.json", {"schema_version": 1, "workflow": module,
-            "status": "passed", "artifacts": artifacts})
+            "status": "passed", "artifacts": {"summary": summary, **artifacts}})
         preserved.extend(path for path in run.rglob("*") if path.is_file())
     return preserved
 

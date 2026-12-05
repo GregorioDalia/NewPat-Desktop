@@ -730,11 +730,14 @@ function reportButton(){return button(t('exportReport'),'choose-report',{},'','f
 function renderResultsSummary(){
  const groups=state.overview?.modules||[];
  const cards=groups.map(group=>{
-  const available=group.entries?.length||(group.files||[]).some(file=>['table','pdf'].includes(file.kind));
+  const entries=group.entries||[],warnings=group.warnings||[];
+  const available=entries.length||(!warnings.length&&(group.files||[]).some(file=>['table','pdf'].includes(file.kind)));
   const title=moduleName(group.module)+(group.module.endsWith('-call')?'':' · '+group.marker);
   const status=group.status==='pending'?(L.language==='it'?'In attesa':'Pending'):t(group.status||'planned');
-  const entries=group.entries||[], previews=entries.slice(0,3).map(entry=>outcomePanel(entry,true)).join('');
-  return `<article class="module-card"><div><h3>${esc(title)}</h3><p>${esc(status)}</p></div><div>${previews?'':`<span class="help">${t(available?'available':'noResults')}</span>`}${button(t(available?'openResults':'details'),'result-module',{module:group.module+'|'+group.marker},'primary small','arrow')}</div>${previews?`<div class="outcome-previews">${previews}${entries.length>3||group.summary_truncated?`<small>${t('moreResultsInModule')}</small>`:''}</div>`:''}</article>`;
+  const previews=entries.slice(0,3).map(entry=>outcomePanel(entry,true)).join('');
+  const more=previews&&(entries.length>3||group.summary_truncated)?`<small>${t('moreResultsInModule')}</small>`:'';
+  const notices=warnings.map(w=>notice(typeof w==='string'?w:w.message,'warning')).join('');
+  return `<article class="module-card"><div><h3>${esc(title)}</h3><p>${esc(status)}</p></div><div>${previews?'':`<span class="help">${t(available?'available':'noResults')}</span>`}${button(t(available?'openResults':'details'),'result-module',{module:group.module+'|'+group.marker},'primary small','arrow')}</div>${previews||notices?`<div class="outcome-previews">${notices}${previews}${more}</div>`:''}</article>`;
  }).join('');
  const missing=Object.keys(state.settings).filter(module=>!groups.some(group=>group.module===module));
  const additional=missing.map(module=>`<div class="section-title"><h3>${esc(moduleName(module))}</h3>${button(t('prepareAnalysis'),'prepare-module',{module},'small','plus')}</div>`).join('');
