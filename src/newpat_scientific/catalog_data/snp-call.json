@@ -655,7 +655,7 @@
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "fe1f53c388a676412fdf0e9045d04410f642de2fd070900e6d453564bf508596",
+            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748",
             "source_lines": [
               507,
               560
@@ -1111,7 +1111,7 @@
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "fe1f53c388a676412fdf0e9045d04410f642de2fd070900e6d453564bf508596",
+            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748",
             "source_lines": [
               507,
               511

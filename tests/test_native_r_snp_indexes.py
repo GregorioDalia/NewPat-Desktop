@@ -38,6 +38,20 @@ def _write_anonymous_pairs(bam, sequence):
     _samtools("view", "--no-PG", "-b", "-o", bam, sam)
 
 
+def _write_pair_targets(root, sequence):
+    loci = (("chr2", 61), ("chr1", 41))
+    panel = root / "panel.tsv"
+    with panel.open("w") as out:
+        out.write("chr\tpos\tref\talt\n")
+        for contig, pos in loci:
+            ref = sequence[pos - 1]
+            alt = "A" if ref != "A" else "C"
+            out.write(f"{contig}\t{pos}\t{ref}\t{alt}\n")
+    bed = root / "windows.bed"
+    bed.write_text("".join(f"{contig}\t{pos - 2}\t{pos + 1}\n" for contig, pos in loci))
+    return panel, bed
+
+
 @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
 class NativeSnpIndexes(unittest.TestCase):
     def test_external_indexes_cannot_hide_a_covered_chromosome(self):
@@ -112,16 +126,7 @@ class NativeSnpIndexes(unittest.TestCase):
     def test_ambiguous_template_names_preserve_sequential_snp_rejection(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="newpat-snp-chimeric-")))
         bam, reference, sequence = write_chimeric_fixture(root)
-        loci = (("chr2", 61), ("chr1", 41))
-        panel = root / "panel.tsv"
-        with panel.open("w") as out:
-            out.write("chr\tpos\tref\talt\n")
-            for contig, pos in loci:
-                ref = sequence[pos - 1]
-                alt = "A" if ref != "A" else "C"
-                out.write(f"{contig}\t{pos}\t{ref}\t{alt}\n")
-        bed = root / "windows.bed"
-        bed.write_text("".join(f"{contig}\t{pos - 2}\t{pos + 1}\n" for contig, pos in loci))
+        panel, bed = _write_pair_targets(root, sequence)
         for template, names in (("chimeric", b"template,template"), ("unavailable-qname", b"*,*")):
             if template == "unavailable-qname":
                 _write_anonymous_pairs(bam, sequence)
@@ -147,3 +152,43 @@ class NativeSnpIndexes(unittest.TestCase):
                         self.assertEqual(plan["parallel"]["reason"], "paired-read-overlap")
                         self.assertEqual(plan["parallel"]["planned_workers"], 2)
                         self.assertEqual(plan["parallel"]["workers"], 1)
+
+    def test_unknown_mate_reference_preserves_snp_no_call(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="newpat-snp-mate-")))
+        bam, reference, sequence = write_chimeric_fixture(root)
+        panel, bed = _write_pair_targets(root, sequence)
+        header = _samtools("view", "--no-PG", "-H", bam).decode()
+        sam = bam.with_suffix(".sam")
+        with sam.open("w") as out:
+            out.write(header)
+            for flag, chrom, pos in ((99, "chr2", 18), (147, "chr1", 30)):
+                bases = sequence[pos - 1:pos - 1 + 75]
+                out.write(f"unique_template\t{flag}\t{chrom}\t{pos}\t60\t75M\t*\t0\t0\t{bases}\t{'I' * 75}\n")
+        _samtools("view", "--no-PG", "-b", "-o", bam, sam)
+        args = ("mpileup", "-d", "0", "-f", reference, "-l", bed, "--output-QNAME",
+                "--no-output-ins", "--no-output-del", "--no-output-ends")
+        expected = _samtools(*args, bam)
+        self.assertIn(b"chr2\t61\tC\t0\t", expected)
+        # A current index also changes the result if separate mpileup processes
+        # cannot retain the named pair's overlap state across chromosomes.
+        _samtools("index", bam)
+        self.assertIn(b"chr2\t61\tC\t1\t", _samtools(*args, "-r", "chr2", bam))
+
+        output = Path("output/SNPcall_output.txt")
+        for mode in ("serial", "auto"):
+            with self.subTest(execution_mode=mode):
+                folder = root / mode
+                result = execute_workflow("snp-call", folder, execution_mode=mode, mode="bam",
+                                          env=dict(os.environ, NEWPAT_MAX_WORKERS="2"), panel=str(panel),
+                                          reference=str(reference), bam=str(bam), pileup=None)
+                self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:])
+                self.assertEqual((folder / "work/pileup.txt").read_bytes(), expected)
+                rows = table(folder / output)
+                self.assertEqual([(r["chr"], r["pos"], r["total_count"], r["GT"]) for r in rows],
+                                 [("chr1", "41", "1", "0/0"), ("chr2", "61", "0", "NA")])
+                if mode == "auto":
+                    self.assertEqual((folder / output).read_bytes(), (root / "serial" / output).read_bytes())
+                    plan = json.loads((folder / "work/snp-acquisition.json").read_bytes())
+                    self.assertEqual(plan["parallel"]["planned_workers"], 2)
+                    self.assertEqual(plan["parallel"]["reason"], "paired-read-overlap")
+                    self.assertEqual(plan["parallel"]["workers"], 1)

@@ -535,11 +535,11 @@ def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, docu
     paired = 0x1 if "-A" in mpileup_options else 0x3  # also require PROPER_PAIR without -A
     if excluded & paired:
         return None
-    # Non-primary records and intermediate/unspecified segments of a multi-
-    # segment template can carry an active QNAME across a chromosome boundary.
-    # FIRST and LAST are both set on intermediate segments, neither if unknown.
-    # Different templates with the SAM placeholder "*" also share an overlap key.
-    overlap_filter = '((flag & 2304) != 0 || (flag & 192) == 0 || (flag & 192) == 192 || qname == "*")'
+    # HTSlib indexes overlapping mates by QNAME and rules out cross-contig
+    # pairs only when RNEXT is known. Non-primary or multi-segment records,
+    # or the shared QNAME "*", can also change that state across a split.
+    overlap_filter = ('((flag & 2304) != 0 || (flag & 192) == 0 || (flag & 192) == 192'
+                      ' || qname == "*" || mrefid < 0)')
     command = [samtools, "view", "-c", "-f", str(paired), "-e", overlap_filter, "-F", str(excluded | 0x4)]
     if "-q" in mpileup_options:
         command.extend(["-q", mpileup_options[mpileup_options.index("-q") + 1]])
