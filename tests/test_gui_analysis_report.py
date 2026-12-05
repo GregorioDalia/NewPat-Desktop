@@ -335,7 +335,7 @@ def test_archive_checks_summary_at_selection_and_export(tmp_path, module, filena
     case, = report_cases(store, "example")
     selected = [case["id"]]
     report = build_bundle(store, "example", selected, "summary")["results"][0]
-    assert not report["notes"]
+    assert not any("verify this summary" in note for note in report["notes"])
 
     table(path, headers, [replacement])
     for reason in ("has changed", "unavailable"):
@@ -362,6 +362,62 @@ def test_archive_checks_summary_at_selection_and_export(tmp_path, module, filena
     for model in (bundle["results"][0], bundle["summary_results"][0]):
         assert model["headline"] == report["headline"]
         assert any("no SHA-256" in note for note in model["notes"])
+
+
+@pytest.mark.parametrize(("module", "filename", "headers", "cells"), [
+    ("cpin", "Summary_Postnatal_CPI.txt", ["Trio", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
+     ["Family", "1000", "3", "7", "0.001"]),
+    ("cpi", "Summary_FetalFraction_CPI.csv", ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
+     ["Family", "3", "7", "2"]),
+])
+@pytest.mark.parametrize(("state", "reason"), [
+    ("changed", "failed verification"), ("missing", "is missing"), ("legacy", "no SHA-256"),
+    ("invalid_contents", "failed verification"), ("invalid_digest", "failed verification"),
+])
+def test_unverifiable_settings_preserve_cpi_and_withhold_interpretation(tmp_path, module, filename, headers, cells, state, reason):
+    from newpat.desktop.report_bundle import build_bundle
+    from newpat.errors import ValidationError
+
+    run = make_run(tmp_path, module, marker="SNP")
+    relative = "output/" + filename
+    settings = "output/scientific-settings.json"
+    table(run / relative, headers, [cells])
+    document = {"schema_version": 1, "workflow": module, "parameters": {"log_cpi_lower": -4, "log_cpi_upper": 4}}
+    write_json(run / settings, document)
+    evidence = {"summary": artifact(run, relative), "scientific-settings": artifact(run, settings)}
+    validation(run, module, evidence)
+    store = ResultsStore(tmp_path, language="en")
+    original, = report_cases(store, "example")
+    assert build_report(store, "example", original["id"])["outcome_category"] == "inconclusive"
+    if state == "missing":
+        (run / settings).unlink()
+    else:
+        # A log CPI of 3 would favor paternity if the unverified upper limit of 2 were used.
+        document["parameters"]["log_cpi_upper"] = 2
+        write_json(run / settings, document)
+        if state == "legacy":
+            del evidence["scientific-settings"]["sha256"]
+        elif state == "invalid_contents":
+            (run / settings).write_text("{", encoding="utf-8")
+            evidence["scientific-settings"] = artifact(run, settings)
+        elif state == "invalid_digest":
+            evidence["scientific-settings"]["sha256"] = 4
+        validation(run, module, evidence)
+    entry, = store.overview("example")["modules"][0]["entries"]
+    note = entry["summary"]["guide_note"]
+    assert "scientific-settings.json" in note and reason in note
+    assert entry["summary"]["guide_band"] is None
+    options = report_case_options(store, "example")
+    replacement, = options["cases"]
+    assert any(note in warning for warning in options["notes"])
+    with pytest.raises(ValidationError, match="scientific-settings.json"):
+        build_bundle(store, "example", [original["id"]], "combined")
+    bundle = build_bundle(store, "example", [replacement["id"]], "combined")
+    for model in (bundle["results"][0], bundle["summary_results"][0]):
+        assert model["outcome_category"] == "nonassessable" and note in model["notes"]
+        assert "3" in [fact["value"] for fact in model["facts"]]
+        if module == "cpin":
+            assert "1000" in [fact["value"] for fact in model["facts"]]
 
 
 def test_archived_summary_digest_covers_undisplayed_rows_and_exact_csv_bytes(tmp_path, monkeypatch):

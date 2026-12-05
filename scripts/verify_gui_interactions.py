@@ -119,8 +119,10 @@ def prepare_cpi_fixtures(layout):
                 [["1", 100, 101, "eligible", "hom_hom", 10],
                  ["1", 200, 201, "quality_filter", "NA", "NA"]])
             artifacts = {"cpin-trios": [{"trio": "family", "native_trio": native, "sites": sites}]}
+        settings = "output/scientific-settings.json"
         write_json(run / "work/scientific-validation.json", {"schema_version": 1, "workflow": module,
-            "status": "passed", "artifacts": {"summary": summary, **artifacts}})
+            "status": "passed", "artifacts": {"summary": summary, **artifacts,
+                "scientific-settings": {"path": settings, "sha256": hashlib.sha256((run / settings).read_bytes()).hexdigest()}}})
         preserved.extend(path for path in run.rglob("*") if path.is_file())
     return preserved
 

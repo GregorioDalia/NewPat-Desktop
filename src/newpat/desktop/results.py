@@ -277,25 +277,35 @@ def column_description(key: str, *, language="it", samples: dict | None = None, 
     return result
 
 
-def _cpi_guides(run, descriptor, workflow):
-    """Read the two guides emitted by R for this step, including older models."""
+def _cpi_guides(run, descriptor, workflow, language):
+    """Return verified step-specific guides or a reportable reason for their absence."""
+    if descriptor is None:
+        return None, _translation((
+            "scientific-settings.json manca. Le soglie per interpretare il CPI non sono disponibili.",
+            "scientific-settings.json is missing. The thresholds for interpreting the CPI are unavailable."
+        ), language)
+    if descriptor.get("recorded_sha256") is None:
+        return None, _translation((
+            "Manca l’impronta SHA-256 di scientific-settings.json. Le soglie per interpretare il CPI non sono verificabili.",
+            "The archive has no SHA-256 digest for scientific-settings.json. The thresholds for interpreting the CPI cannot be verified."
+        ), language)
     try:
         path = _scoped(run, descriptor["relative_path"], file=True)
         settings = _json(path, max_bytes=4 * 1024 * 1024, parse_float=Decimal,
-                         expected_sha256=descriptor.get("recorded_sha256"))
-        if (type(settings.get("schema_version")) is not int or settings["schema_version"] != 1
-                or settings.get("workflow") != workflow):
-            return None
-        parameters = settings["parameters"]
-        values = [parameters[name] for name in ("log_cpi_lower", "log_cpi_upper")]
-        if any(type(v) not in (int, Decimal) for v in values):
-            return None
-        lower, upper = map(Decimal, values)
-        if lower.is_finite() and upper.is_finite() and lower < upper:
-            return lower, upper
+                         expected_sha256=descriptor["recorded_sha256"])
+        if (type(settings.get("schema_version")) is int and settings["schema_version"] == 1
+                and settings.get("workflow") == workflow):
+            values = [settings["parameters"][name] for name in ("log_cpi_lower", "log_cpi_upper")]
+            if all(type(value) in (int, Decimal) for value in values):
+                lower, upper = map(Decimal, values)
+                if lower.is_finite() and upper.is_finite() and lower < upper:
+                    return (lower, upper), None
     except (OSError, ValueError, KeyError, TypeError, InvalidOperation):
         pass
-    return None
+    return None, _translation((
+        "Le soglie in scientific-settings.json non hanno superato la verifica. Il CPI non può essere classificato.",
+        "The thresholds in scientific-settings.json failed verification. The CPI cannot be classified."
+    ), language)
 
 
 def _prenatal_support_fields(row):
@@ -1480,9 +1490,8 @@ class ResultsStore:
                 continue
             name = {"fetal-sex": "Fetal_sex_summary.txt", "contamination": "contamination_summary.txt", "cpi": "Summary_FetalFraction_CPI.csv", "cpin": "Summary_Postnatal_CPI.txt"}[key[0]]
             prefixes = {step["id"]: step["output_prefix"] for step in group["steps"]}
-            guides = {f["step_id"]: _cpi_guides(context["run"], f, key[0]) for f in relevant
-                      if key[0] in {"cpi", "cpin"} and f.get("step_id") in prefixes and step_status[f["step_id"]] == "succeeded"
-                      and f["relative_path"] == prefixes[f["step_id"]] + "scientific-settings.json"}
+            settings_files = {f["step_id"]: f for f in relevant if f.get("step_id") in prefixes
+                              and f["relative_path"] == prefixes[f["step_id"]] + "scientific-settings.json"}
             summaries = {f["step_id"]: f for f in relevant if f.get("step_id") in prefixes
                          and f["relative_path"] == prefixes[f["step_id"]] + name}
             for step_id in prefixes:
@@ -1509,6 +1518,11 @@ class ResultsStore:
                             "The archive contains no SHA-256 digest to verify this summary."
                         ), self.language)
                         group["warnings"].append(f"{summary['relative_path']}: {summary['verification_note']}")
+                    guides, guide_note = None, None
+                    if key[0] in {"cpi", "cpin"} and step_status[step_id] == "succeeded":
+                        guides, guide_note = _cpi_guides(context["run"], settings_files.get(step_id), key[0], self.language)
+                        if guide_note:
+                            group["warnings"].append(f"{step_id} — {guide_note}")
                     for count, row in enumerate(islice(rows, _MAX_SUMMARY), 1):
                         entry = {"file_id": summary["id"], "row": row, "row_number": count - 1, "metrics": [],
                                  "step_id": summary.get("step_id"), "curve_file_ids": [], "plot_file_ids": []}
@@ -1576,8 +1590,9 @@ class ResultsStore:
                             "metrics": [self._summary_metric(field, row) for field in summary_keys],
                         }
                         if key[0] == "cpi" or key[0] == "cpin" and "Mismatch_probability" in row:
-                            entry["summary"]["guide_band"] = _reported_cpi_band(
-                                row, guides.get(summary.get("step_id")), key[1], key[0])
+                            entry["summary"]["guide_band"] = _reported_cpi_band(row, guides, key[1], key[0])
+                            if guide_note:
+                                entry["summary"]["guide_note"] = guide_note
                         group["entries"].append(entry)
                 except (OSError, ValueError) as exc:
                     group["warnings"].append(f"{summary['relative_path']}: {exc}")

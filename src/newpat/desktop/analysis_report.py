@@ -226,6 +226,8 @@ def _cases(store, run_id, *, notes=None):
                         [(m["key"], m["value"]) for m in summary["metrics"]]]
             if "row" in entry and source.get("recorded_sha256") is not None:
                 identity.append(source["recorded_sha256"])
+            if summary.get("guide_note"):
+                identity.append("unverified_cpi_guides")
             case_id = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
             selection = " · ".join(selection)
             label = " · ".join(str(s) for s in (group["label"], marker, subject, selection) if s)
@@ -538,7 +540,8 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
     step_id = case["step_id"]
     if not any(s["id"] == step_id and s["status"] == "succeeded" for s in record["steps"]):
         raise ValueError(t("La fase selezionata non è completata.", "The selected step has not completed."))
-    metrics = {m["key"]: _pair(m["label"], _display(m["value"], m, lang, concise=not detailed,
+    guide_note = entry["summary"].get("guide_note")
+    metrics = {m["key"]: _pair(m["label"], _display(m["value"], m, lang, concise=not detailed and not guide_note,
                                                    guides=entry["summary"].get("guide_band")))
                for m in entry["summary"]["metrics"]}
     for metric in entry["metrics"]:
@@ -554,6 +557,9 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
         for key in facts[case["module"]]:
             if key in metrics:
                 metrics[key] = _pair(t("Posizioni del DNA confrontate", "DNA positions compared"), metrics[key]["value"])
+        if guide_note:
+            indices = ("CPI_medianFF",) if case["module"] == "cpi" else ("CPI", "Log10_CPI")
+            facts[case["module"]] = (*indices, *facts[case["module"]])
     category, headline, explanation = _outcome(entry, case["module"], lang, concise=not detailed)
     if record["status"] != "succeeded":
         explanation += t(" La fase selezionata è completata; l’esperimento nel suo insieme non risulta completato.",
@@ -565,6 +571,8 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
               "table": None, "notes": []}
     if source.get("verification_note"):
         result["notes"].append(source["verification_note"])
+    if guide_note:
+        result["notes"].append(guide_note)
     family = next((f for f in record["families"] if f["id"] == entry.get("family_id") and f["step_id"] == step_id
                    and f["native_id"] == entry.get("native_family")), None)
     result["subjects"] = []

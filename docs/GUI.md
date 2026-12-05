@@ -82,6 +82,8 @@ Select the marker branch and the sample, pair or trio in **Experiments and resul
 
 The default lower and upper limits are −4 and +4. You can change the two numbers before a run. An exact boundary is shown separately. These indicators describe the position of the reported index and do not assign a parentage verdict.
 
+If the CPI summary is missing or differs from its archived SHA-256 digest, the case is unavailable for reporting. Older summaries without a recorded digest carry a warning. If the summary is readable but the thresholds in `scientific-settings.json` are missing or cannot be verified, the archive and both PDF formats show the recorded index with a warning and omit the threshold-based interpretation.
+
 ## Inspect prenatal CPI curves
 
 Select the pair and panel. Each point represents a minimum fetal read count (`Iteration`). The index series gives `log_CPI` on a base-10 logarithmic scale. The site-count series gives the number of matching (`NotMismatch`) and mismatching (`Mismatch`) sites with a valid paternal index. The HET and HOM columns identify contributors in each group.

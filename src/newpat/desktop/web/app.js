@@ -710,8 +710,9 @@ function outcomePanel(entry,compact=false){
  const value=complete?outcomeValue(summary,metric):t('outcomeIncomplete');
  const sites=complete&&metric.available&&total?.available?' / '+metricValue(total):'';
  const label=summary.kind==='genotypes'?t('sitesWithGenotype'):metric.label;
+ const verificationNote=summary.guide_note?`<small class="help">${esc(summary.guide_note)}</small>`:'';
  const outcome=`<span class="outcome-label"${metric.description?` title="${esc(metric.description)}"`: ''}>${esc(label)}</span><strong data-outcome-value>${value}${sites}</strong>`;
- if(compact)return `<div class="outcome-preview" data-outcome="${summary.kind}"><b>${esc(entryLabel(entry))}</b><span class="outcome-label">${esc(label)}</span><strong>${value}${sites}</strong>${bandKey?`<small>${t(summary.kind==='postnatal_cpi'?'logReferenceBand':'plotBand')} · ${t(bandKey)}</small>`:''}</div>`;
+ if(compact)return `<div class="outcome-preview" data-outcome="${summary.kind}"><b>${esc(entryLabel(entry))}</b><span class="outcome-label">${esc(label)}</span><strong>${value}${sites}</strong>${bandKey?`<small>${t(summary.kind==='postnatal_cpi'?'logReferenceBand':'plotBand')} · ${t(bandKey)}</small>`:''}${verificationNote}</div>`;
  const interval=bandKey?(summary.kind==='postnatal_cpi'? `[${esc(band.lower)}, ${esc(band.upper)}]` : `(${esc(band.lower)}, ${esc(band.upper)})`):'';
  const guideText=bandKey?`<div class="outcome-band" data-band="${esc(band.position)}"><span class="guide-scale" aria-hidden="true"><i></i><i></i><i></i></span><span><b>${t(summary.kind==='postnatal_cpi'?'logReferenceBand':'plotBand')}</b> · ${t(bandKey)} ${interval}</span></div>`:'';
  const guideNote=summary.kind==='prenatal_cpi'&&bandKey&&['at_lower','at_upper'].includes(band.position)?`<p class="help">${t('roundedBoundary')}</p>`:'';
@@ -722,7 +723,7 @@ function outcomePanel(entry,compact=false){
   if(reads)secondary.push(reads);
  }
  return `<section class="outcome-panel" data-outcome="${summary.kind}" aria-label="${t('resultOverview')}">
-  <div class="outcome-main">${outcome}</div>${guideText}${guideNote}
+  <div class="outcome-main">${outcome}</div>${guideText}${guideNote}${verificationNote}
   ${complete&&secondary.length?`<dl class="outcome-support">${secondary.map(item=>`<div><dt>${esc(item.label)}</dt><dd>${outcomeValue(summary,item)}</dd></div>`).join('')}</dl>`:''}
  </section>`;
 }
