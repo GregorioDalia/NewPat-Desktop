@@ -176,6 +176,34 @@ def _positive_integer(value: object) -> bool:
     return type(value) is int and value > 0
 
 
+def _dnp_access(acquisition: dict) -> dict | None:
+    method = acquisition.get("index_access")
+    if method not in ("sequential-scan", "private-target-index", "private-target-scan"):
+        return None
+    parallel = acquisition.get("parallel")
+    if not isinstance(parallel, dict):
+        return {"method": method}
+    planned, applied = parallel.get("planned_workers"), parallel.get("workers")
+    if not (_positive_integer(planned) and _positive_integer(applied) and applied <= planned):
+        return None
+    reason = parallel.get("reason")
+    return {"method": method, "planned_workers": planned, "workers": applied,
+            "reason": reason if isinstance(reason, str) and len(reason) <= 80 else None}
+
+
+def read_dnp_access(run_dir: Path, step_id: str | None) -> dict | None:
+    """Read the recorded DNP dispatch for a validated workflow step or a standalone run."""
+    work = f"output/workflow/steps/{step_id}/work" if step_id is not None else "work"
+    try:
+        acquisition = read_run_metadata(run_dir, work + "/dnp-pileup.json", max_bytes=4 * 1024 * 1024)
+    except (OSError, ValueError):
+        return None
+    decision = _dnp_access(acquisition)
+    if decision is not None and step_id is not None:
+        decision["step_id"] = step_id
+    return decision
+
+
 def _parallel_section(run_dir: Path, metadata: dict) -> str:
     """Show bounded, run-owned execution evidence, including without telemetry.
 
@@ -209,13 +237,16 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
             acquisition = _read_json(_performance_file(run_dir, relative + "/dnp-pileup.json"),
                                      max_bytes=1024 * 1024)
             parallel = acquisition.get("parallel")
-            if isinstance(parallel, dict):
-                planned = parallel.get("workers")
+            access = _dnp_access(acquisition)
+            if isinstance(parallel, dict) or access is not None:
+                parallel = parallel if isinstance(parallel, dict) else {}
+                applied = parallel.get("workers")
                 observed = parallel.get("observed_max_processes")
                 acquisition_rows.append([step, acquisition.get("strategy"),
-                    planned if _positive_integer(planned) else None,
+                    applied if _positive_integer(applied) else None,
                     observed if type(observed) is int and observed >= 0 else None,
-                    acquisition.get("status"), parallel.get("reason")])
+                    acquisition.get("status"), parallel.get("reason"),
+                    access and access["method"], access and access.get("planned_workers")])
         except (OSError, ValueError, RecursionError):
             pass  # Older runs do not include acquisition scheduling evidence.
         try:
@@ -299,8 +330,9 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
     if rows:
         body.append(_table(["Passaggio", "Fase", "Processi pianificati", "Task simultanei osservati"], rows))
     if acquisition_rows:
-        body.append(_table(["Passaggio", "Preparazione pileup", "Processi pianificati",
-                            "Massimo di processi samtools osservati", "Stato", "Motivo"], acquisition_rows))
+        body.append(_table(["Passaggio", "Preparazione pileup", "Processi assegnati",
+                            "Massimo di processi samtools osservati", "Stato", "Motivo", "Accesso ai BAM",
+                            "Processi previsti prima della verifica"], acquisition_rows))
     if not rows and not acquisition_rows:
         body.append("<p>Decisioni e attività dei processi non disponibili per questa esecuzione.</p>")
     if incomplete:

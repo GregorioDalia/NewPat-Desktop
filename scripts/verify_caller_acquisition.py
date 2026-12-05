@@ -81,7 +81,7 @@ def qualify_acquisitions(identifier: str, root: Path, *, run_container, write_re
     }
     report = {}
     for workflow, request in requests.items():
-        tables, pileups = {}, {}
+        tables, pileups, index_access = {}, {}, {}
         for mode in ("serial", "auto"):
             run = root / f"indexed {workflow} {mode}"
             configuration = {**request, "workflow": workflow}
@@ -98,10 +98,14 @@ def qualify_acquisitions(identifier: str, root: Path, *, run_container, write_re
             if order != list(CONTIGS):
                 raise ValueError(f"{workflow} {mode} pileup lost BAM dictionary order")
             pileups[mode] = hashlib.sha256(pileup).hexdigest()
+            name = "dnp-pileup.json" if workflow == "dnp-call" else "snp-acquisition.json"
+            evidence = json.loads((run / "work" / name).read_text(encoding="utf-8"))
+            access = "sequential-scan" if mode == "serial" else "private-target-index"
+            if evidence.get("index_access") != access or evidence.get("external_indexes_used") is not False:
+                raise ValueError(f"{workflow} {mode} did not qualify the expected BAM access: {evidence}")
+            index_access[mode] = access
         if not tables["serial"] or tables["serial"] != tables["auto"] or pileups["serial"] != pileups["auto"]:
             raise ValueError(f"Chromosome scheduling changed the {workflow} pileup or scientific tables.")
-        name = "dnp-pileup.json" if workflow == "dnp-call" else "snp-acquisition.json"
-        evidence = json.loads((run / "work" / name).read_text(encoding="utf-8"))
         tasks = sorted((item for item in evidence["processes"] if item["stage"] == "mpileup-chromosome"),
                        key=lambda item: item["task_index"])
         observed = evidence["parallel"]["observed_max_processes"]
@@ -115,5 +119,6 @@ def qualify_acquisitions(identifier: str, root: Path, *, run_container, write_re
                             "contigs": list(CONTIGS), "strategy": evidence["strategy"],
                             "workers": evidence["parallel"]["workers"], "observed_max_processes": observed,
                             "child_pids": [item["pid"] for item in tasks],
-                            "pileup_sha256": pileups, "scientific_tables_sha256": tables}
+                            "pileup_sha256": pileups, "scientific_tables_sha256": tables,
+                            "index_access": index_access}
     return report

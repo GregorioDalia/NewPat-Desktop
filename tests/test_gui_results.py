@@ -44,6 +44,20 @@ def make_run(root, module="contamination", name="example", marker="DNP", mapping
     return run
 
 
+def test_archive_dnp_access_requires_an_actual_dispatch(archive):
+    run = make_run(archive, "dnp-call")
+    store = ResultsStore(archive)
+    diagnostic = run / "work/dnp-pileup.json"
+    assert store.get_run("example")["dnp_acquisitions"] == []
+    write_json(diagnostic, {"schema_version": 1, "strategy": "indexed-chromosomes",
+                            "parallel": {"workers": 1, "reason": "stale-index"}})
+    assert store.get_run("example")["dnp_acquisitions"] == []
+    write_json(diagnostic, {"schema_version": 1, "index_access": "private-target-index",
+        "parallel": {"workers": 2, "planned_workers": 2, "reason": "indexed-chromosomes"}})
+    assert store.get_run("example")["dnp_acquisitions"] == [
+        {"method": "private-target-index", "workers": 2, "planned_workers": 2, "reason": "indexed-chromosomes"}]
+
+
 def validation(run, module, artifacts, warnings=None):
     write_json(run / "work/scientific-validation.json", {"schema_version": 1, "workflow": module,
                "status": "passed", "artifacts": artifacts, "quality_warnings": warnings or []})

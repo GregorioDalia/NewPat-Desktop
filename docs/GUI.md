@@ -28,6 +28,8 @@ If you already have counts, choose **Calling tables** under **Input files**. Add
 
 You can submit another experiment while one is running. Each has its own progress, stop control and output directory. A desktop session prepares up to two experiments at once. Others appear as **Queued** and can be cancelled from **Activity**. When inputs are ready, NewPat starts the calculation once both CPU and memory are available. An experiment can also wait specifically for those resources.
 
+During DNP pileup preparation, a yellow notice in **Activity** explains a reduction from the planned to the assigned worker count. Opening the saved experiment shows how the BAMs were read and the reason for the choice.
+
 Desktop sessions of the same user share capacity on the same runtime. Experiments submitted together can start side by side. If a running experiment already uses the full budget, a compatible engine can share it when the current analysis step or group of SNP samples finishes. A single long step can therefore delay the next experiment. Each calculation keeps its current workers until they finish. With unknown capacity, one experiment calculates at a time with a single worker. Concurrent experiments share storage bandwidth, and CLI runs and other applications can affect elapsed time.
 
 Under **Parameters → Experiment resources**, you can set CPU, memory and worker limits for a run and save them in a profile. Finished and interrupted jobs move to **Finished this session**. **Remove from list** clears the card and its archive listing while preserving the files.

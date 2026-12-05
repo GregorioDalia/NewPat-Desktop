@@ -51,7 +51,7 @@ Use the run's open-folder action to find an experiment if a custom directory was
 
 ### DNPcall
 
-For double-nucleotide polymorphism (DNP) calling, supply one or more aligned BAMs, the reference FASTA and a DNP panel. Use repeated `--bam` arguments or `--bamlist` with one file per line and no header. Give `--reference` the sequence file itself. Keep its matching `.fai` index next to it; BGZF-compressed FASTA also requires `.gzi`. A suitable BAM index enables indexed acquisition. An unindexed BAM can use the scanning path.
+For double-nucleotide polymorphism (DNP) calling, supply one or more aligned BAMs, the reference FASTA and a DNP panel. Use repeated `--bam` arguments or `--bamlist` with one file per line and no header. Give `--reference` the sequence file itself. Keep its matching `.fai` index next to it; BGZF-compressed FASTA also requires `.gzi`. DNPcall reads the current BAM files directly. When several chromosomes can run in parallel, it selects reads overlapping the panel and builds temporary regional indices in its own scratch space. An adjacent BAM index is optional. Its contents and file date do not determine the DNP calls or the worker count.
 
 The DNP panel contains five space- or tab-separated fields per line and no header: `chr pos1 pos2 REF ALT`. Use unique loci, adjacent positions (`pos1 >= 2` and `pos2 = pos1 + 1`) and two-base alleles made of A, C, G or T. Check that the BAM, reference and panel describe the same assembly and contigs.
 
@@ -68,6 +68,8 @@ Imported pileups are tab-separated, have no header and include QNAME (read names
 ```powershell
 & $newpat snp-call --pileup ".\sample.pileup" --panel ".\snp-panel.tsv"
 ```
+
+SNPcall reads the BAM directly. For chromosome-level parallel processing it can index a temporary copy of the reads overlapping the panel.
 
 `SNPcall_output.txt` records coordinates and alleles, `N_REF`, `N_ALT`, `N_Other`, `total_count`, the REF fraction among REF and ALT counts, natural-log genotype likelihoods (`GL0`, `GL1`, `GL2`), the assigned genotype (`GT`), indel discard counts and ratios, and paired `combined_bases` and `combined_counts` fields. `GT` can be `NA` when informative observations are absent or the other-base filter fails.
 

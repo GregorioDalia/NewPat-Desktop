@@ -101,8 +101,8 @@ def prepare_dnp(request: object) -> DnpPreparation:
         seen.add(identity)
         bams.append(native_bam)
         sources.append(bam)
-        # Indexed selection is used when a sidecar exists; absent indexes retain
-        # the sequential mpileup path. Never create indexes next to user data.
+        # Protect adjacent user files from output-directory collisions too.
+        # Regional acquisition uses indexes produced inside this run's scratch.
         for suffix in (".bai", ".csi"):
             for candidate in (Path(str(bam) + suffix), bam.with_suffix(suffix)):
                 if candidate.is_file():

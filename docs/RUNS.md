@@ -53,7 +53,7 @@ The paths below are relative to an individual run or to a workflow's `steps/<id>
 
 Use the *individual count table* as the starting point for another module. Match the file against the sample map. In a workflow, use the plan and `workflow-state.json` to trace labels such as `table_0001` back to the sample. The artifact keys `snp-tables`, `cpi-pairs` and `cpin-trios` connect outputs to samples, pairs and trios. Numbering in `summary_rows` starts at the first data row and excludes the header.
 
-SNP BAM processing keeps `work/snp_regions.bed`, `work/pileup.txt` and the preparation log. Imported pileups are recorded as original inputs. DNP processing uses a temporary pileup. Its acquisition records describe the resource allocation (`work/dnp-acquisition-budget.json`) and the strategy, tasks and observed concurrency (`work/dnp-pileup.json`).
+SNP BAM processing keeps `work/snp_regions.bed`, `work/pileup.txt` and the preparation log. Imported pileups are recorded as original inputs. DNP processing uses a temporary pileup. Its acquisition records describe the resource allocation (`work/dnp-acquisition-budget.json`) and the strategy, tasks and observed concurrency (`work/dnp-pileup.json`). For new DNP acquisitions, `index_access` records whether the original BAMs were scanned, or reads selected for the panel were accessed through a private index or scanned sequentially. In a budgeted run, `parallel.planned_workers` records the count before the acquisition checks, `parallel.workers` the count assigned at dispatch and `parallel.reason` the reason.
 
 ## Reproduce a run
 

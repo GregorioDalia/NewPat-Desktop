@@ -25,7 +25,7 @@ from newpat.experiments.tracking import (
     WORKFLOW_STEPS, read_run_metadata, read_run_status, read_workflow_state, recorded_client_version, workflow_steps,
 )
 from newpat.preferences import settings_file_lock
-from newpat.run_report import original_basename, sample_rows
+from newpat.run_report import original_basename, read_dnp_access, sample_rows
 
 MODULE_LABELS = {
     "dnp-call": ("Genotipi DNP", "DNP genotypes"),
@@ -1077,7 +1077,13 @@ class ResultsStore:
         record = self._run_record(run_id, context)
         _, families = self._artifact_index(context)
         settings = []
+        dnp_acquisitions = []
         for step in context["steps"]:
+            if step["module"] == "dnp-call":
+                step_id = None if step["output_prefix"] == "output/" else step["id"]
+                decision = read_dnp_access(context["run"], step_id)
+                if decision is not None:
+                    dnp_acquisitions.append(decision)
             try:
                 path = _scoped(context["run"], step["output_prefix"] + "scientific-settings.json")
                 if path.is_file():
@@ -1087,7 +1093,7 @@ class ResultsStore:
         execution = context["gui"].get("execution", context["metadata"].get("execution_options"))
         if context["metadata"].get("concurrent_execution"):
             execution = context["metadata"].get("execution_options", execution)
-        record.update(steps=context["steps"], families=families, settings=settings,
+        record.update(steps=context["steps"], families=families, settings=settings, dnp_acquisitions=dnp_acquisitions,
                       draft=context["gui"].get("draft"), execution=execution,
                       configuration_source="gui" if context["gui"].get("draft") else "run",
                       recorded_parameters=context["parameters"], error=context["metadata"].get("error"))
