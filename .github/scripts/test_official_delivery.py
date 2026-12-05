@@ -107,6 +107,7 @@ class OfficialDeliveryTests(unittest.TestCase):
                 (records / f"v{version}.json").write_text(json.dumps({
                     "observed_baseline": {"source_commit": version}}), encoding="utf-8")
             self.assertEqual(source.historical_baseline("0.9.19", records), "0.9.11")
+            self.assertEqual(source.historical_baseline("1.0.0", records), "0.9.100")
             with self.assertRaisesRegex(ValueError, "No previous acceptance"):
                 source.historical_baseline("0.9.7", records)
 
@@ -133,6 +134,42 @@ class OfficialDeliveryTests(unittest.TestCase):
             with self.subTest(ref=ref), self.assertRaises(ValueError):
                 source.validate_dispatch("workflow_dispatch", ref, "0.9.100", source.PROFILE)
 
+    def test_numeric_10_candidate_uses_the_same_preflight_and_acceptance_on_both_channels(self):
+        project = Path(__file__).resolve().parents[2]
+        baseline = json.loads((project / ".github/release-acceptance/v0.9.100.json").read_bytes())
+        for version, channel in (("1.0.0", "testing"), ("1.0.0", "stable"), ("1.0.1", "stable")):
+            with self.subTest(version=version, channel=channel):
+                source.validate_dispatch("workflow_dispatch", "refs/heads/main", version, source.PROFILE)
+                source.validate_dispatch("workflow_dispatch", f"refs/heads/release/{version}-candidate",
+                                         version, source.PROFILE)
+                with self.assertRaisesRegex(ValueError, "matching the package version"):
+                    source.validate_dispatch("workflow_dispatch", "refs/heads/release/0.9.100",
+                                             version, source.PROFILE)
+                record = dict(baseline, version=version, scope="research-use", publication_channel=channel)
+                args = (record["source_commit"], record["build_run_id"])
+                publisher.require_publication_supported(version, record, *args)
+                self.assertEqual(publisher.publication_channel(version, channel), channel)
+                self.assertEqual(publisher.required_build_jobs(version), publisher.required_build_jobs("0.9.100"))
+                self.assertEqual(source.acceptance.acceptance_path(version), f".github/release-acceptance/v{version}.json")
+                for field in ("macos_arm64_installer_sha256", "macos_x86_64_installer_sha256",
+                              "windows_zip_sha256", "windows_payload_sha256", "macos_validation"):
+                    incomplete = record.copy()
+                    del incomplete[field]
+                    with self.subTest(missing=field), self.assertRaises(ValueError):
+                        publisher.require_publication_supported(version, incomplete, *args)
+                observations = record["macos_validation"].copy()
+                del observations["x86_64"]
+                with self.assertRaisesRegex(ValueError, "Both macOS"):
+                    publisher.require_publication_supported(version, dict(record, macos_validation=observations), *args)
+        for version in ("1.0.0rc1", "1.0.0a1", "1.0.01", "1.1.0"):
+            with self.subTest(unsupported=version), self.assertRaisesRegex(ValueError, "numeric 1.0.x"):
+                source.validate_dispatch("workflow_dispatch", "refs/heads/main", version, source.PROFILE)
+            with self.subTest(acceptance=version), self.assertRaisesRegex(ValueError, "Joint publication supports"):
+                source.acceptance.acceptance_path(version)
+        for channel in ("stable", "testing"):
+            with self.subTest(channel=channel), self.assertRaisesRegex(ValueError, "numeric version"):
+                publisher.publication_channel("1.0.0rc1", channel)
+
     def test_source_preflight_enforces_the_clean_installation_identity(self):
         for key, value in source.PROFILE.items():
             with self.subTest(field=key), self.assertRaises(ValueError):
@@ -150,7 +187,7 @@ class OfficialDeliveryTests(unittest.TestCase):
         self.assertCountEqual(clauses, [
             "github.event_name == 'workflow_dispatch'", "inputs.qualify_macos_runtime == true",
             "github.repository_id == '1307623649'",
-            "((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/0.8.')) || startsWith(github.ref, 'refs/heads/release/0.9.'))",
+            "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/0.9.') || startsWith(github.ref, 'refs/heads/release/1.0.'))",
         ])
 
     def test_actual_checkout_profile_passes_official_candidate_preflight(self):

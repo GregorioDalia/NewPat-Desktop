@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SPEC = importlib.util.spec_from_file_location("ci_changes", Path(__file__).with_name("ci_changes.py"))
@@ -67,14 +68,73 @@ class ScientificSelection(unittest.TestCase):
             self.assertEqual(values["scientific"], "false" if event == "pull_request" else "true")
             self.assertEqual(values["documentation_scope"], "none")
 
-    def selection(self, event="pull_request"):
+    def selection(self, event="pull_request", *, package_preview=False):
         head = self.commit()
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "selection"
             subprocess.run([sys.executable, str(Path(changes.__file__).resolve()),
                             "--base", self.base, "--head", head, "--event", event,
+                            "--package-preview", str(package_preview).lower(),
                             "--output", str(output)], cwd=self.root, check=True, capture_output=True)
             return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def test_native_parity_covers_the_installed_payload_oracles_and_preview(self):
+        for path in ("engine/main.py", "src/newpat_scientific/panels.py", "docker/scientific-runtime/Dockerfile",
+                     "tests/test_native_r_fetal_sex.py", "tests/test_scientific_settings.py", "tests/native_r_helpers.py",
+                     "tests/native_engine_helpers.py", "tests/downstream_oracle_tables.py", "tests/fixtures/cpin/data",
+                     ".github/scripts/check_native_r.py", ".github/scripts/native_evidence.py",
+                     "docs/MINI_SUITE_MAC.md", "docs/MACOS_CANDIDATE_TEST.md"):
+            self.assertTrue(changes.requires_native_parity([path]), path)
+        self.assertFalse(changes.requires_native_parity(["docs/USER_GUIDE.md"]))
+        self.assertFalse(changes.requires_native_parity([".github/scripts/publish_windows_release.py"]))
+        self.assertTrue(changes.requires_native_parity([]))
+        self.assertTrue(changes.requires_native_parity(None))
+
+    def test_native_parity_cli_handles_mixed_changes_deleted_inputs_and_manual_runs(self):
+        self.write("docs/USER_GUIDE.md", "guide")
+        self.assertEqual(self.selection()["native_parity"], "false")
+        self.write("docs/USER_GUIDE.md", "revised guide")
+        self.assertEqual(self.selection(event="workflow_dispatch")["native_parity"], "true")
+        path = "tests/test_native_r_new_oracle.py"
+        self.write(path, "new oracle")
+        self.assertEqual(self.selection()["native_parity"], "true")
+        self.base = self.git("rev-parse", "HEAD")
+        (self.root / path).unlink()
+        self.assertEqual(self.selection()["native_parity"], "true")
+
+    def test_release_preview_uses_the_package_allowlist_without_expanding_ordinary_ci(self):
+        profile = "installer/windows/install-profile.json"
+        guide = "docs/USER_GUIDE.md"
+        unshipped = "docs/INTERNAL_GUIDE.md"
+        self.write("distribution-files.txt", f"distribution-files.txt\n{profile}\n{guide}\n")
+        for path in (profile, guide, unshipped):
+            self.write(path, "initial")
+        self.base = self.commit()
+        for path, is_shipped in ((profile, True), (guide, True), (unshipped, False)):
+            with self.subTest(path=path):
+                self.write(path, "dev branch edit")
+                self.assertEqual(self.selection()["native_parity"], "false")
+                self.base = self.git("rev-parse", "HEAD")
+                self.write(path, "release branch edit")
+                selected = self.selection(package_preview=True)
+                self.assertEqual(selected["native_parity"], str(is_shipped).lower())
+                self.assertEqual(selected["package_preview"], "true")
+                self.base = self.git("rev-parse", "HEAD")
+        self.write(".github/release-acceptance/v1.0.0.json", "{}")
+        selected = self.selection(package_preview=True)
+        self.assertEqual(selected["acceptance_only"], "true")
+        self.assertEqual(selected["native_parity"], "false")
+
+    def test_release_preview_compares_canonical_checkout_paths(self):
+        profile = "installer/windows/install-profile.json"
+        self.write("distribution-files.txt", f"distribution-files.txt\n{profile}\n")
+        self.write(profile, "{}")
+        # A Windows short path and its expanded path refer to the same checkout.
+        # Keep a portable, noncanonical spelling for the same condition here.
+        alias = self.root / "installer" / ".."
+        with patch.object(Path, "cwd", return_value=alias):
+            self.assertTrue(changes.requires_native_parity([profile], package_preview=True))
+            self.assertFalse(changes.requires_native_parity(["docs/internal.md"], package_preview=True))
 
     def test_guide_and_shipped_readmes_use_the_documentation_job(self):
         for path in ("docs/archive/guide.md", "docs/WORKFLOW_CONTRACT.md", "engine/README.md",
@@ -84,6 +144,7 @@ class ScientificSelection(unittest.TestCase):
         values = self.selection()
         self.assertEqual(values["documentation_scope"], "guides")
         self.assertTrue(all(values[layer] == "false" for layer in changes.LAYERS))
+        self.assertEqual(values["native_parity"], "false")
         self.assertEqual(values["acceptance_only"], "false")
 
     def test_mixed_documents_and_code_keep_native_and_applicable_integration(self):
@@ -146,6 +207,7 @@ class ScientificSelection(unittest.TestCase):
                         if file.is_file():
                             name = file.relative_to(root).as_posix()
                             self.assertIn("scientific", changes.layers_for_path(name), name)
+                            self.assertTrue(changes.requires_native_parity([name]), name)
 
     def test_scientific_validator_and_its_evidence_dependencies_request_real_execution(self):
         for path in (".github/scripts/check_native_r.py", ".github/scripts/qualification_evidence.py",

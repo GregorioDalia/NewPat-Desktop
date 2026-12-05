@@ -9,6 +9,7 @@ import subprocess
 import tomllib
 
 import release_acceptance as acceptance
+from release_layout import is_release_1_0
 
 
 PROFILE = {
@@ -23,9 +24,10 @@ PROFILE = {
 def validate_dispatch(event, ref, version, profile):
     if event != "workflow_dispatch":
         raise ValueError("Installer candidates require a deliberate manual dispatch.")
-    if (not isinstance(version, str) or not re.fullmatch(r"0\.9\.[0-9]+", version)
-            or tuple(map(int, version.split("."))) < (0, 9, 99)):
-        raise ValueError("Clean NewPat builds require version 0.9.99 or later in the current release series.")
+    current_alpha = isinstance(version, str) and re.fullmatch(r"0\.9\.([0-9]+)", version)
+    if not (current_alpha and int(current_alpha[1]) >= 99 or is_release_1_0(version)):
+        raise ValueError("Use 0.9.99+ in the 0.9 line or a numeric 1.0.x package version. "
+                         "Select the testing channel for a 1.0 candidate.")
     if ref != "refs/heads/main" and not re.fullmatch(
             r"refs/heads/release/" + re.escape(version) + r"(?:-[a-z0-9-]+)?", ref):
         raise ValueError("Build main or a release branch matching the package version.")

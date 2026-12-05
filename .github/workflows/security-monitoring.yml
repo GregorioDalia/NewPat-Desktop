@@ -23,7 +23,6 @@ jobs:
           persist-credentials: false
       - name: Generate inventories and candidate vulnerability associations
         id: scan
-        continue-on-error: true
         run: python .github/scripts/security_inventory.py --output-dir build/security-report
       - name: Retain report-only monitoring evidence
         if: always()
@@ -36,7 +35,7 @@ jobs:
             build/security-report/inputs/installer-manifest.json
           retention-days: 90
           if-no-files-found: error
-      - name: Summarize findings without blocking research releases
+      - name: Summarize monitoring outcome
         if: always()
         env:
           SCAN_OUTCOME: ${{ steps.scan.outcome }}
@@ -48,7 +47,7 @@ jobs:
           path = Path('build/security-report/security-summary.json')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
               output.write('## Published runtime monitoring\n\n')
-              output.write('Report only; findings require maintainer triage. No automatic dependency updates or release blocking.\n\n')
+              output.write('Candidate associations are reported for maintainer triage.\n\n')
               if path.is_file():
                   value = json.loads(path.read_text())
                   output.write(f"Status: **{value['status']}**.\n\n")
@@ -56,6 +55,6 @@ jobs:
                       output.write(f"- {name}: {record['candidate_associations']} candidate component-vulnerability associations.\n")
                   output.write('\nComponent inventories are not guarantees of completeness or exploitability.\n')
               if os.environ['SCAN_OUTCOME'] != 'success':
-                  output.write('\n**Monitoring incomplete:** inspect the retained error report; no clean security result is claimed.\n')
-                  print('::warning::Runtime security monitoring was incomplete. Inspect the retained report.')
+                  output.write('\n**Monitoring incomplete.** Inspect the scan log and available diagnostic artifacts.\n')
+                  print('::error::Runtime security monitoring was incomplete. Inspect the scan log and available artifacts.')
           PY

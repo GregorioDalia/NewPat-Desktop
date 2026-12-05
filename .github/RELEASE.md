@@ -52,9 +52,11 @@ python .github/scripts/release_acceptance.py \
   --output /path/to/acceptance-for-review.json
 ```
 
-Review the platform evidence, baseline source comparison, qualified scientific reports, installer and common archive identities. Complete `.github/release-acceptance/vVERSION.json`, replacing VERSION with the actual release. Use the [installer acceptance protocol](../docs/INSTALLER_ACCEPTANCE.md) for the fields, desktop scenarios and limits of each claim. The reviewer records `accepted-for-research` and the `pre-1.0-research` scope only after reviewing the evidence. Keep deferred tests and pending domain validation visible. Historical evidence belongs to its original build.
+Review the platform evidence, baseline source comparison, qualified scientific reports, installer and common archive identities. Complete `.github/release-acceptance/vVERSION.json`, replacing VERSION with the actual release. Use the [installer acceptance protocol](../docs/INSTALLER_ACCEPTANCE.md) for the fields, desktop scenarios and limits of each claim. The decision remains `accepted-for-research`. The template sets the scope to `research-use` for 1.0.x and preserves `pre-1.0-research` for historical builds. Keep deferred tests and pending domain validation visible. Historical evidence belongs to its original build.
 
 The `publication_channel` is explicit. Use `stable` for an authorized numeric `MAJOR.MINOR.PATCH` release. Publishing an older stable keeps the newer release as GitHub **Latest**. Use `testing` for a prerelease. This choice determines discovery by clients; the scientific validation scope is described separately.
+
+For 1.0.x the official installer set takes a numeric version on both channels. The distributed Windows bootstrap expects this format and installs the latest stable release on a fresh machine. Use the complete Windows ZIP for a particular testing candidate. To test the exact packages intended for a stable `1.0.0`, use the unpublished installer artifacts for that version. A published numeric testing release already owns its tag. A suffixed version such as `1.0.0rc1` is rejected at preflight.
 
 <a id="contratto-scientifico-della-0850"></a>
 
@@ -79,8 +81,11 @@ Use `reviewed-operative-changes-with-versioned-scientific-models-v1` for the sch
 | `prepare-and-publish` | Installer `run_id`, full `source_commit`, `channel`; leave `preparation_commit` empty. | Verify the packages, prepare a draft, re-read and verify its exact assets, then publish. |
 | `prepare` (default) | Same build and channel inputs; leave `preparation_commit` empty. | Verify, upload a draft and report its ID and preparation commit. Review its notes, channel, commit and assets. An interrupted preparation may resume a matching `draft_release_id`. |
 | `publish` | Same build/channel, exact `draft_release_id` and `preparation_commit` from the prepare summary. | Verify existing draft metadata, acceptance, files, sizes and remote digests, then publish. Missing or altered assets stop publication. |
+| `verify-public` | Original build ID, source SHA and channel, public release ID in `draft_release_id`, and the original `preparation_commit` from the trusted Actions summary. | A read-only job verifies the existing public release against the accepted build. It checks ancestry and requires the same acceptance bytes on the current revision of `main`. |
 
 Both routes serialize publication. Preparation uses the release notes of the preparation commit. The built source commit and preparation commit can be different. Publication preserves the verified draft notes and assets. A plain push of an application branch or tag does not authorize a release.
+
+Automatic retries use the original acceptance event's revision. If another authorized workflow prepared the release on a different revision, use `verify-public` with that workflow's preparation SHA. The release page and its downloadable provenance are verification targets. Obtain the expected SHA from the original trusted workflow summary. Verification on either route requires the original build artifacts.
 
 ## Public assets and updates
 

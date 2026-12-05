@@ -5,10 +5,11 @@ The repository separates source verification, installer construction and publica
 | Workflow | Trigger | Result |
 | --- | --- | --- |
 | [CI](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/ci.yml) | Pull request, push to `main`, or manual dispatch | Required checks for the changed files, with dedicated Linux jobs for documentation and release acceptance |
+| [Native scientific parity](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/native-scientific-parity.yml) | Called by source CI for relevant changes, by the installer workflow, or manually | Compares the scientific tests on native Linux AMD64 and ARM64 runners. A qualifying release-branch PR also produces an Apple Silicon package preview. |
 | [Installers (review build)](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/windows-installer.yml) | Manual dispatch on a reviewed release revision | Full installer set and its qualification by default, or a Windows ZIP for local testing on request |
 | [Prepare or publish verified release](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/publish-windows-release.yml) | Manual dispatch on `main` | Verified draft, publication of a verified draft, or combined preparation and publication |
 | [Publish accepted release](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/publish-accepted-release.yml) | Successful qualifying CI push on `main` | Selection of acceptance-only changes and publication of the identified accepted build |
-| [Published runtime security report](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/security-monitoring.yml) | Scheduled or manual dispatch | Inventory and findings for published images |
+| [Published runtime security report](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/security-monitoring.yml) | Scheduled or manual dispatch | Reports completed scans for triage, including scans with findings. An incomplete scan fails the monitoring job and available diagnostics are retained. |
 
 ## Source verification
 
@@ -20,6 +21,7 @@ CI checks a development branch when it has an open pull request. Each update eva
 | Playwright test dependency (`.github/gui-test-requirements.txt`) | Linux browser interactions and focused Windows and macOS client checks |
 | Desktop reference registration, FASTA download or browser application logic | Client checks plus the DNP/SNP synthetic workflow |
 | Caller, scientific scripts, analysis plan, scheduler or runtime used by the calculations | Full scientific qualification, plus other affected layers |
+| Native test runner, its discovered scientific tests, or the engine entry point in the image | Compare AMD64 and ARM64 results for the proposed merge revision and verify that revision in the required check |
 | An edit to a recognized guide | Linux documentation checks |
 | A new guide added to the installer file list (`distribution-files.txt`) | Linux and Windows checks, plus packaging checks |
 | An acceptance record only | Linux acceptance verification and the required gate |
@@ -59,6 +61,8 @@ The routine caller check runs only the candidate on the bundled inputs. Independ
 The container supplies R, samtools, model scripts, adapters and orchestration. The client verifies contracts. Scientific scripts used for execution come from the image. The final-image checks exercise synthetic read mixtures, FASTA changes, analytical CPI and contamination expectations, and the current postnatal site contract in the existing native R job. Its JSON report records outcomes and test durations. [Suite and local replay](VALIDATION.md#repeat-the-scientific-correctness-suite) A three-BAM, ten-step plan exercises DNP, SNP and all three downstream modules for both callers, in serial and capped at two processes. It checks expected outputs, run identity, settings and original inputs. Presentation checks verify canonical tables with/without readable names and PDF text. The catalog pins distributed scientific sources and preparation dependencies by hash.
 
 Both scientific reports are required and must identify the same immutable image. Upstream reference fixtures stay in tests. Apple Silicon additionally requires the Linux ARM64 image and its native oracle results. The full installer job binds the Mac package to the ARM build record and to the source inventory shared with the other platforms.
+
+For source changes selected for native parity, `required` verifies that the two native runs completed their comparison on the same revision as source CI. A failed, cancelled or skipped comparison blocks the merge when selected. On a PR from a `release/` branch the selector also checks the Mac builder's `distribution-files.txt` allowlist. Changing a shipped input, including a guide or the installation profile, builds and verifies the Apple Silicon preview PKG. On ordinary development branches, guide edits retain the documentation checks. An acceptance-record-only change retains its existing acceptance verification. First installation and launch on a Mac require separate observations.
 
 ## Installer construction
 
@@ -108,6 +112,8 @@ For real Lima tests, enable `qualify_macos_runtime` on trusted self-hosted runne
 ## Publication and reruns
 
 Integrate the built source first. Merging an acceptance-only PR can trigger publication after Linux acceptance CI succeeds on `main`. The publisher checks the originating CI attempt, its successful acceptance and required jobs, and the full push interval recorded by CI. A normal code merge ends with CI. Automatic publication requires that the entire push changed only acceptance records, including when the merge adds several commits. The publisher verifies package and remote asset digests, permits recovery of a matching draft and serializes manual and automatic publishing. A mixed change or a deliberate two-stage release can use manual dispatch. Follow the [release procedure](../.github/RELEASE.md) for exact inputs, records, update feeds and draft verification.
+
+On an automatic retry for an existing public version, the publisher reconstructs the expected inventory from the accepted build and compares the complete set of assets, sizes and digests before reporting success. This check is read-only. If the original build evidence is unavailable or has expired, the job reports that verification could not complete.
 
 The recorded `stable` channel publishes a numeric official release. GitHub **Latest** advances only when the accepted version is newer than the current default download. `testing` publishes a prerelease. CI artifacts and drafts do not enter the update feeds. Active installers distinguish Windows bootstrap, complete ZIP, Ubuntu and macOS feeds. The [validation record](VALIDATION.md) tracks domain observations independently.
 
