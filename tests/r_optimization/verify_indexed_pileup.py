@@ -342,6 +342,7 @@ def audit(project: Path, root: Path, samtools: str) -> dict:
     if guarded["parallel"].get("depth_budget") != "limited-address-space" or guarded["parallel"].get("serial_retry"):
         raise AssertionError(f"Dense parallel acquisition failed to stay within its budget: {guarded['parallel']}")
     compare("indexed-multiple", [paths["sparse"], paths["dense"]])
+    indexed_multiple_digest = scenarios[-1]["pileup_sha256"]
     missing = root / "missing-index.bam"
     shutil.copyfile(paths["dense"], missing)
     compare("missing-index", [missing])
@@ -452,14 +453,25 @@ def audit(project: Path, root: Path, samtools: str) -> dict:
                        panel=ambiguous_panel, reference=ambiguous_reference,
                        strategy="sequential-budgeted", reason="ambiguous-contig")
 
-    corrupt = root / "corrupt-index.bam"
+    # Keep the samples and their order identical to indexed-multiple while
+    # changing both index conditions. Distinct depths expose swapped columns.
+    mixed_inputs = root / "mixed-sidecars"
+    mixed_inputs.mkdir()
+    sparse_missing = mixed_inputs / "sparse.bam"
+    corrupt = mixed_inputs / "dense.bam"
+    corrupt_index = corrupt.with_suffix(".bam.bai")
+    shutil.copyfile(paths["sparse"], sparse_missing)
     shutil.copyfile(paths["dense"], corrupt)
-    corrupt.with_suffix(".bam.bai").write_bytes(b"not a BAM index\n")
+    corrupt_index.write_bytes(b"not a BAM index\n")
     compare("corrupt-index", [corrupt])
     compare_budget("budgeted-corrupt-index", [corrupt], 4, expected_contigs=contigs, require_overlap=True)
-    compare_budget("budgeted-mixed-corrupt-index", [missing, corrupt], 4, expected_contigs=contigs)
-    if corrupt.with_suffix(".bam.bai").read_bytes() != b"not a BAM index\n":
-        raise AssertionError("Acquisition modified the supplied index")
+    compare_budget("budgeted-mixed-corrupt-index", [sparse_missing, corrupt], 4,
+                   expected_contigs=contigs, require_overlap=True)
+    if scenarios[-1]["pileup_sha256"] != indexed_multiple_digest:
+        raise AssertionError("Mixed missing/corrupt indexes changed the ordered two-sample pileup")
+    if (set(mixed_inputs.iterdir()) != {sparse_missing, corrupt, corrupt_index}
+            or corrupt_index.read_bytes() != b"not a BAM index\n"):
+        raise AssertionError("Acquisition created or modified a supplied input index")
 
     # A BAM with a readable header but damaged records must still fail acquisition.
     broken = root / "broken.bam"
