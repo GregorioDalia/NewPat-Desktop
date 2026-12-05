@@ -52,9 +52,11 @@ python .github/scripts/release_acceptance.py \
   --output /path/to/acceptance-for-review.json
 ```
 
-Review the platform evidence, baseline source comparison, qualified scientific reports, installer and common archive identities. Complete `.github/release-acceptance/vVERSION.json`, replacing VERSION with the actual release. Use the [installer acceptance protocol](../docs/INSTALLER_ACCEPTANCE.md) for the fields, desktop scenarios and limits of each claim. The reviewer records `accepted-for-research` and the `pre-1.0-research` scope only after reviewing the evidence. Keep deferred tests and pending domain validation visible. Historical evidence belongs to its original build.
+Review the platform evidence, baseline source comparison, qualified scientific reports, installer and common archive identities. Complete `.github/release-acceptance/vVERSION.json`, replacing VERSION with the actual release. Use the [installer acceptance protocol](../docs/INSTALLER_ACCEPTANCE.md) for the fields, desktop scenarios and limits of each claim. The decision remains `accepted-for-research`. The template sets the scope to `research-use` for 1.0.x and preserves `pre-1.0-research` for historical builds. Keep deferred tests and pending domain validation visible. Historical evidence belongs to its original build.
 
 The `publication_channel` is explicit. Use `stable` for an authorized numeric `MAJOR.MINOR.PATCH` release. Publishing an older stable keeps the newer release as GitHub **Latest**. Use `testing` for a prerelease. This choice determines discovery by clients; the scientific validation scope is described separately.
+
+For 1.0.x the official installer set takes a numeric version on both channels. The distributed Windows bootstrap expects this format. To test the exact packages intended for a stable `1.0.0`, use the unpublished installer artifacts for that version. A published numeric testing release already owns its tag. A suffixed version such as `1.0.0rc1` is rejected at preflight.
 
 <a id="contratto-scientifico-della-0850"></a>
 

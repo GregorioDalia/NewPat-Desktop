@@ -14,7 +14,7 @@ Use a successful **Installers (review build)** with a passing `installer-require
 | `installer_manifest_sha256`, `scientific_archive_sha256` | Installer manifest and common scientific archive digests. |
 | `windows_installer_sha256`, `linux_installer_sha256`, `macos_arm64_installer_sha256`, `macos_x86_64_installer_sha256` | The four installer identities. |
 | `windows_zip_sha256`, `windows_payload_sha256` | The Windows complete ZIP and the payload used by the guided installation. |
-| `decision`, `scope`, `review` | Reviewed `accepted-for-research` decision, `pre-1.0-research` scope, reviewer, UTC date and HTTPS evidence. |
+| `decision`, `scope`, `review` | Reviewed `accepted-for-research` decision, reviewer, UTC date and HTTPS evidence. The 1.0.x scope is `research-use`. Historical records retain `pre-1.0-research`. |
 | `observed_baseline` | Actual observed commit and evidence, labeled `historical-platform-evidence`. |
 | `observed_baseline.source_comparison_scope`, `reviewed_source_changes` | `reviewed-operative-changes-with-versioned-scientific-models-v1` and ordered path plus before/after hashes, using null for additions/removals. |
 | `qualification_evidence_sha256`, `linux_upgrade_check_sha256` | Permanent candidate evidence and the Ubuntu package report for the applicable release contract. |
