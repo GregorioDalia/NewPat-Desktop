@@ -56,7 +56,7 @@ Review the platform evidence, baseline source comparison, qualified scientific r
 
 The `publication_channel` is explicit. Use `stable` for an authorized numeric `MAJOR.MINOR.PATCH` release. Publishing an older stable keeps the newer release as GitHub **Latest**. Use `testing` for a prerelease. This choice determines discovery by clients; the scientific validation scope is described separately.
 
-For 1.0.x the official installer set takes a numeric version on both channels. The distributed Windows bootstrap expects this format. To test the exact packages intended for a stable `1.0.0`, use the unpublished installer artifacts for that version. A published numeric testing release already owns its tag. A suffixed version such as `1.0.0rc1` is rejected at preflight.
+For 1.0.x the official installer set takes a numeric version on both channels. The distributed Windows bootstrap expects this format and installs the latest stable release on a fresh machine. Use the complete Windows ZIP for a particular testing candidate. To test the exact packages intended for a stable `1.0.0`, use the unpublished installer artifacts for that version. A published numeric testing release already owns its tag. A suffixed version such as `1.0.0rc1` is rejected at preflight.
 
 <a id="contratto-scientifico-della-0850"></a>
 

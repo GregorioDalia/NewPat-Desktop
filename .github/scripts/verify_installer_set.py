@@ -1,6 +1,6 @@
 """Verify a Windows/Linux review build without authorizing publication."""
 
-from release_layout import source_path, uses_newpat_layout
+from release_layout import gui_contract, is_release_1_0, source_path, uses_newpat_layout
 
 import argparse
 import hashlib
@@ -48,9 +48,9 @@ def require(condition, message):
 
 
 def installation_checks(version):
-    require(isinstance(version, str) and re.fullmatch(
-        r"0\.[6789]\.[0-9]+(?:(?:a|b|rc)[0-9]+)?", version),
-        "This review contract supports NewPat 0.6 through 0.9")
+    require(gui_contract(version) or isinstance(version, str) and re.fullmatch(
+        r"0\.[678]\.[0-9]+(?:(?:a|b|rc)[0-9]+)?", version),
+        "This review contract supports NewPat 0.6 through 0.9 and numeric 1.0.x")
     require(not version.startswith("0.8.") or (re.fullmatch(r"0\.8\.[0-9]+", version) and int(version.split(".")[2]) >= 2),
             "The official 0.8 review contract starts at 0.8.2")
     checks = INSTALLATION_CHECKS | (WORKFLOW_INSTALLATION_CHECKS if not version.startswith("0.6.") else set())
@@ -65,7 +65,7 @@ def installation_checks(version):
 
 def requires_reliability_evidence(version):
     match = re.fullmatch(r"0\.7\.([0-9]+)(?:(?:a|b|rc)[0-9]+)?", version)
-    return version.startswith(("0.8.", "0.9.")) or bool(match and int(match.group(1)) >= 2)
+    return is_release_1_0(version) or version.startswith(("0.8.", "0.9.")) or bool(match and int(match.group(1)) >= 2)
 
 
 def requires_windows_audit(version):
@@ -160,7 +160,7 @@ def verify_dependency_check(evidence, manifest, manifest_bytes, package_record):
         "The dependency check must use a pinned Ubuntu 24.04 image")
     packages = evidence.get("dependency_packages")
     expected_packages = {"python3.12", "docker.io", "docker-compose-v2", "newpat-desktop"}
-    if str(manifest.get("version", "")).startswith("0.9."):
+    if gui_contract(manifest.get("version")):
         expected_packages |= {"python3-gi", "gir1.2-gtk-3.0", "gir1.2-webkit2-4.1"}
     require(isinstance(packages, dict)
             and set(packages) == expected_packages

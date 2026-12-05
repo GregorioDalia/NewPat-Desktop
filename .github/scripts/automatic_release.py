@@ -1,6 +1,5 @@
 """Publish a committed acceptance after its main-branch CI succeeds."""
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -79,77 +78,23 @@ def existing_release(version, *, fetch=fetch_json):
 
 def publication_arguments(record, existing):
     channel = release_channel(record["version"], record)
-    if existing is not None and existing.get("draft") is False:
-        publisher.require(existing.get("tag_name") == "v" + record["version"]
-                          and existing.get("target_commitish") == record["source_commit"]
-                          and existing.get("prerelease") == (channel == "testing"),
-                          "An existing public release conflicts with this acceptance")
-        publisher.check_tag("v" + record["version"], record["source_commit"], required=True)
-        version = record["version"]
-        expected = {
-            "NewPat-Setup.exe": "windows_installer_sha256",
-            publisher.windows_complete_filename(version): "windows_zip_sha256",
-            f"NewPat-{version}-Windows-payload.zip": "windows_payload_sha256",
-            publisher.windows_testing_filename(version): "windows_testing_sha256",
-            f"newpat-desktop_{version}_amd64.deb": "linux_installer_sha256",
-            f"NewPat-{version}-macos-arm64.pkg": "macos_arm64_installer_sha256",
-            f"NewPat-{version}-macos-x86_64.pkg": "macos_x86_64_installer_sha256",
-            "installer-manifest.json": "installer_manifest_sha256",
-            f"newpat-scientific-runtime-{version}-amd64.tar.gz": "scientific_archive_sha256",
-            "qualification-evidence.zip": "qualification_evidence_sha256",
-        }
-        assets = existing.get("assets") or []
-        publisher.require(all(isinstance(asset.get("name"), str)
-                              and not asset["name"].casefold().startswith("nipat")
-                              for asset in assets),
-                          "A release asset uses the retired product name")
-        if publisher.requires_gui_prerelease(version):
-            publisher.require("windows_testing_sha256" in record,
-                              "Acceptance is missing the Windows testing entrypoint digest")
-        digests = {asset["name"]: asset.get("digest") for asset in assets if asset.get("state") == "uploaded"}
-        publisher.require(len(digests) == len(assets)
-                          and all(digests.get(name) == "sha256:" + record[field]
-                                  for name, field in expected.items() if field in record),
-                          "An existing public release differs from the accepted asset bytes")
-        if publisher.requires_windows_bootstrap(version):
-            # A retry must not declare success when the entry point for the
-            # online setup is missing or points to another payload/source.
-            publisher.require("windows_payload_sha256" in record,
-                              "Acceptance is missing the desktop payload digest")
-            by_name = {asset["name"]: asset for asset in assets}
-            publisher.require(not ({publisher.WINDOWS_BOOTSTRAP_UPDATE_MANIFEST,
-                                    publisher.WINDOWS_ZIP_UPDATE_MANIFEST} & by_name.keys()),
-                              "An incompatible Windows feed is present")
-            for filename, platform, feed in (
-                (f"NewPat-{version}-Windows-payload.zip", "windows-bootstrap-x86_64",
-                 publisher.windows_feed_filename("bootstrap", version)),
-                (publisher.windows_complete_filename(version), "windows-zip-x86_64",
-                 publisher.windows_feed_filename("zip", version)),
-            ):
-                asset = by_name.get(filename, {})
-                size = asset.get("size")
-                publisher.require(type(size) is int and 0 < size < publisher.MAX_ASSET_BYTES,
-                                  "Existing payload has invalid size metadata")
-                entry = {"platform": platform, "name": filename, "size": size,
-                         "sha256": digests[filename].removeprefix("sha256:"),
-                         "url": f"https://github.com/{publisher.REPO}/releases/download/v{version}/{filename}"}
-                document = {
-                    "schema_version": 1, "product": "newpat-desktop", "version": version,
-                    "release_tag": "v" + version, "channel": channel,
-                    "source_commit": record["source_commit"], "minimum_updater_version": publisher.WINDOWS_PACKAGE_GENERATION,
-                    "assets": [entry],
-                    "release_notes_url": f"https://github.com/{publisher.REPO}/releases/tag/v{version}",
-                }
-                raw = (json.dumps(document, indent=2) + "\n").encode("utf-8")
-                publisher.require(digests.get(feed) == "sha256:" + hashlib.sha256(raw).hexdigest(),
-                                  "Existing Windows update feed differs from the accepted payload")
-        return None
-    args = ["--operation", "prepare-and-publish", "--run-id", str(record["build_run_id"]),
-            "--source-commit", record["source_commit"], "--channel", channel]
+    operation = "prepare-and-publish"
+    identity = []
     if existing is not None:
-        publisher.require(type(existing.get("id")) is int and existing["id"] > 0, "Invalid existing draft ID")
-        args.extend(("--draft-release-id", str(existing["id"])))
-    return args
+        publisher.require(type(existing.get("id")) is int and existing["id"] > 0
+                          and type(existing.get("draft")) is bool, "Invalid existing release")
+        if existing["draft"]:
+            identity = ["--draft-release-id", str(existing["id"])]
+        else:
+            publisher.require(existing.get("tag_name") == "v" + record["version"]
+                              and existing.get("target_commitish") == record["source_commit"]
+                              and existing.get("prerelease") == (channel == "testing"),
+                              "An existing public release conflicts with this acceptance")
+            # Verify against the same staged inventory as initial publication.
+            operation = "verify-public"
+            identity = ["--release-id", str(existing["id"])]
+    return ["--operation", operation, "--run-id", str(record["build_run_id"]),
+            "--source-commit", record["source_commit"], "--channel", channel, *identity]
 
 
 def main():
@@ -179,10 +124,7 @@ def main():
         publisher.require(publisher.source_bytes(current, path) == publisher.source_bytes(revision, path),
                           "The accepted publication record changed while queued")
         args = publication_arguments(record, existing_release(record["version"]))
-        if args is None:
-            print(f"Release {record['version']} is already public from the accepted source.")
-        else:
-            publisher.main(args)
+        publisher.main(args)
 
 
 if __name__ == "__main__":

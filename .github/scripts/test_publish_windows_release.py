@@ -527,6 +527,35 @@ class ReleaseGuards(unittest.TestCase):
         for entry in windows_linux["assets"] + macos["assets"]:
             self.assertEqual(entry["sha256"], hashes[entry["name"]])
 
+    def test_10_update_feeds_identify_every_package_and_reject_a_missing_one(self):
+        for version, channel in (("1.0.0", "testing"), ("1.0.0", "stable"), ("1.0.1", "stable")):
+            with self.subTest(version=version, channel=channel):
+                output = self.root / (version + "-" + channel)
+                output.mkdir()
+                names = {"windows": "NewPat-Setup.exe", "linux": f"newpat-desktop_{version}_amd64.deb",
+                         "windows_zip": f"NewPat-{version}-Windows-complete.zip",
+                         "windows_payload": f"NewPat-{version}-Windows-payload.zip",
+                         "macos_arm64": f"NewPat-{version}-macos-arm64.pkg",
+                         "macos_x86_64": f"NewPat-{version}-macos-x86_64.pkg"}
+                manifest = {"version": version, "source_commit": COMMIT, "release_tag": "v" + version}
+                installer_set = {"version": version, "source_commit": COMMIT}
+                for key, name in names.items():
+                    path = output / name
+                    path.write_bytes(name.encode())
+                    installer_set[key] = {"file": name, "sha256": publisher.sha256(path)}
+                publisher.write_update_manifest(output, manifest, installer_set, channel)
+                advertised = {}
+                for feed in output.glob("update-manifest*.json"):
+                    record = json.loads(feed.read_bytes())
+                    self.assertEqual((record["version"], record["channel"]), (version, channel))
+                    advertised.update({item["name"]: item["sha256"] for item in record["assets"]})
+                self.assertEqual(advertised, {name: installer_set[key]["sha256"] for key, name in names.items()})
+                for key in names:
+                    incomplete = installer_set.copy()
+                    del incomplete[key]
+                    with self.subTest(missing=key), self.assertRaisesRegex(ValueError, "Missing verified installer"):
+                        publisher.write_update_manifest(output, manifest, incomplete, channel)
+
     def test_diagnostic_release_keeps_testing_channel_and_exact_installer_identities(self):
         parts = self.multiplatform_fixture("0.8.5")
         with patch.object(parts[-2], "verify_baseline", return_value={"vendored_r_sources_unchanged": True}):
@@ -1300,7 +1329,8 @@ class ReleaseGuards(unittest.TestCase):
         command.assert_not_called()
         create.assert_not_called()
 
-    def run_single_pass_publication(self, *, tamper=None, qualification_error=False, upload_error=False, decision=None):
+    def run_single_pass_publication(self, *, tamper=None, qualification_error=False, upload_error=False, decision=None,
+                                    retry=False):
         """Exercise main, package qualification and both phases with a fake remote."""
         linux, evidence, actual, validator, record = self.multiplatform_fixture()
         if decision is not None:
@@ -1405,6 +1435,11 @@ class ReleaseGuards(unittest.TestCase):
             phases = stack.enter_context(patch.object(publisher, "process_release", wraps=publisher.process_release))
             try:
                 publisher.main()
+                if retry:
+                    from automatic_release import publication_arguments
+                    self.assertCountEqual(state["downloads"], fixtures)
+                    state["downloads"].clear()
+                    publisher.main(publication_arguments(record, state["release"]))
             finally:
                 state.update(set_verifications=verify_set.call_count, bundle_verifications=verify_bundle.call_count,
                              phases=[call.args[0] for call in phases.call_args_list])
@@ -1417,6 +1452,13 @@ class ReleaseGuards(unittest.TestCase):
         self.assertEqual(self.single_pass["phases"], ["prepare", "publish"])
         self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
         self.assertFalse(self.single_pass["release"]["draft"])
+
+    def test_public_retry_reconstructs_the_complete_accepted_set_with_no_second_write(self):
+        self.run_single_pass_publication(retry=True)
+        self.assertEqual(self.single_pass["phases"], ["prepare", "publish", "verify-public"])
+        self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
+        self.assertEqual(self.single_pass["set_verifications"], 2)
+        self.assertEqual(self.single_pass["bundle_verifications"], 2)
 
     def test_single_pass_does_not_prepare_or_publish_failed_qualification(self):
         with self.assertRaisesRegex(ValueError, "Qualification mismatch"):
@@ -1520,15 +1562,17 @@ class ReleaseGuards(unittest.TestCase):
                 create.assert_not_called()
 
     def test_publish_promotes_only_verified_stable_draft_to_latest(self):
-        for channel in ("testing", "stable"):
+        for version, channel in (("0.6.0", "testing"), ("0.6.0", "stable"), ("1.0.0", "testing"),
+                                 ("1.0.0", "stable"), ("1.0.1", "stable")):
             files, prepared = self.prepared_draft(channel)
+            prepared["tag_name"] = "v" + version
             published = dict(prepared, draft=False)
             responses = [prepared, published] + ([published] if channel == "stable" else [])
-            with self.subTest(channel=channel), patch.object(publisher, "current_latest", return_value=None), \
+            with self.subTest(version=version, channel=channel), patch.object(publisher, "current_latest", return_value=None), \
                     patch.object(publisher, "api", side_effect=responses) as api, \
                     patch.object(publisher, "check_tag") as tag, \
                     patch.object(publisher, "command") as command, patch.object(publisher, "create_draft") as create:
-                result = publisher.process_release("publish", files, COMMIT, "v0.6.0", "0.6.0",
+                result = publisher.process_release("publish", files, COMMIT, "v" + version, version,
                                                    "reviewed notes", self.root, channel=channel, draft_id="42")
             self.assertFalse(result["draft"])
             command.assert_called_once_with("gh", "api", f"repos/{publisher.REPO}/releases/42",
@@ -1537,7 +1581,7 @@ class ReleaseGuards(unittest.TestCase):
             self.assertEqual(payload, {"draft": False, "prerelease": channel == "testing",
                                        "make_latest": "true" if channel == "stable" else "false"})
             self.assertEqual(api.call_args.args[0], "releases/latest" if channel == "stable" else "releases/42")
-            tag.assert_called_with("v0.6.0", COMMIT, required=True)
+            tag.assert_called_with("v" + version, COMMIT, required=True)
             create.assert_not_called()
 
     def test_latest_lookup_distinguishes_first_release_from_api_failure(self):
