@@ -62,7 +62,7 @@ The container supplies R, samtools, model scripts, adapters and orchestration. T
 
 Both scientific reports are required and must identify the same immutable image. Upstream reference fixtures stay in tests. Apple Silicon additionally requires the Linux ARM64 image and its native oracle results. The full installer job binds the Mac package to the ARM build record and to the source inventory shared with the other platforms.
 
-For source changes selected for native parity, `required` verifies that the two native runs completed their comparison on the same revision as source CI. A failed, cancelled or skipped comparison blocks the merge when selected. Ordinary guide edits keep their documentation checks. The release-branch Apple Silicon preview verifies the contents of the PKG and provides the candidate for testing. First installation and launch on a Mac require separate observations.
+For source changes selected for native parity, `required` verifies that the two native runs completed their comparison on the same revision as source CI. A failed, cancelled or skipped comparison blocks the merge when selected. On a PR from a `release/` branch the selector also checks the Mac builder's `distribution-files.txt` allowlist. Changing a shipped input, including a guide or the installation profile, builds and verifies the Apple Silicon preview PKG. On ordinary development branches, guide edits retain the documentation checks. An acceptance-record-only change retains its existing acceptance verification. First installation and launch on a Mac require separate observations.
 
 ## Installer construction
 

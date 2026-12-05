@@ -23,6 +23,7 @@ jobs:
     outputs:
       source_commit: ${{ steps.source.outputs.source_commit }}
       native_parity: ${{ steps.select.outputs.native_parity }}
+      package_preview: ${{ steps.select.outputs.package_preview }}
       run_checks: ${{ steps.ownership.outputs.run_checks }}
       duplicate_pr: ${{ steps.ownership.outputs.duplicate_pr }}
       ownership_reason: ${{ steps.ownership.outputs.ownership_reason }}
@@ -56,7 +57,10 @@ jobs:
           CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
           CI_HEAD: ${{ steps.source.outputs.source_commit }}
           CI_EVENT: ${{ github.event_name }}
-        run: python .github/scripts/ci_changes.py --base "$CI_BASE" --head "$CI_HEAD" --event "$CI_EVENT" --output "$GITHUB_OUTPUT"
+          CI_PACKAGE_PREVIEW: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/') }}
+        run: >-
+          python .github/scripts/ci_changes.py --base "$CI_BASE" --head "$CI_HEAD" --event "$CI_EVENT"
+          --package-preview "$CI_PACKAGE_PREVIEW" --output "$GITHUB_OUTPUT"
 
   acceptance:
     needs: changes
@@ -576,7 +580,7 @@ jobs:
     if: needs.changes.outputs.run_checks == 'true' && needs.changes.outputs.native_parity == 'true'
     uses: ./.github/workflows/native-scientific-parity.yml
     with:
-      comparison_only: ${{ github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release/') }}
+      comparison_only: ${{ needs.changes.outputs.package_preview != 'true' }}
 
   required:
     # Branch protection requires this stable job name, including documentation-only PRs.

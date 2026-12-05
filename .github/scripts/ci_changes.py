@@ -5,9 +5,12 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 from native_evidence import SUPPORT as NATIVE_SUITE_SUPPORT
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.distribution_support import source_files
 
 LAYERS = ("client", "scientific", "runtime", "packaging")
 ACCEPTANCE_PATH = re.compile(r"\.github/release-acceptance/v[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+)?\.json")
@@ -82,10 +85,16 @@ NATIVE_PREFIXES = ("docker/scientific-runtime/", "scientific/", "src/newpat_scie
                    "tests/fixtures/", "tests/test_native_r_", "installer/macos/")
 
 
-def requires_native_parity(paths):
+def requires_native_parity(paths, *, package_preview=False):
     # changed_paths includes both names on a rename; an unavailable diff must still qualify.
-    return not paths or any(path in NATIVE_FILES or (path.startswith(NATIVE_PREFIXES) and not is_documentation(path))
-                            for path in paths)
+    if not paths or any(path in NATIVE_FILES or (path.startswith(NATIVE_PREFIXES) and not is_documentation(path))
+                        for path in paths):
+        return True
+    if not package_preview or acceptance_only(paths):
+        return False
+    # The release-branch preview builds a PKG with every file from the shipping allowlist.
+    project = Path.cwd()
+    return not set(paths).isdisjoint(path.relative_to(project).as_posix() for path in source_files(project))
 
 
 def affects_scientific(path):
@@ -189,12 +198,13 @@ def main():
     parser.add_argument("--base", default="")
     parser.add_argument("--head", required=True)
     parser.add_argument("--event", required=True)
+    parser.add_argument("--package-preview", choices=("true", "false"), default="false")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     paths = changed_paths(args.base, args.head)
     manual = args.event == "workflow_dispatch"
     decision, reason = select_layers(paths, force=manual)
-    parity = manual or requires_native_parity(paths)
+    parity = manual or requires_native_parity(paths, package_preview=args.package_preview == "true")
     desktop, caller_smoke = desktop_checks(paths, decision)
     metadata = acceptance_only(paths) and args.event != "workflow_dispatch"
     records = []
@@ -208,6 +218,7 @@ def main():
         for name, selected in decision.items():
             handle.write(f"{name}={str(selected).lower()}\n")
         handle.write(f"native_parity={str(parity).lower()}\n")
+        handle.write(f"package_preview={args.package_preview}\n")
         handle.write(f"desktop_scope={desktop}\n")
         handle.write(f"caller_smoke={str(caller_smoke).lower()}\n")
         handle.write(f"reason={reason}\n")
