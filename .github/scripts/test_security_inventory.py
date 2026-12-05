@@ -27,6 +27,31 @@ def docker_tar():
 
 
 class ScientificScanInputTests(unittest.TestCase):
+    def test_incomplete_scan_fails_the_monitoring_job_and_retains_diagnostics(self):
+        workflow = (Path(__file__).resolve().parents[1] / "workflows/security-monitoring.yml").read_text()
+        steps = workflow.split("      - name: ")
+        scan = next(step for step in steps if "id: scan" in step)
+        upload = next(step for step in steps if "uses: actions/upload-artifact@" in step)
+        summary = next(step for step in steps if "GITHUB_STEP_SUMMARY" in step)
+        self.assertNotIn("continue-on-error:", scan)
+        self.assertIn("run: python .github/scripts/security_inventory.py", scan)
+        self.assertIn("if: always()", upload)
+        self.assertIn("build/security-report/*.json", upload)
+        self.assertIn("if: always()", summary)
+        self.assertIn("steps.scan.outcome", summary)
+
+    def test_unavailable_release_inputs_leave_a_failed_summary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "report"
+            with patch.object(security.release, "release_inputs", side_effect=OSError("inputs unavailable")), \
+                    patch("sys.argv", ["security_inventory.py", "--output-dir", str(output)]), \
+                    self.assertRaisesRegex(OSError, "inputs unavailable"):
+                security.main()
+            summary = json.loads((output / "security-summary.json").read_text())
+            self.assertEqual(summary["status"], "failed")
+            self.assertEqual(summary["error"]["message"], "inputs unavailable")
+            self.assertEqual(summary["archives"], {})
+
     def test_real_gzip_is_unwrapped_as_plain_tar_without_extracting_members(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -75,8 +100,9 @@ class ScientificScanInputTests(unittest.TestCase):
             self.assertEqual(list(root.iterdir()), [source])
 
     def test_report_passes_plain_tar_to_syft_and_preserves_published_identity(self):
-        for fail_scanner in (False, True):
-            with self.subTest(fail_scanner=fail_scanner), tempfile.TemporaryDirectory() as temporary:
+        for outcome in ("clean", "findings", "database-unavailable"):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temporary:
+                complete = outcome != "database-unavailable"
                 output = Path(temporary) / "report"
                 raw = docker_tar()
                 compressed = gzip.compress(raw)
@@ -99,24 +125,29 @@ class ScientificScanInputTests(unittest.TestCase):
                         target = Path(command[1].removeprefix("docker-archive:"))
                         scanned.append(target)
                         self.assertEqual(target.read_bytes(), raw)
-                        if fail_scanner:
-                            raise subprocess.CalledProcessError(1, command)
-                    destination.write_text(json.dumps({"matches": [], "descriptor": {"db": {}}}))
+                    if not complete and destination.name == "wsl.grype.json":
+                        raise subprocess.CalledProcessError(1, command)
+                    matches = [{"id": "test-association"}] if outcome == "findings" else []
+                    destination.write_text(json.dumps({"matches": matches, "descriptor": {"db": {}}}))
 
                 with patch.object(security.release, "release_inputs", side_effect=fetch_inputs), \
                         patch.object(security, "install_tool", side_effect=lambda name, _: Path(name)), \
                         patch.object(security, "run_to_file", side_effect=scanner), \
                         patch.object(security.subprocess, "run") as docker, \
                         patch("sys.argv", ["security_inventory.py", "--output-dir", str(output)]):
-                    if fail_scanner:
+                    if not complete:
                         with self.assertRaises(subprocess.CalledProcessError):
                             security.main()
                     else:
                         security.main()
                 summary = json.loads((output / "security-summary.json").read_text())
-                self.assertEqual(summary["status"], "failed" if fail_scanner else "completed")
+                self.assertEqual(summary["status"], "completed" if complete else "failed")
                 self.assertEqual(summary["release"]["files"]["scientific_image"]["sha256"], expected_hash)
-                self.assertEqual(set(summary["archives"]), set() if fail_scanner else {"scientific", "wsl"})
+                expected_archives = {"scientific", "wsl"} if complete else {"scientific"}
+                self.assertEqual(set(summary["archives"]), expected_archives)
+                self.assertTrue((output / "scientific.grype.json").is_file())
+                for archive in summary["archives"].values():
+                    self.assertEqual(archive["candidate_associations"], 1 if outcome == "findings" else 0)
                 self.assertEqual((output / "inputs/scientific.tar.gz").read_bytes(), compressed)
                 self.assertEqual(len(scanned), 1)
                 self.assertFalse(scanned[0].exists())
