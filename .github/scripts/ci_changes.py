@@ -93,7 +93,7 @@ def requires_native_parity(paths, *, package_preview=False):
     if not package_preview or acceptance_only(paths):
         return False
     # The release-branch preview builds a PKG with every file from the shipping allowlist.
-    project = Path.cwd()
+    project = Path.cwd().resolve()
     return not set(paths).isdisjoint(path.relative_to(project).as_posix() for path in source_files(project))
 
 

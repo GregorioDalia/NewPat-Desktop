@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SPEC = importlib.util.spec_from_file_location("ci_changes", Path(__file__).with_name("ci_changes.py"))
@@ -123,6 +124,17 @@ class ScientificSelection(unittest.TestCase):
         selected = self.selection(package_preview=True)
         self.assertEqual(selected["acceptance_only"], "true")
         self.assertEqual(selected["native_parity"], "false")
+
+    def test_release_preview_compares_canonical_checkout_paths(self):
+        profile = "installer/windows/install-profile.json"
+        self.write("distribution-files.txt", f"distribution-files.txt\n{profile}\n")
+        self.write(profile, "{}")
+        # A Windows short path and its expanded path refer to the same checkout.
+        # Keep a portable, noncanonical spelling for the same condition here.
+        alias = self.root / "installer" / ".."
+        with patch.object(Path, "cwd", return_value=alias):
+            self.assertTrue(changes.requires_native_parity([profile], package_preview=True))
+            self.assertFalse(changes.requires_native_parity(["docs/internal.md"], package_preview=True))
 
     def test_guide_and_shipped_readmes_use_the_documentation_job(self):
         for path in ("docs/archive/guide.md", "docs/WORKFLOW_CONTRACT.md", "engine/README.md",
