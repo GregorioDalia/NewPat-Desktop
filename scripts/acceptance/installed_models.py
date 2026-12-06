@@ -17,7 +17,7 @@ import shutil
 from statistics import mean, median
 
 
-EPSILON = {"SNP": .001, "DNP": .0000892303778101497}
+EPSILON = {"SNP": .001, "DNP": .00008923}
 SUMMARY = {"cpi": "Summary_FetalFraction_CPI.csv", "cpin": "Summary_Postnatal_CPI.txt",
            "contamination": "contamination_summary.txt"}
 COMMON_PARAMETERS = {
@@ -143,6 +143,8 @@ def fetal_sex_cases(fixture, combined_dir=None):
 
 
 PRENATAL_FIXTURE_DIGEST = "e8cec0cf076d6c44825447cf3179f2e8ec32a4cc11da9ba68914671053e39608"
+# Reproduce the upstream 20-marker examples at their original mismatch weights.
+PRENATAL_EXAMPLE_EPSILON = {"SNP": .001, "DNP": .0000892303778101497}
 PRENATAL_INPUTS = ("MotherA1.txt", "FatherA1.txt", "population_frequencies.txt", "markers.txt")
 
 
@@ -189,7 +191,8 @@ def prenatal_example_cases(fixture):
         inputs = fixture / "inputs" / marker
         cases.append({"id": "prenatal-cpi-" + marker.lower(), "category": "model", "mode": "auto",
                       "args": ["cpi", "--input-dir", inputs, "--pairs", "A1:A1", "--popfreq",
-                               inputs / "population_frequencies.txt", "--panel", inputs / "markers.txt"],
+                               inputs / "population_frequencies.txt", "--panel", inputs / "markers.txt",
+                               "--err-const", str(PRENATAL_EXAMPLE_EPSILON[marker])],
                       "validate": partial(check_prenatal_example, fixture=fixture, marker=marker)})
     return cases
 

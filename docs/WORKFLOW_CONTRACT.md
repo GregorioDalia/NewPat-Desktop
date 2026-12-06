@@ -69,11 +69,11 @@ Single-module native requests combine local IDs with filename prefixes. For exam
 | `panel` | One object with `label: ""` and the panel `path` |
 | `named` | One or more objects, each with a nonempty `label` and a `path` |
 
-Cutoff labels must be unique. Commas, `=`, control characters and leading or trailing whitespace are invalid. Optional `err_const` overrides the error constant for the selected marker type and must be in `(0, 1]`. The configurable defaults are `err_const_snp = 0.001` and `err_const_dnp = 0.0000892303778101497`. Both exclude zero.
+Cutoff labels must be unique. Commas, `=`, control characters and leading or trailing whitespace are invalid. Optional `err_const` overrides the error constant for the selected marker type and must be in `(0, 1]`. The configurable defaults are `err_const_snp = 0.001` and `err_const_dnp = 0.00008923`. Both exclude zero.
 
 ## Example: DNPcall, Contamination and CPI
 
-This plan calls two BAMs once and passes the resulting counts to both downstream analyses. Contamination estimation leaves the CPI input intact. `validate-plan` accepts the example without any data files. Execution requires the inputs mounted at the listed paths, the FASTA indexes and a new destination directory.
+This plan calls two BAMs once. Contamination receives the alleged father’s counts. Prenatal CPI receives both sets of counts. The desktop and CLI select these inputs from the family roles for each SNP or DNP branch. With postnatal CPI they select all members of each trio, with shared samples included once. A branch running Contamination alone uses all its selected samples. The engine executes the explicit table references in the plan. `validate-plan` accepts the example without any data files. Execution requires the inputs mounted at the listed paths, the FASTA indexes and a new destination directory.
 
 ```json
 {
@@ -106,7 +106,6 @@ This plan calls two BAMs once and passes the resulting counts to both downstream
       "workflow": "contamination",
       "inputs": {
         "samples": [
-          {"step": "dnp", "output": "dnp-tables", "sample": "cfDNA_a"},
           {"step": "dnp", "output": "dnp-tables", "sample": "paternal_a"}
         ],
         "panel": "/workspace/inputs/dnp.tsv"
@@ -127,7 +126,7 @@ This plan calls two BAMs once and passes the resulting counts to both downstream
         "popfreq": "/workspace/inputs/popfreq.tsv",
         "cutoffs": []
       },
-      "parameters": {"err_const": 0.0000892303778101497, "cutoff_mode": "all"}
+      "parameters": {"err_const": 0.00008923, "cutoff_mode": "all"}
     }
   ]
 }

@@ -262,7 +262,7 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
                                   set(ExecutionOptions.__dataclass_fields__))}
     execution = ExecutionOptions(**execution_values)
     plan, _mounts, files, mapping, analyses = build_analysis_plan(
-        layout=layout, caller=caller, analyses=[], **inputs)
+        layout=layout, caller=caller, analyses=[], language=language, **inputs)
     if inputs["samples"] and inputs["reference"] and not reference_id:
         fasta = inputs["reference"]
         fai = Path(str(fasta) + ".fai")

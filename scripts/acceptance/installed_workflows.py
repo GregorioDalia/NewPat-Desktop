@@ -249,7 +249,7 @@ def check_positive_cpi(parent, *, contamination, snp, cutoffs, oracle_dir=None):
         for field in ("N_sites_mother", "N_sites_father"):
             number(row[field], 1 if first else 3, field)
         for field, expected in (("Median_fetal_fraction_raw", .08), ("Median_fetal_fraction_percent", 8),
-                                ("Error_constant", .0000892303778101497), ("Min_fetal_reads", 2)):
+                                ("Error_constant", .00008923), ("Min_fetal_reads", 2)):
             number(row[field], expected, field)
         for field in ("Max_logCPI", "Min_logCPI", "Median_logCPI", "Mean_logCPI", "CPI_medianFF"):
             number(row[field], .301 if first else .903, field)
@@ -262,11 +262,9 @@ def check_positive_cpi(parent, *, contamination, snp, cutoffs, oracle_dir=None):
         executed = next(step for step in state["steps"] if step["id"] == "contamination")
         summary = {row["individuo"]: row for row in table(root / executed["artifacts"]["summary"]["path"])}
         mapped = {item["sample"]: item for item in executed["artifacts"]["contamination-tables"]}
-        require(len(summary) == len(mapped) == 2, "Catena positiva: campioni Contamination persi")
-        mother = summary[mapped["sample_0001"]["native_name"]]
+        require(set(mapped) == {"sample_0002"} and set(summary) == {mapped["sample_0002"]["native_name"]},
+                "Contamination prenatale: attesa solo la stima del presunto padre")
         father = summary[mapped["sample_0002"]["native_name"]]
-        for field, expected in (("informative_sites", 3), ("mean_contamination", .04), ("sd_contamination", 0)):
-            number(mother[field], expected, "Contamination positiva " + field)
         require(father["informative_sites"] == "0" and father["mean_contamination"] == father["sd_contamination"] == "NA",
                 "Contamination: il padre eterozigote deve avere zero siti informativi")
     for path in (root / "steps/cpi/output/plots").glob("*.pdf"):
@@ -334,7 +332,7 @@ def check_imported_tables(parent):
                             ("Median_fetal_fraction_raw", .06), ("Median_fetal_fraction_percent", 6),
                             ("Max_logCPI", 1.301), ("Min_logCPI", .301), ("Median_logCPI", .602),
                             ("Mean_logCPI", .735), ("CPI_medianFF", .602),
-                            ("Error_constant", .0000892303778101497), ("Min_fetal_reads", 2)):
+                            ("Error_constant", .00008923), ("Min_fetal_reads", 2)):
         number(rows[0][field], expected, "Import CPI " + field)
     curves = list((output / "curves").glob("*.tsv"))
     require(len(curves) == 1, "Import: curva mancante o duplicata")

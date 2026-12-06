@@ -111,6 +111,12 @@ class FiveModuleClientTests(unittest.TestCase):
                             marker = step["parameters"]["marker_type"]
                             self.assertTrue(step["id"].startswith(marker.lower() + "_"))
                             self.assertEqual(step["parameters"]["scientific_settings"], normalize_settings(step["workflow"]))
+                            if step["workflow"] == "contamination":
+                                expected = (["Mother", "Father", "Child"] if "cpin" in subset else
+                                            ["Father"] if "cpi" in subset else ["Plasma", "Mother", "Father", "Child"])
+                                prefix = marker.lower() + "_" if caller == "tables" else ""
+                                self.assertEqual([ref["sample"] for ref in step["inputs"]["samples"]],
+                                                 [prefix + subject for subject in expected])
                         self.assertEqual(self.runner.records[-1][1]["bundled_workflow"], "workflow-plan-all")
                         self.assertTrue(all(item["read_only"] for item in self.runner.records[-1][1]["mounts"].mappings))
                         self.assertEqual(len(self.runner.calls), len(self.runner.records))

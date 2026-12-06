@@ -216,7 +216,7 @@ def check_uncovered_dnp_locus(identifier: str, root: Path, inputs: Path, *, run_
             "mother": {"step": "dnp", "output": "dnp-tables", "sample": "maternal"},
             "father": {"step": "dnp", "output": "dnp-tables", "sample": "paternal"}}],
             "popfreq": "/inputs/population.tsv", "cutoffs": []},
-            "parameters": {"cutoff_mode": "all", "err_const": 0.0000892303778101497}},
+            "parameters": {"cutoff_mode": "all", "err_const": 0.00008923}},
     ]}
     results = root / "DNP zero coverage results"
     write_request(results, plan)

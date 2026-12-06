@@ -291,16 +291,54 @@ class NativeCallerOracle(unittest.TestCase):
                                             (orphan.contig, orphan.pos): orphan.reads[:orphan_count],
                                             (low_q.contig, low_q.pos): ()})
 
-    def test_phred_zero_preserves_impossible_genotype_likelihoods(self):
+    def test_imported_snp_phred_zero_preserves_impossible_genotype_likelihoods(self):
+        # An imported single-sample pileup may contain independent observations at Q0.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            loci = [Locus("matrixA", 15, "A", "G", (Read("A", (0,)), Read("G", (0,)))),
+                    Locus("matrixA", 35, "A", "G", (Read("A", (0,)),)),
+                    Locus("matrixA", 55, "A", "G", ())]
+            sources = write_fixture(root, loci)
+            bam, _, reference = sources
+            pileup = root / "external.pileup"
+            pileup.write_bytes(subprocess.check_output(
+                ["samtools", "mpileup", "-B", "-Q", "0", "-f", reference, "--output-QNAME", bam],
+                stderr=subprocess.PIPE))
+            self.run_and_check(1, root / "zero", sources, loci, {"min_base_quality": 0}, imported=pileup)
+
+    def test_overlapping_pair_counts_once_or_is_refused_before_acquisition(self):
         for width in (1, 2):
             with self.subTest(width=width), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                ref, alt = "AC"[:width], "GT"[:width]
-                zero = (0,) * width
-                # With one REF and one ALT at Q0, both homozygotes have log(0).
-                # With REF alone only the ref homozygote is impossible.
-                loci = [Locus("matrixA", 15, ref, alt, (Read(ref, zero), Read(alt, zero))),
-                        Locus("matrixA", 35, ref, alt, (Read(ref, zero),)),
-                        Locus("matrixA", 55, ref, alt, ())]
-                self.run_and_check(width, root / "zero", write_fixture(root, loci), loci,
-                                   {"baq": False, "min_base_quality": 0})
+                locus = Locus("chr1", 23, "A" * width, "G" * width, ())
+                bam, panel, reference = write_fixture(root, [locus])
+                sequence = reference.read_text().splitlines()[1]
+                sam = root / "pair.sam"
+                with sam.open("w") as stream:
+                    stream.write(f"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:{len(sequence)}\n")
+                    for flag, start, mate, span in ((99, 1, 6, 32), (147, 6, 1, -32)):
+                        stream.write(f"pair\t{flag}\tchr1\t{start}\t60\t27M\t=\t{mate}\t{span}\t"
+                                     f"{sequence[start-1:start+26]}\t{'I' * 27}\n")
+                subprocess.run(["samtools", "view", "-b", "-o", bam, sam], check=True, capture_output=True)
+                subprocess.run(["samtools", "index", bam], check=True, capture_output=True)
+                workflow = "snp-call" if width == 1 else "dnp-call"
+                fields = (dict(mode="bam", pileup=None, bam=str(bam)) if width == 1 else
+                          dict(samples=[{"sample_id": bam.stem, "path": str(bam)}], parallel=False))
+                for label, settings in (("default", {}), ("both_mates", {"count_overlaps": True}),
+                                        ("zero_quality", {"min_base_quality": 0})):
+                    destination = root / label
+                    result = execute_workflow(workflow, destination, panel=str(panel), reference=str(reference),
+                                              scientific_settings=settings, **fields)
+                    if settings:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("QNAME", result.stderr)
+                        self.assertIn("min_base_quality", result.stderr)
+                        self.assertIn("count_overlaps", result.stderr)
+                        self.assertFalse((destination / "work").exists())
+                        self.assertFalse((destination / "output").exists())
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        name = ("SNPcall_output.txt" if width == 1 else
+                                "individual_outputs/full_output_sample_0001.txt")
+                        row, = table(destination / "output" / name)
+                        self.assertEqual((row["N_REF"], row["N_ALT"], row["GT"]), ("1", "0", "0/0"))

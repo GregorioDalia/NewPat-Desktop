@@ -47,6 +47,15 @@ class InputModeTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path
 
+    def test_direct_call_rejects_unsafe_acquisition_before_the_runtime(self):
+        workflows = Workflows(self.layout, self.runner, scientific_settings={
+            "dnp-call": {"min_base_quality": 0}, "snp-call": {"count_overlaps": True}})
+        for launch in (workflows.dnp_call, workflows.snp_call):
+            with self.subTest(launch=launch.__name__), self.assertRaisesRegex(ValidationError, "QNAME"):
+                launch(bam=self.external / "sample.cram", reference=self.external / "ref.fa",
+                       panel=self.external / "panel.tsv")
+        self.assertEqual(self.runner.calls, [])
+
     def cpi_args(self):
         source = FIXTURES / "cpi"
         folder = self.external / "campioni CPI"

@@ -573,7 +573,7 @@ def check_cpi_fixture(identifier: str, root: Path) -> None:
         "run", "cpi", "--", "--pileup_dir", "/inputs/samples",
         "--out_dir", "/results/output", "--pairs", "Informative:Informative,NoSites:NoSites",
         "--mother_prefix", "Mother", "--father_prefix", "Father",
-        "--popfreq", "/inputs/pop_allFreq.txt", "--err_const", "0.0000892303778101497",
+        "--popfreq", "/inputs/pop_allFreq.txt", "--err_const", "0.00008923",
         "--cutoff_map", "/inputs/panel.txt",
     ], inputs=inputs, results=results)
     check_cpi(results, "/inputs/panel.txt")

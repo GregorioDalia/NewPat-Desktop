@@ -298,6 +298,8 @@ class PrenatalOracles(unittest.TestCase):
                     "cpi", run, marker_type=marker, execution_mode="auto",
                     samples=[{"path": str(inputs / name), "name": name} for name in ("MotherA1.txt", "FatherA1.txt")],
                     pairs="A1:A1", mother_prefix="Mother", father_prefix="Father",
+                    # Reproduce the mismatch weight recorded in the upstream example.
+                    err_const=.0000892303778101497 if marker == "DNP" else .001,
                     popfreq=str(inputs / "population_frequencies.txt"), cutoff_mode="panel",
                     cutoffs=[{"label": "", "path": str(inputs / "markers.txt")}])
                 self.assertEqual(result.returncode, 0, result.stderr)

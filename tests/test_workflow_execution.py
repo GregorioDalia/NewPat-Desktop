@@ -243,6 +243,7 @@ class WorkflowExecutionTests(unittest.TestCase):
         with self.assertRaises(PlanExecutionError) as caught:
             self.execute()
         self.assertEqual(caught.exception.code, "execution.sample_identity")
+        self.assertIn("donor_a and donor_b", str(caught.exception))
         self.assertFalse(self.run.exists())
 
     def test_missing_reference_index_is_preflight_failure(self):

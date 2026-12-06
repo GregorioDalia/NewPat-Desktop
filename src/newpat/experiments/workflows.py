@@ -14,6 +14,7 @@ from newpat.experiments.mounts import INPUT_ROOT, InputMounts
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.paths import ProjectLayout
 from newpat.validation.files import (
+    FileIdentities,
     require_contamination_input,
     require_directory,
     require_file,
@@ -27,6 +28,7 @@ from newpat_scientific.files import (
 from newpat_scientific.panels import read_position_panel
 from newpat.scientific_options import normalize_config, effective_config
 from newpat_scientific.plan import validate_plan
+from newpat_scientific.settings import validate_call_acquisition
 
 
 def _bind_bam(mounts: InputMounts, bam: Path, target: PurePosixPath) -> list[Path]:
@@ -105,9 +107,13 @@ def _select_bams(
     if not selected:
         raise ValidationError("La lista BAM è vuota.")
     checked = [require_file(path, "BAM") for path in selected]
-    if any(path.samefile(previous) for index, path in enumerate(checked)
-           for previous in checked[:index]):
-        raise ValidationError("Lo stesso BAM compare più volte nella lista.")
+    identities = FileIdentities()
+    seen = {}
+    for path, source in zip(checked, selected, strict=True):
+        key = identities.key(path)
+        if key in seen:
+            raise ValidationError(f"I file {seen[key]} e {source} indicano lo stesso BAM nella lista.")
+        seen[key] = source
     return checked, source_list
 
 
@@ -226,6 +232,7 @@ class Workflows:
         bamlist: Path | None = None, reference: Path, panel: Path,
         parallel: bool = False, run_name: str | None = None,
     ) -> Path:
+        validate_call_acquisition("dnp-call", self.scientific_settings.get("dnp-call", {}))
         checked, source_list = _select_bams(bam=bam, bams=bams, bamlist=bamlist)
         panel = require_file(panel, "Pannello DNP")
         read_dnp_list(panel)
@@ -452,7 +459,7 @@ class Workflows:
                 "id": "contamination", "workflow": "contamination",
                 "inputs": {"samples": [
                     {"step": "dnp", "output": "dnp-tables", "sample": sample["sample_id"]}
-                    for sample in samples
+                    for sample in samples if sample["role"] == "father"
                 ], "panel": str(contamination_panel_path)}, "parameters": {},
             })
         steps.append({
@@ -582,6 +589,8 @@ class Workflows:
             raise ValidationError("Con --bam occorre indicare --reference.")
         if pileup is not None and reference is not None:
             raise ValidationError("--reference si usa soltanto con --bam.")
+        if bam is not None:
+            validate_call_acquisition("snp-call", self.scientific_settings.get("snp-call", {}))
         panel = require_file(panel, "Lista SNP")
         read_snp_positions(panel, for_bed=bam is not None)
         mounts = InputMounts(self.layout)
@@ -654,11 +663,15 @@ class Workflows:
         if not selected:
             raise ValidationError("Nessuna tabella di input per Contamination.")
         checked_inputs = []
+        identities = FileIdentities()
+        seen = {}
         names = set()
         for input_path in selected:
             checked = require_file(input_path, "Tabella di conteggi SNP o DNP")
-            if any(checked.samefile(previous) for previous in checked_inputs):
-                raise ValidationError("La stessa tabella di conteggi compare più volte in Contamination.")
+            key = identities.key(checked)
+            if key in seen:
+                raise ValidationError(f"I campioni {seen[key]} e {input_path} usano la stessa tabella di conteggi.")
+            seen[key] = input_path
             require_contamination_input(checked)
             name = (checked.stem + ".txt").casefold()
             if name in names:

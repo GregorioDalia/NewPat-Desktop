@@ -79,7 +79,7 @@ class ContaminationWorkflowTests(unittest.TestCase):
             alias = layout.data_dir / "other.tsv"
             alias.hardlink_to(sample)
             runner = RecordingRunner()
-            with self.assertRaisesRegex(ValidationError, "stessa tabella"):
+            with self.assertRaisesRegex(ValidationError, "maternal.tsv.*other.tsv.*stessa tabella"):
                 Workflows(layout, runner).contamination(inputs=[sample, alias], panel=panel)
             self.assertEqual(runner.calls, [])
 

@@ -250,20 +250,18 @@ def check_automatic_plan(run_directory: Path, fixture: Path, manifest: dict,
             checked_artifact(root, artifact)
     contamination = steps["contamination"]["artifacts"]
     rows = read_table(checked_artifact(root, contamination["summary"]))
-    require(len(rows) == 2 and {row["individuo"] for row in rows} == {"table_0001", "table_0002"}
+    require(len(rows) == 1 and rows[0]["individuo"] == "table_0001"
             and all(int(row["informative_sites"]) == 2 and float(row["mean_contamination"]) == 0
                     and float(row["sd_contamination"]) == 0 for row in rows),
-            "Installed Contamination differs from the two homozygous loci per sample.")
+            "Installed Contamination differs from the two paternal homozygous loci.")
     tables = contamination["contamination-tables"]
-    require(len(tables) == 2 and {item.get("sample") for item in tables} == {"sample_0001", "sample_0002"},
-            "Installed Contamination tables must identify both expected samples.")
-    paths = [checked_artifact(root, item).resolve() for item in tables]
-    require(len(set(paths)) == len(paths), "Installed Contamination table paths must be distinct.")
-    for path in paths:
-        rows = read_table(path)
-        require(len(rows) == 2 and {int(row["pos1"]) for row in rows} == {50, 230}
-                and all(float(row["contamination"]) == 0 for row in rows),
-                "Installed per-site contamination differs from its oracle.")
+    require(len(tables) == 1 and tables[0].get("sample") == "sample_0002"
+            and tables[0].get("native_name") == rows[0]["individuo"],
+            "Installed Contamination table must identify the alleged father.")
+    rows = read_table(checked_artifact(root, tables[0]))
+    require(len(rows) == 2 and {int(row["pos1"]) for row in rows} == {50, 230}
+            and all(float(row["contamination"]) == 0 for row in rows),
+            "Installed per-site contamination differs from its oracle.")
     cpi_artifacts = steps["cpi"]["artifacts"]
     rows = read_table(checked_artifact(root, cpi_artifacts["summary"]), delimiter=",")
     require(len(rows) == 1, "Installed CPI summary does not contain the declared pair.")

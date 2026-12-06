@@ -142,12 +142,10 @@ class InstalledAutomaticPlanEvidenceTests(unittest.TestCase):
         steps["dnp"]["artifacts"]["dnp-tables"] = dnp
         contamination = steps["contamination"]["artifacts"]
         contamination["summary"] = self.table("steps/contamination/output/summary.txt", [
-            {"individuo": f"table_{number:04d}", "informative_sites": "2", "mean_contamination": "0", "sd_contamination": "0"}
-            for number in (1, 2)])
+            {"individuo": "table_0001", "informative_sites": "2", "mean_contamination": "0", "sd_contamination": "0"}])
         contamination["contamination-tables"] = [
-            {"sample": f"sample_{number:04d}", **self.table(f"steps/contamination/output/table{number}.txt", [
-                {"pos1": str(position), "contamination": "0"} for position in (50, 230)])}
-            for number in (1, 2)]
+            {"sample": "sample_0002", "native_name": "table_0001", **self.table("steps/contamination/output/table1.txt", [
+                {"pos1": str(position), "contamination": "0"} for position in (50, 230)])}]
         cpi = steps["cpi"]["artifacts"]
         native = "Mothers0001-Fathers0002_DNPs"
         cpi["summary"] = self.table("steps/cpi/output/Summary_FetalFraction_CPI.csv", [{
@@ -208,11 +206,12 @@ class InstalledAutomaticPlanEvidenceTests(unittest.TestCase):
 
     def test_missing_or_repeated_contamination_artifact_is_not_accepted(self):
         artifacts = next(step["artifacts"] for step in self.state["steps"] if step["id"] == "contamination")
-        first, second = artifacts["contamination-tables"]
+        father, = artifacts["contamination-tables"]
         for case, tables in (
             ("missing", []),
-            ("repeated sample", [first, {**second, "sample": first["sample"]}]),
-            ("repeated file", [first, {**first, "sample": second["sample"]}]),
+            ("repeated sample", [father, father]),
+            ("maternal sample", [{**father, "sample": "sample_0001"}]),
+            ("wrong native name", [{**father, "native_name": "table_0002"}]),
         ):
             with self.subTest(case=case), self.assertRaisesRegex(RuntimeError, "Contamination table"):
                 artifacts["contamination-tables"] = tables

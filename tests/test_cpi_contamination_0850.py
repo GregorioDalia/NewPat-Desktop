@@ -44,7 +44,7 @@ class MarkerAwareAdaptersTests(unittest.TestCase):
         }, panel
 
     def test_marker_specific_default_error_constants_and_preserved_panel_alleles(self):
-        for marker, expected in (("SNP", 0.001), ("DNP", 0.0000892303778101497)):
+        for marker, expected in (("SNP", 0.001), ("DNP", 0.00008923)):
             with self.subTest(marker=marker):
                 request, _ = self.fixture(marker)
                 argv = prepare_cpi(request)

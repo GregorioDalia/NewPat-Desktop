@@ -162,8 +162,9 @@ class DnpWorkflowTests(unittest.TestCase):
         self.assertEqual(source_list.read_bytes(), original)
 
     def test_duplicate_bams_are_rejected_before_run_creation(self):
-        with self.assertRaisesRegex(ValidationError, "più volte"):
+        with self.assertRaisesRegex(ValidationError, "stesso BAM") as caught:
             self.invoke(bams=[self.bam, self.bam.parent / "." / self.bam.name])
+        self.assertEqual(str(caught.exception).count(self.bam.name), 2)
         self.assert_not_started()
 
     def test_empty_or_conflicting_bam_modes_are_rejected_before_run_creation(self):

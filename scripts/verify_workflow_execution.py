@@ -345,7 +345,7 @@ def check_imported_cpi_plans(identifier: str, root: Path, *, run_image, write_re
         plan = {"schema_version": 1, "samples": samples, "steps": [{
             "id": "cpi", "workflow": "cpi", "inputs": {"pairs": pairs,
                 "popfreq": "/inputs/population.tsv", "cutoffs": cutoffs},
-            "parameters": {"cutoff_mode": mode, "err_const": 0.0000892303778101497},
+            "parameters": {"cutoff_mode": mode, "err_const": 0.00008923},
         }]}
         results = root / f"workflow imported CPI {mode}"
         (results / "work").mkdir(parents=True)
@@ -560,10 +560,10 @@ def check_cpi_chains(identifier: str, root: Path, dnp_inputs: Path, *, run_image
             contamination, _ = _read_request(run, state, "contamination")
             summary = {row["individuo"]: row for row in table(_artifact(run, contamination["artifacts"]["summary"]))}
             mapped = {item["sample"]: item for item in contamination["artifacts"]["contamination-tables"]}
-            maternal_row = summary[mapped["sample_0001"]["native_name"]]
+            if set(mapped) != {"sample_0002"} or set(summary) != {mapped["sample_0002"]["native_name"]}:
+                raise ValueError("Prenatal Contamination must estimate only the alleged father.")
             paternal_row = summary[mapped["sample_0002"]["native_name"]]
-            if (maternal_row["informative_sites"] != "3" or float(maternal_row["mean_contamination"]) != 0.04
-                    or float(maternal_row["sd_contamination"]) != 0 or paternal_row["informative_sites"] != "0"
+            if (paternal_row["informative_sites"] != "0"
                     or paternal_row["mean_contamination"] != "NA" or paternal_row["sd_contamination"] != "NA"):
                 raise ValueError("Positive full-chain Contamination differs from the synthetic oracle.")
             # CPI must consume original DNP tables, not Contamination's filtered

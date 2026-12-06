@@ -12,7 +12,9 @@ from pathlib import Path
 # Embedded Python excludes the script directory from its default search path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from acceptance.installed_models import check_prenatal_example, copy_prenatal_fixtures, prenatal_outputs
+from acceptance.installed_models import (
+    PRENATAL_EXAMPLE_EPSILON, check_prenatal_example, copy_prenatal_fixtures, prenatal_outputs,
+)
 from newpat.errors import NewPatError, ValidationError
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.workflows import Workflows
@@ -63,7 +65,7 @@ def check_outputs(run_dir: Path, expected_cutoff: str) -> None:
         if row.get("Marker_type") != "DNP":
             raise ValidationError(f"{row['Pair']}: tipo di marcatore inatteso.")
         check_number(row, "Min_fetal_reads", 2)
-        check_number(row, "Error_constant", 0.0000892303778101497)
+        check_number(row, "Error_constant", 0.00008923)
 
     for column, expected in EXPECTED_INFORMATIVE.items():
         check_number(by_pair[INFORMATIVE_PAIR], column, expected)
@@ -98,6 +100,7 @@ def verify_prenatal_examples(workflow, layout, fixture, scratch, *, run_prefix=N
         inputs = scratch / "inputs" / marker
         run = workflow.cpi(input_dir=inputs, pairs="A1:A1", mother_prefix="Mother", father_prefix="Father",
                            popfreq=inputs / "population_frequencies.txt", panel=inputs / "markers.txt",
+                           err_const=PRENATAL_EXAMPLE_EPSILON[marker],
                            run_name=f"{run_prefix}-{marker.lower()}" if run_prefix else None)
         check_bundled_run(run, layout, workflow="cpi")
         check_prenatal_example(run, scratch, marker)

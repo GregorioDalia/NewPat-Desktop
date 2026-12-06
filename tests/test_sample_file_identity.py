@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from newpat.errors import ValidationError
+from newpat.desktop.plan import prepare_analysis
 from newpat.experiments.analysis_plan import build_analysis_plan
 from newpat.paths import ProjectLayout
 from newpat.validation.files import FileIdentities
@@ -54,8 +55,12 @@ def test_two_plan_builds_recheck_current_bam_identities(tmp_path):
     assert [Path(s["original_path"]) for s in mapping] == [first, second]
     second.unlink()
     hardlink(second, first)
-    with pytest.raises(ValidationError, match="stesso file"):
+    with pytest.raises(ValidationError, match="First e Second usano lo stesso file"):
         build_analysis_plan(**args)
+    with pytest.raises(ValidationError, match="First and Second use the same file"):
+        prepare_analysis({"name": "Family", "caller": "dnp", "reference": str(ref),
+                          "samples": [{"kind": "bam", "id": name, "path": str(path)}
+                                      for name, path in args["samples"]]}, layout(tmp_path), language="en")
 
 
 def test_pair_editor_rechecks_files_before_accepting_the_list(tmp_path):

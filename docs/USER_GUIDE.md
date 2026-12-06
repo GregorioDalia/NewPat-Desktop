@@ -83,7 +83,7 @@ Count tables need nonnegative integer `N_REF`, `N_ALT` and `N_Other` and unique 
 & $newpat contamination --input ".\sample-counts.txt" --panel ".\dnp-panel.txt"
 ```
 
-In the desktop results and PDF, each prenatal CPI family shows the alleged father’s contamination estimate. Each postnatal trio shows its mother, alleged father and child. If a sample belongs to more than one selected family or analysis, its estimate is shown under each applicable role. Each marker branch uses its own family assignments. With Contamination alone, all selected samples remain available. The original per-sample tables are retained in the archive.
+In each SNP or DNP branch, NewPat uses the selected families to decide which samples to analyze for contamination. Prenatal CPI selects the alleged father. Postnatal CPI selects the mother, alleged father and child. When families share a sample, NewPat estimates it once and displays it under each applicable role in the desktop results and PDF. With Contamination alone, NewPat analyzes all selected samples. The resulting per-sample tables are retained in the archive.
 
 ### Prenatal CPI
 

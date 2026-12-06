@@ -82,6 +82,14 @@ class GuiFixture(unittest.TestCase):
 
 
 class GuiPlanTests(GuiFixture):
+    def test_preview_identifies_the_caller_with_incompatible_acquisition_settings(self):
+        for workflow in ("snp-call", "dnp-call"):
+            draft = self.draft("both")
+            draft["scientific_settings"] = {workflow: {"min_base_quality": 0}}
+            with self.subTest(workflow=workflow), self.assertRaises(ValidationError) as error:
+                prepare_analysis(draft, self.layout)
+            self.assertEqual(error.exception.code, f"plan.{workflow}.overlapping_reads")
+
     def test_cli_experiment_offers_igv_for_recorded_bams_only(self):
         from newpat.experiments.workflows import Workflows
 

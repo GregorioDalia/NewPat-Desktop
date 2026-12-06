@@ -20,7 +20,7 @@ from verify_contamination_update import check_bundled_run, check_number, read_ts
 def check_outputs(run_dir: Path, marker: str) -> None:
     output = run_dir / "output"
     trio = f"MotherM1-FatherF1-ChildC1_{marker}s"
-    epsilon = 0.001 if marker == "SNP" else 0.0000892303778101497
+    epsilon = 0.001 if marker == "SNP" else 0.00008923
     expected_cpi = 1.25 * (epsilon / .4) ** 2 / .6
     rows = read_tsv(output / "Summary_Postnatal_CPI.txt",
                     {"Trio", "N_sites", "Log10_CPI", "CPI", "Mismatch_probability"})

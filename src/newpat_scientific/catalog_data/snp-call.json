@@ -538,9 +538,9 @@
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
           225,
-          323
+          324
         ],
-        "sha256": "179b463a1868e748fe1401a85894b7143645e4d6850f77ec5b9f2f2f21a981fe"
+        "sha256": "93ec224c7c152e9290eee70a115b3e69564a46bfdc96fe3765c54a83b6125873"
       }
     },
     {
@@ -629,17 +629,17 @@
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
           225,
-          323
+          324
         ],
-        "sha256": "179b463a1868e748fe1401a85894b7143645e4d6850f77ec5b9f2f2f21a981fe",
+        "sha256": "93ec224c7c152e9290eee70a115b3e69564a46bfdc96fe3765c54a83b6125873",
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
             "source_lines": [
-              31,
-              46
+              32,
+              47
             ],
-            "sha256": "2761af9a1cb96ac546d15a8dc9a17e3d2af9062824f472977ff646834143cf61"
+            "sha256": "c6cf7d1d43576a44663456c283230031243b24012d13d1b01a17b986386c4051"
           },
           {
             "path": "src/newpat_scientific/panels.py",
@@ -690,9 +690,9 @@
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
           225,
-          323
+          324
         ],
-        "sha256": "179b463a1868e748fe1401a85894b7143645e4d6850f77ec5b9f2f2f21a981fe",
+        "sha256": "93ec224c7c152e9290eee70a115b3e69564a46bfdc96fe3765c54a83b6125873",
         "dependencies": [
           {
             "path": "src/newpat_scientific/snp.py",
@@ -700,7 +700,7 @@
               48,
               211
             ],
-            "sha256": "179b463a1868e748fe1401a85894b7143645e4d6850f77ec5b9f2f2f21a981fe"
+            "sha256": "93ec224c7c152e9290eee70a115b3e69564a46bfdc96fe3765c54a83b6125873"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -734,17 +734,17 @@
       "applies_to": "bam",
       "origin": "samtools_documented_defaults",
       "description": {
-        "en": "NewPat requests a maximum of 2147483647 reads per BAM and position by default, using -d 0 in samtools. A saved depth overrides this value. Mapping and base quality are Phred scores. Imported pileups already reflect the filters used to generate them.",
-        "it": "Per impostazione predefinita NewPat richiede fino a 2147483647 letture per BAM e posizione, con -d 0 in samtools. Un limite salvato nel profilo ha la precedenza. Le qualità di mappatura e delle basi sono punteggi Phred. I pileup importati riflettono i filtri usati per generarli."
+        "en": "NewPat requests a maximum of 2147483647 reads per BAM and position by default, using -d 0 in samtools. A saved depth overrides this value. Mapping and base quality are Phred scores. Imported pileups already reflect the filters used to generate them. For BAM or CRAM input, acquisition requires overlap removal and a minimum base quality of at least 1 to avoid duplicate template identifiers at a position.",
+        "it": "Per impostazione predefinita NewPat richiede fino a 2147483647 letture per BAM e posizione, con -d 0 in samtools. Un limite salvato nel profilo ha la precedenza. Le qualità di mappatura e delle basi sono punteggi Phred. I pileup importati riflettono i filtri usati per generarli. Per input BAM o CRAM, l’acquisizione richiede la rimozione delle sovrapposizioni e una qualità minima delle basi di almeno 1 per evitare identificativi di frammento ripetuti alla stessa posizione."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
           225,
-          323
+          324
         ],
         "url": "https://www.htslib.org/doc/1.25/samtools-mpileup.html",
-        "sha256": "179b463a1868e748fe1401a85894b7143645e4d6850f77ec5b9f2f2f21a981fe",
+        "sha256": "93ec224c7c152e9290eee70a115b3e69564a46bfdc96fe3765c54a83b6125873",
         "dependencies": [
           {
             "path": "docker/scientific-runtime/Dockerfile",
@@ -756,15 +756,15 @@
           },
           {
             "path": "src/newpat_scientific/settings.py",
-            "sha256": "c26a696dfbaa6f57c13daee947d9ada410fb1c7c7b2684035c74ad3caa3a83fe",
+            "sha256": "2e25033f6ec5d5b00f0440cbab4e6006d47335e582483e8b8958eb78499058ad",
             "source_lines": [
               1,
-              206
+              217
             ]
           },
           {
             "path": "src/newpat_scientific/settings_data.json",
-            "sha256": "f0c9c1c33517cfd9f0e3ecb4470fca6fa2579616b8a523714721bfc53efa0f87",
+            "sha256": "8e261364c4c485168e89d286f769fe6876bbdd694f357583a49b56b8fe7eecf6",
             "source_lines": [
               1,
               764
@@ -787,16 +787,16 @@
       "applies_to": "pileup",
       "origin": "newpat_engine",
       "description": {
-        "it": "Ogni file rappresenta un campione. Il controllo verifica che tutte le righe non vuote abbiano la stessa larghezza, con QNAME in settima posizione. I campi aggiuntivi sono ammessi se il formato identifica un solo campione. Verifica cromosoma, posizione intera positiva e profondità intera non negativa. Il pileup importato deve contenere dati. Un pileup vuoto generato da samtools indica copertura zero. I filtri di acquisizione provengono dal file importato.",
-        "en": "Each file represents one sample. Every nonempty row must have the same width, with QNAME in column seven. Additional fields are accepted when the layout identifies one sample. Preflight checks the chromosome, positive integer position and nonnegative integer depth. An imported pileup must contain data. An empty generated pileup represents zero coverage. Acquisition filters come from the imported pileup."
+        "it": "Ogni file importato rappresenta un campione. Tutte le righe non vuote devono avere la stessa larghezza, con QNAME in settima colonna. Il formato può includere campi aggiuntivi se identifica un singolo campione. Per ogni posizione con copertura, il numero di QNAME distinti e validi e il numero di qualità devono coincidere con la profondità. I QNAME possono ricorrere a posizioni diverse. I pileup generati da NewPat possono essere vuoti quando la copertura è zero.",
+        "en": "Each imported file represents one sample. All nonempty rows must have the same width, with QNAME in column seven. Additional fields are accepted if the layout identifies a single sample. At every covered position, the number of distinct valid QNAMEs and the number of quality scores must both match the depth. QNAMEs may recur at different positions. A pileup generated by NewPat may be empty when coverage is zero."
       },
       "evidence": {
         "path": "src/newpat_scientific/files.py",
         "source_lines": [
-          295,
-          334
+          296,
+          369
         ],
-        "sha256": "2761af9a1cb96ac546d15a8dc9a17e3d2af9062824f472977ff646834143cf61"
+        "sha256": "c6cf7d1d43576a44663456c283230031243b24012d13d1b01a17b986386c4051"
       }
     },
     {
@@ -812,9 +812,9 @@
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
           225,
-          323
+          324
         ],
-        "sha256": "179b463a1868e748fe1401a85894b7143645e4d6850f77ec5b9f2f2f21a981fe"
+        "sha256": "93ec224c7c152e9290eee70a115b3e69564a46bfdc96fe3765c54a83b6125873"
       }
     },
     {
@@ -851,10 +851,10 @@
       "evidence": {
         "path": "src/newpat_scientific/files.py",
         "source_lines": [
-          219,
-          235
+          225,
+          241
         ],
-        "sha256": "2761af9a1cb96ac546d15a8dc9a17e3d2af9062824f472977ff646834143cf61"
+        "sha256": "c6cf7d1d43576a44663456c283230031243b24012d13d1b01a17b986386c4051"
       }
     },
     {
@@ -1005,7 +1005,7 @@
               473,
               480
             ],
-            "sha256": "48710c343b1eed92201f221a4ced30dcdb60ed1431205784b5231644225317d2"
+            "sha256": "990617982ec8b405a62338fb012fbb38a6a87987e656933e26060fc7f2cab6a8"
           },
           {
             "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
@@ -1123,10 +1123,10 @@
           },
           {
             "path": "src/newpat_scientific/executor.py",
-            "sha256": "ae9e26672a52ead0512a87054615c65ec19f84238a61b72f45031a7fe9cf0b41",
+            "sha256": "b14e697eb31b33960d65052d6434c0edab45c1ab6a74069dee18028d6faadd2e",
             "source_lines": [
               1,
-              605
+              607
             ]
           },
           {
@@ -1227,7 +1227,7 @@
           "min_base_quality": {
             "default": 13,
             "type": "integer",
-            "description": "Qualita minima delle basi/BAQ incluse da samtools mpileup. Applicato solo nella produzione del pileup da BAM.",
+            "description": "Qualità minima delle basi/BAQ per il pileup. Il calling da BAM o CRAM richiede almeno 1 per scartare le osservazioni sovrapposte azzerate da samtools.",
             "unit": "Phred",
             "minimum": 0,
             "maximum": 255
@@ -1271,7 +1271,7 @@
           "count_overlaps": {
             "default": false,
             "type": "boolean",
-            "description": "Conta entrambe le osservazioni di coppie sovrapposte disabilitando la rimozione degli overlap. Applicato solo nella produzione del pileup da BAM.",
+            "description": "Conta entrambe le osservazioni delle coppie sovrapposte. Il calling da BAM o CRAM richiede questa opzione disattivata per evitare identificativi di lettura duplicati.",
             "unit": null
           },
           "include_orphans": {
@@ -1361,7 +1361,7 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/settings_data.json",
-        "sha256": "f0c9c1c33517cfd9f0e3ecb4470fca6fa2579616b8a523714721bfc53efa0f87",
+        "sha256": "8e261364c4c485168e89d286f769fe6876bbdd694f357583a49b56b8fe7eecf6",
         "source_lines": [
           1,
           764
@@ -1369,10 +1369,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/settings.py",
-            "sha256": "c26a696dfbaa6f57c13daee947d9ada410fb1c7c7b2684035c74ad3caa3a83fe",
+            "sha256": "2e25033f6ec5d5b00f0440cbab4e6006d47335e582483e8b8958eb78499058ad",
             "source_lines": [
               1,
-              206
+              217
             ]
           },
           {

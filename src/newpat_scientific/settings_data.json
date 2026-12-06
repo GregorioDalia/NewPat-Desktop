@@ -15,7 +15,7 @@
         "min_base_quality": {
           "default": 13,
           "type": "integer",
-          "description": "Qualita minima delle basi/BAQ incluse da samtools mpileup. Applicato solo nella produzione del pileup da BAM.",
+          "description": "Qualità minima delle basi/BAQ per il pileup. Il calling da BAM o CRAM richiede almeno 1 per scartare le osservazioni sovrapposte azzerate da samtools.",
           "unit": "Phred",
           "minimum": 0,
           "maximum": 255
@@ -59,7 +59,7 @@
         "count_overlaps": {
           "default": false,
           "type": "boolean",
-          "description": "Conta entrambe le osservazioni di coppie sovrapposte disabilitando la rimozione degli overlap. Applicato solo nella produzione del pileup da BAM.",
+          "description": "Conta entrambe le osservazioni delle coppie sovrapposte. Il calling da BAM o CRAM richiede questa opzione disattivata per evitare identificativi di lettura duplicati.",
           "unit": null
         },
         "include_orphans": {
@@ -157,7 +157,7 @@
         "min_base_quality": {
           "default": 13,
           "type": "integer",
-          "description": "Qualita minima delle basi/BAQ incluse da samtools mpileup. Applicato solo nella produzione del pileup da BAM.",
+          "description": "Qualità minima delle basi/BAQ per il pileup. Il calling da BAM o CRAM richiede almeno 1 per scartare le osservazioni sovrapposte azzerate da samtools.",
           "unit": "Phred",
           "minimum": 0,
           "maximum": 255
@@ -201,7 +201,7 @@
         "count_overlaps": {
           "default": false,
           "type": "boolean",
-          "description": "Conta entrambe le osservazioni di coppie sovrapposte disabilitando la rimozione degli overlap. Applicato solo nella produzione del pileup da BAM.",
+          "description": "Conta entrambe le osservazioni delle coppie sovrapposte. Il calling da BAM o CRAM richiede questa opzione disattivata per evitare identificativi di lettura duplicati.",
           "unit": null
         },
         "include_orphans": {
@@ -401,7 +401,7 @@
           "exclusive_minimum": true
         },
         "err_const_dnp": {
-          "default": 8.92303778101497e-05,
+          "default": 8.923e-05,
           "type": "number",
           "description": "Costante per un mismatch paterno su DNP.",
           "unit": "probabilita",
@@ -571,7 +571,7 @@
           "exclusive_minimum": true
         },
         "mismatch_probability_dnp": {
-          "default": 8.92303778101497e-05,
+          "default": 8.923e-05,
           "type": "number",
           "description": "Peso attribuito a un mismatch paterno su DNP nel calcolo del PI.",
           "unit": "probabilita",

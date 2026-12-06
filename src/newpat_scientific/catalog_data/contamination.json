@@ -404,10 +404,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/settings.py",
-        "sha256": "c26a696dfbaa6f57c13daee947d9ada410fb1c7c7b2684035c74ad3caa3a83fe",
+        "sha256": "2e25033f6ec5d5b00f0440cbab4e6006d47335e582483e8b8958eb78499058ad",
         "source_lines": [
           1,
-          206
+          217
         ],
         "dependencies": [
           {
@@ -420,7 +420,7 @@
           },
           {
             "path": "src/newpat_scientific/settings_data.json",
-            "sha256": "f0c9c1c33517cfd9f0e3ecb4470fca6fa2579616b8a523714721bfc53efa0f87",
+            "sha256": "8e261364c4c485168e89d286f769fe6876bbdd694f357583a49b56b8fe7eecf6",
             "source_lines": [
               1,
               764
@@ -444,23 +444,23 @@
       "applies_to": "all",
       "origin": "NewPat scientific runtime",
       "description": {
-        "it": "Gli input sono validati prima delle copie. I tipi SNP/DNP non si mescolano; gli originali restano invariati. Cartelle sovrapposte, collisioni e risultati preesistenti sono rifiutati.",
-        "en": "Inputs are validated before staging. SNP/DNP types cannot be mixed; originals remain unchanged. Overlapping directories, collisions and existing outputs are rejected."
+        "it": "Prima delle copie, NewPat verifica che ogni tabella corrisponda a un individuo distinto. Nei piani con CPI prenatale seleziona il presunto padre di ogni coppia. Con CPI postnatale seleziona madre, presunto padre e figlio di ciascun trio. I piani misti usano l’unione dei campioni selezionati. Senza famiglie CPI si usano i campioni indicati nel ramo.",
+        "en": "Before staging, NewPat checks that each table represents a distinct individual. Plans with prenatal CPI select the alleged father of each pair. With postnatal CPI they select the mother, alleged father and child of each trio. Mixed plans use the union of eligible samples. Without CPI families the branch uses the selected samples."
       },
       "evidence": {
         "path": "src/newpat_scientific/contamination.py",
-        "sha256": "005ee05f037e59b18e7216d09a0ab9562ae6a7f12cf6705b46bcf8c7a7701c0b",
+        "sha256": "95e43a3ed061f1c99ae93f2f4141b81a16ccd96f50667dba8bb6834b1fdbca26",
         "source_lines": [
           1,
-          118
+          119
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "2761af9a1cb96ac546d15a8dc9a17e3d2af9062824f472977ff646834143cf61",
+            "sha256": "c6cf7d1d43576a44663456c283230031243b24012d13d1b01a17b986386c4051",
             "source_lines": [
               1,
-              334
+              369
             ]
           },
           {
@@ -469,6 +469,14 @@
             "source_lines": [
               1,
               311
+            ]
+          },
+          {
+            "path": "src/newpat/experiments/analysis_plan.py",
+            "sha256": "5ba215fac391aa98275e92fef38019f779a7320cde7a816ee7e612add1bf321b",
+            "source_lines": [
+              279,
+              299
             ]
           }
         ]

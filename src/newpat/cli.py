@@ -19,10 +19,11 @@ from newpat.i18n import translate
 from newpat.recovery_ui import recovery_lines
 from newpat.validation.self_test import run_self_tests
 from newpat.wizard import run_wizard
+from newpat_scientific.settings import defaults
 from newpat.scientific_options import (WORKFLOWS, load_scientific_config, effective_config, settings_lines)
 
 
-DEFAULT_ERR_CONST = 0.0000892303778101497
+DEFAULT_ERR_CONST = defaults("cpi")["err_const_dnp"]
 
 
 def _path(value: str) -> Path:

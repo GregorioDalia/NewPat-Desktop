@@ -153,7 +153,7 @@ DNPcall passes its effective process budget to the pileup acquisition helper. A 
   "popfreq": "/inputs/population.tsv",
   "cutoff_mode": "named",
   "cutoffs": [{"label": "Full", "path": "/inputs/panel.tsv"}],
-  "err_const": 0.0000892303778101497,
+  "err_const": 0.00008923,
   "work_dir": "/run/work",
   "out_dir": "/run/output"
 }

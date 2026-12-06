@@ -111,8 +111,10 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
     samples = {}
     for item in plan["samples"]:
         path = require_file(Path(item["path"]), "Plan sample")
-        if any(path.samefile(other) for other in samples.values()):
-            raise PlanExecutionError("execution.sample_identity", "The same input file cannot represent two sample identities.")
+        for previous_id, other in samples.items():
+            if path.samefile(other):
+                raise PlanExecutionError("execution.sample_identity",
+                                         f"The same input file represents samples {previous_id} and {item['id']}.")
         samples[item["id"]] = path
         sources.append(path)
     scripts = {}
@@ -348,7 +350,7 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                     # A zero exit from samtools does not guarantee usable data.
                     # Empty generated pileups represent zero coverage in
                     # SNPcall 2.0; malformed or missing files still fail.
-                    require_snp_pileup(prepared.generated_pileup, allow_empty=True)
+                    require_snp_pileup(prepared.generated_pileup, generated=True)
                     record["preparation_artifacts"] = [
                         {"kind": kind, **_artifact(work / name, root, work)}
                         for kind, name in (("regions-bed", "snp_regions.bed"), ("pileup", "pileup.txt"))

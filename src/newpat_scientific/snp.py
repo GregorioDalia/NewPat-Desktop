@@ -25,7 +25,7 @@ from newpat_scientific.panels import (
     read_bam_dictionary, read_snp_list, reference_lengths, require_bam_targets, require_reference_windows,
     write_snp_bed, write_snp_list,
 )
-from newpat_scientific.settings import defaults, normalize_settings, samtools_options, settings_from_environment
+from newpat_scientific.settings import defaults, normalize_settings, samtools_options, settings_from_environment, validate_call_acquisition
 
 
 REQUEST_FIELDS = {
@@ -245,6 +245,7 @@ def prepare_snp(request: object) -> SnpPreparation:
     if mode == "bam":
         if request["bam"] is None or request["reference"] is None or request["pileup"] is not None:
             raise ValidationError("La modalità BAM richiede BAM e riferimento, senza pileup.")
+        validate_call_acquisition("snp-call", scientific)
     elif request["pileup"] is None or request["bam"] is not None or request["reference"] is not None:
         raise ValidationError("La modalità pileup richiede soltanto il pileup, senza BAM o riferimento.")
 

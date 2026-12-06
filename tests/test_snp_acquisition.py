@@ -286,8 +286,8 @@ class SnpAcquisitionTests(unittest.TestCase):
         panel = self.root / "SNP.tsv"
         panel.write_text("chr\tpos\tref\talt\n" + "".join(
             f"{c}\t{pos}\tA\tC\n" for c in reversed(self.contigs) for pos in (20, 21, 110)))
-        for i, settings in enumerate(({}, {"max_depth": 3, "baq": False, "min_base_quality": 0},
-                                      {"count_overlaps": True, "include_orphans": True})):
+        for i, settings in enumerate(({}, {"max_depth": 3, "baq": False, "min_base_quality": 1},
+                                      {"include_orphans": True})):
             with self.subTest(settings=settings):
                 work = self.root / f"work{i}"
                 prep = snp.prepare_snp(dict(schema_version=1, workflow="snp-call", mode="bam",

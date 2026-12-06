@@ -145,7 +145,9 @@ class SnpParallelTests(unittest.TestCase):
         # otherwise admit three samples. Changing input size affects admission.
         pileup = Path(self.plan["samples"][2]["path"])
         with pileup.open("a") as stream:
-            stream.write("chr1\t10\tA\t1\t.\tI\t" + "x" * (2 * 1024 * 1024) + "\n")
+            for position in range(11, 8211):
+                read_name = f"read{position:06d}" + "x" * 230
+                stream.write(f"chr1\t{position}\tA\t1\t.\tI\t{read_name}\n")
         state = self.execute(run, NEWPAT_MAX_WORKERS="3", SNP_FIXTURE_MEMORY_MIB="3200")
         self.assertEqual(state["status"], "succeeded", state)
         self.assertEqual(state["snp_parallel"]["workers"], 2)

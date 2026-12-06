@@ -32,7 +32,7 @@ class CpiEngineTests(unittest.TestCase):
             "schema_version": 1, "workflow": "cpi", "samples": samples,
             "pairs": " A : B , A:C ", "mother_prefix": "Mother", "father_prefix": "Father",
             "popfreq": str(self.popfreq), "cutoff_mode": "all", "cutoffs": [],
-            "err_const": 0.0000892303778101497, "work_dir": str(self.run / "work"),
+            "err_const": 0.00008923, "work_dir": str(self.run / "work"),
             "out_dir": str(self.run / "output"),
         }
 

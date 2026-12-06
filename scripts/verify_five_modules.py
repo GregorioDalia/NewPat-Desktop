@@ -196,7 +196,7 @@ def check_cpin(output, marker, families=1):
              [f"MotherM{i}-FatherF{i}-ChildC{i}_{marker}s" for i in range(1, families + 1)])
     require(len(rows) == families and {row["Trio"] for row in rows} == set(trios),
             "Postnatal CPI must retain each distinct trio exactly once")
-    epsilon = .001 if marker == "SNP" else .0000892303778101497
+    epsilon = .001 if marker == "SNP" else .00008923
     # Positions 100, 200, 300, 500 and 600 pass. Position 500 is neutral
     # (heterozygous mother and child). Positions 200 and 600 mismatch.
     cpi = (0.5 / 0.4) * (epsilon / 0.4) * (1 / 0.6) * (epsilon / 0.4)
@@ -217,7 +217,7 @@ def check_cpin(output, marker, families=1):
 def check_cpi(output, marker, minimum=2, families=1, mismatch=False, *, candidate=True):
     rows = table(output / "Summary_FetalFraction_CPI.csv")
     require(len(rows) == (2 if families == 1 else families), "CPI lost an informative/no-sites pair")
-    epsilon = .001 if marker == "SNP" else .0000892303778101497
+    epsilon = .001 if marker == "SNP" else .00008923
     pairs = ([f"MotherM-FatherF_{marker}s", f"MotherN-FatherN_{marker}s"] if families == 1 else
              [f"MotherM{i}-FatherF{i}_{marker}s" for i in range(1, families + 1)])
     require({row["Pair"] for row in rows} == set(pairs), "CPI must retain each distinct pair exactly once")
@@ -253,7 +253,7 @@ def check_cpi(output, marker, minimum=2, families=1, mismatch=False, *, candidat
 def check_cpi_curves(output, minimum, marker, families=1, mismatch=False):
     paths = sorted((output / "curves").glob("*.tsv"))
     require(len(paths) == (2 if families == 1 else families), "CPI must export every pair curve, including empty ones")
-    epsilon = .001 if marker == "SNP" else .0000892303778101497
+    epsilon = .001 if marker == "SNP" else .00008923
     contributions = [(1, 5), (2, 5), (3, 4 * epsilon if mismatch else 2), (4, 2)]
     for path in paths:
         rows = table(path)
@@ -426,9 +426,14 @@ def run_case(root, name, workflow, marker, *, candidate=True, minimum=2,
             overrides = {"min_fetal_reads": minimum}
             if not candidate:
                 arguments += ["--min_fetal_reads", str(minimum)]
+                if marker == "DNP":
+                    arguments += ["--err_const_dnp", "0.00008923"]
         else:
             trios = "M:F:C" if families == 1 else ",".join(f"M{i}:F{i}:C{i}" for i in range(1, families + 1))
             arguments += ["--child_prefix", "Child", "--trios", trios]
+            if not candidate and marker == "DNP":
+                # Compare the unchanged reference formula at the current NewPat default.
+                arguments += ["--mismatch_probability_dnp", "0.00008923"]
 
     context = settings_context(workflow, overrides, work) if candidate else nullcontext()
     start = time.monotonic()

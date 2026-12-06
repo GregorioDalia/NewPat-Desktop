@@ -16,7 +16,7 @@ from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
 from newpat_scientific.files import alignment_index_suffixes, require_file, require_sidecar, write_input_report
 from newpat_scientific.panels import read_dnp_list, reference_lengths, require_reference_windows, write_dnp_list
-from newpat_scientific.settings import normalize_settings
+from newpat_scientific.settings import normalize_settings, validate_call_acquisition
 
 
 REQUEST_FIELDS = {
@@ -63,7 +63,7 @@ def prepare_dnp(request: object) -> DnpPreparation:
         raise ValidationError("Versione della richiesta DNPcall non supportata.")
     if request["workflow"] != "dnp-call":
         raise ValidationError("Workflow della richiesta DNPcall non valido.")
-    normalize_settings("dnp-call", request.get("scientific_settings"))
+    validate_call_acquisition("dnp-call", normalize_settings("dnp-call", request.get("scientific_settings")))
     if type(request["parallel"]) is not bool:
         raise ValidationError("La modalità parallela DNPcall deve essere booleana.")
     selected = request["samples"]

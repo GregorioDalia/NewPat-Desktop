@@ -102,7 +102,7 @@ class ContaminationEngineTests(unittest.TestCase):
         alias.hardlink_to(self.sample)
         request = copy.deepcopy(self.request)
         request["samples"].append({"path": str(alias), "name": "Second.txt"})
-        with self.assertRaisesRegex(ValidationError, "stessa tabella"):
+        with self.assertRaisesRegex(ValidationError, "Campione à 1.txt e Second.txt usano la stessa tabella"):
             prepare_contamination(request)
         self.assert_no_staging()
 

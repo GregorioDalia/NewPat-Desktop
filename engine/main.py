@@ -456,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
                                         pileup_state["outcome"] = "failed"
                                         preparation_state["outcome"] = "failed"
                                         return returncode
-                                require_snp_pileup(prepared.generated_pileup, allow_empty=True)
+                                require_snp_pileup(prepared.generated_pileup, generated=True)
                             native_arguments = prepared.native_arguments
                 except (ValidationError, ValueError) as exc:
                     raise BundleError(str(exc)) from exc

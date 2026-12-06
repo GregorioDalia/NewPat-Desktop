@@ -98,7 +98,8 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
                         dnp_panel=None, snp_panel=None, dnp_popfreq=None, snp_popfreq=None,
                         dnp_contamination_panel=None, snp_contamination_panel=None,
                         dnp_cpi_cutoffs=None, snp_cpi_cutoffs=None,
-                        dnp_cpin_panel=None, snp_cpin_panel=None, fetal_sex=None, fetal_table_selection=None):
+                        dnp_cpin_panel=None, snp_cpin_panel=None, fetal_sex=None, fetal_table_selection=None,
+                        language="it"):
     from newpat.experiments.workflows import _bind_bam, _bind_reference, _select_cpi_cutoffs
     from newpat_scientific.fetal_sex import chromosome_region
 
@@ -163,7 +164,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
     def identified(entries, kind, branch=None):
         collected = []
         branch_ids = {key.casefold() for key in references.get(branch, {})}
-        seen_files = set()
+        seen_files = {}
         for entry in entries:
             if not isinstance(entry, (list, tuple)) or len(entry) != 2:
                 raise ValidationError("Ogni campione richiede ID e percorso.")
@@ -188,8 +189,12 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
                     raise ValidationError(f"La tabella cfDNA {path.name} è già assegnata al campione "
                                           f"{shared['biological_id']}: riutilizzare lo stesso ID e il ramo {marker}.")
             if file_id in seen_files:
-                raise ValidationError("Lo stesso file compare con piu' identificativi: usare un unico ID e riutilizzarlo nei ruoli.")
-            seen_files.add(file_id)
+                previous = seen_files[file_id]
+                raise ValidationError(f"Samples {previous} and {identifier} use the same file. "
+                                      "Select a separate file for each individual." if language == "en" else
+                                      f"I campioni {previous} e {identifier} usano lo stesso file. "
+                                      "Assegnare un file distinto a ciascun individuo.")
+            seen_files[file_id] = identifier
             if kind == "bam":
                 target = INPUT_ROOT / "bams" / f"sample_{len(collected) + 1:04d}{alignment_suffix(path)}"
                 input_files.extend(_bind_bam(mounts, path, target))
@@ -271,6 +276,8 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
         prefix = marker.lower()
         freq = dnp_popfreq if marker == "DNP" else snp_popfreq
         popfreq_target = None
+        prenatal = family(pairs, FAMILY_ROLES["cpi"], marker) if "cpi" in selected_analyses else []
+        postnatal = family(trios, FAMILY_ROLES["cpin"], marker) if "cpin" in selected_analyses else []
         if set(selected_analyses) & {"cpi", "cpin"}:
             if freq is None:
                 raise ValidationError(f"CPI prenatale o postnatale richiede --{prefix}-popfreq per il ramo {marker}.")
@@ -284,8 +291,11 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
                               f"{prefix}-contamination-panel.tsv", lambda path: read_position_panel(path, marker))
             if target is None:
                 raise ValidationError(f"Le tabelle importate richiedono --{prefix}-contamination-panel.")
+            eligible = {pair["father"]["sample"] for pair in prenatal}
+            eligible.update(trio[role]["sample"] for trio in postnatal for role in FAMILY_ROLES["cpin"])
+            selected = [ref for ref in refs.values() if not eligible or ref["sample"] in eligible]
             steps.append({"id": f"{prefix}_contamination", "workflow": "contamination",
-                          "inputs": {"samples": list(refs.values()), "panel": target},
+                          "inputs": {"samples": selected, "panel": target},
                           "parameters": {"marker_type": marker}})
         if "cpi" in selected_analyses:
             cutoff_spec = dnp_cpi_cutoffs if marker == "DNP" else snp_cpi_cutoffs
@@ -294,7 +304,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
             mapped_cutoffs = [{"label": label, "path": bind(path, "Cutoff CPI", f"{prefix}-cutoffs/{i}.tsv")}
                               for i, (label, path) in enumerate(cutoffs, 1)]
             steps.append({"id": f"{prefix}_cpi", "workflow": "cpi", "inputs": {
-                "pairs": family(pairs, FAMILY_ROLES["cpi"], marker),
+                "pairs": prenatal,
                 "popfreq": popfreq_target, "cutoffs": mapped_cutoffs},
                 "parameters": {"cutoff_mode": cutoff_mode, "marker_type": marker}})
         if "cpin" in selected_analyses:
@@ -306,7 +316,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
             target = (bind(marker_panel, "Pannello CPI postnatale " + marker, f"{prefix}-cpin-panel.tsv",
                            check_cpin_panel) if marker_panel is not None else None)
             steps.append({"id": f"{prefix}_cpin", "workflow": "cpin", "inputs": {
-                "trios": family(trios, FAMILY_ROLES["cpin"], marker),
+                "trios": postnatal,
                 "popfreq": popfreq_target, "markers": target}, "parameters": {"marker_type": marker}})
     if maternal_bam is not None:
         steps.append({"id": "fetal_sex", "workflow": "fetal-sex",

@@ -84,6 +84,31 @@ class NativeCpiLocusScope(unittest.TestCase):
                             self.assertEqual({r["chr"] for r in loci if r["Status"] == "excluded_chromosome_X"}, set(excluded))
                             self.assertTrue(all(r["Paternity_Index"] == "NA" for r in loci if r["chr"] in X_NAMES))
 
+    def test_mismatch_product_underflow_preserves_negative_log_for_both_cpis(self):
+        sites = [("chr1", "0.5\t0.5", 5, 0)] * 130
+        for workflow in ("cpi", "cpin"):
+            for marker, epsilon in (("SNP", .001), ("DNP", .00008923)):
+                with self.subTest(workflow=workflow, marker=marker), tempfile.TemporaryDirectory() as tmp:
+                    result, out = run_case(Path(tmp), workflow, marker, sites)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    expected = len(sites) * math.log10(epsilon / .5)
+                    if workflow == "cpi":
+                        summary, = table(out / "Summary_FetalFraction_CPI.csv", ",")
+                        self.assertEqual(float(summary["Error_constant"]), epsilon)
+                        self.assertAlmostEqual(float(summary["CPI_medianFF"]), expected, places=3)
+                        curve = table(out / f"MotherM-FatherF_{marker}s_CPI_iterations.csv", ",")
+                        self.assertTrue(curve)
+                        for row in curve:
+                            self.assertEqual(int(row["Mismatch"]), len(sites))
+                            self.assertEqual(float(row["CPI"]), 0)
+                            self.assertAlmostEqual(float(row["log_CPI"]), expected, places=10)
+                    else:
+                        summary, = table(out / "Summary_Postnatal_CPI.txt")
+                        self.assertEqual(float(summary["Mismatch_probability"]), epsilon)
+                        self.assertEqual(int(summary["Mismatching_sites"]), len(sites))
+                        self.assertEqual(float(summary["CPI"]), 0)
+                        self.assertAlmostEqual(float(summary["Log10_CPI"]), expected, places=10)
+
     def test_overflowing_site_indices_keep_finite_prenatal_log(self):
         for marker in ("SNP", "DNP"):
             with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:

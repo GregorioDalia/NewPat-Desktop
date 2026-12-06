@@ -110,7 +110,7 @@ def prepare_cpi_fixtures(layout):
                 "Matching_sites", "Mismatching_sites", "No_obligatory_allele_sites", "Maternal_incompatible_sites",
                 "Log10_CPI", "CPI", "Mismatch_probability", "Min_coverage", "Include_hom_hom", "Include_hom_het",
                 "Include_het_hom", "Include_het_het"],
-                [[native, "DNP", 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0.0000892303778101497, 10,
+                [[native, "DNP", 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0.00008923, 10,
                   "TRUE", "TRUE", "TRUE", "TRUE"]])
             write_json(run / "output/scientific-settings.json", {"schema_version": 1, "workflow": "cpin",
                 "parameters": {"log_cpi_lower": -1, "log_cpi_upper": 1}})

@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shlex
 
 from newpat_scientific.errors import ValidationError
@@ -292,11 +293,36 @@ def require_contamination_input(path: Path) -> list[dict]:
     return _counts(path, cpi=False)
 
 
-def require_snp_pileup(path: Path, *, allow_empty: bool = False) -> None:
+_SAM_QNAME = re.compile(r"[!-?A-~]{1,254}")
+
+
+def _require_pileup_qnames(path: Path, number: int, field: str, depth: int) -> None:
+    if depth == 0:
+        if field in {"", "*"}:
+            return
+        reason = "QNAME presenti con profondità zero"
+    else:
+        names = field.split(",")
+        if len(names) != depth:
+            reason = f"attesi {depth} QNAME, trovati {len(names)}"
+        elif any(name == "*" or not _SAM_QNAME.fullmatch(name) for name in names):
+            reason = "QNAME mancante o non valido"
+        elif len(set(names)) != depth:
+            reason = "QNAME ripetuto alla stessa coordinata"
+        else:
+            return
+    raise ValidationError(
+        f"{path.name}: riga {number}, {reason}. SNPcall richiede un identificativo per ogni "
+        "osservazione. Fornire un pileup distinto per ciascun campione, generato con --output-QNAME."
+    )
+
+
+def require_snp_pileup(path: Path, *, allow_empty: bool = False, generated: bool = False) -> None:
     """Check a QNAME pileup whose field layout identifies a single sample.
 
-    A successful samtools call can produce no rows when the entire panel has
-    zero coverage; callers must opt in for that generated intermediate.
+    NewPat controls the column layout of its generated intermediates and allows
+    them to be empty when the entire panel has zero coverage. Imported data
+    also need template identifiers consistent with the number of observations.
     """
     expected_width = None
     with input_text(path) as handle:
@@ -316,19 +342,28 @@ def require_snp_pileup(path: Path, *, allow_empty: bool = False) -> None:
                     raise ValidationError(
                         f"{path.name}: riga {number}, trovate {width} colonne. "
                         "Il formato deve identificare un solo campione e avere almeno 7 colonne, con QNAME nella settima. "
-                        "Rigenerare il pileup da un solo BAM con --output-QNAME senza campi extra."
+                        "Fornire un file distinto per ciascun campione, generato da un solo BAM "
+                        "con --output-QNAME senza campi extra."
                     )
                 expected_width = width
             elif width != expected_width:
                 raise ValidationError(
                     f"{path.name}: riga {number}, trovate {width} colonne invece di {expected_width}. "
-                    "Usare lo stesso formato per tutte le righe. Rigenerare il pileup da un solo BAM "
-                    "con --output-QNAME senza campi extra."
+                    "Usare lo stesso formato per tutte le righe e un file distinto per ciascun campione, "
+                    "generato da un solo BAM con --output-QNAME senza campi extra."
                 )
             try:
-                if not fields[0] or int(fields[1]) < 1 or int(fields[3]) < 0:
+                depth = int(fields[3])
+                if not fields[0] or int(fields[1]) < 1 or depth < 0:
                     raise ValueError
             except ValueError as exc:
                 raise ValidationError(f"Pileup SNP: riga {number} non valida o intestazione presente.") from exc
-    if expected_width is None and not allow_empty:
+            if not generated:
+                _require_pileup_qnames(path, number, fields[6], depth)
+                if depth and len(fields[5]) != depth:
+                    raise ValidationError(
+                        f"{path.name}: riga {number}, attese {depth} qualità per le basi "
+                        f"ma trovate {len(fields[5])}. Verificare il formato del pileup."
+                    )
+    if expected_width is None and not (allow_empty or generated):
         raise ValidationError(f"Pileup SNP vuoto: {path}")

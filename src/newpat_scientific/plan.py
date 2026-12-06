@@ -17,6 +17,7 @@ import unicodedata
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.fetal_sex import input_roles as fetal_sex_roles
 from newpat_scientific.presentation import normalize_presentation
+from newpat_scientific.settings import validate_call_acquisition
 
 
 SCHEMA_VERSION = 1
@@ -166,7 +167,7 @@ def validate_plan(document: object) -> dict:
     if type(document["schema_version"]) is not int or document["schema_version"] != SCHEMA_VERSION:
         _fail("plan.schema", "Unsupported plan schema_version.")
     samples = {}
-    paths = set()
+    paths = {}
     for entry in _list(document["samples"], "Samples"):
         _object(entry, {"id", "kind", "path"}, "Sample")
         identifier = _identifier(entry["id"], "Sample id")
@@ -177,8 +178,8 @@ def validate_plan(document: object) -> dict:
             _fail("plan.sample_kind", f"{identifier}: unsupported sample kind.")
         path = _path(entry["path"], f"Sample {identifier}")
         if path in paths:
-            _fail("plan.duplicate", "One input path cannot define two sample identities.")
-        paths.add(path)
+            _fail("plan.duplicate", f"Samples {paths[path]} and {identifier} use the same input path.")
+        paths[path] = identifier
         samples[identifier] = {"id": identifier, "kind": kind, "path": path}
 
     raw_steps = _list(document["steps"], "Steps")
@@ -210,6 +211,11 @@ def validate_plan(document: object) -> dict:
                 scientific_settings = normalize_settings(workflow, scientific_settings)
             except ValidationError as exc:
                 _fail("plan.parameter", str(exc))
+            if workflow == "dnp-call" or (workflow == "snp-call" and parameters.get("mode") == "bam"):
+                try:
+                    validate_call_acquisition(workflow, scientific_settings)
+                except ValidationError as exc:
+                    _fail(f"plan.{workflow}.overlapping_reads", str(exc))
         selected = {}
         values = {}
         if workflow == "dnp-call":

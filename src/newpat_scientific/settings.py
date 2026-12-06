@@ -204,3 +204,14 @@ def samtools_options(workflow: str, overrides: dict | None = None) -> list[str]:
         if values[key] is active:
             result.append(flag)
     return result
+
+
+def validate_call_acquisition(workflow: str, settings: dict) -> None:
+    """Reject acquisition settings that can emit the same template twice at a locus."""
+    if settings.get("count_overlaps") or settings.get("min_base_quality") == 0:
+        caller = {"snp-call": "SNPcall", "dnp-call": "DNPcall"}[workflow]
+        raise ValidationError(
+            f"{caller}: due letture sovrapposte possono avere lo stesso identificativo (QNAME) "
+            "alla stessa posizione. Disattivare «Conta entrambe le letture sovrapposte» "
+            "(count_overlaps) e impostare «Qualità minima delle basi» (min_base_quality) ad almeno 1."
+        )

@@ -23,7 +23,7 @@ from verify_dnp_engine import check_dnp_outputs
 
 
 PROJECT = Path(__file__).resolve().parents[1]
-ERR = 0.0000892303778101497
+ERR = 0.00008923
 CPI_EXCLUDED_X = "CPI_excluded_X.tsv"
 
 

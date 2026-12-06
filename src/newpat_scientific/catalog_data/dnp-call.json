@@ -858,7 +858,7 @@
           56,
           149
         ],
-        "sha256": "938ff35bd9645e55dea87e94ecda6a02a06094519eed7bc26363140c77923229"
+        "sha256": "0bc96c81931681db62c3d9aa4feeae1971c2df0ef7e6710d44c816a38f20175c"
       }
     },
     {
@@ -888,23 +888,23 @@
           56,
           149
         ],
-        "sha256": "938ff35bd9645e55dea87e94ecda6a02a06094519eed7bc26363140c77923229",
+        "sha256": "0bc96c81931681db62c3d9aa4feeae1971c2df0ef7e6710d44c816a38f20175c",
         "dependencies": [
           {
             "path": "src/newpat/experiments/workflows.py",
             "source_lines": [
-              224,
-              245
+              230,
+              252
             ],
-            "sha256": "10cc3019bf9a5e73a5236e7af17d0cb986b11389da7fa2c3b9fcbc2f68c763b9"
+            "sha256": "cdb82e1f19383cde1f45f3f72c2ef52e2d9612b040b461ef9a2cecf7e7c82fc0"
           },
           {
             "path": "src/newpat_scientific/files.py",
             "source_lines": [
-              31,
-              46
+              32,
+              47
             ],
-            "sha256": "2761af9a1cb96ac546d15a8dc9a17e3d2af9062824f472977ff646834143cf61"
+            "sha256": "c6cf7d1d43576a44663456c283230031243b24012d13d1b01a17b986386c4051"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -938,7 +938,7 @@
           56,
           149
         ],
-        "sha256": "938ff35bd9645e55dea87e94ecda6a02a06094519eed7bc26363140c77923229"
+        "sha256": "0bc96c81931681db62c3d9aa4feeae1971c2df0ef7e6710d44c816a38f20175c"
       }
     },
     {
@@ -960,10 +960,10 @@
       "evidence": {
         "path": "src/newpat/experiments/workflows.py",
         "source_lines": [
-          224,
-          273
+          230,
+          280
         ],
-        "sha256": "10cc3019bf9a5e73a5236e7af17d0cb986b11389da7fa2c3b9fcbc2f68c763b9"
+        "sha256": "cdb82e1f19383cde1f45f3f72c2ef52e2d9612b040b461ef9a2cecf7e7c82fc0"
       }
     },
     {
@@ -987,8 +987,8 @@
       "applies_to": "dnp-call",
       "origin": "samtools_documented_defaults",
       "description": {
-        "en": "NewPat requests a maximum of 2147483647 reads per BAM and position by default, using -d 0 in samtools. A saved depth overrides this value. Mapping and base quality are Phred scores. Imported pileups already reflect the filters used to generate them.",
-        "it": "Per impostazione predefinita NewPat richiede fino a 2147483647 letture per BAM e posizione, con -d 0 in samtools. Un limite salvato nel profilo ha la precedenza. Le qualità di mappatura e delle basi sono punteggi Phred. I pileup importati riflettono i filtri usati per generarli."
+        "en": "NewPat requests a maximum of 2147483647 reads per BAM and position by default, using -d 0 in samtools. A saved depth overrides this value. Mapping and base quality are Phred scores. Imported pileups already reflect the filters used to generate them. For BAM or CRAM input, acquisition requires overlap removal and a minimum base quality of at least 1 to avoid duplicate template identifiers at a position.",
+        "it": "Per impostazione predefinita NewPat richiede fino a 2147483647 letture per BAM e posizione, con -d 0 in samtools. Un limite salvato nel profilo ha la precedenza. Le qualità di mappatura e delle basi sono punteggi Phred. I pileup importati riflettono i filtri usati per generarli. Per input BAM o CRAM, l’acquisizione richiede la rimozione delle sovrapposizioni e una qualità minima delle basi di almeno 1 per evitare identificativi di frammento ripetuti alla stessa posizione."
       },
       "evidence": {
         "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1032,15 +1032,15 @@
           },
           {
             "path": "src/newpat_scientific/settings.py",
-            "sha256": "c26a696dfbaa6f57c13daee947d9ada410fb1c7c7b2684035c74ad3caa3a83fe",
+            "sha256": "2e25033f6ec5d5b00f0440cbab4e6006d47335e582483e8b8958eb78499058ad",
             "source_lines": [
               1,
-              206
+              217
             ]
           },
           {
             "path": "src/newpat_scientific/settings_data.json",
-            "sha256": "f0c9c1c33517cfd9f0e3ecb4470fca6fa2579616b8a523714721bfc53efa0f87",
+            "sha256": "8e261364c4c485168e89d286f769fe6876bbdd694f357583a49b56b8fe7eecf6",
             "source_lines": [
               1,
               764
@@ -1062,10 +1062,10 @@
       "evidence": {
         "path": "src/newpat_scientific/files.py",
         "source_lines": [
-          219,
-          235
+          225,
+          241
         ],
-        "sha256": "2761af9a1cb96ac546d15a8dc9a17e3d2af9062824f472977ff646834143cf61"
+        "sha256": "c6cf7d1d43576a44663456c283230031243b24012d13d1b01a17b986386c4051"
       }
     },
     {
@@ -1655,7 +1655,7 @@
               473,
               480
             ],
-            "sha256": "48710c343b1eed92201f221a4ced30dcdb60ed1431205784b5231644225317d2"
+            "sha256": "990617982ec8b405a62338fb012fbb38a6a87987e656933e26060fc7f2cab6a8"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
@@ -1767,7 +1767,7 @@
           "min_base_quality": {
             "default": 13,
             "type": "integer",
-            "description": "Qualita minima delle basi/BAQ incluse da samtools mpileup. Applicato solo nella produzione del pileup da BAM.",
+            "description": "Qualità minima delle basi/BAQ per il pileup. Il calling da BAM o CRAM richiede almeno 1 per scartare le osservazioni sovrapposte azzerate da samtools.",
             "unit": "Phred",
             "minimum": 0,
             "maximum": 255
@@ -1811,7 +1811,7 @@
           "count_overlaps": {
             "default": false,
             "type": "boolean",
-            "description": "Conta entrambe le osservazioni di coppie sovrapposte disabilitando la rimozione degli overlap. Applicato solo nella produzione del pileup da BAM.",
+            "description": "Conta entrambe le osservazioni delle coppie sovrapposte. Il calling da BAM o CRAM richiede questa opzione disattivata per evitare identificativi di lettura duplicati.",
             "unit": null
           },
           "include_orphans": {
@@ -1901,7 +1901,7 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/settings_data.json",
-        "sha256": "f0c9c1c33517cfd9f0e3ecb4470fca6fa2579616b8a523714721bfc53efa0f87",
+        "sha256": "8e261364c4c485168e89d286f769fe6876bbdd694f357583a49b56b8fe7eecf6",
         "source_lines": [
           1,
           764
@@ -1909,10 +1909,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/settings.py",
-            "sha256": "c26a696dfbaa6f57c13daee947d9ada410fb1c7c7b2684035c74ad3caa3a83fe",
+            "sha256": "2e25033f6ec5d5b00f0440cbab4e6006d47335e582483e8b8958eb78499058ad",
             "source_lines": [
               1,
-              206
+              217
             ]
           },
           {
