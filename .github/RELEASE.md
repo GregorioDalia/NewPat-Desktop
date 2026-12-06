@@ -25,7 +25,8 @@ The builder checks the client, qualifies the scientific image, exports the commo
 | Actions artifact | Contents |
 | --- | --- |
 | `newpat-windows-setup` | Bootstrap EXE, Windows payload and complete ZIP, manifest, checksums, `installer-build.json` and client checks. |
-| `newpat-runtime-assets` | Scientific archive, WSL filesystem, manifest and checksums. |
+| `newpat-runtime-assets` | AMD64 scientific archive, installer manifest, checksums for both runtime archives, engine description and component inventory. |
+| `newpat-wsl-rootfs` | Windows WSL filesystem. The Windows builder, installer-set verifier and publisher combine it with the shared runtime files. Earlier builds included it in `newpat-runtime-assets`. |
 | `newpat-linux-setup` | Ubuntu DEB and packaging, clean dependency installation and end-to-end installation reports. |
 | `newpat-macos-setup-arm64`, `newpat-macos-setup-x86_64` | Native PKG and package report for each macOS architecture. |
 | `newpat-scientific-check-logs` | Scientific reports and the executed/reused provenance in `reuse.json`. |

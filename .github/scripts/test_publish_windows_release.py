@@ -109,6 +109,21 @@ class ReleaseGuards(unittest.TestCase):
         check = run_step()
         self.assertEqual(check.returncode, 0, check.stderr)
         self.assertEqual({path.name for path in build.iterdir()}, {"assets", "output"})
+        linux = build / "linux"
+        linux.mkdir()
+        shutil.copyfile(build / "assets" / publisher.MANIFEST, linux / publisher.MANIFEST)
+        rootfs = build / "assets" / self.manifest["assets"]["rootfs"]["file"]
+        rootfs.write_bytes(b"X" * rootfs.stat().st_size)
+        for expected in ("Runtime asset hash/size mismatch", "Invalid runtime asset"):
+            with self.subTest(expected=expected):
+                for result in (run_step(), subprocess.run([
+                    sys.executable, str(publisher.PROJECT / ".github/scripts/verify_installer_set.py"),
+                    "--windows-dir", "build/output", "--linux-dir", "build/linux", "--assets-dir", "build/assets",
+                    "--output-dir", "build/verified", "--source-commit", commit,
+                ], cwd=self.root, text=True, capture_output=True)):
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"{expected}: {rootfs.name}", result.stderr)
+            rootfs.unlink(missing_ok=True)
         (build / "output" / publisher.MANIFEST).write_bytes(b"altered")
         rejected = run_step()
         self.assertNotEqual(rejected.returncode, 0)
@@ -701,9 +716,8 @@ class ReleaseGuards(unittest.TestCase):
             if args == ("git", "rev-parse", "HEAD"):
                 return "b" * 40
             self.assertEqual(args[:3], ("gh", "run", "download"))
-            folder = Path(args[-1]) / "newpat-runtime-assets"
-            folder.mkdir(parents=True, exist_ok=True)
-            (folder / publisher.MANIFEST).write_text(json.dumps(self.manifest))
+            if "newpat-runtime-assets" in args:
+                shutil.copytree(self.runtime, Path(args[-1]) / "newpat-runtime-assets")
             return ""
         with patch("sys.argv", ["publisher", "--run-id", "123", "--source-commit", COMMIT]), \
                 patch.dict(os.environ, {**OFFICIAL_CONTEXT, "GITHUB_REF": "refs/heads/main",
@@ -1353,7 +1367,7 @@ class ReleaseGuards(unittest.TestCase):
         create.assert_not_called()
 
     def run_single_pass_publication(self, *, tamper=None, qualification_error=False, upload_error=False, decision=None,
-                                    retry=False, manual_check=None):
+                                    retry=False, manual_check=None, split_runtime=False):
         """Exercise main, package qualification and both phases with a fake remote."""
         linux, evidence, actual, validator, record = self.multiplatform_fixture()
         if decision is not None:
@@ -1361,6 +1375,12 @@ class ReleaseGuards(unittest.TestCase):
         fixtures = {"newpat-windows-setup": self.setup, "newpat-runtime-assets": self.runtime,
                     "newpat-linux-setup": linux, "newpat-installer-set-evidence": evidence,
                     **{f"newpat-macos-setup-{arch}": path for arch, path in self.native_directories.items()}}
+        if split_runtime:
+            wsl = self.root / "wsl"
+            wsl.mkdir()
+            name = self.manifest["assets"]["rootfs"]["file"]
+            (self.runtime / name).rename(wsl / name)
+            fixtures["newpat-wsl-rootfs"] = wsl
         self.single_pass = state = {"downloads": [], "mutations": [], "reads": 0, "release": None}
         version = self.manifest["version"]
         preparation_commit = "b" * 40
@@ -1378,7 +1398,10 @@ class ReleaseGuards(unittest.TestCase):
                     if value == "--name":
                         name = args[index + 1]
                         state["downloads"].append(name)
-                        shutil.copytree(fixtures[name], Path(args[-1]) / name)
+                        destination = Path(args[-1])
+                        if args.count("--name") > 1:
+                            destination /= name
+                        shutil.copytree(fixtures[name], destination, dirs_exist_ok=True)
                 return ""
             if args[:3] == ("gh", "release", "upload"):
                 state["mutations"].append("upload")
@@ -1506,6 +1529,13 @@ class ReleaseGuards(unittest.TestCase):
         self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
         self.assertEqual(self.single_pass["set_verifications"], 2)
         self.assertEqual(self.single_pass["bundle_verifications"], 2)
+
+    def test_publication_and_read_only_verification_reconstruct_split_runtime(self):
+        self.run_single_pass_publication(split_runtime=True, retry=True)
+        name = self.manifest["assets"]["rootfs"]["file"]
+        published = {entry["name"]: entry["digest"] for entry in self.single_pass["release"]["assets"]}
+        self.assertEqual(published[name], "sha256:" + self.manifest["assets"]["rootfs"]["sha256"])
+        self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
 
     def test_manual_public_verification_uses_original_preparation_from_later_main(self):
         self.run_single_pass_publication(manual_check="intact")

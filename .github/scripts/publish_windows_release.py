@@ -796,6 +796,20 @@ def download_build_artifacts(run_id, destination, names, *, verifying_public=Fal
         require(not missing, f"Cannot verify the complete public release: missing original artifacts from build {run_id}: {missing}")
 
 
+def complete_runtime_download(run_id, runtime, version, *, verifying_public=False):
+    """Restore the split WSL archive beside its manifest before verifying the complete set."""
+    filename = f"newpat-wsl-rootfs-{version}-amd64.tar.gz"
+    target = runtime / filename
+    require(not target.is_symlink(), f"Unexpected WSL filesystem symlink in build {run_id}: {filename}")
+    if target.exists():
+        return  # Older builds included the filesystem in newpat-runtime-assets.
+    separate = runtime.parent / "newpat-wsl-rootfs"
+    download_build_artifacts(run_id, separate, ("newpat-wsl-rootfs",), verifying_public=verifying_public)
+    archive = separate / filename
+    require(archive.is_file() and not archive.is_symlink(), f"Missing WSL filesystem in build {run_id}: {filename}")
+    archive.rename(target)
+
+
 def process_release(operation, files, commit, tag, version, notes, root, channel="testing", draft_id=""):
     """Publishing never creates, repairs, replaces or adds assets to a prepared draft."""
     require(operation in {"prepare", "publish", "verify-public"}, "Unknown release operation")
@@ -926,8 +940,10 @@ def main(argv=None):
         root = Path(temporary)
         download_build_artifacts(args.run_id, root / "artifacts", ("newpat-windows-setup", "newpat-runtime-assets"),
                                  verifying_public=verifying_public)
-        build_manifest = json.loads((root / "artifacts/newpat-runtime-assets" / MANIFEST).read_text(encoding="utf-8"))
+        runtime = root / "artifacts/newpat-runtime-assets"
+        build_manifest = json.loads((runtime / MANIFEST).read_text(encoding="utf-8"))
         require(build_manifest["version"] == version, "Manifest version differs from the built commit")
+        complete_runtime_download(args.run_id, runtime, version, verifying_public=verifying_public)
         desktop = None
         if requires_desktop_bundle(build_manifest["version"]):
             desktop = root / "artifacts/newpat-docker-desktop"
@@ -945,12 +961,12 @@ def main(argv=None):
             source_project = root / "build-source"
             extract_build_source(commit, source_project)
             manifest = prepare_installer_set(
-                root / "artifacts/newpat-windows-setup", root / "artifacts/newpat-runtime-assets",
+                root / "artifacts/newpat-windows-setup", runtime,
                 root / "artifacts/newpat-linux-setup", root / "artifacts/newpat-installer-set-evidence",
                 output, commit, acceptance, acceptance_bytes, int(args.run_id), publication_commit, source_project,
                 channel=args.channel, macos=macos)
         else:
-            manifest = prepare_assets(root / "artifacts/newpat-windows-setup", root / "artifacts/newpat-runtime-assets",
+            manifest = prepare_assets(root / "artifacts/newpat-windows-setup", runtime,
                                       output, commit, desktop=desktop)
         tag = manifest["release_tag"]
         notes = release_notes(commit, publication_commit, manifest["version"], acceptance)
