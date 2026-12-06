@@ -9,7 +9,7 @@ from typing import Any
 
 from newpat.adapters.panels import read_position_panel, read_snp_positions
 from newpat.errors import ValidationError
-from newpat.validation.files import require_file, require_snp_pileup
+from newpat.validation.files import FileIdentities, require_file, require_snp_pileup
 from newpat.wizard_forms import (
     Back, Field, WorkflowForm, check_bamlist, check_popfreq, check_reference,
     navigation, unquote,
@@ -146,6 +146,38 @@ class DnpContaminationForm(WorkflowForm):
         }
 
 
+class _PairSelection:
+    """Check role consistency and duplicate pairs without comparing every BAM twice."""
+
+    def __init__(self, pairs=()):
+        self.ids = set()
+        self._files = FileIdentities()
+        self._roles = {}
+        self._pairs = set()
+        for pair in pairs:
+            self.add(pair)
+
+    def add(self, pair):
+        identifier, mother, father = pair
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", identifier) is None:
+            raise ValidationError("ID coppia: iniziare con una lettera e usare al massimo 64 lettere ASCII, numeri, '_' o '-'.")
+        if identifier.casefold() in self.ids:
+            raise ValidationError(f"ID coppia duplicato: {identifier}.")
+        maternal = self._files.key(require_file(mother, "BAM cfDNA materno"))
+        paternal = self._files.key(require_file(father, "BAM campione paterno"))
+        if maternal == paternal or self._roles.get(maternal) == "father" or self._roles.get(paternal) == "mother":
+            raise ValidationError(
+                "Lo stesso BAM non puo' rappresentare sia cfDNA materno sia campione paterno. "
+                "Usare :indietro per correggere il ruolo o il file."
+            )
+        if (maternal, paternal) in self._pairs:
+            raise ValidationError("La stessa coppia di BAM e' gia' presente nell'elenco.")
+        self.ids.add(identifier.casefold())
+        self._roles[maternal] = "mother"
+        self._roles[paternal] = "father"
+        self._pairs.add((maternal, paternal))
+
+
 class DnpCpiForm(DnpContaminationForm):
     """Collect explicit biological roles and retain them while editing a plan."""
 
@@ -216,32 +248,7 @@ class DnpCpiForm(DnpContaminationForm):
             return f"Coppia {value[0]}\n  cfDNA materno: {value[1]}\n  Campione paterno: {value[2]}"
         return WorkflowForm.format_value(value)
 
-    @staticmethod
-    def _validate_pairs(pairs: list[tuple[str, Path, Path]]) -> None:
-        ids = set()
-        roles: list[tuple[Path, str]] = []
-        seen_pairs: list[tuple[Path, Path]] = []
-        for identifier, mother, father in pairs:
-            if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", identifier) is None:
-                raise ValidationError("ID coppia: iniziare con una lettera e usare al massimo 64 lettere ASCII, numeri, '_' o '-'.")
-            if identifier.casefold() in ids:
-                raise ValidationError(f"ID coppia duplicato: {identifier}.")
-            ids.add(identifier.casefold())
-            for path, role in ((mother, "cfDNA materno"), (father, "campione paterno")):
-                require_file(path, f"BAM {role}")
-                for previous, old_role in roles:
-                    if path.samefile(previous) and role != old_role:
-                        raise ValidationError(
-                            "Lo stesso BAM non puo' rappresentare sia cfDNA materno sia campione paterno. "
-                            "Usare :indietro per correggere il ruolo o il file."
-                        )
-                roles.append((path, role))
-            if any(mother.samefile(old_mother) and father.samefile(old_father)
-                   for old_mother, old_father in seen_pairs):
-                raise ValidationError("La stessa coppia di BAM e' gia' presente nell'elenco.")
-            seen_pairs.append((mother, father))
-
-    def _pair_entry(self, others: list, existing: tuple | None = None) -> tuple | None:
+    def _pair_entry(self, other_ids: set, validate, existing: tuple | None = None) -> tuple | None:
         values = list(existing or ("", None, None))
         index = 0
         while index < 3:
@@ -256,7 +263,7 @@ class DnpCpiForm(DnpContaminationForm):
                     "Usare un ID distinto per ogni coppia: iniziare con una lettera; sono ammessi lettere ASCII, numeri, '_' e '-' (massimo 64 caratteri).",
                     kind="muted",
                 )
-                if others and existing is None:
+                if other_ids and existing is None:
                     self.ui.message("Invio senza ID conclude l'elenco delle coppie.", kind="muted")
             else:
                 self.ui.message(
@@ -274,20 +281,20 @@ class DnpCpiForm(DnpContaminationForm):
                 if not answer:
                     answer = default
                 if not answer:
-                    if index == 0 and others and existing is None:
+                    if index == 0 and other_ids and existing is None:
                         return None
                     self.ui.message("Inserire il valore richiesto oppure usare :indietro o :annulla.", kind="muted")
                     continue
                 if index == 0:
                     if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", answer) is None:
                         raise ValidationError("ID coppia non valido: iniziare con una lettera e usare al massimo 64 lettere ASCII, numeri, '_' o '-'.")
-                    if answer.casefold() in {pair[0].casefold() for pair in others}:
+                    if answer.casefold() in other_ids:
                         raise ValidationError(f"ID coppia duplicato: {answer}.")
                     values[index] = answer
                 else:
                     candidate = require_file(Path(unquote(answer)), label)
                     if index == 2:
-                        self._validate_pairs([*others, (values[0], values[1], candidate)])
+                        validate((values[0], values[1], candidate))
                     values[index] = candidate
                 index += 1
             except Back:
@@ -309,6 +316,21 @@ class DnpCpiForm(DnpContaminationForm):
             "Un solo BAM non basta per questo workflow e non puo' essere assegnato a entrambi i ruoli.", kind="muted",
         )
         self.ui.message("Nomi e prefissi dei file CPI sono preparati automaticamente da NewPat; non occorre rinominare i BAM.", kind="muted")
+        # Rebuild after edits and before accepting the list. An input may be
+        # replaced while this interactive form is open.
+        selection = None
+
+        def validate_append(pair):
+            nonlocal selection
+            if selection is not None:
+                try:
+                    selection.add(pair)
+                    return
+                except (ValidationError, OSError):
+                    # An apparent conflict may refer to a file that has since changed.
+                    selection = None
+            selection = _PairSelection([*current, pair])
+
         manage = bool(current)
         while True:
             if manage:
@@ -324,7 +346,7 @@ class DnpCpiForm(DnpContaminationForm):
                     raise Back
                 if action == "1":
                     try:
-                        self._validate_pairs(current)
+                        _PairSelection(current)
                         return current
                     except (ValidationError, OSError, ValueError) as exc:
                         self.ui.message(str(exc), kind="error")
@@ -341,6 +363,7 @@ class DnpCpiForm(DnpContaminationForm):
                         self.ui.message("Selezionare una coppia dell'elenco.", kind="muted")
                         continue
                     index = numbers[selected]
+                    selection = None
                     if action == "4":
                         if len(current) == 1:
                             self.ui.message("Mantenere almeno una coppia; modificarla oppure annullare il workflow.", kind="muted")
@@ -348,7 +371,11 @@ class DnpCpiForm(DnpContaminationForm):
                         current.pop(index)
                     else:
                         try:
-                            current[index] = self._pair_entry(current[:index] + current[index + 1:], current[index])
+                            others = current[:index] + current[index + 1:]
+                            current[index] = self._pair_entry(
+                                {pair[0].casefold() for pair in others},
+                                lambda pair: _PairSelection([*others, pair]), current[index],
+                            )
                         except Back:
                             self.ui.message("Modifica annullata: la coppia conserva i file e i ruoli precedenti.", kind="muted")
                     self.values["pairs"] = list(current)
@@ -357,7 +384,8 @@ class DnpCpiForm(DnpContaminationForm):
                     self.ui.message("Scegliere una delle opzioni indicate.", kind="muted")
                     continue
             try:
-                pair = self._pair_entry(current)
+                ids = selection.ids if selection is not None else {pair[0].casefold() for pair in current}
+                pair = self._pair_entry(ids, validate_append)
             except Back:
                 if not current:
                     raise
@@ -365,6 +393,13 @@ class DnpCpiForm(DnpContaminationForm):
                 manage = True
                 continue
             if pair is None:
+                try:
+                    _PairSelection(current)
+                except (ValidationError, OSError, ValueError) as exc:
+                    self.ui.message(str(exc), kind="error")
+                    selection = None
+                    manage = True
+                    continue
                 return current
             current.append(pair)
             self.values["pairs"] = list(current)
