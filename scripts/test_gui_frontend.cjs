@@ -53,6 +53,9 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  check(app.state.boot.version==='0.9.0','Bootstrap uses actual version');check(element('main').innerHTML.includes('Famiglia α &lt;test&gt;'),'Archive name HTML escaped');check(app.state.draft.samples.length===0,'No embedded demonstration samples');
  for(const view of ['home','new','activity','archive','catalog','settings','environment','igv']){await app.navigate(view);check(element('main').innerHTML.length>300,'Render '+view)}
  await app.navigate('settings');
+ await app.navigate('environment');
+ check(/id="defaults-resource-mode"/.test(element('main').innerHTML)&&/id="defaults-memory_mb"[^>]+value="8192" readonly/.test(element('main').innerHTML),'Environment exposes the effective profile editor');
+ await app.navigate('settings');
  const resourceMarkup=()=>element('main').innerHTML;
  const resourceMode=value=>app.onValue({dataset:{resourceMode:'defaults'},type:'select-one',value});
  const setLimit=(key,value)=>app.onValue({dataset:{execution:key+'|defaults'},type:'number',value});

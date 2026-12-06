@@ -91,7 +91,7 @@ class WizardTests(unittest.TestCase):
         result, messages = self.invoke(['2', '1', self.root / 'missing.bam', self.bam,
                                         self.reference, self.snp_panel, '', '1', '0', '0'])
         self.assertEqual(result, 0)
-        self.assertIn('BAM non trovato', messages)
+        self.assertIn('BAM o CRAM non trovato', messages)
         self.assertEqual(self.workflows.snp_call.call_count, 1)
 
     def test_malformed_tsv_can_be_replaced_without_traceback(self):
