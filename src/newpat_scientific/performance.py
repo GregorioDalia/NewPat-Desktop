@@ -28,7 +28,8 @@ MAX_PHASE_BYTES = 2 * 1024 * 1024
 MAX_PROCESSES = 256
 _ACTIVE = None
 _PROCESS_NAMES = frozenset({"R", "Rscript", "samtools", "python", "python3", "python3.12"})
-_CPU_KEYS = frozenset({"usage_usec", "user_usec", "system_usec", "nr_periods", "nr_throttled", "throttled_usec"})
+_CPU_USAGE_KEYS = frozenset({"usage_usec", "user_usec", "system_usec"})
+_CPU_THROTTLE_KEYS = frozenset({"nr_periods", "nr_throttled"})
 _EVENT_KEYS = frozenset({"low", "high", "max", "oom", "oom_kill", "oom_group_kill"})
 _IO_KEYS = frozenset({"rbytes", "wbytes", "rios", "wios", "dbytes", "dios"})
 
@@ -108,10 +109,10 @@ def oom_kill_counter(root: Path = Path("/sys/fs/cgroup"), proc_root: Path = Path
     """Read only the OOM kill count in the engine's own memory cgroup."""
     try:
         controllers = _controller_paths(root, proc_root)
-        if "unified" in controllers:
-            path = controllers["unified"] / "memory.events"
-        elif "memory" in controllers:
+        if "memory" in controllers:
             path = controllers["memory"] / "memory.oom_control"
+        elif "unified" in controllers:
+            path = controllers["unified"] / "memory.events"
         else:
             return None
         with path.open("r", encoding="ascii") as stream:
@@ -145,28 +146,56 @@ def cgroup_sample(root: Path = Path("/sys/fs/cgroup"), proc_root: Path = Path("/
         return {"version": None, "available": False, "unavailable": ["cgroup_membership"]}
     if not controllers:
         return {"version": None, "available": False, "unavailable": ["cgroup_mount"]}
+    # Archived samples identify the mounted hierarchy numerically. A v2 mount
+    # can coexist with individual controllers still attached to v1.
     version = 2 if "unified" in controllers else 1
     result = {"version": version, "available": False, "unavailable": []}
 
-    def metric(name, relative, parser=_number, controller="unified"):
+    def uses_v2(controller):
+        return version == 2 and controller not in controllers
+
+    def metric(relative, parser=_number, controller="unified"):
         try:
             if controller not in controllers:
                 raise ValueError("controller unavailable")
-            result[name] = parser(_read(controllers[controller] / relative))
+            value = parser(_read(controllers[controller] / relative))
             result["available"] = True
+            return value
         except (OSError, ValueError):
-            result[name] = None
             result["unavailable"].append(relative)
+            return None
 
-    if version == 2:
-        metric("memory_current_bytes", "memory.current")
-        metric("memory_peak_bytes", "memory.peak")
-        metric("memory_limit", "memory.max", lambda value: "unlimited" if value == "max" else _number(value))
-        metric("memory_events", "memory.events", lambda value: _key_values(value, _EVENT_KEYS))
-        metric("cpu", "cpu.stat", lambda value: _key_values(value, _CPU_KEYS))
-        metric("memory_stat", "memory.stat", lambda value: _key_values(
+    if uses_v2("memory"):
+        result["memory_current_bytes"] = metric("memory.current")
+        result["memory_peak_bytes"] = metric("memory.peak")
+        result["memory_limit"] = metric("memory.max", lambda value: "unlimited" if value == "max" else _number(value))
+        result["memory_events"] = metric("memory.events", lambda value: _key_values(value, _EVENT_KEYS))
+        result["memory_stat"] = metric("memory.stat", lambda value: _key_values(
             value, frozenset({"anon", "file", "kernel", "kernel_stack", "pagetables", "sock", "shmem"})))
+    else:
+        result["memory_current_bytes"] = metric("memory.usage_in_bytes", controller="memory")
+        result["memory_peak_bytes"] = metric("memory.max_usage_in_bytes", controller="memory")
+        result["memory_limit"] = metric("memory.limit_in_bytes", controller="memory")
+        result["memory_failcnt"] = metric("memory.failcnt", controller="memory")
 
+    # cpuacct measures usage and cpu measures throttling. Linux can mount the
+    # two independently. Keep each counter in its original unit and scope.
+    unified_keys = frozenset()
+    if uses_v2("cpuacct"):
+        unified_keys |= _CPU_USAGE_KEYS
+    else:
+        result["cpu_usage_ns"] = metric("cpuacct.usage", controller="cpuacct")
+    if uses_v2("cpu"):
+        unified_keys |= _CPU_THROTTLE_KEYS | {"throttled_usec"}
+    cpu = metric("cpu.stat", lambda value: _key_values(value, unified_keys)) if unified_keys else None
+    if not uses_v2("cpu"):
+        throttling = metric("cpu.stat", lambda value: _key_values(value, _CPU_THROTTLE_KEYS | {"throttled_time"}),
+                            controller="cpu")
+        if throttling is not None:
+            cpu = (cpu or {}) | throttling
+    result["cpu"] = cpu
+
+    if uses_v2("blkio"):
         def io_stat(value):
             devices = []
             for line in value.splitlines():
@@ -181,15 +210,8 @@ def cgroup_sample(root: Path = Path("/sys/fs/cgroup"), proc_root: Path = Path("/
                 devices.append(item)
             return devices
 
-        metric("io_devices", "io.stat", io_stat)
+        result["io_devices"] = metric("io.stat", io_stat)
     else:
-        metric("memory_current_bytes", "memory.usage_in_bytes", controller="memory")
-        metric("memory_peak_bytes", "memory.max_usage_in_bytes", controller="memory")
-        metric("memory_limit", "memory.limit_in_bytes", controller="memory")
-        metric("memory_failcnt", "memory.failcnt", controller="memory")
-        metric("cpu_usage_ns", "cpuacct.usage", controller="cpuacct")
-        metric("cpu", "cpu.stat", lambda value: _key_values(
-            value, frozenset({"nr_periods", "nr_throttled", "throttled_time"})), controller="cpu")
         # v1 has multiple controller layouts. Do not invent zeros for controllers
         # or I/O accounting not exposed at these conventional mount locations.
         result["io_devices"] = None
