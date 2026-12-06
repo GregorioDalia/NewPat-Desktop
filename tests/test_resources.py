@@ -114,6 +114,38 @@ class ResourceConfigurationTests(unittest.TestCase):
             (leaf / "memory.current").write_text(str(12100 * mib))
             self.assertEqual(_linux_limits(root, proc)[2], 0)
 
+    def test_linux_hybrid_hierarchies_resolve_each_resource_controller(self):
+        for v1 in ({"cpu", "memory"}, {"cpu"}, {"memory"}):
+            with self.subTest(v1=v1), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / "controllers"
+                proc = Path(directory) / "proc"
+                (proc / "self").mkdir(parents=True)
+                memberships = ["0::/group/desktop"]
+                mounts = ["30 29 0:27 / /sys/fs/cgroup/unified rw - cgroup2 cgroup rw"]
+                unified = root / "unified" / "group"
+                (unified / "desktop").mkdir(parents=True)
+                for index, controller in enumerate(sorted(v1), 1):
+                    memberships.append(f"{index}:{controller}:/group/desktop")
+                    mounts.append(f"{30 + index} 29 0:{27 + index} / /sys/fs/cgroup/{controller} rw"
+                                  f" - cgroup cgroup rw,{controller}")
+                    (root / controller / "group" / "desktop").mkdir(parents=True)
+                (proc / "self/cgroup").write_text("\n".join(memberships))
+                (proc / "self/mountinfo").write_text("\n".join(mounts))
+                if "cpu" in v1:
+                    cpu = root / "cpu" / "group"
+                    (cpu / "cpu.cfs_quota_us").write_text("250000")
+                    (cpu / "cpu.cfs_period_us").write_text("100000")
+                else:
+                    (unified / "cpu.max").write_text("250000 100000")
+                if "memory" in v1:
+                    memory = root / "memory" / "group"
+                    (memory / "memory.limit_in_bytes").write_text(str(4096 * 1024**2))
+                    (memory / "memory.usage_in_bytes").write_text(str(1024 * 1024**2))
+                else:
+                    (unified / "memory.max").write_text(str(4096 * 1024**2))
+                    (unified / "memory.current").write_text(str(1024 * 1024**2))
+                self.assertEqual(_linux_limits(root, proc), (2.5, 4096, 3072))
+
     def test_windows_probe_preserves_physical_and_available_memory_and_affinity(self):
         import ctypes
         def memory(record):

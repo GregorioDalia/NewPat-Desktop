@@ -85,9 +85,9 @@ def _linux_limits(root, proc):
     except (OSError, ValueError):
         return None, None, None
     cpus = capacity = available = None
-    unified = "unified" in paths
     for controller in ("cpu", "memory"):
-        path = paths.get("unified") if unified else paths.get(controller)
+        unified = controller not in paths  # A controller bound to v1 stays on v1 in hybrid layouts.
+        path = paths.get("unified" if unified else controller)
         while path is not None and path.is_relative_to(root):
             try:
                 if controller == "cpu":
