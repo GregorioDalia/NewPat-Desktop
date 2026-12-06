@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,6 +13,20 @@ import zipfile
 SPEC = importlib.util.spec_from_file_location("windows_bootstrap_test", Path(__file__).with_name("windows_bootstrap.py"))
 bootstrap = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bootstrap)
+
+
+class BootstrapWorkflowTests(unittest.TestCase):
+    def test_packaging_installs_the_compiler_only_when_reuse_misses(self):
+        workflow = (bootstrap.ROOT / ".github/workflows/windows-installer.yml").read_text()
+        job = workflow.split("\n  windows-installer:\n", 1)[1].split("\n  linux-installer:\n", 1)[0]
+        steps = re.split(r"(?m)^      - ", job)[1:]
+        reuse, = [step for step in steps if "windows_bootstrap.py reuse " in step]
+        compile_step, = [step for step in steps if "NewPat.iss" in step and "/DStageDir=" in step]
+        self.assertIn("id: bootstrap", reuse)
+        self.assertLess(steps.index(reuse), steps.index(compile_step))
+        self.assertIn("if: steps.bootstrap.outputs.reused != 'true'", compile_step)
+        self.assertEqual([step for step in steps if "install_inno.ps1" in step], [compile_step])
+        self.assertLess(compile_step.index("install_inno.ps1"), compile_step.index("/DStageDir="))
 
 
 class BootstrapTests(unittest.TestCase):
