@@ -5,7 +5,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$ExpectedManifestSha256 = 'a18110ba4babef28db4eb5723b379dd56eeebd445b8d9bcf8e90c4a87014401e'
+$ExpectedManifestSha256 = 'caa55b877e734be112f387ddfd671848a4600e006ac5f2bcb0a03c5188a47022'
 $installationCommit = ''; $SourceCommit = ''; $installationVersion = ''
 $filenames = @('installed_suite.py', 'installed_models.py', 'installed_workflows.py', 'fixtures.json')
 $utf8 = New-Object Text.UTF8Encoding($false)
