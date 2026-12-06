@@ -111,6 +111,44 @@ class RunReportTests(unittest.TestCase):
         self.assertIn("SNPcall</pre></td><td><pre>sequential-scan</pre></td><td><pre>1</pre></td><td><pre>Non registrato", page)
         self.assertIn("requested-serial</pre></td><td><pre>sequential-scan</pre></td><td><pre>Non registrato", page)
 
+    def test_unreadable_acquisitions_are_named_without_discarding_other_measured_steps(self):
+        for step, filename, data in (
+            ("broken&SNP", "snp-acquisition.json", b'{"parallel":'),
+            ("large-DNP", "dnp-pileup.json", b" " * (1024 * 1024 + 1)),
+            ("unrecognised", "dnp-pileup.json", b"{}"),
+            ("planning", "dnp-pileup.json", b'{"schema_version":1,"strategy":"planning","status":"running"}'),
+            ("direct-SNP", "snp-acquisition.json", b'{"strategy":"sequential-scan","parallel":{"workers":1}}'),
+        ):
+            work = self.root / "output/workflow/steps" / step / "work"
+            work.mkdir(parents=True)
+            (work / filename).write_bytes(data)
+        self.parallel_events(self.root / "work/parallel")
+        self.save()
+        write_run_report(self.root)
+        page = (self.root / "run-report.html").read_text(encoding="utf-8")
+        self.assertIn("Diagnostica di acquisizione non consultabile per broken&amp;SNP (SNPcall), "
+                      "large-DNP (DNPcall), unrecognised (DNPcall)", page)
+        self.assertIn("SNPcall</pre></td><td><pre>sequential-scan</pre></td><td><pre>1</pre></td>"
+                      "<td><pre>Non registrato", page)
+        self.assertIn("DNPcall</pre></td><td><pre>planning</pre></td><td><pre>Non registrato</pre></td>"
+                      "<td><pre>Non registrato</pre></td><td><pre>running", page)
+        self.assertIn("dnp-blocks</pre></td><td><pre>3</pre></td><td><pre>2", page)
+
+    def test_legacy_report_distinguishes_optional_absent_from_invalid_acquisition(self):
+        work = self.root / "work"
+        work.mkdir()
+        for present in (False, True):
+            with self.subTest(present=present):
+                if present:
+                    (work / "snp-acquisition.json").write_text("[")
+                self.save()
+                report = write_run_report(self.root)
+                page = (self.root / report["summary"]).read_text(encoding="utf-8")
+                self.assertEqual("Diagnostica di acquisizione non consultabile per Analisi (SNPcall)" in page, present)
+                self.assertEqual("Parallelismo effettivamente registrato" in page, present)
+                for name in report["files"]:
+                    (self.root / name).unlink()
+
     def test_incomplete_worker_events_only_establish_lower_bound(self):
         self.parallel_events(self.root / "work/parallel")
         with (self.root / "work/parallel/worker-25.jsonl").open("a") as handle:

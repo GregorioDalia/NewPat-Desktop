@@ -10,6 +10,7 @@ import json
 import math
 import os
 from pathlib import Path, PureWindowsPath
+import stat
 from urllib.parse import quote
 
 from newpat.experiments.tracking import WORKFLOW_STEPS, read_run_metadata, read_run_status, recorded_client_version, workflow_steps
@@ -37,7 +38,7 @@ _PARAMETERS = {"reference": "Genoma di riferimento", "panel": "Pannello", "snp_p
 
 
 def _read_json(path: Path, *, max_bytes: int = _MAX_JSON) -> dict:
-    if path.is_symlink() or not path.is_file():
+    if path.is_symlink() or not stat.S_ISREG(path.stat().st_mode):
         raise ValueError(f"Metadati non disponibili: {path.name}")
     with path.open("rb") as stream:
         content = stream.read(max_bytes + 1)
@@ -232,16 +233,21 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
     file_count = 0
     groups = {}
     acquisition_rows = []
+    unreadable_acquisitions = []
     for step, relative, parallel_directory in work_dirs:
         for module, filename in (("DNPcall", "dnp-pileup.json"), ("SNPcall", "snp-acquisition.json")):
             try:
                 acquisition = _read_json(_performance_file(run_dir, relative + "/" + filename),
                                          max_bytes=1024 * 1024)
+            except FileNotFoundError:
+                continue  # Acquisition records are optional, including in older runs.
             except (OSError, ValueError, RecursionError):
-                continue  # Older runs may have no acquisition evidence.
+                unreadable_acquisitions.append(f"{step} ({module})")
+                continue
             parallel = acquisition.get("parallel")
             method = acquisition.get("index_access")
-            if not isinstance(parallel, dict) and method is None:
+            if not isinstance(parallel, dict) and method is None and not isinstance(acquisition.get("strategy"), str):
+                unreadable_acquisitions.append(f"{step} ({module})")
                 continue
             parallel = parallel if isinstance(parallel, dict) else {}
             applied = parallel.get("workers")
@@ -328,7 +334,7 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
             maximum = max(maximum, active)
         observed = (f"Almeno {maximum} (eventi incompleti)" if partial else maximum) if events else None
         rows.append([step, label, group["workers"], observed])
-    if not requested and not rows and not acquisition_rows:
+    if not requested and not rows and not acquisition_rows and not unreadable_acquisitions:
         return ""
     body = ["<h2>Parallelismo effettivamente registrato</h2>"]
     if rows:
@@ -339,6 +345,9 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
                             "Processi previsti prima della verifica"], acquisition_rows))
     if not rows and not acquisition_rows:
         body.append("<p>Decisioni e attività dei processi non disponibili per questa esecuzione.</p>")
+    if unreadable_acquisitions:
+        body.append("<p>Diagnostica di acquisizione non consultabile per " +
+                    html.escape(", ".join(unreadable_acquisitions)) + ".</p>")
     if incomplete:
         body.append("<p>Parte della diagnostica è assente, non leggibile o supera i limiti del resoconto; "
                     "le osservazioni mostrate possono essere incomplete.</p>")
