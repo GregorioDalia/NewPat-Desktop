@@ -132,7 +132,7 @@ def prepare_dnp(request: object) -> DnpPreparation:
     native_panel = work_dir / "DNP_list.txt"
     bamlist = work_dir / "bamlist.txt"
     for destination in (
-        native_panel, bamlist, run_dir / "mpileup.txt", run_dir / "bedfile_for_mpileup.bed",
+        native_panel, bamlist, run_dir / "mpileup.txt", run_dir / "pileups", run_dir / "bedfile_for_mpileup.bed",
         work_dir / "input-validation.json",
     ):
         if destination.exists() or destination.is_symlink():

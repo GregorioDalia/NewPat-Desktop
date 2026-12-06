@@ -37,6 +37,17 @@ In the terminal menu, change parallelism and block size in the run summary. Save
 
 Check overlapping worker events in `work/parallel/*.jsonl` for actual concurrency. For DNP acquisition inspect the observed processes in `work/dnp-pileup.json`. For SNP BAM acquisition, inspect the strategy, fallback reason and observed process count in the sample’s `work/snp-acquisition.json`. For a multi-sample workflow, follow the work directory recorded for each step and inspect the outer sample events separately.
 
+### Multi-sample DNP acquisition check
+
+The Linux native engine was run on the same three synthetic BAMs before and after the change from one joint pileup to one pileup per sample. The reference had two 1,024-base contigs. Two BAMs supplied 30 reads each on different contigs; the third BAM had no reads. The panel contained adjacent positions 41–42 and 61–62 on each contig. Each 80-base read started at position 20 and matched the reference. The fixture used the BAM writer in `tests/test_native_r_dnp_indexes.py`.
+
+| Run mode | Joint pileup, wall time (s) | Separate pileups, wall time (s) | Median joint → separate (s) |
+| --- | --- | --- | --- |
+| Serial | 4.642, 4.905, 4.537 | 4.279, 4.467, 4.106 | 4.642 → 4.279 |
+| Automatic, two-worker ceiling | 5.507, 5.558, 5.967 | 4.817, 5.279, 5.519 | 5.558 → 5.279 |
+
+Three paired runs per mode used R 4.4.2 and samtools 1.25, with the joint acquisition at commit `d83f729`. The two implementations ran in alternating order on a shared host. Timing covered the native engine, including parsing, R computation, plots and output validation. BAQ was disabled, the block limit was one locus and diagnostic pileups were retained. In these conditions both acquisition strategies used one samtools worker. Automatic mode used two R workers. The joint pileup occupied 6,096 bytes and the three sample files occupied 5,840 bytes in total. These measurements describe this small fixture. Production-scale processing and other resource settings need separate measurements.
+
 <a id="misure-e-significato"></a>
 
 ## Interpreting measurements

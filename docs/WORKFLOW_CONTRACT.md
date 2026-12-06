@@ -4,7 +4,7 @@ A plan identifies samples, analysis steps and their input and output relationshi
 
 `validate-plan --plan FILE` checks the structure and dependencies and returns JSON. It works without the sample files and starts no R or samtools process. File content, reference compatibility and output checks belong to execution.
 
-`execute-plan --plan FILE --run-dir DIR` runs plans containing DNPcall, SNPcall, contamination, prenatal CPI, postnatal CPI and fetal sex. Both callers produce typed count tables accepted by contamination and both CPI analyses. Each SNPcall step processes one BAM or pileup. Multiple steps can share a panel. Use `execute` to run a single module.
+`execute-plan --plan FILE --run-dir DIR` runs plans containing DNPcall, SNPcall, contamination, prenatal CPI, postnatal CPI and fetal sex. Both callers produce typed count tables accepted by contamination and both CPI analyses. Each SNPcall step processes one BAM, CRAM or single-sample pileup. Multiple steps can share a panel. Use `execute` to run a single module.
 
 The desktop command `workflow analyze` and menu **W → 5** build DNP branches, SNP branches, or both, starting from alignments or existing tables. Each branch can select its own subset of Contamination, prenatal and postnatal CPI. The client generates the JSON from the confirmed menu selections or CLI arguments.
 
@@ -30,12 +30,12 @@ Every entry in `steps` contains exactly `id`, `workflow`, `inputs` and `paramete
 
 | Workflow | Required fields in `inputs` | Orchestration parameters |
 | --- | --- | --- |
-| `dnp-call` | `samples` (list of BAM IDs), `reference` (FASTA), `panel` (DNP panel) | `parallel` (Boolean) |
-| `snp-call` | `sample` (BAM or pileup ID), `reference` (FASTA or `null`), `panel` (SNP panel) | `mode` (`bam` or `pileup`) |
+| `dnp-call` | `samples` (list of BAM or CRAM alignment IDs), `reference` (FASTA), `panel` (DNP panel) | `parallel` (Boolean) |
+| `snp-call` | `sample` (BAM, CRAM or pileup ID), `reference` (FASTA or `null`), `panel` (SNP panel) | `mode` (`bam` or `pileup`) |
 | `contamination` | `samples` (list of table references), `panel` (coordinate panel) | No module-specific required field |
 | `cpi` | `pairs` (explicit pairs), `popfreq` (population frequencies), `cutoffs` (selected panels) | `cutoff_mode` (`all`, `panel` or `named`), optional finite `err_const` in `(0, 1]` |
 | `cpin` | `trios` (explicit trios), `popfreq` (population frequencies), `markers` (panel with REF/ALT alleles or `null`) | No module-specific required field |
-| `fetal-sex` | Table IDs from one maternal cfDNA sample or caller output references for the same maternal BAM. Use `autosomes`, `x` and `y`; legacy plans can use `dnp` (autosomes and X) and `y` (SNP). | `region_markers` assigns `SNP` or `DNP` to each of the three regions. Omitting it selects the historical DNP/DNP/SNP configuration. |
+| `fetal-sex` | Table IDs from one maternal cfDNA sample or caller output references for the same maternal alignment. Use `autosomes`, `x` and `y`; legacy plans can use `dnp` (autosomes and X) and `y` (SNP). | `region_markers` assigns `SNP` or `DNP` to each of the three regions. Omitting it selects the historical DNP/DNP/SNP configuration. |
 
 The desktop displays `cpi` as **Prenatal CPI** and `cpin` as **Postnatal CPI**. Saved plans and run records use the workflow IDs above. The [module integration guide](ARCHITECTURE.md#adding-a-downstream-scientific-module) lists the engine and desktop changes for an additional downstream script.
 
@@ -53,7 +53,7 @@ Contamination, prenatal and postnatal CPI accept the following table references.
 - `{"step": "dnp", "output": "dnp-tables", "sample": "sample_a"}` selects the individual table produced by that DNPcall step for the sample.
 - `{"step": "snp_a", "output": "snp-tables", "sample": "sample_a"}` selects the table produced by that SNPcall step for the sample.
 
-For fetal sex from three regional panels, the autosomal call can also feed other analyses. X and Y each have their own caller step for the selected maternal BAM and the panel for that chromosome. Each output reference must match the type declared in `region_markers`, for example `{"autosomes":"SNP","x":"DNP","y":"SNP"}`. The program reports counts and ratios for all eight combinations. It applies the historical classification rules to autosomal DNP, X DNP and Y SNP. For the other seven combinations, the summary records `Not classified` and the marker types. Historical BAM plans with a combined autosomal and X DNP panel continue to use a DNPcall reference under `dnp` and an SNPcall reference under `y`.
+For fetal sex from three regional panels, the autosomal call can also feed other analyses. X and Y each have their own caller step for the selected maternal alignment and the panel for that chromosome. Each output reference must match the type declared in `region_markers`, for example `{"autosomes":"SNP","x":"DNP","y":"SNP"}`. The program reports counts and ratios for all eight combinations. It applies the historical classification rules to autosomal DNP, X DNP and Y SNP. For the other seven combinations, the summary records `Not classified` and the marker types. Historical BAM plans with a combined autosomal and X DNP panel continue to use a DNPcall reference under `dnp` and an SNPcall reference under `y`.
 
 A reference to a producing step creates a dependency. SNPcall produces `snp-tables` and DNPcall produces `dnp-tables`. A Contamination summary, a prenatal/postnatal CPI result or a guessed path to a future output cannot serve as a count-table reference.
 
@@ -158,7 +158,7 @@ python3 /opt/newpat/engine/main.py execute-plan \
 
 The parent directory must exist and the destination itself must be new, even if an existing directory is empty. Before creating it, the engine checks the whole plan, the executable workflows and the inputs already available, including required references, panels, indexes and aliases. It verifies a step's output tables when they become available and before a dependent step uses them.
 
-DNPcall expects `sample_0001.bam`, `sample_0002.bam` and subsequent aliases in `inputs.samples` order. The internal paths must work with the R interface and its samtools calls. The client creates read-only mounts without copying the BAMs. A plan with several DNPcall steps must respect this mapping in every step. An incompatible alias order is rejected. Plan ID `cfDNA_a`, for example, can map to alias `sample_0001`. The results record that mapping.
+A multi-input DNPcall step expects consecutive numbered aliases in `inputs.samples` order and preserves each alignment’s `.bam` or `.cram` suffix. A single-sample step can reuse its original numbered alias, even when that sample appears later in the full plan. The client creates read-only mounts. With several inputs, each DNP step runs one pileup task per alignment, producing a separate seven-column file per sample in scratch. Plan ID `cfDNA_a`, for example, can map to alias `sample_0001`. The results record that mapping.
 
 Downstream steps wait for their tables. The scheduler groups ready independent SNPcall steps under one process budget, including in mixed plans. The coordinator estimates sample memory from the input before choosing how many samples to start. Samples with known estimates can run together if their combined cost fits. Each sample of unknown cost runs on its own. Simultaneous samples each use a single computational worker, including during pileup acquisition. When samples run one at a time, eligible chromosome and R tasks can use the shared budget. Explicit `serial` mode limits computation to one process. The shared execution policy determines actual DNP parallelism, including when the DNP `parallel` parameter is set.
 
@@ -170,7 +170,7 @@ Each SNPcall step selects one ID from `samples`, a SNP panel and either `bam` or
 
 The preflight checks all panels and external inputs before creating the destination. BAM input requires the FASTA and its indexes. Pileup input requires the QNAME column. Execution uses the same adapter as single-module SNPcall. BAM mode writes `work/snp_regions.bed`, runs samtools to generate `work/pileup.txt` and verifies its format before starting R. If samtools fails or receives an interrupt, R does not start. Pileup mode reads the supplied file directly.
 
-The normalized panel columns are `chr`, `pos`, `ref` and `alt`. The three-column form with `pos=chr:position`, `ref` and `alt` is also supported. As in SNPcall 2.0, the samtools default here is `-d 0`. Users can configure `max_depth` and the other acquisition parameters. R uses reference bases and quality values from the pileup and groups observations by SNP and QNAME. Changing acquisition settings leaves an imported pileup unchanged.
+SNP panels accept four columns (`chr`, `pos`, `ref`, `alt`) or three (`pos=chr:position`, `ref`, `alt`), with or without a header. DNP calling panels accept five columns (`chr`, `pos1`, `pos2`, `ref`, `alt`) with an optional header. For chromosomes 1–22, X and Y, the panel reader matches names with or without the `chr` prefix to the reference, or to the observed contig names for an imported SNP pileup. Identical duplicate markers are kept once and reported in `work/input-validation.json`. Conflicting alleles at one locus stop preparation. As in SNPcall 2.0, the samtools default here is `-d 0`. Users can configure `max_depth` and the other acquisition parameters. R uses reference bases and quality values from the pileup and groups observations by SNP and QNAME. Changing acquisition settings leaves an imported pileup unchanged.
 
 Each step writes the scientific table to `output/SNPcall_output.txt`. On completion, `artifacts.snp-tables` associates the sample ID with its relative output path and SHA-256 digest. `artifacts.preparation` lists generated files by type (`regions-bed` or `pileup`), path and SHA-256. For an imported pileup this list is empty.
 

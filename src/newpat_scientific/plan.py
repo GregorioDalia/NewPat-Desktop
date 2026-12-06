@@ -200,6 +200,9 @@ def validate_plan(document: object) -> dict:
             _fail("plan.fields", f"{identifier}: parameters must be an object.")
         parameters = dict(step["parameters"])
         scientific_settings = parameters.pop("scientific_settings", None)
+        panel_region = parameters.pop("panel_region", None)
+        if panel_region is not None and (panel_region != "autosomes" or workflow not in {"dnp-call", "snp-call", "cpi", "cpin"}):
+            _fail("plan.parameter", f"{identifier}: only calling and CPI panels can be declared autosomal.")
         marker_type = parameters.pop("marker_type", None)
         if marker_type is not None and (not isinstance(marker_type, str) or marker_type not in {"SNP", "DNP"}):
             _fail("plan.marker_type", f"{identifier}: marker_type must be SNP or DNP.")
@@ -357,6 +360,8 @@ def validate_plan(document: object) -> dict:
                 _fail("plan.roles", f"{identifier}: inconsistent roles across trios.")
             selected = {"trios": trios, "popfreq": _path(inputs["popfreq"], f"{identifier} popfreq"),
                         "markers": _path(inputs["markers"], f"{identifier} markers") if inputs["markers"] is not None else None}
+        if panel_region is not None:
+            values["panel_region"] = panel_region
         if scientific_settings is not None:
             values["scientific_settings"] = scientific_settings
         if marker_type is not None:

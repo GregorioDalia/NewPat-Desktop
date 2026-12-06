@@ -3,7 +3,7 @@
 Local qualification requires Rscript, samtools and bundled R libraries. With
 --image, the image supplies samtools and all scientific code, while the real
 public client runs from a project directory containing only compose.yaml.
-The BAMs contain two synthetic contigs from the existing caller fixtures. They
+The BAMs keep the reviewed artificial sequences under the autosomal names chr1 and chr2. They
 exercise role routing and output contracts, not a simulated real biological trio.
 """
 from __future__ import annotations
@@ -28,15 +28,17 @@ def digest(path):
 
 def prepare_inputs(inputs: Path, samtools):
     """One committed synthetic recipe, compiled locally or inside the exact image."""
+    from acceptance.installed_workflows import cpi_caller_oracles, cpi_fixture_text
+
     inputs.mkdir(parents=True, exist_ok=False)
     dnp, snp = (PROJECT / "tests/fixtures" / name for name in ("dnp_engine", "snp_engine"))
     original = {str(path): digest(path) for directory in (dnp, snp) for path in directory.iterdir() if path.is_file()}
     reference = inputs / "reference.fa"
-    reference.write_bytes((dnp / "reference.fa").read_bytes() + (snp / "reference.fa").read_bytes())
+    reference.write_text(cpi_fixture_text(dnp / "reference.fa") + cpi_fixture_text(snp / "reference.fa"), encoding="utf-8")
     samtools(["faidx", str(reference)])
-    snp_lines = (snp / "reads.sam").read_text().splitlines()
+    snp_lines = cpi_fixture_text(snp / "reads.sam").splitlines()
     for index, source in enumerate(("reads_A.sam", "reads_B.sam", "reads_A.sam"), 1):
-        lines = (dnp / source).read_text().splitlines()
+        lines = cpi_fixture_text(dnp / source).splitlines()
         header = [line for line in lines if line.startswith("@")] + [line for line in snp_lines if line.startswith("@SQ")]
         reads = [f"sample{index}_" + line for line in lines + snp_lines if not line.startswith("@")]
         sam = inputs / f"sample_{index:04d}.sam"
@@ -44,14 +46,15 @@ def prepare_inputs(inputs: Path, samtools):
         bam = inputs / f"sample_{index:04d}.bam"
         samtools(["sort", "-o", str(bam), str(sam)])
         samtools(["index", str(bam)])
-    (inputs / "dnp-panel.tsv").write_bytes((dnp / "DNP_list.txt").read_bytes())
-    (inputs / "snp-panel.tsv").write_bytes((snp / "SNPlist.tsv").read_bytes())
-    (inputs / "snp-positions.tsv").write_text("chr\tpos\nchrSynthetic\t50\nchrSynthetic\t120\n")
+    (inputs / "dnp-panel.tsv").write_text(cpi_fixture_text(dnp / "DNP_list.txt"), encoding="utf-8")
+    (inputs / "snp-panel.tsv").write_text(cpi_fixture_text(snp / "SNPlist.tsv"), encoding="utf-8")
+    (inputs / "snp-positions.tsv").write_text("chr\tpos\nchr2\t50\nchr2\t120\n")
     (inputs / "dnp-frequency.tsv").write_text("chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\n" +
-        "".join(f"chrDnpSynthetic\t{position}\t{position+1}\t0.6\t0.4\n" for position in (50, 140, 230)))
+        "".join(f"chr1\t{position}\t{position+1}\t0.6\t0.4\n" for position in (50, 140, 230)))
     (inputs / "snp-frequency.tsv").write_text("chr\tpos\tRef_f.pop\tAlt_f.pop\n" +
-        "".join(f"chrSynthetic\t{position}\t0.6\t0.4\n" for position in (50, 120)))
-    input_hashes = {str(path): digest(path) for path in inputs.iterdir() if path.is_file()}
+        "".join(f"chr2\t{position}\t0.6\t0.4\n" for position in (50, 120)))
+    cpi_caller_oracles(PROJECT / "tests/fixtures", inputs / "oracles")
+    input_hashes = {str(path): digest(path) for path in inputs.rglob("*") if path.is_file()}
     return original, input_hashes
 
 
@@ -92,15 +95,15 @@ def check_bundled_client(parent: Path, layout, identifier: str) -> dict:
     return record
 
 
-def check_step_outputs(run: Path, plan: dict) -> None:
+def check_step_outputs(run: Path, plan: dict, oracles: Path) -> None:
     from newpat.validation.self_test import compare_snp_outputs
     from verify_dnp_engine import check_dnp_outputs
 
-    check_dnp_outputs(run / "steps/dnp", ("A", "B", "A"))
+    check_dnp_outputs(run / "steps/dnp", ("A", "B", "A"), fixture=oracles / "dnp_engine")
     for step in plan["steps"]:
         step_run = run / "steps" / step["id"]
         if step["workflow"] == "snp-call":
-            compare_snp_outputs(PROJECT / "tests/fixtures/snp_engine/expected.tsv",
+            compare_snp_outputs(oracles / "snp_engine/expected.tsv",
                                 step_run / "output/SNPcall_output.txt")
         settings = json.loads((step_run / "work/effective-scientific-settings.json").read_text())
         native = json.loads((step_run / "output/scientific-settings.json").read_text())
@@ -125,10 +128,10 @@ def qualify(destination: Path):
         "presentation": {"samples": {name: name + "_synthetic.bam" for name in ids}, "pairs": {}}}
     plan["steps"].append({"id": "dnp", "workflow": "dnp-call", "inputs": {
         "samples": list(ids), "panel": str(inputs / "dnp-panel.tsv"), "reference": str(reference)},
-        "parameters": {"parallel": True}})
+        "parameters": {"parallel": True, "panel_region": "autosomes"}})
     for name in ids:
         plan["steps"].append({"id": "snp_" + name, "workflow": "snp-call", "inputs": {
-            "sample": name, "panel": str(inputs / "snp-panel.tsv"), "reference": str(reference)}, "parameters": {"mode": "bam"}})
+            "sample": name, "panel": str(inputs / "snp-panel.tsv"), "reference": str(reference)}, "parameters": {"mode": "bam", "panel_region": "autosomes"}})
     for marker in ("dnp", "snp"):
         def ref(name):
             return {"step": "dnp" if marker == "dnp" else "snp_" + name, "output": marker + "-tables", "sample": name}
@@ -137,10 +140,10 @@ def qualify(destination: Path):
                 "samples": [ref(name) for name in ids], "panel": str(inputs / ("dnp-panel.tsv" if marker == "dnp" else "snp-panel.tsv"))}, "parameters": {}},
             {"id": marker + "_cpi", "workflow": "cpi", "inputs": {
                 "pairs": [{"id": marker + "_prenatal", "mother": ref("mother"), "father": ref("father")}],
-                "popfreq": str(inputs / (marker + "-frequency.tsv")), "cutoffs": []}, "parameters": {"cutoff_mode": "all"}},
+                "popfreq": str(inputs / (marker + "-frequency.tsv")), "cutoffs": []}, "parameters": {"cutoff_mode": "all", "panel_region": "autosomes"}},
             {"id": marker + "_cpin", "workflow": "cpin", "inputs": {
                 "trios": [{"id": marker + "_postnatal", "mother": ref("mother"), "father": ref("father"), "child": ref("child")}],
-                "popfreq": str(inputs / (marker + "-frequency.tsv")), "markers": str(inputs / (marker + "-panel.tsv"))}, "parameters": {}},
+                "popfreq": str(inputs / (marker + "-frequency.tsv")), "markers": str(inputs / (marker + "-panel.tsv"))}, "parameters": {"panel_region": "autosomes"}},
         ])
     helper = PROJECT / "src/newpat_scientific"
     os.environ.update({"NEWPAT_PARALLEL_HELPER": str(helper / "parallel.R"), "NEWPAT_PLOTS_HELPER": str(helper / "plots.R"),
@@ -157,7 +160,7 @@ def qualify(destination: Path):
         result = execute_plan(plan, run_dir=run, script_paths=scripts)
         if result["status"] != "succeeded":
             raise AssertionError(f"{mode}: {result['error']}; inspect {run / 'workflow-state.json'}")
-        check_step_outputs(run, plan)
+        check_step_outputs(run, plan, inputs / "oracles")
         policy = check_snp_execution_policy(run, result, count=3, options=ExecutionOptions(
             execution_mode="serial" if mode == "serial" else "auto", max_workers=2))
         results[mode] = {"status": result["status"], "steps": len(result["steps"]),
@@ -233,7 +236,7 @@ def qualify_image(identifier: str, destination: Path, *, run_container) -> dict:
                     or len(state["steps"]) != 10
                     or {step["workflow"] for step in plan["steps"]} != expected_workflows):
                 raise AssertionError("The source-free client did not complete its ten-step five-module plan")
-            check_step_outputs(run, plan)
+            check_step_outputs(run, plan, inputs / "oracles")
             policy = check_snp_execution_policy(run, state, options=runner.options, count=3)
             results[mode] = {"status": state["status"], "steps": len(state["steps"]),
                              "snp_parallel": state.get("snp_parallel"), "snp_execution_evidence": policy}

@@ -151,6 +151,46 @@ class NativeCpiLocusScope(unittest.TestCase):
                         self.assertEqual(float(summary["CPI"]), 0)
                         self.assertAlmostEqual(float(summary["Log10_CPI"]), expected, places=10)
 
+    def test_numeric_limit_excludes_only_contributions_requiring_the_unrepresentable_allele(self):
+        sites = [("chr1", "0.75\t0.25", 5, 100), ("chr2", "1\t1e-400", 5, 100),
+                 ("chr3", "2e-450\t1", 5, 100), ("chr4", "0.75\t0.25", 5, 20)]
+        for workflow in ("cpi", "cpin"):
+            for marker in ("SNP", "DNP"):
+                with self.subTest(workflow=workflow, marker=marker), tempfile.TemporaryDirectory() as tmp:
+                    result, out = run_case(Path(tmp), workflow, marker, sites)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    issues = table(out / "CPI_frequency_numeric_limits.tsv")
+                    self.assertCountEqual([(r["chr"], r["Column"], r["Value"], r["Reason"]) for r in issues],
+                                          [("chr2", "Alt_f.pop", "1e-400", "frequency_below_numeric_range"),
+                                           ("chr3", "Ref_f.pop", "2e-450", "frequency_below_numeric_range")])
+                    position = "pos" if marker == "SNP" else "pos1"
+                    self.assertEqual({r["chr"]: r[position] for r in issues}, {"chr2": "11", "chr3": "12"})
+                    if marker == "DNP":
+                        self.assertEqual({r["chr"]: r["pos2"] for r in issues}, {"chr2": "12", "chr3": "13"})
+                    artifacts = validate_standalone_outputs(json.loads((out.parent / "request.json").read_text()))
+                    if workflow == "cpi":
+                        summary, = table(out / "Summary_FetalFraction_CPI.csv", ",")
+                        excluded, = table(next(out.glob("*_numeric_exclusions.tsv")))
+                        self.assertEqual((excluded["chr"], excluded[position], excluded["Paternal_allele"],
+                                          excluded["Child_type"], excluded["Reason"]),
+                                         ("chr2", "11", "ALT", "HET", "frequency_below_numeric_range"))
+                        support = artifacts["cpi-pairs"][0]["curves"][0]["prenatal_support"]
+                        self.assertEqual((support["numeric_limit"], support["unassigned_father"],
+                                          support["missing_frequency"]), (1, 1, 0))
+                        self.assertEqual((support["paternal_candidates"], support["paternal_used"]), (4, 2))
+                        self.assertEqual(summary["N_sites_HET_child"], "2")
+                        self.assertAlmostEqual(float(summary["Log10_CPI_medianFF"]), math.log10(4))
+                    else:
+                        summary, = table(out / "Summary_Postnatal_CPI.txt")
+                        audit = {row["chr"]: row for row in table(next(out.glob("*_sites.txt")))}
+                        self.assertEqual((audit["chr2"]["Status"], audit["chr2"]["Paternity_Index"]),
+                                         ("frequency_below_numeric_range", "NA"))
+                        self.assertEqual((audit["chr3"]["Status"], float(audit["chr3"]["Paternity_Index"])),
+                                         ("eligible", 1.0))
+                        self.assertEqual(audit["chr4"]["Status"], "father_unassigned")
+                        self.assertEqual(summary["N_sites"], "2")
+                        self.assertAlmostEqual(float(summary["Log10_CPI"]), math.log10(4))
+
     def test_overflowing_site_indices_keep_finite_prenatal_log(self):
         for marker in ("SNP", "DNP"):
             with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:

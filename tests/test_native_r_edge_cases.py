@@ -210,20 +210,6 @@ class NativeREdgeCases(unittest.TestCase):
                     self.assertEqual([(row["Trio"], row["N_sites"], row["CPI"], row["Log10_CPI"]) for row in rows],
                                      [("MotherM1-FatherF1-ChildC1_SNPs", "0", "NA", "NA")])
 
-    def test_native_cpi_distinguishes_unrepresentable_frequency_from_zero(self):
-        for workflow in ("cpi", "cpin"):
-            with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                inputs = root / "inputs"
-                inputs.mkdir()
-                header = "chr\tpos\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\n"
-                for name in ("MotherM1", "FatherF1", "ChildC1"):
-                    (inputs / f"{name}.txt").write_text(header + "chr1\t20\tA\tG\t95\t5\t0\t100\n")
-                (inputs / "population.txt").write_text("chr\tpos\tRef_f.pop\tAlt_f.pop\nchr1\t20\t1\t1e-400\n")
-                process, _ = self.run_native(root, workflow, inputs)
-                self.assertNotEqual(process.returncode, 0)
-                self.assertIn("chr1:20, Alt_f.pop=1e-400: positive frequency below the numeric range", process.stderr)
-
     def test_cpin_tiny_positive_frequencies_preserve_finite_log_cpi(self):
         for marker in ("SNP", "DNP"):
             for frequency in ("1e-310", "0"):

@@ -59,7 +59,11 @@ class InstalledWorkflowTests(unittest.TestCase):
         generated, metadata, calls = self.prepared()
         self.assertEqual([call[0] for call in calls], ["faidx", "sort", "sort", "sort", "mpileup", "faidx", "sort", "sort"])
         self.assertEqual((metadata["combined"] / "snp-regions.bed").read_text(),
-                         "chrSynthetic\t48\t51\nchrSynthetic\t118\t121\n")
+                         "chr2\t48\t51\nchr2\t118\t121\n")
+        for module, autosome in (("dnp_engine", "chr1"), ("snp_engine", "chr2")):
+            original = workflows.table(FIXTURES / module / "expected.tsv")
+            qualified = workflows.table(metadata["caller_oracles"] / module / "expected.tsv")
+            self.assertEqual(qualified, [{**row, "chr": autosome} for row in original])
         pileup_command = next(call for call in calls if call[0] == "mpileup")
         self.assertIn("--output-QNAME", pileup_command)
         self.assertNotIn("-B", pileup_command)
@@ -74,9 +78,14 @@ class InstalledWorkflowTests(unittest.TestCase):
     def test_positive_sam_recipe_has_exact_counts_and_unique_read_names(self):
         _, metadata, _ = self.prepared()
         expected = {20: ("AC", "GT"), 110: ("TA", "CG"), 200: ("GC", "AT")}
+        positive = metadata["positive"]
+        self.assertEqual((positive / "reference.fa").read_text().splitlines()[0], ">chr1")
+        self.assertEqual({row["chr"] for row in workflows.table(positive / "population.tsv")}, {"chr1"})
+        self.assertTrue(all(line.split("\t")[0] == "chr1" for line in (positive / "dnp-panel.tsv").read_text().splitlines()))
         for role, counts in (("maternal", (96, 4)), ("paternal", (50, 50))):
             records = [line.split("\t") for line in (metadata["positive"] / f"{role}.sam").read_text().splitlines()
                        if not line.startswith("@")]
+            self.assertEqual({row[2] for row in records}, {"chr1"})
             self.assertEqual(len(records), 300)
             self.assertEqual(len({row[0] for row in records}), 300)
             self.assertTrue(all(row[5] == "62M" and row[10] == "I" * 62 for row in records))

@@ -310,7 +310,7 @@ def write_snp_list(records: list[SnpRecord], destination: Path) -> None:
             writer.writerow([row.chromosome, row.position, row.reference, row.alternative])
 
 
-def read_position_panel(path: Path, marker_type: str = "DNP", *, contigs=None, warnings=None) -> list[DnpRecord | SnpRecord]:
+def read_position_panel(path: Path, marker_type: str = "DNP", *, contigs=None, region=None, warnings=None) -> list[DnpRecord | SnpRecord]:
     """Read typed coordinates, preserving optional alleles for downstream CPI."""
     if marker_type not in {"SNP", "DNP"}:
         raise ValidationError("Tipo marcatore non valido: usare SNP oppure DNP.")
@@ -324,7 +324,7 @@ def read_position_panel(path: Path, marker_type: str = "DNP", *, contigs=None, w
     names = [re.sub(r"[^a-z0-9]", "", name.lower()) for name in rows[0][1]]
     if marker_type == "SNP" and (set(names) == {"pos", "ref", "alt"} or
                                  (len(names) == 3 and ":" in rows[0][1][0])):
-        return read_snp_list(path, for_bed=False, contigs=contigs, warnings=warnings)
+        return read_snp_list(path, for_bed=False, contigs=contigs, region=region, warnings=warnings)
     coordinates = ["chr", "pos"] if marker_type == "SNP" else ["chr", "pos1", "pos2"]
     if all(name in names for name in coordinates):
         if any(names.count(name) != 1 for name in coordinates + [x for x in ("ref", "alt") if x in names]):
@@ -337,7 +337,7 @@ def read_position_panel(path: Path, marker_type: str = "DNP", *, contigs=None, w
     else:
         columns = list(range(len(coordinates)))
         allele_columns = [len(coordinates), len(coordinates) + 1] if len(rows[0][1]) == len(coordinates) + 2 else []
-    sites = _PanelSites(path, contigs, None, warnings)
+    sites = _PanelSites(path, contigs, region, warnings)
     for number, row in rows:
         if len(row) <= max(columns + allele_columns):
             raise ValidationError(f"Pannello: mancano campi alla riga {number}.")

@@ -152,20 +152,28 @@ def execute(identifier: str, root: Path, inputs: Path, request: dict, labels: di
     return runs[1]
 
 
-def fixtures(identifier: str, root: Path) -> Path:
-    generated = root / "generated"
-    inputs = generated / "work"
-    (inputs / "bams").mkdir(parents=True)
-    source = PROJECT / "tests/fixtures/dnp_engine"
-    for name in ("reference.fa", "DNP_list.txt"):
-        shutil.copyfile(source / name, inputs / name)
-    for number, sample in enumerate(("A", "B"), 1):
-        run_container(identifier, ["samtools", "view", "-b", "-o", f"/results/work/bams/sample_{number:04d}.bam",
-                                  f"/inputs/reads_{sample}.sam"], inputs=source, results=generated)
-    run_container(identifier, ["samtools", "faidx", "/results/work/reference.fa"], results=generated)
+def fixtures(identifier: str, root: Path, *, autosomal=False) -> Path:
+    from verify_dnp_engine import autosomal_dnp_fixture
+
+    generated = root / ("generated autosomal" if autosomal else "generated")
+    if autosomal:
+        inputs = autosomal_dnp_fixture(identifier, generated, run_container=run_container)
+    else:
+        inputs = generated / "work"
+        (inputs / "bams").mkdir(parents=True)
+        source = PROJECT / "tests/fixtures/dnp_engine"
+        for name in ("reference.fa", "DNP_list.txt"):
+            shutil.copyfile(source / name, inputs / name)
+        for number, sample in enumerate(("A", "B"), 1):
+            run_container(identifier, ["samtools", "view", "-b", "-o", f"/results/work/bams/sample_{number:04d}.bam",
+                                      f"/inputs/reads_{sample}.sam"], inputs=source, results=generated)
+        run_container(identifier, ["samtools", "faidx", "/results/work/reference.fa"], results=generated)
+    contig = "chr1" if autosomal else "chrDnpSynthetic"
     (inputs / "population.tsv").write_text("chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\n" + "".join(
-        f"chrDnpSynthetic\t{position}\t{position + 1}\t0.5\t0.5\n" for position in (50, 140, 230)))
-    (inputs / "SNPlist.tsv").write_text("pos\tref\talt\nchrDnpSynthetic:50\tA\tG\nchrDnpSynthetic:140\tT\tC\nchrDnpSynthetic:230\tG\tA\n")
+        f"{contig}\t{position}\t{position + 1}\t0.5\t0.5\n" for position in (50, 140, 230)), encoding="utf-8")
+    (inputs / "SNPlist.tsv").write_text("pos\tref\talt\n" +
+        "".join(f"{contig}:{pos}\t{ref}\t{alt}\n" for pos, ref, alt in ((50, "A", "G"), (140, "T", "C"), (230, "G", "A"))),
+        encoding="utf-8")
     return inputs
 
 
@@ -286,7 +294,7 @@ def main() -> int:
             "child_prefix": "Child", "popfreq": "/inputs/population.txt",
         }, {"MotherM1": 'Madre à "M".txt', "FatherF1": "Padre β.txt", "ChildC1": "Figlio è.txt"},
            "cpin-" + marker.lower())
-    check_plan(identifier, root, inputs)
+    check_plan(identifier, root, fixtures(identifier, root, autosomal=True))
     if any(digest(path) != expected for path, expected in original.items()):
         raise ValueError("Presentation regression modified an original input")
     print("PASS: readable exports, extracted PDF labels, immutable scientific tables and input files.", flush=True)

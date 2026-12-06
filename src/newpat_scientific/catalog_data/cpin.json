@@ -3,7 +3,7 @@
   "workflow": "cpin",
   "source": {
     "path": "scientific/vendor/NEWPAT/CPI_postnatal/Postnatal_CPI.R",
-    "sha256": "12cea7d4b0ed9c32db7d6e842b09983513df6b541857a9d2bacebc2674ffa66c",
+    "sha256": "f617fc215e8e03706c2acfc8dcabf64f4ca4e3260c534ab235792f922cf76367",
     "line_count": 477
   },
   "public_parameters": [
@@ -457,7 +457,7 @@
       },
       "source_lines": [
         102,
-        215
+        213
       ]
     },
     {
@@ -473,8 +473,8 @@
         "en": "Total coverage and Other fraction are checked for each member independently. The REF ratio determines the genotype."
       },
       "source_lines": [
-        257,
-        271
+        255,
+        269
       ]
     },
     {
@@ -486,8 +486,8 @@
         "en": "Zero coverage with missing total is normalized in memory only; original inputs are not rewritten. All other missing counts are errors. Header-only tables and entirely NA total_count columns are handled explicitly; no eligible loci produce NA estimates and empty curves."
       },
       "source_lines": [
-        315,
-        335
+        313,
+        333
       ]
     },
     {
@@ -504,8 +504,8 @@
         "en": "For sites with an obligatory paternal allele, divide its transmission probability or the mismatch weight by its population frequency."
       },
       "source_lines": [
-        346,
-        362
+        344,
+        360
       ]
     },
     {
@@ -529,7 +529,7 @@
         "en": "The first applicable exclusion is recorded per locus. An eligible site contributes to the trio result."
       },
       "source_lines": [
-        412,
+        410,
         424
       ]
     },
@@ -543,8 +543,8 @@
         "overflow_log_fallback": "log10(weight)-log10(frequency) only for positive finite frequency with overflowed PI"
       },
       "description": {
-        "it": "Il logCPI evita l’underflow del prodotto; CPI può essere 0 o Inf quando l’esponenziazione supera l’intervallo floating point. Nessun sito produce NA. Se la divisione per una frequenza positiva finita va in overflow, conserva il logaritmo finito tramite differenza dei logaritmi; i valori ordinari mantengono lo stesso arrotondamento.",
-        "en": "LogCPI avoids product underflow; CPI can be 0 or Inf when exponentiation exceeds floating-point range. No eligible sites gives NA. If division by a positive finite frequency overflows, retain the finite logarithm using a difference of logs; ordinary values preserve their rounding."
+        "it": "Il logCPI evita l’underflow del prodotto; CPI può essere 0 o Inf quando l’esponenziazione supera l’intervallo floating point. Nessun sito produce NA. Se la divisione per una frequenza positiva finita va in overflow, conserva il logaritmo finito tramite differenza dei logaritmi; i valori ordinari mantengono lo stesso arrotondamento. Una frequenza positiva che diventa zero alla lettura viene tracciata con coordinata, allele e valore originale. Sono esclusi dal CPI i soli contributi che la richiedono.",
+        "en": "LogCPI avoids product underflow; CPI can be 0 or Inf when exponentiation exceeds floating-point range. No eligible sites gives NA. If division by a positive finite frequency overflows, retain the finite logarithm using a difference of logs; ordinary values preserve their rounding. A positive frequency that rounds to zero on import is recorded with its coordinate, allele and original token. Only contributions requiring it are excluded from the CPI."
       },
       "source_lines": [
         444,
@@ -594,7 +594,7 @@
         ]
       },
       "source_lines": [
-        412,
+        410,
         423
       ],
       "description": {
@@ -627,7 +627,7 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "830e8f6b50af15dfc1c0d4aae09dcd5a82e07104136180c67ec47a8fd027d65d",
+            "sha256": "683bd67d5c009a2b5be7a03914e76a429d18bede5bd56cc6196fa4fd13e576c6",
             "source_lines": [
               1,
               403
@@ -635,7 +635,7 @@
           },
           {
             "path": "src/newpat_scientific/panels.py",
-            "sha256": "57cd152d3fec0226cb06ea808fbec3019a02df35b70337151f34f1563784c98f",
+            "sha256": "862a35b2ffc5e6ec6846ccda63e55d57b724dfb9d8498a2e711341885301994a",
             "source_lines": [
               1,
               367
@@ -820,10 +820,10 @@
           },
           {
             "path": "src/newpat_scientific/settings.R",
-            "sha256": "8b5ed53f53e8e30c4fe3eb31c6261f3464c8e883ee5bd930c3a3d183e7a71bbd",
+            "sha256": "6ce23c4c90536acf63379f296ed29f3bb87795cafb59b934a2613379fa0e9b90",
             "source_lines": [
               1,
-              184
+              195
             ]
           }
         ]
@@ -924,38 +924,38 @@
     },
     {
       "start": 97,
-      "end": 215,
+      "end": 213,
       "summary": {
         "it": "Tipi di marcatore, frequenze e validazione del pannello.",
         "en": "Marker types, frequency tables and panel validation."
       }
     },
     {
-      "start": 216,
-      "end": 272,
+      "start": 214,
+      "end": 270,
       "summary": {
         "it": "Tabelle di conteggio, alleli, genotipi e controlli di qualità.",
         "en": "Count tables, alleles, genotypes and quality checks."
       }
     },
     {
-      "start": 273,
-      "end": 346,
+      "start": 271,
+      "end": 344,
       "summary": {
         "it": "Combinazioni genotipiche, allele obbligato e preparazione dei campioni condivisi.",
         "en": "Genotype combinations, obligatory allele and shared sample preparation."
       }
     },
     {
-      "start": 347,
-      "end": 373,
+      "start": 345,
+      "end": 371,
       "summary": {
         "it": "PI per l’allele obbligato, controlli iniziali e impostazioni effettive.",
         "en": "PI for the obligatory allele, preflight and effective settings."
       }
     },
     {
-      "start": 374,
+      "start": 372,
       "end": 450,
       "summary": {
         "it": "Unione delle tabelle del trio, motivi di esclusione e contributi al PI.",

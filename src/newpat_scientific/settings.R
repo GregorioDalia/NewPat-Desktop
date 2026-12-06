@@ -117,22 +117,33 @@ newpat_read_marker_table <- function(..., chromosome_column="chr") {
   x
 }
 
-# Inspect the original tokens before a positive subnormal input can round to
-# zero. A literal zero still follows the ordinary invalid-frequency path.
-newpat_cpi_frequencies <- function(population, column, site_columns, path) {
-  raw <- trimws(gsub(",", ".", population[[column]], fixed=TRUE))
-  values <- suppressWarnings(as.numeric(raw))
-  zero <- which(values == 0 & !startsWith(raw, "-"))
-  tiny <- zero[grepl("[1-9]", sub("[eE].*", "", raw[zero]))]
-  if (length(tiny)) {
-    i <- tiny[1]
-    site <- paste(unlist(population[i, site_columns], use.names=FALSE), collapse=":")
-    stop(basename(path), ": ", site, ", ", column, "=", raw[i],
-         ": positive frequency below the numeric range of the engine")
+# Retain the source token when a positive decimal rounds to zero. NaN marks
+# that allele in memory; ordinary missing coordinates enter via the joins as NA.
+newpat_cpi_frequencies <- function(population, site_columns, out_dir) {
+  limits <- list()
+  for (column in c("Ref_f.pop", "Alt_f.pop")) {
+    original <- population[[column]]
+    raw <- trimws(gsub(",", ".", original, fixed=TRUE))
+    values <- suppressWarnings(as.numeric(raw))
+    zero <- which(values == 0 & !startsWith(raw, "-"))
+    tiny <- zero[grepl("[1-9]", sub("[eE].*", "", raw[zero]))]
+    invalid <- !is.finite(values) | values <= 0 | values > 1
+    invalid[tiny] <- FALSE
+    if (any(invalid)) stop("Population frequencies must be finite and in (0, 1]")
+    if (length(tiny)) {
+      limits[[column]] <- cbind(population[tiny, site_columns, drop=FALSE], Column=column,
+                                Value=original[tiny], Reason="frequency_below_numeric_range")
+      values[tiny] <- NaN
+    }
+    population[[column]] <- values
   }
-  if (any(!is.finite(values) | values <= 0 | values > 1))
-    stop("Population frequencies must be finite and in (0, 1]")
-  values
+  if (length(limits)) {
+    audit <- do.call(rbind, limits)
+    write.table(audit, file.path(out_dir, "CPI_frequency_numeric_limits.tsv"), sep="\t",
+                row.names=FALSE, quote=FALSE)
+    message(nrow(audit), " population frequency value(s) below the numeric range; see CPI_frequency_numeric_limits.tsv")
+  }
+  population
 }
 
 # Normalize native calling lists to the chromosome spelling in their data.

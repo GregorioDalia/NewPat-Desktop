@@ -131,6 +131,39 @@ class NativeDnpIndexes(unittest.TestCase):
                                      folder, folder / "evidence.json", budget=budget)
         return (folder / "result").read_bytes(), result
 
+    def test_each_sample_pileup_matches_its_own_samtools_scan_with_partial_and_empty_coverage(self):
+        self.write_bam(self.bams[1], 1, self.contigs[:1])
+        self.set_indexes(("stale-newer", "corrupt"))
+        empty = self.inputs / "empty reads.cram"
+        self.write_bam(self.root / "empty.bam", 2, ())
+        samtools("view", "-C", "-T", self.reference, "-o", empty, self.root / "empty.bam")
+        samples = [self.bams[1], empty, self.bams[0]]
+        bamlist = self.inputs / "samples.list"
+        bamlist.write_text("".join(f"{bam}\n" for bam in samples))
+        for mode, workers in (("serial", 1), ("auto", 2)):
+            folder = self.root / f"separate-{mode}"
+            folder.mkdir()
+            output = folder / "pileups"
+            with settings_context("dnp-call", {"max_depth": 3}, folder):
+                result = generate_pileup(bamlist, self.bed, self.reference, output, folder,
+                                         folder / "evidence.json", budget={"mode": mode, "workers": workers},
+                                         per_sample=True)
+            self.assertEqual(result["parallel"]["workers"], workers)
+            self.assertFalse(result["external_indexes_used"])
+            self.assertEqual(result["index_access"], "sequential-scan")
+            self.assertEqual(result["strategy"], "per-sample")
+            self.assertEqual(len(result["samples"]), 3)
+            for i, (bam, item) in enumerate(zip(samples, result["samples"], strict=True), 1):
+                expected = samtools("mpileup", "-l", self.bed, "-f", self.reference, "--output-QNAME",
+                                    "--no-output-ins", "--no-output-del", "--no-output-ends", "-d", "3", bam)
+                self.assertEqual(item["pileup"], f"sample-{i:04d}.pileup")
+                actual = (output / item["pileup"]).read_bytes()
+                self.assertEqual(actual, expected)
+                rows = [line.split(b"\t") for line in actual.splitlines()]
+                self.assertTrue(all(len(row) == 7 for row in rows))
+                contigs = {row[0].decode() for row in rows}
+                self.assertEqual(contigs, ({"chr2"}, set(), set(self.contigs))[i-1])
+
     def test_external_indexes_preserve_exact_joint_pileup_and_worker_budget(self):
         baseline = self.sequential_oracle("-d", "0")
         self.assertTrue(baseline)
@@ -309,6 +342,65 @@ class NativeDnpIndexes(unittest.TestCase):
             tables.append(output.read_bytes())
         self.assertEqual(*tables)
 
+    def test_disjoint_bam_cram_and_empty_sample_match_their_individual_calls(self):
+        # The former joint pileup inserted "0 * * *" for an absent sample at a
+        # locus covered by someone else. The legacy R parser counted the "*" as an indel.
+        self.write_bam(self.bams[0], 0, self.contigs[:1])
+        self.write_bam(self.bams[1], 1, self.contigs[1:])
+        cram = self.bams[1].with_suffix(".cram")
+        samtools("view", "-C", "-T", self.reference, "-o", cram, self.bams[1])
+        empty = self.inputs / "sample_0003.bam"
+        self.write_bam(empty, 0, [])
+        inputs = [self.bams[0], cram, empty]
+        records = [{"sample_id": path.stem, "path": str(path)} for path in inputs]
+        serial_tables = []
+        serial_pileups = []
+        for mode in ("serial", "auto"):
+            folder = self.root / ("disjoint-" + mode)
+            run = execute_workflow("dnp-call", folder, panel=str(self.panel), reference=str(self.reference),
+                                   samples=records, parallel=mode == "auto", execution_mode=mode,
+                                   scientific_settings={"max_depth": 80, "baq": False}, env=dict(os.environ,
+                                   NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_DNP_BLOCK_LOCI="1", NEWPAT_MAX_WORKERS="2"))
+            self.assertEqual(run.returncode, 0, run.stderr[-2500:] + run.stdout[-1200:])
+            self.assertFalse((folder / "mpileup.txt").exists())
+            for i, path in enumerate(inputs):
+                output = folder / "output/individual_outputs" / ("full_output_" + path.stem + ".txt")
+                pileup = (folder / "pileups" / (path.stem + ".pileup")).read_bytes()
+                if mode == "serial":
+                    serial_tables.append(output.read_bytes())
+                    serial_pileups.append(pileup)
+                else:
+                    self.assertEqual(output.read_bytes(), serial_tables[i])
+                    self.assertEqual(pileup, serial_pileups[i])
+                rows = table(output)
+                self.assertEqual([(r["chr"], r["pos1"]) for r in rows],
+                                 [(c, p) for c in sorted(self.contigs) for p in ("41", "61")])
+                for row in rows:
+                    if i < 2 and row["chr"] == self.contigs[i]:
+                        self.assertEqual((row["total_count"], row["GT"]), ("10", ("0/0", "1/1")[i]))
+                    else:
+                        self.assertEqual((row["N_REF"], row["N_ALT"], row["GT"],
+                                          row["reads_discarded_for_indels"], row["ratio_reads_discarded_for_indels"]),
+                                         ("0", "0", "NA", "NA", "NA"))
+            matrix = table(folder / "output/summary/output_AllGenotypes.txt")
+            self.assertEqual(list(matrix[0])[-3:], ["GT_" + path.stem for path in inputs])
+        self.assertEqual(serial_pileups[-1], b"")
+        for i, original in enumerate(inputs):
+            # The direct engine validates the ordered sample_0001, ... aliases.
+            directory = self.root / f"individual-{i}"
+            directory.mkdir()
+            path = directory / ("sample_0001" + original.suffix)
+            os.link(original, path)
+            run = execute_workflow("dnp-call", directory / "single", panel=str(self.panel),
+                                   reference=str(self.reference), samples=[{"sample_id": path.stem, "path": str(path)}],
+                                   parallel=False, scientific_settings={"max_depth": 80, "baq": False},
+                                   env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_DNP_BLOCK_LOCI="1"))
+            self.assertEqual(run.returncode, 0, run.stderr[-2500:])
+            self.assertEqual((directory / "single/mpileup.txt").read_bytes(), serial_pileups[i])
+            self.assertEqual((directory / "single/output/individual_outputs/full_output_sample_0001.txt").read_bytes(),
+                             serial_tables[i])
+
+
     def test_dnp_phase_worker_limits_preserve_joint_caller_outputs(self):
         outputs = []
         # The two limits are intentionally reversed in the second run. Host
@@ -348,7 +440,12 @@ class NativeDnpIndexes(unittest.TestCase):
                     parallel=False, scientific_settings={"baq": False},
                     env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1"))
                 self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:])
-                self.assertEqual((folder / "mpileup.txt").read_bytes(), baseline)
+                self.assertFalse((folder / "mpileup.txt").exists())
+                for number, bam in enumerate(self.bams):
+                    start = 3 + 4 * number
+                    fields = [line.split(b"\t") for line in baseline.splitlines()]
+                    expected = b"".join(b"\t".join(row[:3] + row[start:start + 4]) + b"\n" for row in fields)
+                    self.assertEqual((folder / "pileups" / (bam.stem + ".pileup")).read_bytes(), expected)
                 self.assertEqual(self.input_snapshot(), before)
                 tables = []
                 for i, bam in enumerate(self.bams):

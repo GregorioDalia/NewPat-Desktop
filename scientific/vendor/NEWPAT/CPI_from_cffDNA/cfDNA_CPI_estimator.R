@@ -223,9 +223,7 @@ if (has_markers) {
     }
   }
 }
-for (column in c("Ref_f.pop", "Alt_f.pop")) {
-  population[[column]] <- newpat_cpi_frequencies(population, column, site_columns, args$popfreq)
-}
+population <- newpat_cpi_frequencies(population, site_columns, args$out_dir)
 
 # Keep allele columns outside the join to avoid REF and ALT suffix conflicts.
 PopFreqDNPs <- population[, c(site_columns, "Ref_f.pop", "Alt_f.pop"), drop=FALSE]
@@ -417,7 +415,14 @@ run_CPI_iteration <- function(madre_df, padre_df, dnp_list, cutoff_label, err_co
         )
       )
   }
-  valid_PI <- function(sites) dplyr::filter(sites, !is.na(Father_genotype))
+  valid_PI <- function(sites) dplyr::filter(sites, !is.na(Father_genotype), !is.nan(Allele_frequency))
+  numeric_limits <- function(sites) !is.na(sites$Father_genotype) & is.nan(sites$Allele_frequency)
+  excluded_PI <- function(sites, child_type) {
+    excluded <- sites[numeric_limits(sites), c(site_columns, "Paternal_allele"), drop=FALSE]
+    excluded$Child_type <- rep(child_type, nrow(excluded))
+    excluded$Reason <- rep("frequency_below_numeric_range", nrow(excluded))
+    excluded
+  }
   site_log_pi <- function(sites) {
     # Preserve ordinary rounding. For a representable frequency whose ratio
     # overflows, the log of the transmission weight minus log frequency is finite.
@@ -431,12 +436,16 @@ run_CPI_iteration <- function(madre_df, padre_df, dnp_list, cutoff_label, err_co
     logs
   }
 
-  pi_hom <- valid_PI(calculate_PI(madre_hom, "HOM"))
+  hom_candidates <- calculate_PI(madre_hom, "HOM")
+  pi_hom <- valid_PI(hom_candidates)
   hom_count <- nrow(pi_hom)
   hom_mismatches <- sum(pi_hom$Mismatch)
   log_hom <- sum(site_log_pi(pi_hom))
   het_candidates <- calculate_PI(madre_info, "HET")
   candidate_reads <- het_candidates$fetal_reads
+  numeric_reads <- candidate_reads[numeric_limits(het_candidates)]
+  exclusions <- rbind(excluded_PI(het_candidates, "HET"), excluded_PI(hom_candidates, "HOM"))
+  rm(hom_candidates)
   pi_het <- valid_PI(het_candidates)
   rm(het_candidates)
   log_pi <- site_log_pi(pi_het)
@@ -450,8 +459,8 @@ run_CPI_iteration <- function(madre_df, padre_df, dnp_list, cutoff_label, err_co
   iterations <- if (is.finite(max_fetal) && max_fetal >= curve_start) {
     seq.int(curve_start, max_fetal)
   } else integer()
-  by_interval <- matrix(numeric(), nrow=0L, ncol=5L,
-    dimnames=list(NULL, c("mother", "het", "mismatch", "log_het", "candidates")))
+  by_interval <- matrix(numeric(), nrow=0L, ncol=6L,
+    dimnames=list(NULL, c("mother", "het", "mismatch", "log_het", "candidates", "numeric_limit")))
   interval_lengths <- integer()
   if (length(iterations)) {
     # Thresholds between two observed read counts select the same sites. Sum in
@@ -466,7 +475,8 @@ run_CPI_iteration <- function(madre_df, padre_df, dnp_list, cutoff_label, err_co
       het_count <- sum(selected)
       mismatches <- sum(het_mismatch[selected])
       c(mother=sum(madre_info$fetal_reads >= threshold) + nrow(madre_hom), het=het_count,
-        mismatch=mismatches, log_het=sum(log_pi[selected]), candidates=sum(candidate_reads >= threshold))
+        mismatch=mismatches, log_het=sum(log_pi[selected]), candidates=sum(candidate_reads >= threshold),
+        numeric_limit=sum(numeric_reads >= threshold))
     }
     interval_workers <- newpat_parallel_workers(interval_count)
     chunk_size <- if (interval_workers == 1L) interval_count else ceiling(interval_count / (4L * interval_workers))
@@ -496,7 +506,9 @@ run_CPI_iteration <- function(madre_df, padre_df, dnp_list, cutoff_label, err_co
     Log10_CPI_HET_child=expand(by_interval[, "log_het"]), Log10_CPI_HOM_child=rep(log_hom, length(iterations)),
     HET_with_frequency=expand(as.integer(by_interval[, "candidates"])), Cutoff=rep(cutoff_label, length(iterations))
   )
-  list(results=results, madre_info=madre_info, pi_hom=pi_hom, het_sites=het_sites, log_hom=log_hom)
+  if (length(numeric_reads)) results$HET_numeric_limit <- expand(as.integer(by_interval[, "numeric_limit"]))
+  list(results=results, madre_info=madre_info, pi_hom=pi_hom, het_sites=het_sites, log_hom=log_hom,
+       numeric_exclusions=exclusions)
 }
 
 ## get logCPI at iteration closest to target (median fetal reads)
@@ -744,6 +756,7 @@ process_pair <- function(i) {
       Log10_CPI_medianFF = sprintf("%.17g", cpi_at_med)
     ))
     list(label = cutoff_label, plot_data = res, summary = summary_row, hom_sites=out$pi_hom, het_sites=out$het_sites,
+         numeric_exclusions=out$numeric_exclusions,
          cfDNA_percent = cfDNA_percent, cpi_at_med = cpi_at_med, median_reads=target_i)
   }, label = "cpi-cutoffs")
   list(pair_name = pair_name, cutoffs = cutoff_results)
@@ -772,7 +785,11 @@ for (i in seq_along(pair_results)) {
       file.path(curve_dir, paste0(pair_name, "_panel_", k, ".tsv")),
       sep="\t", quote=FALSE, row.names=FALSE, na="NA")
     prefix <- if (nrow(cutoff_df) == 1L) pair_name else paste0(pair_name, "_panel_", k)
-    write.csv(cutoff_result$plot_data[, !names(cutoff_result$plot_data) %in% c("Cutoff", "HET_with_frequency"), drop=FALSE],
+    if (nrow(cutoff_result$numeric_exclusions)) {
+      write.table(cutoff_result$numeric_exclusions, file.path(args$out_dir, paste0(prefix, "_numeric_exclusions.tsv")),
+                  sep="\t", quote=FALSE, row.names=FALSE)
+    }
+    write.csv(cutoff_result$plot_data[, !names(cutoff_result$plot_data) %in% c("Cutoff", "HET_with_frequency", "HET_numeric_limit"), drop=FALSE],
       file.path(args$out_dir, paste0(prefix, "_CPI_iterations.csv")), row.names=FALSE)
     write.table(cutoff_result$het_sites, file.path(args$out_dir, paste0(prefix, "_HET_child_sites.txt")),
       sep="\t", quote=FALSE, row.names=FALSE, na="NA")

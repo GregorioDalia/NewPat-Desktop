@@ -33,7 +33,7 @@ For each platform test reopening, reinstalling, resuming interrupted setup and r
 
 ## First end-to-end check
 
-For a first check without study data, open **Environment and help → Open demo**, review the three prefilled BAMs and run both callers with the supplied reference and panels. For each caller, the three maternal loci should each have 96 REF, 4 ALT and genotype `0/0`. The paternal and child loci should each have 50 REF, 50 ALT and genotype `0/1`. All have zero Other reads. Choose **Save example data** to copy the instructions and inputs for the downstream analyses. In the source repository, `tests/fixtures/synthetic-trio-v1/expected.tsv` lists the expected rows and coordinates.
+For a first check without study data, open **Environment and help → Open demo**, review the three prefilled BAMs and run both callers with the supplied reference and panels. For each caller, the three maternal loci should each have 96 REF, 4 ALT and genotype `0/0`. The paternal and child loci should each have 50 REF, 50 ALT and genotype `0/1`. All have zero Other reads. Choose **Save example data** to copy the instructions and inputs for the downstream analyses. In the source repository, `tests/fixtures/synthetic-trio-v2/expected.tsv` lists the expected rows and coordinates.
 
 For a representative case with your own inputs, follow these steps.
 

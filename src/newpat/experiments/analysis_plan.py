@@ -249,15 +249,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
     if caller in {"dnp", "both"}:
         if dnp_panel is None:
             raise ValidationError("DNPcall richiede --dnp-panel.")
-        def check_dnp_panel(path):
-            if fetal_panels and fetal_panels["autosomes"] == "DNP":
-                return read_regional_panel(path, "DNP", "autosomes")
-            records = read_dnp_list(path)
-            if maternal_bam is not None and fetal_panels is None:
-                regions = {chromosome_region(row.chromosome) for row in records}
-                if not {"autosomes", "x"}.issubset(regions):
-                    raise ValidationError("Il sesso fetale richiede marcatori autosomici e X nel pannello DNP.")
-        panels["DNP"] = bind(dnp_panel, "Pannello DNP", "dnp-panel.txt", check_dnp_panel)
+        panels["DNP"] = bind(dnp_panel, "Pannello DNP", "dnp-panel.txt")
         steps.append({"id": "dnp", "workflow": "dnp-call", "inputs": {
             "samples": bam_ids, "reference": str(reference_target), "panel": panels["DNP"]},
             "parameters": {"parallel": False}})
@@ -266,14 +258,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
     if caller in {"snp", "both"}:
         if snp_panel is None:
             raise ValidationError("SNPcall richiede --snp-panel.")
-        def check_snp_panel(path):
-            if fetal_panels and fetal_panels["autosomes"] == "SNP":
-                return read_regional_panel(path, "SNP", "autosomes")
-            records = read_snp_positions(path, for_bed=bool(bam_ids))
-            if maternal_bam is not None and fetal_panels is None:
-                if not any(chromosome_region(chromosome) == "y" for chromosome, _ in records):
-                    raise ValidationError("Il sesso fetale richiede marcatori Y nel pannello SNP.")
-        panels["SNP"] = bind(snp_panel, "Pannello SNP", "snp-panel.tsv", check_snp_panel)
+        panels["SNP"] = bind(snp_panel, "Pannello SNP", "snp-panel.tsv")
         for number, sid in enumerate([*bam_ids, *pileup_ids], 1):
             step_id = f"snp_{number:04d}"
             is_bam = sid in bam_ids
@@ -291,6 +276,8 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
         return [{"id": identifier, **{role: refs[member] for role, member in zip(roles, members)}}
                 for identifier, *members in entries]
 
+    legacy_fetal_bam = maternal_bam is not None and fetal_panels is None
+    autosomal_callers = set()
     for marker, selected_analyses in branch_analyses.items():
         refs = references[marker]
         prefix = marker.lower()
@@ -299,6 +286,12 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
         prenatal = family(pairs, FAMILY_ROLES["cpi"], marker) if "cpi" in selected_analyses else []
         postnatal = family(trios, FAMILY_ROLES["cpin"], marker) if "cpin" in selected_analyses else []
         if set(selected_analyses) & {"cpi", "cpin"}:
+            if not legacy_fetal_bam:
+                for family_refs in [*prenatal, *postnatal]:
+                    for role in ("mother", "father", "child"):
+                        ref = family_refs.get(role, {})
+                        if "step" in ref:
+                            autosomal_callers.add(ref["step"])
             if freq is None:
                 raise ValidationError(f"CPI prenatale o postnatale richiede --{prefix}-popfreq per il ramo {marker}.")
             popfreq_target = bind(freq, "Frequenze " + marker, f"{prefix}-population.tsv",
@@ -326,18 +319,37 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
             steps.append({"id": f"{prefix}_cpi", "workflow": "cpi", "inputs": {
                 "pairs": prenatal,
                 "popfreq": popfreq_target, "cutoffs": mapped_cutoffs},
-                "parameters": {"cutoff_mode": cutoff_mode, "marker_type": marker}})
+                "parameters": {"cutoff_mode": cutoff_mode, "marker_type": marker, "panel_region": "autosomes"}})
         if "cpin" in selected_analyses:
             marker_panel = dnp_cpin_panel if marker == "DNP" else snp_cpin_panel
             def check_cpin_panel(path):
-                records = read_position_panel(path, marker)
+                records = read_position_panel(path, marker, region="autosomes")
                 if any(not record.reference or not record.alternative for record in records):
                     raise ValidationError("Il pannello CPI postnatale richiede anche gli alleli REF e ALT.")
             target = (bind(marker_panel, "Pannello CPI postnatale " + marker, f"{prefix}-cpin-panel.tsv",
                            check_cpin_panel) if marker_panel is not None else None)
             steps.append({"id": f"{prefix}_cpin", "workflow": "cpin", "inputs": {
                 "trios": postnatal,
-                "popfreq": popfreq_target, "markers": target}, "parameters": {"marker_type": marker}})
+                "popfreq": popfreq_target, "markers": target}, "parameters": {"marker_type": marker, "panel_region": "autosomes"}})
+    # Only callers actually supplying a CPI family must use autosomal panels.
+    # An archived combined maternal DNP/Y plan retains its historical input contract.
+    for marker, source in (("DNP", dnp_panel), ("SNP", snp_panel)):
+        if panels[marker] is None:
+            continue
+        required = [step for step in steps if step["id"] in autosomal_callers
+                    and step["workflow"] == marker.lower() + "-call"]
+        if required or (fetal_panels and fetal_panels["autosomes"] == marker):
+            read_regional_panel(Path(source).expanduser(), marker, "autosomes")
+            for step in required:
+                step["parameters"]["panel_region"] = "autosomes"
+        elif marker == "DNP":
+            records = read_dnp_list(Path(source).expanduser())
+            if legacy_fetal_bam and not {"autosomes", "x"}.issubset(chromosome_region(r.chromosome) for r in records):
+                raise ValidationError("Il sesso fetale richiede marcatori autosomici e X nel pannello DNP.")
+        else:
+            positions = read_snp_positions(Path(source).expanduser(), for_bed=bool(bam_ids))
+            if legacy_fetal_bam and not any(chromosome_region(chromosome) == "y" for chromosome, _ in positions):
+                raise ValidationError("Il sesso fetale richiede marcatori Y nel pannello SNP.")
     if fetal_panels:
         autosomal_type = fetal_panels["autosomes"]
         region_markers = {"autosomes": autosomal_type}

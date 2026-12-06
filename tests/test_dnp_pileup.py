@@ -20,7 +20,9 @@ import json, os, pathlib, signal, sys, time
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 args = sys.argv[1:]
 stage = args[0]
-inputs = pathlib.Path(args[args.index('-b') + 1]).read_text().splitlines() if stage == 'mpileup' else []
+inputs = []
+if stage == 'mpileup':
+    inputs = pathlib.Path(args[args.index('-b') + 1]).read_text().splitlines() if '-b' in args else [args[-1]]
 with open(os.environ['FAKE_LOG'], 'a') as log:
     log.write(json.dumps({'stage': stage, 'args': args, 'inputs': inputs, 'pid': os.getpid()}) + '\n')
 if stage == 'view':
@@ -48,13 +50,13 @@ if stage == 'view':
         time.sleep(60)
     pathlib.Path(str(selected) + '.csi').write_bytes(b'private:' + selected.read_bytes())
 elif stage == 'mpileup':
-    if os.environ.get('MPILEUP_FAIL'):
+    if os.environ.get('MPILEUP_FAIL') or inputs[0] == os.environ.get('FAIL_SAMPLE'):
         sys.stdout.buffer.write(b'partial pileup\n')
         raise SystemExit(17)
     if os.environ.get('MPILEUP_SLEEP'):
         time.sleep(60)
     contig = args[args.index('-r') + 1] if '-r' in args else None
-    if contig and contig == os.environ.get('FAIL_LIMITED_CONTIG'):
+    if contig and contig == os.environ.get('FAIL_LIMITED_CONTIG') or inputs[0] == os.environ.get('FAIL_LIMITED_SAMPLE'):
         import resource
         ceiling = resource.getrlimit(resource.RLIMIT_AS)[0]
         if ceiling == int(os.environ['EXPECTED_WORKER_CAP']):
@@ -128,16 +130,62 @@ class DnpPileupTests(unittest.TestCase):
         self.bamlist.write_text(''.join(str(path) + '\n' for path in paths))
         return paths
 
-    def generate(self, budget=None):
+    def generate(self, budget=None, *, per_sample=False):
         return dnp_pileup.generate_pileup(self.bamlist, self.bed, self.reference,
                                         self.output, self.scratch, self.metadata,
-                                        samtools=str(self.samtools), budget=budget)
+                                        samtools=str(self.samtools), budget=budget, per_sample=per_sample)
 
     def commands(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
     def assert_no_intermediates(self):
         self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_per_sample_outputs_are_distinct_with_duplicate_basenames_and_no_source_index_access(self):
+        bams = self.samples([True, False, True])
+        for budget, workers in ((None, 1), ({"mode": "auto", "workers": 2}, 2),
+                                ({"mode": "auto", "workers": 3, "verify_depth_limit": 8000}, 1)):
+            with self.subTest(budget=budget), patch.object(dnp_pileup, "_probe_rows") as probe:
+                result = self.generate(budget, per_sample=True)
+                probe.assert_not_called()
+                self.assertEqual(result["strategy"], "per-sample")
+                self.assertEqual(result["index_access"], "sequential-scan")
+                self.assertEqual(result["output_bytes"], sum(p.stat().st_size for p in self.output.iterdir()))
+                for i, sample in enumerate(result["samples"], 1):
+                    self.assertEqual(sample["pileup"], f"sample-{i:04d}.pileup")
+                    self.assertEqual((self.output / sample["pileup"]).read_bytes(), f"pileup\nreads-{i-1}".encode())
+                if budget is not None:
+                    self.assertEqual(result["parallel"]["workers"], workers)
+                    self.assertEqual(result["parallel"]["observed_max_processes"], workers)
+                commands = [c for c in self.commands() if c["stage"] == "mpileup"]
+                self.assertCountEqual([c["inputs"] for c in commands], [[str(bam)] for bam in bams])
+                self.assertTrue(all("-r" not in c["args"] for c in commands))
+                shutil.rmtree(self.output)
+                self.metadata.unlink()
+                self.log.unlink()
+
+    def test_partial_sample_failure_preserves_diagnostics_without_publishing_any_samples(self):
+        bams = self.samples([False, True])
+        with patch.dict(os.environ, FAIL_SAMPLE=str(bams[-1])):
+            with self.assertRaises(dnp_pileup.PileupError):
+                self.generate({"mode": "serial", "workers": 1}, per_sample=True)
+        self.assert_no_intermediates()
+        document = json.loads(self.metadata.read_text())
+        self.assertEqual(document["status"], "failed")
+        pileups = [record for record in document["processes"] if record["stage"] == "mpileup-sample"]
+        self.assertEqual([record["outcome"] for record in pileups], ["succeeded", "failed"])
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("prlimit"), "needs the Linux memory guard")
+    def test_guarded_sample_failure_retries_that_sample_only_before_publication(self):
+        bams = self.samples([False, False, False])
+        budget = {"mode": "auto", "workers": 2, "verify_depth_limit": 8000,
+                  "memory_per_worker_mib": 256, "acquisition_pool_budget_mib": 768}
+        with patch.dict(os.environ, FAIL_LIMITED_SAMPLE=str(bams[1]), EXPECTED_WORKER_CAP=str(384 * 2**20)):
+            result = self.generate(budget, per_sample=True)
+        self.assertEqual([record["task_index"] for record in result["processes"]
+                          if record.get("attempt") == "serial-retry"], [2])
+        self.assertEqual(result["parallel"]["observed_max_processes"], 2)
+        self.assertEqual((self.output / "sample-0002.pileup").read_bytes(), b"pileup\nreads-1")
 
     def test_no_budget_reads_the_original_without_index_and_preserves_scientific_options(self):
         bams = self.samples([True])

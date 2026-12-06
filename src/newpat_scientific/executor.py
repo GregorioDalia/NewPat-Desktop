@@ -160,7 +160,7 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
                 raise PlanExecutionError("execution.alias", "CPI cutoff staging requires a run path without comma or equals characters.")
             for path in panels:
                 panel = require_file(Path(path), "CPI marker panel")
-                read_position_panel(panel, marker_type=marker)
+                read_position_panel(panel, marker_type=marker, region=step["parameters"].get("panel_region"))
                 sources.append(panel)
             family_key, roles = (("pairs", ("mother", "father")) if step["workflow"] == "cpi"
                                  else ("trios", ("mother", "father", "child")))
@@ -172,7 +172,7 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
         sources.append(panel)
         if step["workflow"] == "snp-call":
             mode = step["parameters"]["mode"]
-            read_snp_positions(panel, for_bed=mode == "bam")
+            read_snp_positions(panel, for_bed=mode == "bam", region=step["parameters"].get("panel_region"))
             sample = samples[inputs["sample"]]
             if mode == "pileup":
                 require_snp_pileup(sample)
@@ -186,7 +186,7 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
                         if sidecar.is_file():
                             sources.append(sidecar.resolve())
         elif step["workflow"] == "dnp-call":
-            read_dnp_list(panel)
+            read_dnp_list(panel, region=step["parameters"].get("panel_region"))
             reference = require_file(Path(inputs["reference"]), "FASTA")
             if not _NATIVE_PATH.fullmatch(reference.as_posix()):
                 raise PlanExecutionError("execution.alias", "DNPcall requires a safe container alias for the reference.")

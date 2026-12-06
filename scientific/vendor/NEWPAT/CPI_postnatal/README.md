@@ -21,7 +21,7 @@ All four compatible mother–child genotype combinations are enabled by default.
 
 Inspect the settings with `newpat settings cpin`. For example, place `--set cpin.min_coverage=20` before the `cpin` subcommand to require at least 20 reads in each member of the trio.
 
-Population frequencies must be positive and representable by the scientific runtime. If a positive input such as `1e-400` rounds to zero on import, validation identifies the locus and frequency column before estimation. A finite log₁₀(CPI) remains available when the **product** of representable site indices underflows.
+A positive population frequency such as `1e-400` can round to zero when read by the native runtime. `CPI_frequency_numeric_limits.tsv` records the affected coordinate, allele-frequency column and original value. Contributions that require this frequency are excluded from the CPI. Other loci and contributions that use the representable allele remain eligible. The trio site table records `frequency_below_numeric_range` for affected contributions.
 
 ## Results
 

@@ -205,9 +205,7 @@ if (has_markers) {
     }
   }
 }
-for (column in c("Ref_f.pop", "Alt_f.pop")) {
-  population[[column]] <- newpat_cpi_frequencies(population, column, site_columns, args$popfreq)
-}
+population <- newpat_cpi_frequencies(population, site_columns, args$out_dir)
 
 # Keep allele columns outside the join to avoid REF and ALT suffix conflicts.
 population_for_join <- population[, c(site_columns, "Ref_f.pop", "Alt_f.pop"), drop=FALSE]
@@ -419,7 +417,9 @@ process_trio <- function(ids) {
     is.na(x$GT_father) ~ "father_unassigned",
     x$Mother_child_incompatible ~ "mother_child_incompatible",
     !x$Combination_selected ~ "combination_not_selected",
-    is.na(x$Ref_f.pop) | is.na(x$Alt_f.pop) ~ "missing_population_frequency",
+    (is.nan(x$Ref_f.pop) & (x$Required_paternal_allele %in% "REF" | is.na(x$Required_paternal_allele))) |
+      (is.nan(x$Alt_f.pop) & (x$Required_paternal_allele %in% "ALT" | is.na(x$Required_paternal_allele))) ~ "frequency_below_numeric_range",
+    (is.na(x$Ref_f.pop) & !is.nan(x$Ref_f.pop)) | (is.na(x$Alt_f.pop) & !is.nan(x$Alt_f.pop)) ~ "missing_population_frequency",
     TRUE ~ "eligible")
 
   eligible <- x$Status == "eligible"
@@ -471,7 +471,7 @@ summary <- bind_rows(newpat_parallel_lapply(trios, process_trio, label="cpin-tri
 write.table(summary, file.path(args$out_dir, "Summary_Postnatal_CPI.txt"),
             sep="\t", quote=FALSE, row.names=FALSE, na="NA")
 for (trio in summary$Trio[summary$N_sites == 0L]) {
-  warning(trio, ": no eligible sites after applying chromosome X exclusion, trio quality, genotype, frequency and selection criteria. CPI cannot be calculated.",
+  warning(trio, ": no eligible sites after applying autosomal scope, trio quality, genotype, frequency and selection criteria. CPI cannot be calculated.",
           call.=FALSE)
 }
 message("Done: trio CPI summary and site-level results saved.")

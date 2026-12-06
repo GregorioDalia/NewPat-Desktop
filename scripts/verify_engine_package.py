@@ -718,7 +718,7 @@ def main() -> int:
                         check_snp_intermediates=check_snp_intermediates)
         check_workflow_execution(identifier, root, dnp_inputs, run_image=run_image,
                                  write_request=write_request)
-        check_cpi_chains(identifier, root, dnp_inputs, run_image=run_image,
+        check_cpi_chains(identifier, root, run_image=run_image,
                          run_container=run_container, write_request=write_request)
         check_imported_cpi_plans(identifier, root, run_image=run_image, write_request=write_request)
         check_contamination_fixture(identifier, root)
@@ -730,7 +730,7 @@ def main() -> int:
         check_cpin_workflow(identifier, root)
         fetal_sex = qualify_fetal_sex(identifier, root)
         composed = qualify_image(identifier, root / "five-module BAM workflow", run_container=run_container)
-        report = {"status": "passed", "schema_version": 1, "runtime_image": identifier,
+        report = {"status": "passed", "schema_version": 2, "runtime_image": identifier,
                   "acquisitions": acquisitions, "five_module_workflow": composed,
                   "fetal_sex_examples": fetal_sex, "prenatal_examples": prenatal}
         evidence = root.parent / "caller-parallel-qualification.json"

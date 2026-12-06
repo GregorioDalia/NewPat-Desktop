@@ -266,6 +266,37 @@ def verify_presentation_variants(case):
                     "Serial scientific presentation has conflicting execution settings")
 
 
+def verify_individual_dnp_references(case, version):
+    name = case["case"]
+    if name in R_MULTIBAM_PDFS:
+        count = int(name.rsplit("-", 1)[1])
+        samples = {"Boundary", *(f"Boundary{n}" for n in range(2, count + 1))}
+    elif name in {"dnp-multi", "dnp-parallel"}:
+        samples = {"A", "B"}
+    else:
+        return
+    references = case.get("individual_reference_sha256")
+    if references is None and version.startswith("0."):
+        return
+    require(isinstance(references, dict) and set(references) == samples and all(valid_digest(h) for h in references.values()),
+            "Missing or invalid single-BAM scientific oracle")
+    tables = {"summary/output_AllGenotypes.txt", *(f"individual_outputs/full_output_{s}.txt" for s in samples)}
+    require(tables.issubset(case["table_sha256"]), "Missing single-BAM table or joint genotype matrix")
+    variants = case.get("execution_variants")
+    require(isinstance(variants, dict) and variants and
+            all(isinstance(v, dict) and v.get("individual_reference_sha256") == references for v in variants.values()),
+            "Single-BAM oracle identities differ between execution variants")
+    if name in R_MULTIBAM_PDFS:
+        pileup = case.get("pileup")
+        expected = {s + ".pileup" for s in samples}
+        require(isinstance(pileup, dict) and pileup.get("comparison") == "exact-sample-columns"
+                and isinstance(pileup.get("samples"), dict) and set(pileup["samples"]) == expected
+                and all(isinstance(v, dict) and valid_digest(v.get("sha256")) and type(v.get("rows")) is int
+                        and v["rows"] > 0 for v in pileup["samples"].values())
+                and all(v.get("pileup") == pileup for v in variants.values()),
+                "Missing or inconsistent retained pileups for the single-BAM oracles")
+
+
 def verify_multibam_variants(case):
     variants = case.get("execution_variants")
     expected = {"candidate": ("serial", None), "auto": ("auto", None),
@@ -1057,29 +1088,43 @@ def verify_caller_parallel_qualification(archive, image, *, version, source):
         require(len(matches) == 1 and 0 < matches[0].file_size <= 8 * 1024 * 1024,
                 "Missing, duplicate or oversized caller parallel qualification")
         report = json.loads(handle.read(matches[0]))
-    require(isinstance(report, dict) and type(report.get("schema_version")) is int
-            and report["schema_version"] == 1 and report.get("status") == "passed"
+    schema = report.get("schema_version") if isinstance(report, dict) else None
+    require(type(schema) is int and schema in {1, 2} and report.get("status") == "passed"
             and report.get("runtime_image") == image, "Caller parallel qualification has a different image or status")
+    require(schema == 2 or version.startswith("0."), "This release requires individual DNP pileup evidence")
     acquisitions = report.get("acquisitions")
     require(isinstance(acquisitions, dict) and set(acquisitions) == {"dnp-call", "snp-call"},
             "Both DNP and SNP acquisition evidence are required")
     for name, count in (("dnp-call", 2), ("snp-call", 1)):
         run = acquisitions[name]
+        separate = schema == 2 and name == "dnp-call"
+        strategy = "per-sample" if separate else "indexed-chromosomes"
         require(isinstance(run, dict) and type(run.get("bam_count")) is int and run["bam_count"] == count
-                and run.get("contigs") == ["chr2", "chr10"] and run.get("strategy") == "indexed-chromosomes"
+                and run.get("contigs") == ["chr2", "chr10"] and run.get("strategy") == strategy
                 and type(run.get("workers")) is int and run["workers"] == 2
                 and type(run.get("observed_max_processes")) is int and 0 <= run["observed_max_processes"] <= 2,
-                "Missing multi-contig indexed caller qualification")
+                "Missing multi-contig caller qualification or incorrect acquisition strategy")
         children = run.get("child_pids")
         require(isinstance(children, list) and all(type(pid) is int and pid > 0 for pid in children)
                 and len(children) == len(set(children)) == 2, "Caller acquisition did not use distinct samtools processes")
         pileup, tables = run.get("pileup_sha256"), run.get("scientific_tables_sha256")
-        require(isinstance(pileup, dict) and valid_digest(pileup.get("serial"))
-                and pileup.get("auto") == pileup["serial"]
-                and isinstance(tables, dict) and isinstance(tables.get("serial"), dict) and tables["serial"]
-                and all(isinstance(path, str) and path and valid_digest(value) for path, value in tables["serial"].items())
-                and tables.get("auto") == tables["serial"],
+        require(isinstance(pileup, dict) and set(pileup) == {"serial", "auto"} and pileup["auto"] == pileup["serial"]
+                and isinstance(tables, dict) and set(tables) == {"serial", "auto"}
+                and isinstance(tables["serial"], dict) and tables["serial"] and tables["auto"] == tables["serial"]
+                and all(isinstance(path, str) and path and valid_digest(value) for path, value in tables["serial"].items()),
                 "Serial and parallel acquisition pileup or scientific tables are missing or differ")
+        if schema == 1:
+            require(valid_digest(pileup["serial"]), "Missing historical joint pileup digest")
+        else:
+            samples = ("sample_0001", "sample_0002")
+            expected_files = {sample + ".pileup" for sample in samples} if separate else {"pileup.txt"}
+            outputs = ({f"individual_outputs/full_output_{sample}.txt" for sample in samples}
+                       if separate else {"SNPcall_output.txt"})
+            access = {"serial": "sequential-scan", "auto": "sequential-scan" if separate else "private-target-index"}
+            require(run.get("index_access") == access and isinstance(pileup["serial"], dict)
+                    and set(pileup["serial"]) == expected_files and all(valid_digest(h) for h in pileup["serial"].values())
+                    and outputs.issubset(tables["serial"]),
+                    "Caller qualification lacks the expected sample identities, hashes or index access")
     workflow = report.get("five_module_workflow")
     require(isinstance(workflow, dict) and workflow.get("status") == "passed" and workflow.get("image") == image
             and workflow.get("bam_count") == 3 and type(workflow.get("identical_scientific_tables")) is int
@@ -1290,6 +1335,7 @@ def verify_scientific_equivalence(record, evidence_directory, manifest, read_sou
             plots_verified += 1
         if snp2:
             verify_presentation_variants(case)
+        verify_individual_dnp_references(case, record["version"])
         if audited and case["case"] in R_MULTIBAM_PDFS:
             require(len(plots) >= R_MULTIBAM_PDFS[case["case"]],
                     "Multi-BAM PDF comparisons are incomplete")

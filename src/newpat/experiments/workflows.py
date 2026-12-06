@@ -191,7 +191,7 @@ def _select_cpi_cutoffs(
                 raise ValidationError(f"Etichetta cutoff duplicata: {label}")
             labels.add(label)
         source = require_file(source, "Pannello cutoff")
-        read_position_panel(source, marker_type)
+        read_position_panel(source, marker_type, region="autosomes")
         normalized_cutoffs.append((label, source))
     cutoff_mode = "panel" if panel is not None else "named" if normalized_cutoffs else "all"
     return cutoff_mode, normalized_cutoffs
@@ -417,7 +417,7 @@ class Workflows:
                 "mother_bam": original_paths["mother"], "father_bam": original_paths["father"],
             })
         panel = require_file(panel, "Pannello DNP")
-        read_dnp_list(panel)
+        read_dnp_list(panel, region="autosomes")
         popfreq = require_file(popfreq, "Tabella frequenze di popolazione")
         require_population_frequencies(popfreq)
         cutoff_mode, normalized_cutoffs = _select_cpi_cutoffs(
@@ -449,7 +449,7 @@ class Workflows:
             "id": "dnp", "workflow": "dnp-call",
             "inputs": {"samples": [sample["sample_id"] for sample in samples],
                        "reference": str(reference_path), "panel": str(panel_path)},
-            "parameters": {"parallel": parallel},
+            "parameters": {"parallel": parallel, "panel_region": "autosomes"},
         }]
         if include_contamination:
             contamination_panel_path = (panel_path if contamination_panel == panel else
@@ -465,7 +465,7 @@ class Workflows:
         steps.append({
             "id": "cpi", "workflow": "cpi",
             "inputs": {"pairs": selected_pairs, "popfreq": str(popfreq_path), "cutoffs": mapped_cutoffs},
-            "parameters": {**({"err_const": err_const} if err_const is not None else {}), "cutoff_mode": cutoff_mode},
+            "parameters": {**({"err_const": err_const} if err_const is not None else {}), "cutoff_mode": cutoff_mode, "panel_region": "autosomes"},
         })
         plan = {
             "schema_version": 1, "presentation": _presentation(samples),
@@ -882,7 +882,7 @@ class Workflows:
         marker_target = None
         if panel is not None:
             panel = require_file(panel, "Pannello CPI postnatale")
-            records = read_position_panel(panel, marker_type)
+            records = read_position_panel(panel, marker_type, region="autosomes")
             if any(not record.reference or not record.alternative for record in records):
                 raise ValidationError("Il pannello CPI postnatale richiede anche gli alleli REF e ALT.")
             input_files.append(panel)

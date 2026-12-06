@@ -109,7 +109,10 @@ class InstalledAutomaticPlanEvidenceTests(unittest.TestCase):
         self.run = self.root / "installed-run"
         self.workflow = self.run / "output/workflow"
         self.workflow.mkdir(parents=True)
-        self.fixture = Path(__file__).resolve().parent / "fixtures/dnp_engine"
+        self.fixture = self.root / "dnp_engine_oracle"
+        self.fixture.mkdir()
+        oracle = Path(__file__).resolve().parent / "fixtures/dnp_engine/expected.tsv"
+        (self.fixture / "expected.tsv").write_text(oracle.read_text().replace("chrDnpSynthetic", "chr1"))
         self.manifest = {"version": "0.9.99", "source_commit": "1" * 40}
         self.image = "sha256:" + "2" * 64
         # Match the canonical paths recorded by the client, including Windows
@@ -165,7 +168,7 @@ class InstalledAutomaticPlanEvidenceTests(unittest.TestCase):
                 likelihoods = [nr * math.log(0.9999) + na * math.log(0.0001),
                                21 * math.log(0.5), nr * math.log(0.0001) + na * math.log(0.9999)]
                 observed = {base: count for base, count in sorted(((ref, nr), (alt, na))) if count}
-                rows.append({"chr": "chrDnpSynthetic", "pos": str(position), "REF": ref, "ALT": alt,
+                rows.append({"chr": "chr1", "pos": str(position), "REF": ref, "ALT": alt,
                     "N_REF": str(nr), "N_ALT": str(na), "N_Other": "0", "total_count": "21",
                     "ratio": str(nr / 21), **{f"GL{index}": str(value) for index, value in enumerate(likelihoods)},
                     "GT": ("0/0", "0/1", "1/1")[max(range(3), key=likelihoods.__getitem__)],

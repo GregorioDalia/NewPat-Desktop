@@ -236,11 +236,11 @@ def require_population_frequencies(path: Path, marker_type: str | None = None) -
                 token = row[column].replace(",", ".")
                 value = float(token)
                 if value == 0 and Decimal(token) > 0:
-                    raise ValidationError(
-                        f"{path.name}: riga {number}, {key}, {column}={row[column]}: "
-                        "frequenza positiva sotto il limite numerico rappresentabile dal motore."
-                    )
-                if not math.isfinite(value) or not 0 < value <= 1:
+                    warning = _warning(path, number, "input.frequency_below_numeric_range",
+                                       f"{key}: {column}={row[column]} is a positive frequency below the numeric range. "
+                                       "CPI contributions requiring this frequency are excluded.")
+                    warnings.append({**warning, "column": column, "value": row[column]})
+                elif not math.isfinite(value) or not 0 < value <= 1:
                     raise ValueError
             except (ValueError, InvalidOperation) as exc:
                 raise ValidationError(f"{path.name}: riga {number}, {column} deve essere finita tra 0 e 1.") from exc

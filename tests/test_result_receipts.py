@@ -10,6 +10,7 @@ from newpat.desktop.report_bundle import build_bundle
 from newpat.desktop.results import ResultsStore
 from newpat.errors import ValidationError
 from newpat.experiments.runner import DockerComposeRunner
+from newpat.experiments.transport import DockerTransport
 from test_gui_results import artifact, make_run, table, validation, write_json
 
 
@@ -23,7 +24,8 @@ def sealed_run(tmp_path):
     validation(run, "contamination", {"summary": artifact(run, summary), "sites": artifact(run, details)})
     metadata = json.loads((run / "run.json").read_text())
     metadata["run_id"] = "94f1e5396c5e40d69889d46abe329865"
-    runner = DockerComposeRunner(SimpleNamespace(data_dir=tmp_path / "data"), dry_run=True)
+    runner = DockerComposeRunner(SimpleNamespace(data_dir=tmp_path / "data"), dry_run=True,
+                                 transport=DockerTransport(dry_run=True))
     runner._bundled_workflow = "contamination"
     runner._finalize_status(SimpleNamespace(data=metadata, run_dir=run), "succeeded")
     write_json(run / "run.json", metadata)
@@ -68,6 +70,17 @@ def test_copied_archive_uses_original_receipt_and_reports_missing_receipt_elsewh
     assert report_case_options(local, target.name)["cases"]
     foreign = ResultsStore(target.parent, data_dir=tmp_path / "other-installation")
     assert not report_case_options(foreign, target.name)["cases"]
+
+
+def test_active_run_waits_for_receipt_before_reporting(tmp_path):
+    run, store, _, _ = sealed_run(tmp_path)
+    store.receipts.unlink()
+    metadata = json.loads((run / "run.json").read_text())
+    metadata["status"] = "running"
+    write_json(run / "run.json", metadata)
+    warning, = [item for item in store.get_run("example")["warnings"] if item["code"] == "archive.integrity"]
+    assert warning["pending"] and "final result verification" in warning["message"]
+    assert not report_case_options(store, "example")["cases"]
 
 
 def test_caller_counts_respect_existing_archive_digest_on_every_view(tmp_path):

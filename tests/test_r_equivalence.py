@@ -392,6 +392,41 @@ class REquivalenceTests(unittest.TestCase):
             retain_distinct_pileups(self.root, cases)
         self.assertEqual(changed.read_bytes(), b"G")
 
+    def test_dnp_tables_use_the_single_sample_oracle_and_keep_the_combined_matrix(self):
+        field = "individual_outputs/full_output_A.txt"
+        matrix = "summary/output_AllGenotypes.txt"
+        self.file("joint/" + field, "indel audit at absent locus: 1\n")
+        individual = self.file("single-A/output/" + field, "indel audit at absent locus: NA\n")
+        candidate = self.file("candidate/" + field, individual.read_text())
+        self.file("joint/" + matrix, "GT_A GT_B\n")
+        summary = self.file("candidate/" + matrix, "GT_A GT_B\n")
+        def compare():
+            return verification.compare_tables(self.root / "joint", self.root / "candidate",
+                                               individual={"A": self.root / "single-A"})
+        self.assertEqual(compare()[field], verification.digest(individual))
+        candidate.write_text("changed sample counts\n")
+        with self.assertRaisesRegex(ValueError, "Scientific table differs"):
+            compare()
+        candidate.write_text(individual.read_text())
+        summary.write_text("GT_B GT_A\n")
+        with self.assertRaisesRegex(ValueError, "Scientific table differs"):
+            compare()
+        with self.assertRaisesRegex(ValueError, "identities"):
+            verification.compare_tables(self.root / "joint", self.root / "candidate", individual={"B": self.root})
+
+    def test_sample_pileups_must_match_values_and_order_of_the_joint_oracle(self):
+        reference = self.file("reference/mpileup.txt",
+            "1\t60\tA\t1\t.\tI\talpha\t0\t*\t*\t*\n1\t61\tC\t0\t*\t*\t*\t1\t,\tH\tbeta\n")
+        first = self.file("candidate/A.pileup", "1\t60\tA\t1\t.\tI\talpha\n")
+        second = self.file("candidate/B.pileup", "1\t61\tC\t1\t,\tH\tbeta\n")
+        paths = ("A.bam", "B.bam")
+        report = verification.compare_individual_pileups(reference, first.parent, paths)
+        self.assertEqual(report["samples"]["B.pileup"]["sha256"], verification.digest(second))
+        for different in ("", first.read_text(), second.read_text() * 2, second.read_text().replace("beta", "alpha")):
+            second.write_text(different)
+            with self.assertRaises(ValueError):
+                verification.compare_individual_pileups(reference, first.parent, paths)
+
     def test_indexed_pileup_requires_exact_nonempty_bytes(self):
         reference = self.file("reference/mpileup.txt", "1\t60\tA\t1\t.\tI\tshared\n")
         candidate = self.file("candidate/mpileup.txt", reference.read_text())

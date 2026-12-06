@@ -378,10 +378,11 @@ def test_prenatal_workflow_steps_do_not_share_guides(archive):
         output = (workflow_root / relative).parent
         write_json(output / "scientific-settings.json", {"schema_version": 1, "workflow": "cpi",
                    "parameters": {"log_cpi_lower": -1, "log_cpi_upper": upper}})
-        table(output / "Summary_FetalFraction_CPI.csv", ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
+        summary = output / "Summary_FetalFraction_CPI.csv"
+        table(summary, ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
               [["family", "3", "2", "1"]])
         artifacts = {} if step["id"] == "legacy" else {"scientific-settings": artifact(workflow_root, relative)}
-        artifacts["summary"] = artifact(workflow_root, str((output / "Summary_FetalFraction_CPI.csv").relative_to(workflow_root)))
+        artifacts["summary"] = artifact(workflow_root, summary.relative_to(workflow_root).as_posix())
         observed.append({**step, "status": "succeeded", "artifacts": artifacts})
     write_json(workflow_root / "workflow-state.json", {"schema_version": 1, "interface": "workflow-plan-execution-v2",
                "status": "succeeded", "steps": observed})

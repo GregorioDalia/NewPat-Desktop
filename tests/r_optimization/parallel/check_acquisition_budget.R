@@ -25,6 +25,7 @@ main <- function() {
     "parser = argparse.ArgumentParser()",
     "for name in ('bamlist', 'bed', 'reference', 'output', 'scratch-dir', 'metadata', 'budget'):",
     "    parser.add_argument('--' + name, required=True)",
+    "parser.add_argument('--per-sample', action='store_true')",
     "args = parser.parse_args()",
     "budget = json.loads(pathlib.Path(args.budget).read_text())",
     "assert budget['schema_version'] == 1 and budget['interface'] == 'newpat-parallel-v1'",
@@ -36,6 +37,7 @@ main <- function() {
     "if budget['mode'] == 'serial': assert budget['workers'] == 1",
     "if budget['max_workers'] is not None: assert budget['workers'] <= budget['max_workers']",
     "bams = pathlib.Path(args.bamlist).read_text().splitlines()",
+    "assert args.per_sample == (len(bams) > 1)",
     "assert bams and bams == [f'mounted-sample-{i+1}.bam' for i in range(len(bams))]",
     "if 'input_bams' in budget: assert budget['input_bams'] == len(bams)",
     "assert pathlib.Path(args.reference).read_text() == '>chr1\\nACGT\\n'",
@@ -171,14 +173,16 @@ main <- function() {
         expected <- switch(configuration$name, "capable" = 5L, "maximum-two" = 2L,
                            "eight-contigs" = 8L, "six-cpus" = 6L, "manual-phase" = 3L,
                            "limited" = 2L, "pair-at-budget" = 2L, "pair-only" = 2L, "larger-pair-at-budget" = 2L,
-                           "larger-worker" = 2L, "multi-bam" = 5L, "multi-capped" = 2L, "three-bams" = 3L,
-                           "unlimited-depth" = 5L, "high-depth" = 5L, "multi-high-depth" = 5L, 1L)
+                           "larger-worker" = 2L, "multi-bam" = 2L, "multi-capped" = 2L, "multi-limited" = 2L,
+                           "three-bams" = 3L, "eight-bams" = 8L,
+                           "unlimited-depth" = 5L, "high-depth" = 5L, "multi-high-depth" = 2L, 1L)
         stopifnot(evidence$budget$workers == expected)
         if (configuration$name %in% c("unlimited-depth", "high-depth", "multi-high-depth"))
           stopifnot(identical(evidence$budget$verify_depth_limit, 8000L))
         if (configuration$name %in% c("multi-bam", "multi-limited", "three-bams", "eight-bams")) {
           stopifnot(evidence$budget$input_bams == samples,
-                    evidence$budget$memory_per_worker_mib == 576 * samples,
+                    evidence$budget$memory_per_worker_mib == 576,
+                    evidence$budget$tasks == samples,
                     evidence$budget$acquisition_pool_budget_mib ==
                       (evidence$budget$memory_budget_mib - evidence$budget$coordinator_rss_mib) / 2)
         }

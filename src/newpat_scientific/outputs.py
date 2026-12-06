@@ -253,7 +253,11 @@ def _collect_cpin_outputs(step: dict, request: dict, root: Path, output_dir: Pat
         artifact = _artifact(path, root, output_dir)
         _verify_postnatal_sites(path, *rows[name])
         trios.append({**binding, "sites": artifact})
-    return {"summary": summary_artifact, "cpin-trios": trios, "quality_warnings": warnings}
+    artifacts = {"summary": summary_artifact, "cpin-trios": trios, "quality_warnings": warnings}
+    numeric_limits = output_dir / "CPI_frequency_numeric_limits.tsv"
+    if numeric_limits.is_file():
+        artifacts["frequency_numeric_limits"] = _artifact(numeric_limits, root, output_dir)
+    return artifacts
 
 
 def _pdf_artifact(path: Path, root: Path, output_dir: Path) -> dict:
@@ -403,16 +407,19 @@ def _prenatal_curve_support(curve: Path, iterations: Path, hom_path: Path, summa
         threshold, mother, father = (counts[key] for key in ("Iteration", "InfSites_mother", "InfSites_father"))
         het, matching, mismatch = (counts[key] for key in ("N_sites_HET_child", "Matching_HET_child", "Mismatching_HET_child"))
         with_frequency = counts["HET_with_frequency"]
+        limit = nonnegative_integer(row.get("HET_numeric_limit", "0"), curve, number, "HET_numeric_limit")
         if previous is None:
             # The native curve counts both maternal classes, but its threshold median uses HET only.
             maternal_hom = mother - maternal
             support.update(paternal_used=father, missing_frequency=candidates - with_frequency,
-                           unassigned_father=with_frequency - het)
+                           unassigned_father=with_frequency - het - limit)
+            if limit:
+                support["numeric_limit"] = limit
         remaining = mother - maternal_hom
-        monotone = (mother, father, matching, mismatch, with_frequency)
+        monotone = (mother, father, matching, mismatch, with_frequency, limit)
         if (threshold != minimum + offset or row["Cutoff"] != cutoff or remaining <= 0
                 or hom > maternal_hom or (maternal_hom and summary["Include_homozygous_child"] != "TRUE")
-                or not het <= with_frequency <= min(remaining, candidates) or het != mismatch + matching
+                or not het + limit <= with_frequency <= min(remaining, candidates) or het != mismatch + matching
                 or father != het + hom or counts["N_sites_HOM_child"] != hom or counts["Mismatching_HOM_child"] != hom_mismatch
                 or counts["Matching_HOM_child"] != hom - hom_mismatch or counts["Mismatch"] != mismatch + hom_mismatch
                 or counts["NotMismatch"] != father - counts["Mismatch"]
@@ -521,12 +528,16 @@ def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path
             if het_sites.is_file():
                 audits["het_sites"] = _artifact(het_sites, root, output_dir)
                 expected_audits.add(het_sites.name)
+            numeric_sites = output_dir / f"{stem}_numeric_exclusions.tsv"
+            if numeric_sites.is_file():
+                audits["numeric_exclusions"] = _artifact(numeric_sites, root, output_dir)
             support = _prenatal_curve_support(curve, iterations, hom_sites, row, cutoff if cutoff is not None else "ALL")
             curves_for_pair.append({"cutoff": cutoff, "prenatal_support": support, **curve_artifact, **audits})
             context = {"Pair": pair["native_pair"], "Cutoff": cutoff or "ALL"}
             for field, reason in (("missing_frequency", "no population frequency"),
-                                  ("unassigned_father", "unassigned paternal genotype")):
-                if support[field]:
+                                  ("unassigned_father", "unassigned paternal genotype"),
+                                  ("numeric_limit", "required allele frequency below the numeric range")):
+                if support.get(field):
                     warnings.append({"code": f"output.cpi_{field}", "file": curve.name, "row": 2,
                                      "column": "InfSites_father", "value": str(support[field]), "context": context,
                                      "message": f"{support[field]} paternal candidate site(s) excluded at the minimum fetal read threshold: {reason}."})
@@ -549,7 +560,8 @@ def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path
         raise PlanExecutionError("execution.output", "CPI curves do not match the declared pairs and cutoffs.")
     artifacts = {"summary": artifact, "cpi-pairs": pairs, "quality_warnings": warnings,
                  "combined-plot": _pdf_artifact(plots / "All_CPIplots.pdf", root, output_dir)}
-    for key, name in (("excluded_chromosome_x", "CPI_excluded_X.tsv"),
+    for key, name in (("frequency_numeric_limits", "CPI_frequency_numeric_limits.tsv"),
+                      ("excluded_chromosome_x", "CPI_excluded_X.tsv"),
                       ("excluded_non_autosomal", "CPI_excluded_non_autosomal.tsv")):
         excluded = output_dir / name
         if excluded.is_file():

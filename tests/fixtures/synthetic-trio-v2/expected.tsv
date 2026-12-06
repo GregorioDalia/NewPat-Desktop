@@ -1,0 +1,19 @@
+marker	sample	chr	pos	pos2	REF	ALT	N_REF	N_ALT	N_Other	total_count	GT
+dnp	mother	chr1	50	51	AC	GT	96	4	0	100	0/0
+dnp	mother	chr1	140	141	TA	CG	96	4	0	100	0/0
+dnp	mother	chr1	230	231	GC	AT	96	4	0	100	0/0
+dnp	father	chr1	50	51	AC	GT	50	50	0	100	0/1
+dnp	father	chr1	140	141	TA	CG	50	50	0	100	0/1
+dnp	father	chr1	230	231	GC	AT	50	50	0	100	0/1
+dnp	child	chr1	50	51	AC	GT	50	50	0	100	0/1
+dnp	child	chr1	140	141	TA	CG	50	50	0	100	0/1
+dnp	child	chr1	230	231	GC	AT	50	50	0	100	0/1
+snp	mother	chr1	50		A	G	96	4	0	100	0/0
+snp	mother	chr1	140		T	C	96	4	0	100	0/0
+snp	mother	chr1	230		G	A	96	4	0	100	0/0
+snp	father	chr1	50		A	G	50	50	0	100	0/1
+snp	father	chr1	140		T	C	50	50	0	100	0/1
+snp	father	chr1	230		G	A	50	50	0	100	0/1
+snp	child	chr1	50		A	G	50	50	0	100	0/1
+snp	child	chr1	140		T	C	50	50	0	100	0/1
+snp	child	chr1	230		G	A	50	50	0	100	0/1

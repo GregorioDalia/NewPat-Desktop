@@ -496,11 +496,17 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         page.locator('[data-action="add-samples"]').click()
         page.locator(f'[data-sample="{index}"]').fill(sample_id)
 
-    for mode, paths in (("combined", {"dnp": combined, "y": split_files["y"]}), ("separate", split_files)):
+    regional = {"autosomes": directory / "Maternal-autosomal-SNP.tsv", "x": split_files["x"],
+                "y": directory / "Maternal-Y-DNP.tsv"}
+    regional["autosomes"].write_text(split_files["y"].read_text().replace("chrY", "chr1"))
+    regional["y"].write_text(split_files["x"].read_text().replace("chrX", "chrY"))
+    for mode, paths in (("regional", regional), ("combined", {"dnp": combined, "y": split_files["y"]}),
+                        ("separate", split_files)):
         page.locator('nav [data-view="new"]').click()
         page.locator("#source").select_option("tables")
         for role, path in paths.items():
-            register_table("snp-table" if role == "y" else "dnp-table", path, "Maternal")
+            snp = role == ("autosomes" if mode == "regional" else "y")
+            register_table("snp-table" if snp else "dnp-table", path, "Maternal")
         picker.paths = []
         page.locator("#experiment-name").fill("Maternal cfDNA")
         page.locator('[role="tab"][data-index="1"]').click()
@@ -514,7 +520,7 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         for role, path in paths.items():
             select = page.locator(f'select[data-fetal-role="{role}"]')
             eligible = select.locator("option").evaluate_all("options => options.map(o => o.value).filter(Boolean)")
-            allowed = {str(file) for key, file in paths.items() if (key == "y") == (role == "y")}
+            allowed = {str(file) for key, file in paths.items() if mode == "regional" or (key == "y") == (role == "y")}
             check(str(path) in eligible and set(eligible) <= allowed,
                   f"The {role} selector offers only registered tables of the matching marker type")
             select.select_option(str(path))
@@ -532,7 +538,14 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
               and {row["fetal_sex_role"]: row["original_path"] for row in preview["samples"]}
                   == {role: str(path) for role, path in paths.items()}
               and len(preview["samples"]) == len(paths),
-              f"Registered {mode} DNP and Y tables reach one fetal-sex step with the edited threshold")
+              f"Registered {mode} tables reach one fetal-sex step with the edited threshold")
+        if mode == "regional":
+            check(preview["steps"][0]["parameters"]["region_markers"] == {"autosomes": "SNP", "x": "DNP", "y": "DNP"},
+                  "The regional import preserves SNP autosomes and DNP X and Y in the validated plan")
+            page.locator('[role="tab"][data-index="1"]').click()
+            page.locator("#fetal-table-layout").select_option("combined")
+            check(not probe.evaluate("NewPatApp.state.draft.fetal_sex.y"),
+                  "Changing to the historical combination clears an incompatible DNP Y assignment")
 
     page.locator('[role="tab"][data-index="0"]').click()
     father_files = {"autosomes": inputs / "Male_fetus_autosomes.txt", "y": inputs / "Male_fetus_Y.txt"}

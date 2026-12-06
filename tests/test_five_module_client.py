@@ -96,6 +96,25 @@ class FiveModuleClientTests(unittest.TestCase):
     def plan(self, run):
         return json.loads((run / "work" / "engine-plan.json").read_text())
 
+    def test_only_callers_feeding_cpi_families_require_autosomal_markers(self):
+        for marker, sex_row in (("dnp", "chrX\t2\t3\tAC\tGT"), ("snp", "Y\t2\tA\tT")):
+            panel = getattr(self, marker + "_panel")
+            panel.write_text(panel.read_text() + sex_row + "\n")
+            for module in ("cpi", "cpin"):
+                with self.subTest(marker=marker, module=module), self.assertRaisesRegex(
+                        ValidationError, rf"{panel.name}: riga .*{sex_row.split()[0]}:2.*autosomes"):
+                    self.workflows.analyze(**self.arguments(marker, [module]))
+            self.workflows.analyze(**self.arguments(marker, []), run_name=marker + "-calling-only")
+
+    def test_optional_cpi_panels_reject_sex_chromosomes_on_imported_count_tables(self):
+        for marker, row in (("snp", "chrX:2\tC\tA\n"), ("dnp", "Y\t2\t3\tCG\tAT\n")):
+            panel = self.file(marker + "-cutoff.tsv", row)
+            for module, option in (("cpi", {marker + "_cpi_cutoffs": [("one", panel)]}),
+                                   ("cpin", {marker + "_cpin_panel": panel})):
+                with self.subTest(marker=marker, module=module), self.assertRaisesRegex(
+                        ValidationError, rf"{panel.name}: riga 1.*autosomes"):
+                    self.workflows.analyze(**self.arguments("tables", [module]), **option)
+
     def test_all_consumer_subsets_for_each_caller_and_imported_tables(self):
         for caller in ("dnp", "snp", "both", "tables"):
             for size in (1, 2, 3):
@@ -292,6 +311,16 @@ class FiveModuleClientTests(unittest.TestCase):
         self.assertEqual(dnp["inputs"]["samples"], ["Plasma", "Mother", "Father", "Child"])
         for number, sample_id in enumerate(dnp["inputs"]["samples"], 1):
             self.assertEqual(Path(samples[sample_id]["path"]).name, f"sample_{number:04d}.bam")
+        # A panel changed after plan creation is checked by the engine before any calling.
+        with Path(dnp["inputs"]["panel"]).open("a") as out:
+            out.write("chrX\t2\t3\tCG\tAT\n")
+        scripts = {name: script for name in ("dnp-call", "snp-call", "cpi", "cpin", "contamination")}
+        with self.assertRaisesRegex(ValidationError, "chrX:2-3.*autosomes"):
+            _preflight(local_plan, runtime / "new-analysis", scripts)
+        # Original archive plans predate the explicit scope and keep their input contract.
+        for step in local_plan["steps"]:
+            step["parameters"].pop("panel_region", None)
+        _preflight(local_plan, runtime / "new-analysis", scripts)
 
     def test_scientific_overrides_arrive_in_every_matching_step_and_run_metadata(self):
         self.workflows.scientific_settings = {"snp-call": {"min_base_quality": 17}, "cpin": {"min_coverage": 8}}

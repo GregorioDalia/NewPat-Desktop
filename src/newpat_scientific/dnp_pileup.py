@@ -1,9 +1,8 @@
 """Acquire DNP pileup within the shared scientific process budget.
 
-The serial path streams the original BAMs without consulting a regional index.
-For parallel acquisition, a sequential BED filter preserves input order and
-writes a private BAM and CSI for each sample. Only those private pairs are
-queried by region. Scientific depth and read filters still apply in mpileup.
+Each input in a multi-sample call produces one independent BAM/CRAM pileup.
+A single input can instead be divided into chromosome tasks that query only
+private target BAM and index pairs. Scientific filters apply in mpileup.
 """
 
 from __future__ import annotations
@@ -304,10 +303,7 @@ def _sample_depth_evidence(bam, index, bed, windows, limit, samtools, deadline, 
     return "indexed-target-counts", 2 * peak
 
 
-def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancellation, parallel):
-    limit = parallel["budget"].get("verify_depth_limit")
-    if limit is None or parallel["workers"] < 2 or len(targets) < 2:
-        return
+def _guard_depth_pool(parallel, task_count):
     # The engine runs in Linux on all desktop platforms. Divide only the R
     # coordinator's acquisition allowance among its admitted workers. An OS
     # address-space limit bounds even fast-growing children between RSS samples.
@@ -315,13 +311,20 @@ def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancell
     budget = parallel["budget"]
     pool = budget.get("acquisition_pool_budget_mib")
     estimate = budget.get("memory_per_worker_mib")
-    workers = min(parallel["workers"], len(targets))
+    workers = min(parallel["workers"], task_count)
     if (sys.platform == "linux" and shutil.which("prlimit") and
             type(pool) in (int, float) and math.isfinite(pool) and 0 < pool < 2**40 and
             type(estimate) in (int, float) and math.isfinite(estimate) and
             0 < estimate <= pool / workers):
         parallel.update(depth_budget="limited-address-space", workers=workers,
                         worker_address_limit_bytes=math.floor(pool * 2**20 / workers))
+        return True
+    return False
+
+
+def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancellation, parallel):
+    limit = parallel["budget"].get("verify_depth_limit")
+    if limit is None or parallel["workers"] < 2 or len(targets) < 2 or _guard_depth_pool(parallel, len(targets)):
         return
     deadline = time.monotonic() + 5
     for bam, sample in zip(bams, samples):
@@ -337,8 +340,8 @@ def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancell
     parallel["depth_budget"] = "verified-for-parallel-acquisition"
 
 
-def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation, document):
-    """Validate the joint target IDs before choosing an acquisition strategy."""
+def _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document):
+    """Check all inputs against the panel, reference and common sequence dictionary."""
     windows = []
     with input_text(bed) as handle:
         for line in handle:
@@ -355,37 +358,53 @@ def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation,
     if not targets:
         raise PileupError(f"{bed.name}: no target intervals")
     dictionary = None
+    alignment_lengths = {}
     all_coordinate_sorted = True
-    for number, bam in enumerate(bams, 1):
+    tagged_headers = []
+    for number, (bam, sample) in enumerate(zip(bams, samples, strict=True), 1):
         header = staging / f"header-{number:04d}.sam"
         with header.open("xb") as handle:
             _tracked_execute([samtools, "view", "--no-PG", *cram_reference_options(bam, reference), "-H", str(bam)], handle,
-                             cancellation, document, {"stage": "header", "sample_id": samples[number - 1]["sample_id"]})
+                             cancellation, document, {"stage": "header", "sample_id": sample["sample_id"]})
         md5s = {}
-        sequences, coordinate_sorted = read_bam_dictionary(header, bam, md5s=md5s)
-        require_bam_targets(bam, sequences, targets, lengths)
-        verify_reference_md5(bam, md5s, reference, staging, lambda command: _tracked_execute(
-            command, subprocess.DEVNULL, cancellation, document, {"stage": "reference-md5"}), samtools=samtools,
-            cancelled=lambda: cancellation.signum is not None)
-        order = list(sequences.items())
-        # Joint mpileup matches BAM target IDs by position, even in serial mode.
+        alignment_lengths, coordinate_sorted = read_bam_dictionary(header, bam, md5s=md5s)
+        require_bam_targets(bam, alignment_lengths, targets, lengths)
+        order = list(alignment_lengths.items())
         if dictionary is not None and order != dictionary:
             raise PileupError(
                 f"Dizionari BAM incompatibili: i contig e le lunghezze di {bam.name} "
                 f"devono coincidere nello stesso ordine con {bams[0].name}."
             )
         dictionary = order
+        all_coordinate_sorted &= coordinate_sorted
+        if md5s:
+            tagged_headers.append((bam, header))
+    # Keep header preflight cheap even for a large cohort. A later incompatible
+    # dictionary must not trigger a scan of the reference or any alignment.
+    for bam, header in tagged_headers:
+        md5s = {}
+        read_bam_dictionary(header, bam, md5s=md5s)
+        verify_reference_md5(bam, md5s, reference, staging, lambda command: _tracked_execute(
+            command, subprocess.DEVNULL, cancellation, document, {"stage": "reference-md5"}), samtools=samtools,
+            cancelled=lambda: cancellation.signum is not None)
+    # Every alignment now has the same ordered sequence lengths.
+    for bam, sample in zip(bams, samples, strict=True):
         try:
-            index = prepare_alignment_index(bam, sequences, lambda command: _tracked_execute(
+            index = prepare_alignment_index(bam, alignment_lengths, lambda command: _tracked_execute(
                 command, subprocess.DEVNULL, cancellation, document,
-                {"stage": "alignment-index", "sample_id": samples[number - 1]["sample_id"]}),
+                {"stage": "alignment-index", "sample_id": sample["sample_id"]}),
                 samtools=samtools, cancelled=lambda: cancellation.signum is not None)
         except PileupError as exc:
             raise PileupError(f"{bam.name}: impossibile indicizzare il campione. "
                               f"Verificare integrità e ordinamento per coordinate. {exc}") from exc
         if index:
-            samples[number - 1]["alignment_index"] = index
-        all_coordinate_sorted &= coordinate_sorted
+            sample["alignment_index"] = index
+    return windows, lengths, targets, dictionary, all_coordinate_sorted
+
+
+def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation, document):
+    windows, lengths, targets, dictionary, all_coordinate_sorted = _validated_targets(
+        bams, samples, bed, reference, staging, samtools, cancellation, document)
     parallel = document.get("parallel")
     if parallel is None:
         return [], "single-worker", {}, windows
@@ -416,40 +435,30 @@ def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation,
     return selected, "indexed-chromosomes", regions, windows
 
 
-def _parallel_chromosomes(contigs, command, staging, output, cancellation, document, metadata, *,
-                          monitor=None, inputs=(), regions=None):
-    """Bound concurrent samtools processes and assemble targets in dictionary order."""
+def _run_pileup_tasks(tasks, cancellation, document, metadata, *, monitor=None):
+    """Run bounded samtools tasks, retaining successful outputs through guarded retries."""
     parallel = document["parallel"]
     workers = parallel["workers"]
     address_limit = parallel.get("worker_address_limit_bytes")
-    initial_command = (["prlimit", f"--as={address_limit}", "--core=0", "--", *command]
-                       if address_limit is not None else command)
-    if regions is None:
-        regions = {}
+    prefix = ["prlimit", f"--as={address_limit}", "--core=0", "--"] if address_limit is not None else []
     active = {}
-    paths = []
     retries = []
     next_index = 0
     try:
-        while next_index < len(contigs) or active:
+        while next_index < len(tasks) or active:
             cancellation.check()
-            while next_index < len(contigs) and len(active) < workers:
+            while next_index < len(tasks) and len(active) < workers:
                 cancellation.check()
-                index, contig = next_index, contigs[next_index]
-                path = staging / f"chromosome-{index:06d}.pileup"
-                paths.append(path)
-                record = {"stage": "mpileup-chromosome", "task_index": index + 1,
-                          "contig": contig, "pid": None, "started_at_unix": time.time(),
+                index = next_index
+                command, path, details = tasks[index]
+                record = {**details, "task_index": index + 1, "pid": None, "started_at_unix": time.time(),
                           "finished_at_unix": None, "elapsed_seconds": None,
                           "returncode": None, "outcome": "running"}
-                region = regions.get(contig, contig)
-                if region != contig:
-                    record["region"] = region
                 document["processes"].append(record)
                 started = time.monotonic()
                 try:
                     with path.open("xb") as handle:
-                        process = subprocess.Popen([*initial_command, "-r", region, *inputs],
+                        process = subprocess.Popen([*prefix, *command],
                                                    stdin=subprocess.DEVNULL, stdout=handle)
                 except BaseException:
                     record.update(outcome="failed", finished_at_unix=time.time(),
@@ -489,43 +498,46 @@ def _parallel_chromosomes(contigs, command, staging, output, cancellation, docum
                 _write_json(metadata, document)
             if failed is not None:
                 cancellation.check()
-                raise PileupError(f"samtools chromosome {failed['contig']} failed with exit code {failed['returncode']}; see stderr")
+                task = failed.get("contig", failed.get("sample_id"))
+                raise PileupError(f"samtools {task} failed with exit code {failed['returncode']}; see stderr")
             if active and not completed:
                 time.sleep(0.05)
         if retries:
-            # Discard the incomplete fragments. Retry these chromosomes alone
-            # with the ordinary serial invocation; completed shards stay private
-            # and are reused. Permanent errors still fail before publication.
+            # Successful files stay private while failed tasks retry without a memory cap.
             parallel["serial_retry"] = {"workers": 1, "tasks": len(retries)}
             _write_json(metadata, document)
             for index in sorted(retries):
                 cancellation.check()
-                contig = contigs[index]
-                region = regions.get(contig, contig)
-                record = {"stage": "mpileup-chromosome", "task_index": index + 1,
-                          "contig": contig, "attempt": "serial-retry"}
-                if region != contig:
-                    record["region"] = region
-                with paths[index].open("wb") as handle:
-                    _tracked_execute([*command, "-r", region, *inputs], handle, cancellation, document, record)
-        # Concatenate in BAM dictionary order, never completion or lexical order.
-        # Read fixed-size chunks, including when a high-depth pileup line is huge.
-        for path in paths:
-            cancellation.check()
-            with path.open("rb") as source:
-                while True:
-                    cancellation.check()
-                    chunk = source.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    output.write(chunk)
-            path.unlink()
+                command, path, details = tasks[index]
+                record = {**details, "task_index": index + 1, "attempt": "serial-retry"}
+                with path.open("wb") as handle:
+                    _tracked_execute(command, handle, cancellation, document, record)
     finally:
         _stop_processes([(process, started) for process, started, _ in active.values()])
         for process, started, record in active.values():
             _finish_record(record, process, started, cancellation)
             if cancellation.signum is None:
                 record["outcome"] = "aborted"
+
+
+def _parallel_chromosomes(contigs, command, staging, output, cancellation, document, metadata, *,
+                          monitor=None, inputs=(), regions=None):
+    """Assemble independently acquired chromosome fragments in dictionary order."""
+    tasks = []
+    for index, contig in enumerate(contigs):
+        region = (regions or {}).get(contig, contig)
+        details = {"stage": "mpileup-chromosome", "contig": contig}
+        if region != contig:
+            details["region"] = region
+        tasks.append(([*command, "-r", region, *inputs], staging / f"chromosome-{index:06d}.pileup", details))
+    _run_pileup_tasks(tasks, cancellation, document, metadata, monitor=monitor)
+    for _, path, _ in tasks:
+        cancellation.check()
+        with path.open("rb") as source:
+            while chunk := source.read(1024 * 1024):
+                cancellation.check()
+                output.write(chunk)
+        path.unlink()
 
 
 def target_scan_command(samtools, bam, bed, target, reference, *, index=None):
@@ -669,7 +681,39 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
                 raise
 
 
-def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, samtools="samtools", budget=None):
+def _acquire_per_sample(bams, samples, bed, reference, staging, directory, cancellation, document, metadata, samtools):
+    # Apply the same target, reference and alignment checks before launching any pileup.
+    _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document)
+    tasks = []
+    options = [samtools, "mpileup", "-l", str(bed), "-f", str(reference), *document["mpileup_options"]]
+    for index, (bam, sample) in enumerate(zip(bams, samples, strict=True), 1):
+        output = directory / f"sample-{index:04d}.pileup"
+        sample.update(strategy="sequential-scan", pileup=output.name)
+        details = {"stage": "mpileup-sample", "sample_id": sample["sample_id"]}
+        tasks.append(([*options, str(bam)], output, details))
+    document.update(index_access="sequential-scan", strategy="per-sample")
+    parallel = document.get("parallel")
+    if parallel is not None:
+        parallel.update(tasks=len(tasks), planned_workers=min(len(tasks), parallel["workers"]))
+        parallel["workers"] = parallel["planned_workers"]
+        parallel["reason"] = "sample-budget"
+        if (parallel["budget"].get("verify_depth_limit") and parallel["workers"] > 1
+                and not _guard_depth_pool(parallel, len(tasks))):
+            # The sample scans have no private indexes to probe for a depth bound.
+            parallel.update(workers=1, reason="depth-budget", depth_budget="single-worker")
+    _write_json(metadata, document)
+    with progress.phase("dnp-pileup", workflow="dnp-call", sample_ids=[sample["sample_id"] for sample in samples]):
+        if parallel is not None and parallel["workers"] > 1:
+            _run_pileup_tasks(tasks, cancellation, document, metadata)
+        else:
+            for index, (command, output, details) in enumerate(tasks, 1):
+                with output.open("xb") as handle:
+                    _tracked_execute(command, handle, cancellation, document, {**details, "task_index": index})
+    for sample, (_, path, _) in zip(samples, tasks, strict=True):
+        sample["pileup_bytes"] = path.stat().st_size
+
+
+def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, samtools="samtools", budget=None, per_sample=False):
     """Publish a pileup only after the selected acquisition path succeeds."""
     scientific = settings_from_environment("dnp-call")
     mpileup_options = [*MPILEUP_OPTIONS, *samtools_options("dnp-call", scientific)]
@@ -729,15 +773,23 @@ def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, s
         with cancellation_handlers(cancellation), tempfile.TemporaryDirectory(
                 prefix="indexed-", dir=scratch_dir) as temporary:
             staging = Path(temporary)
-            descriptor, name = tempfile.mkstemp(prefix=".pileup-", suffix=".partial", dir=output.parent)
-            partial = Path(name)
-            with os.fdopen(descriptor, "wb") as handle:
-                _acquire(bams, samples, bed, reference, staging, handle,
-                         cancellation, document, metadata, samtools)
+            if per_sample:
+                # Stage on the destination filesystem, including for a nested scratch mount.
+                partial = Path(tempfile.mkdtemp(prefix=".pileups-", dir=output.parent))
+                _acquire_per_sample(bams, samples, bed, reference, staging, partial,
+                                    cancellation, document, metadata, samtools)
+                output_bytes = sum(sample["pileup_bytes"] for sample in samples)
+            else:
+                descriptor, name = tempfile.mkstemp(prefix=".pileup-", suffix=".partial", dir=output.parent)
+                partial = Path(name)
+                with os.fdopen(descriptor, "wb") as handle:
+                    _acquire(bams, samples, bed, reference, staging, handle,
+                             cancellation, document, metadata, samtools)
+                output_bytes = partial.stat().st_size
             cancellation.check()
             os.replace(partial, output)
             partial = None
-            document.update(status="succeeded", output_bytes=output.stat().st_size)
+            document.update(status="succeeded", output_bytes=output_bytes)
     except Cancelled as error:
         document.update(status="cancelled", exit_code=128 + error.signum,
                         error={"type": "cancelled", "signal": error.signum})
@@ -748,7 +800,10 @@ def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, s
         raise
     finally:
         if partial is not None:
-            partial.unlink(missing_ok=True)
+            if per_sample:
+                shutil.rmtree(partial)
+            else:
+                partial.unlink(missing_ok=True)
         document["elapsed_seconds"] = time.monotonic() - started
         document["staged_bytes"] = sum(sample["staged_bytes"] for sample in samples)
         try:
@@ -763,10 +818,11 @@ def main(argv=None):
     for option in ("bamlist", "bed", "reference", "output", "scratch-dir", "metadata"):
         parser.add_argument("--" + option, type=Path, required=True)
     parser.add_argument("--budget", type=Path, help="Shared process budget generated by the R coordinator")
+    parser.add_argument("--per-sample", action="store_true", help="Publish one seven-column pileup per input")
     args = parser.parse_args(argv)
     try:
         generate_pileup(args.bamlist, args.bed, args.reference, args.output, args.scratch_dir, args.metadata,
-                        budget=args.budget)
+                        budget=args.budget, per_sample=args.per_sample)
     except Cancelled as error:
         print(str(error), file=sys.stderr)
         return 128 + error.signum

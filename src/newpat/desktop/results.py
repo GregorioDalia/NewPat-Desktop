@@ -167,6 +167,7 @@ SITE_REASONS = {
     "excluded_chromosome_X": ("Cromosoma X escluso dal CPI", "Chromosome X excluded from CPI"),
     "missing_call": ("Sito assente in almeno un campione", "Site missing from at least one sample"),
     "missing_population_frequency": ("Frequenza di popolazione assente", "Missing population frequency"),
+    "frequency_below_numeric_range": ("Frequenza allelica sotto il limite numerico", "Allele frequency below the numeric range"),
     "combination_not_selected": ("Combinazione madre–figlio esclusa", "Mother–child combination excluded"),
     "child_unassigned": ("Genotipo del figlio non assegnato", "Child genotype unassigned"),
     "mother_unassigned": ("Genotipo materno non assegnato", "Mother genotype unassigned"),
@@ -271,7 +272,7 @@ def column_description(key: str, *, language="it", samples: dict | None = None, 
         result["values"] = {"unqualified_marker_combination": _translation((
             "Criteri da validare per la combinazione di marcatori", "Criteria awaiting validation for this marker combination"
         ), language)}
-    if key == "Status":
+    if key in {"Status", "Reason"}:
         result["values"] = {k: _translation(v, language) for k, v in SITE_REASONS.items()}
     if key == "Genotype_combination":
         result["values"] = {k: _translation(v, language) for k, v in GENOTYPE_COMBINATIONS.items()}
@@ -581,6 +582,7 @@ def _file_label_it(name):
     if name in {"output_AllGenotypes.txt", "SNPcall_AllGenotypes.txt", "merged_genotypes.tsv"}:
         return "Matrice dei genotipi"
     fixed = {"Fetal_sex_summary.txt": "Riepilogo del sesso fetale",
+             "CPI_frequency_numeric_limits.tsv": "Frequenze sotto il limite numerico",
              "Autosomal_informative_sites.txt": "Siti autosomici informativi",
              "X_informative_sites.txt": "Siti X informativi", "Y_sites.txt": "Siti del cromosoma Y",
              "contamination_summary.txt": "Riepilogo della contaminazione", "Summary_FetalFraction_CPI.csv": "Frazione fetale e CPI",
@@ -603,6 +605,8 @@ def _file_label_it(name):
         return "Siti non autosomici esclusi dal CPI"
     if name == "CPI_excluded_X.tsv":
         return "Siti del cromosoma X esclusi dal CPI"
+    if name.endswith("_numeric_exclusions.tsv"):
+        return "Contributi al CPI esclusi per limite numerico"
     if name.endswith("_HET_child_sites.txt"):
         return "Siti con feto presunto eterozigote"
     if name.endswith("_HOM_child_sites.txt"):
@@ -640,6 +644,8 @@ def _file_label(name, language="it"):
         "Distribuzione delle letture REF": "REF read distribution", "Distribuzione delle altre letture": "Other-read distribution",
         "Loci con genotipo assegnato in comune fra campioni": "Shared loci with assigned genotypes", "Contaminazione per sito": "Per-site contamination",
         "Siti inclusi ed esclusi": "Included and excluded sites", "Valori della curva": "Curve values",
+        "Frequenze sotto il limite numerico": "Frequencies below the numeric range",
+        "Contributi al CPI esclusi per limite numerico": "CPI contributions excluded due to a numeric limit",
         "Grafico di paternità": "Paternity plot",
     }
     return english.get(label, label) if language == "en" else label
@@ -1366,11 +1372,17 @@ class ResultsStore:
             visit(document, prefix, inherited)
         return index, families
 
-    def _integrity_warnings(self, context):
+    def _integrity_warnings(self, context, status):
         run = context["run"]
         sealed, failure = check_receipt(self.receipts, run, context["metadata"])
         if not sealed:
             return []
+        if failure == "receipt" and status in {"preparing", "running"}:
+            message = _translation((
+                "Analisi in corso. Il referto sarà disponibile dopo la verifica finale dei risultati.",
+                "Analysis in progress. Reports become available after the final result verification.",
+            ), self.language)
+            return [{"code": "archive.integrity", "pending": True, "message": message}]
 
         def error(name, step_id=None):
             message = _translation((
@@ -1431,7 +1443,7 @@ class ResultsStore:
         context = self._context(run_id)
         record = self._run_record(run_id, context)
         record["integrity_required"] = context["metadata"].get("result_receipt") == 1
-        record["warnings"].extend(self._integrity_warnings(context))
+        record["warnings"].extend(self._integrity_warnings(context, record["status"]))
         _, families = self._artifact_index(context)
         settings = []
         dnp_acquisitions = []
