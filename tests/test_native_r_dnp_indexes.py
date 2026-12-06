@@ -14,7 +14,7 @@ from newpat_scientific.settings import settings_context
 
 from native_engine_helpers import execute_workflow
 from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
-from test_native_r_edge_cases import table
+from test_native_r_edge_cases import HELPERS, table
 
 
 def samtools(*args):
@@ -84,7 +84,7 @@ class NativeDnpIndexes(unittest.TestCase):
             self.indexes[bam] = (bai.read_bytes(), stale)
             bai.unlink()
 
-    def write_bam(self, bam, sample, contigs):
+    def write_bam(self, bam, sample, contigs, depth=10):
         sam = self.root / "fixture.sam"
         header = "@HD\tVN:1.6\tSO:coordinate\n" + "".join(
             f"@SQ\tSN:{c}\tLN:{len(self.sequence)}\n" for c in self.contigs)
@@ -94,7 +94,7 @@ class NativeDnpIndexes(unittest.TestCase):
             if i != sample:
                 for pos in (41, 61):
                     sequence[pos - 20:pos - 18] = "GT"
-            for j in range(10):
+            for j in range(depth):
                 reads.append(f"{sample}_{contig}_{j}\t0\t{contig}\t20\t60\t80M\t*\t0\t0\t"
                              f"{''.join(sequence)}\t{'I' * 80}\n")
         sam.write_text(header + "".join(reads))
@@ -262,6 +262,53 @@ class NativeDnpIndexes(unittest.TestCase):
                 self.assertEqual(actual, expected)
                 self.assertEqual(result["index_access"], "private-target-scan")
                 self.assertEqual(result["parallel"]["reason"], "paired-read-overlap")
+
+    def test_eight_chromosome_pileup_matches_serial_counts_and_genotypes(self):
+        # Only the host capacity is synthetic. The native caller, scheduling,
+        # private indexing, individual samtools processes and tables are real.
+        self.contigs = tuple(f"chr{i}" for i in range(8, 0, -1))
+        self.sequence = "ACGT" * 256
+        self.reference.write_text("".join(f">{name}\n{self.sequence}\n" for name in self.contigs))
+        samtools("faidx", self.reference)
+        self.panel.write_text("".join(f"{name}\t{p}\t{p+1}\tAC\tGT\n"
+                                     for name in self.contigs for p in (41, 61)))
+        self.bed.write_text("".join(f"{name}\t{p-2}\t{p+2}\n"
+                                   for name in self.contigs for p in (41, 61)))
+        self.bams = self.bams[:1]
+        bam = self.bams[0]
+        self.write_bam(bam, 0, self.contigs, depth=1200)
+        expected = self.sequential_oracle("-d", "80")
+        helper = self.root / "capacity.R"
+        helper.write_text(
+            'source(Sys.getenv("NEWPAT_TEST_PARALLEL_SOURCE"))\n'
+            'capacity <- newpat_parallel_capacity()\n'
+            'capacity$cpu_limit <- capacity$worker_ceiling <- 12L\n'
+            'capacity$memory_capacity_mib <- 65536L\n'
+            'capacity$memory_budget_mib <- floor(0.8 * capacity$memory_capacity_mib)\n'
+            '.newpat_parallel_capacity_cache$value <- capacity\n')
+        tables = []
+        for mode, workers in (("serial", 1), ("auto", len(self.contigs))):
+            folder = self.root / mode
+            run = execute_workflow(
+                "dnp-call", folder, panel=str(self.panel), reference=str(self.reference),
+                samples=[{"sample_id": bam.stem, "path": str(bam)}], scientific_settings={"max_depth": 80},
+                parallel=True, execution_mode=mode, parallel_helper=helper,
+                env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_DNP_R_WORKERS="1",
+                         NEWPAT_MAX_WORKERS="", NEWPAT_DNP_PILEUP_WORKERS="", NEWPAT_PARALLEL_CHILD="",
+                         NEWPAT_TEST_PARALLEL_SOURCE=str(HELPERS / "parallel.R")))
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:] + run.stdout[-2000:])
+            decision = json.loads((folder / "work/dnp-pileup.json").read_text())
+            self.assertEqual(decision["parallel"]["workers"], workers)
+            if mode == "auto":
+                self.assertEqual(decision["index_access"], "private-target-index")
+                operated = [p for p in decision["processes"] if p["stage"] == "mpileup-chromosome"]
+                self.assertEqual([p["contig"] for p in operated], list(self.contigs))
+                self.assertTrue(all(p["returncode"] == 0 for p in operated))
+            self.assertEqual((folder / "mpileup.txt").read_bytes(), expected)
+            output = folder / "output" / "individual_outputs" / f"full_output_{bam.stem}.txt"
+            self.assertEqual(len(table(output)), 2 * len(self.contigs))
+            tables.append(output.read_bytes())
+        self.assertEqual(*tables)
 
     def test_dnp_phase_worker_limits_preserve_joint_caller_outputs(self):
         outputs = []

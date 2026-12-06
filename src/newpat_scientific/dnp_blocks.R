@@ -627,9 +627,9 @@ newpat_dnp_acquisition_budget <- function(chromosomes, samples, settings, refere
   plan$acquisition_pool_budget_mib <- available
   plan$memory_worker_limit <- max(1L, floor(available / estimate))
   plan$workload_fits_memory_budget <- estimate <= available
-  # Five concurrent chromosome tasks were qualified on the real BAM.
-  plan$workers <- as.integer(min(5L, length(chromosomes), plan$worker_ceiling, plan$memory_worker_limit))
-  plan$reason <- if (plan$memory_worker_limit < min(5L, length(chromosomes), plan$worker_ceiling))
+  eligible <- min(length(chromosomes), plan$worker_ceiling)
+  plan$workers <- as.integer(min(eligible, plan$memory_worker_limit))
+  plan$reason <- if (plan$memory_worker_limit < eligible)
     "acquisition-memory-budget" else "acquisition-capacity-task-budget"
   plan
 }
