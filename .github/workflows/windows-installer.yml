@@ -445,8 +445,7 @@ jobs:
           sys.path.insert(0, str(Path(".github/scripts").resolve()))
           import publish_windows_release as publisher
           manifest = json.loads(Path("build/assets/installer-manifest.json").read_text())
-          publisher.prepare_assets(Path("build/output"), Path("build/assets"),
-                                   Path("build/verified-release"), manifest["source_commit"])
+          publisher.verify_assets(Path("build/output"), Path("build/assets"), manifest["source_commit"])
           print("PASS: stable bootstrap and independent payload identify the verified source and runtime archives.")
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw 'Final distribution verification failed.' }

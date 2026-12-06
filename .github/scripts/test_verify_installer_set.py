@@ -475,7 +475,7 @@ class VersionedInstallerSetTests(unittest.TestCase):
             for folder in (assets, linux):
                 folder.mkdir()
                 (folder / "installer-manifest.json").write_text("{}")
-            publisher = SimpleNamespace(prepare_assets=lambda *_: {"version": "0.9.10"})
+            publisher = SimpleNamespace(verify_assets=lambda *_: ({"version": "0.9.10"}, {}, {}))
             with patch.object(VERIFY, "load_module", return_value=publisher), self.assertRaisesRegex(
                     ValueError, "requires a clean NewPat release"):
                 VERIFY.verify_set(root / "windows", linux, assets, root / "result", "a" * 40)

@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 import re
 import sys
-import tempfile
 
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -272,8 +271,7 @@ def verify_set(windows, linux, assets, output, commit, project=PROJECT):
             "Windows and Linux must use the same installer manifest bytes")
     # The existing Windows verifier binds all assets and approved source hashes
     # to the exact commit. It does not publish, create tags or contact GitHub.
-    with tempfile.TemporaryDirectory(prefix="newpat-review-") as temporary:
-        manifest = publisher.prepare_assets(windows, assets, Path(temporary) / "verified", commit)
+    manifest, _, _ = publisher.verify_assets(windows, assets, commit)
     require(uses_newpat_layout(manifest["version"]), "The installer set requires a clean NewPat release")
     record = read_json(linux / "linux-installer-build.json")
     name = record.get("file", "")

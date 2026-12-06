@@ -108,11 +108,31 @@ class ReleaseGuards(unittest.TestCase):
                                   cwd=self.root)
         check = run_step()
         self.assertEqual(check.returncode, 0, check.stderr)
-        self.assertEqual((build / "verified-release/NewPat-Setup.exe").read_bytes(), b"installer fixture")
+        self.assertEqual({path.name for path in build.iterdir()}, {"assets", "output"})
         (build / "output" / publisher.MANIFEST).write_bytes(b"altered")
         rejected = run_step()
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn("Installer/runtime manifests differ", rejected.stderr)
+
+    def test_in_place_checks_and_publication_stage_use_the_same_verified_files(self):
+        def verify():
+            return publisher.verify_assets(self.setup, self.runtime, COMMIT,
+                                           read_source=lambda commit, name: self.sources[name])
+        with patch.object(publisher.shutil, "copyfile", side_effect=AssertionError("unexpected copy")):
+            manifest, files, digests = verify()
+        self.assertEqual(self.prepare(), manifest)
+        stage = self.root / "release"
+        self.assertEqual(publisher.checksums(stage / "SHA256SUMS"), digests)
+        self.assertEqual(set(files), {p.name for p in stage.iterdir()} - {"SHA256SUMS"})
+        for name, source in files.items():
+            self.assertEqual(source.read_bytes(), (stage / name).read_bytes())
+        rootfs = files[manifest["assets"]["rootfs"]["file"]]
+        rootfs.write_bytes(b"X" * rootfs.stat().st_size)
+        with self.assertRaisesRegex(ValueError, "Runtime asset hash/size mismatch"):
+            verify()
+        rootfs.unlink()
+        with self.assertRaisesRegex(ValueError, "Invalid runtime asset"):
+            verify()
 
     def test_bootstrap_fingerprint_covers_exact_compiler_provisioning(self):
         path = publisher.PROJECT / ".github/scripts/windows_bootstrap.py"

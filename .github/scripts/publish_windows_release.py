@@ -630,7 +630,8 @@ def verify_desktop_installer(desktop, setup, package, staged_hashes, manifest, m
     return installer
 
 
-def prepare_assets(setup, runtime, output, commit, read_source=source_bytes, desktop=None):
+def verify_assets(setup, runtime, commit, read_source=source_bytes, desktop=None):
+    """Validate the release inputs in place and return their manifest, paths and digests."""
     manifest_bytes = (setup / MANIFEST).read_bytes()
     require(manifest_bytes == (runtime / MANIFEST).read_bytes(), "Installer/runtime manifests differ")
     manifest = json.loads(manifest_bytes)
@@ -703,6 +704,11 @@ def prepare_assets(setup, runtime, output, commit, read_source=source_bytes, des
                     if requires_desktop_installer(version) else portable)
         files[delivery.name] = delivery
         digests[delivery.name] = sha256(delivery)
+    return manifest, files, digests
+
+
+def prepare_assets(setup, runtime, output, commit, read_source=source_bytes, desktop=None):
+    manifest, files, digests = verify_assets(setup, runtime, commit, read_source, desktop)
     output.mkdir()
     for name, path in files.items():
         shutil.copyfile(path, output / name)
