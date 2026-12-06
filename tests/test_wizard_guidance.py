@@ -4,6 +4,7 @@ from contextlib import chdir
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from newpat.analysis_forms import CpinForm
 from newpat.cli import DEFAULT_ERR_CONST
 from newpat.paths import ProjectLayout
 from newpat.errors import ValidationError
@@ -59,6 +60,20 @@ class WizardGuidanceTests(unittest.TestCase):
         form = WorkflowForm(choice, ui, self.layout, DEFAULT_ERR_CONST)
         form.collect()
         return form, ui
+
+    def test_postnatal_review_rejects_an_invalid_trio_and_allows_correction(self):
+        for start in ("1", "3"):
+            with self.subTest(start=start):
+                ui = RecordingUI([start, "2", "2", "M:F:C", start])
+                form = CpinForm("n", ui, self.layout, DEFAULT_ERR_CONST, defaults={
+                    "input_dir": self.root, "trios": "M:F", "mother_prefix": "Mother",
+                    "father_prefix": "Father", "child_prefix": "Child", "popfreq": self.panel,
+                    "panel": None, "run_name": None,
+                })
+                self.assertTrue(form.review())
+                self.assertEqual(form.arguments()["trios"], "M:F:C")
+                self.assertEqual(form.performance_diagnostics, start == "3")
+                self.assertIn(("info", "Tabelle richieste: MotherM.txt, FatherF.txt, ChildC.txt"), ui.events)
 
     def test_fetal_sex_offers_combined_or_separate_dnp_tables(self):
         dnp, x, y = [self.file(name, "") for name in ("dnp.tsv", "x.tsv", "y.tsv")]

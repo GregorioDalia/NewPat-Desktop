@@ -53,10 +53,17 @@ class CpinForm(WorkflowForm):
         return {key: self.values[key] for key in (
             "input_dir", "trios", "mother_prefix", "father_prefix", "child_prefix", "popfreq", "panel", "run_name")}
 
+    def _trio_table_names(self):
+        _, names = normalize_trios(self.values["trios"], self.values["mother_prefix"],
+                                   self.values["father_prefix"], self.values["child_prefix"])
+        return names
+
+    def _validate_review(self):
+        self._trio_table_names()
+
     def _show_sample_names(self):
         try:
-            _, names = normalize_trios(self.values["trios"], self.values["mother_prefix"],
-                                       self.values["father_prefix"], self.values["child_prefix"])
+            names = self._trio_table_names()
         except ValidationError as exc:
             self.ui.message(str(exc), kind="error")
             return
