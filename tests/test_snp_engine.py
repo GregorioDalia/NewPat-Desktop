@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from newpat_scientific.errors import ValidationError
+from newpat_scientific.files import require_snp_pileup
 from newpat_scientific.snp import prepare_snp
 
 
@@ -52,6 +53,28 @@ class SnpEngineTests(unittest.TestCase):
         self.assertEqual({p.name for p in self.work.iterdir()}, {"SNPpanel.tsv", "input-validation.json"})
         self.assertEqual(list(self.output.iterdir()), [])
         self.assertEqual(original, {path: path.read_bytes() for path in self.inputs.iterdir()})
+
+    def test_import_rejects_ambiguous_or_inconsistent_tail_before_preparation(self):
+        first = "chr1\t99\tA\t1\t.\tI\ta"
+        for extra, width in (("\t0", 8), ("\t0\t0", 9), ("\t2\tCC\tII\tb,c", 11)):
+            with self.subTest(width=width):
+                self.pileup.write_text(first + "\n\n" + first + extra + "\n")
+                with self.assertRaisesRegex(ValidationError, rf"pileup\.txt: riga 3, trovate {width} colonne"):
+                    prepare_snp(self.request)
+                self.assert_no_preparation()
+
+    def test_uniform_layout_must_identify_one_sample(self):
+        first = "chr1\t100\tA\t1\t.\tI\tread1"
+        for width in (7, 8, 10, 14, 16, 20):
+            with self.subTest(width=width):
+                self.pileup.write_text(first + "\t0" * (width - 7) + "\n")
+                require_snp_pileup(self.pileup)
+        for width in (9, 11, 12, 13, 15, 19, 28):
+            with self.subTest(width=width):
+                self.pileup.write_text(first + "\t0" * (width - 7) + "\n")
+                with self.assertRaisesRegex(ValidationError, rf"riga 1, trovate {width} colonne.*un solo BAM"):
+                    prepare_snp(self.request)
+                self.assert_no_preparation()
 
     def test_bam_preserves_three_base_windows_exact_flags_and_optional_index(self):
         original = {path: path.read_bytes() for path in self.inputs.iterdir()}

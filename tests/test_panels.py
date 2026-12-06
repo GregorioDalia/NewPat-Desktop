@@ -9,6 +9,7 @@ from newpat.adapters.panels import (
     write_snp_bed,
 )
 from newpat.errors import ValidationError
+from newpat_scientific.panels import read_snp_list, write_snp_list
 
 
 class PanelTests(unittest.TestCase):
@@ -81,6 +82,37 @@ class PanelTests(unittest.TestCase):
                 source.write_text(text)
                 with self.assertRaises(ValidationError):
                     read_snp_positions(source)
+
+    def test_headerless_y_panel_retains_every_locus_and_normalizes_to_the_same_caller_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "Y.tsv"
+            for chromosome in ("Y", "chrY"):
+                with self.subTest(chromosome=chromosome):
+                    records = f"{chromosome}\t50\ta\tg\r\n{chromosome}\t51\tT\tC\r\n"
+                    formats = [records, "chr\tpos\tref\talt\r\n" + records,
+                               f"pos\tref\talt\r\n{chromosome}:50\ta\tg\r\n{chromosome}:51\tT\tC\r\n"]
+                    for index, content in enumerate(formats):
+                        source.write_bytes(("\ufeff\r\n" + content).encode())
+                        self.assertEqual(read_snp_positions(source), [(chromosome, 50), (chromosome, 51)])
+                        normalized = root / f"{chromosome}-{index}.tsv"
+                        write_snp_list(read_snp_list(source), normalized)
+                        self.assertEqual(normalized.read_bytes(), (
+                            f"chr\tpos\tref\talt\n{chromosome}\t50\tA\tG\n{chromosome}\t51\tT\tC\n").encode())
+
+    def test_headerless_y_panel_rejects_invalid_rows_and_mixed_or_repeated_loci(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "Y.tsv"
+            for content in (
+                "chrY\t0\tA\tG", "chrY\t+50\tA\tG", "chrY\tpos\tref\talt",
+                "chrY\t50\tA\tA", "chrY\t50\tA\tG,T",
+                "chrY\t50\tA\tG\nY\t050\tA\tT", "chrY\t50\tA\tG\nchrX\t51\tT\tC",
+                "chrY\t50\tA\tG\nchrY\t51\tT", "chrY\t50\tA\tG\nchrY\t51\tT\tC\textra",
+                "chr1\t50\tA\tG", "chrY:50\tA\tG", "chr\tposition\tref\talt\nchrY\t50\tA\tG",
+            ):
+                with self.subTest(content=content), self.assertRaises(ValidationError):
+                    source.write_text(content + "\n")
+                    read_snp_list(source)
 
 
 if __name__ == "__main__":

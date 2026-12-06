@@ -966,18 +966,18 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "b2335f2d8e2ea8c1d66e8d1d0c98781f7e49bafd34e2008ab4fa5d2ed93d8927",
+            "sha256": "6c82a75957eb9ece958016bd74b44410a17a9b523465a561ed2ffc94f9dc1269",
             "source_lines": [
               1,
-              301
+              316
             ]
           },
           {
             "path": "src/newpat_scientific/panels.py",
-            "sha256": "b6e20e66b5eb4fe77588119ff400890ef39008794436c293a451321b3d1b8cea",
+            "sha256": "712c9b286401147920554c46ea72e1e13da9ad3d605553fc6da541248c889a7d",
             "source_lines": [
               1,
-              281
+              307
             ]
           }
         ]
@@ -1056,10 +1056,10 @@
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              109,
-              119
+              125,
+              135
             ],
-            "sha256": "87bb5198df13b70f2f35aec72de6821648ba8a4f6d8891582de6ba842bd9f30f"
+            "sha256": "fb0ab47a74582e5d6bf573fd7aa5250674b8f3446570a5711aff0e06e25c5bd0"
           },
           {
             "path": "src/newpat/desktop/admission.py",

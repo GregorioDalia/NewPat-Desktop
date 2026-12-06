@@ -28,6 +28,8 @@ If you already have counts, choose **Calling tables** under **Input files**. Add
 
 You can submit another experiment while one is running. Each has its own progress, stop control and output directory. A desktop session prepares up to two experiments at once. Others appear as **Queued** and can be cancelled from **Activity**. When inputs are ready, NewPat starts the calculation once both CPU and memory are available. An experiment can also wait specifically for those resources.
 
+During DNP pileup preparation, a yellow notice in **Activity** explains a reduction from the planned to the assigned worker count. Opening the saved experiment shows how the BAMs were read and the reason for the choice.
+
 Desktop sessions of the same user share capacity on the same runtime. Experiments submitted together can start side by side. If a running experiment already uses the full budget, a compatible engine can share it when the current analysis step or group of SNP samples finishes. A single long step can therefore delay the next experiment. Each calculation keeps its current workers until they finish. With unknown capacity, one experiment calculates at a time with a single worker. Concurrent experiments share storage bandwidth, and CLI runs and other applications can affect elapsed time.
 
 Under **Parameters → Experiment resources**, you can set CPU, memory and worker limits for a run and save them in a profile. Finished and interrupted jobs move to **Finished this session**. **Remove from list** clears the card and its archive listing while preserving the files.
@@ -60,6 +62,8 @@ Open an experiment and choose **Export PDF report**. Select the results to inclu
 
 Choose **Save PDF** once. Reports use the local archive and the current interface language. The detailed CPI report retains the recorded index and the reference limits available for the run. The summary distinguishes evidence in favour of or against paternity, an inconclusive comparison and information missing from the archive. Genotype and contamination analyses report their own measurements.
 
+For prenatal and postnatal CPI, Contamination and Fetal Sex, NewPat checks the summary against the fingerprint recorded when the run finished. If a summary has changed or is missing, the results view names the affected file and the corresponding case cannot be exported. Older archives that lack a fingerprint remain readable, with a verification notice in both the results view and the PDF.
+
 Use **Open existing results** to add an existing run folder to the archive. NewPat records its location. **Remove from list** hides the entry and leaves its files on disk. You can register that folder again.
 
 If NewPat closes during calculation, reopen the application and check the run status. **Needs verification** means NewPat cannot determine whether the underlying process is still active. Wait for confirmation before relaunching or removing the entry. Completed output from one step may be available while the overall experiment is still incomplete. The [run guide](RUNS.md) explains how to inspect the runtime.
@@ -79,6 +83,8 @@ Select the marker branch and the sample, pair or trio in **Experiments and resul
 | Fetal sex | Female, male or undetermined for the selected maternal sample. The thresholds are preliminary. The detailed report shows the three ratios, the thresholds used and the underlying site tables. |
 
 The default lower and upper limits are −4 and +4. You can change the two numbers before a run. An exact boundary is shown separately. These indicators describe the position of the reported index and do not assign a parentage verdict.
+
+If the CPI summary is missing or differs from its archived SHA-256 digest, the case is unavailable for reporting. Older summaries without a recorded digest carry a warning. If the summary is readable but the thresholds in `scientific-settings.json` are missing or cannot be verified, the archive and both PDF formats show the recorded index with a warning and omit the threshold-based interpretation.
 
 ## Inspect prenatal CPI curves
 

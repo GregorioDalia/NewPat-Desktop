@@ -18,6 +18,7 @@ from newpat.experiments.progress import ProgressSnapshot
 from newpat.experiments.recovery import reconcile_run
 from newpat.experiments.tracking import read_run_status
 from newpat.experiments.workflows import Workflows
+from newpat.run_report import read_dnp_access
 from newpat.desktop.admission import CoordinatedComposeRunner, DesktopAdmission
 from newpat.desktop.plan import PreparedAnalysis
 
@@ -39,6 +40,7 @@ class Job:
         self.finished_at = None
         self.run_dir: Path | None = None
         self.progress = None
+        self.dnp_acquisitions = {}
         self.error = None
         self.logs = deque(maxlen=250)
         self.log_revision = 0
@@ -70,6 +72,7 @@ class Job:
                     "run_id": self.run_dir.name if self.run_dir else None,
                     "results_root": str(self.prepared.layout.runs_dir),
                     "progress": deepcopy(self.progress), "error": self.error,
+                    "dnp_acquisitions": list(self.dnp_acquisitions.values()),
                     "log_revision": self.log_revision, "event_revision": self.event_revision,
                     "events": list(self.events), "sample_count": len(self.sample_labels),
                     "only_sample": self.sample_labels[0] if len(self.sample_labels) == 1 else None,
@@ -90,6 +93,16 @@ class Job:
                 self.logs.append(line[:4000])
                 self.log_revision += 1
 
+    def _record_dnp_access(self):
+        if self.run_dir is None:
+            return
+        for step in self.prepared.preview["steps"]:
+            step_id = step["id"]
+            if step["workflow"] == "dnp-call" and step_id not in self.dnp_acquisitions:
+                decision = read_dnp_access(self.run_dir, step_id)
+                if decision is not None:
+                    self.dnp_acquisitions[step_id] = decision
+
     def progressed(self, progress) -> None:
         with self.lock:
             self.progress = asdict(progress)
@@ -99,11 +112,14 @@ class Job:
                 if not self.events or entry != self.events[-1]["progress"]:
                     self.events.append({"at": _now(), "progress": entry})
                     self.event_revision += 1
+                    if progress.workflow == "dnp-call":
+                        self._record_dnp_access()
 
     def outcome(self, outcome) -> None:
         with self.lock:
             self.run_dir = Path(outcome.run_dir)
             self.status = outcome.status
+            self._record_dnp_access()
 
 
 class GuiRunner(CoordinatedComposeRunner):

@@ -224,33 +224,46 @@ class SnpParallelTests(unittest.TestCase):
         self.assertEqual(observation["largest_target_contig"], 5000)
         # A highly compressible large workload is not admitted as a small BAM.
         source.write_bytes(gzip.compress(b"BAM\1" + bytes(1024 * 1024)))
-        self.assertIsNone(_sample_estimate(step, source, self.root, _Cancellation())[0])
+        with patch("newpat_scientific.executor._run_process", return_value=1):
+            self.assertIsNone(_sample_estimate(step, source, self.root, _Cancellation())[0])
         step["parameters"]["scientific_settings"] = {"max_depth": 200}
         _, bounded = _sample_estimate(step, source, self.root, _Cancellation())
         self.assertEqual((bounded["basis"], bounded["observations"]), ("configured-bam-depth", 600))
         step["parameters"].pop("scientific_settings")
-        source.with_suffix(".bai").touch()
-
         def count(command, directory, path, cancellation):
-            if command[1] == "view":
+            if "-H" in command:
                 self.assertEqual(command[:5], ["samtools", "view", "--no-PG", "-H", "-o"])
                 Path(command[-2]).write_text("@HD\tSO:coordinate\n@SQ\tSN:chr1\tLN:5000\n")
+                self.assertEqual(command[-1], str(source))
+            elif "--write-index" in command:
+                self.assertNotIn("-M", command)
+                self.assertEqual(command[-1], str(source))
+                target = Path(command[command.index("-o") + 1])
+                self.assertTrue(target.is_relative_to(directory))
+                target.write_bytes(b"selected")
+                Path(str(target) + ".csi").write_bytes(b"private")
             else:
                 self.assertEqual(command[:6], ["samtools", "bedcov", "-g", "0x704", "-c", "--max-depth"])
-                self.assertEqual(Path(command[-2]).read_text(), "chr1\t8\t11\n")
+                self.assertEqual(command[-4], "-X")
+                self.assertEqual(Path(command[-3]).read_text(), "chr1\t8\t11\n")
+                self.assertEqual(Path(command[-2]).read_bytes(), b"selected")
+                self.assertEqual(Path(command[-1]).read_bytes(), b"private")
                 path.write_text("chr1\t8\t11\t31\t12\n")
-            self.assertEqual(command[-1], str(source))
             return 0
 
-        with patch("newpat_scientific.executor._run_process", side_effect=count):
-            _, counted = _sample_estimate(step, source, self.root, _Cancellation())
-        self.assertEqual((counted["basis"], counted["observations"]), ("indexed-window-coverage", 31))
-        self.assertEqual(counted["peak_depth_bound"], 12)
-        os.utime(source.with_suffix(".bai"), ns=(1, 1))
-        with patch("newpat_scientific.executor._run_process") as probe:
-            self.assertIsNone(_sample_estimate(step, source, self.root, _Cancellation())[0])
-            probe.assert_not_called()
-        source.with_suffix(".bai").touch()
+        index = source.with_suffix(".bai")
+        for timestamp in (None, 1, source.stat().st_mtime_ns + 2_000_000_000):
+            with self.subTest(timestamp=timestamp):
+                directory = self.root / str(timestamp)
+                directory.mkdir()
+                if timestamp is not None:
+                    index.write_bytes(b"stale content")
+                    os.utime(index, ns=(timestamp, timestamp))
+                with patch("newpat_scientific.executor._run_process", side_effect=count):
+                    _, counted = _sample_estimate(step, source, directory, _Cancellation())
+                self.assertEqual((counted["basis"], counted["observations"]), ("indexed-window-coverage", 31))
+                self.assertEqual((counted["index_access"], counted["peak_depth_bound"]), ("private-target-index", 12))
+                self.assertFalse(any(directory.glob(".coverage-targets-*")))
         panel = Path(step["inputs"]["panel"])
         panel.write_text("chr\tpos\tref\talt\n" + "".join(f"chr1\t{i}\tA\tG\n" for i in range(10, 2059)))
         with patch("newpat_scientific.executor._run_process") as probe:
@@ -268,7 +281,8 @@ class SnpParallelTests(unittest.TestCase):
                   "parameters": {"mode": "bam"}} for step in self.plan["steps"]]
         source = {step["inputs"]["sample"]: str(path) for step in steps}
         from newpat_scientific.executor import _run_process
-        for case in ("header-length", "unsorted", "samtools-error", "wrong-region", "io"):
+        for case in ("header-length", "unsorted", "selection-failed", "selection-incomplete", "empty-index",
+                     "samtools-error", "wrong-region", "io"):
             with self.subTest(case=case):
                 directory = self.root / case
                 directory.mkdir()
@@ -278,10 +292,17 @@ class SnpParallelTests(unittest.TestCase):
                         return _run_process(command, work, log, cancellation)
                     if case == "io":
                         raise OSError("temporary input error")
-                    if command[1] == "view":
+                    if "-H" in command:
                         header = "@HD\tSO:" + ("unsorted" if case == "unsorted" else "coordinate")
                         length = 51 if case == "header-length" else 50
                         Path(command[-2]).write_text(header + f"\n@SQ\tSN:chr1\tLN:{length}\n")
+                    elif "--write-index" in command:
+                        target = Path(command[command.index("-o") + 1])
+                        target.write_bytes(b"selected")
+                        if case == "selection-failed":
+                            return 1
+                        if case != "selection-incomplete":
+                            Path(str(target) + ".csi").write_bytes(b"" if case == "empty-index" else b"private")
                     elif case == "samtools-error":
                         return 1
                     else:
@@ -294,6 +315,7 @@ class SnpParallelTests(unittest.TestCase):
                 self.assertEqual(result["workers"], 1)
                 estimates = json.loads((directory / "sample-estimates.json").read_text())
                 self.assertIsNone(estimates["snp0"]["memory_mib"])
+                self.assertFalse(any(directory.glob(".coverage-targets-*")))
 
     @unittest.skipUnless(shutil.which("samtools"), "requires real samtools")
     def test_real_indexed_projection_counts_overlaps_indels_skips_and_flagged_reads(self):
@@ -305,10 +327,26 @@ class SnpParallelTests(unittest.TestCase):
             for i, (flag, cigar, length) in enumerate(((0, "4M2D4M", 8), (0, "3M4N3M", 6),
                                                        (0, "2M3I3M", 8), (1024, "5M", 5)))))
         subprocess.run(["samtools", "view", "-b", "-o", str(source), str(sam)], check=True)
-        subprocess.run(["samtools", "index", str(source)], check=True)
+        # A newer, fully readable index for the empty BAM hides all four records.
+        empty_sam = self.root / "empty.sam"
+        empty_sam.write_text(header)
+        empty = self.root / "empty.bam"
+        subprocess.run(["samtools", "view", "-b", "-o", str(empty), str(empty_sam)], check=True)
+        index = Path(str(source) + ".bai")
+        subprocess.run(["samtools", "index", "-o", str(index), str(empty)], check=True)
+        newer = source.stat().st_mtime_ns + 2_000_000_000
+        os.utime(index, ns=(newer, newer))
+        before = index.read_bytes(), index.stat().st_mtime_ns
+        bed = self.root / "direct.bed"
+        bed.write_text("chr1\t11\t15\n")
+        external = subprocess.run(["samtools", "bedcov", "-g", "0x704", "-c", "-X", str(bed),
+                                   str(source), str(index)], check=True, capture_output=True, text=True)
+        self.assertEqual(external.stdout.split()[-2:], ["0", "0"])
         positions = [("chr1", 13), ("chr1", 14)] + [("chr1", i) for i in range(30, 1030)]
         self.assertEqual(_indexed_observations(source, positions, {"chr1": 10000}, self.root,
                                                "sparse", _ProbeWindow(_Cancellation())), ((22, 4), "measured"))
+        self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
+        self.assertFalse(any(self.root.glob(".coverage-targets-*")))
 
         sam.write_text(header + "".join(
             f"high{i}\t0\tchr1\t10\t60\t10M\t*\t0\t0\tAAAAAAAAAA\tIIIIIIIIII\n"
@@ -326,7 +364,7 @@ class SnpParallelTests(unittest.TestCase):
         ext = self.root / "descendant.pid"
         fake.write_text(f"#!{sys.executable}\n" + textwrap.dedent(f"""
             import pathlib, signal, subprocess, sys, time
-            if sys.argv[1] == "view":
+            if "-H" in sys.argv:
                 pathlib.Path(sys.argv[-2]).write_text("@HD\\tSO:coordinate\\n@SQ\\tSN:chr1\\tLN:100\\n")
             else:
                 child = subprocess.Popen([sys.executable, "-c",
@@ -338,8 +376,9 @@ class SnpParallelTests(unittest.TestCase):
         real = _Cancellation()
         with patch.dict(os.environ, self.environment), patch("newpat_scientific.snp_parallel._PROBE_SECONDS", .7):
             self.assertEqual(_indexed_observations(source, [("chr1", 12)], {"chr1": 100}, self.root,
-                                                    "timeout", _ProbeWindow(real)), (None, "coverage-timeout"))
+                                                    "timeout", _ProbeWindow(real)), (None, "selection-timeout"))
         self.assertIsNone(real.signum)
+        self.assertFalse(any(self.root.glob(".coverage-targets-*")))
         self.assertTrue(ext.exists())
         self.assert_descendants_stopped(self.root)
 

@@ -5,7 +5,7 @@ NewPat can record wall time, CPU, memory, I/O and process activity for a single 
 ## Measure an analysis
 
 1. Record the application version and check the environment. In the terminal menu, use **8**.
-2. Choose the analysis and a new run name. For DNPcall, select a BAM, its matching indexed reference FASTA, and a DNP panel. A valid BAM index enables indexed acquisition when the inputs support it.
+2. Choose the analysis and a new run name. For DNPcall, select a BAM, its matching indexed reference FASTA, and a DNP panel. For parallel runs, include the time and temporary disk space needed to scan the BAM and index the selected reads.
 3. Confirm the input, output, settings and execution mode. Run the analysis normally.
 4. Start a second run with a new name. Choose the launch option with performance diagnostics, or pass the global `--performance-diagnostics` option before the analysis command.
 5. Open `run-report.html` in the second run. Inspect performance diagnostics and compare the scientific tables from both runs.
