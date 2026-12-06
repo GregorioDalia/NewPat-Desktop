@@ -224,15 +224,19 @@ def _cases(store, run_id, *, notes=None):
             identity = [run_id, group["module"], marker, step_id, source["id"], entry.get("row_number"),
                         family, entry.get("sample_id"), subject, row, summary.get("guide_band"),
                         [(m["key"], m["value"]) for m in summary["metrics"]]]
+            if entry.get("family_context"):
+                identity.append(entry["family_context"])
             if "row" in entry and source.get("recorded_sha256") is not None:
                 identity.append(source["recorded_sha256"])
             if summary.get("guide_note"):
                 identity.append("unverified_cpi_guides")
             case_id = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
             selection = " · ".join(selection)
-            label = " · ".join(str(s) for s in (group["label"], marker, subject, selection) if s)
+            label = " · ".join(str(s) for s in (group["label"], marker, entry.get("family_context_label"), subject, selection) if s)
             case = dict(id=case_id, label=label, module=group["module"], marker=marker, subject=subject,
                         selection=selection, step_id=step_id, file_id=source["id"], row_number=entry.get("row_number"))
+            if entry.get("family_context"):
+                case["family_context"] = entry["family_context"]
             yield case, group, entry, source
 
 
@@ -587,6 +591,8 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
                 result["subjects"].append(_pair(t(it, en), identifier if identifier == label else f"{identifier} · {label}"))
     if result["subjects"]:
         result["subject"] = _public_label(entry["family_id"])
+    elif entry.get("family_context"):
+        result["subjects"] = [_pair(t("Contesto familiare", "Family context"), entry["family_context_label"])]
     elif entry.get("native_family") and _public_label(entry["native_family"]) != result["subject"]:
         result["subjects"] = [_pair(t("Identificativo nella tabella", "Identifier in the source table"),
                                     _public_label(entry["native_family"]))]

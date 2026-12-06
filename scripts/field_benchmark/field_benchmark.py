@@ -295,7 +295,7 @@ def summary(session, report):
     for run in report["runs"]:
         by_mode.setdefault((run["case"], run["mode"]), []).append(run)
     columns = (
-        "case", "mode", "runs", "scientific_outputs_verified", "telemetry_status", "single_run_wall_seconds",
+        "case", "mode", "runs", "scientific_outputs_verified", "telemetry_status", "phase_timing_status", "single_run_wall_seconds",
         "batch_wall_seconds", "speedup_vs_serial", "throughput_vs_isolated_auto",
         "peak_overlapping_engines", "engine_overlap_seconds", "peak_cpu_active_interval_experiments",
         "cpu_active_interval_overlap_seconds", "dnp_pileup_seconds", "dnp_index_seconds", "dnp_r_seconds",
@@ -307,7 +307,7 @@ def summary(session, report):
         case, mode = wave["case"], wave["mode"]
         runs = by_mode[case, mode]
         row = dict(case=case, mode=mode, runs=len(runs), scientific_outputs_verified=wave["verified"],
-                   telemetry_status=wave["telemetry_status"])
+                   telemetry_status=wave["telemetry_status"], phase_timing_status=wave["phase_timing_status"])
         for key in ("peak_overlapping_engines", "engine_overlap_seconds",
                     "peak_cpu_active_interval_experiments", "cpu_active_interval_overlap_seconds"):
             row[key] = wave.get(key)
@@ -434,6 +434,8 @@ def run(args, session, report):
                         (m.get("memory_kernel_peak_mib") is None and m.get("memory_sampled_mib") is None) for m in metrics)):
                 health = "partial"
             wave["telemetry_status"] = health
+            timings = {m["phase_timing_status"] for m in metrics}
+            wave["phase_timing_status"] = next(iter(timings)) if len(timings) == 1 else "partial"
             wave["verified"] = all(row["parity"] == "MATCH" for row in wave_rows) and not errors
             report["waves"].append(wave)
             save(session, report)
@@ -449,7 +451,8 @@ def run(args, session, report):
     require(report["inputs_unchanged"], "Gli input sono cambiati durante il collaudo.")
     require(read(manifest_path(app))["source_commit"] == install.commit, "Installazione cambiata durante il collaudo.")
     require(all(row["parity"] == "MATCH" for row in report["runs"]), "Riferimento seriale incompleto.")
-    return "PASS" if all(w["telemetry_status"] == "complete" for w in report["waves"]) else "TELEMETRIA_INCOMPLETA"
+    complete = all(w["telemetry_status"] == w["phase_timing_status"] == "complete" for w in report["waves"])
+    return "PASS" if complete else "TELEMETRIA_INCOMPLETA"
 
 
 def main(argv=None):

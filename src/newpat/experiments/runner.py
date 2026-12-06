@@ -229,8 +229,10 @@ class DockerComposeRunner:
         if scheduling and scheduling.get("interface") == "step-budget-v1":
             service["environment"]["NEWPAT_DESKTOP_SCHEDULER"] = str(
                 self.layout.container_path(run_dir / "work" / "desktop-scheduling")).replace("$", "$$")
-        if self.options.max_workers is not None:
-            service["environment"]["NEWPAT_MAX_WORKERS"] = str(self.options.max_workers)
+        for limit in ("max_workers", "dnp_pileup_workers", "dnp_r_workers"):
+            value = getattr(self.options, limit)
+            if value is not None:
+                service["environment"]["NEWPAT_" + limit.upper()] = str(value)
         if self.options.cpus is not None:
             service["environment"]["NEWPAT_CPU_LIMIT"] = str(self.options.cpus)
         if self.options.memory_mb is not None:
@@ -443,6 +445,15 @@ class DockerComposeRunner:
         verified = self._validate_engine_description(
             description, self._bundled_workflow,
         )
+        if self.options.dnp_pileup_workers is not None or self.options.dnp_r_workers is not None:
+            plan = self._record.data.get("parameters", {}).get("plan", {}) if self._record else {}
+            runs_dnp = (any(step.get("workflow") == "dnp-call" for step in plan["steps"]) if "steps" in plan
+                        else self._bundled_workflow == "dnp-call" or
+                        "dnp-call" in PLAN_WORKFLOWS.get(self._bundled_workflow, ()))
+            if runs_dnp and verified["parallel_execution"].get("dnp_phase_worker_limits") is not True:
+                raise RuntimeExecutionError(
+                    "Il motore installato non supporta i limiti separati per pileup e calcolo R dei DNP. "
+                    "Aggiornare il motore o ripristinare la selezione automatica delle due fasi.")
         if self.options.performance_diagnostics:
             capability = verified.get("performance_diagnostics")
             files = verified.get("preparation", {}).get("file_sha256", {})
@@ -618,6 +629,8 @@ class DockerComposeRunner:
         record.data["transport"] = self._transport.metadata
         lifetime = ExitStack()
         finalized = False
+        persistence_error = None
+        execution_error = None
         try:
             with record.log_path.open("x", encoding="utf-8", newline="\n") as log:
                 self._log = log
@@ -677,20 +690,34 @@ class DockerComposeRunner:
                     self._verify_inputs("after_execution")
                     self._finalize_status(record, "planned" if self.dry_run else "succeeded")
                 except BaseException as exc:
+                    execution_error = exc
                     with _finish_cleanup():
                         status = "interrupted" if isinstance(exc, (KeyboardInterrupt, SystemExit, RuntimeInterruptedError)) else "failed"
                         self._finalize_status(record, status)
                         record.data["error"] = {"type": type(exc).__name__, "message": str(exc)}
-                        self._write(f"{record.data['status']}: {type(exc).__name__}: {exc}\n")
+                        try:
+                            self._write(f"{record.data['status']}: {type(exc).__name__}: {exc}\n")
+                        except OSError as log_error:
+                            exc.add_note(f"execution.log: {log_error}")
                     raise
                 else:
                     self._write(f"{record.data['status']}: {workflow}\n")
                 finally:
                     with _finish_cleanup():
                         record.data["finished_at"] = utc_now()
-                        record.save()
-                        finalized = True
-                        self._write_run_report(record)
+                        try:
+                            record.save()
+                        except OSError as save_error:
+                            persistence_error = f"run.json: {save_error}"
+                            if execution_error is None:
+                                raise RuntimeExecutionError(persistence_error) from save_error
+                            execution_error.add_note(persistence_error)
+                            if isinstance(execution_error, Exception):
+                                raise RuntimeExecutionError(f"{execution_error} ({persistence_error})") from execution_error
+                            # Preserve interrupt semantics; the callback also carries the storage error.
+                        else:
+                            finalized = True
+                            self._write_run_report(record)
         finally:
             try:
                 with _finish_cleanup():
@@ -703,8 +730,10 @@ class DockerComposeRunner:
                 self._engine_compose_file = None
                 self._bundled_workflow = None
                 self._backend_ready = False
-            if finalized and self._run_finished_callback is not None:
-                outcome = RunOutcome(run_dir, record.data["run_id"], read_run_status(run_dir))
+            if (finalized or persistence_error) and self._run_finished_callback is not None:
+                status = read_run_status(run_dir) if finalized else (
+                    "interrupted" if record.data["status"] == "interrupted" else "failed")
+                outcome = RunOutcome(run_dir, record.data["run_id"], status, persistence_error)
                 try:
                     self._run_finished_callback(outcome)
                 except Exception:

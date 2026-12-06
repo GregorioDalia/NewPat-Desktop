@@ -3,8 +3,8 @@
   "workflow": "cpin",
   "source": {
     "path": "scientific/vendor/NEWPAT/CPI_postnatal/Postnatal_CPI.R",
-    "sha256": "ad398b6a3ff395bd60df45c70d2db5c76b322e0f608175d31f30179d06d9a490",
-    "line_count": 476
+    "sha256": "1e382492eaa25e99d55f0700998e84549c5aeee1bf2fb4dbd18ed0c8f0bb1cd0",
+    "line_count": 479
   },
   "public_parameters": [
     {
@@ -457,7 +457,7 @@
       },
       "source_lines": [
         102,
-        217
+        219
       ]
     },
     {
@@ -473,8 +473,8 @@
         "en": "Total coverage and Other fraction are checked for each member independently. The REF ratio determines the genotype."
       },
       "source_lines": [
-        259,
-        273
+        261,
+        275
       ]
     },
     {
@@ -486,8 +486,8 @@
         "en": "Zero coverage with missing total is normalized in memory only; original inputs are not rewritten. All other missing counts are errors. Header-only tables and entirely NA total_count columns are handled explicitly; no eligible loci produce NA estimates and empty curves."
       },
       "source_lines": [
-        317,
-        337
+        319,
+        339
       ]
     },
     {
@@ -504,14 +504,15 @@
         "en": "For sites with an obligatory paternal allele, divide its transmission probability or the mismatch weight by its population frequency."
       },
       "source_lines": [
-        348,
-        364
+        350,
+        366
       ]
     },
     {
       "id": "eligibility_status",
       "kind": "filter",
       "value": [
+        "excluded_chromosome_X",
         "missing_call",
         "quality_filter",
         "mother_unassigned",
@@ -527,8 +528,8 @@
         "en": "The first applicable exclusion is recorded per locus. An eligible site contributes to the trio result."
       },
       "source_lines": [
-        413,
-        423
+        415,
+        426
       ]
     },
     {
@@ -545,8 +546,8 @@
         "en": "LogCPI avoids product underflow; CPI can be 0 or Inf when exponentiation exceeds floating-point range. No eligible sites gives NA. If division by a positive finite frequency overflows, retain the finite logarithm using a difference of logs; ordinary values preserve their rounding."
       },
       "source_lines": [
-        443,
-        465
+        446,
+        468
       ]
     },
     {
@@ -558,8 +559,8 @@
         "en": "An eligible heterozygous mother–child site has no obligatory paternal allele. It has its own count and PI."
       },
       "source_lines": [
-        443,
-        449
+        446,
+        452
       ]
     },
     {
@@ -576,9 +577,31 @@
         "en": "One scalar per trio, expressed as CPI and log₁₀(CPI), plus a site-level record for every evaluated locus."
       },
       "source_lines": [
-        450,
-        476
+        453,
+        479
       ]
+    },
+    {
+      "id": "chromosome_x_exclusion",
+      "kind": "filter",
+      "value": {
+        "names_case_insensitive": [
+          "X",
+          "chrX",
+          "NC_000023.10",
+          "NC_000023.11",
+          "CM000685.1",
+          "CM000685.2"
+        ]
+      },
+      "source_lines": [
+        415,
+        425
+      ],
+      "description": {
+        "it": "I loci del cromosoma X sono esclusi dal CPI e, nel prenatale, dalla stima della frazione fetale. Le tabelle di origine conservano questi loci.",
+        "en": "Chromosome X loci are excluded from CPI and, for prenatal analysis, fetal fraction. The input tables retain these loci."
+      }
     }
   ],
   "preparation_settings": [
@@ -605,18 +628,18 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "6c82a75957eb9ece958016bd74b44410a17a9b523465a561ed2ffc94f9dc1269",
+            "sha256": "2761af9a1cb96ac546d15a8dc9a17e3d2af9062824f472977ff646834143cf61",
             "source_lines": [
               1,
-              316
+              334
             ]
           },
           {
             "path": "src/newpat_scientific/panels.py",
-            "sha256": "712c9b286401147920554c46ea72e1e13da9ad3d605553fc6da541248c889a7d",
+            "sha256": "752ddf25a15be47fc2b7526c3a9d1d7a271bfc45f83427d6823c78362889535b",
             "source_lines": [
               1,
-              307
+              311
             ]
           }
         ]
@@ -798,10 +821,10 @@
           },
           {
             "path": "src/newpat_scientific/settings.R",
-            "sha256": "f89a401eb35536a9d6f2a08282ba6b6227791da8d49f521b9f98aec5528cfe44",
+            "sha256": "506eb45ab36a264a5e095fd44069966f4f1c993ad1178fc5fc65a198f59d784d",
             "source_lines": [
               1,
-              104
+              124
             ]
           }
         ]
@@ -859,23 +882,23 @@
               115,
               136
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
               208,
-              233
+              235
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              125,
-              135
+              127,
+              137
             ],
-            "sha256": "fb0ab47a74582e5d6bf573fd7aa5250674b8f3446570a5711aff0e06e25c5bd0"
+            "sha256": "1dfcf874db21997e7f158373199137fe9935d59fd35d0f65b0ff99e7a48b8eab"
           },
           {
             "path": "src/newpat/desktop/admission.py",
@@ -896,10 +919,10 @@
           {
             "path": "src/newpat_scientific/executor.py",
             "source_lines": [
-              462,
-              603
+              464,
+              605
             ],
-            "sha256": "aef287c549ded718593627a04b62dc004c2b59c5832c9982a62921561bf65b15"
+            "sha256": "ae9e26672a52ead0512a87054615c65ec19f84238a61b72f45031a7fe9cf0b41"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -907,7 +930,7 @@
               228,
               231
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           }
         ]
       }
@@ -932,47 +955,47 @@
     },
     {
       "start": 97,
-      "end": 217,
+      "end": 219,
       "summary": {
         "it": "Tipi di marcatore, frequenze e validazione del pannello.",
         "en": "Marker types, frequency tables and panel validation."
       }
     },
     {
-      "start": 218,
-      "end": 274,
+      "start": 220,
+      "end": 276,
       "summary": {
         "it": "Tabelle di conteggio, alleli, genotipi e controlli di qualità.",
         "en": "Count tables, alleles, genotypes and quality checks."
       }
     },
     {
-      "start": 275,
-      "end": 348,
+      "start": 277,
+      "end": 350,
       "summary": {
         "it": "Combinazioni genotipiche, allele obbligato e preparazione dei campioni condivisi.",
         "en": "Genotype combinations, obligatory allele and shared sample preparation."
       }
     },
     {
-      "start": 349,
-      "end": 375,
+      "start": 351,
+      "end": 377,
       "summary": {
         "it": "PI per l’allele obbligato, controlli iniziali e impostazioni effettive.",
         "en": "PI for the obligatory allele, preflight and effective settings."
       }
     },
     {
-      "start": 376,
-      "end": 449,
+      "start": 378,
+      "end": 452,
       "summary": {
         "it": "Unione delle tabelle del trio, motivi di esclusione e contributi al PI.",
         "en": "Trio joins, exclusion rules and PI contributions."
       }
     },
     {
-      "start": 450,
-      "end": 476,
+      "start": 453,
+      "end": 479,
       "summary": {
         "it": "Tabella dei siti e unico CPI per trio, inclusi i risultati non disponibili.",
         "en": "Site audit and single CPI result per trio, including unavailable results."

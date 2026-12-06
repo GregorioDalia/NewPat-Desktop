@@ -77,6 +77,8 @@ newpat_dnp_index <- function(path, empty_samples = NULL) {
 # guest. Apply that ceiling to similar run allocations, including tighter
 # container or cgroup limits. Acquisition has a separate workload model.
 newpat_dnp_r_workers <- function() {
+  requested <- newpat_parallel_positive(Sys.getenv("NEWPAT_DNP_R_WORKERS"), "NEWPAT_DNP_R_WORKERS")
+  if (!is.null(requested)) return(requested)
   if (!identical(Sys.getenv("NEWPAT_DNP_LIMA_ARM64"), "1") ||
       nzchar(Sys.getenv("NEWPAT_MAX_WORKERS"))) return(NULL)
   capacity <- newpat_parallel_capacity()$memory_capacity_mib
@@ -576,7 +578,8 @@ newpat_dnp_write_metrics <- function(path, value) {
 # fixed at run start, independent of free RAM.
 newpat_dnp_acquisition_budget <- function(chromosomes, samples, settings, reference) {
   chromosomes <- unique(chromosomes)
-  plan <- newpat_parallel_budget(length(chromosomes), workload_observed = FALSE)
+  requested <- newpat_parallel_positive(Sys.getenv("NEWPAT_DNP_PILEUP_WORKERS"), "NEWPAT_DNP_PILEUP_WORKERS")
+  plan <- newpat_parallel_budget(length(chromosomes), workers = requested, workload_observed = FALSE)
   if (!identical(plan$reason, "workload-not-observed") || samples < 1L ||
       length(chromosomes) < 2L ||
       !settings$baq || settings$redo_baq || settings$mapping_quality_adjustment > 0L ||

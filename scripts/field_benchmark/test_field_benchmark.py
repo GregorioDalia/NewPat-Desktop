@@ -52,6 +52,7 @@ def fake_cli(argv):
     plan = {"samples": [{"id": alias, "path": "/inputs/" + alias} for alias, _ in aliases], "steps": []}
     state = {"status": "succeeded", "exit_code": 0, "steps": []}
     kinds = ["dnp-call", "contamination"] if value("--caller") == "dnp" else ["dnp-call", *(["snp-call"] * len(aliases))]
+    phases = []
     for ix, kind in enumerate(kinds):
         step = root / "steps" / str(ix)
         out = step / "output"
@@ -72,9 +73,16 @@ def fake_cli(argv):
         arts[label+"-tables"] = rows
         if kind == "contamination":
             arts["summary"] = rows[0]
-        else:
+        elif kind == "dnp-call":
+            if aliases[0][1].read_bytes() != b"missing-phase":
+                write(step / "work/dnp-blocks.json", {"index_seconds": .2, "processing_seconds": .7})
             write(step / "work/dnp-pileup.json", {"elapsed_seconds": 1.2, "parallel": {"workers": 2, "observed_max_processes": 2}})
+        elif kind == "snp-call":
+            phases.extend({"workflow": kind, "step": str(ix), "phase": name, "event": "end",
+                           "outcome": "returned", "duration_seconds": value}
+                          for name, value in (("r-execution", 1.75), ("pileup", .35)))
         state["steps"].append(dict(id=str(ix), workflow=kind, status="succeeded", exit_code=0,
+                                   started_utc="2026-11-28T12:00:00+00:00",
                                    finished_utc="2026-11-28T12:00:03+00:00", artifacts=arts))
     write(root / "plan.json", plan)
     state["plan_sha256"] = bench.digest(root / "plan.json")
@@ -88,12 +96,13 @@ def fake_cli(argv):
           "max_workers": int(value("--max-workers")) if "--max-workers" in argv else None},
           engine_verification="verified", input_mounts=mounts, commands=[{"status": "succeeded", "argv": ["execute-plan"]}]))
     perf = run / "performance/engine"
-    write(perf / "summary.json", {"status": "complete", "interval_seconds": 1, "observed_kernel_memory_peak_bytes": 10*2**20,
+    write(perf / "summary.json", {"status": "complete", "samples": 4, "interval_seconds": 1, "observed_kernel_memory_peak_bytes": 10*2**20,
                                   "started_utc": "2026-11-28T12:00:00+00:00", "finished_utc": "2026-11-28T12:00:03+00:00"})
     if aliases[0][1].read_bytes() == b"incomplete-telemetry":
         evidence = bench.read(perf / "summary.json")
         del evidence["finished_utc"]
         write(perf / "summary.json", evidence)
+    (perf / "phases.jsonl").write_text("".join(json.dumps(event)+"\n" for event in phases), encoding="utf-8")
     (perf / "samples.jsonl").write_text("".join(json.dumps(sample(i))+"\n" for i in range(4)), encoding="utf-8")
 
 
@@ -115,6 +124,25 @@ class FieldRunnerTests(unittest.TestCase):
         self.assertIsNone(out["oom_kill_delta"])
         self.assertIsNone(out["sampled_block_io_read_bytes"])
         self.assertEqual(out["telemetry_status"], "unavailable")
+
+    def test_partial_samples_are_identified_even_if_summary_declares_success(self):
+        for declared, samples, last, reason in (
+                (10, [0, 1], 1, "declared-count"), (2, [0, 1], 6, "missing-tail"),
+                (2, [4, 5], 5, "missing-head"), (3, [0, 1, 5], 5, "interior-gap")):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
+                run = Path(tmp)
+                folder = run / "performance" / "engine"
+                write(folder / "summary.json", {
+                    "status": "complete", "samples": declared, "interval_seconds": 1,
+                    "started_utc": sample(0)["observed_utc"], "finished_utc": sample(last)["observed_utc"],
+                })
+                (folder / "samples.jsonl").write_text("".join(json.dumps(sample(i))+"\n" for i in samples))
+                metrics = read_run_metrics(run)
+                self.assertEqual(metrics["telemetry_status"], "partial")
+                self.assertEqual(metrics["declared_samples"], declared)
+                self.assertEqual(metrics["samples"], len(samples))
+                self.assertEqual(metrics["cpu_interval_seconds"], 1)
+                self.assertEqual(metrics["covers_run_boundaries"], reason not in ("missing-tail", "missing-head"))
 
     @staticmethod
     def prepare_fixture(data, *, docker_prefix, runtime_image):
@@ -182,11 +210,26 @@ class FieldRunnerTests(unittest.TestCase):
             self.assertEqual(batch_csv["speedup_vs_serial"], "")
             self.assertEqual(float(batch_csv["batch_wall_seconds"]), dual["wall_seconds"])
             self.assertEqual(batch_csv["telemetry_status"], "complete")
+            self.assertEqual(batch_csv["phase_timing_status"], "complete")
+            snp = next(r for r in auto["metrics"]["steps"] if r["kind"] == "snp-call")
+            self.assertEqual((snp["pileup_seconds"], snp["r_seconds"]), (.35, 1.75))
+            self.assertEqual(snp["pileup_time_source"], "engine-pileup")
+            self.assertIsNone(snp["observed_samtools"])
             for row in report["runs"]:
                 self.assertEqual(row["parity"], "MATCH")
                 self.assertEqual(row["metrics"]["memory_kernel_peak_mib"], 10)
                 self.assertEqual(row["metrics"]["sampled_block_io_read_bytes"], 300)
                 self.assertEqual(row["metrics"]["mean_container_cpu_cores"], 1)
+
+    def test_complete_scientific_output_and_process_trace_cannot_hide_missing_phase_timers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, report, _ = self.perform(Path(tmp), b"missing-phase")
+        self.assertEqual((code, report["status"]), (1, "TELEMETRIA_INCOMPLETA"))
+        self.assertTrue(report["waves"][0]["verified"])
+        self.assertEqual(report["waves"][0]["telemetry_status"], "complete")
+        self.assertEqual(report["waves"][0]["phase_timing_status"], "partial")
+        dnp = report["runs"][0]["metrics"]["steps"][0]
+        self.assertEqual(dnp["missing_phase_timings"], ["r_seconds", "index_seconds"])
 
     def test_mac_packaged_client_without_release_file(self):
         with tempfile.TemporaryDirectory() as tmp:

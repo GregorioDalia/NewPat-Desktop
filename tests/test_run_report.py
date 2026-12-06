@@ -99,6 +99,18 @@ class RunReportTests(unittest.TestCase):
         self.assertIn("Massimo di processi samtools osservati", page)
         self.assertIn("valori di fasi diverse non vanno sommati", page)
 
+    def test_direct_snp_scan_does_not_invent_observed_or_planned_workers(self):
+        work = self.root / "output/workflow/steps/snp_01/work"
+        work.mkdir(parents=True)
+        (work / "snp-acquisition.json").write_text(json.dumps({
+            "strategy": "sequential-scan", "index_access": "sequential-scan",
+            "parallel": {"workers": 1, "reason": "requested-serial", "observed_max_processes": None}}))
+        self.save()
+        write_run_report(self.root)
+        page = (self.root / "run-report.html").read_text(encoding="utf-8")
+        self.assertIn("SNPcall</pre></td><td><pre>sequential-scan</pre></td><td><pre>1</pre></td><td><pre>Non registrato", page)
+        self.assertIn("requested-serial</pre></td><td><pre>sequential-scan</pre></td><td><pre>Non registrato", page)
+
     def test_incomplete_worker_events_only_establish_lower_bound(self):
         self.parallel_events(self.root / "work/parallel")
         with (self.root / "work/parallel/worker-25.jsonl").open("a") as handle:

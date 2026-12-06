@@ -3,7 +3,7 @@
   "workflow": "dnp-call",
   "source": {
     "path": "scientific/vendor/DNPcall/DNPcall.R",
-    "sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0",
+    "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9",
     "line_count": 882
   },
   "public_parameters": [
@@ -28,8 +28,8 @@
         "mapping": "adapted"
       },
       "description": {
-        "it": "Elenco dei BAM senza intestazione, passato a R come --bamlist=percorso. NewPat accetta uno o più BAM oppure una lista e genera un elenco di alias sicuri nel container. Il menu offre entrambe le modalità; i campioni si scelgono per ogni esecuzione.",
-        "en": "Headerless BAM list, passed to R as --bamlist=path. NewPat accepts one or more BAMs or a list and generates a list of safe container aliases. The menu offers both modes; samples are selected for each execution."
+        "it": "Uno o più file BAM o CRAM, anche misti, si possono selezionare singolarmente o indicare in una lista senza intestazione. NewPat passa a R la lista ordinata degli alias con --bamlist=percorso.",
+        "en": "One or more BAM or CRAM files, including mixtures, can be selected individually or supplied in a headerless list. NewPat passes the ordered list of aliases to R with --bamlist=path."
       },
       "source_lines": [
         35,
@@ -163,11 +163,12 @@
           "--reference",
           "--out"
         ],
-        "help_option": false
+        "help_option": false,
+        "missing_required_argument_exit_status": 2
       },
       "description": {
-        "it": "Le opzioni con valore usano il segno =. Il parser cerca sottostringhe non ancorate e prende il primo risultato: non è un parser generico di opzioni. Lo script non implementa --help.",
-        "en": "Valued options use =. The parser searches unanchored substrings and takes the first result; it is not a general option parser. The script does not implement --help."
+        "it": "Le opzioni con valore usano il segno =. Il parser cerca sottostringhe non ancorate e prende il primo risultato: non è un parser generico di opzioni. Lo script non implementa --help. Se manca un argomento obbligatorio, lo script scrive su stderr e termina con codice 2.",
+        "en": "Valued options use =. The parser searches unanchored substrings and takes the first result; it is not a general option parser. The script does not implement --help. Missing required arguments are reported on stderr with exit status 2."
       },
       "source_lines": [
         32,
@@ -253,7 +254,7 @@
         ],
         "input_selection": {
           "budgeted_chromosomes": "-b list of private target BAMs in original sample order",
-          "sequential": "-b ordered list of original BAMs, or of prepared targets when depth limits the pool"
+          "sequential": "-b ordered list of original BAM/CRAM alignments, or of private BAM targets when depth limits the pool"
         },
         "output": "mpileup.txt in invocation scratch",
         "stderr_ignored": false,
@@ -262,8 +263,8 @@
         "process_budget": "work/dnp-acquisition-budget.json from the shared R policy"
       },
       "description": {
-        "it": "R fornisce BED, FASTA e budget dei processi. Il percorso sequenziale legge i BAM in ordine di campione con mpileup -l. Per ogni task cromosomico, -r usa solo l’indice privato dei target preparati per il campione. Su Apple Silicon con Lima o Linux nativo x86_64, un pannello compatto può restringere -r alle coordinate BED estreme del cromosoma. Il BED originale seleziona le posizioni del pileup. L’output include QNAME. Le opzioni per inserzioni e delezioni conservano gli indicatori di lunghezza e omettono le sequenze associate. L’opzione per gli estremi rimuove i marcatori di inizio e fine lettura. Ogni esecuzione usa i valori effettivi di qualità, profondità, BAQ e filtri. Un errore dell’helper interrompe l’esecuzione.",
-        "en": "R supplies the BED, FASTA and process budget. Sequential mpileup -l reads BAMs in sample order. Regional tasks use -r only with the private indexes of the selected alignments. On Apple Silicon with Lima or native x86_64 Linux, a compact panel can restrict -r to its outermost BED coordinates on that chromosome. The original BED selects the reported positions. The output includes QNAME. The insertion and deletion options retain length markers and omit the associated sequences. The end-marker option removes read-start and read-end markers. Each run uses its effective quality, depth, BAQ and filter settings. A failed helper stops the run."
+        "it": "R fornisce BED, FASTA e budget dei processi. Il percorso sequenziale legge gli allineamenti BAM o CRAM in ordine di campione con mpileup -l. Per ogni task cromosomico, -r usa solo l’indice privato dei target preparati per il campione. Su Apple Silicon con Lima o Linux nativo x86_64, un pannello compatto può restringere -r alle coordinate BED estreme del cromosoma. Il BED originale seleziona le posizioni del pileup. L’output include QNAME. Le opzioni per inserzioni e delezioni conservano gli indicatori di lunghezza e omettono le sequenze associate. L’opzione per gli estremi rimuove i marcatori di inizio e fine lettura. Ogni esecuzione usa i valori effettivi di qualità, profondità, BAQ e filtri. Un errore dell’helper interrompe l’esecuzione.",
+        "en": "R supplies the BED, FASTA and process budget. Sequential mpileup -l reads BAM or CRAM alignments in sample order. Regional tasks use -r only with the private indexes of the selected alignments. On Apple Silicon with Lima or native x86_64 Linux, a compact panel can restrict -r to its outermost BED coordinates on that chromosome. The original BED selects the reported positions. The output includes QNAME. The insertion and deletion options retain length markers and omit the associated sequences. The end-marker option removes read-start and read-end markers. Each run uses its effective quality, depth, BAQ and filter settings. A failed helper stops the run."
       },
       "source_lines": [
         148,
@@ -284,8 +285,8 @@
         ]
       },
       "description": {
-        "it": "Il pileup è interpretato come tre colonne comuni seguite da quattro colonne per campione. La scelta delle colonne dipende dall’ordine dei BAM nella lista. Contig, basi, qualità e QNAME mantengono il valore testuale.",
-        "en": "The pileup is interpreted as three common columns followed by four columns per sample. Column selection depends on BAM-list order. Contigs, bases, qualities and QNAMEs retain their text."
+        "it": "Il pileup è interpretato come tre colonne comuni seguite da quattro colonne per campione. La scelta delle colonne dipende dall’ordine degli allineamenti BAM o CRAM nella lista. Contig, basi, qualità e QNAME mantengono il valore testuale.",
+        "en": "The pileup is interpreted as three common columns followed by four columns per sample. Column selection depends on the order of alignments in the BAM/CRAM list. Contigs, bases, qualities and QNAMEs retain their text."
       },
       "source_lines": [
         215,
@@ -654,8 +655,8 @@
         "plot_directory": "plots/<sample>"
       },
       "description": {
-        "it": "Ogni campione produce una tabella TSV e una cartella di grafici. Nel percorso NewPat il nome campione è l’alias interno; l’associazione al BAM originale è conservata nei metadati del run.",
-        "en": "Each sample produces a TSV table and a plot directory. In NEWPAT, the sample name is the internal alias; run metadata retain its association with the original BAM."
+        "it": "Ogni campione produce una tabella TSV e una cartella di grafici. Nel percorso NewPat il nome campione è l’alias interno; l’associazione al file BAM o CRAM originale è conservata nei metadati del run.",
+        "en": "Each sample produces a TSV table and a plot directory. In NEWPAT, the sample name is the internal alias; run metadata retain its association with the original BAM or CRAM."
       },
       "source_lines": [
         754,
@@ -827,9 +828,9 @@
         "path": "src/newpat_scientific/panels.py",
         "source_lines": [
           1,
-          307
+          311
         ],
-        "sha256": "712c9b286401147920554c46ea72e1e13da9ad3d605553fc6da541248c889a7d"
+        "sha256": "752ddf25a15be47fc2b7526c3a9d1d7a271bfc45f83427d6823c78362889535b"
       }
     },
     {
@@ -857,21 +858,29 @@
           56,
           149
         ],
-        "sha256": "06f9e4afcb6cb410669de6ec2f349c7c15d24fbcc7340e99d5e8db6ef10dd345"
+        "sha256": "938ff35bd9645e55dea87e94ecda6a02a06094519eed7bc26363140c77923229"
       }
     },
     {
       "id": "sample_aliases",
       "value": {
-        "format": "sample_<four-digit sequential number>.bam",
-        "duplicate_bams": "rejected",
-        "bam_indexes": "optional"
+        "format": "sample_<four-digit sequential number>.bam or .cram",
+        "duplicate_alignments": "rejected",
+        "optional_alignment_indexes": {
+          "BAM": [
+            ".bai",
+            ".csi"
+          ],
+          "CRAM": [
+            ".crai"
+          ]
+        }
       },
       "applies_to": "dnp-call",
       "origin": "NEWPAT",
       "description": {
-        "it": "I BAM ricevono alias progressivi sicuri, mantenendo l’ordine della lista per colonne e risultati. BAM ripetuti sono rifiutati; gli indici BAM esistenti vengono montati in sola lettura ma restano facoltativi.",
-        "en": "BAMs receive safe sequential aliases, retaining list order for columns and results. Repeated BAMs are rejected; existing BAM indexes are mounted read-only but remain optional."
+        "it": "Gli alias progressivi mantengono il suffisso BAM o CRAM e l’ordine dei campioni. Rimuovendo il suffisso dal nome del file si ottiene lo stesso ID in entrambi i formati. L’analisi rifiuta input duplicati e può leggere gli allineamenti senza un indice esterno.",
+        "en": "Sequential aliases preserve the BAM or CRAM extension and the sample order. Removing the extension from the file name yields the same ID for both formats. The analysis rejects duplicate inputs and can read alignments without external indexes."
       },
       "evidence": {
         "path": "src/newpat_scientific/dnp.py",
@@ -879,7 +888,33 @@
           56,
           149
         ],
-        "sha256": "06f9e4afcb6cb410669de6ec2f349c7c15d24fbcc7340e99d5e8db6ef10dd345"
+        "sha256": "938ff35bd9645e55dea87e94ecda6a02a06094519eed7bc26363140c77923229",
+        "dependencies": [
+          {
+            "path": "src/newpat/experiments/workflows.py",
+            "source_lines": [
+              224,
+              245
+            ],
+            "sha256": "10cc3019bf9a5e73a5236e7af17d0cb986b11389da7fa2c3b9fcbc2f68c763b9"
+          },
+          {
+            "path": "src/newpat_scientific/files.py",
+            "source_lines": [
+              31,
+              46
+            ],
+            "sha256": "2761af9a1cb96ac546d15a8dc9a17e3d2af9062824f472977ff646834143cf61"
+          },
+          {
+            "path": "scientific/vendor/DNPcall/DNPcall.R",
+            "source_lines": [
+              180,
+              187
+            ],
+            "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9"
+          }
+        ]
       }
     },
     {
@@ -903,7 +938,7 @@
           56,
           149
         ],
-        "sha256": "06f9e4afcb6cb410669de6ec2f349c7c15d24fbcc7340e99d5e8db6ef10dd345"
+        "sha256": "938ff35bd9645e55dea87e94ecda6a02a06094519eed7bc26363140c77923229"
       }
     },
     {
@@ -925,10 +960,10 @@
       "evidence": {
         "path": "src/newpat/experiments/workflows.py",
         "source_lines": [
-          219,
-          269
+          224,
+          273
         ],
-        "sha256": "3b1c5573da8c33998f918c8d1065964727f300da1d53aff4e8e3ac20c7ba333c"
+        "sha256": "10cc3019bf9a5e73a5236e7af17d0cb986b11389da7fa2c3b9fcbc2f68c763b9"
       }
     },
     {
@@ -961,7 +996,7 @@
           507,
           644
         ],
-        "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748",
+        "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -969,7 +1004,7 @@
               36,
               36
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -977,7 +1012,7 @@
               395,
               504
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "docker/scientific-runtime/Dockerfile",
@@ -993,7 +1028,7 @@
               148,
               178
             ],
-            "sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0"
+            "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9"
           },
           {
             "path": "src/newpat_scientific/settings.py",
@@ -1027,10 +1062,10 @@
       "evidence": {
         "path": "src/newpat_scientific/files.py",
         "source_lines": [
-          201,
-          217
+          219,
+          235
         ],
-        "sha256": "6c82a75957eb9ece958016bd74b44410a17a9b523465a561ed2ffc94f9dc1269"
+        "sha256": "2761af9a1cb96ac546d15a8dc9a17e3d2af9062824f472977ff646834143cf61"
       }
     },
     {
@@ -1051,9 +1086,9 @@
         "path": "src/newpat_scientific/outputs.py",
         "source_lines": [
           1,
-          744
+          765
         ],
-        "sha256": "1dc7e8502a4746f3d9e8cd4182c1adc3b4f7a97d3d851763400fb3cbeaf3b723"
+        "sha256": "86ed2b1acd2c9058666c5dd008c3e647283e13bdaa05010e0615283c8e83fd9d"
       }
     },
     {
@@ -1074,9 +1109,9 @@
         "path": "src/newpat_scientific/presentation.py",
         "source_lines": [
           1,
-          421
+          426
         ],
-        "sha256": "cc53853d8154dcea1eba48317f3990a149a0590bc0e3f26894569bd1e56ac046",
+        "sha256": "17a8be223eb9e7c5c42a02f56ad033d0af4ac2218065c34a158e63cf595a2d7b",
         "dependencies": [
           {
             "path": "src/newpat_scientific/presentation.R",
@@ -1094,15 +1129,15 @@
       "value": {
         "budgeted_strategy": "indexed-chromosomes",
         "partition": "one task per target chromosome, preserving the original BED mask",
-        "partition_requirements": "two or more admitted workers and target chromosomes, coordinate-sorted and matching BAM dictionaries, unambiguous region names",
-        "selection": "sequential samtools view -L on each original BAM, then mpileup -r region -l original BED on private target BAMs",
+        "partition_requirements": "two or more admitted workers and target chromosomes, coordinate-sorted and matching alignment dictionaries, unambiguous region names",
+        "selection": "sequential samtools view -L on each original BAM/CRAM alignment (with -T local FASTA for CRAM), followed by mpileup -r region -l original BED on private target BAMs",
         "indexed_access_scope": "whole target chromosome by default; optimized I/O backends may use one inclusive interval per target chromosome",
         "processes_per_task": 1,
-        "sample_order": "original BAM-list order",
-        "result_order": "BAM @SQ dictionary order, independent of task completion",
-        "fallback": "One sequential mpileup over the original BAMs; when private targets are complete but depth evidence limits admission, one sequential pass over the private targets.",
+        "sample_order": "original alignment-list order",
+        "result_order": "alignment @SQ dictionary order, independent of task completion",
+        "fallback": "One sequential mpileup over the original BAM or CRAM files; when private targets are complete but depth evidence limits admission, one sequential pass over the private targets.",
         "failed_indexed_read": "After all supervised workers finish, incomplete chromosome fragments are discarded. Only affected chromosomes are retried one at a time with the requested parameters. A failed retry is an error.",
-        "dictionary_requirements": "identical ordered BAM @SQ dictionaries; panel targets present; shared BAM/FASTA contigs have equal lengths",
+        "dictionary_requirements": "identical ordered alignment @SQ dictionaries; panel targets present; shared contigs have equal reference lengths and every CRAM contig exists in the local FASTA",
         "concurrent_samtools_cap": 5,
         "concurrency_estimate": "With supported filters, each chromosome task costs BAM count × 2 × max(288, 48 + ceil(largest target length / 2^20)) MiB. After coordinator RSS, single-BAM tasks share 25% of the remaining budget. A pair can use up to 40% on optimized I/O backends, or at 576 MiB per task on other backends. Joint multi-BAM tasks share 50%.",
         "compact_region": {
@@ -1119,8 +1154,8 @@
       "applies_to": "dnp-call",
       "origin": "NewPat scientific engine",
       "description": {
-        "it": "I BAM devono avere lo stesso dizionario ordinato e lunghezze compatibili con il FASTA per i contig condivisi. In parallelo NewPat scansiona in sequenza ciascun BAM e scrive nella cartella temporanea gli allineamenti sovrapposti al BED e il relativo indice CSI. Ogni processo cromosomico usa i target dei vari campioni nel loro ordine originale. Il risultato segue l’ordine dei cromosomi nel dizionario BAM. Un singolo worker può leggere direttamente i BAM originali. Se la preparazione temporanea fallisce, NewPat riprova con una scansione sequenziale di tutti gli originali. Se i target sono pronti ma la profondità impone un solo worker, la scansione usa i target temporanei. La rimozione delle sovrapposizioni può richiedere un’unica scansione dei target per conservare le osservazioni di uno stesso template tra cromosomi. Gli indici accanto ai BAM e le loro date non incidono sulla scelta. Il modello attribuisce a ciascun BAM il costo stimato del riferimento e del processo, incluso il margine. Con un BAM, due worker cromosomici possono usare fino al 40% della memoria di lavoro residua quando entrambe le stime vi rientrano. Sui backend con I/O ottimizzato il criterio vale per qualsiasi lunghezza del cromosoma bersaglio, sugli altri per la stima da 576 MiB. Con più BAM i worker cromosomici condividono metà della memoria di lavoro residua. Con una profondità superiore a 8000 o con -d 0, un motore Linux con prlimit e memoria sufficiente può dividere il budget di acquisizione tra i processi e imporre un limite allo spazio di indirizzamento di ciascuno. Monitora la memoria dei processi. Al termine dei processi supervisionati, scarta i frammenti incompleti e ripete uno alla volta solo i cromosomi interessati, con gli stessi parametri scientifici. Quando la supervisione non è disponibile, il controllo della profondità sulle regioni indicizzate decide se ammettere il parallelismo.",
-        "en": "BAMs must share the same ordered dictionary and agree with the reference lengths on shared contigs. For parallel acquisition, NewPat scans each BAM sequentially and writes its BED-overlapping alignments and a CSI index to scratch. Each chromosome process reads the private targets in sample order. Output follows BAM dictionary order. A single worker can scan the original BAMs directly. If target preparation fails, NewPat retries with one sequential scan of all originals. When targets are ready but depth evidence limits the pool to one worker, the scan uses the private targets. Overlap removal can require one scan across the targets to preserve observations for the same template across chromosomes. Indexes beside the BAMs and their timestamps do not affect admission. The model charges the padded reference and process estimate for each BAM. With one BAM, a pair of chromosome workers can use up to 40% of remaining work memory when both estimates fit. This applies to any target-reference length on optimized I/O backends and to the 576 MiB estimate on other backends. With several BAMs, chromosome workers share half of the remaining work memory. Above depth 8000, including -d 0, a Linux engine with prlimit and sufficient memory can divide the acquisition budget among chromosome workers and enforce an address-space limit on each. It samples worker memory. After the supervised workers finish, it discards incomplete fragments and retries only the affected chromosomes, one at a time, with the same scientific parameters. When supervision is unavailable, the indexed depth check determines whether to admit parallel acquisition."
+        "it": "I file BAM o CRAM devono avere lo stesso dizionario ordinato e lunghezze compatibili con il FASTA per i contig condivisi. In parallelo NewPat scansiona in sequenza ciascun file di allineamento e scrive nella cartella temporanea gli allineamenti sovrapposti al BED e il relativo indice CSI. Ogni processo cromosomico usa i target dei vari campioni nel loro ordine originale. Il risultato segue l’ordine dei cromosomi nel dizionario degli allineamenti. Un singolo worker può leggere direttamente gli allineamenti originali. Se la preparazione temporanea fallisce, NewPat riprova con una scansione sequenziale di tutti gli originali. Se i target sono pronti ma la profondità impone un solo worker, la scansione usa i target temporanei. La rimozione delle sovrapposizioni può richiedere un’unica scansione dei target per conservare le osservazioni di uno stesso template tra cromosomi. Gli indici accanto agli allineamenti e le loro date non incidono sulla scelta. Il modello attribuisce a ciascun file di allineamento il costo stimato del riferimento e del processo, incluso il margine. Con un BAM, due worker cromosomici possono usare fino al 40% della memoria di lavoro residua quando entrambe le stime vi rientrano. Sui backend con I/O ottimizzato il criterio vale per qualsiasi lunghezza del cromosoma bersaglio, sugli altri per la stima da 576 MiB. Con più BAM i worker cromosomici condividono metà della memoria di lavoro residua. Con una profondità superiore a 8000 o con -d 0, un motore Linux con prlimit e memoria sufficiente può dividere il budget di acquisizione tra i processi e imporre un limite allo spazio di indirizzamento di ciascuno. Monitora la memoria dei processi. Al termine dei processi supervisionati, scarta i frammenti incompleti e ripete uno alla volta solo i cromosomi interessati, con gli stessi parametri scientifici. Quando la supervisione non è disponibile, il controllo della profondità sulle regioni indicizzate decide se ammettere il parallelismo. Per CRAM, samtools riceve esplicitamente il FASTA locale anche durante la selezione degli allineamenti target. Ogni contig del dizionario CRAM deve essere presente nel FASTA con la stessa lunghezza. I target temporanei sono BAM con indice CSI.",
+        "en": "BAM or CRAM files must share the same ordered dictionary and agree with the reference lengths on shared contigs. For parallel acquisition, NewPat scans each alignment file sequentially and writes its BED-overlapping alignments and a CSI index to scratch. Each chromosome process reads the private targets in sample order. Output follows alignment dictionary order. A single worker can scan the original alignment files directly. If target preparation fails, NewPat retries with one sequential scan of all originals. When targets are ready but depth evidence limits the pool to one worker, the scan uses the private targets. Overlap removal can require one scan across the targets to preserve observations for the same template across chromosomes. Indexes beside the alignment files and their timestamps do not affect admission. The model charges the padded reference and process estimate for each BAM. With one BAM, a pair of chromosome workers can use up to 40% of remaining work memory when both estimates fit. This applies to any target-reference length on optimized I/O backends and to the 576 MiB estimate on other backends. With several BAMs, chromosome workers share half of the remaining work memory. Above depth 8000, including -d 0, a Linux engine with prlimit and sufficient memory can divide the acquisition budget among chromosome workers and enforce an address-space limit on each. It samples worker memory. After the supervised workers finish, it discards incomplete fragments and retries only the affected chromosomes, one at a time, with the same scientific parameters. When supervision is unavailable, the indexed depth check determines whether to admit parallel acquisition. For CRAM, samtools receives the local FASTA explicitly when selecting target alignments as well. Every CRAM dictionary contig must be present in the FASTA with the same length. Temporary targets are BAMs with CSI indexes."
       },
       "evidence": {
         "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1128,7 +1163,7 @@
           329,
           392
         ],
-        "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748",
+        "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1136,7 +1171,7 @@
               507,
               644
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1144,7 +1179,7 @@
               395,
               504
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1152,7 +1187,7 @@
               185,
               214
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1160,7 +1195,7 @@
               113,
               129
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1168,23 +1203,23 @@
               148,
               178
             ],
-            "sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0"
+            "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
             "source_lines": [
-              577,
-              632
+              579,
+              635
             ],
-            "sha256": "6c8f1511b4acdf54f1837b8518b42c2ddd03469e5028003ed1a4504a9ef0d597"
+            "sha256": "48dd964d889dc6521b0aaff526596c4833c10a33f8320791df8b113168a22aaf"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              238,
-              247
+              240,
+              249
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1192,7 +1227,7 @@
               251,
               326
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1200,7 +1235,15 @@
               43,
               78
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
+          },
+          {
+            "path": "src/newpat_scientific/panels.py",
+            "source_lines": [
+              74,
+              87
+            ],
+            "sha256": "752ddf25a15be47fc2b7526c3a9d1d7a271bfc45f83427d6823c78362889535b"
           }
         ]
       }
@@ -1260,9 +1303,9 @@
         "path": "src/newpat_scientific/dnp_blocks.R",
         "source_lines": [
           1,
-          572
+          574
         ],
-        "sha256": "6c8f1511b4acdf54f1837b8518b42c2ddd03469e5028003ed1a4504a9ef0d597",
+        "sha256": "48dd964d889dc6521b0aaff526596c4833c10a33f8320791df8b113168a22aaf",
         "dependencies": [
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1270,7 +1313,7 @@
               736,
               756
             ],
-            "sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0"
+            "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9"
           },
           {
             "path": "src/newpat_scientific/parallel.R",
@@ -1286,15 +1329,15 @@
               789,
               817
             ],
-            "sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0"
+            "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              238,
-              247
+              240,
+              249
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           }
         ]
       }
@@ -1326,17 +1369,17 @@
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
               182,
-              241
+              243
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              893,
-              958
+              922,
+              987
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           }
         ]
       }
@@ -1385,7 +1428,7 @@
           854,
           876
         ],
-        "sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0",
+        "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1393,7 +1436,7 @@
               507,
               644
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1401,7 +1444,7 @@
               395,
               504
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1409,7 +1452,7 @@
               225,
               248
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1417,15 +1460,15 @@
               647,
               733
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
             "source_lines": [
-              339,
-              552
+              341,
+              554
             ],
-            "sha256": "6c8f1511b4acdf54f1837b8518b42c2ddd03469e5028003ed1a4504a9ef0d597"
+            "sha256": "48dd964d889dc6521b0aaff526596c4833c10a33f8320791df8b113168a22aaf"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1433,7 +1476,7 @@
               148,
               213
             ],
-            "sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0"
+            "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1441,7 +1484,7 @@
               43,
               78
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           }
         ]
       }
@@ -1475,7 +1518,7 @@
               140,
               146
             ],
-            "sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0"
+            "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1483,7 +1526,7 @@
               736,
               756
             ],
-            "sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0"
+            "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1491,7 +1534,7 @@
               795,
               800
             ],
-            "sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0"
+            "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9"
           }
         ]
       }
@@ -1511,11 +1554,15 @@
           "NEWPAT_MEMORY_LIMIT_MIB",
           "NEWPAT_FIXED_RESOURCE_BUDGET",
           "NEWPAT_DNP_LIMA_ARM64",
-          "NEWPAT_DNP_OPTIMIZED_IO"
+          "NEWPAT_DNP_OPTIMIZED_IO",
+          "NEWPAT_DNP_PILEUP_WORKERS",
+          "NEWPAT_DNP_R_WORKERS"
         ],
         "cli": [
           "--execution-mode",
-          "--max-workers"
+          "--max-workers",
+          "--dnp-pileup-workers",
+          "--dnp-r-workers"
         ],
         "serial_workers": 1,
         "nested_worker_pools": false,
@@ -1553,8 +1600,8 @@
       "applies_to": "dnp-call",
       "origin": "NewPat scientific engine and client",
       "description": {
-        "it": "Il tetto dei processi è fissato all’avvio dalle capacità assegnate a hardware, ambiente e container e dal massimo richiesto; non segue la memoria libera istantanea. Ogni fase fissa il proprio pool entro quel tetto, con riserva proporzionale del 20%, memoria residente del coordinatore conteggiata separatamente e stima del carico. Non esiste un minimo universale di 2 GiB per worker: la stima usa il maggiore fra il doppio della RSS del coordinatore caricato e il modello del modulo, quando disponibile. La stima non è una prenotazione di memoria né una garanzia contro OOM. Capacità o carico non misurabili mantengono la fase seriale. I pool annidati restano seriali, i thread interni sono limitati e i risultati mantengono l’ordine delle attività. Con target temporanei indicizzati e dizionari compatibili, filtri supportati e profondità verificata o memoria supervisionata, l’acquisizione può usare fino a cinque processi samtools. Ciascuno legge i target di tutti i campioni nell’ordine originale su un cromosoma. Il modello attribuisce a ciascun BAM l’intera stima di memoria per un input, inclusa la quota per la sequenza di riferimento. Con un solo BAM, il pool usa di norma un quarto del budget residuo dopo la memoria del coordinatore. Due processi cromosomici possono usare fino al 40% se vi rientra la somma dei costi stimati. Sui backend con I/O ottimizzato si usa la stima calcolata sul riferimento in esame. Sugli altri backend questa possibilità resta limitata a 576 MiB per processo. Con più BAM il pool può usare metà del budget residuo. Il calcolo dei blocchi DNP usa la dimensione effettiva dei blocchi nel proprio modello; non sovrappone acquisizione e calcolo. Con il motore ARM64 nativo su Lima su Apple Silicon, la gestione automatica limita il pool R dei blocchi a due worker quando la memoria effettiva dell’esecuzione, inclusi i limiti del container o del cgroup, è al massimo 4.096 MiB. Un limite esplicito dell’utente prevale entro il budget dell’esecuzione. Su questo backend e su Linux nativo x86_64, i gruppi di campioni ammessi in memoria e gli intervalli compatti sono disponibili a prescindere dalla RAM fisica. Un gruppo condivide un blocco già letto mentre i campioni vengono calcolati in sequenza. Su Linux il motore legge i cgroup del processo e le radici dei mount, inclusi i controller v1 combinati, e applica i limiti visibili più restrittivi del processo e dei suoi antenati. Se non riesce ad associare un controller montato al processo, usa un solo worker. Se mancano i dati dei mount, controlla i percorsi standard dei controller. Le sessioni grafiche e da riga di comando dello stesso utente condividono CPU e memoria disponibili sullo stesso runtime. Con un motore compatibile un piano di analisi può cambiare la quota tra passaggi o gruppi di campioni SNP indipendenti. Ogni passaggio o gruppo attivo mantiene la quota fino al termine dei suoi processi scientifici. I nuovi budget di calcolo rispettano i tetti iniziali e i limiti impostati dall’utente. Il container conserva i limiti definiti all’avvio. Se le risorse sono insufficienti, l’esperimento attende. I motori privi di questo supporto mantengono la quota iniziale. Se la capacità è sconosciuta viene eseguito un calcolo alla volta.",
-        "en": "The run-wide process ceiling is fixed at startup from assigned hardware, environment and container capacities and the requested maximum; it does not track transient free memory. Each phase fixes its pool within that ceiling, reserving 20% proportionally, accounting separately for coordinator RSS and estimating its workload. There is no universal 2GiB floor per worker: the estimate is the larger of twice the loaded coordinator RSS and a module workload estimate when available. This is neither a memory reservation nor an OOM guarantee. Unknown capacity or workload keeps the phase serial. Nested pools stay serial, internal threads are limited and results retain task order. With compatible dictionaries and private indexed targets, supported filters and bounded depth or supervised worker memory, acquisition can use up to five samtools processes. Each process reads the private targets for all samples in their original order on one chromosome. The model charges the full single-input memory estimate, including the reference allowance, for each BAM. For a single BAM the pool normally gets a quarter of the work budget remaining after coordinator memory. Two chromosome processes can share up to 40% if their combined estimated cost fits. On the optimized I/O backends this uses the target-reference-specific estimate. Other backends retain the two-process allowance at 576 MiB per process. For multiple BAMs the pool can use half the remaining budget. DNP block processing uses actual block sizes in its workload model; acquisition and processing do not overlap. With the native ARM64 engine on Lima on Apple Silicon, automatic R scheduling caps the block pool at two workers when the run’s effective memory is at most 4,096 MiB, including container or cgroup limits. An explicit worker limit overrides this default within the run budget. On this backend and native x86_64 Linux, memory-admitted groups and compact intervals are available across allocations. Group processing shares one parsed block while each sample is computed in sequence. On Linux the engine reads the process’s cgroup memberships and mount roots, including combined v1 controllers, and applies the strictest visible quotas from the process and its ancestors. An unmappable mounted controller restricts the pool to one worker. If mount metadata is unavailable, the engine checks the standard controller paths. Desktop and command-line sessions of the same user share the CPU and memory available on one runtime. With compatible engine support, a workflow plan can change its allocation between steps or groups of independent SNP samples. Each active step or group keeps its quota until its scientific processes finish. New scheduler budgets stay within the original ceilings and user limits. The container keeps its launch limits. An experiment waits if capacity is insufficient. Engines without this support retain the initial allocation. With unknown capacity, one calculation runs at a time."
+        "it": "Il tetto dei processi è fissato all’avvio dalle capacità assegnate a hardware, ambiente e container e dal massimo richiesto; non segue la memoria libera istantanea. Ogni fase fissa il proprio pool entro quel tetto, con riserva proporzionale del 20%, memoria residente del coordinatore conteggiata separatamente e stima del carico. Non esiste un minimo universale di 2 GiB per worker: la stima usa il maggiore fra il doppio della RSS del coordinatore caricato e il modello del modulo, quando disponibile. La stima non è una prenotazione di memoria né una garanzia contro OOM. Capacità o carico non misurabili mantengono la fase seriale. I pool annidati restano seriali, i thread interni sono limitati e i risultati mantengono l’ordine delle attività. Con target temporanei indicizzati e dizionari compatibili, filtri supportati e profondità verificata o memoria supervisionata, l’acquisizione può usare fino a cinque processi samtools. Ciascuno legge i target di tutti i campioni nell’ordine originale su un cromosoma. Il modello attribuisce a ciascun BAM l’intera stima di memoria per un input, inclusa la quota per la sequenza di riferimento. Con un solo BAM, il pool usa di norma un quarto del budget residuo dopo la memoria del coordinatore. Due processi cromosomici possono usare fino al 40% se vi rientra la somma dei costi stimati. Sui backend con I/O ottimizzato si usa la stima calcolata sul riferimento in esame. Sugli altri backend questa possibilità resta limitata a 576 MiB per processo. Con più BAM il pool può usare metà del budget residuo. Il calcolo dei blocchi DNP usa la dimensione effettiva dei blocchi nel proprio modello; non sovrappone acquisizione e calcolo. Con il motore ARM64 nativo su Lima su Apple Silicon, la gestione automatica limita il pool R dei blocchi a due worker quando la memoria effettiva dell’esecuzione, inclusi i limiti del container o del cgroup, è al massimo 4.096 MiB. Un limite esplicito dell’utente prevale entro il budget dell’esecuzione. Su questo backend e su Linux nativo x86_64, i gruppi di campioni ammessi in memoria e gli intervalli compatti sono disponibili a prescindere dalla RAM fisica. Un gruppo condivide un blocco già letto mentre i campioni vengono calcolati in sequenza. Su Linux il motore legge i cgroup del processo e le radici dei mount, inclusi i controller v1 combinati, e applica i limiti visibili più restrittivi del processo e dei suoi antenati. Se non riesce ad associare un controller montato al processo, usa un solo worker. Se mancano i dati dei mount, controlla i percorsi standard dei controller. Le sessioni grafiche e da riga di comando dello stesso utente condividono CPU e memoria disponibili sullo stesso runtime. Con un motore compatibile un piano di analisi può cambiare la quota tra passaggi o gruppi di campioni SNP indipendenti. Ogni passaggio o gruppo attivo mantiene la quota fino al termine dei suoi processi scientifici. I nuovi budget di calcolo rispettano i tetti iniziali e i limiti impostati dall’utente. Il container conserva i limiti definiti all’avvio. Se le risorse sono insufficienti, l’esperimento attende. I motori privi di questo supporto mantengono la quota iniziale. Se la capacità è sconosciuta viene eseguito un calcolo alla volta. Limiti facoltativi distinti per il pileup e il calcolo R dei DNP possono ridurre il massimo globale in ciascuna fase.",
+        "en": "The run-wide process ceiling is fixed at startup from assigned hardware, environment and container capacities and the requested maximum; it does not track transient free memory. Each phase fixes its pool within that ceiling, reserving 20% proportionally, accounting separately for coordinator RSS and estimating its workload. There is no universal 2GiB floor per worker: the estimate is the larger of twice the loaded coordinator RSS and a module workload estimate when available. This is neither a memory reservation nor an OOM guarantee. Unknown capacity or workload keeps the phase serial. Nested pools stay serial, internal threads are limited and results retain task order. With compatible dictionaries and private indexed targets, supported filters and bounded depth or supervised worker memory, acquisition can use up to five samtools processes. Each process reads the private targets for all samples in their original order on one chromosome. The model charges the full single-input memory estimate, including the reference allowance, for each BAM. For a single BAM the pool normally gets a quarter of the work budget remaining after coordinator memory. Two chromosome processes can share up to 40% if their combined estimated cost fits. On the optimized I/O backends this uses the target-reference-specific estimate. Other backends retain the two-process allowance at 576 MiB per process. For multiple BAMs the pool can use half the remaining budget. DNP block processing uses actual block sizes in its workload model; acquisition and processing do not overlap. With the native ARM64 engine on Lima on Apple Silicon, automatic R scheduling caps the block pool at two workers when the run’s effective memory is at most 4,096 MiB, including container or cgroup limits. An explicit worker limit overrides this default within the run budget. On this backend and native x86_64 Linux, memory-admitted groups and compact intervals are available across allocations. Group processing shares one parsed block while each sample is computed in sequence. On Linux the engine reads the process’s cgroup memberships and mount roots, including combined v1 controllers, and applies the strictest visible quotas from the process and its ancestors. An unmappable mounted controller restricts the pool to one worker. If mount metadata is unavailable, the engine checks the standard controller paths. Desktop and command-line sessions of the same user share the CPU and memory available on one runtime. With compatible engine support, a workflow plan can change its allocation between steps or groups of independent SNP samples. Each active step or group keeps its quota until its scientific processes finish. New scheduler budgets stay within the original ceilings and user limits. The container keeps its launch limits. An experiment waits if capacity is insufficient. Engines without this support retain the initial allocation. With unknown capacity, one calculation runs at a time. Separate optional ceilings for DNP pileup and DNP R computation can reduce the global limit in each phase."
       },
       "evidence": {
         "path": "src/newpat_scientific/parallel.R",
@@ -1570,23 +1617,23 @@
               84,
               84
             ],
-            "sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0"
+            "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9"
           },
           {
             "path": "src/newpat/experiments/options.py",
             "source_lines": [
               12,
-              34
+              36
             ],
-            "sha256": "fa1b3b4c52c5d10ddbb834c9a5b9216d3cea49d072d0c50f78a1118343d61a1c"
+            "sha256": "3542bf7d898cb88a0507f9bbfcf0eb7f4ae8ef2eb1e2a72b60209bf965c814c0"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
               212,
-              233
+              235
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1594,7 +1641,7 @@
               148,
               178
             ],
-            "sha256": "ffb4baf67908215468a191ad8e50af8a6c99af0ae0be8437a47c3ae1bf6682a0"
+            "sha256": "6226cc05cd3049d73428d1ac196e0cc5d963e8a8f5c2dc96181bd8f58b4350b9"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1602,7 +1649,7 @@
               185,
               214
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1610,7 +1657,7 @@
               395,
               504
             ],
-            "sha256": "c9a5fc44cf490fc4adb1de46c486525ea60a2c9b69f88b963625ee0864892748"
+            "sha256": "999c9aedddd9a7b86439e9fbd3083a00042add04fce79a1e9396a1d69d6f95f7"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1626,15 +1673,15 @@
               473,
               480
             ],
-            "sha256": "5d785786cf040cf23d6996e0e3651e3e44908c9cfb95b773e9f74024e9f93ab9"
+            "sha256": "48710c343b1eed92201f221a4ced30dcdb60ed1431205784b5231644225317d2"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
             "source_lines": [
-              403,
-              551
+              405,
+              553
             ],
-            "sha256": "6c8f1511b4acdf54f1837b8518b42c2ddd03469e5028003ed1a4504a9ef0d597"
+            "sha256": "48dd964d889dc6521b0aaff526596c4833c10a33f8320791df8b113168a22aaf"
           },
           {
             "path": "src/newpat/resources.py",
@@ -1650,47 +1697,47 @@
               115,
               136
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
               208,
-              233
+              235
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
             "source_lines": [
-              577,
-              632
+              579,
+              635
             ],
-            "sha256": "6c8f1511b4acdf54f1837b8518b42c2ddd03469e5028003ed1a4504a9ef0d597"
+            "sha256": "48dd964d889dc6521b0aaff526596c4833c10a33f8320791df8b113168a22aaf"
           },
           {
             "path": "src/newpat/experiments/runner.py",
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0",
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf",
             "source_lines": [
-              238,
-              247
+              240,
+              249
             ]
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
-            "sha256": "6c8f1511b4acdf54f1837b8518b42c2ddd03469e5028003ed1a4504a9ef0d597",
+            "sha256": "48dd964d889dc6521b0aaff526596c4833c10a33f8320791df8b113168a22aaf",
             "source_lines": [
               79,
-              85
+              87
             ]
           },
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              125,
-              135
+              127,
+              137
             ],
-            "sha256": "fb0ab47a74582e5d6bf573fd7aa5250674b8f3446570a5711aff0e06e25c5bd0"
+            "sha256": "1dfcf874db21997e7f158373199137fe9935d59fd35d0f65b0ff99e7a48b8eab"
           },
           {
             "path": "src/newpat/desktop/admission.py",
@@ -1711,10 +1758,10 @@
           {
             "path": "src/newpat_scientific/executor.py",
             "source_lines": [
-              462,
-              603
+              464,
+              605
             ],
-            "sha256": "aef287c549ded718593627a04b62dc004c2b59c5832c9982a62921561bf65b15"
+            "sha256": "ae9e26672a52ead0512a87054615c65ec19f84238a61b72f45031a7fe9cf0b41"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1722,7 +1769,7 @@
               228,
               231
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           }
         ]
       }
@@ -1920,7 +1967,7 @@
           },
           {
             "path": "src/newpat_scientific/settings.R",
-            "sha256": "f89a401eb35536a9d6f2a08282ba6b6227791da8d49f521b9f98aec5528cfe44",
+            "sha256": "506eb45ab36a264a5e095fd44069966f4f1c993ad1178fc5fc65a198f59d784d",
             "source_lines": [
               1,
               104
@@ -2023,8 +2070,8 @@
       "start": 180,
       "end": 188,
       "summary": {
-        "it": "Derivazione dei nomi campione dalla lista originale dei BAM.",
-        "en": "Deriving sample names from the original BAM list."
+        "it": "Identificativo del campione dal nome del file, dopo la rimozione del suffisso BAM o CRAM.",
+        "en": "The file basename without its BAM or CRAM extension is the sample identifier."
       }
     },
     {

@@ -223,6 +223,7 @@ src/newpat/desktop/__init__.py
 src/newpat/desktop/admission.py
 src/newpat/desktop/analysis_report.py
 src/newpat/desktop/app.py
+src/newpat/desktop/bam_tracks.py
 src/newpat/desktop/diagnostics.py
 src/newpat/desktop/examples.py
 src/newpat/desktop/host.py
@@ -237,6 +238,7 @@ src/newpat/desktop/native/windows/x64/MicrosoftEdgeWebview2Setup.exe
 src/newpat/desktop/native/windows/x64/WebView2Loader.dll
 src/newpat/desktop/plan.py
 src/newpat/desktop/reference_downloads.py
+src/newpat/desktop/reference_imports.py
 src/newpat/desktop/references.py
 src/newpat/desktop/report_bundle.py
 src/newpat/desktop/report_charts.py

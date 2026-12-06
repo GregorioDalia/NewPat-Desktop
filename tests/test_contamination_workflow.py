@@ -72,6 +72,17 @@ class ContaminationWorkflowTests(unittest.TestCase):
             self.assertEqual({item["container_path"] for item in mappings},
                              {request["panel"], *(sample["path"] for sample in request["samples"])})
 
+    def test_rejects_two_names_for_the_same_sample(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout, panel = self.prepare_workspace(Path(directory))
+            sample = self.write_input(layout.data_dir / "maternal.tsv")
+            alias = layout.data_dir / "other.tsv"
+            alias.hardlink_to(sample)
+            runner = RecordingRunner()
+            with self.assertRaisesRegex(ValidationError, "stessa tabella"):
+                Workflows(layout, runner).contamination(inputs=[sample, alias], panel=panel)
+            self.assertEqual(runner.calls, [])
+
     def test_rejects_colliding_names_before_running_r(self):
         with tempfile.TemporaryDirectory() as directory:
             layout, panel = self.prepare_workspace(Path(directory))

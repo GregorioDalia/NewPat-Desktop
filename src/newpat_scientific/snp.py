@@ -20,7 +20,7 @@ from newpat_scientific import progress
 
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
-from newpat_scientific.files import require_file, require_sidecar, require_snp_pileup, write_input_report
+from newpat_scientific.files import alignment_index_suffixes, cram_reference_options, require_file, require_sidecar, require_snp_pileup, write_input_report
 from newpat_scientific.panels import (
     read_bam_dictionary, read_snp_list, reference_lengths, require_bam_targets, require_reference_windows,
     write_snp_bed, write_snp_list,
@@ -43,12 +43,15 @@ class SnpPreparation:
     target_lengths: dict[str, int]
     reference_lengths: dict[str, int]
 
+    reference: Path | None = None
+
     def _bam_header(self, run_command, work_dir):
         if self.bam is None:
             return 0, {}, False
         with TemporaryDirectory(prefix=".bam-header-", dir=work_dir) as directory:
             header = Path(directory) / "header.sam"
-            code = run_command(["samtools", "view", "--no-PG", "-H", "-o", str(header), str(self.bam)])
+            code = run_command(["samtools", "view", "--no-PG", *cram_reference_options(self.bam, self.reference),
+                                "-H", "-o", str(header), str(self.bam)])
             if code:
                 return code, {}, False
             sequences, sorted_header = read_bam_dictionary(header, self.bam)
@@ -126,6 +129,7 @@ def _run_acquisition(metadata, arguments):
     output = Path(arguments[-2])
     bam = Path(arguments[-1])
     bed = Path(arguments[arguments.index("-l") + 1])
+    reference = Path(arguments[arguments.index("-f") + 1]) if "-f" in arguments else None
     command = ["samtools", "mpileup", *arguments[:-3], arguments[-1]]
     cancellation = pileup_pool.Cancellation()
     with pileup_pool.cancellation_handlers(cancellation), TemporaryDirectory(
@@ -160,7 +164,8 @@ def _run_acquisition(metadata, arguments):
                         record = {"stage": "scan-targets", "sample_id": bam.stem}
                         with progress.phase("snp-target-selection", workflow="snp-call", sample_ids=[bam.stem]):
                             size, csi_bytes = pileup_pool._stage_target_bam(
-                                bam, bed, target, "samtools", cancellation, document, record, metadata=metadata)
+                                bam, bed, target, "samtools", cancellation, document, record,
+                                reference=reference, metadata=metadata)
                         document["staged_bytes"] = size + csi_bytes
                         overlap_reason = pileup_pool.chromosome_overlap_reason(
                             target, arguments[:-3], "samtools", cancellation, document, bam.stem)
@@ -261,7 +266,7 @@ def prepare_snp(request: object) -> SnpPreparation:
         target_lengths = require_reference_windows(lengths, (
             (chromosome, position - 1, position + 1) for chromosome, position in positions
         ))
-        for suffix in (".bai", ".csi"):
+        for suffix in alignment_index_suffixes(bam):
             for candidate in (Path(str(bam) + suffix), bam.with_suffix(suffix)):
                 if candidate.is_file():
                     sources.append(candidate.resolve())
@@ -315,7 +320,7 @@ def prepare_snp(request: object) -> SnpPreparation:
     return SnpPreparation(command, [
         "--pileup", str(pileup), "--snplist", str(normalized_panel),
         "--out", str(out_dir / "SNPcall_output.txt"),
-    ], generated_pileup if mode == "bam" else None, bam, target_lengths, lengths)
+    ], generated_pileup if mode == "bam" else None, bam, target_lengths, lengths, reference)
 
 
 if __name__ == "__main__":

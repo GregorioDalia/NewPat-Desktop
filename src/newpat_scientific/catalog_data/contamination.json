@@ -412,7 +412,7 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/settings.R",
-            "sha256": "f89a401eb35536a9d6f2a08282ba6b6227791da8d49f521b9f98aec5528cfe44",
+            "sha256": "506eb45ab36a264a5e095fd44069966f4f1c993ad1178fc5fc65a198f59d784d",
             "source_lines": [
               1,
               104
@@ -449,26 +449,26 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/contamination.py",
-        "sha256": "2a91b4e8bc786a2ac3fcd4d7b9d42180da22ff03848dc41c5d6a68af64638e6b",
+        "sha256": "005ee05f037e59b18e7216d09a0ab9562ae6a7f12cf6705b46bcf8c7a7701c0b",
         "source_lines": [
           1,
-          116
+          118
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "6c82a75957eb9ece958016bd74b44410a17a9b523465a561ed2ffc94f9dc1269",
+            "sha256": "2761af9a1cb96ac546d15a8dc9a17e3d2af9062824f472977ff646834143cf61",
             "source_lines": [
               1,
-              316
+              334
             ]
           },
           {
             "path": "src/newpat_scientific/panels.py",
-            "sha256": "712c9b286401147920554c46ea72e1e13da9ad3d605553fc6da541248c889a7d",
+            "sha256": "752ddf25a15be47fc2b7526c3a9d1d7a271bfc45f83427d6823c78362889535b",
             "source_lines": [
               1,
-              307
+              311
             ]
           }
         ]
@@ -535,15 +535,15 @@
               115,
               136
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
               208,
-              233
+              235
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           },
           {
             "path": "scientific/vendor/NEWPAT/contamination/detect_contamination.R",
@@ -556,10 +556,10 @@
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              125,
-              135
+              127,
+              137
             ],
-            "sha256": "fb0ab47a74582e5d6bf573fd7aa5250674b8f3446570a5711aff0e06e25c5bd0"
+            "sha256": "1dfcf874db21997e7f158373199137fe9935d59fd35d0f65b0ff99e7a48b8eab"
           },
           {
             "path": "src/newpat/desktop/admission.py",
@@ -580,10 +580,10 @@
           {
             "path": "src/newpat_scientific/executor.py",
             "source_lines": [
-              462,
-              603
+              464,
+              605
             ],
-            "sha256": "aef287c549ded718593627a04b62dc004c2b59c5832c9982a62921561bf65b15"
+            "sha256": "ae9e26672a52ead0512a87054615c65ec19f84238a61b72f45031a7fe9cf0b41"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -591,7 +591,7 @@
               228,
               231
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           }
         ]
       }
@@ -612,10 +612,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/outputs.py",
-        "sha256": "1dc7e8502a4746f3d9e8cd4182c1adc3b4f7a97d3d851763400fb3cbeaf3b723",
+        "sha256": "86ed2b1acd2c9058666c5dd008c3e647283e13bdaa05010e0615283c8e83fd9d",
         "source_lines": [
           1,
-          744
+          765
         ]
       }
     },
@@ -633,10 +633,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/presentation.py",
-        "sha256": "cc53853d8154dcea1eba48317f3990a149a0590bc0e3f26894569bd1e56ac046",
+        "sha256": "17a8be223eb9e7c5c42a02f56ad033d0af4ac2218065c34a158e63cf595a2d7b",
         "source_lines": [
           1,
-          421
+          426
         ],
         "dependencies": [
           {

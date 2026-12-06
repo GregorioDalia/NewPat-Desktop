@@ -116,3 +116,9 @@ newpat_read_marker_table <- function(..., chromosome_column="chr") {
   }
   x
 }
+
+# GRCh37/GRCh38 primary chromosome X names. Other contig names retain their
+# original identity, including distinct custom contigs with an X prefix.
+newpat_cpi_is_x <- function(chromosome) {
+  toupper(chromosome) %in% c("X", "CHRX", "NC_000023.10", "NC_000023.11", "CM000685.1", "CM000685.2")
+}

@@ -17,7 +17,7 @@ import threading
 import uuid
 
 from newpat import __version__
-from newpat.errors import ValidationError
+from newpat.errors import DesktopMessageError, ValidationError
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.tracking import read_run_metadata
@@ -25,7 +25,7 @@ from newpat.desktop.jobs import JobManager
 from newpat.desktop.plan import prepare_analysis
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore
-from newpat.resources import ResourceManager
+from newpat.resources import ResourceManager, fixed_execution_budget
 from newpat.scientific_options import effective_config, normalize_config
 from newpat_scientific.catalog import load_catalog
 from newpat_scientific.settings import describe_settings
@@ -108,6 +108,7 @@ class GuiService:
                 "scientific_settings": effective_config(preferences["scientific_settings"]),
                 "layout": {"data_dir": str(layout.data_dir), "runs_dir": str(layout.runs_dir),
                            "project_dir": str(layout.project_dir)},
+                "execution_defaults": ExecutionOptions().as_dict(),
                 "execution": ExecutionOptions(**preferences["execution"]).as_dict(),
                 "ui": self.ui_get(), "jobs": self.jobs.list(include_logs=False)}
 
@@ -196,7 +197,7 @@ class GuiService:
         with self._lock:
             prepared = self._plans.pop(preview_id, None)
         if prepared is None:
-            raise ValidationError("Il riepilogo non è più disponibile. Verificare di nuovo l’esperimento.")
+            raise DesktopMessageError("preview_expired", "Il riepilogo non è più disponibile. Verificare di nuovo l’esperimento.")
         return self.jobs.start(prepared)
 
     def _derived_name(self, base, module=None):
@@ -254,14 +255,14 @@ class GuiService:
     def job_result_id(self, job_id: str) -> dict:
         job = self.jobs.get(job_id)
         if not job["run_id"]:
-            raise ValidationError("I risultati dell’esperimento non sono ancora disponibili.")
+            raise DesktopMessageError("results_pending", "I risultati dell’esperimento non sono ancora disponibili.")
         path = Path(job["results_root"]) / job["run_id"]
         return {"run_id": self._results().session_run_id(path)}
 
     def job_remove(self, job_id: str) -> dict:
         job = self.jobs.get(job_id)
         if not job["finished_at"]:
-            raise ValidationError("Attendere la fine dell’esperimento prima di rimuovere la scheda.")
+            raise DesktopMessageError("remove_after_run", "Attendere la fine dell’esperimento prima di rimuovere la scheda.")
         archive_id = None
         if job["run_id"]:
             # The session owns both paths. The archive preference may have changed
@@ -474,8 +475,9 @@ class GuiService:
 
     def resources_get(self) -> dict:
         preferences = self.preferences_store.load()
-        return self.resource_factory(self.layout).snapshot(
+        snapshot = self.resource_factory(self.layout).snapshot(
             container_options=ExecutionOptions(**preferences.execution))
+        return {**snapshot, "automatic_analysis_budget": fixed_execution_budget(snapshot)}
 
     def resources_preview(self, memory_mib: int, cpus: int) -> dict:
         manager = self.resource_factory(self.layout)
@@ -519,7 +521,7 @@ class GuiService:
     def installation_maintain(self, operation: str, target: str,
                              confirmed: bool = False) -> dict:
         if confirmed is not True:
-            raise ValidationError("Confermare l’operazione di manutenzione selezionata.")
+            raise DesktopMessageError("maintenance_confirmation", "Confermare l’operazione di manutenzione selezionata.")
         if self.jobs.active()["active"]:
             raise ValidationError("Attendere il termine dell’analisi prima della manutenzione.")
         from newpat.installation import start_maintenance
@@ -549,7 +551,7 @@ class GuiService:
         with self._lock:
             selected = self._update_offers.get(offer_id)
         if selected is None:
-            raise ValidationError("Ripetere la ricerca degli aggiornamenti.")
+            raise DesktopMessageError("update_search_again", "Ripetere la ricerca degli aggiornamenti.")
         from newpat.update_handoff import update_cache_directory
         client, offer = selected
         downloaded = client.download(offer, update_cache_directory(self.layout.project_dir) / offer.version)
@@ -562,7 +564,7 @@ class GuiService:
         with self._lock:
             selected, downloaded = self._update_offers.get(offer_id), self._downloads.get(offer_id)
         if selected is None or downloaded is None:
-            raise ValidationError("Scaricare e verificare l’aggiornamento prima di installarlo.")
+            raise DesktopMessageError("update_download_first", "Scaricare e verificare l’aggiornamento prima di installarlo.")
         return selected[1], downloaded
 
     def updates_reveal(self, offer_id: str) -> dict:
@@ -577,12 +579,12 @@ class GuiService:
 
     def updates_install(self, offer_id: str, confirmed: bool = False) -> dict:
         if confirmed is not True:
-            raise ValidationError("Confermare l’installazione dell’aggiornamento verificato.")
+            raise DesktopMessageError("update_confirmation", "Confermare l’installazione dell’aggiornamento verificato.")
         offer, downloaded = self._downloaded_update(offer_id)
         if offer.asset.platform.startswith("darwin-"):
             return {"status": "manual_install", "path": str(downloaded), "close_required": False}
         if self.jobs.active()["active"]:
-            raise ValidationError("Attendere il termine dell’analisi prima dell’aggiornamento.")
+            raise DesktopMessageError("update_after_run", "Attendere il termine dell’analisi prima dell’aggiornamento.")
         from newpat.update_handoff import begin_update
         result = begin_update(offer, downloaded, self.layout.project_dir)
         return {"status": "handoff_started" if result else "not_started", "close_required": bool(result)}

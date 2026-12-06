@@ -7,6 +7,7 @@ helper <- file.path(root, "src/newpat_scientific/parallel.R")
 
 main <- function() {
   variables <- c("NEWPAT_EXECUTION_MODE", "NEWPAT_MAX_WORKERS", "NEWPAT_CPU_LIMIT",
+                 "NEWPAT_DNP_PILEUP_WORKERS", "NEWPAT_DNP_R_WORKERS",
                  "NEWPAT_MEMORY_LIMIT_MIB", "NEWPAT_DNP_BLOCK_BYTES", "NEWPAT_DNP_LIMA_ARM64",
                  "NEWPAT_PARALLEL_CHILD", "NEWPAT_PARALLEL_LOG_DIR", "NEWPAT_FIXED_RESOURCE_BUDGET")
   previous <- Sys.getenv(variables, unset = NA_character_)
@@ -190,6 +191,20 @@ main <- function() {
   }
   check(identical(before, fixed$newpat_parallel_budget(20, memory_mib = 1024)))
   sys.source(file.path(root, "src/newpat_scientific/dnp_blocks.R"), fixed)
+  reference <- tempfile()
+  writeLines(c("chr1\t10000\t10\t50\t51", "chr2\t10000\t10200\t50\t51"), paste0(reference, ".fai"))
+  on.exit(unlink(paste0(reference, ".fai")), add = TRUE)
+  settings <- list(baq = TRUE, redo_baq = FALSE, mapping_quality_adjustment = 0L,
+    count_overlaps = FALSE, include_orphans = FALSE, min_base_quality = 13L,
+    excluded_flags = 1796L, max_depth = 8000L)
+  for (acquire in 1:2) {
+    calculate <- 3L - acquire
+    Sys.setenv(NEWPAT_DNP_PILEUP_WORKERS = acquire, NEWPAT_DNP_R_WORKERS = calculate)
+    acquisition <- fixed$newpat_dnp_acquisition_budget(c("chr1", "chr2"), 1L, settings, reference)
+    check(acquisition$workers == acquire)
+    check(fixed$newpat_parallel_budget(8, memory_mib = 512, workers = fixed$newpat_dnp_r_workers())$workers == calculate)
+  }
+  Sys.unsetenv(c("NEWPAT_DNP_PILEUP_WORKERS", "NEWPAT_DNP_R_WORKERS"))
   target <- fixed$newpat_dnp_target_bytes(32 * MiB)
   check(target > 0 && target < 32 * MiB)
   check(fixed$newpat_dnp_target_bytes(1 * MiB) == 1 * MiB)

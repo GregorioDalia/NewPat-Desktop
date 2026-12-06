@@ -21,6 +21,7 @@ import time
 import zlib
 
 from newpat_scientific.errors import PlanExecutionError, ValidationError
+from newpat_scientific.files import cram_reference_options
 from newpat_scientific.panels import (read_bam_dictionary, read_snp_positions, reference_lengths,
                                      require_bam_targets, require_reference_windows)
 from newpat_scientific.parallel import THREAD_LIMITS
@@ -87,7 +88,7 @@ class _ProbeWindow:
         return self.cancellation.exit_code if self.cancellation.signum else 124
 
 
-def _indexed_observations(source, positions, reference, directory, identifier, probe):
+def _indexed_observations(source, positions, reference, directory, identifier, probe, fasta=None):
     """Measure each three-base window from the actual BAM; overlapping windows may overcount."""
     from newpat_scientific.dnp_pileup import target_scan_command
     from newpat_scientific.executor import _run_process
@@ -98,7 +99,7 @@ def _indexed_observations(source, positions, reference, directory, identifier, p
         return None, "probe-budget-exhausted"
     header = directory / f"coverage-{identifier}.sam"
     log = directory / f"coverage-{identifier}.log"
-    if _run_process(["samtools", "view", "--no-PG", "-H", "-o", str(header), str(source)],
+    if _run_process(["samtools", "view", "--no-PG", *cram_reference_options(source, fasta), "-H", "-o", str(header), str(source)],
                     directory, log, probe) or probe.signum is not None:
         return None, "header-timeout" if probe.signum else "header-command-failed"
     sequences, sorted_header = read_bam_dictionary(header, source)
@@ -116,7 +117,7 @@ def _indexed_observations(source, positions, reference, directory, identifier, p
         target = Path(scratch) / "targets.bam"
         index = Path(str(target) + ".csi")
         scan_log = directory / f"coverage-{identifier}-selection.log"
-        selection = target_scan_command("samtools", source, bed, target)
+        selection = target_scan_command("samtools", source, bed, target, fasta)
         if _run_process(selection, directory, scan_log, probe) or probe.signum is not None:
             return None, "selection-timeout" if probe.signum else "selection-failed"
         if not all(path.is_file() and path.stat().st_size for path in (target, index)):
@@ -162,7 +163,8 @@ def _sample_estimate(step, source, directory, cancellation):
         # Plain-text pileups are already expanded. Charge a generous per-byte
         # multiplier for token vectors, joins, read groups and fallback parsing.
         return base + 512 * input_bytes, {**evidence, "basis": "pileup-bytes"}
-    reference = reference_lengths(Path(step["inputs"]["reference"] + ".fai"))
+    fasta = Path(step["inputs"]["reference"])
+    reference = reference_lengths(Path(str(fasta) + ".fai"))
     targets = require_reference_windows(reference, ((chrom, pos - 1, pos + 1) for chrom, pos in positions))
     reference_bytes = max(targets.values())
     depth = normalize_settings("snp-call", parameters.get("scientific_settings"))["max_depth"]
@@ -181,7 +183,7 @@ def _sample_estimate(step, source, directory, cancellation):
     # sparse panel it can overstate the workload by orders of magnitude.
     if observations is None or observations * _BYTES_PER_OBSERVATION > _SAMPLE_BASE_BYTES:
         measured, evidence["probe_status"] = _indexed_observations(
-            source, positions, reference, directory, step["id"], cancellation)
+            source, positions, reference, directory, step["id"], cancellation, fasta)
         if measured is not None:
             observations, peak = measured
             basis = "indexed-window-coverage"

@@ -495,6 +495,24 @@ def test_scoped_reads_reject_links_traversal_and_unregistered_ids(archive, tmp_p
         store.file_path("example", forged)
 
 
+def test_archive_registry_recovers_old_whitespace_and_preserves_last_valid_state(archive, tmp_path, monkeypatch):
+    store = ResultsStore(archive)
+    prior = {"schema_version": 1, "imports": {}, "hidden": [str(tmp_path / "old")]}
+    compact_size = len(json.dumps(prior, separators=(",", ":"), ensure_ascii=False).encode()) + 1
+    monkeypatch.setattr(store, "_REGISTRY_BYTES", compact_size + 4)
+    store.registry_path.parent.mkdir(exist_ok=True, parents=True)
+    store.registry_path.write_text(json.dumps(prior, indent=2), encoding="utf-8")
+    assert store.registry_path.stat().st_size > store._REGISTRY_BYTES
+    assert store._registry() == prior
+    store.hide_path(tmp_path / "old")
+    compact = store.registry_path.read_bytes()
+    assert len(compact) <= store._REGISTRY_BYTES
+    with pytest.raises(ValueError, match="dimensione"):
+        store.hide_path(tmp_path / "new")
+    assert store.registry_path.read_bytes() == compact
+    assert store._registry() == prior
+
+
 def test_import_registers_in_place_persists_and_never_changes_native_files(archive, tmp_path):
     external = tmp_path / "external"
     run = make_run(external, "snp-call", marker="SNP")

@@ -196,11 +196,11 @@ class WorkflowForm:
         values = self.values
         if self.choice == "1":
             result = [Field("mode", "Input DNPcall", "choice", "1", options=(
-                ("1", "Uno o piu' BAM", "Un percorso per riga"),
+                ("1", "Uno o piu' file BAM o CRAM", "Un percorso per riga"),
                 ("2", "File bamlist", "Percorsi relativi alla cartella della lista"),
             ))]
             result += ([Field("bamlist", "File bamlist", "file", check=check_bamlist)]
-                       if values.get("mode") == "2" else [Field("bams", "BAM", "files")])
+                       if values.get("mode") == "2" else [Field("bams", "BAM o CRAM", "files")])
             result += [Field("reference", "File FASTA di riferimento", "file", check=check_reference),
                        Field("panel", "Pannello DNP", "file", check=read_dnp_list)]
         elif self.choice == "f":
@@ -216,13 +216,13 @@ class WorkflowForm:
             result.append(Field("y", "Tabella SNP del cromosoma Y dello stesso campione", "file"))
         elif self.choice == "2":
             result = [Field("mode", "Input SNPcall", "choice", "1", options=(
-                ("1", "BAM e riferimento", "Preparazione automatica del pileup"),
+                ("1", "BAM o CRAM e riferimento", "Preparazione automatica del pileup"),
                 ("2", "Pileup esistente", "Con QNAME nella settima colonna"),
             ))]
             if values.get("mode") == "2":
                 result += [Field("pileup", "Pileup SNP", "file", check=require_snp_pileup)]
             else:
-                result += [Field("bam", "BAM", "file"),
+                result += [Field("bam", "BAM o CRAM", "file"),
                            Field("reference", "File FASTA di riferimento", "file", check=check_reference)]
             result += [Field("panel", "Lista SNP (chr, pos, ref, alt)", "file",
                              check=lambda path: read_snp_positions(path, for_bed=values.get("mode") != "2"))]
@@ -264,10 +264,10 @@ class WorkflowForm:
             "autosomes": "Selezionare i conteggi DNP autosomici di un campione di cfDNA materno.",
             "x": "Selezionare i conteggi DNP dei marcatori X validati per specificità.",
             "y": "Selezionare i conteggi SNP dei marcatori Y validati per specificità.",
-            "bams": "Selezionare uno o piu' file BAM: incollare un percorso per volta e premere Invio.",
-            "bam": "Incollare il percorso di un singolo file BAM. NewPat preparera' il pileup per SNPcall.",
-            "bamlist": "Scegliere un file di testo con un percorso BAM per riga, senza intestazione. I percorsi nella lista sono relativi alla cartella della lista stessa, oppure completi.",
-            "reference": "Selezionare il file FASTA delle sequenze, per esempio genome.fa, non il suo indice .fai o .gzi. Usare la stessa assembly del BAM e del pannello. L'indice .fai deve trovarsi accanto al FASTA; per FASTA compresso BGZF serve anche .gzi.",
+            "bams": "Selezionare uno o piu' file BAM o CRAM: incollare un percorso per volta e premere Invio.",
+            "bam": "Incollare il percorso di un singolo file BAM o CRAM. NewPat preparera' il pileup per SNPcall.",
+            "bamlist": "Scegliere un file di testo con un percorso BAM o CRAM per riga, senza intestazione. I percorsi nella lista sono relativi alla cartella della lista stessa, oppure completi.",
+            "reference": "Selezionare il file FASTA delle sequenze, per esempio genome.fa, non il suo indice .fai o .gzi. Usare la stessa assembly degli allineamenti e del pannello. L'indice .fai deve trovarsi accanto al FASTA; per FASTA compresso BGZF serve anche .gzi.",
             "pileup": "Scegliere un pileup separato da tabulazioni, senza intestazione, con i nomi delle letture (QNAME) nella settima colonna; e' il formato samtools --output-QNAME.",
             "inputs": "Scegliere le tabelle dei campioni, una per volta. Colonne richieste: chr, pos (SNP) oppure pos1 e pos2 (DNP), N_REF, N_ALT, N_Other; separatore: tabulazione. La colonna ratio e' facoltativa.",
             "pairs": "Indicare gli identificativi madre:padre, separando le coppie con una virgola. Esempio: A1:A1,A2:A2. Con i prefissi predefiniti, A1:A1 usa MotherA1.txt e FatherA1.txt.",
@@ -283,8 +283,8 @@ class WorkflowForm:
         }
         if field.key == "mode":
             text = {
-                "1": "Scegliere come fornire i BAM: inserire i percorsi uno per volta oppure usare un file che li elenca. In seguito saranno richiesti FASTA e pannello DNP.",
-                "2": "Scegliere BAM e riferimento per preparare il pileup, oppure un pileup gia' disponibile. In entrambe le modalita' serve una lista SNP.",
+                "1": "Scegliere come fornire i file BAM o CRAM: inserire i percorsi uno per volta oppure usare un file che li elenca. In seguito saranno richiesti FASTA e pannello DNP.",
+                "2": "Scegliere BAM o CRAM e riferimento per preparare il pileup, oppure un pileup gia' disponibile. In entrambe le modalita' serve una lista SNP.",
                 "3": "Scegliere singole tabelle dei campioni oppure una cartella da esaminare. In seguito sarà richiesto il pannello SNP o DNP corrispondente alle tabelle.",
             }[self.choice]
         elif field.key == "input_dir":
@@ -317,9 +317,9 @@ class WorkflowForm:
         label = next(label for key, label, _ in field.options if key == answer)
         if field.key == "mode":
             detail = {
-                ("1", "1"): "La lista richiede almeno un BAM; dopo averlo aggiunto si puo' continuare con Invio o aggiungerne altri.",
-                ("1", "2"): "L'input e' il percorso del file bamlist che elenca i BAM da analizzare.",
-                ("2", "1"): "Sono richiesti BAM, FASTA indicizzato e lista SNP.",
+                ("1", "1"): "La lista richiede almeno un allineamento; dopo averlo aggiunto si puo' continuare con Invio o aggiungerne altri.",
+                ("1", "2"): "L'input e' il percorso del file bamlist che elenca gli allineamenti da analizzare.",
+                ("2", "1"): "Sono richiesti BAM o CRAM, FASTA indicizzato e lista SNP.",
                 ("2", "2"): "Sono richiesti pileup con QNAME e lista SNP. Il FASTA non viene richiesto.",
                 ("3", "1"): "La lista richiede almeno una tabella; dopo averla aggiunta si puo' continuare con Invio o aggiungerne altre.",
                 ("3", "2"): "L'input e' il percorso della cartella che contiene le tabelle dei campioni.",
@@ -415,7 +415,7 @@ class WorkflowForm:
                     item = (label, source)
                 else:
                     prompt = ("Altro file (Invio per continuare)" if current else
-                              "Percorso del primo BAM" if field.key == "bams" else
+                              "Percorso del primo BAM o CRAM" if field.key == "bams" else
                               "Percorso del primo pileup SNP" if field.key == "pileups" else "Percorso della prima tabella")
                     self._path_guide()
                     raw = navigation(self.ui.prompt(prompt, path=True))

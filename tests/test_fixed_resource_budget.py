@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from newpat.errors import ValidationError
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
@@ -69,13 +70,20 @@ class FixedResourceBudgetTests(unittest.TestCase):
         self.assertEqual(plans[0], plans[1])
         self.assertEqual(plans[0], plans[2])
 
+    def test_phase_caps_validate_independently(self):
+        for name in ("dnp_pileup_workers", "dnp_r_workers"):
+            for value in (0, 1025, True, 2.5):
+                with self.subTest(name=name, value=value), self.assertRaises(ValidationError):
+                    ExecutionOptions(**{name: value})
+
     def test_runner_transmits_the_frozen_policy_instead_of_requerying_resources(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             run = root / "runs" / "one"
             (run / "work").mkdir(parents=True)
             layout = ProjectLayout(root, root, root / "data", root / "runs", root / "compose.yaml")
-            runner = DockerComposeRunner(layout, transport=DockerTransport())
+            runner = DockerComposeRunner(layout, transport=DockerTransport(),
+                                         options=ExecutionOptions(dnp_pileup_workers=1, dnp_r_workers=2))
             frozen = fixed_execution_budget(snapshot())
             runner._record = Mock(run_dir=run, data={"resource_snapshot": snapshot(), "resource_budget": copy.deepcopy(frozen)})
             runner._record.data["resource_snapshot"]["runtime"]["effective"]["memory_mib"] = 1
@@ -84,6 +92,9 @@ class FixedResourceBudgetTests(unittest.TestCase):
             inspect.assert_not_called()
             env = json.loads((run / "work/engine-compose.json").read_text())["services"]["scientific"]["environment"]
             self.assertEqual(json.loads(env["NEWPAT_FIXED_RESOURCE_BUDGET"]), frozen)
+            self.assertEqual(env["NEWPAT_DNP_PILEUP_WORKERS"], "1")
+            self.assertEqual(env["NEWPAT_DNP_R_WORKERS"], "2")
+            self.assertNotIn("NEWPAT_MAX_WORKERS", env)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,8 @@ Inspect the settings with `newpat settings cpin`. For example, place `--set cpin
 | `Summary_Postnatal_CPI.txt` | One row per trio. `N_sites` counts all contributing sites. `Log10_CPI` sums their log₁₀(PI) values and `CPI` is 10 raised to that sum. The row records the four genotype counts, paternal matches and mismatches, sites without an obligatory allele, maternal incompatibilities and the selected settings. |
 | `<Trio>_sites.txt` | Tab-separated site audit with genotype calls, sample-level quality checks, exclusion reasons, obligatory allele, paternal status and individual PI. |
 
+Chromosome X has the site status `excluded_chromosome_X` and contributes no PI. The rule applies to counts from either caller and to imported count tables. X, chrX and the GRCh37/GRCh38 primary RefSeq and GenBank accessions are recognized. Calling outputs retain X for fetal sex.
+
 With no eligible sites the summary records zero contributing sites and `NA` for both indices. The run log identifies the affected trio. For very large products, the logarithm can still be read when the raw CPI exceeds the floating-point range. The earlier postnatal threshold curves belong to runs made with the previous model.
 
 The upstream worked trio provides a reproducible comparison. With all four combinations enabled and no minimum coverage, each marker panel retains 143 sites (107 HOM–HOM, 14 HOM–HET, 12 HET–HOM and 10 HET–HET).

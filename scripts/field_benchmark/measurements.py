@@ -71,7 +71,8 @@ def _overlap(spans):
 
 
 def _cgroup_seconds(cg):
-    cpu_us = _num((cg.get("cpu") or {}).get("usage_usec"))
+    cpu = cg.get("cpu")
+    cpu_us = _num(cpu.get("usage_usec")) if isinstance(cpu, dict) else None
     if cpu_us is not None:
         return cpu_us / 1e6
     ns = _num(cg.get("cpu_usage_ns"))
@@ -85,15 +86,21 @@ def _update_peak(peak, counts):
 
 def _processes(proc):
     counters = {}
-    for row in proc.get("processes", []):
+    rows = proc.get("processes")
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
         name = row.get("name")
         if name not in {"R", "Rscript", "samtools"}:
             continue
         key = (row.get("pid"), row.get("start_time_ticks"), "samtools" if name == "samtools" else "R")
         user = _num(row.get("user_cpu_ticks"))
         system = _num(row.get("system_cpu_ticks"))
-        if _num(key[0]) is not None and _num(key[1]) is not None and user is not None and system is not None:
-            counters[key] = user + system
+        if type(key[0]) is not int or type(key[1]) is not int or user is None or system is None:
+            return None
+        counters[key] = user + system
     return counters
 
 
@@ -113,6 +120,8 @@ def _sample_metrics(folder, summary, out):
     cpu_peak = None
     cpu_sum, seconds_sum = 0.0, 0.0
     samples = proc_samples = usable = missing = 0
+    first_epoch = last_epoch = None
+    cpu_samples = 0
     partial = bool(summary.get("truncated") or summary.get("errors"))
     first_io = last_io = None
     first_oom = last_oom = None
@@ -127,6 +136,8 @@ def _sample_metrics(folder, summary, out):
                     epoch = _epoch(sample["observed_utc"])
                     proc = sample.get("proc") or {}
                     cg = sample.get("cgroup") or {}
+                    if not isinstance(proc, dict) or not isinstance(cg, dict):
+                        raise ValueError("Invalid sample counters")
                 except (ValueError, KeyError, AttributeError, TypeError):
                     elapsed = epoch = None
                 if elapsed is None or epoch is None:
@@ -134,9 +145,14 @@ def _sample_metrics(folder, summary, out):
                     prior_elapsed = prior_epoch = prior_cpu = prior_proc = None
                     continue
                 samples += 1
+                if first_epoch is None:
+                    first_epoch = epoch
+                last_epoch = epoch
                 current = _processes(proc) if proc.get("available") else None
                 cpu = _cgroup_seconds(cg)
-                oom = _num((cg.get("memory_events") or {}).get("oom_kill"))
+                cpu_samples += cpu is not None
+                events = cg.get("memory_events")
+                oom = _num(events.get("oom_kill")) if isinstance(events, dict) else None
                 if oom is not None:
                     oom_samples += 1
                     oom_reset |= last_oom is not None and oom < last_oom
@@ -169,6 +185,8 @@ def _sample_metrics(folder, summary, out):
                             _update_peak(peak_active, active)
                             if active["combined"]:
                                 _add_span(out.active_intervals, prior_epoch, epoch)
+                        if cpu is not None and prior_cpu is not None and cpu < prior_cpu:
+                            partial = True
                         if cpu is not None and prior_cpu is not None and cpu >= prior_cpu and delta >= 0.5 * nominal:
                             change = cpu - prior_cpu
                             cores = change / delta
@@ -180,14 +198,25 @@ def _sample_metrics(folder, summary, out):
                 prior_elapsed, prior_epoch, prior_cpu, prior_proc = elapsed, epoch, cpu, current
     except (OSError, UnicodeError):
         missing += 1
+    declared = summary.get("samples")
+    start = _epoch(summary.get("started_utc"))
+    end = _epoch(summary.get("finished_utc"))
+    covers_run = (start is not None and end is not None and first_epoch is not None
+                  and start <= first_epoch <= last_epoch <= end
+                  and max(first_epoch - start, end - last_epoch) <= 2.5 * nominal)
+    count_matches = type(declared) is int and declared == samples
     raw_status = summary.get("status")
     if not samples or not proc_samples:
         status = "unavailable"
-    elif raw_status != "complete" or partial or missing or not usable or proc_samples != samples:
+    elif (raw_status != "complete" or partial or missing or not usable or proc_samples != samples
+          or not count_matches or not covers_run or cpu_samples != samples or not seconds_sum):
         status = "partial"
     else:
         status = "complete"
-    out.update(telemetry_status=status, samples=samples, proc_sample_count=proc_samples,
+    out.update(telemetry_status=status, samples=samples,
+               declared_samples=declared if type(declared) is int else None,
+               covers_run_boundaries=covers_run, cpu_interval_seconds=round(seconds_sum, 3),
+               proc_sample_count=proc_samples,
                proc_interval_count=usable, sample_interval_seconds=_num(summary.get("interval_seconds")),
                peak_present=peak_present, peak_cpu_active=peak_active,
                peak_container_cpu_cores=round(cpu_peak, 3) if cpu_peak is not None else None,
@@ -203,7 +232,30 @@ def _sample_metrics(folder, summary, out):
         out[dest] = round(value / 2**20, 2) if value is not None else None
 
 
-def _step_metrics(root, state):
+def _snp_phase_durations(folder):
+    """Use only the engine's recorded end of a successfully returned step phase."""
+    durations = {}
+    try:
+        with (folder / "phases.jsonl").open(encoding="utf-8") as src:
+            for line in src:
+                try:
+                    event = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(event, dict) or event.get("workflow") != "snp-call":
+                    continue
+                step, phase = event.get("step"), event.get("phase")
+                if (isinstance(step, str) and phase in ("pileup", "r-execution")
+                        and event.get("event") == "end" and event.get("outcome") == "returned"):
+                    key = (step, phase)
+                    # Multiple invocations cannot be attributed to one unambiguous interval.
+                    durations[key] = None if key in durations else _num(event.get("duration_seconds"))
+    except (OSError, UnicodeError):
+        pass
+    return durations
+
+
+def _step_metrics(root, state, snp_phases):
     rows = []
     intervals = {"dnp-call": [], "snp-call": []}
     complete_times = True
@@ -240,14 +292,26 @@ def _step_metrics(root, state):
                     calc = _num(float(next(csv.DictReader(src, delimiter="\t"))["seconds"]))
             except (OSError, UnicodeError, ValueError, KeyError, StopIteration):
                 pass
+        pileup_source = "dnp-acquisition" if dnp else "samtools-process-intervals"
+        r_source = "dnp-block-processing" if dnp else "snp-resources-summary"
+        if not dnp:
+            phase = snp_phases.get((step_id, "pileup"))
+            if phase is not None:
+                pileup, pileup_source = phase, "engine-pileup"
+            phase = snp_phases.get((step_id, "r-execution"))
+            if phase is not None:
+                calc, r_source = phase, "engine-r-execution"
         rows.append(dict(kind=kind, ordinal=1 + sum(r["kind"] == kind for r in rows),
                          wall_seconds=duration, pileup_seconds=pileup, index_seconds=_num(blocks.get("index_seconds")),
-                         planned_samtools=_num(pool.get("workers")), observed_samtools=_num(pool.get("observed_max_processes")),
+                         planned_samtools=_num(pool.get("planned_workers")), assigned_samtools=_num(pool.get("workers")),
+                         observed_samtools=_num(pool.get("observed_max_processes")),
                          budget_workers=_num((pool.get("budget") or {}).get("workers")),
                          depth_budget=pool.get("depth_budget"), strategy=acq.get("strategy"),
                          worker_address_limit_bytes=_num(pool.get("worker_address_limit_bytes")),
                          serial_retry=bool(pool.get("serial_retry")) if pool else None,
                          depth_checks=[s.get("depth_evidence", {}).get("basis") for s in acq.get("samples", [])],
+                         pileup_time_source=pileup_source if pileup is not None else None,
+                         r_time_source=r_source if calc is not None else None,
                          r_seconds=calc, planned_r=_num(blocks.get("workers")), observed_r=_num(blocks.get("observed_workers"))))
     # Collapse simultaneous SNP steps before intersecting them with the DNP window.
     merged = []
@@ -271,8 +335,15 @@ def read_run_metrics(run_dir: Path) -> dict:
     capacity = record.get("resource_budget") or {}
     workflow = run / "output/workflow"
     state = _json(workflow / "workflow-state.json")
-    rows, overlap, snp_peak = _step_metrics(workflow, state)
     folder = run / "performance/engine"
+    rows, overlap, snp_peak = _step_metrics(workflow, state, _snp_phase_durations(folder))
+    for row in rows:
+        required = ["wall_seconds", "pileup_seconds", "r_seconds"]
+        if row["kind"] == "dnp-call":
+            required.append("index_seconds")
+        row["missing_phase_timings"] = [field for field in required if row[field] is None]
+    out["phase_timing_status"] = ("unavailable" if not rows else
+                                  "partial" if any(r["missing_phase_timings"] for r in rows) else "complete")
     summary = _json(folder / "summary.json")
     snapshot = record.get("resource_snapshot") or {}
     host = snapshot.get("host") or {}

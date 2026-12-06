@@ -40,7 +40,7 @@ PRESENTATION_FILES = {
 }
 CALLER_INTEGRATION_FILES = {
     "src/newpat/desktop/web/app.js", "scripts/test_gui_frontend.cjs",
-    "src/newpat/desktop/references.py", "src/newpat/desktop/reference_downloads.py",
+    "src/newpat/desktop/references.py", "src/newpat/desktop/reference_downloads.py", "src/newpat/desktop/reference_imports.py",
     "tests/test_gui_references.py", "tests/test_gui_reference_downloads.py",
 }
 SMOKE_HARNESS = {

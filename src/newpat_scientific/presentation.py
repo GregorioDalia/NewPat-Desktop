@@ -166,8 +166,10 @@ def prepare_presentation(request: dict, script: Path, arguments: list[str]) -> l
     plots = {}
     tables = {}
 
-    def export(source: str, target: str, *, sample: str | None = None, kind: str = "table") -> None:
+    def export(source: str, target: str, *, sample: str | None = None, kind: str = "table", optional=False) -> None:
         record = {"source": source, "target": target, "sample": sample}
+        if optional:
+            record["optional"] = True
         (plots if kind == "plot" else tables)[source] = record
 
     workflow = request["workflow"]
@@ -204,14 +206,15 @@ def prepare_presentation(request: dict, script: Path, arguments: list[str]) -> l
             export(f"{identity}_sites.txt", f"{_filename(label, identity)}_sites.txt")
     else:
         # The original summary retains its exact numbers and row order.
-        for source in ("Summary_FetalFraction_CPI.csv",):
-            export(source, source)
+        export("Summary_FetalFraction_CPI.csv", "Summary_FetalFraction_CPI.csv")
+        export("CPI_excluded_X.tsv", "CPI_excluded_X.tsv", optional=True)
         panels = len(request.get("cutoffs", [])) if request["cutoff_mode"] == "named" else 1
         for identity, label in pairs.items():
             for index in range(1, panels + 1):
                 panel = f"_panel_{index}" if panels > 1 else ""
-                for suffix in ("_CPI_iterations.csv", "_HOM_child_sites.txt"):
-                    export(f"{identity}{panel}{suffix}", f"{_filename(label, identity)}{panel}{suffix}")
+                for suffix in ("_CPI_iterations.csv", "_HOM_child_sites.txt", "_HET_child_sites.txt"):
+                    export(f"{identity}{panel}{suffix}", f"{_filename(label, identity)}{panel}{suffix}",
+                           optional=suffix == "_HET_child_sites.txt")
             export(f"plots/{identity}_CPIplot.pdf", f"{_filename(label, identity)}_CPI.pdf", kind="plot")
         export("plots/All_CPIplots.pdf", "All_CPIplots.pdf", kind="plot")
     config = {
@@ -291,6 +294,8 @@ def finish_presentation(request: dict, root: Path) -> dict | None:
     files = []
     for source, entry in config["tables"].items():
         native, readable = output / source, directory / entry["target"]
+        if entry.get("optional") and not native.exists():
+            continue
         _file_record(native, root)
         _copy_table(native, readable, config["replacements"],
                     sample=config["samples"][entry["sample"]] if entry["sample"] else None)

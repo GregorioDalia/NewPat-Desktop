@@ -29,6 +29,7 @@ from newpat_scientific.settings import normalize_settings, settings_context
 from newpat_scientific.dnp import prepare_dnp
 from newpat_scientific.errors import PlanExecutionError, ValidationError
 from newpat_scientific.files import (
+    alignment_index_suffixes,
     require_contamination_input,
     require_dnp_input, require_count_input, require_file, require_population_frequencies, require_sidecar, require_snp_pileup,
 )
@@ -168,7 +169,7 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
                 sources.extend((reference, require_sidecar(reference, ".fai", "FASTA index").resolve()))
                 if reference.suffix.lower() in {".gz", ".bgz", ".bgzf"}:
                     sources.append(require_sidecar(reference, ".gzi", "FASTA BGZF index").resolve())
-                for suffix in (".bai", ".csi"):
+                for suffix in alignment_index_suffixes(sample):
                     for sidecar in (Path(str(sample) + suffix), sample.with_suffix(suffix)):
                         if sidecar.is_file():
                             sources.append(sidecar.resolve())
@@ -182,12 +183,13 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
                 sources.append(require_sidecar(reference, ".gzi", "FASTA BGZF index").resolve())
             for number, identifier in enumerate(inputs["samples"], 1):
                 path = samples[identifier]
-                if path.name != f"sample_{number:04d}.bam" or not _NATIVE_PATH.fullmatch(path.as_posix()):
+                if (path.stem != f"sample_{number:04d}" or path.suffix not in {".bam", ".cram"}
+                        or not _NATIVE_PATH.fullmatch(path.as_posix())):
                     raise PlanExecutionError(
                         "execution.alias", f"{step['id']}: sample {identifier} requires a safe mounted alias "
-                        f"sample_{number:04d}.bam matching its position in this DNPcall step.",
+                        f"sample_{number:04d}.bam or .cram matching its position in this DNPcall step.",
                     )
-                for suffix in (".bai", ".csi"):
+                for suffix in alignment_index_suffixes(path):
                     for sidecar in (Path(str(path) + suffix), path.with_suffix(suffix)):
                         if sidecar.is_file():
                             sources.append(sidecar.resolve())

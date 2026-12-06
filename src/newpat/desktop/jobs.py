@@ -119,6 +119,8 @@ class Job:
         with self.lock:
             self.run_dir = Path(outcome.run_dir)
             self.status = outcome.status
+            if getattr(outcome, "persistence_error", None):
+                self.error = outcome.persistence_error
             self._record_dnp_access()
 
 

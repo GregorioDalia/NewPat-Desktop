@@ -156,6 +156,7 @@ FIELDS = {
 }
 SITE_REASONS = {
     "eligible": ("Ammissibile", "Eligible"),
+    "excluded_chromosome_X": ("Cromosoma X escluso dal CPI", "Chromosome X excluded from CPI"),
     "missing_call": ("Sito assente in almeno un campione", "Site missing from at least one sample"),
     "missing_population_frequency": ("Frequenza di popolazione assente", "Missing population frequency"),
     "combination_not_selected": ("Combinazione madre–figlio esclusa", "Mother–child combination excluded"),
@@ -497,6 +498,10 @@ def _file_label_it(name):
             return label
     if name.startswith("contamination_"):
         return "Contaminazione per sito"
+    if name == "CPI_excluded_X.tsv":
+        return "Siti del cromosoma X esclusi dal CPI"
+    if name.endswith("_HET_child_sites.txt"):
+        return "Siti con feto presunto eterozigote"
     if name.endswith("_HOM_child_sites.txt"):
         return "Siti con feto presunto omozigote"
     if name.endswith("_CPI_iterations.csv"):
@@ -519,6 +524,8 @@ def _file_label(name, language="it"):
         "Riepilogo della contaminazione": "Contamination summary", "Frazione fetale e CPI": "Fetal fraction and CPI",
         "Riepilogo CPI postnatale": "Postnatal CPI summary", "Impostazioni scientifiche": "Scientific settings",
         "Tempo e memoria": "Time and memory", "Genotipi non assegnati": "Unassigned genotypes",
+        "Siti del cromosoma X esclusi dal CPI": "Chromosome X sites excluded from CPI",
+        "Siti con feto presunto eterozigote": "Presumed heterozygous fetal sites",
         "Siti con feto presunto omozigote": "Presumed homozygous fetal sites",
         "Contributi al CPI per soglia": "CPI contributions by threshold",
         "Tutti i grafici di paternità": "All paternity plots", "Provenienza dell’esperimento": "Experiment provenance",
@@ -595,6 +602,75 @@ def _marker_types(marker):
     return ("DNP", "SNP") if marker == "DNP+SNP" else (marker,)
 
 
+def _contamination_families(context, step, families):
+    """Use the declared family even if its CPI step failed or has not yet run."""
+    parameters = context["parameters"]
+    if context["metadata"].get("workflow") == "analysis":
+        # _observed_steps already checked this plan against the recorded samples.
+        inputs = next(s["inputs"] for s in parameters["plan"]["steps"] if s["id"] == step["id"])
+        key = "pairs" if step["module"] == "cpi" else "trios"
+        return [{"id": f["id"], **{role: ref["sample"] for role, ref in f.items() if role != "id"}}
+                for f in inputs[key]]
+    pairs = parameters.get("pair_mapping")
+    if step["module"] == "cpi" and isinstance(pairs, list):
+        return [{"id": pair.get("pair_id"), "father": pair.get("father_sample_id")}
+                for pair in pairs if isinstance(pair, dict)]
+    # Older preset archives can retain the family mapping only in the CPI outputs.
+    return [family for family in families if family["step_id"] == step["id"]]
+
+
+def _scope_contamination(group, context, families, native_samples, language):
+    family_steps = [step for step in context["steps"] if step["module"] in {"cpi", "cpin"}
+                    and step["marker"] == group["marker"]]
+    if not family_steps:
+        return
+
+    # A native row label is local to the contamination step. Only the recorded
+    # table-to-sample mapping can link it to a relative in another step.
+    by_sample = {}
+    incomplete = False
+    for entry in group["entries"]:
+        sample = native_samples.get((entry["step_id"], entry["row"].get("individuo")))
+        if sample is None:
+            incomplete = True
+            continue
+        by_sample.setdefault(sample, {}).setdefault(entry["step_id"], []).append(entry)
+
+    selected = []
+    role_labels = {"mother": ("Madre", "Mother"), "father": ("Padre", "Father"), "child": ("Figlio/a", "Child")}
+    for step in sorted(family_steps, key=lambda step: step["module"]):
+        module = step["module"]
+        assignments = _contamination_families(context, step, families)
+        if not assignments:
+            incomplete = True
+        roles = ("father",) if module == "cpi" else ("mother", "father", "child")
+        for family in assignments:
+            family_id = family.get("id")
+            for role in roles:
+                sample = family.get(role)
+                if (not isinstance(family_id, str) or not family_id or not isinstance(sample, str)
+                        or sample not in by_sample):
+                    incomplete = True
+                    continue
+                scope = {"module": module, "step_id": step["id"], "id": family_id, "role": role}
+                label = " · ".join((_translation(MODULE_LABELS[module], language), family_id,
+                                    _translation(role_labels[role], language)))
+                for matches in by_sample[sample].values():
+                    if len(matches) != 1:
+                        incomplete = True
+                        continue
+                    entry = matches[0]
+                    selected.append({**entry, "family_context": scope, "family_context_label": label,
+                                     "label": f"{label} · {entry['sample_label']}"})
+    if incomplete:
+        group["warnings"].append(_translation((
+            "Per alcuni campioni non è disponibile un risultato di contaminazione associabile con certezza "
+            "al ruolo familiare. Controllare le tabelle originali.",
+            "Some contamination results or family assignments are unavailable or ambiguous. "
+            "Check the original tables."), language))
+    group["entries"] = selected
+
+
 def _standalone_marker(metadata):
     if metadata.get("workflow") == "fetal-sex":
         return "DNP+SNP"
@@ -633,12 +709,15 @@ class ResultsStore:
         _scoped(path, "run.json", file=True)
         return path
 
+    # Existing indented archives may exceed the writer limit but fit compactly.
+    _REGISTRY_BYTES = 4 * 1024 * 1024
+
     def _registry(self) -> dict:
         if not self.registry_path.is_file():
             return {"schema_version": 1, "imports": {}, "hidden": []}
         if _is_link(self.registry_path):
             raise ValueError("Il registro degli esperimenti non può essere un collegamento.")
-        value = _json(self.registry_path, max_bytes=4 * 1024 * 1024)
+        value = _json(self.registry_path, max_bytes=2 * self._REGISTRY_BYTES)
         entries = value.get("imports")
         if value.get("schema_version") != 1 or not isinstance(entries, dict) or any(
             not isinstance(k, str) or not re.fullmatch(r"imported-[a-f0-9]{32}", k) or not isinstance(v, str)
@@ -660,8 +739,11 @@ class ResultsStore:
         fd, temporary = tempfile.mkstemp(prefix=".gui-imports-", suffix=".json", dir=self.registry_path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump(value, stream, ensure_ascii=False, indent=2)
+                json.dump(value, stream, ensure_ascii=False, separators=(",", ":"))
                 stream.write("\n")
+            if Path(temporary).stat().st_size > self._REGISTRY_BYTES:
+                raise ValueError("Il registro degli esperimenti supera la dimensione consentita. "
+                                 "La versione precedente è stata conservata.")
             os.replace(temporary, self.registry_path)
         finally:
             Path(temporary).unlink(missing_ok=True)
@@ -1456,8 +1538,9 @@ class ResultsStore:
         if marker is not None and marker not in {"DNP", "SNP"}:
             raise ValueError("Marcatore dei risultati non riconosciuto.")
         context = self._context(run_id)
-        files = self._file_descriptors(run_id, context)
-        _, families = self._artifact_index(context)
+        artifact_index = self._artifact_index(context)
+        files = self._file_descriptors(run_id, context, artifact_index=artifact_index)
+        indexed, families = artifact_index
         samples = {s["id"]: s for s in context["samples"]}
         groups = {}
         step_status = {step["id"]: step["status"] for step in context["steps"]}
@@ -1500,6 +1583,17 @@ class ResultsStore:
                               and f["relative_path"] == prefixes[f["step_id"]] + "scientific-settings.json"}
             summaries = {f["step_id"]: f for f in relevant if f.get("step_id") in prefixes
                          and f["relative_path"] == prefixes[f["step_id"]] + name}
+            if key[0] == "contamination":
+                native_samples = {}
+                for relative, info in indexed.items():
+                    native, sample = info.get("native_name"), info.get("sample_id")
+                    owner = info.get("step_id")
+                    if (owner in prefixes and isinstance(native, str) and isinstance(sample, str)
+                            and relative == f"{prefixes[owner]}contamination_{native}.txt"):
+                        native_samples[(owner, native)] = sample
+                site_tables = {(f["step_id"], f["native_name"]): f for f in relevant
+                               if f.get("step_id") in prefixes and isinstance(f.get("native_name"), str)
+                               and f["relative_path"] == f"{prefixes[f['step_id']]}contamination_{f['native_name']}.txt"}
             for step_id in prefixes:
                 summary = summaries.get(step_id)
                 if summary is None:
@@ -1543,9 +1637,9 @@ class ResultsStore:
                             metric_keys = ["Fetal_sex", "Ratio_A", "Ratio_B", "Ratio_C",
                                            "N_A_sites", "N_X_sites", "N_Y_sites_used", "MFF_A", "MFF_X", "MFF_Y"]
                         elif key[0] == "contamination":
-                            table = next((f for f in relevant if f.get("step_id") == summary.get("step_id") and
-                                          f.get("native_name") == row.get("individuo") and f["name"].startswith("contamination_") and f["name"] != name), None)
-                            sample_id = table.get("sample_id") if table else row.get("individuo")
+                            native = row.get("individuo")
+                            table = site_tables.get((step_id, native))
+                            sample_id = native_samples.get((step_id, native), native)
                             entry.update(sample_id=sample_id, sample_label=samples.get(sample_id, {}).get("label", sample_id),
                                          label=samples.get(sample_id, {}).get("label", sample_id), site_file_id=table["id"] if table else None)
                             metric_keys = ["mean_contamination", "sd_contamination", "informative_sites"]
@@ -1602,6 +1696,8 @@ class ResultsStore:
                         group["entries"].append(entry)
                 except (OSError, ValueError) as exc:
                     group["warnings"].append(f"{summary['relative_path']}: {exc}")
+            if key[0] == "contamination":
+                _scope_contamination(group, context, families, native_samples, self.language)
         return {"run_id": run_id, "modules": list(groups.values()), "warnings": context["warnings"],
                 "not_run": [m for m in MODULE_LABELS if m not in {s["module"] for s in context["steps"]}],
                 "interpretation": {k: _translation(text, self.language) for k, text in {

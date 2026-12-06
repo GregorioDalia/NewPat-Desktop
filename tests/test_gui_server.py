@@ -174,7 +174,7 @@ class DesktopTransportTests(unittest.TestCase):
             ("igv.prepare", {"reference": {"fasta": str(fasta)},
                              "tracks": [{"path": ""}]}, "Seleziona traccia."),
             ("igv.prepare", {"reference": {"fasta": str(fasta)},
-                             "tracks": [{"path": str(bam)}]}, "Seleziona l’indice BAI/CSI"),
+                             "tracks": [{"path": str(bam)}]}, "non contiene un’intestazione BAM"),
             ("analysis.preview", {"name": "DNP", "caller": "dnp",
                                   "samples": [{"id": "sample", "kind": "bam", "path": ""}]},
              "Associare un file a ogni campione."),

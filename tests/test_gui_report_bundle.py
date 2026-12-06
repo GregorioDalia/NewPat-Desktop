@@ -48,10 +48,10 @@ def test_large_combined_pdf_streams_through_one_native_dialog(app, tmp_path):
     headers = {"Content-Type": "application/pdf", "Origin": app.server.origin,
                "X-NewPat-Report": base64.b64encode(json.dumps(metadata).encode()).decode()}
 
-    def post(body, update=None):
+    def post(body, update=None, route="report-pdf"):
         client = http.client.HTTPConnection("127.0.0.1", app.server.httpd.server_port, timeout=8)
         try:
-            client.request("POST", "/" + app.server.token + "/report-pdf", body, {**headers, **(update or {})})
+            client.request("POST", f"/{app.server.token}/{route}", body, {**headers, **(update or {})})
             response = client.getresponse()
             return response.status, json.loads(response.read())
         finally:
@@ -60,8 +60,21 @@ def test_large_combined_pdf_streams_through_one_native_dialog(app, tmp_path):
     assert post(pdf) == (200, {"result": {"path": str(target), "name": target.name}})
     assert target.read_bytes() == pdf
     assert app.host.save_file.call_count == 1
-    assert post(b"%PDF-1.7\ntruncated")[0] == 400
+    for body, update, status, code in (
+        (b"%PDF-1.7\ntruncated", {}, 400, "pdf_incomplete"),
+        (b"invalid\n%%EOF", {}, 400, "pdf_incomplete"),
+        (b"x", {"Content-Type": "text/plain"}, 415, "pdf_required"),
+        (b"x", {"X-NewPat-Report": "abc"}, 400, "pdf_metadata"),
+        (b"x", {"X-NewPat-Report": base64.b64encode(b"{}").decode()}, 400, "pdf_metadata"),
+    ):
+        actual, response = post(body, update)
+        assert actual == status and response["error"]["code"] == code
+    # The small-report RPC shares PDF validation with the binary upload. Its
+    # envelope carries application errors in a successful HTTP response.
+    for encoded in (None, "invalid!", base64.b64encode(b"%PDF-1.7\ntruncated").decode()):
+        request = {"id": 7, "method": "reports.save", "params": {
+            "run_id": "run", "case_id": "a" * 64, "kind": "summary", "data_base64": encoded}}
+        status, response = post(json.dumps(request), {"Content-Type": "application/json"}, route="api")
+        assert status == 200 and response["id"] == 7 and response["error"]["code"] == "pdf_incomplete"
     assert post(b"x", {"Origin": "https://example.test"})[0] == 403
-    assert post(b"x", {"Content-Type": "text/plain"})[0] == 415
-    assert post(b"x", {"X-NewPat-Report": "abc"})[0] == 400
     assert target.read_bytes() == pdf and app.host.save_file.call_count == 1

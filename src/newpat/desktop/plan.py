@@ -108,7 +108,10 @@ def _check_named_reference(entry, inputs, caller, language):
         for chromosome, position in read_snp_positions(inputs["snp_panel"], for_bed=True):
             check_window(chromosome, position - 1, position + 1)
     for _, path in inputs["samples"]:
-        checker.check_bam_reference(path, fasta, fai, lengths, exact_names=True, targets=targets)
+        # The host BAM reader cannot decode a CRAM dictionary. The engine
+        # validates it with samtools and the selected local FASTA before calling.
+        if path.suffix.lower() != ".cram":
+            checker.check_bam_reference(path, fasta, fai, lengths, exact_names=True, targets=targets)
 
 
 def _fetal_inputs(fetal, language, inputs, registered):

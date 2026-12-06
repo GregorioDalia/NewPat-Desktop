@@ -53,10 +53,10 @@ if(length(grep("out",args)) != 0) {
   error0 = c(error0,"out")
 }
 if(length(error0)>0) {
-  cat("\n\t # ERROR: These required arguments could not be found:\n")
-  cat(paste0("\t\t"),paste0(error0,collapse = ", "))
-  cat("\n")
-  quit()
+  cat("Missing required arguments:",
+      paste(error0, collapse = ", "),
+      "\n", file = stderr())
+  quit(save = "no", status = 2L)
 }
 
 dir.create(output, showWarnings = FALSE)
@@ -177,11 +177,11 @@ if (identical(Sys.getenv("NEWPAT_DNP_KEEP_PILEUP"), "1")) {
   if (!file.copy(pileup_path, "mpileup.txt", overwrite = FALSE)) stop("Cannot retain test pileup")
 }
 
-# read sample list, remove path and ".bam" extension in the name
+# Derive the same stable sample ID for BAM and CRAM input.
 read_samplelist <- function(bamlist_file) {
   list0<-scan(bamlist_file,character(),quiet=T)
-  list <- gsub("(.*/\\s*(.*$))", "\\2", list0)
-  samplelist<-gsub(".bam", "", list)
+  list <- basename(list0)
+  samplelist<-sub("\\.(bam|cram)$", "", list, ignore.case=TRUE)
   return(samplelist)
 }
 samplelist <- read_samplelist(bamlist)

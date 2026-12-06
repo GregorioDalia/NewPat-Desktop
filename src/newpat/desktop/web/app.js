@@ -95,9 +95,15 @@ async function pageBack(){
  if(state.view===page.view)window.scrollTo?.(0,page.scroll||0);
 }
 let requestId=0,draftRevision=0,draftLoadVersion=0,igvLoadVersion=0,renderGeneration=0,toastTimer,searchTimer,pollTimer,previousFocus=null,entryLoadVersion=0,runLoadVersion=0,tableLoadVersion=0;
+function responseError(payload,fallback){
+ if(typeof payload==='string')return new Error(payload);
+ const key='error.'+(payload?.code||'');
+ const translated=t(key);
+ return new Error(translated!==key?translated:(payload?.message||fallback));
+}
 async function rpc(method,params={}){
  const id=++requestId,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),method==='updates.download'?7200000:method==='environment.check'?600000:method==='references.register'?3600000:method.startsWith('dialog.')?600000:180000);
- try{const response=await fetch('../api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,method,params}),signal:controller.signal,credentials:'same-origin'});let message;try{message=await response.json()}catch{throw new Error(t('connectionError'))}if(message.error)throw new Error(typeof message.error==='string'?message.error:message.error.message||t('operationError'));if(!response.ok)throw new Error(t('connectionError'));return message.result??message;}catch(error){if(error.name==='AbortError'||error instanceof TypeError)throw new Error(t('connectionError'));throw error;}finally{clearTimeout(timer)}
+ try{const response=await fetch('../api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,method,params}),signal:controller.signal,credentials:'same-origin'});let message;try{message=await response.json()}catch{throw new Error(t('connectionError'))}if(message.error)throw responseError(message.error,t('operationError'));if(!response.ok)throw new Error(t('connectionError'));return message.result??message;}catch(error){if(error.name==='AbortError'||error instanceof TypeError)throw new Error(t('connectionError'));throw error;}finally{clearTimeout(timer)}
 }
 window.newpatRpc=rpc;
 function button(label,action,data={},kind='',ic=''){return `<button class="button ${kind}" data-action="${action}" ${Object.entries(data).map(([k,v])=>`data-${k}="${esc(v)}"`).join(' ')}>${ic?icon(ic):''}${esc(label)}</button>`}
@@ -141,8 +147,9 @@ async function loadReferenceEntries(){
  const result=await rpc('references.list',{language:L.language});
  if(version===referenceListVersion)referenceEntries=result.entries||[];
 }
-function activeTransfer(transfer){return ['downloading','unpacking','indexing'].includes(transfer?.status)}
+function activeTransfer(transfer){return ['downloading','unpacking','indexing','registering'].includes(transfer?.status)}
 function transferCaption(transfer){
+ if(transfer?.status==='registering')return t('registeringFasta');
  if(transfer?.status!=='downloading')return t(transfer?.status==='indexing'?'indexingFasta':'unpackingFasta');
  const mib=bytes=>format(bytes/1048576,0);
  const progress=transfer.total_bytes>0?mib(transfer.received_bytes)+' / '+mib(transfer.total_bytes):mib(transfer.received_bytes);
@@ -176,7 +183,7 @@ function renderReferencePicker(scope){
    ${unavailable?notice(t('savedReferenceUnavailable'),'warning'):''}
    <div class="actions">${button(t('registerFasta'),'reference-register',{scope,build},'small','archive')}${downloadButton}</div>
    ${details}${named&&!active?`<p class="help">${esc(t('ucscDownloadHelp'))}</p>`:''}
-   ${active?`<div class="actions"><span role="status" id="${scope}-fasta-transfer">${esc(transferCaption(transfer))}</span>${button(t('cancel'),'reference-cancel',{scope,build},'quiet small','stop')}</div>`:''}
+   ${active?`<div class="actions"><span role="status" id="${scope}-fasta-transfer">${esc(transferCaption(transfer))}</span>${transfer.status==='registering'?'':button(t('cancel'),'reference-cancel',{scope,build},'quiet small','stop')}</div>`:''}
    ${transfer?.status==='failed'?notice(transfer.error||t('referenceDownloadFailed'),'error'):''}</div>`;
  }
  return `<div class="reference-chooser section-gap">${selector}<div class="${build==='file'?'form-row':'reference-files'}">${body}</div></div>`;
@@ -225,11 +232,13 @@ async function referenceAction(name,{scope,build}){
  }
  if(build==='custom')return;
  const cancel=name==='reference-cancel';
+ const previous=referenceReceivers.get(build);
  const result=await rpc(cancel?'references.download_cancel':'references.download',cancel?{build}:{build,language:L.language});
- if(!cancel&&activeTransfer(result))referenceReceivers.set(build,{scope,form,token});
+ const keepSelection=!cancel||(['registering','ready'].includes(result.status)&&previous?.scope===scope&&previous.form===form);
+ if(keepSelection&&activeTransfer(result))referenceReceivers.set(build,{scope,form,token});
  else referenceReceivers.delete(build);
  await updateReferenceTransfer(build,result,scope);
- if(!cancel&&result.status==='ready'&&result.entry&&activeReferenceSelection(scope,form,token)){setRegisteredReference(scope,result.entry);render()}
+ if(keepSelection&&result.status==='ready'&&result.entry&&activeReferenceSelection(scope,form,token)){setRegisteredReference(scope,result.entry);render()}
 }
 async function pollReferenceDownloads(){
  for(const [build,last] of referenceDownloads){
@@ -277,7 +286,7 @@ function profileSettings(name){
  for(const [module,values] of Object.entries(source.scientific_settings||{})){
   if(scientific[module])Object.assign(scientific[module],values);
  }
- const execution={input_hashes:'auto',execution_mode:'auto',cpus:null,memory_mb:null,pids_limit:null,max_workers:null,dnp_block_mib:32,dnp_block_loci:64,performance_diagnostics:false,...source.execution};
+ const execution={...state.boot.execution_defaults,...source.execution};
  return {scientific_settings:scientific,execution};
 }
 function blankDraft(profile=state.baseline?.default_profile||''){
@@ -330,12 +339,22 @@ function selectedModules(){return [...new Set([...(state.draft.caller==='tables'
 function invalidate(){++draftRevision;state.preview=null;state.error=''}
 function setPath(key,value){const [root,a,b]=key.split('.');if(root==='reference'){state.draft.reference=value;delete state.draft.reference_id;delete state.draft.reference_genome}else if(root==='resource')state.draft.resources[a][b]=value;else if(root==='preference')state.preferences[a]=value;else if(root==='igv-reference'){++igvLoadVersion;state.igv.reference[a]=value;for(const field of ['index_sha256','fasta_sha256','gzi_sha256','historical_identity_incomplete','build'])delete state.igv.reference[field];referenceForm('igv').build='file';if(a==='fasta'){state.igv.reference.index='';delete state.igv.reference.compressedIndex}}else if(root==='igv-track'){state.igv.tracks[Number(a)][b]=value;if(b==='path')state.igv.tracks[Number(a)].index=''}else if(root==='cutoff')state.draft.resources[a].cpi_cutoffs[Number(b)].path=value;invalidate()}
 async function choosePath(key,filter='all',multiple=false){
- const extensions={bam:['bam'],pileup:['txt','tsv','pileup'],table:['txt','tsv','csv'],reference:['fa','fasta','fna'],'igv-reference':['fa','fasta','fna','gz','bgz'],fai:['fai'],bai:['bai','csi'],crai:['crai'],tabix:['tbi','csi'],index:['fai','bai','crai','csi','tbi'],alignment:['bam','cram','vcf','bed','gff','gff3','gtf','bw','bigwig','bb','bigbed','wig','bedgraph','seg','gz','bgz'],all:['*']}[filter]||['*'];
+ const extensions={bam:['bam','cram'],pileup:['txt','tsv','pileup'],table:['txt','tsv','csv'],fai:['fai'],bai:['bai','csi'],crai:['crai'],tabix:['tbi','csi'],index:['fai','bai','crai','csi','tbi'],alignment:['bam','cram','vcf','bed','gff','gff3','gtf','bw','bigwig','bb','bigbed','wig','bedgraph','seg','gz','bgz'],all:['*']}[filter]||['*'];
  const draft=state.draft,revision=draftRevision,draftField=!!key&&/^(reference$|resource\.|cutoff\.)/.test(key);
- const igvForm=key?.startsWith('igv-reference.')?referenceForm('igv'):null,igvToken=igvForm?.token;
- const current=()=>(!draftField||draft===state.draft&&revision===draftRevision)&&(!igvForm||activeReferenceSelection('igv',igvForm,igvToken));
+ const scope=key==='reference'?'new':key?.startsWith('igv-reference.')?'igv':null;
+ const form=scope?referenceForm(scope):null,token=form?++form.token:null;
+ const current=()=>(!draftField||draft===state.draft&&revision===draftRevision)&&(!scope||activeReferenceSelection(scope,form,token));
  try{
-  const result=await rpc('dialog.open',{kind:filter==='directory'?'directory':'files',directory:filter==='directory',multiple,title:t('browse'),filters:[{name:t('selectedFile'),extensions}]});
+  const referencePicker=filter==='reference'||filter==='igv-reference';
+  const result=referencePicker?await rpc('references.register',{direct:true,build:'custom',language:L.language}):
+   await rpc('dialog.open',{kind:filter==='directory'?'directory':'files',directory:filter==='directory',multiple,title:t('browse'),filters:[{name:t('selectedFile'),extensions}]});
+  if(referencePicker&&result.entry){
+   await loadReferenceEntries();
+   if(!current())return [];
+   form.build='custom';
+   setRegisteredReference(scope,result.entry);
+   return [result.entry.fasta];
+  }
   if(!current())return[];const paths=Array.isArray(result)?result:result?.paths||[];if(!paths.length)return[];if(key)setPath(key,paths[0]);return paths;
  }catch(error){if(current())throw error;return[]}
 }
@@ -523,7 +542,56 @@ function choiceLabel(v){return {all:t('allCompatible'),other_allele:t('heterozyg
 function displayValue(v){if(v==null)return t('unspecified');if(typeof v==='boolean')return t(v?'yes':'no');if(Array.isArray(v))return v.join(', ');if(typeof v==='object')return JSON.stringify(v);return String(v??'')}
 function parameterRows(module,scope='draft',readonly=false,all=false){const w=state.settings[module],values=scope==='defaults'?(state.preferences.scientific_settings?.[module]||{}):state.draft.scientific_settings[module];const entries=Object.entries(w.parameters||{}).filter(([key,def])=>parameterVisible(module,key,all)&&(state.view!=='catalog'||[L.field(key),L.description(key,def),t(phase(key))].join(' ').toLowerCase().includes(state.catalogSearch.toLowerCase())));const groups=[...new Set(entries.map(([k])=>phase(k)))];return groups.map(group=>`<section class="parameter-group"><h3>${t(group)}</h3>${entries.filter(([k])=>phase(k)===group).map(([key,def])=>{const value=values?.[key]??def.default;const attrs=`data-parameter="${module}|${key}|${scope}"`;return `<div class="parameter-row"><div><h3>${esc(L.field(key))}</h3><p>${esc(L.description(key,def))}</p><dl class="parameter-meta">${[[t('defaultValue'),key==='excluded_flags'?archivedFlagNames(def.default):def.choices?choiceLabel(def.default):displayValue(def.default)],[t('allowed'),range(def)],[t('unit'),parameterUnit(def.unit)]].filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div><div class="parameter-value">${readonly?`<b>${esc(key==='excluded_flags'?archivedFlagNames(value):def.choices?choiceLabel(value):displayValue(value))}</b>`:def.type==='boolean'?`<label class="check-row"><input type="checkbox" ${attrs} ${value?'checked':''}><span>${t('enabled')}</span></label>`:def.choices?`<select class="input" ${attrs} aria-label="${esc(L.field(key))}">${def.choices.map(v=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(choiceLabel(v))}</option>`).join('')}</select>`:`<input class="input" type="number" ${attrs} value="${esc(value)}" ${def.minimum!==undefined?`min="${def.minimum}"`:''} ${def.maximum!==undefined?`max="${def.maximum}"`:''} ${def.nullable?`placeholder="${esc(t('unspecified'))}"`:''} step="${def.type==='integer'?'1':'any'}" aria-label="${esc(L.field(key))}">`}${!readonly?button(t('reset'),'reset-param',{module,key,scope},'quiet small'):''}</div></div>${key==='excluded_flags'&&!readonly?flagsEditor(module,value,scope):''}`}).join('')}</section>`).join('')}
 function flagsEditor(module,value,scope){const flags=[[4,'Non allineate','Unmapped'],[8,'Compagno non allineato','Unmapped mate'],[256,'Allineamenti secondari','Secondary alignments'],[512,'Controllo qualità non superato','Failed quality control'],[1024,'Duplicati','Duplicates'],[2048,'Allineamenti supplementari','Supplementary alignments']];return `<details class="disclosure"><summary>${L.field('excluded_flags')}</summary><div class="details-body flags">${flags.map(([bit,it,en])=>`<label><input type="checkbox" data-flag="${module}|${bit}|${scope}" ${(Number(value)&bit)?'checked':''}>${esc(L.language==='en'?en:it)}</label>`).join('')}</div></details>`}
-function executionFields(execution,scope='draft'){return `<p class="help">${t('executionHelp')}</p><div class="execution-grid section-gap">${select(t('mode'),scope+'-execution-mode',[['auto',t('automatic')],['serial',t('serial')]],execution.execution_mode||'auto',`data-execution="execution_mode|${scope}"`)}${[['max_workers','maxWorkers',1,1024],['cpus','cpuLimit',.1,1024],['memory_mb','memoryLimit',128,1048576],['pids_limit','processLimit',16,1048576],['dnp_block_mib','blockSize',1,4096],['dnp_block_loci','blockLoci',1,1000000]].filter(([key])=>scope!=='draft'||!key.startsWith('dnp_block_')||callerRuns('DNP')).map(([k,label,min,max])=>input(t(label),scope+'-'+k,execution[k]??'',`type="number" min="${min}" max="${max}" step="${k==='cpus'?'any':'1'}" data-execution="${k}|${scope}" placeholder="${t('automatic')}"`)).join('')}${select(t('hashes'),scope+'-input-hashes',[['auto',t('automatic')],['full',t('fullHashes')]],execution.input_hashes||'auto',`data-execution="input_hashes|${scope}"`)}</div>${scope==='draft'?`<label class="check-row section-gap"><input type="checkbox" data-execution="performance_diagnostics|${scope}" ${execution.performance_diagnostics?'checked':''}><span>${t('diagnostics')}</span></label>`:''}`}
+const resourceFields=[
+ ['cpus','cpuLimit',0,1024],['memory_mb','memoryLimit',128,1048576],['max_workers','maxWorkers',1,1024],
+ ['dnp_pileup_workers','dnpPileupWorkers',1,1024],['dnp_r_workers','dnpRWorkers',1,1024],
+ ['pids_limit','processLimit',16,1048576],['dnp_block_mib','blockSize',1,4096],['dnp_block_loci','blockLoci',1,1000000],
+];
+const manualResourceEditors=new WeakSet();
+function autoResourceValues(execution){
+ const budget=state.environment?.automatic_analysis_budget;
+ const defaults=state.boot.execution_defaults||{};
+ return {cpus:budget?.cpu_limit,memory_mb:budget?.memory_capacity_mib,
+  max_workers:execution.execution_mode==='serial'?1:budget?.reason==='capacity-unavailable'?null:budget?.worker_ceiling,
+  pids_limit:null,dnp_block_mib:defaults.dnp_block_mib,dnp_block_loci:defaults.dnp_block_loci};
+}
+function customResources(execution){
+ const defaults=state.boot.execution_defaults||{};
+ return manualResourceEditors.has(execution)||resourceFields.some(([key])=>
+  execution[key]!=null&&execution[key]!==defaults[key]);
+}
+function switchResourceMode(execution,manual){
+ const automatic=autoResourceValues(execution),defaults=state.boot.execution_defaults||{};
+ for(const [key,,min,max] of resourceFields){
+  const v=automatic[key];
+  execution[key]=manual&&Number.isFinite(v)&&v>0&&v>=min&&v<=max?v:(defaults[key]??null);
+ }
+ if(manual)manualResourceEditors.add(execution);else manualResourceEditors.delete(execution);
+}
+function redrawResourceEditor(target){
+ const expanded=target.closest?.('details')?.open;
+ render();
+ const input=target.id&&$(target.id);
+ if(expanded&&input?.closest?.('details'))input.closest('details').open=true;
+ input?.focus?.({preventScroll:true});
+}
+function executionFields(execution,scope='draft'){
+ const it=L.language==='it',manual=customResources(execution),automatic=autoResourceValues(execution);
+ const mode=select(it?'Profilo risorse':'Resource profile',scope+'-resource-mode',
+  [['auto',t('automatic')],['manual',it?'Manuale':'Manual']],manual?'manual':'auto',`data-resource-mode="${scope}"`);
+ const fields=resourceFields.filter(([key])=>scope!=='draft'||!key.startsWith('dnp_')||callerRuns('DNP'));
+ const limits=fields.map(([key,label,min,max])=>{
+  const value=manual?execution[key]:automatic[key];
+  const phaseLimit=key==='dnp_pileup_workers'||key==='dnp_r_workers';
+  const empty=phaseLimit?(it?'Calcolato sui dati della fase':'Calculated from phase inputs'):key==='pids_limit'?(it?'Nessun limite aggiuntivo':'No additional limit'):
+   (manual?t('automatic'):(it?'Disponibile all’avvio del motore':'Available when the engine starts'));
+  const minimum=key==='cpus'?'0.000000001':min;
+  const attrs=manual?`type="number" min="${minimum}" max="${max}" step="${key==='cpus'?'any':'1'}" data-execution="${key}|${scope}"`:'readonly';
+  return input(t(label),scope+'-'+key,value??(!manual&&phaseLimit&&execution.execution_mode==='serial'?1:''),`${attrs} placeholder="${esc(empty)}"`);
+ }).join('');
+ const help=it?'CPU, memoria e processi indicano i limiti prima della ripartizione tra esperimenti. Il motore sceglie i processi di ogni fase in base ai dati e alle risorse assegnate.':'CPU, memory and workers are ceilings before sharing between experiments. The engine selects workers for each phase from its data and the assigned resources.';
+ return `<p class="help">${esc(help)}</p><div class="execution-grid section-gap">${mode}${select(t('mode'),scope+'-execution-mode',[['auto',t('automatic')],['serial',t('serial')]],execution.execution_mode||'auto',`data-execution="execution_mode|${scope}"`)}${limits}${select(t('hashes'),scope+'-input-hashes',[['auto',t('automatic')],['full',t('fullHashes')]],execution.input_hashes||'auto',`data-execution="input_hashes|${scope}"`)}</div>${scope==='draft'?`<label class="check-row section-gap"><input type="checkbox" data-execution="performance_diagnostics|${scope}" ${execution.performance_diagnostics?'checked':''}><span>${t('diagnostics')}</span></label>`:''}`;
+}
 function profileOptions(preferences){
  const names=Object.keys(preferences?.parameter_profiles||{}).sort((a,b)=>a.localeCompare(b,L.language));
  return [['',t('personalDefaults')],...names.map(name=>[name,name])];
@@ -890,7 +958,7 @@ function renderArchivedSettings(run){
   }).join('');
   return `<details class="disclosure" open><summary>${esc(label)}</summary><div class="details-body"><dl class="detail-values">${parameters}</dl>${constants?`<details class="disclosure"><summary>${t('constants')} · ${t('readOnly')}</summary><div class="details-body">${constants}</div></details>`:''}</div></details>`
  }).join('');
- const executionLabels={input_hashes:'hashes',cpus:'cpuLimit',memory_mb:'memoryLimit',pids_limit:'processLimit',performance_diagnostics:'diagnostics',execution_mode:'mode',max_workers:'maxWorkers',dnp_block_mib:'blockSize',dnp_block_loci:'blockLoci'};
+ const executionLabels={input_hashes:'hashes',cpus:'cpuLimit',memory_mb:'memoryLimit',pids_limit:'processLimit',performance_diagnostics:'diagnostics',execution_mode:'mode',max_workers:'maxWorkers',dnp_block_mib:'blockSize',dnp_block_loci:'blockLoci',dnp_pileup_workers:'dnpPileupWorkers',dnp_r_workers:'dnpRWorkers'};
  const execution=Object.entries(run.execution||{}).filter(([key])=>!key.startsWith('dnp_block_')||(run.modules||[]).includes('dnp-call')).map(([key,value])=>{
   const label=executionLabels[key]?t(executionLabels[key]):L.field(key),rendered=value===null?t('automatic'):value==='auto'?t('automatic'):value==='serial'?t('serial'):key==='input_hashes'&&value==='full'?t('fullHashes'):displayValue(value);
   return `<div><dt>${esc(label)}</dt><dd>${esc(rendered)}</dd></div>`
@@ -927,7 +995,7 @@ function constantValue(module,key,entry){const nr=sub('n','REF'),na=sub('n','ALT
 function constantDescription(key,entry){if(key==='missing_result'&&entry.value==='NA')return t('missingResultHelp');if(key==='population_frequencies')return t('frequencyDomain');if(L.language!=='en')return entry.description||'';return {classification_rule:'All three ratios must satisfy the criteria for the same classification. Missing ratios or conflicting criteria give an undetermined result.',het_het_pi:'For a heterozygous mother and child, PI equals 1 when the two population frequencies sum to 1.',ploidy:'Diploid model; changing ploidy requires a different scientific model.',allele_alphabet:'Alleles supported by this model.',phred_offset:'Phred+33 quality encoding, not a quality threshold.',phred_error_probability:'Definition of the conversion from Phred quality to error probability.',genotypes:'Diploid states in the biallelic model.',likelihood_log_base:'Likelihoods are sums of natural logarithms, not normalized probabilities.',other_filter_comparison:'Comparison used at the other-read threshold.',indel_policy:'Applies to the complete observation window.',window_bases:'The site plus one flanking base on each side.',count_ratio:'REF fraction among REF and ALT observations only.',likelihood_quality:'Flanking bases determine whether a complete window exists.',likelihood_formula:'The called genotype maximizes the likelihood of REF and ALT observations.',other_fraction_denominator:'All REF, ALT and other observations.',site_contamination:'Unexpected reads divided by REF and ALT reads at each informative site.',sample_contamination:'Arithmetic mean of retained per-site contamination estimates.',one_site_sd:'Sample standard deviation is undefined with a single informative site.',heterozygous_transmission:'Mendelian transmission from a heterozygous father.',homozygous_transmission:'Mendelian transmission from a homozygous father.',log_cpi_base:'Base of the logarithm reported for the Combined Paternity Index.',pi_formula:'Paternal transmission probability, or the mismatch error probability, divided by the population frequency of the obligatory allele.',fetal_fraction_formula:'Median of twice the fetal read fraction at informative sites.',maternal_selection:'The postnatal model selects homozygous maternal sites.',curve_threshold_semantics:'The curve threshold is evaluated after the initial support filter.'}[key]||''}
 function renderCatalog(){const modules=Object.keys(state.settings).filter(m=>state.catalogModule==='all'||state.catalogModule===m);return heading(t('catalog'),state.catalogDefaults?t('preferencesHelp'):'',state.catalogDefaults?button(t('savePreferences'),'save-preferences',{},'primary','check'):'')+`<section class="panel"><div class="panel-body"><div class="toolbar"><input id="catalog-search" class="input stretch" placeholder="${t('parameterSearch')}" aria-label="${t('search')}" value="${esc(state.catalogSearch)}" data-search="catalog">${select(t('analysis'),'catalog-module',[['all',t('all')],...Object.keys(state.settings).map(m=>[m,moduleName(m)])],state.catalogModule,'data-field="catalogModule"')}${select(t('catalog'),'catalog-type',[['parameters',t('parameters')],['constants',t('constants')]],state.catalogType,'data-field="catalogType"')}</div>${modules.map(m=>{const content=state.catalogType==='parameters'?parameterRows(m,state.catalogDefaults?'defaults':'draft',!state.catalogDefaults,true):Object.entries(state.settings[m].constants).filter(([key,p])=>[constantLabel(key,p),constantDescription(key,p)].join(' ').toLowerCase().includes(state.catalogSearch.toLowerCase())).map(([key,p])=>`<div class="parameter-row"><div><h3>${esc(constantLabel(key,p))}</h3><p>${esc(constantDescription(key,p))}</p>${constantValue(m,key,p)}</div><div><span class="badge neutral">${t(key==='population_frequencies'?'inputConstraint':'readOnly')}</span></div></div>`).join('');return content?`<section class="parameter-group"><h2>${moduleName(m)}</h2>${content}</section>`:''}).join('')}</div></section>`}
 function renderPreferences(){const p=state.preferences;return heading(t('settings'),t('preferencesHelp'),button(t('savePreferences'),'save-preferences',{},'primary','check'))+`<div class="grid two-columns"><section class="panel"><div class="panel-header"><h2>${t('dataDirectory')}</h2></div><div class="panel-body">${fileField(t('dataDirectory'),'preference.data_dir',p.data_dir||state.boot.layout.data_dir,'directory')}<div class="section-gap">${fileField(t('runsDirectory'),'preference.runs_dir',p.runs_dir||state.boot.layout.runs_dir,'directory')}</div><div class="divider"></div><h3>${t('scientificDefaults')}</h3>${select(t('defaultProfile'),'default-profile',profileOptions(p),p.default_profile||'','data-preference="default_profile"')}<p class="help">${t('profileLocation')}</p><div class="actions section-gap">${button(t('editDefaults'),'edit-defaults',{},'','catalog')}</div></div></section><section class="panel"><div class="panel-header"><h2>${t('updates')}</h2></div><div class="panel-body">${select(t('updateChannel'),'update-channel',[['stable',t('stable')],['testing',t('testing')]],p.update_channel,'data-preference="update_channel"')}<label class="check-row section-gap"><input type="checkbox" data-preference="check_updates_on_startup" ${p.check_updates_on_startup?'checked':''}><span>${t('checkStartup')}</span></label><div class="divider"></div><div class="settings-row"><div><b>${t('motion')}</b><p>${t('motionHelp')}</p></div><input aria-label="${t('motion')}" type="checkbox" data-field="motion" ${state.motion?'checked':''}></div></div></section></div><section class="panel section-gap"><div class="panel-header"><h2>${t('execution')}</h2></div><div class="panel-body">${executionFields(p.execution||{},'defaults')}</div></section>`}
-function renderResources(){const s=state.environment||{},runtime=s.runtime||{};const rows=[[L.language==='it'?'Computer':'Computer',s.host],[L.language==='it'?'Ambiente · configurazione salvata':'Environment · saved configuration',runtime.configured],[L.language==='it'?'Ambiente · risorse effettive':'Environment · effective resources',runtime.effective],[L.language==='it'?'Limiti delle analisi':'Analysis limits',s.container]];return `<table class="table"><thead><tr><th>${t('environment')}</th><th>CPU</th><th>RAM · MiB</th></tr></thead><tbody>${rows.map(([label,v])=>`<tr><td>${esc(label)}</td><td>${format(v?.cpus,2)}</td><td>${format(v?.memory_mib,0)}</td></tr>`).join('')}</tbody></table>${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}${s.backend==='wsl'?notice(L.language==='it'?'RAM e CPU di WSL2 sono condivise con tutte le distribuzioni WSL2 dell’utente.':'WSL2 memory and CPU limits are shared by all WSL2 distributions for this user.','warning'):''}${['wsl','lima'].includes(s.backend)?`<div class="form-row">${input(t('memoryLimit'),'runtime-memory',state.runtimeMemory??runtime.configured?.memory_mib??'','type="number" min="128" data-field="runtimeMemory"')}${input(t('cpuLimit'),'runtime-cpus',state.runtimeCpus??runtime.configured?.cpus??'','type="number" min="1" data-field="runtimeCpus"')}</div>${button(t('previewResources'),'preview-resources',{},'','settings')}`:''}`}
+function renderResources(){const s=state.environment||{},runtime=s.runtime||{};const rows=[[L.language==='it'?'Computer':'Computer',s.host],[L.language==='it'?'Ambiente · configurazione salvata':'Environment · saved configuration',runtime.configured],[L.language==='it'?'Ambiente · risorse effettive':'Environment · effective resources',runtime.effective],[L.language==='it'?'Profilo automatico delle analisi':'Automatic analysis profile',{cpus:s.automatic_analysis_budget?.cpu_limit,memory_mib:s.automatic_analysis_budget?.memory_capacity_mib}],[L.language==='it'?'Limiti personalizzati delle analisi':'Custom analysis limits',s.container]];return `<table class="table"><thead><tr><th>${t('environment')}</th><th>CPU</th><th>RAM · MiB</th></tr></thead><tbody>${rows.map(([label,v])=>`<tr><td>${esc(label)}</td><td>${format(v?.cpus,2)}</td><td>${format(v?.memory_mib,0)}</td></tr>`).join('')}</tbody></table>${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}${s.backend==='wsl'?notice(L.language==='it'?'RAM e CPU di WSL2 sono condivise con tutte le distribuzioni WSL2 dell’utente.':'WSL2 memory and CPU limits are shared by all WSL2 distributions for this user.','warning'):''}${['wsl','lima'].includes(s.backend)?`<details class="disclosure"><summary>${esc(L.language==='it'?'Modifica i limiti dell’ambiente virtuale':'Edit virtual environment limits')}</summary><div class="details-body"><div class="form-row">${input(t('memoryLimit'),'runtime-memory',state.runtimeMemory??runtime.configured?.memory_mib??runtime.effective?.memory_mib??'','type="number" min="128" data-field="runtimeMemory"')}${input(t('cpuLimit'),'runtime-cpus',state.runtimeCpus??runtime.configured?.cpus??runtime.effective?.cpus??'','type="number" min="1" data-field="runtimeCpus"')}</div>${button(t('previewResources'),'preview-resources',{},'','settings')}</div></details>`:''}`}
 function renderInstallation(){const s=state.installation;if(!s)return '';const items=[...(s.runtimes||[]),...(s.cache||[])];return `<details class="disclosure"><summary>${L.language==='it'?'Installazione e spazio':'Installation and storage'}</summary><div class="details-body">${items.map(item=>`<div class="settings-row"><div><b>${esc(item.name)}</b><p>${format(item.size_bytes/1024/1024,1)} MiB · ${esc(item.reason||'')}</p><p class="path">${esc(item.path)}</p></div>${item.removable?button(t('remove'),'maintain',{operation:'cleanup',target:item.id},'danger small'):''}</div>`).join('')}${s.recovery?.reason?`<p class="help section-gap">${esc(s.recovery.reason)}</p>`:''}${s.recovery?.recoverable?button(L.language==='it'?'Ripara / riprendi preparazione':'Repair / resume setup','maintain',{operation:'recover',target:s.recovery.id},'','settings'):''}${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}</div></details>`}
 function renderUpdate(){
  const u=state.update, check=button(t('checkUpdates'),'check-updates',{},'','activity');
@@ -972,7 +1040,7 @@ function renderIGV(){
  const v=state.igv,loaded=v.loadedSources,dirty=v.loaded&&JSON.stringify({reference:v.reference,tracks:v.tracks})!==JSON.stringify({reference:loaded?.reference,tracks:loaded?.tracks});
  const infoLabel=esc(t('igvAbout'));
  const header=`<div class="page-heading"><div><div class="igv-title"><h1>${esc(t('igv'))}</h1><button type="button" class="button igv-info" data-action="igv-about" title="${infoLabel}" aria-label="${infoLabel}">${icon('info')}</button></div><p>${esc(t('igvHelp'))}</p></div></div>`;
- return header+(v.reference?.historical_identity_incomplete?notice(t('historicalReferenceUnverified'),'warning'):'')+`<details class="panel igv-sources" ${v.loaded?'':'open'}><summary>${t('igvFiles')}${v.loaded?` · ${esc(basename(loaded?.reference?.fasta))} · ${loaded?.tracks?.length||0} ${t('tracks').toLowerCase()}`:''}</summary><div class="panel-body"><h2>${t('igvReferenceStep')}</h2><p class="help section-gap">${t('igvReferenceHelp')}</p>${renderReferencePicker('igv')}<div class="section-title"><h2>${t('igvTracksStep')}</h2>${button(t('addTrack'),'igv-add-track',{},'small','plus')}</div><p class="help">${t('igvTrackHelp')}</p>${v.tracks.map((track,i)=>`<div class="igv-track">${input(t('name'),'track-name-'+i,track.name,`data-track-name="${i}"`)}${fileField(t('alignment'),`igv-track.${i}.path`,track.path,'alignment')}${fileField(t(trackIndexFilter(track.path)==='crai'?'cramIndex':trackIndexFilter(track.path)==='tabix'?'annotationIndex':'alignmentIndex'),`igv-track.${i}.index`,track.index,trackIndexFilter(track.path))}${button(t('removeTrack'),'igv-remove-track',{index:i},'quiet small','close')}</div>`).join('')}<div class="actions section-gap">${button(t(v.loaded?'reloadGenome':'loadGenome'),'igv-load',{},'primary','igv')}<span class="help">${t('igvMissing')}</span></div></div></details>${dirty?notice(t('igvUnapplied'),'warning'):''}<section id="igv-navigation" class="panel igv-navigation section-gap" aria-label="${t('igvNavigation')}">${renderIgvNavigation()}</section><div id="igv-container" class="igv-container section-gap">${empty(t('igvNotLoaded'))}</div>`;
+ return header+(v.reference?.historical_identity_incomplete?notice(t('historicalReferenceUnverified'),'warning'):'')+`<details class="panel igv-sources" ${v.loaded?'':'open'}><summary>${t('igvFiles')}${v.loaded?` · ${esc(basename(loaded?.reference?.fasta))} · ${loaded?.tracks?.length||0} ${t('tracks').toLowerCase()}`:''}</summary><div class="panel-body"><h2>${t('igvReferenceStep')}</h2><p class="help section-gap">${t('igvReferenceHelp')}</p>${renderReferencePicker('igv')}<div class="section-title"><h2>${t('igvTracksStep')}</h2>${button(t('addTrack'),'igv-add-track',{},'small','plus')}</div><p class="help">${t('igvTrackHelp')}</p>${v.tracks.map((track,i)=>`<div class="igv-track">${input(t('name'),'track-name-'+i,track.name,`data-track-name="${i}"`)}${fileField(t('alignment'),`igv-track.${i}.path`,track.path,'alignment')}${trackIndexFilter(track.path)==='bai'?'':fileField(t(trackIndexFilter(track.path)==='crai'?'cramIndex':'annotationIndex'),`igv-track.${i}.index`,track.index,trackIndexFilter(track.path))}${button(t('removeTrack'),'igv-remove-track',{index:i},'quiet small','close')}</div>`).join('')}<div class="actions section-gap">${button(t(v.loaded?'reloadGenome':'loadGenome'),'igv-load',{},'primary','igv')}<span class="help">${t('igvMissing')}</span></div></div></details>${dirty?notice(t('igvUnapplied'),'warning'):''}<section id="igv-navigation" class="panel igv-navigation section-gap" aria-label="${t('igvNavigation')}">${renderIgvNavigation()}</section><div id="igv-container" class="igv-container section-gap">${empty(t('igvNotLoaded'))}</div>`;
 }
 function render(){if(!state.boot)return;curveViews.clear();const existingIgv=state.view==='igv'&&state.igv.loaded?$('igv-container'):null;renderGeneration++;$('navigation').innerHTML=nav.map((key,i)=>`${i===5?'<div class="nav-divider"></div>':''}<button class="nav-button ${state.view===key?'active':''}" data-action="navigate" data-view="${key}" ${state.view===key?'aria-current="page"':''}>${icon(key)}<span>${t(key)}</span></button>`).join('');$('breadcrumb').textContent='NewPat / '+t(state.view);$('page-back').hidden=state.view==='home';$('version').textContent=state.boot.version;$('language-'+L.language).checked=true;document.querySelectorAll('[data-text]').forEach(el=>el.textContent=t(el.dataset.text));$('job-indicator').textContent=activityIndicator(state.jobs);$('main').innerHTML=({home:renderHome,new:renderNew,archive:renderArchive,activity:renderActivity,catalog:renderCatalog,settings:renderPreferences,environment:renderEnvironment,igv:renderIGV}[state.view]||renderHome)();if(existingIgv){$('igv-container').replaceWith(existingIgv);window.NewPatIGV?.resize?.()}}
 function refreshPreservingInput(id){const inputElement=$(id),start=inputElement?.selectionStart,value=inputElement?.value;render();const next=$(id);if(next){next.focus();if(typeof start==='number'&&next.setSelectionRange)next.setSelectionRange(start,start)}}
@@ -1018,7 +1086,9 @@ async function chooseReport(){
  if(!current())return;
  let notes=(result.notes||[]).map(message=>notice(message,'warning')).join('');
  if(!result.cases.length){modal(t('exportReport'),`<p>${t('noReportResults')}</p>`+notes);return}
- const selected=entry&&result.cases.find(item=>item.file_id===entry.file_id&&(item.row_number??null)===(entry.row_number??null));
+ const selected=entry&&result.cases.find(item=>item.file_id===entry.file_id&&(item.row_number??null)===(entry.row_number??null)
+   &&item.family_context?.step_id===entry.family_context?.step_id&&item.family_context?.id===entry.family_context?.id
+   &&item.family_context?.role===entry.family_context?.role);
  if(entry&&!selected)notes=notice(t('reportEntryUnavailable'),'warning')+notes;
  const resultField=reportResultFields(result.cases,selected,!entry);
  const formatField=`<fieldset id="report-kind" class="choice-fieldset"><legend>${t('reportFormat')}</legend><div class="form-row">
@@ -1046,7 +1116,7 @@ async function storeReportPdf(selection,pdf){
  const response=await fetch('../report-pdf',{method:'POST',credentials:'same-origin',headers:{
   'Content-Type':'application/pdf','X-NewPat-Report':header},body:new Blob(parts,{type:'application/pdf'})});
  const message=await response.json();
- if(!response.ok||message.error)throw new Error(message.error?.message||t('connectionError'));
+ if(!response.ok||message.error)throw responseError(message.error,t('connectionError'));
  return message.result;
 }
 async function addReportIgv(bundle,selection,current,signal){
@@ -1126,7 +1196,7 @@ async function openFile(id,offset=0){
   if(generation===runLoadVersion)modal(file.label||file.name,`<p class="help">${t('pdfFallback')}</p><iframe class="pdf-preview" src="${esc(safeLocalUrl(info.url))}" title="${esc(file.label||file.name)}"></iframe>`,button(t('download'),'export-file',{id},'','download'),'close-modal');
  }
 }
-async function navigate(view,{remember=true,keepRun=false}={}){if(!nav.includes(view))return;clearTimeout(archiveSearchTimer);++archiveListVersion;if(remember&&(view!==state.view||view==='archive'&&state.run&&!keepRun))rememberPage();if(view==='home')pageTrail.length=0;if(view!=='activity')visibleLogs.clear();++runLoadVersion;++entryLoadVersion;++tableLoadVersion;if(state.view==='igv'&&view!=='igv'){++igvLoadVersion;igvNavigationUnsubscribe?.();igvNavigationUnsubscribe=null;window.NewPatIGV?.dispose();state.igv.loaded=false}state.error='';state.view=view;if(view==='archive'&&!keepRun){state.run=null;state.archiveListing=null}render();$('main').focus();try{if(['home','archive'].includes(view)){await refreshVisibleRuns()}else if(view==='activity'){const jobs=await rpc('jobs.list',{include_logs:false});state.jobs=jobs.jobs||jobs;if(state.view===view)render()}else if(view==='new'||view==='igv'){await loadReferenceEntries();if(state.view===view)render()}else if(view==='environment'){const results=await Promise.allSettled([rpc('resources.get'),rpc('installation.get')]);if(results[0].status==='fulfilled')state.environment=results[0].value;else showError(results[0].reason);if(results[1].status==='fulfilled')state.installation=results[1].value;if(state.view===view)render()}}catch(error){showError(error)}}
+async function navigate(view,{remember=true,keepRun=false}={}){if(!nav.includes(view))return;clearTimeout(archiveSearchTimer);++archiveListVersion;if(remember&&(view!==state.view||view==='archive'&&state.run&&!keepRun))rememberPage();if(view==='home')pageTrail.length=0;if(view!=='activity')visibleLogs.clear();++runLoadVersion;++entryLoadVersion;++tableLoadVersion;if(state.view==='igv'&&view!=='igv'){++igvLoadVersion;igvNavigationUnsubscribe?.();igvNavigationUnsubscribe=null;window.NewPatIGV?.dispose();state.igv.loaded=false}state.error='';state.view=view;if(view==='archive'&&!keepRun){state.run=null;state.archiveListing=null}render();$('main').focus();try{if(['home','archive'].includes(view)){await refreshVisibleRuns()}else if(view==='activity'){const jobs=await rpc('jobs.list',{include_logs:false});state.jobs=jobs.jobs||jobs;if(state.view===view)render()}else if(['new','settings','igv'].includes(view)){const reads=[];if(view!=='settings')reads.push(loadReferenceEntries());if(view!=='igv')reads.push(rpc('resources.get').then(snapshot=>{if(state.view===view)state.environment=snapshot}).catch(()=>{if(state.view===view)state.environment=null}));await Promise.all(reads);if(state.view===view)render()}else if(view==='environment'){const results=await Promise.allSettled([rpc('resources.get'),rpc('installation.get')]);if(results[0].status==='fulfilled')state.environment=results[0].value;else showError(results[0].reason);if(results[1].status==='fulfilled')state.installation=results[1].value;if(state.view===view)render()}}catch(error){showError(error)}}
 async function savePreferences(){const saved=await rpc('preferences.save',{preferences:state.preferences,baseline:state.baseline});if(saved.runs_dir!==state.baseline.runs_dir){++archiveListVersion;state.recentRuns=[];state.archiveListing=null;state.archivePage=0}state.preferences=clone(saved);state.baseline=clone(saved);await rpc('ui.save',{preferences:{language:L.language,reduce_motion:!state.motion}});toast(t('saved'))}
 async function persistProfile(name,remove=false){
  const baseline=state.baseline;
@@ -1343,7 +1413,7 @@ async function action(name,data,element){
  if(name==='save-preferences')return savePreferences();
  if(name==='load-resources'){state.environment=await rpc('resources.get');render();return}
  if(name==='check-environment'){state.environmentCheck=await rpc('environment.check',{check_runtime:true});state.environment=await rpc('resources.get');render();return}
- if(name==='preview-resources'){state.resourcePreview=await rpc('resources.preview',{memory_mib:Number(state.runtimeMemory??state.environment.runtime.configured.memory_mib),cpus:Number(state.runtimeCpus??state.environment.runtime.configured.cpus)});const r=state.resourcePreview;modal(t('resourceConfirm'),`<dl class="review-list"><dt>RAM · MiB</dt><dd>${format(r.before?.memory_mib,0)} → ${format(r.after.memory_mib,0)}</dd><dt>CPU</dt><dd>${format(r.before?.cpus,0)} → ${format(r.after.cpus,0)}</dd></dl>${(r.warnings||[]).map(w=>notice(w,'warning')).join('')}${r.affected_running?.length?`${notice(t('resourceRestart'),'warning')}<p class="section-gap">${esc(r.affected_running.join(', '))}</p><label class="check-row"><input type="checkbox" id="confirm-resource-restart"><span>${L.language==='it'?'Confermo il riavvio degli ambienti indicati':'I confirm restarting the listed environments'}</span></label>`:''}`,button(t('cancel'),'close-modal')+button(t('applyResources'),'apply-resources',{},'primary'));return}
+ if(name==='preview-resources'){state.resourcePreview=await rpc('resources.preview',{memory_mib:Number(state.runtimeMemory??state.environment.runtime.configured?.memory_mib??state.environment.runtime.effective?.memory_mib),cpus:Number(state.runtimeCpus??state.environment.runtime.configured?.cpus??state.environment.runtime.effective?.cpus)});const r=state.resourcePreview;modal(t('resourceConfirm'),`<dl class="review-list"><dt>RAM · MiB</dt><dd>${format(r.before?.memory_mib,0)} → ${format(r.after.memory_mib,0)}</dd><dt>CPU</dt><dd>${format(r.before?.cpus,0)} → ${format(r.after.cpus,0)}</dd></dl>${(r.warnings||[]).map(w=>notice(w,'warning')).join('')}${r.affected_running?.length?`${notice(t('resourceRestart'),'warning')}<p class="section-gap">${esc(r.affected_running.join(', '))}</p><label class="check-row"><input type="checkbox" id="confirm-resource-restart"><span>${L.language==='it'?'Confermo il riavvio degli ambienti indicati':'I confirm restarting the listed environments'}</span></label>`:''}`,button(t('cancel'),'close-modal')+button(t('applyResources'),'apply-resources',{},'primary'));return}
  if(name==='apply-resources'){
   const restart=!!$('confirm-resource-restart')?.checked;
   const result=await rpc('resources.apply',{preview_id:state.resourcePreview.preview_id,confirmed:true,restart_confirmed:restart});
@@ -1436,7 +1506,17 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
  if(target.dataset.cutoff){const [m,index]=target.dataset.cutoff.split('|');state.draft.resources[m].cpi_cutoffs[Number(index)].label=value;invalidate();return}
  if(target.dataset.parameter){const [module,key,scope]=target.dataset.parameter.split('|');const def=state.settings[module].parameters[key];const v=def.type==='boolean'?!!value:def.type==='string'?value:value===''?null:Number(value);const dest=scope==='defaults'?(state.preferences.scientific_settings[module]??={}):state.draft.scientific_settings[module];dest[key]=v;invalidate();return}
  if(target.dataset.flag){const [module,bit,scope]=target.dataset.flag.split('|');const dest=scope==='defaults'?(state.preferences.scientific_settings[module]??={}):state.draft.scientific_settings[module];const current=dest.excluded_flags??state.settings[module].parameters.excluded_flags.default;dest.excluded_flags=value?current|Number(bit):current&~Number(bit);invalidate();render();return}
- if(target.dataset.execution){const [key,scope]=target.dataset.execution.split('|');const dest=scope==='defaults'?state.preferences.execution:state.draft.execution;dest[key]=['execution_mode','input_hashes'].includes(key)?value:key==='performance_diagnostics'?!!value:value===''?null:Number(value);invalidate();return}
+ if(target.dataset.resourceMode){
+  const dest=target.dataset.resourceMode==='defaults'?state.preferences.execution:state.draft.execution;
+  switchResourceMode(dest,value==='manual');invalidate();redrawResourceEditor(target);return;
+ }
+ if(target.dataset.execution){
+  const [key,scope]=target.dataset.execution.split('|'),dest=scope==='defaults'?state.preferences.execution:state.draft.execution;
+  if(['execution_mode','input_hashes'].includes(key))dest[key]=value;
+  else if(key==='performance_diagnostics')dest[key]=!!value;
+  else dest[key]=value===''?(state.boot.execution_defaults?.[key]??null):Number(value);
+  invalidate();if(key==='execution_mode')redrawResourceEditor(target);return;
+ }
  if(target.dataset.preference){state.preferences[target.dataset.preference]=value;return}
  if(target.dataset.trackName!==undefined){state.igv.tracks[Number(target.dataset.trackName)].name=value;return}
  if(target.dataset.field){const key=target.dataset.field;if(key==='source'){

@@ -3,8 +3,8 @@
   "workflow": "cpi",
   "source": {
     "path": "scientific/vendor/NEWPAT/CPI_from_cffDNA/cfDNA_CPI_estimator.R",
-    "sha256": "059b3784eaedf96a5f36a37db9e305eda1b6fa1a1ccdeb38ece3143aede320fd",
-    "line_count": 776
+    "sha256": "d92f29a682beef921032a594f436e8afbefd124540f318828139e98ecc9a5066",
+    "line_count": 810
   },
   "public_parameters": [
     {
@@ -502,7 +502,7 @@
       ],
       "source_lines": [
         169,
-        233
+        235
       ],
       "description": {
         "it": "Solo coordinate e frequenze entrano nel join scientifico; metadati NA irrilevanti non eliminano loci.",
@@ -518,8 +518,8 @@
         "zero_coverage_total": "NA allowed only for all-zero counts"
       },
       "source_lines": [
-        235,
-        296
+        237,
+        298
       ],
       "description": {
         "it": "Si controllano alleli, conteggi, coordinate e concordanza dei genitori. Il totale deve essere coerente con la somma dei tre conteggi.",
@@ -531,8 +531,8 @@
       "kind": "formula",
       "value": "N_REF / (N_REF + N_ALT)",
       "source_lines": [
-        606,
-        645
+        638,
+        677
       ],
       "description": {
         "it": "Rapporto REF usato per classificare l’omozigosi materna e paterna.",
@@ -544,8 +544,8 @@
       "kind": "filter",
       "value": "total_count > 0 AND total_count >= active min_coverage AND N_Other / total_count <= other_fraction_max",
       "source_lines": [
-        616,
-        640
+        648,
+        672
       ],
       "description": {
         "it": "I controlli di copertura e di letture Other si applicano separatamente a madre e presunto padre.",
@@ -560,8 +560,8 @@
         "HOM": "one maternal allele supported, the other has zero reads; explicitly enabled"
       },
       "source_lines": [
-        350,
-        380
+        369,
+        399
       ],
       "description": {
         "it": "La frazione fetale e la soglia mediana si stimano sui siti con feto presunto eterozigote. I siti con feto presunto omozigote si possono includere nel CPI.",
@@ -578,8 +578,8 @@
         "optimization": "evaluate identical selections once; expand every original threshold"
       },
       "source_lines": [
-        364,
-        474
+        383,
+        506
       ],
       "description": {
         "it": "Si valutano una sola volta le soglie che selezionano gli stessi siti HET, conservando tutti i valori nell’ordine originario.",
@@ -597,12 +597,12 @@
         "paternal_mismatch": "error_constant / frequency"
       },
       "source_lines": [
-        381,
-        405
+        400,
+        436
       ],
       "description": {
-        "it": "La frequenza è quella dell’allele paterno inferito. Nei conteggi di compatibilità e incompatibilità rientrano i siti con PI finito e positivo.",
-        "en": "Use the population frequency of the inferred paternal allele. Matching and mismatching counts include sites with finite, positive PI."
+        "it": "La frequenza è quella dell’allele paterno inferito. Un genotipo paterno assegnato con frequenza disponibile contribuisce anche se il PI in scala lineare supera la capacità numerica.",
+        "en": "Use the population frequency of the inferred paternal allele. An assigned paternal genotype with a frequency contributes even if its linear PI overflows."
       }
     },
     {
@@ -613,8 +613,8 @@
         "log_CPI": "sum(log10(PI_HET)) + sum(log10(PI_HOM))"
       },
       "source_lines": [
-        407,
-        461
+        438,
+        493
       ],
       "description": {
         "it": "Si sommano i contributi HET e HOM. Il contributo HOM è costante alle diverse soglie di letture fetali. Senza siti contributivi il CPI è NA.",
@@ -626,8 +626,8 @@
       "kind": "formula",
       "value": "nearest threshold to round(median(fetal_reads))",
       "source_lines": [
-        474,
-        479
+        506,
+        511
       ],
       "description": {
         "it": "Il valore riepilogativo usa la soglia più vicina alla mediana arrotondata.",
@@ -643,8 +643,8 @@
         "percent_multiplier": 100
       },
       "source_lines": [
-        661,
-        669
+        693,
+        701
       ],
       "description": {
         "it": "Il fattore diploide 2 è una costante del modello consultabile.",
@@ -660,8 +660,8 @@
         "logCPI_digits": 3
       },
       "source_lines": [
-        689,
-        716
+        721,
+        748
       ],
       "description": {
         "it": "Arrotondamento del riepilogo; le curve TSV mantengono i valori calcolati.",
@@ -684,15 +684,17 @@
         ],
         "curves": "curves/<Pair>_panel_<index>.tsv",
         "iterations": "<Pair>[_panel_<index>]_CPI_iterations.csv",
-        "hom_sites": "<Pair>[_panel_<index>]_HOM_child_sites.txt"
+        "hom_sites": "<Pair>[_panel_<index>]_HOM_child_sites.txt",
+        "het_sites": "<Pair>[_panel_<index>]_HET_child_sites.txt",
+        "excluded_x": "CPI_excluded_X.tsv (when present)"
       },
       "source_lines": [
-        689,
-        776
+        721,
+        810
       ],
       "description": {
-        "it": "Riepilogo per coppia e pannello con filtri effettivi, siti inclusi e contributi HET e HOM. Sono esportate le iterazioni e la tabella dei siti HOM.",
-        "en": "Per-pair and per-panel summary of effective filters, included sites and separate HET and HOM contributions. Iterations and HOM sites are exported as tables."
+        "it": "Riepilogo per coppia e pannello con filtri, iterazioni e siti HET e HOM. I conteggi fetali per sito HET consentono di ricostruire i loci contributivi a ogni soglia. Un file condiviso elenca le coordinate X escluse.",
+        "en": "The per-pair and per-panel outputs include filters, iterations and HET and HOM loci. Fetal read counts in the HET file identify contributing loci at each threshold. A shared file lists excluded X coordinates."
       }
     },
     {
@@ -713,8 +715,8 @@
         ]
       },
       "source_lines": [
-        481,
-        586
+        513,
+        618
       ],
       "description": {
         "it": "Grafici con unità separate, guide configurabili, indicatore della soglia mediana e paginazione.",
@@ -735,12 +737,34 @@
         "nested_pools": false
       },
       "source_lines": [
-        335,
-        472
+        338,
+        504
       ],
       "description": {
         "it": "Cache dei genitori e parallelismo ordinato senza pool annidati; grafici creati dal coordinatore.",
         "en": "Parent caching and ordered parallelism without nested pools; the coordinator renders plots."
+      }
+    },
+    {
+      "id": "chromosome_x_exclusion",
+      "kind": "filter",
+      "value": {
+        "names_case_insensitive": [
+          "X",
+          "chrX",
+          "NC_000023.10",
+          "NC_000023.11",
+          "CM000685.1",
+          "CM000685.2"
+        ]
+      },
+      "source_lines": [
+        342,
+        357
+      ],
+      "description": {
+        "it": "I loci del cromosoma X sono esclusi dal CPI e, nel prenatale, dalla stima della frazione fetale. Le tabelle di origine conservano questi loci.",
+        "en": "Chromosome X loci are excluded from CPI and, for prenatal analysis, fetal fraction. The input tables retain these loci."
       }
     }
   ],
@@ -921,10 +945,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/settings.R",
-            "sha256": "f89a401eb35536a9d6f2a08282ba6b6227791da8d49f521b9f98aec5528cfe44",
+            "sha256": "506eb45ab36a264a5e095fd44069966f4f1c993ad1178fc5fc65a198f59d784d",
             "source_lines": [
               1,
-              104
+              124
             ]
           },
           {
@@ -966,18 +990,18 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "6c82a75957eb9ece958016bd74b44410a17a9b523465a561ed2ffc94f9dc1269",
+            "sha256": "2761af9a1cb96ac546d15a8dc9a17e3d2af9062824f472977ff646834143cf61",
             "source_lines": [
               1,
-              316
+              334
             ]
           },
           {
             "path": "src/newpat_scientific/panels.py",
-            "sha256": "712c9b286401147920554c46ea72e1e13da9ad3d605553fc6da541248c889a7d",
+            "sha256": "752ddf25a15be47fc2b7526c3a9d1d7a271bfc45f83427d6823c78362889535b",
             "source_lines": [
               1,
-              307
+              311
             ]
           }
         ]
@@ -1043,23 +1067,23 @@
               115,
               136
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
               208,
-              233
+              235
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              125,
-              135
+              127,
+              137
             ],
-            "sha256": "fb0ab47a74582e5d6bf573fd7aa5250674b8f3446570a5711aff0e06e25c5bd0"
+            "sha256": "1dfcf874db21997e7f158373199137fe9935d59fd35d0f65b0ff99e7a48b8eab"
           },
           {
             "path": "src/newpat/desktop/admission.py",
@@ -1080,10 +1104,10 @@
           {
             "path": "src/newpat_scientific/executor.py",
             "source_lines": [
-              462,
-              603
+              464,
+              605
             ],
-            "sha256": "aef287c549ded718593627a04b62dc004c2b59c5832c9982a62921561bf65b15"
+            "sha256": "ae9e26672a52ead0512a87054615c65ec19f84238a61b72f45031a7fe9cf0b41"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1091,7 +1115,7 @@
               228,
               231
             ],
-            "sha256": "69e87c6ac9ce026d72638937f83bf5711044b8c276a5baf60c3b8cb1be36c2c0"
+            "sha256": "89cdb12ec02ad8272b7c81696eef44f8edf8f5e1705a22120cf08b4f8b6c60bf"
           }
         ]
       }
@@ -1116,10 +1140,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/outputs.py",
-        "sha256": "1dc7e8502a4746f3d9e8cd4182c1adc3b4f7a97d3d851763400fb3cbeaf3b723",
+        "sha256": "86ed2b1acd2c9058666c5dd008c3e647283e13bdaa05010e0615283c8e83fd9d",
         "source_lines": [
           1,
-          744
+          765
         ]
       }
     },
@@ -1137,10 +1161,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/presentation.py",
-        "sha256": "cc53853d8154dcea1eba48317f3990a149a0590bc0e3f26894569bd1e56ac046",
+        "sha256": "17a8be223eb9e7c5c42a02f56ad033d0af4ac2218065c34a158e63cf595a2d7b",
         "source_lines": [
           1,
-          421
+          426
         ],
         "dependencies": [
           {
@@ -1166,55 +1190,55 @@
     },
     {
       "start": 98,
-      "end": 234,
+      "end": 236,
       "summary": {
         "it": "Rilevamento SNP/DNP, frequenze e validazione.",
         "en": "SNP/DNP detection, frequencies and validation."
       }
     },
     {
-      "start": 235,
-      "end": 297,
+      "start": 237,
+      "end": 299,
       "summary": {
         "it": "Lettura e controlli dei conteggi parentali.",
         "en": "Parent count reading and validation."
       }
     },
     {
-      "start": 298,
-      "end": 349,
+      "start": 300,
+      "end": 368,
       "summary": {
         "it": "Multipannelli e cache degli input.",
         "en": "Multiple panels and input cache."
       }
     },
     {
-      "start": 350,
-      "end": 473,
+      "start": 369,
+      "end": 505,
       "summary": {
         "it": "Selezione materna, formule PI e intervalli paralleli.",
         "en": "Maternal selection, PI formulas and parallel intervals."
       }
     },
     {
-      "start": 474,
-      "end": 586,
+      "start": 506,
+      "end": 618,
       "summary": {
         "it": "Selezione della mediana e grafici con unità separate.",
         "en": "Median selection and plots with separate units."
       }
     },
     {
-      "start": 587,
-      "end": 722,
+      "start": 619,
+      "end": 754,
       "summary": {
         "it": "Preparazione parentale e riepiloghi per coppia e pannello.",
         "en": "Parent preparation and per-pair/panel summaries."
       }
     },
     {
-      "start": 723,
-      "end": 776,
+      "start": 755,
+      "end": 810,
       "summary": {
         "it": "Curve complete, PDF paginati e riepilogo finale.",
         "en": "Complete curves, paginated PDFs and final summary."

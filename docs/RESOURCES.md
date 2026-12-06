@@ -58,6 +58,10 @@ Global options go **before** the scientific command.
 | `--execution-mode serial` | One computational worker at a time |
 | `--execution-mode auto` | Plan with the resources and work available |
 | `--max-workers N` | Upper bound on simultaneous computational workers |
+| `--dnp-pileup-workers N` | Additional ceiling for DNP pileup acquisition |
+| `--dnp-r-workers N` | Additional ceiling for the DNP R calculation |
+
+The desktop shows the automatic CPU, memory and worker ceilings for the detected runtime in experiment settings. Each DNP phase chooses its allocation when its inputs are available. Switching to Manual starts from the available ceilings and lets you set a separate limit for either phase. The run-wide budget, serial execution, available work and memory can further reduce either pool.
 
 For a serial or capped comparison, use the same sample and panel for each run. This Ubuntu example requests at most two workers:
 

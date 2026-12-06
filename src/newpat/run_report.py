@@ -233,22 +233,26 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
     groups = {}
     acquisition_rows = []
     for step, relative, parallel_directory in work_dirs:
-        try:
-            acquisition = _read_json(_performance_file(run_dir, relative + "/dnp-pileup.json"),
-                                     max_bytes=1024 * 1024)
+        for module, filename in (("DNPcall", "dnp-pileup.json"), ("SNPcall", "snp-acquisition.json")):
+            try:
+                acquisition = _read_json(_performance_file(run_dir, relative + "/" + filename),
+                                         max_bytes=1024 * 1024)
+            except (OSError, ValueError, RecursionError):
+                continue  # Older runs may have no acquisition evidence.
             parallel = acquisition.get("parallel")
-            access = _dnp_access(acquisition)
-            if isinstance(parallel, dict) or access is not None:
-                parallel = parallel if isinstance(parallel, dict) else {}
-                applied = parallel.get("workers")
-                observed = parallel.get("observed_max_processes")
-                acquisition_rows.append([step, acquisition.get("strategy"),
-                    applied if _positive_integer(applied) else None,
-                    observed if type(observed) is int and observed >= 0 else None,
-                    acquisition.get("status"), parallel.get("reason"),
-                    access and access["method"], access and access.get("planned_workers")])
-        except (OSError, ValueError, RecursionError):
-            pass  # Older runs do not include acquisition scheduling evidence.
+            method = acquisition.get("index_access")
+            if not isinstance(parallel, dict) and method is None:
+                continue
+            parallel = parallel if isinstance(parallel, dict) else {}
+            applied = parallel.get("workers")
+            planned = parallel.get("planned_workers")
+            observed = parallel.get("observed_max_processes")
+            acquisition_rows.append([step, module, acquisition.get("strategy"),
+                applied if _positive_integer(applied) else None,
+                observed if type(observed) is int and observed >= 0 else None,
+                acquisition.get("status"), parallel.get("reason"),
+                method if method in ("sequential-scan", "private-target-index", "private-target-scan") else None,
+                planned if _positive_integer(planned) else None])
         try:
             directory = _performance_file(run_dir, parallel_directory)
             if not directory.is_dir():
@@ -330,7 +334,7 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
     if rows:
         body.append(_table(["Passaggio", "Fase", "Processi pianificati", "Task simultanei osservati"], rows))
     if acquisition_rows:
-        body.append(_table(["Passaggio", "Preparazione pileup", "Processi assegnati",
+        body.append(_table(["Passaggio", "Modulo", "Preparazione pileup", "Processi assegnati",
                             "Massimo di processi samtools osservati", "Stato", "Motivo", "Accesso ai BAM",
                             "Processi previsti prima della verifica"], acquisition_rows))
     if not rows and not acquisition_rows:
@@ -547,6 +551,10 @@ def write_run_report(run_dir: Path) -> dict:
                 ["Massimo di processi di calcolo", options.get("max_workers") or "Scelta automatica entro le risorse disponibili"],
             ]
             if has_dnp:
+                for key, label in (("dnp_pileup_workers", "Massimo processi per il pileup DNP"),
+                                   ("dnp_r_workers", "Massimo processi per il calcolo R dei DNP")):
+                    if key in options:
+                        limits.append([label, options[key] if options[key] is not None else "Scelta automatica"])
                 limits.extend([
                     ["Dimensione obiettivo dei blocchi DNP (MiB)", options.get("dnp_block_mib")],
                     ["Massimo di loci per blocco DNP", options.get("dnp_block_loci")],

@@ -193,6 +193,25 @@ class BundledRunnerTests(unittest.TestCase):
             description["preparation"]["file_sha256"][f"lib/newpat_scientific/{name}.py"] = "e" * 64
         return description
 
+    def test_dnp_phase_caps_require_engine_support_only_for_plans_with_dnp_steps(self):
+        from newpat.experiments.options import ExecutionOptions
+
+        description = self.plan_metadata()
+        description["plan_execution"]["workflows"] = list(description["workflows"])
+        steps = [{"workflow": "dnp-call"}]
+        self.runner._image_id = IMAGE_ID
+        self.runner._bundled_workflow = "workflow-plan-all"
+        self.runner.options = ExecutionOptions(dnp_r_workers=2)
+        self.runner._record = MagicMock(data={"parameters": {"plan": {"steps": steps}}, "runtime": {}})
+        with patch.object(self.runner, "_capture", side_effect=lambda *a, **kw: json.dumps(description)):
+            with self.assertRaisesRegex(RuntimeExecutionError, "limiti separati"):
+                self.runner._describe_bundled_engine()
+            steps[0]["workflow"] = "snp-call"
+            self.assertEqual(self.runner._describe_bundled_engine(), description)
+            steps[0]["workflow"] = "dnp-call"
+            description["parallel_execution"]["dnp_phase_worker_limits"] = True
+            self.assertEqual(self.runner._describe_bundled_engine(), description)
+
     def test_plan_negotiates_its_own_contract_before_analysis(self):
         description = self.plan_metadata()
         run, context = self.begin("plan", "workflow-plan")

@@ -88,7 +88,9 @@ def test_reference_and_bam_indexes_are_discovered_and_returned(local_igv, tmp_pa
     assert result["locus"] == "all"
     assert result["chromosomes"] == [{"name": "1", "length": 4}, {"name": "X", "length": 4}]
     assert result["sources"]["reference"]["index"] == str(fasta) + ".fai"
-    assert result["sources"]["tracks"][0]["index"] == str(bam) + ".bai"
+    assert result["sources"]["tracks"][0]["index"] == ""
+    assert result["tracks"][0]["indexed"] is False
+    assert "indexURL" not in result["tracks"][0]
     assert result["tracks"][0]["format"] == "bam"
 
 
@@ -160,12 +162,11 @@ def test_reference_only_remains_valid_but_empty_form_requests_fasta(local_igv, t
     assert result["tracks"] == []
 
 
-def test_bam_header_and_bai_reference_count_are_checked(local_igv, tmp_path):
+def test_bam_header_is_checked_and_external_bai_is_not_used(local_igv, tmp_path):
     fasta, bam = _reference(tmp_path), _bam(tmp_path)
     params = {"reference": {"fasta": str(fasta)}, "tracks": [{"path": str(bam)}]}
     Path(str(bam) + ".bai").write_bytes(b"BAI\x01" + struct.pack("<i", 2))
-    with pytest.raises(ValidationError, match="numero di cromosomi"):
-        local_igv.prepare(params)
+    assert "indexURL" not in local_igv.prepare(params)["tracks"][0]
     bam.write_bytes(b"not a BAM")
     with pytest.raises(ValidationError, match="intestazione BAM"):
         local_igv.prepare(params)

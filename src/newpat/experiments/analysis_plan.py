@@ -8,7 +8,7 @@ import re
 from newpat.errors import ValidationError
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
 from newpat.validation.files import require_file, require_snp_pileup
-from newpat_scientific.files import require_count_input, require_population_frequencies
+from newpat_scientific.files import alignment_suffix, require_count_input, require_population_frequencies
 from newpat_scientific.panels import read_dnp_list, read_position_panel, read_snp_positions
 
 _ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,47}\Z")
@@ -193,7 +193,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
             if kind == "bam":
                 if any(path.samefile(previous) for previous in physical_samples.values()):
                     raise ValidationError("Lo stesso BAM compare con piu' identificativi: usare un unico ID e riutilizzarlo nei ruoli.")
-                target = INPUT_ROOT / "bams" / f"sample_{len(physical_samples) + 1:04d}.bam"
+                target = INPUT_ROOT / "bams" / f"sample_{len(physical_samples) + 1:04d}{alignment_suffix(path)}"
                 input_files.extend(_bind_bam(mounts, path, target))
                 physical_samples[identifier] = path
             elif kind == "snp-pileup":

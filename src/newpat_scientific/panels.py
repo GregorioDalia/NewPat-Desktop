@@ -9,7 +9,7 @@ from pathlib import Path
 
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.fetal_sex import chromosome_region
-from newpat_scientific.files import input_text, nonnegative_integer
+from newpat_scientific.files import alignment_suffix, input_text, nonnegative_integer
 
 
 @dataclass(frozen=True)
@@ -72,6 +72,10 @@ def read_bam_dictionary(header: Path, bam: Path) -> tuple[dict[str, int], bool]:
 def require_bam_targets(bam: Path, sequences: dict[str, int], targets: Collection[str],
                         reference: dict[str, int]) -> None:
     """Require exact panel names and reject conflicting lengths anywhere both dictionaries overlap."""
+    if alignment_suffix(bam) == ".cram":
+        for name in sequences:
+            if name not in reference:
+                raise ValidationError(f"{bam.name}: contig CRAM assente dal riferimento FASTA locale: {name}.")
     for name in targets:
         if name not in sequences:
             raise ValidationError(f"{bam.name}: contig del pannello assente dal dizionario BAM: {name}.")

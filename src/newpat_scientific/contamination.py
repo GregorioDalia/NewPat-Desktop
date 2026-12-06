@@ -76,6 +76,8 @@ def prepare_contamination(request: object) -> list[str]:
             raise ValidationError(f"Nome file duplicato nello staging: {name}")
         names.add(name.casefold())
         source = require_file(_absolute_path(item["path"], "Output del caller"), "Output del caller")
+        if any(source.samefile(previous) for previous, _ in samples):
+            raise ValidationError("La stessa tabella di conteggi compare più volte in Contamination.")
         detected = detect_marker_type(source)
         if marker is None:
             marker = detected

@@ -39,9 +39,9 @@ class DnpContaminationForm(WorkflowForm):
 
     def _snp_fields(self) -> list[Field]:
         fields = [Field(
-            "include_snp", "Aggiungere SNPcall sui BAM selezionati?", "choice", "1",
+            "include_snp", "Aggiungere SNPcall sugli allineamenti selezionati?", "choice", "1",
             options=(("1", "No", "Esegue solo le analisi DNP selezionate"),
-                     ("2", "Si", "Analisi SNP indipendente per ciascun BAM distinto")),
+                     ("2", "Si", "Analisi SNP indipendente per ciascun allineamento distinto")),
         )]
         if self.values.get("include_snp") == "2":
             fields.append(Field(
@@ -418,7 +418,7 @@ class SnpBatchForm(WorkflowForm):
     def fields(self) -> list[Field]:
         mode = self.values.get("mode", "1")
         fields = [Field("mode", "Input SNPcall", "choice", "1", options=(
-            ("1", "Uno o piu' BAM", "Un percorso per riga; preparazione automatica dei pileup"),
+            ("1", "Uno o piu' file BAM o CRAM", "Un percorso per riga; preparazione automatica dei pileup"),
             ("2", "Uno o piu' pileup esistenti", "Con QNAME nella settima colonna; senza FASTA"),
             ("3", "File bamlist", "Percorsi relativi alla cartella della lista"),
         ))]
@@ -426,7 +426,7 @@ class SnpBatchForm(WorkflowForm):
             fields.append(Field("pileups", "Pileup SNP", "files", check=require_snp_pileup))
         else:
             fields.append(Field("bamlist", "File bamlist", "file", check=check_bamlist)
-                          if mode == "3" else Field("bams", "BAM", "files"))
+                          if mode == "3" else Field("bams", "BAM o CRAM", "files"))
             fields.append(Field("reference", "File FASTA di riferimento",
                                 "file", check=check_reference))
         fields += [Field("panel", "Lista SNP (chr, pos, ref, alt)", "file",

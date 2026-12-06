@@ -125,7 +125,7 @@ class PresentationTests(unittest.TestCase):
             readable = _filename("Famiglia A", native)
             config = json.loads((work / "presentation-config.json").read_text(encoding="utf-8"))
             for panel in ("_panel_1", "_panel_2"):
-                for suffix in ("_HOM_child_sites.txt", "_CPI_iterations.csv"):
+                for suffix in ("_HOM_child_sites.txt", "_HET_child_sites.txt", "_CPI_iterations.csv"):
                     table = config["tables"][native + panel + suffix]
                     self.assertEqual(table["target"], readable + panel + suffix)
 

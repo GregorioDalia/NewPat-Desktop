@@ -105,7 +105,7 @@ class WizardGuidanceTests(unittest.TestCase):
         self.assertEqual(form.arguments()["bams"], [self.bam])
         self.assert_no_errors(ui)
         prompts = [text for kind, text in ui.events if kind == "prompt"]
-        self.assertEqual(prompts[:3], ["Percorso del primo BAM"] * 3)
+        self.assertEqual(prompts[:3], ["Percorso del primo BAM o CRAM"] * 3)
         self.assertIn("Invio per continuare", prompts[3])
         mode_index = ui.events.index(("menu", "Input DNPcall"))
         selected_index = next(i for i, event in enumerate(ui.events)
@@ -148,7 +148,7 @@ class WizardGuidanceTests(unittest.TestCase):
         self.assertEqual(form.arguments()["bams"], [self.bam])
         errors = [text for kind, text in ui.events if kind == "error"]
         self.assertEqual(len(errors), 2)
-        self.assertIn("BAM non trovato", errors[0])
+        self.assertIn("BAM o CRAM non trovato", errors[0])
         self.assertIn("gia' presente", errors[1])
         for index, (kind, _) in enumerate(ui.events):
             if kind == "error":
@@ -232,7 +232,7 @@ class WizardGuidanceTests(unittest.TestCase):
         self.assertEqual(form.arguments()["panel"], self.panel)
         self.assertNotEqual(self.root, self.layout.data_dir)
         previous_prompt = -1
-        file_prompts = {"Percorso del primo BAM", "Altro file (Invio per continuare)",
+        file_prompts = {"Percorso del primo BAM o CRAM", "Altro file (Invio per continuare)",
                         "File FASTA di riferimento", "Pannello DNP"}
         for index, (kind, label) in enumerate(ui.events):
             if kind != "prompt":

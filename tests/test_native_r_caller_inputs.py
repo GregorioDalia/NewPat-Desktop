@@ -1,5 +1,6 @@
 """Synthetic caller regressions exercised against the installed R payload."""
 
+import gzip
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 from newpat_scientific.settings import describe_settings, normalize_settings
 
@@ -52,6 +54,52 @@ class NativeCallerInputs(unittest.TestCase):
         bam = self.root / f"{name}.bam"
         subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True, capture_output=True)
         return bam
+
+    def test_dnp_reports_missing_native_arguments_as_a_failure(self):
+        result = self.run_r("DNPcall/DNPcall.R", [])
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("bamlist, DNPs, reference, out", result.stderr)
+        self.assertFalse((self.root / "individual_outputs").exists())
+
+    def test_imported_reference_archives_preserve_caller_tables_and_reference_bases(self):
+        from newpat.desktop.references import ReferenceCatalog
+
+        plain = Path(self.fasta(("chr1",)))
+        archive = self.root / "genome.zip"
+        packed = self.root / "genome.fa.gz"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as out:
+            out.write(plain, "nested/reference.fa")
+        packed.write_bytes(gzip.compress(plain.read_bytes()))
+        catalog = ReferenceCatalog(self.root / "settings" / "references.json")
+        bam = self.bam("sample_0001", [("chr1", 100)],
+                       [("chr1", f"alt{n}", "AGGA") for n in range(10)])
+        snp_panel = self.root / "snp.tsv"
+        snp_panel.write_text("chr\tpos\tref\talt\nchr1\t50\tA\tG\n")
+        dnp_panel = self.root / "dnp.tsv"
+        dnp_panel.write_text("chr1\t50\t51\tAA\tGG\n")
+        baseline = {}
+        for flavor, source in (("plain", plain), ("gzip", packed), ("zip", archive)):
+            entry = catalog.register("custom", source)
+            self.assertEqual(subprocess.check_output(["samtools", "faidx", entry["fasta"], "chr1:49-52"]),
+                             b">chr1:49-52\nAAAA\n")
+            for caller, panel, output, fields in (
+                ("snp-call", snp_panel, "output/SNPcall_output.txt",
+                 dict(mode="bam", bam=str(bam), pileup=None)),
+                ("dnp-call", dnp_panel, "output/individual_outputs/full_output_sample_0001.txt",
+                 dict(samples=[{"sample_id": "sample_0001", "path": str(bam)}], parallel=False)),
+            ):
+                with self.subTest(reference_input=flavor, caller=caller):
+                    run = self.root / f"{flavor}-{caller}"
+                    result = self.execute(caller, run, panel=str(panel), reference=entry["fasta"],
+                                          scientific_settings={"baq": False}, **fields)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    row, = table(run / output)
+                    self.assertEqual((row["N_REF"], row["N_ALT"], row["GT"]), ("0", "10", "1/1"))
+                    data = (run / output).read_bytes()
+                    if flavor == "plain":
+                        baseline[caller] = data
+                    else:
+                        self.assertEqual(data, baseline[caller])
 
     def test_snp_calls_each_textual_contig_with_real_coverage(self):
         contigs = ("01", "1", "NA", "chr@1", "chr|1")

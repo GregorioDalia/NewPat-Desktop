@@ -343,13 +343,26 @@ def _prenatal_hom_sites(path: Path, summary: dict) -> tuple[int, int, float]:
             except ValueError as exc:
                 raise PlanExecutionError("execution.output", f"{path.name}: invalid PI at row {line}.") from exc
             mismatch = row["Father_genotype"] not in {"HET", row["Paternal_allele"]}
-            if (not math.isfinite(pi) or pi <= 0 or row["Paternal_allele"] not in {"REF", "ALT"}
+            if (math.isnan(pi) or pi <= 0 or row["Paternal_allele"] not in {"REF", "ALT"}
                     or row["Father_genotype"] not in {"REF", "HET", "ALT"}
                     or row["Mismatch"] != str(mismatch).upper()):
                 raise PlanExecutionError("execution.output", f"{path.name}: invalid HOM site at row {line}.")
             sites += 1
             mismatches += int(mismatch)
-            yield math.log10(pi)
+            if math.isfinite(pi):
+                yield math.log10(pi)
+                continue
+            try:
+                frequency = float(row["Allele_frequency"])
+                weight = float(summary["Error_constant"]) if mismatch else (0.5 if row["Father_genotype"] == "HET" else 1)
+                if not 0 < frequency <= 1 or not 0 < weight <= 1:
+                    raise ValueError
+                log_pi = math.log10(weight) - math.log10(frequency)
+                if log_pi < math.log10(sys.float_info.max) - 1e-12:
+                    raise ValueError
+                yield log_pi
+            except (KeyError, ValueError) as exc:
+                raise PlanExecutionError("execution.output", f"{path.name}: inconsistent overflowing HOM PI at row {line}.") from exc
 
     log_hom = math.fsum(site_logs())
     for key, value in (("N_sites_HOM_child", sites), ("Mismatching_HOM_child", mismatches),
@@ -495,6 +508,10 @@ def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path
             hom_sites = output_dir / f"{stem}_HOM_child_sites.txt"
             audits = {"iterations": _artifact(iterations, root, output_dir), "hom_sites": _artifact(hom_sites, root, output_dir)}
             expected_audits.update((iterations.name, hom_sites.name))
+            het_sites = output_dir / f"{stem}_HET_child_sites.txt"
+            if het_sites.is_file():
+                audits["het_sites"] = _artifact(het_sites, root, output_dir)
+                expected_audits.add(het_sites.name)
             support = _prenatal_curve_support(curve, iterations, hom_sites, row, cutoff if cutoff is not None else "ALL")
             curves_for_pair.append({"cutoff": cutoff, "prenatal_support": support, **curve_artifact, **audits})
             context = {"Pair": pair["native_pair"], "Cutoff": cutoff or "ALL"}
@@ -516,13 +533,17 @@ def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path
             "plot": _pdf_artifact(plots / f"{pair['native_pair']}_CPIplot.pdf", root, output_dir),
             "curves": curves_for_pair,
         })
-    audits_found = {path.name for suffix in ("*_CPI_iterations.csv", "*_HOM_child_sites.txt") for path in output_dir.glob(suffix)}
+    audits_found = {path.name for suffix in ("*_CPI_iterations.csv", "*_HOM_child_sites.txt", "*_HET_child_sites.txt") for path in output_dir.glob(suffix)}
     if audits_found != expected_audits:
         raise PlanExecutionError("execution.output", "CPI audit tables do not match the declared pairs and cutoffs.")
     if {path.name for path in curves.glob("*.tsv")} != expected_curves:
         raise PlanExecutionError("execution.output", "CPI curves do not match the declared pairs and cutoffs.")
-    return {"summary": artifact, "cpi-pairs": pairs, "quality_warnings": warnings,
-            "combined-plot": _pdf_artifact(plots / "All_CPIplots.pdf", root, output_dir)}
+    artifacts = {"summary": artifact, "cpi-pairs": pairs, "quality_warnings": warnings,
+                 "combined-plot": _pdf_artifact(plots / "All_CPIplots.pdf", root, output_dir)}
+    excluded = output_dir / "CPI_excluded_X.tsv"
+    if excluded.is_file():
+        artifacts["excluded_chromosome_x"] = _artifact(excluded, root, output_dir)
+    return artifacts
 
 
 def _numeric_warnings(row: dict, columns: set[str], path: Path, number: int, *, allow_missing: bool) -> list[dict]:

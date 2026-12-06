@@ -18,7 +18,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from newpat.errors import RuntimeExecutionError, RuntimeInterruptedError, ValidationError
+from newpat.errors import DesktopMessageError, RuntimeExecutionError, RuntimeInterruptedError, ValidationError
 from newpat.experiments.progress import ProgressSnapshot
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
@@ -224,6 +224,22 @@ class GuiPlanTests(GuiFixture):
 
 
 class GuiServiceTests(GuiFixture):
+    def test_install_update_reports_actionable_codes_before_handoff(self):
+        service = self.service()
+        with patch("newpat.update_handoff.begin_update") as handoff:
+            for confirmed, code in ((False, "update_confirmation"), (True, "update_download_first")):
+                with self.assertRaises(DesktopMessageError) as error:
+                    service.call("updates.install", {"offer_id": "missing", "confirmed": confirmed})
+                self.assertEqual(error.exception.code, code)
+            offer = Mock()
+            offer.asset.platform = "windows-x86_64"
+            with patch.object(service, "_downloaded_update", return_value=(offer, self.root / "update.exe")), \
+                    patch.object(service.jobs, "active", return_value={"active": True}):
+                with self.assertRaises(DesktopMessageError) as error:
+                    service.call("updates.install", {"offer_id": "verified", "confirmed": True})
+                self.assertEqual(error.exception.code, "update_after_run")
+            handoff.assert_not_called()
+
     def test_verified_macos_update_can_be_revealed_without_starting_an_installer(self):
         from newpat.updates import UpdateAsset, UpdateCheck, UpdateOffer
         for platform in ("darwin-arm64", "darwin-x86_64"):
@@ -273,6 +289,21 @@ class GuiServiceTests(GuiFixture):
         self.assertIsNone(value["settings"]["workflows"]["cpi"]["parameters"]["min_fetal_percent"]["default"])
         self.assertEqual(value["jobs"], [])
         self.assertEqual(value["ui"], {"language": "it", "reduce_motion": False})
+
+    def test_resource_profile_uses_effective_guest_capacity_and_keeps_saved_limits_separate(self):
+        manager = Mock()
+        manager.snapshot.return_value = {"host": {"cpus": 8, "memory_mib": 16384},
+            "runtime": {"configured": {"cpus": 6, "memory_mib": 12288},
+                        "effective": {"cpus": 4, "memory_mib": 8192}},
+            "container": {"cpus": 1, "memory_mib": 4096}}
+        self.store.save(Preferences(execution={"cpus": 1, "memory_mb": 4096}))
+        service = self.service(resource_factory=lambda layout: manager)
+        state = service.call("resources.get")
+        budget = state["automatic_analysis_budget"]
+        self.assertEqual((budget["cpu_limit"], budget["worker_ceiling"], budget["memory_capacity_mib"]), (4, 4, 8192))
+        self.assertEqual(state["container"]["cpus"], 1)
+        self.assertEqual(manager.snapshot.call_args.kwargs["container_options"].memory_mb, 4096)
+        self.assertIsNone(service.call("bootstrap")["execution_defaults"]["dnp_r_workers"])
 
     def test_preferences_merge_preserves_concurrent_unrelated_edit(self):
         service = self.service()

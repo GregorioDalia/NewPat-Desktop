@@ -29,7 +29,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from newpat_scientific import progress
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.files import input_text, require_sidecar
+from newpat_scientific.files import alignment_index_suffixes, cram_reference_options, input_text, require_sidecar
 from newpat_scientific.panels import read_bam_dictionary, reference_lengths, require_bam_targets, require_reference_windows
 from newpat_scientific.settings import samtools_options, settings_from_environment
 
@@ -165,7 +165,7 @@ def _execute(command, output, cancellation):
 def _index_candidates(bam):
     # Report neighbouring sidecars for provenance only. Missing, inaccessible
     # or malformed external indexes do not participate in this acquisition.
-    return list(dict.fromkeys(str(path) for suffix in (".bai", ".csi")
+    return list(dict.fromkeys(str(path) for suffix in alignment_index_suffixes(bam)
                               for path in (Path(str(bam) + suffix), bam.with_suffix(suffix))
                               if os.path.isfile(path)))
 
@@ -348,7 +348,7 @@ def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation,
     for number, bam in enumerate(bams, 1):
         header = staging / f"header-{number:04d}.sam"
         with header.open("xb") as handle:
-            _tracked_execute([samtools, "view", "--no-PG", "-H", str(bam)], handle,
+            _tracked_execute([samtools, "view", "--no-PG", *cram_reference_options(bam, reference), "-H", str(bam)], handle,
                              cancellation, document, {"stage": "header", "sample_id": samples[number - 1]["sample_id"]})
         sequences, coordinate_sorted = read_bam_dictionary(header, bam)
         require_bam_targets(bam, sequences, targets, lengths)
@@ -504,15 +504,15 @@ def _parallel_chromosomes(contigs, command, staging, output, cancellation, docum
                 record["outcome"] = "aborted"
 
 
-def target_scan_command(samtools, bam, bed, target):
+def target_scan_command(samtools, bam, bed, target, reference):
     """Select by alignment span in one sequential pass and index only the new BAM."""
     # Adding -M or a region here would silently consult the source BAM's index.
-    return [samtools, "view", "--no-PG", "-b", "-L", str(bed),
+    return [samtools, "view", "--no-PG", *cram_reference_options(bam, reference), "-b", "-L", str(bed),
             "--write-index", "-o", str(target), str(bam)]
 
 
-def _stage_target_bam(bam, bed, target, samtools, cancellation, document, record, *, metadata=None):
-    command = target_scan_command(samtools, bam, bed, target)
+def _stage_target_bam(bam, bed, target, samtools, cancellation, document, record, *, reference, metadata=None):
+    command = target_scan_command(samtools, bam, bed, target, reference)
     try:
         _tracked_execute(command, subprocess.DEVNULL, cancellation, document, record, metadata=metadata)
         size = target.stat().st_size
@@ -560,17 +560,17 @@ def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, docu
     return "paired-read-overlap" if record["potential_overlap_records"] else None
 
 
-def _stage_target_bams(bams, samples, bed, directory, samtools, cancellation, document, metadata):
+def _stage_target_bams(bams, samples, bed, directory, samtools, cancellation, document, metadata, reference):
     selected = []
     for number, (bam, sample) in enumerate(zip(bams, samples), 1):
         cancellation.check()
         sample_dir = directory / f"sample-{number:04d}"
         sample_dir.mkdir()
-        target = sample_dir / bam.name
+        target = sample_dir / (bam.stem + ".bam")
         record = {"stage": "scan-targets", "sample_id": sample["sample_id"]}
         with progress.phase("dnp-target-selection", workflow="dnp-call", sample_ids=[sample["sample_id"]]):
             size, index_bytes = _stage_target_bam(bam, bed, target, samtools, cancellation, document, record,
-                                                  metadata=metadata)
+                                                  reference=reference, metadata=metadata)
         sample.update(elapsed_seconds=record["elapsed_seconds"], selected_bytes=size,
                       staged_bytes=size + index_bytes)
         selected.append(target)
@@ -587,7 +587,7 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
         private = staging / "targets"
         try:
             private.mkdir()
-            inputs = _stage_target_bams(bams, samples, bed, private, samtools, cancellation, document, metadata)
+            inputs = _stage_target_bams(bams, samples, bed, private, samtools, cancellation, document, metadata, reference)
         except (PileupError, OSError) as exc:
             cancellation.check()
             # Release space occupied by complete or partial targets before the

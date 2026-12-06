@@ -28,6 +28,24 @@ CONTAMINATION_COLUMNS = {"chr", "pos1", "pos2", "N_REF", "N_ALT", "N_Other"}
 POPFREQ_COLUMNS = {"chr", "pos1", "pos2", "Ref_f.pop", "Alt_f.pop"}
 
 
+def alignment_suffix(path: Path) -> str:
+    """Preserve CRAM in mounted paths and keep legacy BAM aliases for other input names."""
+    return ".cram" if path.suffix.lower() == ".cram" else ".bam"
+
+
+def alignment_index_suffixes(path: Path) -> tuple[str, ...]:
+    return (".crai",) if alignment_suffix(path) == ".cram" else (".bai", ".csi")
+
+
+def cram_reference_options(alignment: Path, reference: Path | None) -> list[str]:
+    """The samtools view reader must decode CRAM against the experiment's local FASTA."""
+    if alignment_suffix(alignment) != ".cram":
+        return []
+    if reference is None:
+        raise ValidationError("CRAM richiede il riferimento FASTA locale.")
+    return ["-T", str(reference)]
+
+
 @contextmanager
 def input_text(path: Path):
     """Translate expected text/parser failures at the shared input boundary."""
