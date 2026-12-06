@@ -15,6 +15,7 @@ import math
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -129,25 +130,33 @@ def _stop_processes(processes):
             process.stdout.close()
 
 
-def _wait(processes, cancellation):
-    finished = {}
-    while len(finished) != len(processes):
-        cancellation.check()
-        for index, (process, started) in enumerate(processes):
-            if index in finished:
-                continue
-            code = process.poll()
-            if code is not None:
-                finished[index] = {"returncode": code, "elapsed_seconds": time.monotonic() - started}
-                if code:
-                    # Group cancellation can terminate samtools just before
-                    # this poll observes the signal handled by the helper.
-                    cancellation.check()
-                    raise PileupError(f"samtools process {index + 1} failed with exit code {code}; see stderr")
-        if len(finished) != len(processes):
-            time.sleep(0.05)
+def _wait(process, cancellation):
     cancellation.check()
-    return [finished[index] for index in range(len(processes))]
+    try:
+        descriptor = os.pidfd_open(process.pid)
+    except (AttributeError, OSError):
+        # Older kernels and hosts without pidfds can still check cancellation.
+        while True:
+            try:
+                code = process.wait(timeout=0.05)
+                break
+            except subprocess.TimeoutExpired:
+                cancellation.check()
+    else:
+        try:
+            # A pidfd becomes readable on exit. The timeout bounds cancellation
+            # latency even if only the helper, not its child, receives SIGTERM.
+            watcher = select.poll()
+            watcher.register(descriptor, select.POLLIN)
+            while not watcher.poll(50):
+                cancellation.check()
+            code = process.wait()
+        finally:
+            os.close(descriptor)
+    cancellation.check()
+    if code:
+        raise PileupError(f"samtools process 1 failed with exit code {code}; see stderr")
+    return code
 
 
 def _execute(command, output, cancellation):
@@ -157,7 +166,8 @@ def _execute(command, output, cancellation):
         started = time.monotonic()
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output)
         processes.append((process, started))
-        return _wait(processes, cancellation)[0]
+        code = _wait(process, cancellation)
+        return {"returncode": code, "elapsed_seconds": time.monotonic() - started}
     finally:
         _stop_processes(processes)
 
@@ -238,7 +248,7 @@ def _tracked_execute(command, output, cancellation, document, record, *, metadat
                 1, document["parallel"]["observed_max_processes"])
         if metadata is not None:
             _write_json(metadata, document)
-        _wait([(process, started)], cancellation)
+        _wait(process, cancellation)
     finally:
         if process is not None:
             _stop_processes([(process, started)])

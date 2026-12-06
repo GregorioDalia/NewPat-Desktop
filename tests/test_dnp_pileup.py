@@ -345,6 +345,29 @@ class DnpPileupTests(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(command['pid'], 0)
 
+    def test_single_child_is_cancelled_and_reaped_when_pidfds_are_unavailable(self):
+        ready = self.root / "ready"
+        cancellation = dnp_pileup.Cancellation()
+        check = cancellation.check
+
+        def cancel_running_child():
+            if ready.exists():
+                cancellation.receive(signal.SIGTERM, None)
+            check()
+
+        command = [sys.executable, "-c", "import pathlib,sys,time; pathlib.Path(sys.argv[1]).touch(); time.sleep(5)",
+                   str(ready)]
+        record = {"stage": "header"}
+        with patch.object(os, "pidfd_open", side_effect=OSError, create=True) as unavailable, \
+                patch.object(cancellation, "check", side_effect=cancel_running_child), \
+                self.assertRaises(dnp_pileup.Cancelled):
+            dnp_pileup._tracked_execute(command, subprocess.DEVNULL, cancellation, {"processes": []}, record)
+        unavailable.assert_called_once_with(record["pid"])
+        self.assertEqual(record["outcome"], "cancelled")
+        self.assertNotEqual(record["returncode"], 0)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(record["pid"], 0)
+
     def test_group_cancellation_reaps_partial_target_scan_and_removes_owned_files(self):
         self.samples([True, False])
         self.bed.write_text('chr1\t0\t10\nchr2\t0\t10\n')
