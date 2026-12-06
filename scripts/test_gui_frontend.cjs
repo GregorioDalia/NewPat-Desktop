@@ -244,6 +244,18 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  app.state.run.dnp_acquisitions=[reduced];
  check(app.renderRun().includes('processi ridotti da 3 a 1')&&app.renderRun().includes('Lettura sequenziale dei BAM'),
        'A saved DNP reduction names both the worker counts and the chosen access path');
+ app.state.run.dnp_worker_reductions=[{phase:'pileup',requested:4,planned:3,assigned:1,reason:'target-index-unavailable'},
+     {phase:'r',requested:4,assigned:2,reason:'task-count'}];
+ const itLimits=app.renderRun();
+ check(itLimits.includes('Pileup DNP · Processi richiesti: 4. Assegnati: 1. Piano intermedio: 3.')&&
+   itLimits.includes('Calcolo R DNP · Processi richiesti: 4. Assegnati: 2.')&&!itLimits.includes('processi ridotti da 3 a 1')&&
+   itLimits.includes('class="notice warning"'),'Archived IT warnings name the phase, requested and assigned counts without a duplicate fallback');
+ env.NewPatI18n.setLanguage('en');
+ const enLimits=app.renderRun();
+ check(enLimits.includes('DNP R calculation · Requested workers: 4. Assigned: 2.')&&enLimits.includes('independent tasks'),
+       'Archived EN phase allocation reports the same counts and genuine task limit');
+ env.NewPatI18n.setLanguage('it');
+ delete app.state.run.dnp_worker_reductions;
  delete app.state.run.dnp_acquisitions;
  const reportChoices=[
   {id:'a',label:'Prenatal CPI · DNP · Family 1',module:'cpi',marker:'DNP',file_id:'cpi-summary',row_number:0},

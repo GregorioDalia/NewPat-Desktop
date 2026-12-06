@@ -679,6 +679,56 @@ def _standalone_marker(metadata):
     return parameters.get("marker_type", default) if isinstance(parameters, dict) else default
 
 
+def _dnp_worker_reductions(run, step_id, requested, acquisition):
+    """Compare explicit phase overrides with recorded assignments for this step."""
+    if not isinstance(requested, dict):
+        return []
+    work = f"output/workflow/steps/{step_id}/work" if step_id else "work"
+    reductions = []
+    for phase, option in (("pileup", "dnp_pileup_workers"), ("r", "dnp_r_workers")):
+        limit = requested.get(option)
+        if type(limit) is not int or limit < 2:
+            continue
+        if phase == "pileup":
+            if not acquisition or "workers" not in acquisition:
+                continue
+            assigned = acquisition["workers"]
+            if assigned >= limit:
+                continue
+            planned = acquisition["planned_workers"]
+            fallback = assigned < planned
+            reason = acquisition.get("reason") if fallback else None
+            try:
+                budget = read_run_metadata(run, work + "/dnp-acquisition-budget.json", max_bytes=65536)
+            except (OSError, ValueError):
+                budget = {}
+            if not fallback and budget.get("interface") == "newpat-parallel-v1" and budget.get("workers") == assigned:
+                reason = "task-count" if budget.get("tasks") == assigned else budget.get("reason")
+            entry = {"phase": phase, "requested": limit, "assigned": assigned, "planned": planned}
+        else:
+            try:
+                blocks = read_run_metadata(run, work + "/dnp-blocks.json")
+            except (OSError, ValueError):
+                continue
+            assigned, tasks = blocks.get("workers"), blocks.get("task_count")
+            if (blocks.get("schema_version") != 1 or blocks.get("status") != "succeeded"
+                    or blocks.get("scheduling_strategy") != "global-sample-blocks"
+                    or type(assigned) is not int or not 1 <= assigned < limit
+                    or type(tasks) is not int or assigned > tasks):
+                continue
+            reason = "task-count" if assigned == tasks else None
+            entry = {"phase": phase, "requested": limit, "assigned": assigned}
+        if not reason and requested.get("execution_mode") == "serial" and assigned == 1:
+            reason = "requested-serial"
+        if not reason and requested.get("max_workers") == assigned:
+            reason = "global-cap"
+        entry["reason"] = reason if isinstance(reason, str) and len(reason) <= 80 else None
+        if step_id:
+            entry["step_id"] = step_id
+        reductions.append(entry)
+    return reductions
+
+
 class ResultsStore:
     """Scope every read to a configured local archive, never a frontend path."""
 
@@ -1208,22 +1258,27 @@ class ResultsStore:
         _, families = self._artifact_index(context)
         settings = []
         dnp_acquisitions = []
+        dnp_worker_reductions = []
+        execution = context["gui"].get("execution", context["metadata"].get("execution_options"))
+        admission = context["metadata"].get("concurrent_execution")
+        if isinstance(admission, dict) and admission:
+            execution = context["metadata"].get("execution_options", execution)
+        requested = admission.get("requested_options", execution) if isinstance(admission, dict) else execution
         for step in context["steps"]:
             if step["module"] == "dnp-call":
                 step_id = None if step["output_prefix"] == "output/" else step["id"]
                 decision = read_dnp_access(context["run"], step_id)
                 if decision is not None:
                     dnp_acquisitions.append(decision)
+                dnp_worker_reductions.extend(_dnp_worker_reductions(context["run"], step_id, requested, decision))
             try:
                 path = _scoped(context["run"], step["output_prefix"] + "scientific-settings.json")
                 if path.is_file():
                     settings.append({"step_id": step["id"], "module": step["module"], "marker": step["marker"], "document": _json(path)})
             except (OSError, ValueError) as exc:
                 record["warnings"].append({"code": "archive.settings", "message": str(exc)})
-        execution = context["gui"].get("execution", context["metadata"].get("execution_options"))
-        if context["metadata"].get("concurrent_execution"):
-            execution = context["metadata"].get("execution_options", execution)
-        record.update(steps=context["steps"], families=families, settings=settings, dnp_acquisitions=dnp_acquisitions,
+        record.update(steps=context["steps"], families=families, settings=settings,
+                      dnp_acquisitions=dnp_acquisitions, dnp_worker_reductions=dnp_worker_reductions,
                       draft=context["gui"].get("draft"), execution=execution,
                       configuration_source="gui" if context["gui"].get("draft") else "run",
                       recorded_parameters=context["parameters"], error=context["metadata"].get("error"))

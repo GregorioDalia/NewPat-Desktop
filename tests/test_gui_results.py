@@ -58,6 +58,40 @@ def test_archive_dnp_access_requires_an_actual_dispatch(archive):
         {"method": "private-target-index", "workers": 2, "planned_workers": 2, "reason": "indexed-chromosomes"}]
 
 
+def test_archived_dnp_phase_override_uses_assigned_workers_and_recorded_limit(archive):
+    run = make_run(archive, "dnp-call")
+    store = ResultsStore(archive)
+    meta = json.loads((run / "run.json").read_bytes())
+    # Counts and decisions from the native synthetic DNP distributed-timing run.
+    access = {"schema_version": 1, "index_access": "private-target-index",
+              "parallel": {"workers": 3, "planned_workers": 3, "reason": "indexed-chromosomes"}}
+    budget = {"schema_version": 1, "interface": "newpat-parallel-v1", "tasks": 4,
+              "workers": 3, "reason": "acquisition-memory-budget", "max_workers": 4}
+    blocks = {"schema_version": 1, "status": "succeeded", "scheduling_strategy": "global-sample-blocks",
+              "workers": 2, "observed_workers": 2, "task_count": 2}
+    work = run / "work"
+    write_json(work / "dnp-pileup.json", access)
+    write_json(work / "dnp-acquisition-budget.json", budget)
+    write_json(work / "dnp-blocks.json", blocks)
+    assert store.get_run("example")["dnp_worker_reductions"] == []
+    meta["execution_options"] = {"max_workers": 4}
+    meta["concurrent_execution"] = {"requested_options": {"dnp_pileup_workers": 4, "dnp_r_workers": 4}}
+    write_json(run / "run.json", meta)
+    pileup, r = store.get_run("example")["dnp_worker_reductions"]
+    assert pileup == {"phase": "pileup", "requested": 4, "planned": 3, "assigned": 3,
+                      "reason": "acquisition-memory-budget"}
+    assert r == {"phase": "r", "requested": 4, "assigned": 2, "reason": "task-count"}
+
+    # A full allocation with a lower observed peak is not an allocation reduction.
+    write_json(work / "dnp-blocks.json", {**blocks, "workers": 4, "task_count": 6})
+    assert store.get_run("example")["dnp_worker_reductions"] == [pileup]
+    for partial in ({"observed_workers": 1}, {**blocks, "status": "started"}, {**blocks, "workers": True}):
+        write_json(work / "dnp-blocks.json", partial)
+        assert store.get_run("example")["dnp_worker_reductions"] == [pileup]
+    write_json(work / "dnp-pileup.json", {"schema_version": 1, "index_access": "sequential-scan"})
+    assert store.get_run("example")["dnp_worker_reductions"] == []
+
+
 def validation(run, module, artifacts, warnings=None):
     write_json(run / "work/scientific-validation.json", {"schema_version": 1, "workflow": module,
                "status": "passed", "artifacts": artifacts, "quality_warnings": warnings or []})
