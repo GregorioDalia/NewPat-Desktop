@@ -38,9 +38,28 @@ class FixedResourceBudgetTests(unittest.TestCase):
     def test_free_memory_and_current_usage_never_change_the_plan(self):
         state = snapshot()
         expected = fixed_execution_budget(state)
-        state["host"].update(memory_available_mib=1, memory_used_mib=16383)
+        state["host"].update(available_memory_mib=1, memory_available_mib=1, memory_used_mib=16383)
         state["runtime"]["effective"].update(memory_available_mib=1, memory_used_mib=8191)
         self.assertEqual(fixed_execution_budget(state), expected)
+
+    def test_host_constraints_bound_separate_measured_runtimes(self):
+        for backend in ("native", "wsl", "lima"):
+            with self.subTest(backend=backend):
+                state = snapshot(memory=8192, cpus=4)
+                state["backend"] = backend
+                state["host"].update(effective_cpus=1.5, effective_memory_mib=5120, available_memory_mib=100)
+                budget = fixed_execution_budget(state)
+                self.assertEqual((budget["cpu_limit"], budget["worker_ceiling"]), (1.5, 1))
+                self.assertEqual(budget["memory_capacity_mib"], 5120)
+                state["runtime"]["effective"] = {"memory_mib": 1024, "cpus": 0.75}
+                budget = fixed_execution_budget(state)
+                self.assertEqual((budget["cpu_limit"], budget["worker_ceiling"]), (0.75, 1))
+                self.assertEqual(budget["memory_capacity_mib"], 1024)
+                state["runtime"]["effective"] = {}
+                budget = fixed_execution_budget(state)
+                self.assertIsNone(budget["cpu_limit"])
+                self.assertIsNone(budget["memory_capacity_mib"])
+                self.assertEqual(budget["worker_ceiling"], 1)
 
     def test_allocations_scale_with_configured_memory_not_absolute_floor(self):
         small = fixed_execution_budget(snapshot(memory=4096))
@@ -72,7 +91,8 @@ class FixedResourceBudgetTests(unittest.TestCase):
 
     def test_phase_caps_validate_independently(self):
         for name in ("dnp_pileup_workers", "dnp_r_workers"):
-            for value in (0, 1025, True, 2.5):
+            self.assertEqual(getattr(ExecutionOptions(**{name: 2**31 - 1}), name), 2**31 - 1)
+            for value in (0, 2**31, True, 2.5):
                 with self.subTest(name=name, value=value), self.assertRaises(ValidationError):
                     ExecutionOptions(**{name: value})
 

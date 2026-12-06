@@ -18,7 +18,7 @@ import uuid
 
 from newpat import __version__
 from newpat.errors import DesktopMessageError, ValidationError
-from newpat.experiments.options import ExecutionOptions
+from newpat.experiments.options import ExecutionOptions, MAX_CPUS, MAX_MEMORY_MIB, MAX_WORKERS
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.tracking import read_run_metadata
 from newpat.desktop.jobs import JobManager
@@ -109,6 +109,7 @@ class GuiService:
                 "layout": {"data_dir": str(layout.data_dir), "runs_dir": str(layout.runs_dir),
                            "project_dir": str(layout.project_dir)},
                 "execution_defaults": ExecutionOptions().as_dict(),
+                "execution_maxima": {"cpus": MAX_CPUS, "memory_mb": MAX_MEMORY_MIB, "workers": MAX_WORKERS},
                 "execution": ExecutionOptions(**preferences["execution"]).as_dict(),
                 "ui": self.ui_get(), "jobs": self.jobs.list(include_logs=False)}
 

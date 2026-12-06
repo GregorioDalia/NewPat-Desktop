@@ -443,13 +443,12 @@ class DnpPileupTests(unittest.TestCase):
         self.assertNotIn('-r', self.commands()[-1]['args'])
         self.assertEqual(self.output.read_bytes(), b'pileup\nreads-0')
 
-    def test_optimized_io_keeps_outputs_and_empty_selections_for_each_access_method(self):
+    def test_preserves_outputs_and_empty_selections_in_serial_and_parallel(self):
         self.samples([True, True])
         self.bed.write_text('chr1\t0\t10\nchr2\t0\t10\n')
         for empty in ('', '1'):
-            for optimized_io, workers in (('', 1), ('1', 1), ('', 2), ('1', 2)):
-                with self.subTest(empty=empty, optimized_io=optimized_io, workers=workers), patch.dict(
-                        os.environ, MPILEUP_EMPTY=empty, NEWPAT_DNP_OPTIMIZED_IO=optimized_io):
+            for workers in (1, 2):
+                with self.subTest(empty=empty, workers=workers), patch.dict(os.environ, MPILEUP_EMPTY=empty):
                     result = self.generate({'mode': 'auto', 'workers': workers})
                     self.assertEqual(result['parallel']['workers'], workers)
                     expected = (b'pileup\nreads-0|reads-1' if workers == 1 else
@@ -458,7 +457,7 @@ class DnpPileupTests(unittest.TestCase):
                     self.output.unlink()
                     self.metadata.unlink()
 
-    def test_optimized_io_bounds_only_large_contigs_with_clustered_targets(self):
+    def test_bounds_only_large_contigs_with_clustered_targets(self):
         bam, = self.samples([True])
         sizes = {"cluster": 2_000_000, "spread": 2_000_000, "tiny": 1000}
         self.reference.with_suffix(".fa.fai").write_text(
@@ -467,19 +466,14 @@ class DnpPileupTests(unittest.TestCase):
             f"@SQ\tSN:{name}\tLN:{size}\n" for name, size in sizes.items()))
         self.bed.write_text("tiny\t5\t10\nspread\t100\t110\ncluster\t1000040\t1000050\n"
                             "spread\t1800000\t1800004\ncluster\t50\t54\n")
-        for flag, expected in (("", "cluster"), ("1", "{cluster}:51-1000050")):
-            with self.subTest(flag=flag), patch.dict(os.environ, NEWPAT_DNP_OPTIMIZED_IO=flag):
-                result = self.generate({"mode": "auto", "workers": 2})
-                args = [item["args"] for item in self.commands() if item["stage"] == "mpileup"]
-                self.assertCountEqual([cmd[cmd.index("-r") + 1] for cmd in args], [expected, "spread", "tiny"])
-                tasks = [item for item in result["processes"] if item["stage"] == "mpileup-chromosome"]
-                self.assertEqual([item["contig"] for item in tasks], list(sizes))
-                self.assertEqual([item["region"] for item in tasks if "region" in item],
-                                 [expected] if flag else [])
-                self.assertGreater(result["staged_bytes"], result["samples"][0]["selected_bytes"])
-                self.output.unlink()
-                self.metadata.unlink()
-                self.log.unlink()
+        expected = "{cluster}:51-1000050"
+        result = self.generate({"mode": "auto", "workers": 2})
+        args = [item["args"] for item in self.commands() if item["stage"] == "mpileup"]
+        self.assertCountEqual([cmd[cmd.index("-r") + 1] for cmd in args], [expected, "spread", "tiny"])
+        tasks = [item for item in result["processes"] if item["stage"] == "mpileup-chromosome"]
+        self.assertEqual([item["contig"] for item in tasks], list(sizes))
+        self.assertEqual([item["region"] for item in tasks if "region" in item], [expected])
+        self.assertGreater(result["staged_bytes"], result["samples"][0]["selected_bytes"])
 
     def test_depth_probe_failure_scans_prepared_targets_sequentially(self):
         paths = self.samples([True, False])
@@ -645,8 +639,7 @@ class DnpPileupTests(unittest.TestCase):
         self.assert_no_intermediates()
 
     def test_serial_scan_cancellation_discards_output_and_reaps_child(self):
-        with patch.dict(os.environ, NEWPAT_DNP_OPTIMIZED_IO='1'):
-            self.check_chromosome_cancellation(1)
+        self.check_chromosome_cancellation(1)
 
     def test_parallel_cancellation_reaps_all_children_and_records_partial_evidence(self):
         self.check_chromosome_cancellation(2)

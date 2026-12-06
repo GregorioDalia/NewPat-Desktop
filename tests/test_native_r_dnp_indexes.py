@@ -7,7 +7,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from newpat_scientific.dnp_pileup import generate_pileup
 from newpat_scientific.settings import settings_context
@@ -127,7 +126,7 @@ class NativeDnpIndexes(unittest.TestCase):
         folder.mkdir()
         bamlist = folder / "inputs.txt"
         bamlist.write_text("".join(f"{bam}\n" for bam in self.bams))
-        with patch.dict(os.environ, {"NEWPAT_DNP_OPTIMIZED_IO": "1"}), settings_context("dnp-call", settings, folder):
+        with settings_context("dnp-call", settings, folder):
             result = generate_pileup(bamlist, self.bed, self.reference, folder / "result",
                                      folder, folder / "evidence.json", budget=budget)
         return (folder / "result").read_bytes(), result
@@ -231,7 +230,7 @@ class NativeDnpIndexes(unittest.TestCase):
             run = execute_workflow(
                 "dnp-call", folder, panel=str(self.panel), reference=str(self.reference),
                 samples=[{"sample_id": bam.stem, "path": str(bam)}], parallel=mode == "auto", execution_mode=mode,
-                env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_DNP_OPTIMIZED_IO="1", NEWPAT_MAX_WORKERS="2"))
+                env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_MAX_WORKERS="2"))
             self.assertEqual((folder / "mpileup.txt").read_bytes(), expected, mode)
             output = folder / "output" / "individual_outputs" / f"full_output_{bam.stem}.txt"
             outcomes.append((run.returncode, output.read_bytes()))
@@ -321,7 +320,7 @@ class NativeDnpIndexes(unittest.TestCase):
                     "dnp-call", folder, panel=str(self.panel), reference=str(self.reference),
                     samples=[{"sample_id": b.stem, "path": str(b)} for b in self.bams],
                     parallel=True, execution_mode="auto",
-                    env=dict(os.environ, NEWPAT_DNP_OPTIMIZED_IO="1", NEWPAT_DNP_BLOCK_LOCI="1",
+                    env=dict(os.environ, NEWPAT_DNP_BLOCK_LOCI="1",
                              NEWPAT_DNP_PILEUP_WORKERS=str(pileup), NEWPAT_DNP_R_WORKERS=str(r_workers)))
                 self.assertEqual(run.returncode, 0, run.stderr[-2000:] + run.stdout[-2000:])
                 acquisition = json.loads((folder / "work/dnp-acquisition-budget.json").read_text())
@@ -347,7 +346,7 @@ class NativeDnpIndexes(unittest.TestCase):
                     "dnp-call", folder, panel=str(self.panel), reference=str(self.reference),
                     samples=[{"sample_id": b.stem, "path": str(b)} for b in self.bams],
                     parallel=False, scientific_settings={"baq": False},
-                    env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_DNP_OPTIMIZED_IO="1"))
+                    env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1"))
                 self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:])
                 self.assertEqual((folder / "mpileup.txt").read_bytes(), baseline)
                 self.assertEqual(self.input_snapshot(), before)

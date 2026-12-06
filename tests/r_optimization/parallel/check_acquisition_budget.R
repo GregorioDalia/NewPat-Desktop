@@ -6,7 +6,7 @@ root <- normalizePath(commandArgs(trailingOnly = TRUE)[[1L]], mustWork = TRUE)
 
 main <- function() {
   variables <- c("NEWPAT_EXECUTION_MODE", "NEWPAT_MAX_WORKERS", "NEWPAT_PARALLEL_CHILD",
-                 "NEWPAT_TEST_FAIL_ACQUISITION", "NEWPAT_DNP_OPTIMIZED_IO", "NEWPAT_DNP_PILEUP_WORKERS")
+                 "NEWPAT_TEST_FAIL_ACQUISITION", "NEWPAT_DNP_PILEUP_WORKERS")
   previous <- Sys.getenv(variables, unset = NA_character_)
   on.exit(for (name in names(previous)) {
     if (is.na(previous[[name]])) Sys.unsetenv(name) else
@@ -68,8 +68,8 @@ main <- function() {
     list(name = "pair-at-budget", mode = "auto", maximum = "4"),
     list(name = "pair-over-budget", mode = "auto", maximum = "4"),
     list(name = "larger-worker", mode = "auto", maximum = "4"),
-    list(name = "larger-pair-at-budget", mode = "auto", maximum = "4", optimized = TRUE),
-    list(name = "larger-pair-over-budget", mode = "auto", maximum = "4", optimized = TRUE),
+    list(name = "larger-pair-at-budget", mode = "auto", maximum = "4"),
+    list(name = "larger-pair-over-budget", mode = "auto", maximum = "4"),
     list(name = "pair-only", mode = "auto", maximum = "4"),
     list(name = "one-cpu", mode = "auto", maximum = "4"),
     list(name = "unknown-reference", mode = "auto", maximum = "4"),
@@ -93,8 +93,7 @@ main <- function() {
     work <- file.path(directory, configuration$name)
     dir.create(work)
     setwd(work)
-    Sys.setenv(NEWPAT_DNP_OPTIMIZED_IO = if (isTRUE(configuration$optimized)) "1" else "0",
-               NEWPAT_EXECUTION_MODE = configuration$mode,
+    Sys.setenv(NEWPAT_EXECUTION_MODE = configuration$mode,
                NEWPAT_MAX_WORKERS = configuration$maximum,
                NEWPAT_DNP_PILEUP_WORKERS = if (is.null(configuration$phase)) "" else configuration$phase)
     if (configuration$name == "failure") Sys.setenv(NEWPAT_TEST_FAIL_ACQUISITION = "1")
@@ -172,7 +171,7 @@ main <- function() {
         expected <- switch(configuration$name, "capable" = 5L, "maximum-two" = 2L,
                            "eight-contigs" = 8L, "six-cpus" = 6L, "manual-phase" = 3L,
                            "limited" = 2L, "pair-at-budget" = 2L, "pair-only" = 2L, "larger-pair-at-budget" = 2L,
-                           "multi-bam" = 5L, "multi-capped" = 2L, "three-bams" = 3L,
+                           "larger-worker" = 2L, "multi-bam" = 5L, "multi-capped" = 2L, "three-bams" = 3L,
                            "unlimited-depth" = 5L, "high-depth" = 5L, "multi-high-depth" = 5L, 1L)
         stopifnot(evidence$budget$workers == expected)
         if (configuration$name %in% c("unlimited-depth", "high-depth", "multi-high-depth"))

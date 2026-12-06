@@ -542,11 +542,14 @@ function choiceLabel(v){return {all:t('allCompatible'),other_allele:t('heterozyg
 function displayValue(v){if(v==null)return t('unspecified');if(typeof v==='boolean')return t(v?'yes':'no');if(Array.isArray(v))return v.join(', ');if(typeof v==='object')return JSON.stringify(v);return String(v??'')}
 function parameterRows(module,scope='draft',readonly=false,all=false){const w=state.settings[module],values=scope==='defaults'?(state.preferences.scientific_settings?.[module]||{}):state.draft.scientific_settings[module];const entries=Object.entries(w.parameters||{}).filter(([key,def])=>parameterVisible(module,key,all)&&(state.view!=='catalog'||[L.field(key),L.description(key,def),t(phase(key))].join(' ').toLowerCase().includes(state.catalogSearch.toLowerCase())));const groups=[...new Set(entries.map(([k])=>phase(k)))];return groups.map(group=>`<section class="parameter-group"><h3>${t(group)}</h3>${entries.filter(([k])=>phase(k)===group).map(([key,def])=>{const value=values?.[key]??def.default;const attrs=`data-parameter="${module}|${key}|${scope}"`;return `<div class="parameter-row"><div><h3>${esc(L.field(key))}</h3><p>${esc(L.description(key,def))}</p><dl class="parameter-meta">${[[t('defaultValue'),key==='excluded_flags'?archivedFlagNames(def.default):def.choices?choiceLabel(def.default):displayValue(def.default)],[t('allowed'),range(def)],[t('unit'),parameterUnit(def.unit)]].filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div><div class="parameter-value">${readonly?`<b>${esc(key==='excluded_flags'?archivedFlagNames(value):def.choices?choiceLabel(value):displayValue(value))}</b>`:def.type==='boolean'?`<label class="check-row"><input type="checkbox" ${attrs} ${value?'checked':''}><span>${t('enabled')}</span></label>`:def.choices?`<select class="input" ${attrs} aria-label="${esc(L.field(key))}">${def.choices.map(v=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(choiceLabel(v))}</option>`).join('')}</select>`:`<input class="input" type="number" ${attrs} value="${esc(value)}" ${def.minimum!==undefined?`min="${def.minimum}"`:''} ${def.maximum!==undefined?`max="${def.maximum}"`:''} ${def.nullable?`placeholder="${esc(t('unspecified'))}"`:''} step="${def.type==='integer'?'1':'any'}" aria-label="${esc(L.field(key))}">`}${!readonly?button(t('reset'),'reset-param',{module,key,scope},'quiet small'):''}</div></div>${key==='excluded_flags'&&!readonly?flagsEditor(module,value,scope):''}`}).join('')}</section>`).join('')}
 function flagsEditor(module,value,scope){const flags=[[4,'Non allineate','Unmapped'],[8,'Compagno non allineato','Unmapped mate'],[256,'Allineamenti secondari','Secondary alignments'],[512,'Controllo qualità non superato','Failed quality control'],[1024,'Duplicati','Duplicates'],[2048,'Allineamenti supplementari','Supplementary alignments']];return `<details class="disclosure"><summary>${L.field('excluded_flags')}</summary><div class="details-body flags">${flags.map(([bit,it,en])=>`<label><input type="checkbox" data-flag="${module}|${bit}|${scope}" ${(Number(value)&bit)?'checked':''}>${esc(L.language==='en'?en:it)}</label>`).join('')}</div></details>`}
-const resourceFields=[
- ['cpus','cpuLimit',0,1024],['memory_mb','memoryLimit',128,1048576],['max_workers','maxWorkers',1,1024],
- ['dnp_pileup_workers','dnpPileupWorkers',1,1024],['dnp_r_workers','dnpRWorkers',1,1024],
- ['pids_limit','processLimit',16,1048576],['dnp_block_mib','blockSize',1,4096],['dnp_block_loci','blockLoci',1,1000000],
-];
+function resourceFields(){
+ const max=state.boot.execution_maxima;
+ return [
+  ['cpus','cpuLimit',1e-9,max.cpus],['memory_mb','memoryLimit',128,max.memory_mb],['max_workers','maxWorkers',1,max.workers],
+  ['dnp_pileup_workers','dnpPileupWorkers',1,max.workers],['dnp_r_workers','dnpRWorkers',1,max.workers],
+  ['pids_limit','processLimit',16,1048576],['dnp_block_mib','blockSize',1,4096],['dnp_block_loci','blockLoci',1,1000000],
+ ];
+}
 const manualResourceEditors=new WeakSet();
 function autoResourceValues(execution){
  const budget=state.environment?.automatic_analysis_budget;
@@ -557,12 +560,12 @@ function autoResourceValues(execution){
 }
 function customResources(execution){
  const defaults=state.boot.execution_defaults||{};
- return manualResourceEditors.has(execution)||resourceFields.some(([key])=>
+ return manualResourceEditors.has(execution)||resourceFields().some(([key])=>
   execution[key]!=null&&execution[key]!==defaults[key]);
 }
 function switchResourceMode(execution,manual){
  const automatic=autoResourceValues(execution),defaults=state.boot.execution_defaults||{};
- for(const [key,,min,max] of resourceFields){
+ for(const [key,,min,max] of resourceFields()){
   const v=automatic[key];
   execution[key]=manual&&Number.isFinite(v)&&v>0&&v>=min&&v<=max?v:(defaults[key]??null);
  }
@@ -579,14 +582,13 @@ function executionFields(execution,scope='draft'){
  const it=L.language==='it',manual=customResources(execution),automatic=autoResourceValues(execution);
  const mode=select(it?'Profilo risorse':'Resource profile',scope+'-resource-mode',
   [['auto',t('automatic')],['manual',it?'Manuale':'Manual']],manual?'manual':'auto',`data-resource-mode="${scope}"`);
- const fields=resourceFields.filter(([key])=>scope!=='draft'||!key.startsWith('dnp_')||callerRuns('DNP'));
+ const fields=resourceFields().filter(([key])=>scope!=='draft'||!key.startsWith('dnp_')||callerRuns('DNP'));
  const limits=fields.map(([key,label,min,max])=>{
   const value=manual?execution[key]:automatic[key];
   const phaseLimit=key==='dnp_pileup_workers'||key==='dnp_r_workers';
   const empty=phaseLimit?(it?'Calcolato sui dati della fase':'Calculated from phase inputs'):key==='pids_limit'?(it?'Nessun limite aggiuntivo':'No additional limit'):
    (manual?t('automatic'):(it?'Disponibile all’avvio del motore':'Available when the engine starts'));
-  const minimum=key==='cpus'?'0.000000001':min;
-  const attrs=manual?`type="number" min="${minimum}" max="${max}" step="${key==='cpus'?'any':'1'}" data-execution="${key}|${scope}"`:'readonly';
+  const attrs=manual?`type="number" min="${min}" max="${max}" step="${key==='cpus'?'any':'1'}" data-execution="${key}|${scope}"`:'readonly';
   return input(t(label),scope+'-'+key,value??(!manual&&phaseLimit&&execution.execution_mode==='serial'?1:''),`${attrs} placeholder="${esc(empty)}"`);
  }).join('');
  const help=it?'CPU, memoria e processi indicano i limiti prima della ripartizione tra esperimenti. Il motore sceglie i processi di ogni fase in base ai dati e alle risorse assegnate.':'CPU, memory and workers are ceilings before sharing between experiments. The engine selects workers for each phase from its data and the assigned resources.';
@@ -1012,7 +1014,14 @@ function renderDefaultResourceEditor(showSave=false){
  return `<section class="panel section-gap"><div class="panel-header"><h2>${t('execution')}</h2>${save}</div><div class="panel-body">${executionFields(state.preferences.execution,'defaults')}</div></section>`;
 }
 function renderPreferences(){const p=state.preferences;return heading(t('settings'),t('preferencesHelp'),button(t('savePreferences'),'save-preferences',{},'primary','check'))+`<div class="grid two-columns"><section class="panel"><div class="panel-header"><h2>${t('dataDirectory')}</h2></div><div class="panel-body">${fileField(t('dataDirectory'),'preference.data_dir',p.data_dir||state.boot.layout.data_dir,'directory')}<div class="section-gap">${fileField(t('runsDirectory'),'preference.runs_dir',p.runs_dir||state.boot.layout.runs_dir,'directory')}</div><div class="divider"></div><h3>${t('scientificDefaults')}</h3>${select(t('defaultProfile'),'default-profile',profileOptions(p),p.default_profile||'','data-preference="default_profile"')}<p class="help">${t('profileLocation')}</p><div class="actions section-gap">${button(t('editDefaults'),'edit-defaults',{},'','catalog')}</div></div></section><section class="panel"><div class="panel-header"><h2>${t('updates')}</h2></div><div class="panel-body">${select(t('updateChannel'),'update-channel',[['stable',t('stable')],['testing',t('testing')]],p.update_channel,'data-preference="update_channel"')}<label class="check-row section-gap"><input type="checkbox" data-preference="check_updates_on_startup" ${p.check_updates_on_startup?'checked':''}><span>${t('checkStartup')}</span></label><div class="divider"></div><div class="settings-row"><div><b>${t('motion')}</b><p>${t('motionHelp')}</p></div><input aria-label="${t('motion')}" type="checkbox" data-field="motion" ${state.motion?'checked':''}></div></div></section></div>${renderDefaultResourceEditor()}`}
-function renderResources(){const s=state.environment||{},runtime=s.runtime||{};const rows=[[L.language==='it'?'Computer':'Computer',s.host],[L.language==='it'?'Ambiente · configurazione salvata':'Environment · saved configuration',runtime.configured],[L.language==='it'?'Ambiente · risorse effettive':'Environment · effective resources',runtime.effective],[L.language==='it'?'Profilo automatico delle analisi':'Automatic analysis profile',{cpus:s.automatic_analysis_budget?.cpu_limit,memory_mib:s.automatic_analysis_budget?.memory_capacity_mib}],[L.language==='it'?'Limiti personalizzati delle analisi':'Custom analysis limits',s.container]];return `<table class="table"><thead><tr><th>${t('environment')}</th><th>CPU</th><th>RAM · MiB</th></tr></thead><tbody>${rows.map(([label,v])=>`<tr><td>${esc(label)}</td><td>${format(v?.cpus,2)}</td><td>${format(v?.memory_mib,0)}</td></tr>`).join('')}</tbody></table>${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}${s.backend==='wsl'?notice(L.language==='it'?'RAM e CPU di WSL2 sono condivise con tutte le distribuzioni WSL2 dell’utente.':'WSL2 memory and CPU limits are shared by all WSL2 distributions for this user.','warning'):''}${['wsl','lima'].includes(s.backend)?`<details class="disclosure"><summary>${esc(L.language==='it'?'Modifica i limiti dell’ambiente virtuale':'Edit virtual environment limits')}</summary><div class="details-body"><div class="form-row">${input(t('memoryLimit'),'runtime-memory',state.runtimeMemory??runtime.configured?.memory_mib??runtime.effective?.memory_mib??'','type="number" min="128" data-field="runtimeMemory"')}${input(t('cpuLimit'),'runtime-cpus',state.runtimeCpus??runtime.configured?.cpus??runtime.effective?.cpus??'','type="number" min="1" data-field="runtimeCpus"')}</div>${button(t('previewResources'),'preview-resources',{},'','settings')}</div></details>`:''}`}
+function renderResources(){
+ const s=state.environment||{},runtime=s.runtime||{},virtual=['wsl','lima'].includes(s.backend),italian=L.language==='it';
+ const rows=[['Computer',s.host],[italian?'Ambiente · configurazione salvata':'Environment · saved configuration',runtime.configured],
+  [italian?'Ambiente · risorse effettive':'Environment · effective resources',runtime.effective]];
+ if(virtual&&s.suggested?.cpus>0&&s.suggested?.memory_mib>0)rows.push([italian?'Allocazione suggerita per la VM':'Suggested VM allocation',s.suggested]);
+ rows.push([italian?'Profilo automatico delle analisi':'Automatic analysis profile',{cpus:s.automatic_analysis_budget?.cpu_limit,memory_mib:s.automatic_analysis_budget?.memory_capacity_mib}],
+  [italian?'Limiti personalizzati delle analisi':'Custom analysis limits',s.container]);
+ return `<table class="table"><thead><tr><th>${t('environment')}</th><th>CPU</th><th>RAM · MiB</th></tr></thead><tbody>${rows.map(([label,v])=>`<tr><td>${esc(label)}</td><td>${format(v?.cpus,2)}</td><td>${format(v?.memory_mib,0)}</td></tr>`).join('')}</tbody></table>${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}${s.backend==='wsl'?notice(L.language==='it'?'RAM e CPU di WSL2 sono condivise con tutte le distribuzioni WSL2 dell’utente.':'WSL2 memory and CPU limits are shared by all WSL2 distributions for this user.','warning'):''}${virtual?`<details class="disclosure"><summary>${esc(L.language==='it'?'Modifica i limiti dell’ambiente virtuale':'Edit virtual environment limits')}</summary><div class="details-body"><div class="form-row">${input(t('memoryLimit'),'runtime-memory',state.runtimeMemory??runtime.configured?.memory_mib??runtime.effective?.memory_mib??'','type="number" min="128" data-field="runtimeMemory"')}${input(t('cpuLimit'),'runtime-cpus',state.runtimeCpus??runtime.configured?.cpus??runtime.effective?.cpus??'','type="number" min="1" data-field="runtimeCpus"')}</div>${button(t('previewResources'),'preview-resources',{},'','settings')}</div></details>`:''}`}
 function renderInstallation(){const s=state.installation;if(!s)return '';const items=[...(s.runtimes||[]),...(s.cache||[])];return `<details class="disclosure"><summary>${L.language==='it'?'Installazione e spazio':'Installation and storage'}</summary><div class="details-body">${items.map(item=>`<div class="settings-row"><div><b>${esc(item.name)}</b><p>${format(item.size_bytes/1024/1024,1)} MiB · ${esc(item.reason||'')}</p><p class="path">${esc(item.path)}</p></div>${item.removable?button(t('remove'),'maintain',{operation:'cleanup',target:item.id},'danger small'):''}</div>`).join('')}${s.recovery?.reason?`<p class="help section-gap">${esc(s.recovery.reason)}</p>`:''}${s.recovery?.recoverable?button(L.language==='it'?'Ripara / riprendi preparazione':'Repair / resume setup','maintain',{operation:'recover',target:s.recovery.id},'','settings'):''}${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}</div></details>`}
 function renderUpdate(){
  const u=state.update, check=button(t('checkUpdates'),'check-updates',{},'','activity');
@@ -1531,6 +1540,7 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
   const [key,scope]=target.dataset.execution.split('|'),dest=scope==='defaults'?state.preferences.execution:state.draft.execution;
   if(['execution_mode','input_hashes'].includes(key))dest[key]=value;
   else if(key==='performance_diagnostics')dest[key]=!!value;
+  else if(target.validity?.badInput||!Number.isFinite(Number(value)))dest[key]=value;
   else dest[key]=value===''?(state.boot.execution_defaults?.[key]??null):Number(value);
   invalidate();if(key==='execution_mode')redrawResourceEditor(target);return;
  }

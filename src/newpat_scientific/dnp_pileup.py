@@ -377,18 +377,17 @@ def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation,
     if parallel["workers"] == 1:
         return [], "single-worker", {}, windows
     regions = {}
-    if os.environ.get("NEWPAT_DNP_OPTIMIZED_IO") == "1":
-        # One bounding interval retains every BED window for this contig without
-        # splitting depth/overlap handling across tasks or staging new BAMs.
-        bounds = {}
-        for name, first, last in windows:
-            lo, hi = bounds.get(name, (first, last))
-            bounds[name] = min(lo, first), max(hi, last)
-        for name, (first, last) in bounds.items():
-            width = last - first + 1
-            # Keep the existing scan for dispersed panels and small contigs.
-            if width * 2 <= lengths[name] and lengths[name] - width >= 1_000_000:
-                regions[name] = f"{{{name}}}:{first}-{last}"
+    # One bounding interval retains every BED window for this contig without
+    # splitting depth/overlap handling across tasks or staging new BAMs.
+    bounds = {}
+    for name, first, last in windows:
+        lo, hi = bounds.get(name, (first, last))
+        bounds[name] = min(lo, first), max(hi, last)
+    for name, (first, last) in bounds.items():
+        width = last - first + 1
+        # Keep the existing scan for dispersed panels and small contigs.
+        if width * 2 <= lengths[name] and lengths[name] - width >= 1_000_000:
+            regions[name] = f"{{{name}}}:{first}-{last}"
     return selected, "indexed-chromosomes", regions, windows
 
 

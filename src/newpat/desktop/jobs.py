@@ -18,6 +18,7 @@ from newpat.experiments.progress import ProgressSnapshot
 from newpat.experiments.recovery import reconcile_run
 from newpat.experiments.tracking import read_run_status
 from newpat.experiments.workflows import Workflows
+from newpat.resources import fixed_execution_budget
 from newpat.run_report import read_dnp_access
 from newpat.desktop.admission import CoordinatedComposeRunner, DesktopAdmission
 from newpat.desktop.plan import PreparedAnalysis
@@ -27,6 +28,17 @@ _TERMINAL = {"succeeded", "failed", "interrupted", "planned"}
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _preparation_limit(snapshot: dict) -> int:
+    budget = fixed_execution_budget(snapshot)
+    if budget["cpu_limit"] is None or budget["memory_budget_mib"] is None:
+        return 1
+    # Hashes and runtime probes share storage. Add one simultaneous preparer
+    # per doubling of capacity rather than opening a stream per CPU. Use the
+    # admission policy's 128 MiB minimum share as a planning unit.
+    lanes = min(budget["worker_ceiling"], budget["memory_budget_mib"] // 128)
+    return max(1, lanes.bit_length())
 
 
 class Job:
@@ -57,9 +69,9 @@ class Job:
         self.thread = None
         self._manager = manager
 
-    def admission_ready(self) -> None:
+    def admission_ready(self, snapshot: dict | None = None) -> None:
         if self._manager is not None:
-            self._manager.preparation_finished(self.id)
+            self._manager.preparation_finished(self.id, snapshot)
 
     def queued_siblings(self) -> int:
         return self._manager.waiting_to_prepare() if self._manager is not None else 0
@@ -131,7 +143,8 @@ class GuiRunner(CoordinatedComposeRunner):
         self.job = job
         super().__init__(prepared.layout, options=prepared.execution,
                          progress_callback=job.progressed, run_finished_callback=job.outcome,
-                         queued_siblings=job.queued_siblings, after_admission=job.admission_ready,
+                         queued_siblings=job.queued_siblings,
+                         after_admission=lambda: job.admission_ready(self._record.data["resource_snapshot"]),
                          language=job.prepared.language)
 
         self._admission = DesktopAdmission(self._transport.metadata, job.id)
@@ -240,6 +253,7 @@ class JobManager:
         self._jobs: dict[str, Job] = {}
         self._pending: OrderedDict[str, Job] = OrderedDict()
         self._preparing: set[str] = set()
+        self._preparation_slots = 1
         self._finished: OrderedDict[str, None] = OrderedDict()
         self._lock = threading.RLock()
 
@@ -291,16 +305,17 @@ class JobManager:
         with self._lock:
             return len(self._pending)
 
-    def preparation_finished(self, job_id: str) -> None:
+    def preparation_finished(self, job_id: str, snapshot: dict | None = None) -> None:
         with self._lock:
             self._preparing.discard(job_id)
+            if snapshot is not None:
+                # The runner has measured the live VM for its own admission.
+                # Reuse that observation without a probe on the submission RPC.
+                self._preparation_slots = _preparation_limit(snapshot)
             self._dispatch()
 
     def _dispatch(self) -> None:
-        # Only two supervisors at a time may hash inputs or wait for initial
-        # admission. Once admitted, a calculation frees its preparation slot.
-        # Scientific concurrency is governed separately by the runtime budget.
-        while self._pending and len(self._preparing) < 2:
+        while self._pending and len(self._preparing) < self._preparation_slots:
             job_id, job = self._pending.popitem(last=False)
             job.thread = threading.Thread(target=self._execute, args=(job,),
                                           name="newpat-analysis-" + job.id[:8], daemon=False)
@@ -324,6 +339,9 @@ class JobManager:
         job.finished_at = _now()
         self._finished[job.id] = None
         job.done.set()
+        if len(self._finished) == len(self._jobs):
+            # Maintenance can resize or replace the VM between bursts.
+            self._preparation_slots = 1
 
     def finished_for(self, path: Path) -> str | None:
         with self._lock:

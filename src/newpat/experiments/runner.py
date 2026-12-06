@@ -225,10 +225,6 @@ class DockerComposeRunner:
             service["environment"]["NEWPAT_FIXED_RESOURCE_BUDGET"] = json.dumps(
                 budget, ensure_ascii=True, allow_nan=False, separators=(",", ":"),
             )
-        scheduling = self._record.data.get("concurrent_execution", {}).get("step_scheduling")
-        if scheduling and scheduling.get("interface") == "step-budget-v1":
-            service["environment"]["NEWPAT_DESKTOP_SCHEDULER"] = str(
-                self.layout.container_path(run_dir / "work" / "desktop-scheduling")).replace("$", "$$")
         for limit in ("max_workers", "dnp_pileup_workers", "dnp_r_workers"):
             value = getattr(self.options, limit)
             if value is not None:
@@ -237,16 +233,9 @@ class DockerComposeRunner:
             service["environment"]["NEWPAT_CPU_LIMIT"] = str(self.options.cpus)
         if self.options.memory_mb is not None:
             service["environment"]["NEWPAT_MEMORY_LIMIT_MIB"] = str(self.options.memory_mb)
-        backend = self._transport.backend
-        architecture = platform.machine().lower()
-        arm_lima = backend == "lima" and architecture == "arm64"
-        if backend == "lima":
+        if self._transport.backend == "lima":
             from newpat.macos_runtime import scientific_platform
-            service["platform"] = scientific_platform(architecture)
-        if arm_lima:
-            service["environment"]["NEWPAT_DNP_LIMA_ARM64"] = "1"
-        if arm_lima or (backend == "native" and sys.platform == "linux" and architecture == "x86_64"):
-            service["environment"]["NEWPAT_DNP_OPTIMIZED_IO"] = "1"
+            service["platform"] = scientific_platform(platform.machine().lower())
         service.update(self.options.compose_limits())
         destination = run_dir / "work" / "engine-compose.json"
         with destination.open("x", encoding="utf-8", newline="\n") as handle:

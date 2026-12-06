@@ -358,9 +358,8 @@ def audit(project: Path, root: Path, samtools: str) -> dict:
                    expected_contigs=contigs, require_overlap=True)
     compare_budget("chromosomes-multiple", [paths["sparse"], paths["dense"]], 4,
                    expected_contigs=contigs, require_overlap=True)
-    with patch.dict(os.environ, NEWPAT_DNP_OPTIMIZED_IO="1"):
-        details = compare_budget("clustered-bounded-region", [paths["dense"], paths["sparse"]],
-                                 2, depth=8000, expected_contigs=contigs, require_overlap=True)
+    details = compare_budget("clustered-bounded-region", [paths["dense"], paths["sparse"]],
+                             2, depth=8000, expected_contigs=contigs, require_overlap=True)
     regions = [row["region"] for row in details["processes"] if "region" in row]
     if regions != ["{chr2}:49-233"] or details["staged_bytes"] <= 0:
         raise AssertionError(f"Expected only the long clustered contig to use a bounded region: {regions}")
