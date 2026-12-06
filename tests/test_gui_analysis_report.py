@@ -41,8 +41,8 @@ def test_prenatal_case_has_its_own_guides_and_curve(tmp_path):
     run = make_run(tmp_path, "cpi")
     names = ["Selected", "Another"]
     table(run / "output/Summary_FetalFraction_CPI.csv",
-          ["Pair", "Cutoff", "CPI_medianFF", "Median_fetal_fraction_percent", "N_sites_mother", "N_sites_father"],
-          [["family", panel, "2", "5", "5", "3"] for panel in names])
+          ["Pair", "Cutoff", "CPI_medianFF", "Log10_CPI_medianFF", "Median_fetal_fraction_percent", "N_sites_mother", "N_sites_father"],
+          [["family", panel, "2", "2", "5", "5", "3"] for panel in names])
     settings = "output/scientific-settings.json"
     write_json(run / settings, {"schema_version": 1, "workflow": "cpi",
                                 "parameters": {"log_cpi_lower": -2, "log_cpi_upper": 2}})
@@ -50,17 +50,17 @@ def test_prenatal_case_has_its_own_guides_and_curve(tmp_path):
     for index, name in enumerate(names, 1):
         relative = f"output/curves/family_panel_{index}.tsv"
         table(run / relative, ["Iteration", "log_CPI"], [["1", "0"], ["2", "2" if index == 1 else "NA"]])
-        curves.append(artifact(run, relative, cutoff=name))
+        curves.append(artifact(run, relative, cutoff=name, prenatal_support={"median_fetal_reads": 2}))
     validation(run, "cpi", {"cpi-pairs": [{"pair": "pair1", "native_pair": "family", "curves": curves}],
-                            "settings": artifact(run, settings)})
+                            "summary": artifact(run, "output/Summary_FetalFraction_CPI.csv"), "settings": artifact(run, settings)})
     store = ResultsStore(tmp_path)
     first, second = report_cases(store, "example")
     assert first["id"] != second["id"] and "Selected" in first["label"]
     short = build_report(store, "example", first["id"])
-    assert short["headline"] == "Esito inconcludente"
+    assert short["headline"] == "INCONCLUSIVO"
     assert "permette di confermare o escludere" in short["explanation"] and short["chart"] is None
     extended = build_report(store, "example", first["id"], detailed=True)
-    assert "arrotondato" in extended["explanation"]
+    assert "estremi inclusi" in extended["explanation"]
     assert extended["chart"]["kind"] == "line"
     assert [p["y"] for p in extended["chart"]["points"]] == [0.0, 2.0]
     assert extended["table"]["rows"] == [["1", "0"], ["2", "2"]]
@@ -84,7 +84,8 @@ def test_postnatal_scalar_and_its_contributing_sites(tmp_path):
     table(run / "output/Summary_Postnatal_CPI.txt", headers, rows)
     site = f"output/{name}_sites.txt"
     table(run / site, ["chr", "pos", "Status", "Paternity_Index"], [["chr1", "35", "eligible", "2"]])
-    validation(run, "cpin", {"cpin-trios": [{"trio": "trio1", "native_trio": name,
+    validation(run, "cpin", {"summary": artifact(run, "output/Summary_Postnatal_CPI.txt"),
+                            "cpin-trios": [{"trio": "trio1", "native_trio": name,
                                             "sites": artifact(run, site), "mother": {"sample": "A"}}],
                             "settings": artifact(run, settings)})
     store = ResultsStore(tmp_path, language="en")
@@ -92,7 +93,7 @@ def test_postnatal_scalar_and_its_contributing_sites(tmp_path):
     assert len(cases) == 1
     report = build_report(store, "example", cases[0]["id"], detailed=True)
     assert report["facts"][0]["value"] == "8"
-    assert report["headline"] == "Inconclusive result"
+    assert report["headline"] == "INCONCLUSIVE"
     assert report["table"]["rows"][0][-1] == "2"
     assert report["charts"][-1]["title"] == "Contribution of individual sites to the CPI"
     assert report["charts"][-1]["points"][0]["y"] == 2
@@ -134,17 +135,18 @@ def test_report_does_not_infer_a_positive_result_with_no_sites_or_export_host_pa
           ["Trio", "Marker_type", "CPI", "Log10_CPI", "N_sites", "Matching_sites", "Mismatching_sites",
            "Mismatch_probability", "extra_unreviewed_source_path"],
           [["native", "DNP", "8888", "3.9", "0", "0", "0", "0.001", "/private/people/secret.txt"]])
-    validation(run, "cpin", {"cpin-trios": [{"trio": "family", "native_trio": "native", "mother": {"sample": "A"}}]})
+    validation(run, "cpin", {"summary": artifact(run, "output/Summary_Postnatal_CPI.txt"),
+                            "cpin-trios": [{"trio": "family", "native_trio": "native", "mother": {"sample": "A"}}]})
     store = ResultsStore(tmp_path, language="it")
     (case,) = report_cases(store, "example")
     assert "private" not in case["label"]
     report = build_report(store, "example", case["id"], detailed=True)
     assert "private" not in json.dumps(report) and "8888" not in json.dumps(report)
     assert report["run_name"] == "Case X" and "mother.bam" in report["subjects"][0]["value"]
-    assert report["headline"] == "Risultato non disponibile"
+    assert report["headline"] == "CPI NON CALCOLABILE"
     assert "Nessun sito del trio" in report["result_basis"]
     assert report["facts"][0]["value"] == "Non disponibile"
-    assert report["facts"][2]["value"] == "0" and "insufficiente" in report["explanation"]
+    assert report["facts"][2]["value"] == "0" and "Nessun sito del trio" in report["explanation"]
 
 
 def test_unrecognized_genotypes_are_not_counted_as_zero(tmp_path):
@@ -227,22 +229,26 @@ def test_large_summary_exposes_partial_list_without_blocking_visible_results(tmp
     ("-4.0000002", "unfavorable"), ("-4", "inconclusive"), ("4", "inconclusive"),
 ])
 @pytest.mark.parametrize("lang", ["it", "en"])
-def test_short_postnatal_report_classifies_native_values_before_display_and_keeps_indices_in_details(tmp_path, log_value, category, lang):
-    run = make_run(tmp_path, "cpin")
+@pytest.mark.parametrize("marker", ["DNP", "SNP"])
+def test_short_postnatal_report_classifies_native_values_before_display_and_keeps_indices_in_details(tmp_path, log_value, category, lang, marker):
+    run = make_run(tmp_path, "cpin", marker=marker)
     settings = "output/scientific-settings.json"
     write_json(run / settings, {"schema_version": 1, "workflow": "cpin",
                                 "parameters": {"log_cpi_lower": -4, "log_cpi_upper": 4}})
-    validation(run, "cpin", {"settings": artifact(run, settings)})
     table(run / "output/Summary_Postnatal_CPI.txt", ["Trio", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
           [["T", str(10 ** float(log_value)), log_value, "123456", "0.001"]])
+    validation(run, "cpin", {"settings": artifact(run, settings), "summary": artifact(run, "output/Summary_Postnatal_CPI.txt")})
     store = ResultsStore(tmp_path, language=lang)
     (case,) = report_cases(store, "example")
     short = build_report(store, "example", case["id"])
     assert short["workflow"] == "cpin" and short["outcome_category"] == category
     assert [m["value"] for m in short["facts"]] == ["123456"]
     assert "CPI" not in short["headline"] + short["explanation"]
-    if category == "inconclusive":
-        assert short["headline"] == ("Esito inconcludente" if lang == "it" else "Inconclusive result")
+    labels = {"inconclusive": ("INCONCLUSIVO", "INCONCLUSIVE"), "favorable": ("ATTRIBUZIONE DI PATERNITÀ", "PATERNITY ATTRIBUTION"),
+              "unfavorable": ("ESCLUSIONE DI PATERNITÀ", "PATERNITY EXCLUSION")}
+    assert short["headline"] == labels[category][lang == "en"]
+    summary = store.overview("example")["modules"][0]["entries"][0]["summary"]
+    assert summary["conclusion"]["title"] == short["headline"]
     detail = build_report(store, "example", case["id"], detailed=True)
     assert detail["facts"][1]["value"] == (log_value.replace(".", ",") if lang == "it" else log_value)
     assert detail["headline"] == short["headline"] and "log₁₀" in detail["explanation"]
@@ -251,29 +257,83 @@ def test_short_postnatal_report_classifies_native_values_before_display_and_keep
 @pytest.mark.parametrize(("bounds", "estimate", "expected"), [
     ((-4, 4), "4.001", "favorable"), ((-4, 4), "-4.001", "unfavorable"),
     ((-3, -2), "-1", "inconclusive"), ((2, 3), "1", "inconclusive"), ((-3, -2), "0", "inconclusive"),
-    ((-7, 9), "6", "inconclusive"), ((-4, 4), "4.000", "inconclusive"),
+    ((-7, 9), "6", "inconclusive"), ((-4, 4), "4.000", "nonassessable"),
 ])
 def test_prenatal_plot_guides_never_reverse_the_direction_of_evidence_or_assert_parentage(tmp_path, bounds, estimate, expected):
     run = make_run(tmp_path, "cpi")
     settings = "output/scientific-settings.json"
     write_json(run / settings, {"schema_version": 1, "workflow": "cpi",
                                 "parameters": {"log_cpi_lower": bounds[0], "log_cpi_upper": bounds[1]}})
-    validation(run, "cpi", {"settings": artifact(run, settings)})
     table(run / "output/Summary_FetalFraction_CPI.csv",
           ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"], [["family", estimate, 2, 2]])
+    validation(run, "cpi", {"settings": artifact(run, settings), "summary": artifact(run, "output/Summary_FetalFraction_CPI.csv")})
     store = ResultsStore(tmp_path, language="en")
     (case,) = report_cases(store, "example")
     report = build_report(store, "example", case["id"])
     assert report["outcome_category"] == expected
     assert "CPI" not in report["explanation"] and "confirmed" not in report["headline"]
     if estimate == "4.000":
-        assert "rounded" not in report["explanation"]
-        assert "rounded prenatal value" in build_report(store, "example", case["id"], detailed=True)["explanation"]
+        assert "rounded to three decimal places" in report["explanation"]
+        assert report["headline"] == "Paternity conclusion unavailable"
     # Modifying a settings file whose digest was archived invalidates the comparison.
     write_json(run / settings, {"schema_version": 1, "workflow": "cpi",
                                 "parameters": {"log_cpi_lower": -0.1, "log_cpi_upper": 0.1}})
     (new_case,) = report_cases(store, "example")
     assert build_report(store, "example", new_case["id"])["outcome_category"] == "nonassessable"
+
+
+@pytest.mark.parametrize("marker", ["SNP", "DNP"])
+@pytest.mark.parametrize(("exact", "rounded", "classification"), [
+    ("4.0004", "4", "ATTRIBUZIONE DI PATERNITÀ"), ("4", "4", "INCONCLUSIVO"),
+    ("3.9996", "4", "INCONCLUSIVO"), ("-4.0004", "-4", "ESCLUSIONE DI PATERNITÀ"),
+    ("-4", "-4", "INCONCLUSIVO"), ("-3.9996", "-4", "INCONCLUSIVO"),
+    ("NA", "NA", "CPI NON CALCOLABILE"),
+])
+def test_prenatal_desktop_and_both_reports_share_full_precision_verdict(tmp_path, marker, exact, rounded, classification):
+    run = make_run(tmp_path, "cpi", marker=marker)
+    settings, summary = "output/scientific-settings.json", "output/Summary_FetalFraction_CPI.csv"
+    write_json(run / settings, {"schema_version": 1, "workflow": "cpi",
+                                "parameters": {"log_cpi_lower": -4, "log_cpi_upper": 4}})
+    sites = 0 if exact == "NA" else 1
+    table(run / summary, ["Pair", "Marker_type", "N_sites_mother", "N_sites_father", "CPI_medianFF", "Log10_CPI_medianFF"],
+          [["family", marker, sites, sites, rounded, exact]])
+    validation(run, "cpi", {"summary": artifact(run, summary), "settings": artifact(run, settings)})
+    store = ResultsStore(tmp_path, language="it")
+    displayed = store.overview("example")["modules"][0]["entries"][0]["summary"]
+    assert displayed["conclusion"]["title"] == classification
+    if exact == "NA":
+        assert "Nessun sito materno" in displayed["conclusion"]["explanation"]
+    else:
+        assert float(displayed["metrics"][0]["value"]) == float(exact)
+    case, = report_cases(store, "example")
+    for detailed in (False, True):
+        assert build_report(store, "example", case["id"], detailed=detailed)["headline"] == classification
+
+
+@pytest.mark.parametrize(("median_log", "category"), [
+    ("4.0004", "favorable"), ("3.9996", "inconclusive"), ("4", "nonassessable"),
+])
+def test_legacy_rounded_prenatal_summary_recovers_only_a_decisive_verified_median_iteration(tmp_path, median_log, category):
+    run = make_run(tmp_path, "cpi")
+    settings, summary = "output/scientific-settings.json", "output/Summary_FetalFraction_CPI.csv"
+    write_json(run / settings, {"schema_version": 1, "workflow": "cpi",
+                                "parameters": {"log_cpi_lower": -4, "log_cpi_upper": 4}})
+    table(run / summary, ["Pair", "Cutoff", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
+          [["family", "Full", 4, 2, 1]])
+    curve = "output/curves/family_panel_1.tsv"
+    table(run / curve, ["Iteration", "log_CPI"], [[1, -8], [2, median_log]])
+    descriptor = artifact(run, curve, cutoff="Full", prenatal_support={"median_fetal_reads": 2, "paternal_used_at_median": 1})
+    validation(run, "cpi", {"summary": artifact(run, summary), "settings": artifact(run, settings),
+                            "cpi-pairs": [{"pair": "chosen", "native_pair": "family", "curves": [descriptor]}]})
+    store = ResultsStore(tmp_path, language="en")
+    displayed = store.overview("example")["modules"][0]["entries"][0]["summary"]
+    assert displayed["conclusion"]["category"] == category
+    if category != "nonassessable":
+        assert displayed["metrics"][0]["value"] == median_log
+    case, = report_cases(store, "example")
+    assert build_report(store, "example", case["id"])["outcome_category"] == category
+    table(run / curve, ["Iteration", "log_CPI"], [[1, -8], [2, "4.0003"]])
+    assert not report_cases(store, "example")
 
 
 def test_revised_prenatal_pdf_uses_valid_sites_and_only_the_selected_hom_panel(tmp_path):
@@ -293,7 +353,8 @@ def test_revised_prenatal_pdf_uses_valid_sites_and_only_the_selected_hom_panel(t
                             "N_sites_HET_child", "N_sites_HOM_child"], [[2, -5, 1, 0, 1, 0, 1]])
         table(run / sites, ["chr", "pos", "Paternal_allele", "Paternity_Index"], [["chr1", i * 10, "REF", "0.00001"]])
         curves.append(artifact(run, curve, cutoff=panel, hom_sites=artifact(run, sites)))
-    validation(run, "cpi", {"cpi-pairs": [{"pair": "selection", "native_pair": "pair", "curves": curves}],
+    validation(run, "cpi", {"summary": artifact(run, "output/Summary_FetalFraction_CPI.csv"),
+                            "cpi-pairs": [{"pair": "selection", "native_pair": "pair", "curves": curves}],
                             "settings": artifact(run, settings)})
     store = ResultsStore(tmp_path, language="en")
     cases = report_cases(store, "example")
@@ -308,6 +369,27 @@ def test_revised_prenatal_pdf_uses_valid_sites_and_only_the_selected_hom_panel(t
         assert any("experimental" in note for note in report["notes"])
         short = build_report(store, "example", case["id"])
         assert short["facts"] == [{"label": "DNA positions compared", "value": "1"}]
+
+
+@pytest.mark.parametrize("language,headline,description", [
+    ("it", "Sesso fetale non classificato", "devono essere validati"),
+    ("en", "Fetal sex not classified", "need validation"),
+])
+def test_unqualified_fetal_sex_combination_explains_why_classification_is_unavailable(
+        tmp_path, language, headline, description):
+    run = make_run(tmp_path, "fetal-sex")
+    relative = "output/Fetal_sex_summary.txt"
+    table(run / relative, ["Sample", "Fetal_sex", "N_A_sites", "N_X_sites", "N_Y_sites_used",
+                          "Marker_autosomes", "Marker_x", "Marker_y", "Classification_status"],
+          [["Plasma", "Not classified", 1, 1, 1, "SNP", "DNP", "DNP", "unqualified_marker_combination"]])
+    validation(run, "fetal-sex", {"summary": artifact(run, relative)})
+    store = ResultsStore(tmp_path, language=language)
+    case, = report_cases(store, "example")
+    for detailed in (False, True):
+        report = build_report(store, "example", case["id"], detailed=detailed)
+        assert report["headline"] == headline
+        assert description in report["explanation"]
+        assert all(marker in report["explanation"] for marker in ("(SNP)", "X (DNP)", "Y (DNP)"))
 
 
 @pytest.mark.parametrize(("module", "filename", "headers", "cells", "replacement"), [

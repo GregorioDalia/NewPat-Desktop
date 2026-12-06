@@ -15,7 +15,7 @@ from newpat_scientific.files import (
     DNP_OUTPUT_COLUMNS, locus_key, nonnegative_integer, require_columns,
     require_dnp_input, table_rows, tabular_header,
 )
-from newpat_scientific.panels import read_dnp_list, read_snp_list
+from newpat_scientific.panels import read_dnp_list, read_snp_list, reference_lengths
 from newpat_scientific.settings import GENOTYPE_COMBINATIONS, normalize_settings, validate_settings_document
 
 
@@ -449,6 +449,15 @@ def _prenatal_curve_support(curve: Path, iterations: Path, hom_path: Path, summa
     for key, value in (("N_sites_HET_child", het), ("Matching_HET_child", matching), ("Mismatching_HET_child", mismatch)):
         if nonnegative_integer(summary[key], curve, 1, key) != value:
             raise PlanExecutionError("execution.output", f"{curve.name}: HET count differs from summary: {key}.")
+    if "Log10_CPI_medianFF" in summary:
+        exact = summary["Log10_CPI_medianFF"]
+        try:
+            agrees = exact == "NA" if median_log is None else math.isclose(
+                float(exact), median_log, rel_tol=5e-15, abs_tol=0)
+        except (ValueError, TypeError):
+            agrees = False
+        if not agrees:
+            raise PlanExecutionError("execution.output", f"{curve.name}: full-precision median log CPI differs from the curve.")
     if (not _summary_agrees(summary["CPI_medianFF"], median_log)
             or not _summary_agrees(summary["Log10_CPI_HET_child"], het_log)):
         raise PlanExecutionError("execution.output", f"{curve.name}: median-threshold log CPI differs from the summary.")
@@ -540,9 +549,11 @@ def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path
         raise PlanExecutionError("execution.output", "CPI curves do not match the declared pairs and cutoffs.")
     artifacts = {"summary": artifact, "cpi-pairs": pairs, "quality_warnings": warnings,
                  "combined-plot": _pdf_artifact(plots / "All_CPIplots.pdf", root, output_dir)}
-    excluded = output_dir / "CPI_excluded_X.tsv"
-    if excluded.is_file():
-        artifacts["excluded_chromosome_x"] = _artifact(excluded, root, output_dir)
+    for key, name in (("excluded_chromosome_x", "CPI_excluded_X.tsv"),
+                      ("excluded_non_autosomal", "CPI_excluded_non_autosomal.tsv")):
+        excluded = output_dir / name
+        if excluded.is_file():
+            artifacts[key] = _artifact(excluded, root, output_dir)
     return artifacts
 
 
@@ -583,8 +594,15 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
     if step["workflow"] == "snp-call":
         path = output_dir / "SNPcall_output.txt"
         artifact = _artifact(path, root, output_dir)
+        contigs = None
+        if request.get("reference"):
+            contigs = reference_lengths(Path(str(request["reference"]) + ".fai"))
+        elif (normalized := Path(request["work_dir"]) / "SNPpanel.tsv").is_file():
+            # A pileup has no sequence dictionary. The preparer recorded its exact
+            # spelling in the normalized panel; alleles and sites come from the original.
+            contigs = {row.chromosome for row in read_snp_list(normalized)}
         expected = {(record.chromosome, record.position): record for record in
-                    read_snp_list(Path(request["panel"]))}
+                    read_snp_list(Path(request["panel"]), contigs=contigs)}
         with path.open(encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle, delimiter="\t", strict=True)
             columns = reader.fieldnames or []
@@ -648,15 +666,16 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
                 "preparation": preparation, "quality_warnings": warnings}
     if step["workflow"] == "dnp-call":
         directory = output_dir / "individual_outputs"
-        expected = {f"full_output_sample_{number:04d}.txt" for number in range(1, len(request["samples"]) + 1)}
+        sample_names = [item["sample_id"] for item in request["samples"]]
+        expected = {f"full_output_{name}.txt" for name in sample_names}
         actual = {path.name for path in directory.glob("full_output_*.txt")}
         if expected != actual:
             raise PlanExecutionError("execution.output", f"{step['id']}: DNP tables do not match the declared sample identities.")
         tables = []
         all_warnings = []
+        contigs = reference_lengths(Path(str(request["reference"]) + ".fai")) if request.get("reference") else None
         expected_loci = {(row.chromosome, row.pos1, row.pos2): (row.reference, row.alternative)
-                         for row in read_dnp_list(Path(request["panel"]))}
-        sample_names = [item["sample_id"] for item in request["samples"]]
+                         for row in read_dnp_list(Path(request["panel"]), contigs=contigs)}
         summary, genotypes = _dnp_genotypes(output_dir, root, sample_names, expected_loci)
         columns = DNP_OUTPUT_COLUMNS | {"GT"}
         for index, (identifier, name) in enumerate(zip(step["inputs"]["samples"], sample_names, strict=True)):
@@ -676,7 +695,9 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
             all_warnings.extend({**warning, "code": warning["code"].replace("input.", "output.", 1)}
                                 for warning in warnings)
             tables.append({"sample": identifier, "native_name": name, **artifact})
+        native_plots = sorted((output_dir / "plots").glob("*/*.pdf")) + sorted((output_dir / "summary").glob("*.pdf"))
         return {"dnp-tables": tables, "dnp-summary": {"genotypes": summary},
+                "plots": [_pdf_artifact(path, root, output_dir) for path in native_plots],
                 "quality_warnings": all_warnings}
 
     summary = output_dir / "contamination_summary.txt"

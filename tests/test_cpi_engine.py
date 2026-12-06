@@ -135,7 +135,12 @@ class CpiEngineTests(unittest.TestCase):
         for path in (source, linked):
             request = deepcopy(self.request)
             request["samples"][1]["path"] = str(path)
-            self.reject(request)
+            before = self.snapshot()
+            with self.assertRaises(ValidationError) as failure:
+                prepare_cpi(request)
+            for sample in request["samples"][:2]:
+                self.assertIn(sample["name"], str(failure.exception))
+            self.assertEqual(self.snapshot(), before)
 
     def test_schema_types_and_error_constant_reject_before_writes(self):
         cases = [None, [], "request", {}, {**self.request, "extra": 1}]

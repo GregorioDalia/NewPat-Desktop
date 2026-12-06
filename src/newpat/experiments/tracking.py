@@ -211,6 +211,8 @@ def workflow_steps(metadata: dict, *, include_markers: bool = False) -> list[dic
                 # Normalization infers downstream marker types from typed table
                 # references, including archived plans without an explicit type.
                 item["marker"] = step["parameters"].get("marker_type")
+                if step["workflow"] == "fetal-sex" and "region_markers" in step["parameters"]:
+                    item["region_markers"] = step["parameters"]["region_markers"]
         return expected
     has_snp = workflow == "snp-batch" or parameters.get("snp_panel") is not None
     if supplied is None and not has_snp:

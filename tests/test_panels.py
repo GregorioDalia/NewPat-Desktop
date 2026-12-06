@@ -9,7 +9,8 @@ from newpat.adapters.panels import (
     write_snp_bed,
 )
 from newpat.errors import ValidationError
-from newpat_scientific.panels import read_snp_list, write_snp_list
+from newpat_scientific.chromosomes import chromosome_region
+from newpat_scientific.panels import read_regional_panel, read_snp_list, require_bam_targets, write_snp_list
 
 
 class PanelTests(unittest.TestCase):
@@ -100,19 +101,58 @@ class PanelTests(unittest.TestCase):
                         self.assertEqual(normalized.read_bytes(), (
                             f"chr\tpos\tref\talt\n{chromosome}\t50\tA\tG\n{chromosome}\t51\tT\tC\n").encode())
 
-    def test_headerless_y_panel_rejects_invalid_rows_and_mixed_or_repeated_loci(self):
+    def test_headerless_panel_rejects_invalid_rows_and_conflicting_aliases(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "Y.tsv"
             for content in (
                 "chrY\t0\tA\tG", "chrY\t+50\tA\tG", "chrY\tpos\tref\talt",
                 "chrY\t50\tA\tA", "chrY\t50\tA\tG,T",
-                "chrY\t50\tA\tG\nY\t050\tA\tT", "chrY\t50\tA\tG\nchrX\t51\tT\tC",
+                "chrY\t50\tA\tG\nY\t050\tA\tT",
                 "chrY\t50\tA\tG\nchrY\t51\tT", "chrY\t50\tA\tG\nchrY\t51\tT\tC\textra",
-                "chr1\t50\tA\tG", "chrY:50\tA\tG", "chr\tposition\tref\talt\nchrY\t50\tA\tG",
+                "chr\tposition\tref\talt\nchrY\t50\tA\tG",
             ):
                 with self.subTest(content=content), self.assertRaises(ValidationError):
                     source.write_text(content + "\n")
                     read_snp_list(source)
+
+    def test_headerless_autosomes_and_x_and_reordered_dnp_header_keep_the_first_locus(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory) / "panel.tsv"
+            for text in ("1:10\tA\tT\nchrX:12\tT\tG", "1\t10\tA\tT\nchrX\t12\tT\tG"):
+                p.write_text(text)
+                self.assertEqual(read_snp_positions(p, contigs={"chr1", "X"}), [("chr1", 10), ("X", 12)])
+            p.write_text("pos2 REF ALT CHR pos1\n11 AA GG chr1 10\n11 AA GG 1 10")
+            warnings = []
+            records = read_dnp_list(p, contigs={"1"}, warnings=warnings)
+            self.assertEqual([(r.chromosome, r.pos1, r.pos2) for r in records], [("1", 10, 11)])
+            self.assertEqual([(w["row"], w["code"]) for w in warnings], [(3, "input.duplicate_marker")])
+            p.write_text("1 10 11 AA GG\nchr1 10 11 AA TT")
+            with self.assertRaisesRegex(ValidationError, "discordanti.*1.*2"):
+                read_dnp_list(p, contigs={"1"})
+            p.write_text("1 10 11 AA GG")
+            with self.assertRaisesRegex(ValidationError, "più contig"):
+                read_dnp_list(p, contigs={"1", "chr1"})
+
+    def test_region_check_reports_wrong_marker_and_preserves_distinct_contig_identities(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory) / "X.tsv"
+            p.write_text("X\t55\tA\tT\nchrY\t57\tG\tA")
+            with self.assertRaisesRegex(ValidationError, r"X.tsv: riga 2.*chrY:57"):
+                read_regional_panel(p, "SNP", "x")
+            self.assertEqual(chromosome_region("CM000663.2"), "autosomes")
+            self.assertEqual(chromosome_region("NC_000023.11"), "x")
+            self.assertEqual(chromosome_region("NC_000024.10"), "y")
+            self.assertIsNone(chromosome_region("NC_000001.99"))
+            self.assertIsNone(chromosome_region("1_KI270706v1_random"))
+            p.write_text("chr1\t3\tA\tT\nNC_000001.11\t3\tA\tT")
+            self.assertEqual(len(read_regional_panel(p, "SNP", "autosomes")), 2)
+
+    def test_bam_rejects_ambiguous_names_only_for_targeted_chromosomes(self):
+        bam = Path("maternal.bam")
+        contigs = {"1": 10, "chr1": 10, "chrX": 20}
+        with self.assertRaisesRegex(ValidationError, "maternal.bam.*contig distinti 1 e chr1"):
+            require_bam_targets(bam, contigs, {"chr1"}, {"chr1": 10})
+        require_bam_targets(bam, contigs, {"chrX"}, {"chrX": 20})
 
 
 if __name__ == "__main__":

@@ -176,6 +176,9 @@ class DesktopApplication:
         if destination.is_relative_to(run) or destination.is_relative_to(store.root):
             raise ValidationError("Save the report outside the experiment archive." if english else
                                   "Salva il rapporto fuori dall’archivio degli esperimenti.")
+        for warning in store.get_run(run_id)["warnings"]:
+            if warning.get("code") == "archive.integrity":
+                raise ValidationError(warning["message"])
         with _export_destination(destination) as temporary:
             with temporary.open("wb") as output:
                 shutil.copyfileobj(stream, output, length=256 * 1024)
@@ -216,8 +219,9 @@ class DesktopApplication:
             from .reference_imports import reference_format
             selected = Path(path)
             kind = reference_format(selected)
-            if kind == "plain" or (kind == "bgzf" and selected.suffix.lower() in {".gz", ".bgz", ".bgzf"}):
-                # Direct selection retains the option to provide a specific index in IGV.
+            if kind == "plain":
+                # Plain files can use a specific index selected separately in IGV.
+                # BGZF needs the validated pair for the experiment and the viewer.
                 return {"paths": [str(selected)]}
         entry = self.service.reference_catalog(language).register(params.get("build"), path)
         return {"entry": entry}

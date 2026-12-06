@@ -3,8 +3,8 @@
   "workflow": "fetal-sex",
   "source": {
     "path": "scientific/vendor/NEWPAT/Fetal_sex/Fetal_sex.R",
-    "sha256": "d8483918a73c8b3869be7b689e35b1d43b310a180e5462afc6e529f821d0668f",
-    "line_count": 603
+    "sha256": "3607dde4756fb0b07b573d4834b64625d58a5b89180c0213b3cd3dcb686c38e7",
+    "line_count": 616
   },
   "public_parameters": [
     {
@@ -29,8 +29,8 @@
         "mapping": "adapted"
       },
       "description": {
-        "it": "Conteggi DNP materni sui cromosomi da 1 a 22. Possono essere forniti insieme ai siti X nella tabella DNP combinata.",
-        "en": "Maternal DNP counts on chromosomes 1 through 22. They may share a combined DNP table with the X sites."
+        "it": "Conteggi materni SNP o DNP sui cromosomi 1–22. I DNP possono essere forniti insieme ai siti X nella tabella DNP combinata.",
+        "en": "Maternal SNP or DNP counts on chromosomes 1–22. DNPs may share a combined DNP table with X sites."
       },
       "source_lines": [
         16,
@@ -59,8 +59,8 @@
         "mapping": "adapted"
       },
       "description": {
-        "it": "Conteggi DNP del cromosoma X dello stesso campione materno, in una tabella dedicata o nella tabella DNP combinata.",
-        "en": "X chromosome DNP counts from the same maternal sample, in a dedicated or combined DNP table."
+        "it": "Conteggi SNP o DNP del cromosoma X dello stesso campione materno.",
+        "en": "Chromosome X SNP or DNP counts from the same maternal sample."
       },
       "source_lines": [
         19,
@@ -87,8 +87,8 @@
         "mapping": "direct"
       },
       "description": {
-        "it": "Tabella distinta dei conteggi SNP sul cromosoma Y dello stesso campione di cfDNA materno.",
-        "en": "Separate Y chromosome SNP count table from the same maternal cfDNA sample."
+        "it": "Conteggi SNP o DNP del cromosoma Y dello stesso campione materno.",
+        "en": "Chromosome Y SNP or DNP counts from the same maternal sample."
       },
       "source_lines": [
         22,
@@ -452,14 +452,14 @@
     {
       "id": "classification_rule",
       "kind": "filter",
-      "value": "F | M | Undetermined",
+      "value": "F | M | Undetermined | Not classified",
       "description": {
-        "it": "Tutti i criteri di una classe devono essere soddisfatti. In caso di rapporti mancanti o discordanti il risultato è indeterminato. Le soglie sono preliminari.",
-        "en": "All three criteria for one class must hold. Missing or discordant ratios produce an undetermined result. The thresholds are preliminary."
+        "it": "Le soglie preliminari classificano la combinazione DNP autosomici, DNP X e SNP Y. Rapporti mancanti o discordanti danno un risultato indeterminato. Nelle altre sette combinazioni sono disponibili conteggi e rapporti, con classificazione sospesa in attesa di validazione.",
+        "en": "Preliminary thresholds classify autosomal DNPs, X DNPs and Y SNPs. Missing or discordant ratios give an undetermined result. The other seven combinations report observed counts and ratios with classification pending validation."
       },
       "source_lines": [
         439,
-        463
+        466
       ]
     }
   ],
@@ -480,15 +480,15 @@
         ]
       ],
       "description": {
-        "it": "Il motore seleziona i conteggi DNP autosomici e di X e i conteggi SNP di Y dello stesso campione di cfDNA materno. Il desktop può usare il BAM oppure le tabelle di calling già caricate. I DNP autosomici e di X possono essere in una stessa tabella o in due tabelle regionali. Lo script R riceve i tre gruppi di siti.",
-        "en": "The engine selects autosomal and X DNP counts and Y SNP counts from the same maternal cfDNA sample. The desktop accepts a BAM or previously loaded calling tables. Autosomal and X DNPs can share a table or occupy separate regional tables. The R script receives the three groups of sites."
+        "it": "Il motore elabora tre tabelle regionali SNP o DNP dello stesso campione di cfDNA materno. Nel percorso combinato storico divide i DNP autosomici e X e riceve i conteggi SNP Y in una tabella distinta.",
+        "en": "The engine processes three regional SNP or DNP tables from one maternal cfDNA sample. The historical combined path splits autosomal and X DNPs and receives Y SNPs in a separate table."
       },
       "evidence": {
         "path": "src/newpat_scientific/fetal_sex.py",
-        "sha256": "92057bd9b94cb1f31e4ecf168dcb0214ec7908037ca2d739e958e7af340d0cb0",
+        "sha256": "3dcf0d55965c1416f8ff3955c683dd42f65dd33ef60ad63ac94724ea8eb92d03",
         "source_lines": [
           1,
-          271
+          283
         ],
         "dependencies": [
           {
@@ -501,7 +501,7 @@
           },
           {
             "path": "src/newpat_scientific/settings_data.json",
-            "sha256": "8e261364c4c485168e89d286f769fe6876bbdd694f357583a49b56b8fe7eecf6",
+            "sha256": "e0e3dae6e10ddd3d4bc13406afe1a63dca49c93c16541fef4cbbb0c31fe62c18",
             "source_lines": [
               1,
               764
@@ -509,11 +509,27 @@
           },
           {
             "path": "src/newpat_scientific/executor.py",
-            "sha256": "b14e697eb31b33960d65052d6434c0edab45c1ab6a74069dee18028d6faadd2e",
+            "sha256": "88e7ad48bda90230f84721203f6b34ae7fe707a303d695b54e925ecfd4dc3006",
             "source_lines": [
-              359,
-              375
+              373,
+              393
             ]
+          },
+          {
+            "path": "src/newpat_scientific/chromosomes.py",
+            "source_lines": [
+              1,
+              32
+            ],
+            "sha256": "1f463d3d07e3908e63e2affe1007429a6cb919d3a3f0ab39fe44908040ce0855"
+          },
+          {
+            "path": "src/newpat_scientific/settings.R",
+            "source_lines": [
+              1,
+              184
+            ],
+            "sha256": "8b5ed53f53e8e30c4fe3eb31c6261f3464c8e883ee5bd930c3a3d183e7a71bbd"
           }
         ]
       }
@@ -586,31 +602,31 @@
     },
     {
       "start": 435,
-      "end": 464,
+      "end": 467,
       "summary": {
-        "it": "Classificazione mediante tre criteri concordanti.",
-        "en": "Classify using three concordant criteria."
+        "it": "Applicazione dei tre criteri concordanti per DNP autosomici, DNP X e SNP Y. Le altre combinazioni producono un esito non classificato.",
+        "en": "Apply three concordant criteria to autosomal DNPs, X DNPs and Y SNPs. Other combinations are reported as not classified."
       }
     },
     {
-      "start": 465,
-      "end": 536,
+      "start": 468,
+      "end": 550,
       "summary": {
-        "it": "Costruzione del riepilogo con conteggi, medie, rapporti, esito e soglie.",
-        "en": "Assemble counts, means, ratios, outcome and thresholds in the summary."
+        "it": "Costruzione del riepilogo con conteggi, medie, rapporti ed esito. Le combinazioni da validare registrano i tre tipi di marcatori e lasciano vuote le soglie di classificazione.",
+        "en": "Assemble counts, means, ratios and outcome. Combinations pending validation identify the three marker types and leave classification thresholds empty."
       }
     },
     {
-      "start": 537,
-      "end": 570,
+      "start": 551,
+      "end": 583,
       "summary": {
         "it": "Scrittura del riepilogo e delle tre tabelle dei siti.",
         "en": "Write the summary and three site tables."
       }
     },
     {
-      "start": 571,
-      "end": 603,
+      "start": 584,
+      "end": 616,
       "summary": {
         "it": "Presentazione dei risultati a terminale.",
         "en": "Print the results to the terminal."

@@ -1,0 +1,81 @@
+import json
+from pathlib import Path
+import shutil
+from types import SimpleNamespace
+
+import pytest
+
+from newpat.desktop.analysis_report import report_case_options
+from newpat.desktop.report_bundle import build_bundle
+from newpat.desktop.results import ResultsStore
+from newpat.errors import ValidationError
+from newpat.experiments.runner import DockerComposeRunner
+from test_gui_results import artifact, make_run, table, validation, write_json
+
+
+def sealed_run(tmp_path):
+    run = make_run(tmp_path / "runs", "contamination")
+    summary = "output/contamination_summary.txt"
+    details = "output/contamination_one.txt"
+    table(run / summary, ["individuo", "informative_sites", "mean_contamination", "sd_contamination"],
+          [["one", "2", "0.025", "0.001"]])
+    table(run / details, ["chr", "pos", "contamination"], [["chr1", "10", "0.025"]])
+    validation(run, "contamination", {"summary": artifact(run, summary), "sites": artifact(run, details)})
+    metadata = json.loads((run / "run.json").read_text())
+    metadata["run_id"] = "94f1e5396c5e40d69889d46abe329865"
+    runner = DockerComposeRunner(SimpleNamespace(data_dir=tmp_path / "data"), dry_run=True)
+    runner._bundled_workflow = "contamination"
+    runner._finalize_status(SimpleNamespace(data=metadata, run_dir=run), "succeeded")
+    write_json(run / "run.json", metadata)
+    return run, ResultsStore(run.parent, language="en", data_dir=tmp_path / "data"), summary, details
+
+
+@pytest.mark.parametrize("damage", ["detail", "missing", "substituted", "identity", "inputs", "downgrade", "receipt"])
+def test_report_rechecks_the_completed_inventory(tmp_path, damage):
+    run, store, summary, details = sealed_run(tmp_path)
+    case, = report_case_options(store, "example")["cases"]
+    assert build_bundle(store, "example", [case["id"]], "summary")["results"]
+    if damage == "missing":
+        (run / details).unlink()
+    elif damage == "receipt":
+        store.receipts.unlink()
+    elif damage in {"identity", "inputs", "downgrade"}:
+        metadata = json.loads((run / "run.json").read_text())
+        if damage == "identity":
+            metadata["parameters"]["sample_mapping"] = []
+        elif damage == "inputs":
+            metadata["inputs"] = [{"path": "unrelated.bam"}]
+        else:
+            del metadata["result_receipt"]
+            del metadata["run_id"]
+        write_json(run / "run.json", metadata)
+    else:
+        (run / details).write_text("chr\tpos\tcontamination\nchr1\t10\t0.999\n")
+        if damage == "substituted":
+            validation(run, "contamination", {"summary": artifact(run, summary), "sites": artifact(run, details)})
+    assert any(w["code"] == "archive.integrity" for w in store.get_run("example")["warnings"])
+    options = report_case_options(store, "example")
+    assert options["cases"] == [] and any("Report blocked" in m for m in options["notes"])
+    with pytest.raises(ValidationError, match="rerun"):
+        build_bundle(store, "example", [case["id"]], "detailed")
+
+
+def test_copied_archive_uses_original_receipt_and_reports_missing_receipt_elsewhere(tmp_path):
+    run, store, _, _ = sealed_run(tmp_path)
+    target = tmp_path / "moved" / "copy"
+    shutil.copytree(run, target)
+    local = ResultsStore(target.parent, data_dir=tmp_path / "data")
+    assert report_case_options(local, target.name)["cases"]
+    foreign = ResultsStore(target.parent, data_dir=tmp_path / "other-installation")
+    assert not report_case_options(foreign, target.name)["cases"]
+
+
+def test_caller_counts_respect_existing_archive_digest_on_every_view(tmp_path):
+    run = make_run(tmp_path, "snp-call", marker="SNP")
+    source = "output/SNPcall_output.txt"
+    table(run / source, ["chr", "pos", "GT", "total_count"], [["chr1", "10", "0/0", "7"]])
+    validation(run, "snp-call", {"snp-tables": [artifact(run, source)]})
+    store = ResultsStore(tmp_path, language="en")
+    assert report_case_options(store, "example")["cases"]
+    table(run / source, ["chr", "pos", "GT", "total_count"], [["chr1", "10", "1/1", "7"]])
+    assert not report_case_options(store, "example")["cases"]

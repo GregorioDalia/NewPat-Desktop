@@ -244,7 +244,8 @@ def test_postnatal_scalar_uses_recorded_log_bounds_and_links_included_and_exclud
     settings = "output/scientific-settings.json"
     write_json(run / settings, {"schema_version": 1, "workflow": "cpin",
                                 "parameters": {"log_cpi_lower": -3, "log_cpi_upper": 2}})
-    validation(run, "cpin", {"scientific-settings": artifact(run, settings), "cpin-trios": families})
+    validation(run, "cpin", {"scientific-settings": artifact(run, settings), "cpin-trios": families,
+                             "summary": artifact(run, "output/Summary_Postnatal_CPI.txt")})
     store = ResultsStore(archive, language="en")
     group = store.overview("example")["modules"][0]
     assert group["summary_columns"]["Mismatch_probability"]["label"] == "Paternal mismatch weight"
@@ -316,13 +317,14 @@ def test_prenatal_guides_use_published_value_support_and_run_settings(archive, m
     relative = "output/scientific-settings.json"
     write_json(run / relative, {"schema_version": 1, "workflow": "cpi",
                                "parameters": {"log_cpi_lower": -2.25, "log_cpi_upper": 3.5}})
-    validation(run, "cpi", {"scientific-settings": artifact(run, relative)})
+    validation(run, "cpi", {"scientific-settings": artifact(run, relative),
+                            "summary": artifact(run, "output/Summary_FetalFraction_CPI.csv")})
     store = ResultsStore(archive)
     entries = store.overview("example")["modules"][0]["entries"]
     assert all(e["summary"]["kind"] == "prenatal_cpi" and e["summary"]["step_status"] == "succeeded" for e in entries)
     guides = [e["summary"]["guide_band"] for e in entries]
     assert [g["position"] if g else None for g in guides] == [
-        "below", "at_lower", "between", "at_upper", "above", None, None, None, None, None]
+        "below", None, "between", None, "above", None, None, None, None, None]
     assert all(g["lower"] == "-2.25" and g["upper"] == "3.5" for g in guides if g)
     assert [summary_metrics(e)["CPI_medianFF"] for e in entries[:9]] == [*estimates[:5], None, None, None, None]
 
@@ -379,6 +381,7 @@ def test_prenatal_workflow_steps_do_not_share_guides(archive):
         table(output / "Summary_FetalFraction_CPI.csv", ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
               [["family", "3", "2", "1"]])
         artifacts = {} if step["id"] == "legacy" else {"scientific-settings": artifact(workflow_root, relative)}
+        artifacts["summary"] = artifact(workflow_root, str((output / "Summary_FetalFraction_CPI.csv").relative_to(workflow_root)))
         observed.append({**step, "status": "succeeded", "artifacts": artifacts})
     write_json(workflow_root / "workflow-state.json", {"schema_version": 1, "interface": "workflow-plan-execution-v2",
                "status": "succeeded", "steps": observed})

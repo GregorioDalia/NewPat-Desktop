@@ -21,7 +21,8 @@ def build_bundle(store, run_id, ids, kind):
     wanted = set(ids)
     matches = {}
     notes = []
-    for row in _cases(store, run_id, notes=notes):
+    record = store.get_run(run_id)
+    for row in _cases(store, run_id, notes=notes, record=record):
         identifier = row[0]["id"]
         if identifier in wanted:
             matches[identifier] = row
@@ -31,7 +32,6 @@ def build_bundle(store, run_id, ids, kind):
         message = ("The selection changed. Reopen the list of results." if store.language == "en" else
                    "La selezione è cambiata. Riapri l’elenco dei risultati.")
         raise ValidationError(" ".join([message, *notes]))
-    record = store.get_run(run_id)
 
     def models(detailed):
         return [_build_selected_report(store, run_id, matches[identifier], record, detailed=detailed)

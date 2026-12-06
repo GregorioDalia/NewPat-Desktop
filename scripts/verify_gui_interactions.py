@@ -392,7 +392,7 @@ def verify_result_reports(page, picker, directory, evidence, check):
             record["pages"] = int(re.search(r"(?m)^Pages:\s+(\d+)", info).group(1))
             text = subprocess.check_output(["pdftotext", str(path), "-"]).decode("utf-8")
             if kind == "summary":
-                check("Esito inconcludente" in text, "Summary explains the inconclusive boundary result in plain language")
+                check("INCONCLUSIVO" in text, "Summary explains the inconclusive boundary result in plain language")
             else:
                 check("DNP" in text and "CPI" in text and re.search(r"\b10\b", text),
                       "Detailed PDF includes the recorded postnatal CPI and marker as selectable text")
@@ -613,7 +613,9 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir,
     folder = directory / "maternal-bam"
     alignment = create_alignment_fixture(folder, chromosomes=("1", "X", "Y"))
     dnp, snp = folder / "dnp.tsv", folder / "snp.tsv"
-    dnp.write_text("1\t151\t152\tGT\tAT\nX\t151\t152\tGT\tAT\n")
+    dnp.write_text("1\t151\t152\tGT\tAT\n")
+    x_panel = folder / "x.tsv"
+    x_panel.write_text("X\t151\t152\tGT\tAT\n")
     snp.write_text("chr\tpos\tref\talt\nY\t151\tG\tA\n")
     page.locator('nav [data-view="new"]').click()
     page.locator("#experiment-name").fill("Maternal BAM")
@@ -639,16 +641,17 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir,
     evidence["screenshots"].append(analyses.name)
     page.locator("[data-fetal-option]").check()
     check(page.locator("#fetal-maternal-bam").input_value() == "Mother"
-          and probe.evaluate("NewPatApp.state.draft.caller") == "both"
+          and probe.evaluate("NewPatApp.state.draft.caller") == "dnp"
           and page.locator('[data-action="choose-path"][data-key^="fetal."]').count() == 0,
           "Choosing fetal sex uses the only maternal BAM without asking for count tables")
     page.get_by_role("button", name="Continua", exact=True).click()
     check(page.locator('[role="tab"][data-index="1"]').get_attribute("aria-selected") == "true"
           and "SNP" in page.locator('main [role="alert"]').inner_text(),
           "Continue keeps the analysis step open and explains the missing SNP panel")
-    picker.paths = [snp]
-    page.locator('[data-action="choose-path"][data-key="resource.SNP.panel"]').click()
-    probe.wait("Boolean(NewPatApp.state.draft.resources.SNP.panel)")
+    for region, panel in (("x", x_panel), ("y", snp)):
+        picker.paths = [panel]
+        page.locator(f'[data-action="choose-path"][data-key="fetal-panel.{region}.path"]').click()
+        probe.wait(f"Boolean(NewPatApp.state.draft.fetal_sex.panels.{region}.path)")
     page.get_by_role("button", name="Continua", exact=True).click()
     parameters = report_dir / "wizard-parameters.png"
     page.screenshot(path=str(parameters))
@@ -677,12 +680,13 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir,
     page.locator('[data-action="validate-plan"]').click()
     page.locator(".plan-list li").first.wait_for()
     preview = probe.evaluate("NewPatApp.state.preview")
-    steps = {step["workflow"]: step for step in preview["steps"]}
-    check(set(steps) == {"dnp-call", "snp-call", "fetal-sex"}
-          and steps["fetal-sex"]["inputs"] == {
-              "dnp": {"step": steps["dnp-call"]["id"], "output": "dnp-tables", "sample": "Mother"},
-              "y": {"step": steps["snp-call"]["id"], "output": "snp-tables", "sample": "Mother"}},
-          "Fetal sex uses both caller outputs for the same maternal BAM in the reviewed plan")
+    steps = {step["id"]: step for step in preview["steps"]}
+    inputs = steps["fetal_sex"]["inputs"]
+    check(set(inputs) == {"autosomes", "x", "y"}
+          and {ref["sample"] for ref in inputs.values()} == {"Mother"}
+          and [steps[inputs[role]["step"]]["workflow"] for role in ("autosomes", "x", "y")] ==
+              ["dnp-call", "dnp-call", "snp-call"],
+          "The regional panels select three caller outputs for the same maternal BAM")
     picker.paths = []
 
 
@@ -922,7 +926,7 @@ def run_verification(report_path, executable):
                 page.locator('[data-action="open-run"][data-id="cpi-curve-ui-fixture"]').click()
                 expected = "0,602"
                 preview = page.locator('.outcome-preview[data-outcome="prenatal_cpi"]')
-                check(preview.locator("strong").inner_text() == expected,
+                check(preview.locator("[data-outcome-value]").inner_text() == expected,
                       "cpi overview shows the recorded summary with its original precision")
                 page.locator('[role="tab"][data-action="result-module"][data-module="cpi|DNP"]').click()
                 page.wait_for_selector('.interactive-curve .curve-point')
@@ -999,7 +1003,7 @@ def run_verification(report_path, executable):
                 page.locator('[data-action="navigate"][data-view="archive"]').click()
                 page.locator('[data-action="open-run"][data-id="cpin-scalar-ui-fixture"]').click()
                 preview = page.locator('.outcome-preview[data-outcome="postnatal_cpi"]')
-                check(preview.locator("strong").inner_text() == "10", "Trio overview shows its recorded scalar CPI")
+                check(preview.locator("[data-outcome-value]").inner_text() == "10", "Trio overview shows its recorded scalar CPI")
                 source = verify_result_reports(page, picker, report_path.parent, evidence, check)
                 page.get_by_role("tab", name="CPI postnatale", exact=True).click()
                 site_rows = page.locator(".result-table tbody tr")

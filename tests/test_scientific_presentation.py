@@ -248,7 +248,8 @@ class PresentationTests(unittest.TestCase):
         plan = {"presentation": {"samples": {"a": "A.bam", "b": "B.bam"}, "pairs": {}}}
         dnp = {"workflow": "dnp-call", "inputs": {"samples": ["b", "a"]}}
         contamination = {"workflow": "contamination", "inputs": {"samples": [{"sample": "b"}, {"sample": "a"}]}}
-        self.assertEqual(step_presentation(plan, dnp, {})["samples"], {"sample_0001": "B.bam", "sample_0002": "A.bam"})
+        request = {"samples": [{"sample_id": "sample_0001"}, {"sample_id": "sample_0002"}]}
+        self.assertEqual(step_presentation(plan, dnp, request)["samples"], {"sample_0001": "B.bam", "sample_0002": "A.bam"})
         self.assertEqual(step_presentation(plan, contamination, {})["samples"], {"table_0001": "B.bam", "table_0002": "A.bam"})
         bindings = [{"native_selection": "m001:f001", "pair": "family", "mother": {"sample": "b"}, "father": {"sample": "a"}}]
         cpi = step_presentation(plan, {"workflow": "cpi"}, {}, bindings)

@@ -11,9 +11,14 @@ import unittest
 
 from newpat_scientific.settings import settings_context
 
-from downstream_oracle_tables import alleles, coordinate, coordinate_header, write_table
+from downstream_oracle_tables import alleles, coordinate as make_coordinate, coordinate_header, write_table
 from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
 from test_native_r_edge_cases import HELPERS, PAYLOAD, table
+
+
+def coordinate(marker, locus):
+    # This independent (non-CPI) model also supports arbitrary contig names.
+    return make_coordinate(marker, locus, "NA" if locus % 3 == 0 else "01")
 
 
 def write_samples(inputs, marker):

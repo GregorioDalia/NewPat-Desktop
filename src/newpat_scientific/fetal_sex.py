@@ -5,9 +5,9 @@ from __future__ import annotations
 import csv
 import math
 from pathlib import Path
-import re
 import shutil
 
+from newpat_scientific.chromosomes import chromosome_region, primary_chromosome
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.files import detect_marker_type, locus_key, nonnegative_integer, require_file, table_rows, write_input_report
 from newpat_scientific.settings import normalize_settings
@@ -23,29 +23,33 @@ NATIVE_FLAGS = {
 SUMMARY = "Fetal_sex_summary.txt"
 SITE_TABLES = {"autosomes": "Autosomal_informative_sites.txt", "x": "X_informative_sites.txt", "y": "Y_sites.txt"}
 COUNTS = ("N_REF", "N_ALT", "N_Other", "total_count")
-AUTOSOMES = frozenset(str(n) for n in range(1, 23))
+QUALIFIED_MARKERS = {"autosomes": "DNP", "x": "DNP", "y": "SNP"}
+NOT_CLASSIFIED = "Not classified"
 
 
-def _marker_columns(role):
-    return ("chr", "pos", "REF", "ALT") if role == "y" else ("chr", "pos1", "pos2", "REF", "ALT")
+def _marker_columns(marker):
+    return ("chr", "pos", "REF", "ALT") if marker == "SNP" else ("chr", "pos1", "pos2", "REF", "ALT")
 
 
 def input_roles(fields):
     return ("dnp", "y") if isinstance(fields, dict) and "dnp" in fields else ROLES
 
 
-def _chromosome_code(chromosome):
-    return re.sub("^chr", "", chromosome, flags=re.IGNORECASE)
+def _region_markers(sources, declared=None):
+    observed = {role: detect_marker_type(require_file(Path(path), f"Maternal cfDNA {role}"))
+                for role, path in sources.items()}
+    if "dnp" in observed:
+        if observed != {"dnp": "DNP", "y": "SNP"}:
+            raise ValidationError("The combined DNP input requires autosomal/X DNPs and Y SNPs.")
+        observed = QUALIFIED_MARKERS.copy()
+    if declared is not None and declared != observed:
+        raise ValidationError("Regional marker types differ from the coordinates in the Fetal Sex tables.")
+    return observed
 
 
-def chromosome_region(chromosome: str) -> str | None:
-    chromosome = _chromosome_code(chromosome)
-    return "autosomes" if chromosome in AUTOSOMES else {"X": "x", "Y": "y"}.get(chromosome)
-
-
-def _check_table(path: Path, role: str, split_files=None, *, caller_warnings=None) -> None:
+def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, caller_warnings=None) -> None:
     path = require_file(path, f"Maternal cfDNA {role}")
-    markers = _marker_columns(role)
+    markers = _marker_columns(marker_type)
     regions = {"autosomes", "x"} if role == "dnp" else {role}
     observed = set()
     seen = {}
@@ -58,21 +62,20 @@ def _check_table(path: Path, role: str, split_files=None, *, caller_warnings=Non
             if caller_warnings is not None and role in {"dnp", "y"}:
                 continue
             raise ValidationError(f"{path.name}: chromosome on line {number} does not belong to {role}.")
-        marker_type = "SNP" if role == "y" else "DNP"
         chromosome, *positions = locus_key(row, path, number, marker_type)
-        key = (_chromosome_code(chromosome), *positions)
+        key = (primary_chromosome(chromosome), *positions)
         if key in seen:
             raise ValidationError(f"{path.name}: duplicate marker on lines {seen[key]} and {number}.")
         seen[key] = number
         ref_allele, alt_allele = row["REF"].upper(), row["ALT"].upper()
-        if role == "y" and (ref_allele not in {"A", "C", "G", "T"} or alt_allele not in {"A", "C", "G", "T"}
+        if marker_type == "SNP" and (ref_allele not in {"A", "C", "G", "T"} or alt_allele not in {"A", "C", "G", "T"}
                             or ref_allele == alt_allele):
             raise ValidationError(f"{path.name}: REF and ALT must be distinct single SNP bases on line {number}.")
         if ref_allele in {"", "NA"} or alt_allele in {"", "NA"}:
             raise ValidationError(f"{path.name}: missing marker allele on line {number}.")
         observed.add(region)
         ref, alt, other = (nonnegative_integer(row[col], path, number, col) for col in COUNTS[:3])
-        if role != "y" and caller_warnings is not None and row["total_count"] == "NA" and not (ref or alt or other):
+        if marker_type == "DNP" and caller_warnings is not None and row["total_count"] == "NA" and not (ref or alt or other):
             # DNPcall outer-joins the panel with its counts of retained reads. An absent group has zero retained reads.
             row["total_count"] = "0"
             empty_totals += 1
@@ -98,15 +101,15 @@ def _check_table(path: Path, role: str, split_files=None, *, caller_warnings=Non
         raise ValidationError(f"{path.name}: combined DNP table is missing {missing} markers.")
 
 
-def validate_inputs(autosomes=None, x=None, y=None, *, dnp=None, project_regions=False) -> None:
+def validate_inputs(autosomes=None, x=None, y=None, *, dnp=None, project_regions=False, region_markers=None) -> None:
     tables = {key: path for key, path in (("autosomes", autosomes), ("x", x), ("y", y), ("dnp", dnp))
               if path is not None}
     if set(tables) != set(input_roles(tables)):
         raise ValidationError("Provide either combined DNP and Y tables, or autosomes, X and Y tables.")
+    markers = _region_markers(tables, region_markers)
     for role, path in tables.items():
-        if project_regions and detect_marker_type(path) != ("SNP" if role == "y" else "DNP"):
-            raise ValidationError(f"{path.name}: unexpected marker type for {role}.")
-        _check_table(path, role, caller_warnings=[] if project_regions else None)
+        _check_table(path, role, "DNP" if role == "dnp" else markers[role],
+                     caller_warnings=[] if project_regions else None)
 
 
 def _split_dnp(source: Path, work: Path) -> tuple[Path, Path]:
@@ -119,15 +122,16 @@ def _split_dnp(source: Path, work: Path) -> tuple[Path, Path]:
         x = directory / "X.tsv"
         with autosomes.open("x", encoding="utf-8", newline="") as auto_file, x.open(
                 "x", encoding="utf-8", newline="") as x_file:
-            _check_table(source, "dnp", {"autosomes": auto_file, "x": x_file})
+            _check_table(source, "dnp", "DNP", {"autosomes": auto_file, "x": x_file})
     except BaseException:
         shutil.rmtree(directory)
         raise
     return autosomes, x
 
 
-def stage_calling_tables(sources: dict[str, Path], directory: Path, *, sample: str | None = None):
+def stage_calling_tables(sources: dict[str, Path], directory: Path, *, sample: str | None = None, region_markers=None):
     """Stage the three maternal regions in original row order. Keep declared regional DNP roles strict."""
+    markers = _region_markers(sources, region_markers)
     directory.mkdir()
     warnings = []
     try:
@@ -139,12 +143,12 @@ def stage_calling_tables(sources: dict[str, Path], directory: Path, *, sample: s
         with tables["autosomes"].open("x", encoding="utf-8", newline="") as autosomes, tables["x"].open(
                 "x", encoding="utf-8", newline="") as x:
             if "dnp" in sources:
-                _check_table(sources["dnp"], "dnp", {"autosomes": autosomes, "x": x}, caller_warnings=warnings)
+                _check_table(sources["dnp"], "dnp", "DNP", {"autosomes": autosomes, "x": x}, caller_warnings=warnings)
             else:
-                _check_table(sources["autosomes"], "autosomes", {"autosomes": autosomes}, caller_warnings=warnings)
-                _check_table(sources["x"], "x", {"x": x}, caller_warnings=warnings)
+                _check_table(sources["autosomes"], "autosomes", markers["autosomes"], {"autosomes": autosomes}, caller_warnings=warnings)
+                _check_table(sources["x"], "x", markers["x"], {"x": x}, caller_warnings=warnings)
         with tables["y"].open("x", encoding="utf-8", newline="") as y:
-            _check_table(sources["y"], "y", {"y": y}, caller_warnings=warnings)
+            _check_table(sources["y"], "y", markers["y"], {"y": y}, caller_warnings=warnings)
     except BaseException:
         shutil.rmtree(directory)
         raise
@@ -159,7 +163,7 @@ def prepare_fetal_sex(request: dict, *, caller_warnings=(), caller_normalization
     roles = input_roles(request)
     fields = {"schema_version", "workflow", *roles, "work_dir", "out_dir"}
     if (not isinstance(request, dict) or not fields.issubset(request)
-            or set(request) - fields - {"scientific_settings", "presentation"}
+            or set(request) - fields - {"scientific_settings", "presentation", "region_markers"}
             or type(request["schema_version"]) is not int or request["schema_version"] != 1
             or request["workflow"] != "fetal-sex"):
         raise ValidationError("Invalid fetal-sex v1 request.")
@@ -181,12 +185,13 @@ def prepare_fetal_sex(request: dict, *, caller_warnings=(), caller_normalization
     values = normalize_settings("fetal-sex", request.get("scientific_settings"))
     normalized = list(caller_normalizations)
     if "dnp" in sources:
-        _check_table(sources["y"], "y")
+        _region_markers(sources, request.get("region_markers"))
+        _check_table(sources["y"], "y", "SNP")
         work.mkdir(parents=True, exist_ok=True)
         autosomes, x = _split_dnp(sources["dnp"], work)
         normalized = [(sources["dnp"], autosomes), (sources["dnp"], x)]
     else:
-        validate_inputs(**sources)
+        validate_inputs(**sources, region_markers=request.get("region_markers"))
         work.mkdir(parents=True, exist_ok=True)
         autosomes, x = sources["autosomes"], sources["x"]
     out.mkdir(parents=True, exist_ok=True)
@@ -214,12 +219,19 @@ def validate_tables(request: dict, directory: Path) -> None:
         raise ValidationError("Expected one fetal-sex summary row per maternal cfDNA sample.")
     number, row = rows[0]
     sample = Path(request["dnp"] if "dnp" in request else request["autosomes"]).stem.removeprefix("full_output_")
-    if row["Sample"] != sample or row["Fetal_sex"] not in {"F", "M", "Undetermined"}:
+    markers = _region_markers({role: request[role] for role in input_roles(request)}, request.get("region_markers"))
+    qualified = markers == QUALIFIED_MARKERS
+    if not qualified:
+        if (row.get("Classification_status") != "unqualified_marker_combination"
+                or any(row.get("Marker_" + role) != marker for role, marker in markers.items())):
+            raise ValidationError("Fetal-sex summary does not identify the unqualified marker combination.")
+    allowed = {"F", "M", "Undetermined"} if qualified else {NOT_CLASSIFIED}
+    if row["Sample"] != sample or row["Fetal_sex"] not in allowed:
         raise ValidationError("Fetal-sex sample identity or classification is invalid.")
     for key, col in settings_columns.items():
         expected = values[key]
         raw = row[col]
-        if expected is None:
+        if expected is None or (not qualified and key in {"a_threshold", "b_female_max", "b_male_min", "c_female_max", "c_male_min"}):
             valid = raw == "NA"
         elif isinstance(expected, bool):
             valid = raw == str(expected).upper()
@@ -232,7 +244,7 @@ def validate_tables(request: dict, directory: Path) -> None:
             raise ValidationError(f"Fetal-sex summary differs from the requested {col}.")
     for col in ("MFF_A", "MFF_X", "MFF_Y", "Ratio_A", "Ratio_B", "Ratio_C"):
         if row[col] == "NA":
-            if col == "MFF_Y" or row["Fetal_sex"] != "Undetermined":
+            if col == "MFF_Y" or row["Fetal_sex"] in {"F", "M"}:
                 raise ValidationError(f"Unexpected missing value in fetal-sex summary: {col}.")
             continue
         try:
@@ -246,7 +258,7 @@ def validate_tables(request: dict, directory: Path) -> None:
         extra = {"Y_reads", "Covered", "Included"} if role == "y" else {
             "ratio_Ref_mother", "ratio_Other", "fetal_reads", "fetal_percent"}
         audit = directory / SITE_TABLES[role]
-        actual = sum(1 for _ in table_rows(audit, set(_marker_columns(role)) | set(COUNTS) | extra, role))
+        actual = sum(1 for _ in table_rows(audit, set(_marker_columns(markers[role])) | set(COUNTS) | extra, role))
         if count != actual:
             raise ValidationError(f"Fetal-sex summary differs from the {role} site table.")
 

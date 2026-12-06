@@ -46,6 +46,28 @@ def cram_reference_options(alignment: Path, reference: Path | None) -> list[str]
         raise ValidationError("CRAM richiede il riferimento FASTA locale.")
     return ["-T", str(reference)]
 
+class FileIdentities:
+    def __init__(self):
+        self._fallback_paths: list[Path] = []
+        self._sample_names = {}
+
+    def key(self, path: Path) -> tuple[int, int] | int:
+        """Follow links, like samefile. Keep its comparison on less capable filesystems."""
+        info = path.stat()
+        if (info.st_dev or 0) > 0 and (info.st_ino or 0) > 0:
+            return info.st_dev, info.st_ino
+        for number, previous in enumerate(self._fallback_paths):
+            if path.samefile(previous):
+                return number
+        self._fallback_paths.append(path)
+        return len(self._fallback_paths) - 1
+
+    def claim_sample(self, path: Path, name: str, workflow: str) -> None:
+        key = self.key(path)
+        if key in self._sample_names:
+            raise ValidationError(f"I campioni {workflow} {self._sample_names[key]} e {name} usano la stessa tabella.")
+        self._sample_names[key] = name
+
 
 @contextmanager
 def input_text(path: Path):
@@ -126,11 +148,12 @@ def detect_marker_type(path: Path) -> str:
     return "SNP" if snp else "DNP"
 
 
-def require_count_input(path: Path, marker_type: str | None = None, *, cpi: bool = True) -> list[dict]:
-    return _counts(path, cpi=cpi, marker_type=marker_type)
+def require_count_input(path: Path, marker_type: str | None = None, *, cpi: bool = True,
+                        contigs: set[str] | None = None) -> list[dict]:
+    return _counts(path, cpi=cpi, marker_type=marker_type, contigs=contigs)
 
 
-def _counts(path: Path, *, cpi: bool, marker_type: str | None = None) -> list[dict]:
+def _counts(path: Path, *, cpi: bool, marker_type: str | None = None, contigs: set[str] | None = None) -> list[dict]:
     seen = set()
     warnings = []
     detected = detect_marker_type(path)
@@ -142,6 +165,8 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None) -> list[di
     for number, row in table_rows(path, required, "Input CPI non compatibile" if cpi else
                                   "Input contamination non compatibile", whitespace=cpi):
         key = locus_key(row, path, number)
+        if contigs is not None:
+            contigs.add(key[0])
         if key in seen:
             raise ValidationError(f"{path.name}: riga {number}, coordinate duplicate: {key}.")
         seen.add(key)
@@ -208,10 +233,16 @@ def require_population_frequencies(path: Path, marker_type: str | None = None) -
         for column in ("Ref_f.pop", "Alt_f.pop"):
             try:
                 # This decimal-comma mode is part of the native CPI interface.
-                value = float(row[column].replace(",", "."))
+                token = row[column].replace(",", ".")
+                value = float(token)
+                if value == 0 and Decimal(token) > 0:
+                    raise ValidationError(
+                        f"{path.name}: riga {number}, {key}, {column}={row[column]}: "
+                        "frequenza positiva sotto il limite numerico rappresentabile dal motore."
+                    )
                 if not math.isfinite(value) or not 0 < value <= 1:
                     raise ValueError
-            except ValueError as exc:
+            except (ValueError, InvalidOperation) as exc:
                 raise ValidationError(f"{path.name}: riga {number}, {column} deve essere finita tra 0 e 1.") from exc
             values.append(value)
         if not math.isclose(sum(values), 1.0, rel_tol=0, abs_tol=1e-6):
@@ -317,7 +348,8 @@ def _require_pileup_qnames(path: Path, number: int, field: str, depth: int) -> N
     )
 
 
-def require_snp_pileup(path: Path, *, allow_empty: bool = False, generated: bool = False) -> None:
+def require_snp_pileup(path: Path, *, allow_empty: bool = False, generated: bool = False,
+                       contigs: set[str] | None = None) -> None:
     """Check a QNAME pileup whose field layout identifies a single sample.
 
     NewPat controls the column layout of its generated intermediates and allows
@@ -358,6 +390,8 @@ def require_snp_pileup(path: Path, *, allow_empty: bool = False, generated: bool
                     raise ValueError
             except ValueError as exc:
                 raise ValidationError(f"Pileup SNP: riga {number} non valida o intestazione presente.") from exc
+            if contigs is not None:
+                contigs.add(fields[0])
             if not generated:
                 _require_pileup_qnames(path, number, fields[6], depth)
                 if depth and len(fields[5]) != depth:

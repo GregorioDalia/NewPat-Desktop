@@ -21,6 +21,8 @@ All four compatible mother–child genotype combinations are enabled by default.
 
 Inspect the settings with `newpat settings cpin`. For example, place `--set cpin.min_coverage=20` before the `cpin` subcommand to require at least 20 reads in each member of the trio.
 
+Population frequencies must be positive and representable by the scientific runtime. If a positive input such as `1e-400` rounds to zero on import, validation identifies the locus and frequency column before estimation. A finite log₁₀(CPI) remains available when the **product** of representable site indices underflows.
+
 ## Results
 
 | Output within the run's output directory | Contents |
@@ -28,7 +30,7 @@ Inspect the settings with `newpat settings cpin`. For example, place `--set cpin
 | `Summary_Postnatal_CPI.txt` | One row per trio. `N_sites` counts all contributing sites. `Log10_CPI` sums their log₁₀(PI) values and `CPI` is 10 raised to that sum. The row records the four genotype counts, paternal matches and mismatches, sites without an obligatory allele, maternal incompatibilities and the selected settings. |
 | `<Trio>_sites.txt` | Tab-separated site audit with genotype calls, sample-level quality checks, exclusion reasons, obligatory allele, paternal status and individual PI. |
 
-Chromosome X has the site status `excluded_chromosome_X` and contributes no PI. The rule applies to counts from either caller and to imported count tables. X, chrX and the GRCh37/GRCh38 primary RefSeq and GenBank accessions are recognized. Calling outputs retain X for fetal sex.
+Only primary autosomes 1–22 contribute to CPI. The site audit records X loci as `excluded_chromosome_X` and all other non-autosomal loci as `excluded_non_autosomal`, including Y, mitochondrial DNA, alternate and unrecognized contigs. This applies to imported counts, calls and marker panels. The eligible names include bare and chr-prefixed chromosome numbers and the primary GRCh37/GRCh38 RefSeq and GenBank accessions. Calling outputs retain all loci for other analyses. [hg19 aliases](https://hgdownload.soe.ucsc.edu/goldenPath/hg19/bigZips/hg19.chromAlias.txt) · [hg38 aliases](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chromAlias.txt)
 
 With no eligible sites the summary records zero contributing sites and `NA` for both indices. The run log identifies the affected trio. For very large products, the logarithm can still be read when the raw CPI exceeds the floating-point range. The earlier postnatal threshold curves belong to runs made with the previous model.
 

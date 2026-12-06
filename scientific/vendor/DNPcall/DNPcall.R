@@ -91,9 +91,27 @@ source(Sys.getenv("NEWPAT_PLOTS_HELPER", unset = "/opt/newpat/lib/newpat_scienti
 
 
 r_bamlist<-read.table(bamlist,header=F,col.names = "samples")
-r_DNPlist <- read.table(DNPlist, header=FALSE, col.names=c("chr","pos1","pos2","REF","ALT"),
-                        colClasses=c("character","integer","integer","character","character"),
-                        na.strings=NULL, quote="", comment.char="")
+panel_names <- c("chr","pos1","pos2","REF","ALT")
+r_DNPlist <- read.table(DNPlist, header=FALSE, colClasses="character",
+                       na.strings=NULL, quote="", comment.char="")
+if (ncol(r_DNPlist) != length(panel_names)) stop("DNP list requires chr, pos1, pos2, REF, ALT")
+header <- tolower(unlist(r_DNPlist[1L,], use.names=FALSE))
+if (setequal(header, tolower(panel_names))) {
+  r_DNPlist <- r_DNPlist[-1L, match(tolower(panel_names), header), drop=FALSE]
+}
+names(r_DNPlist) <- panel_names
+if (!nrow(r_DNPlist) || any(!grepl("^[0-9]+$", c(r_DNPlist$pos1, r_DNPlist$pos2))))
+  stop("Invalid DNP coordinates")
+r_DNPlist$pos1 <- as.integer(r_DNPlist$pos1)
+r_DNPlist$pos2 <- as.integer(r_DNPlist$pos2)
+r_DNPlist$REF <- toupper(r_DNPlist$REF)
+r_DNPlist$ALT <- toupper(r_DNPlist$ALT)
+if (anyNA(r_DNPlist) || any(r_DNPlist$pos1 < 2 | r_DNPlist$pos2 != as.double(r_DNPlist$pos1) + 1) ||
+    any(!grepl("^[ACGT]{2}$", c(r_DNPlist$REF, r_DNPlist$ALT))) || any(r_DNPlist$REF == r_DNPlist$ALT))
+  stop("DNP list requires adjacent coordinates and distinct two-base REF/ALT alleles")
+reference_contigs <- read.table(paste0(reference, ".fai"), sep="\t", header=FALSE, quote="",
+                               comment.char="", na.strings=NULL, colClasses=c("character", rep("NULL",4L)))[[1L]]
+r_DNPlist <- newpat_panel_sites(r_DNPlist, c("pos1", "pos2"), c("REF", "ALT"), reference_contigs)
 
 update_peak()
 

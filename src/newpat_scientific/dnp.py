@@ -53,6 +53,14 @@ def _native_path(path: Path, label: str) -> str:
     return value
 
 
+def valid_sample_alias(path: Path, position: int, count: int) -> bool:
+    # A regional step may select just one of the BAMs mounted for the full plan.
+    if path.stem == f"sample_{position:04d}":
+        return True
+    return (count == 1 and path.stem != "sample_0000"
+            and re.fullmatch(r"sample_(?:[0-9]{4}|[1-9][0-9]{4,})", path.stem) is not None)
+
+
 def prepare_dnp(request: object) -> DnpPreparation:
     """Validate all inputs before writing the native R panel and sample list."""
     if (not isinstance(request, dict) or not REQUEST_FIELDS.issubset(request)
@@ -71,11 +79,13 @@ def prepare_dnp(request: object) -> DnpPreparation:
         raise ValidationError("Nessun BAM selezionato per DNPcall.")
 
     panel = require_file(_absolute_path(request["panel"], "Pannello DNP"), "Pannello DNP")
-    records = read_dnp_list(panel)
     reference = require_file(_absolute_path(request["reference"], "FASTA"), "FASTA")
     native_reference = _native_path(reference, "FASTA")
     fasta_index = require_sidecar(reference, ".fai", "Indice FASTA").resolve()
-    require_reference_windows(reference_lengths(fasta_index), (
+    lengths = reference_lengths(fasta_index)
+    warnings = []
+    records = read_dnp_list(panel, contigs=lengths, warnings=warnings)
+    require_reference_windows(lengths, (
         (row.chromosome, row.pos1 - 1, row.pos2 + 1) for row in records
     ))
     sources = [panel, reference, fasta_index]
@@ -87,13 +97,11 @@ def prepare_dnp(request: object) -> DnpPreparation:
     for number, item in enumerate(selected, start=1):
         if not isinstance(item, dict) or set(item) != {"path", "sample_id"}:
             raise ValidationError("Descrizione campione DNPcall non valida.")
-        expected_id = f"sample_{number:04d}"
-        if item["sample_id"] != expected_id:
-            raise ValidationError(f"Alias campione DNPcall non valido: atteso {expected_id}.")
         bam = require_file(_absolute_path(item["path"], "BAM"), "BAM")
         native_bam = _native_path(bam, "BAM")
-        if bam.stem != expected_id or bam.suffix not in {".bam", ".cram"}:
-            raise ValidationError(f"L'allineamento deve usare il nome alias {expected_id}.bam o {expected_id}.cram.")
+        if (item["sample_id"] != bam.stem or bam.suffix not in {".bam", ".cram"}
+                or not valid_sample_alias(bam, number, len(selected))):
+            raise ValidationError("L'allineamento e l'ID devono usare lo stesso alias numerato DNPcall.")
         info = bam.stat()
         identity = (info.st_dev, info.st_ino)
         if identity in seen:
@@ -134,7 +142,7 @@ def prepare_dnp(request: object) -> DnpPreparation:
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     write_dnp_list(records, native_panel)
-    write_input_report(work_dir, "dnp-call", [], normalized=[(panel, native_panel)])
+    write_input_report(work_dir, "dnp-call", warnings, normalized=[(panel, native_panel)])
     with bamlist.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write("".join(path + "\n" for path in bams))
     arguments = [

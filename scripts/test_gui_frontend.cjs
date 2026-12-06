@@ -125,10 +125,14 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  app.state.draft.name='Maternal BAM';
  app.state.draft.samples=[{id:'Plasma',kind:'bam',path:'/mother.bam'}];
  await app.action('step',{index:1});chooseSex(true);
- check(fetal().source==='bam'&&fetal().id==='Plasma'&&app.state.draft.caller==='both','Selecting fetal sex with one BAM wires both callers to the maternal BAM');
- check(!app.renderNew().includes('data-key="fetal.y"')&&app.renderNew().includes('fetal-maternal-bam')&&app.renderNew().includes('data-key="resource.SNP.panel"'),'BAM mode presents the maternal input and panel controls without count table uploads');
+ check(fetal().source==='bam'&&fetal().id==='Plasma'&&app.state.draft.caller==='dnp','Selecting fetal sex preserves the autosomal caller');
+ check(!app.renderNew().includes('data-key="fetal.y"')&&app.renderNew().includes('fetal-maternal-bam')&&app.renderNew().includes('data-key="fetal-panel.y.path"'),'BAM mode presents the maternal input and panel controls without count table uploads');
  await app.action('step',{index:2});check(app.state.step===1&&app.state.error,'Missing panels block the BAM route');
- app.state.draft.resources={DNP:{panel:'/autosomes-x.tsv'},SNP:{panel:'/Y.tsv'}};
+ app.state.draft.resources={DNP:{panel:'/autosomes.tsv'},SNP:{}};
+ fetal().panels.x.path='/X.tsv';fetal().panels.y.path='/Y.tsv';
+ app.onValue({value:'snp',dataset:{draft:'caller'}});
+ check(fetal().panels.autosomes==='SNP'&&fetal().panels.x.marker==='DNP','Changing autosomal branch preserves independently selected sex markers');
+ app.state.draft.resources.SNP.panel='/autosomal-snps.tsv';
  await app.action('step',{index:2});check(app.state.step===2&&app.submittedDraft().samples.length===1,'A configured BAM route advances without imported tables');
  await app.action('step',{index:0});chooseSex(false);
  app.state.draft.samples.push({id:'Father',kind:'bam',path:'/father.bam'});
@@ -800,10 +804,10 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
   check(precise.includes(it?'>4,0001<':'>4.0001<')&&precise.includes('data-band="above"'),'Preserve additional precision in historical summaries '+lang);
   const bounds={lower:'-2',upper:'7'};
   for(const [value,position] of [['-2.001','below'],['-2','at_lower'],['0','between'],['7','at_upper'],['7.001','above']]){
-   const html=selectOutcome('cpi','prenatal_cpi',[describe('CPI_medianFF',value)],{guide_band:{...bounds,position}});
-   check(html.includes('data-band="'+position+'"')&&html.includes('(-2, 7)'),'Prenatal band and archived custom limits '+lang+' '+position);
-   const rounded=position==='at_lower'||position==='at_upper';
-   check(html.includes(it?'arrotonda a tre decimali':'rounds to three decimal places')===rounded,'Rounding caveat only for a reported boundary '+lang+' '+position);
+   const title=it?'INCONCLUSIVO':'INCONCLUSIVE';
+   const html=selectOutcome('cpi','prenatal_cpi',[describe('CPI_medianFF',value)],{guide_band:{...bounds,position},conclusion:{title}});
+   check(html.includes('data-band="'+position+'"')&&html.includes('[-2, 7]'),'Prenatal band and archived custom limits '+lang+' '+position);
+   check(html.includes('data-cpi-verdict>'+title), 'Display the archived result classification '+lang);
    if(value==='0')check(html.includes(it?'>0,000<':'>0.000<'),'Prenatal zero remains numeric '+lang);
   }
   const noBand=selectOutcome('cpi','prenatal_cpi',[describe('CPI_medianFF','4')],{guide_band:null});

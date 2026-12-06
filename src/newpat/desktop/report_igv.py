@@ -169,7 +169,7 @@ def report_igv_views(store, run_id, case_ids, register, *, bam_indexes=None):
     reference_cache = {}
     no_files = t("FASTA, BAM o indici originali non disponibili o non verificabili per questi campioni.",
                  "The original FASTA, BAMs or indexes are unavailable or cannot be verified for these samples.")
-    for case, group, entry, _ in _cases(store, run_id):
+    for case, group, entry, _ in _cases(store, run_id, record=record):
         if case["id"] not in views:
             continue
         view = views[case["id"]] = {"available": False}

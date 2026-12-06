@@ -164,8 +164,12 @@ def build_parser() -> argparse.ArgumentParser:
                              help="cutoff CPI etichettato; ripetibile; se omesso usa ALL")
         analyze.add_argument(f"--{marker}-cpin-panel", type=_path, help="pannello CPI postnatale con coordinate e alleli REF/ALT; se omesso usa tutti i siti")
     analyze.add_argument("--fetal-sex", nargs="+", metavar="ARG",
-                         help="ID del BAM o CRAM cfDNA materno (--caller both), oppure ID seguito da DNP Y (autosomi e X insieme) "
+                         help="ID del BAM o CRAM cfDNA materno, oppure ID seguito da DNP Y (autosomi e X insieme) "
                               "oppure AUTOSOMES X Y (tre tabelle)")
+    analyze.add_argument("--fetal-autosomes", choices=("DNP", "SNP"), help="ramo del pannello autosomico per Fetal Sex")
+    for chromosome in ("x", "y"):
+        analyze.add_argument("--fetal-" + chromosome, nargs=2, metavar=("TIPO", "PANNELLO"),
+                             help="tipo SNP o DNP e lista del cromosoma " + chromosome.upper())
     analyze.add_argument("--run-name")
     dnp_contamination = workflow_presets.add_parser(
         "dnp-contamination",
@@ -287,9 +291,9 @@ def build_parser() -> argparse.ArgumentParser:
     sex = subparsers.add_parser("fetal-sex", help="stima del sesso fetale da due o tre tabelle dello stesso cfDNA materno")
     dnp_layout = sex.add_mutually_exclusive_group(required=True)
     dnp_layout.add_argument("--dnp", type=_path, help="unica tabella DNP con autosomi e cromosoma X")
-    dnp_layout.add_argument("--autosomes", type=_path, help="conteggi DNP autosomici, da usare con --x")
-    sex.add_argument("--x", "--X", type=_path, help="conteggi DNP del cromosoma X, da usare con --autosomes")
-    sex.add_argument("--y", "--Y", type=_path, required=True, help="conteggi SNP del cromosoma Y")
+    dnp_layout.add_argument("--autosomes", type=_path, help="conteggi autosomici SNP o DNP, da usare con --x")
+    sex.add_argument("--x", "--X", type=_path, help="conteggi SNP o DNP del cromosoma X, da usare con --autosomes")
+    sex.add_argument("--y", "--Y", type=_path, required=True, help="conteggi SNP o DNP del cromosoma Y (SNP con --dnp)")
     sex.add_argument("--run-name")
     return parser
 
@@ -477,11 +481,21 @@ def main(argv: list[str] | None = None) -> int:
             run_self_tests(layout)
         elif args.command == "workflow":
             if args.preset == "analyze":
+                fetal_options = {}
+                if args.fetal_sex:
+                    fetal_options["fetal_sex"] = args.fetal_sex
+                if args.fetal_autosomes or args.fetal_x or args.fetal_y:
+                    panels = {"autosomes": args.fetal_autosomes}
+                    for role, choice in (("x", args.fetal_x), ("y", args.fetal_y)):
+                        if choice:
+                            marker, path = choice
+                            panels[role] = {"marker": marker.upper(), "path": path}
+                    fetal_options["fetal_panels"] = panels
                 run_dir = workflows.analyze(
                     caller=args.caller, analyses=[part.strip().lower() for part in args.analyses.split(",") if part.strip()],
                     samples=args.sample, pileups=args.pileup, dnp_tables=args.dnp_table, snp_tables=args.snp_table,
                     pairs=args.pair, trios=args.trio, reference=args.reference,
-                    **({"fetal_sex": args.fetal_sex} if args.fetal_sex else {}),
+                    **fetal_options,
                     **{key: getattr(args, key) for key in (
                         "dnp_panel", "snp_panel", "dnp_popfreq", "snp_popfreq",
                         "dnp_contamination_panel", "snp_contamination_panel", "dnp_cpin_panel", "snp_cpin_panel")},

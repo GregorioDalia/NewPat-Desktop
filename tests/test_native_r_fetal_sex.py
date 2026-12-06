@@ -2,6 +2,7 @@
 
 import csv
 import json
+from itertools import product
 import os
 from pathlib import Path
 import shutil
@@ -104,6 +105,43 @@ class NativeFetalSex(unittest.TestCase):
         for source in baseline.glob("*.txt"):
             self.assertEqual((self.root / "combined/output" / source.name).read_bytes(), source.read_bytes())
 
+    def test_all_regional_marker_combinations_keep_counts_and_only_apply_qualified_rules(self):
+        roles = ("autosomes", "x", "y")
+        sources = {}
+        for role, chrom, counts in zip(roles, ("chr1", "NC_000023.11", "Y"),
+                                      ("98\t2\t0\t100", "98\t2\t0\t100", "0\t0\t0\t0"), strict=True):
+            for marker in ("DNP", "SNP"):
+                path = self.root / f"{role}_{marker}.tsv"
+                positions = "pos1\tpos2" if marker == "DNP" else "pos"
+                locus = "10\t11\tAC\tGT" if marker == "DNP" else "10\tA\tT"
+                path.write_text(f"chr\t{positions}\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\n"
+                                f"{chrom}\t{locus}\t{counts}\n")
+                sources[role, marker] = str(path)
+        for combination in product(("DNP", "SNP"), repeat=3):
+            markers = dict(zip(roles, combination, strict=True))
+            with self.subTest(markers=markers):
+                run = self.root / "-".join(combination)
+                result = execute_workflow("fetal-sex", run, region_markers=markers,
+                                          **{role: sources[role, marker] for role, marker in markers.items()})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                summary, = table(run / "output/Fetal_sex_summary.txt")
+                self.assertEqual([summary[key] for key in ("N_A_sites", "N_X_sites", "N_Y_sites",
+                                 "Fetal_reads_A", "Fetal_reads_X", "Reads_Y", "Ratio_A", "Ratio_B", "Ratio_C")],
+                                 ["1", "1", "1", "2", "2", "0", "1", "0", "0"])
+                for role, filename in zip(roles, ("Autosomal_informative_sites.txt", "X_informative_sites.txt",
+                                                 "Y_sites.txt"), strict=True):
+                    row, = table(run / "output" / filename)
+                    self.assertEqual(row["ALT"], "GT" if markers[role] == "DNP" else "T")
+                    self.assertIn("pos1" if markers[role] == "DNP" else "pos", row)
+                if combination == ("DNP", "DNP", "SNP"):
+                    self.assertEqual(summary["Fetal_sex"], "F")
+                else:
+                    self.assertEqual(summary["Fetal_sex"], "Not classified")
+                    self.assertEqual(summary["Classification_status"], "unqualified_marker_combination")
+                    self.assertEqual([summary["Marker_" + role] for role in roles], list(combination))
+                    self.assertEqual({summary[key] for key in ("A_threshold", "B_female_max", "B_male_min",
+                                                               "C_female_max", "C_male_min")}, {"NA"})
+
     def test_shared_maternal_dnp_feeds_contamination_and_fetal_sex(self):
         for layout in ("split", "combined", "registered-combined", "registered-split"):
             with self.subTest(layout=layout):
@@ -163,9 +201,7 @@ class NativeFetalSex(unittest.TestCase):
         self.assertEqual(row["informative_sites"], "2")
         self.assertAlmostEqual(float(row["mean_contamination"]), 0.02)
 
-    @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
-    @unittest.skipUnless(shutil.which("samtools"), "samtools required to build a synthetic maternal BAM")
-    def test_maternal_bam_to_fetal_sex_matches_reimported_tables(self):
+    def maternal_bam(self):
         fasta = self.root / "genome.fa"
         sam = self.root / "reads.sam"
         bam = self.root / "sample_0001.bam"
@@ -180,7 +216,58 @@ class NativeFetalSex(unittest.TestCase):
                     stream.write(f"{chrom}_{index}\t0\t{chrom}\t1\t60\t4M\t*\t0\t0\tG{allele}T\tIIII\n")
         for args in (["faidx", fasta], ["view", "-bo", bam, sam], ["index", bam]):
             subprocess.run(["samtools", *args], check=True, capture_output=True)
+        return fasta, bam
 
+    @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
+    @unittest.skipUnless(shutil.which("samtools"), "samtools required to build a synthetic maternal BAM")
+    def test_regional_callers_keep_the_same_maternal_bam_and_skip_unqualified_classification(self):
+        fasta, bam = self.maternal_bam()
+        # The maternal alignment is the second global sample. Its regional DNPcall
+        # steps each receive this one BAM and must retain that same alias.
+        first_bam = bam
+        bam = self.root / "sample_0002.bam"
+        first_bam.rename(bam)
+        Path(str(first_bam) + ".bai").rename(str(bam) + ".bai")
+        subprocess.run(["samtools", "view", "-b", "-o", str(first_bam), str(bam), "chrY"], check=True)
+        inputs, steps = {}, []
+        markers = {"autosomes": "SNP", "x": "DNP", "y": "DNP"}
+        for role, chrom in zip(markers, ("chr1", "chrX", "chrY"), strict=True):
+            marker = markers[role].lower()
+            panel = self.root / f"{role}.tsv"
+            panel.write_text(f"chr\tpos\tref\talt\n{chrom}\t2\tA\tG\n" if marker == "snp"
+                             else f"{chrom}\t2\t3\tAC\tGT\n")
+            kind = {"mode": "bam"} if marker == "snp" else {"parallel": False}
+            subject = {"sample": "maternal"} if marker == "snp" else {"samples": ["maternal"]}
+            steps.append({"id": role, "workflow": marker + "-call",
+                          "inputs": {**subject, "reference": str(fasta), "panel": str(panel)},
+                          "parameters": {**kind, "scientific_settings": {"baq": False}}})
+            inputs[role] = {"step": role, "output": marker + "-tables", "sample": "maternal"}
+        steps.append({"id": "sex", "workflow": "fetal-sex", "inputs": inputs,
+                      "parameters": {"region_markers": markers}})
+        plan = {"schema_version": 1, "samples": [{"id": "first", "kind": "bam", "path": str(first_bam)},
+                                                  {"id": "maternal", "kind": "bam", "path": str(bam)}],
+                "steps": steps, "presentation": {"samples": {"first": first_bam.name, "maternal": bam.name}, "pairs": {}}}
+        manifest, run = self.root / "plan.json", self.root / "regional"
+        manifest.write_text(json.dumps(plan))
+        result = subprocess.run([sys.executable, str(PAYLOAD / "engine/main.py"), "execute-plan",
+                                 "--plan", str(manifest), "--run-dir", str(run)],
+                                env=dict(os.environ, NEWPAT_PARALLEL_HELPER=str(HELPERS / "parallel.R"),
+                                         NEWPAT_SETTINGS_HELPER=str(HELPERS / "settings.R"),
+                                         NEWPAT_PLOTS_HELPER=str(HELPERS / "plots.R"),
+                                         NEWPAT_DNP_PILEUP_HELPER=str(HELPERS / "dnp_pileup.py"),
+                                         NEWPAT_DNP_BLOCKS_HELPER=str(HELPERS / "dnp_blocks.R")),
+                                capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr +
+                         "".join(log.read_text()[-2000:] for log in run.glob("steps/*/command.log")))
+        summary, = table(run / "steps/sex/output/Fetal_sex_summary.txt")
+        self.assertEqual([summary[key] for key in ("Sample", "Fetal_reads_A", "Fetal_reads_X", "Reads_Y",
+                                                   "Fetal_sex")], ["maternal", "6", "2", "12", "Not classified"])
+        self.assertEqual([summary["Marker_" + role] for role in markers], list(markers.values()))
+
+    @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
+    @unittest.skipUnless(shutil.which("samtools"), "samtools required to build a synthetic maternal BAM")
+    def test_maternal_bam_to_fetal_sex_matches_reimported_tables(self):
+        fasta, bam = self.maternal_bam()
         dnp, snp = self.root / "dnp.tsv", self.root / "snp.tsv"
         dnp.write_text("chr1\t2\t3\tAC\tGT\nchrX\t2\t3\tAC\tGT\n")
         snp.write_text("chr\tpos\tref\talt\nchr1\t2\tA\tG\nchrX\t2\tA\tG\nchrY\t2\tA\tG\n")

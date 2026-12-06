@@ -25,6 +25,7 @@ from verify_dnp_engine import check_dnp_outputs
 PROJECT = Path(__file__).resolve().parents[1]
 ERR = 0.00008923
 CPI_EXCLUDED_X = "CPI_excluded_X.tsv"
+CPI_EXCLUDED_NON_AUTOSOMAL = "CPI_excluded_non_autosomal.tsv"
 
 
 def digest(path: Path) -> str:
@@ -59,9 +60,9 @@ def check_readable(run: Path, *, artifact_root: Path | None = None) -> dict:
     for source, export in config["tables"].items():
         native = run / "output" / source
         readable = directory / export["target"]
-        if config["workflow"] == "cpi" and source == CPI_EXCLUDED_X and not native.exists():
+        if config["workflow"] == "cpi" and source in {CPI_EXCLUDED_X, CPI_EXCLUDED_NON_AUTOSOMAL} and not native.exists():
             if export.get("optional") is not True or readable.exists():
-                raise ValueError("Unexpected chromosome X export without a canonical audit table")
+                raise ValueError("Unexpected excluded chromosome export without a canonical audit table")
             continue
         expected = read_table(native)
         headers = expected[0][:]
@@ -205,8 +206,9 @@ def check_plan(identifier: str, root: Path, inputs: Path) -> None:
         relative = Path("steps") / step["id"]
         check_canonical(roots[0] / relative / "output", roots[1] / relative / "output")
         check_readable(roots[1] / relative, artifact_root=roots[1])
-        if step["id"] == "cpi" and (roots[1] / relative / "output" / CPI_EXCLUDED_X).exists():
-            raise ValueError("The autosomal-only plan reported excluded chromosome X loci")
+        if step["id"] == "cpi" and any((roots[1] / relative / "output" / name).exists()
+                                       for name in (CPI_EXCLUDED_X, CPI_EXCLUDED_NON_AUTOSOMAL)):
+            raise ValueError("The autosomal-only plan reported non-autosomal loci")
     # The consumer deliberately receives reversed registry order.
     config = json.loads((roots[1] / "steps/contamination/work/presentation-config.json").read_text())
     if config["samples"] != {"table_0001": "Padre β.bam", "table_0002": 'Madre à "A".bam'}:
@@ -260,7 +262,7 @@ def main() -> int:
     cpi = root / "cpi-inputs"
     shutil.copytree(PROJECT / "tests/fixtures/cpi", cpi)
     with (cpi / "samples/MotherInformative.txt").open("a", encoding="utf-8") as sample:
-        sample.write("chrX\t1200\t1201\tAA\tCC\t98\t2\t0\t100\n")
+        sample.write("chrX\t1200\t1201\tAA\tCC\t98\t2\t0\t100\nchrY\t2200\t2201\tAA\tCC\t98\t2\t0\t100\n")
     names = ("MotherInformative", "FatherInformative", "MotherNoSites", "FatherNoSites")
     cpi_run = execute(identifier, root, cpi, {
         "workflow": "cpi",
@@ -272,6 +274,8 @@ def main() -> int:
     for output in (cpi_run / "output", cpi_run / "output/presentation"):
         if read_table(output / CPI_EXCLUDED_X) != [["chr", "pos1", "pos2"], ["chrX", "1200", "1201"]]:
             raise ValueError("The canonical and readable CPI audits must identify the excluded DNP")
+        if read_table(output / CPI_EXCLUDED_NON_AUTOSOMAL) != [["chr", "pos1", "pos2"], ["chrX", "1200", "1201"], ["chrY", "2200", "2201"]]:
+            raise ValueError("The complete CPI audit must identify all non-autosomal DNPs")
     for marker in ("SNP", "DNP"):
         cpin = PROJECT / "tests/fixtures/cpin" / marker
         names = ("MotherM1", "FatherF1", "ChildC1")

@@ -82,7 +82,7 @@ class SnpWorkflowExecutionTests(unittest.TestCase):
         before = {path.name: path.read_bytes() for path in self.inputs.iterdir()}
         result = self.execute()
         self.assertEqual(result["status"], "succeeded")
-        self.assertEqual([call[0] for call in self.calls], ["samtools", "samtools", "Rscript"])
+        self.assertEqual([call[0] for call in self.calls], ["samtools", "samtools", "samtools", "Rscript"])
         self.assertEqual(self.calls[0][:4], ["samtools", "view", "--no-PG", "-H"])
         self.assertEqual(self.calls[0][-1], str(self.bam))
         self.assertEqual(result, json.loads((self.run / "workflow-state.json").read_text()))
@@ -131,11 +131,22 @@ class SnpWorkflowExecutionTests(unittest.TestCase):
     def test_duplicate_panel_coordinates_fail_before_execution(self):
         self.imported_pileup()
         with self.panel.open("a", encoding="utf-8") as handle:
-            handle.write("chr1:10\tA\tG\n")
-        with self.assertRaisesRegex(ValidationError, "duplicata"):
+            handle.write("1:10\tA\tT\n")
+        with self.assertRaisesRegex(ValidationError, "discordanti"):
             self.execute()
         self.assertFalse(self.run.exists())
         self.assertEqual(self.calls, [])
+
+    def test_panel_aliases_and_identical_duplicates_use_true_pileup_names(self):
+        self.imported_pileup()
+        self.panel.write_text("1:10\tA\tG\nchr1:10\tA\tG\n1:15\tA\tT\n")
+        result = self.execute()
+        self.assertEqual(result["status"], "succeeded", result)
+        work = self.run / "steps/snp/work"
+        self.assertEqual((work / "SNPpanel.tsv").read_text().splitlines(),
+                         ["chr\tpos\tref\talt", "chr1\t10\tA\tG", "chr1\t15\tA\tT"])
+        validation = json.loads((work / "input-validation.json").read_text())
+        self.assertEqual([w["code"] for w in validation["warnings"]], ["input.duplicate_marker"])
 
     def test_zero_count_na_remains_supported(self):
         self.imported_pileup()
@@ -182,7 +193,8 @@ class SnpWorkflowExecutionTests(unittest.TestCase):
 
     def test_samtools_failure_preserves_log_without_running_r_or_next_step(self):
         self.add_independent_step()
-        for failing_command, expected_calls in (("view", ["view"]), ("mpileup", ["view", "mpileup"])):
+        for failing_command, expected_calls in (("view", ["view"]), ("index", ["view", "index"]),
+                                                ("mpileup", ["view", "index", "mpileup"])):
             with self.subTest(command=failing_command):
                 self.calls.clear()
                 self.run = self.root / f"failure_{failing_command}"
@@ -241,7 +253,7 @@ class SnpWorkflowExecutionTests(unittest.TestCase):
             return code
         result = self.execute(empty)
         self.assertEqual(result["status"], "succeeded", result.get("error"))
-        self.assertEqual([call[0] for call in self.calls], ["samtools", "samtools", "Rscript"])
+        self.assertEqual([call[0] for call in self.calls], ["samtools", "samtools", "samtools", "Rscript"])
         self.assertEqual(result["steps"][0]["artifacts"]["quality_warnings"], [])
         self.assertEqual((self.run / "steps/snp/work/pileup.txt").stat().st_size, 0)
 
@@ -256,7 +268,7 @@ class SnpWorkflowExecutionTests(unittest.TestCase):
         self.assertEqual(result["status"], "cancelled")
         self.assertEqual(result["exit_code"], 143)
         self.assertEqual([s["status"] for s in result["steps"]], ["cancelled", "blocked"])
-        self.assertEqual([call[1] for call in self.calls], ["view", "mpileup"])
+        self.assertEqual([call[1] for call in self.calls], ["view", "index", "mpileup"])
         self.assertFalse((self.run / "steps/snp/command.log").exists())
 
     def test_r_failure_keeps_generated_artifacts_and_does_not_start_next_step(self):

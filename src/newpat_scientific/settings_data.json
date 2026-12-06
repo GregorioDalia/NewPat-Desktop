@@ -412,13 +412,13 @@
         "log_cpi_lower": {
           "default": -4.0,
           "type": "number",
-          "description": "Guida grafica inferiore del log10(CPI); non modifica il calcolo.",
+          "description": "Limite inferiore del log10(CPI), incluso nell’intervallo inconclusivo.",
           "unit": "log10(CPI)"
         },
         "log_cpi_upper": {
           "default": 4.0,
           "type": "number",
-          "description": "Guida grafica superiore del log10(CPI); non modifica il calcolo.",
+          "description": "Limite superiore del log10(CPI), incluso nell’intervallo inconclusivo.",
           "unit": "log10(CPI)"
         },
         "min_fetal_reads": {
@@ -552,13 +552,13 @@
         "log_cpi_lower": {
           "default": -4.0,
           "type": "number",
-          "description": "Soglia inferiore per interpretare il log10(CPI) riportato.",
+          "description": "Limite inferiore del log10(CPI), incluso nell’intervallo inconclusivo.",
           "unit": "log10(CPI)"
         },
         "log_cpi_upper": {
           "default": 4.0,
           "type": "number",
-          "description": "Soglia superiore per interpretare il log10(CPI) riportato.",
+          "description": "Limite superiore del log10(CPI), incluso nell’intervallo inconclusivo.",
           "unit": "log10(CPI)"
         },
         "mismatch_probability_snp": {

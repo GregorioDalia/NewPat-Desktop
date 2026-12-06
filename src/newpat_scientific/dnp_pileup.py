@@ -30,6 +30,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from newpat_scientific import progress
 from newpat_scientific.errors import ValidationError
+from newpat_scientific.scratch import prepare_alignment_index, verify_reference_md5
 from newpat_scientific.files import alignment_index_suffixes, cram_reference_options, input_text, require_sidecar
 from newpat_scientific.panels import read_bam_dictionary, reference_lengths, require_bam_targets, require_reference_windows
 from newpat_scientific.settings import samtools_options, settings_from_environment
@@ -360,8 +361,12 @@ def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation,
         with header.open("xb") as handle:
             _tracked_execute([samtools, "view", "--no-PG", *cram_reference_options(bam, reference), "-H", str(bam)], handle,
                              cancellation, document, {"stage": "header", "sample_id": samples[number - 1]["sample_id"]})
-        sequences, coordinate_sorted = read_bam_dictionary(header, bam)
+        md5s = {}
+        sequences, coordinate_sorted = read_bam_dictionary(header, bam, md5s=md5s)
         require_bam_targets(bam, sequences, targets, lengths)
+        verify_reference_md5(bam, md5s, reference, staging, lambda command: _tracked_execute(
+            command, subprocess.DEVNULL, cancellation, document, {"stage": "reference-md5"}), samtools=samtools,
+            cancelled=lambda: cancellation.signum is not None)
         order = list(sequences.items())
         # Joint mpileup matches BAM target IDs by position, even in serial mode.
         if dictionary is not None and order != dictionary:
@@ -370,6 +375,16 @@ def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation,
                 f"devono coincidere nello stesso ordine con {bams[0].name}."
             )
         dictionary = order
+        try:
+            index = prepare_alignment_index(bam, sequences, lambda command: _tracked_execute(
+                command, subprocess.DEVNULL, cancellation, document,
+                {"stage": "alignment-index", "sample_id": samples[number - 1]["sample_id"]}),
+                samtools=samtools, cancelled=lambda: cancellation.signum is not None)
+        except PileupError as exc:
+            raise PileupError(f"{bam.name}: impossibile indicizzare il campione. "
+                              f"Verificare integrità e ordinamento per coordinate. {exc}") from exc
+        if index:
+            samples[number - 1]["alignment_index"] = index
         all_coordinate_sorted &= coordinate_sorted
     parallel = document.get("parallel")
     if parallel is None:
@@ -513,15 +528,16 @@ def _parallel_chromosomes(contigs, command, staging, output, cancellation, docum
                 record["outcome"] = "aborted"
 
 
-def target_scan_command(samtools, bam, bed, target, reference):
-    """Select by alignment span in one sequential pass and index only the new BAM."""
-    # Adding -M or a region here would silently consult the source BAM's index.
-    return [samtools, "view", "--no-PG", *cram_reference_options(bam, reference), "-b", "-L", str(bed),
-            "--write-index", "-o", str(target), str(bam)]
+def target_scan_command(samtools, bam, bed, target, reference, *, index=None):
+    """Select overlapping records in alignment order, using only an engine-built index."""
+    access = ["-M", "-X"] if index else []
+    inputs = [str(bam), index["path"]] if index else [str(bam)]
+    return [samtools, "view", "--no-PG", *cram_reference_options(bam, reference), *access,
+            "-b", "-L", str(bed), "--write-index", "-o", str(target), *inputs]
 
 
-def _stage_target_bam(bam, bed, target, samtools, cancellation, document, record, *, reference, metadata=None):
-    command = target_scan_command(samtools, bam, bed, target, reference)
+def _stage_target_bam(bam, bed, target, samtools, cancellation, document, record, *, reference, metadata=None, index=None):
+    command = target_scan_command(samtools, bam, bed, target, reference, index=index)
     try:
         _tracked_execute(command, subprocess.DEVNULL, cancellation, document, record, metadata=metadata)
         size = target.stat().st_size
@@ -579,7 +595,7 @@ def _stage_target_bams(bams, samples, bed, directory, samtools, cancellation, do
         record = {"stage": "scan-targets", "sample_id": sample["sample_id"]}
         with progress.phase("dnp-target-selection", workflow="dnp-call", sample_ids=[sample["sample_id"]]):
             size, index_bytes = _stage_target_bam(bam, bed, target, samtools, cancellation, document, record,
-                                                  reference=reference, metadata=metadata)
+                                                  reference=reference, metadata=metadata, index=sample.get("alignment_index"))
         sample.update(elapsed_seconds=record["elapsed_seconds"], selected_bytes=size,
                       staged_bytes=size + index_bytes)
         selected.append(target)

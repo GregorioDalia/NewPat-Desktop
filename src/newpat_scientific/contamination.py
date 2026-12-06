@@ -68,6 +68,7 @@ def prepare_contamination(request: object) -> list[str]:
     samples: list[tuple[Path, str]] = []
     names: set[str] = set()
     warnings = []
+    count_contigs = set()
     for item in selected:
         if not isinstance(item, dict) or set(item) != {"path", "name"}:
             raise ValidationError("Descrizione campione Contamination non valida.")
@@ -84,10 +85,10 @@ def prepare_contamination(request: object) -> list[str]:
             marker = detected
         if marker != detected:
             raise ValidationError("Non mescolare tabelle SNP e DNP nella stessa analisi Contamination.")
-        warnings.extend(require_count_input(source, marker_type=marker, cpi=False))
+        warnings.extend(require_count_input(source, marker_type=marker, cpi=False, contigs=count_contigs))
         samples.append((source, name))
 
-    records = read_position_panel(panel, marker_type=marker)
+    records = read_position_panel(panel, marker_type=marker, contigs=count_contigs, warnings=warnings)
 
     work_dir = _absolute_path(request["work_dir"], "Cartella di lavoro")
     out_dir = _absolute_path(request["out_dir"], "Cartella risultati")

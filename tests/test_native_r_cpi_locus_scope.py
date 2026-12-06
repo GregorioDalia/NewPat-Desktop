@@ -52,37 +52,79 @@ def run_case(root, workflow, marker, sites, *, explicit=False, hom=False):
 
 @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
 class NativeCpiLocusScope(unittest.TestCase):
-    def test_x_never_contributes_to_cpi_or_fetal_fraction(self):
+    def test_only_primary_autosomes_contribute_to_cpi_or_fetal_fraction(self):
         for workflow in ("cpi", "cpin"):
             for marker in ("SNP", "DNP"):
-                for scope in ("autosomes", "mixed-all", "mixed-panel", "x-only-all", "x-only-panel"):
+                for scope in ("autosomes", "mixed-all", "mixed-panel", "excluded-only-all", "excluded-only-panel"):
                     with self.subTest(workflow=workflow, marker=marker, scope=scope), tempfile.TemporaryDirectory() as tmp:
-                        excluded = () if scope == "autosomes" else X_NAMES
-                        x_only = scope.startswith("x-only")
+                        # A real count dictionary uses one spelling per primary chromosome.
+                        # Exercise the historical X spellings together only without a panel
+                        # that would have to resolve them to a single actual contig.
+                        x_names = ("chrX",) if scope.endswith("-panel") else X_NAMES
+                        excluded = () if scope == "autosomes" else (*x_names, "chrY", "MT", "chr1_random",
+                            "chr23", "01", "NC_000001.99", "CM000684.3", "NC_000024.10")
+                        excluded_only = scope.startswith("excluded-only")
                         sites = [(chrom, None if i % 2 == 0 else "0.5\t0.5", 9, 100)
                                  for i, chrom in enumerate(excluded)]
-                        if not x_only:
+                        if not excluded_only:
                             sites.append(("chr1", "0.5\t0.5", 5, 100))
                         result, out = run_case(Path(tmp), workflow, marker, sites, explicit=scope.endswith("-panel"))
                         self.assertEqual(result.returncode, 0, result.stderr)
                         if workflow == "cpi":
                             row, = table(out / "Summary_FetalFraction_CPI.csv", ",")
-                            self.assertEqual(row["CPI_medianFF"], "NA" if x_only else "0.301")
-                            self.assertEqual(row["Median_fetal_fraction_percent"], "NA" if x_only else "10")
-                            self.assertEqual(row["N_sites_HET_child"], "0" if x_only else "1")
+                            self.assertEqual(row["CPI_medianFF"], "NA" if excluded_only else "0.301")
+                            self.assertEqual(row["Median_fetal_fraction_percent"], "NA" if excluded_only else "10")
+                            self.assertEqual(row["N_sites_HET_child"], "0" if excluded_only else "1")
                             exclusion_file = out / "CPI_excluded_X.tsv"
                             self.assertEqual(exclusion_file.exists(), bool(excluded))
                             if excluded:
-                                self.assertEqual({r["chr"] for r in table(exclusion_file)}, set(excluded))
+                                self.assertEqual({r["chr"] for r in table(exclusion_file)}, set(x_names))
+                                self.assertEqual({r["chr"] for r in table(out / "CPI_excluded_non_autosomal.tsv")},
+                                                 set(excluded))
                             loci = table(out / f"MotherM-FatherF_{marker}s_HET_child_sites.txt")
-                            self.assertEqual([r["chr"] for r in loci], [] if x_only else ["chr1"])
+                            self.assertEqual([r["chr"] for r in loci], [] if excluded_only else ["chr1"])
                         else:
                             row, = table(out / "Summary_Postnatal_CPI.txt")
-                            self.assertEqual(row["CPI"], "NA" if x_only else "2")
-                            self.assertEqual(row["N_sites"], "0" if x_only else "1")
+                            self.assertEqual(row["CPI"], "NA" if excluded_only else "2")
+                            self.assertEqual(row["N_sites"], "0" if excluded_only else "1")
                             loci = table(out / f"MotherM-FatherF-ChildC_{marker}s_sites.txt")
-                            self.assertEqual({r["chr"] for r in loci if r["Status"] == "excluded_chromosome_X"}, set(excluded))
-                            self.assertTrue(all(r["Paternity_Index"] == "NA" for r in loci if r["chr"] in X_NAMES))
+                            self.assertEqual({r["chr"] for r in loci if r["Status"] == "excluded_chromosome_X"}, set(excluded) & set(X_NAMES))
+                            self.assertEqual({r["chr"] for r in loci if r["Status"] == "excluded_non_autosomal"},
+                                             set(excluded) - set(X_NAMES))
+                            self.assertTrue(all(r["Paternity_Index"] == "NA" for r in loci if r["chr"] in excluded))
+
+    def test_primary_chromosome_aliases_are_eligible_across_assemblies(self):
+        names = ("1", "chr22", "CHR2", "NC_000001.10", "NC_000001.11", "CM000684.1", "CM000684.2")
+        sites = [(chrom, "0.5\t0.5", 5, 100) for chrom in names]
+        for workflow in ("cpi", "cpin"):
+            with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as tmp:
+                result, out = run_case(Path(tmp), workflow, "SNP", sites, explicit=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if workflow == "cpi":
+                    summary, = table(out / "Summary_FetalFraction_CPI.csv", ",")
+                    self.assertEqual(int(summary["N_sites_HET_child"]), len(names))
+                    self.assertFalse((out / "CPI_excluded_non_autosomal.tsv").exists())
+                else:
+                    summary, = table(out / "Summary_Postnatal_CPI.txt")
+                    self.assertEqual(int(summary["N_sites"]), len(names))
+
+    def test_summary_retains_decision_log_before_display_rounding(self):
+        for workflow in ("cpi", "cpin"):
+            for marker in ("SNP", "DNP"):
+                with self.subTest(workflow=workflow, marker=marker), tempfile.TemporaryDirectory() as tmp:
+                    frequency = 10 ** -4.0004
+                    sites = [("chr1", f"{1-frequency}\t{frequency}", 5, 100)]
+                    result, out = run_case(Path(tmp), workflow, marker, sites)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    if workflow == "cpi":
+                        row, = table(out / "Summary_FetalFraction_CPI.csv", ",")
+                        self.assertEqual(float(row["CPI_medianFF"]), 4)
+                        value = row["Log10_CPI_medianFF"]
+                    else:
+                        row, = table(out / "Summary_Postnatal_CPI.txt")
+                        value = row["Log10_CPI"]
+                    self.assertAlmostEqual(float(value), 4.0004, places=12)
+                    self.assertGreater(float(value), 4)
 
     def test_mismatch_product_underflow_preserves_negative_log_for_both_cpis(self):
         sites = [("chr1", "0.5\t0.5", 5, 0)] * 130

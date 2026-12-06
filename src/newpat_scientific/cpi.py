@@ -10,6 +10,7 @@ import unicodedata
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
 from newpat_scientific.files import (
+    FileIdentities,
     require_count_input, require_file, require_population_frequencies, detect_marker_type,
     write_input_report,
 )
@@ -116,7 +117,9 @@ def prepare_cpi(request: object) -> list[str]:
     if not isinstance(selected, list) or not selected:
         raise ValidationError("Nessuna tabella di input per CPI.")
     samples: dict[str, Path] = {}
+    identities = FileIdentities()
     warnings = []
+    count_contigs = set()
     for item in selected:
         if not isinstance(item, dict) or set(item) != {"path", "name"}:
             raise ValidationError("Descrizione campione CPI non valida.")
@@ -124,9 +127,8 @@ def prepare_cpi(request: object) -> list[str]:
         if name not in required_names or name in samples:
             raise ValidationError(f"Campione CPI inatteso o duplicato: {name}")
         source = require_file(_absolute_path(item["path"], "Output del caller"), "Output del caller")
-        if any(source.samefile(previous) for previous in samples.values()):
-            raise ValidationError("Uno stesso file non può rappresentare campioni CPI distinti.")
-        warnings.extend(require_count_input(source, marker_type=marker, cpi=True))
+        identities.claim_sample(source, name, "CPI")
+        warnings.extend(require_count_input(source, marker_type=marker, cpi=True, contigs=count_contigs))
         samples[name] = source
     if set(samples) != set(required_names):
         raise ValidationError("Mancano campioni richiesti dalle coppie CPI.")
@@ -159,7 +161,7 @@ def prepare_cpi(request: object) -> list[str]:
             raise ValidationError(f"Etichetta cutoff duplicata: {label}")
         labels.add(label)
         source = require_file(_absolute_path(item["path"], "Pannello cutoff"), "Pannello cutoff")
-        panels.append((label, source, read_position_panel(source, marker_type=marker)))
+        panels.append((label, source, read_position_panel(source, marker_type=marker, contigs=count_contigs, warnings=warnings)))
 
     work_dir = _absolute_path(request["work_dir"], "Cartella di lavoro")
     out_dir = _absolute_path(request["out_dir"], "Cartella risultati")

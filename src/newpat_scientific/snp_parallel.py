@@ -154,7 +154,10 @@ def _indexed_observations(source, positions, reference, directory, identifier, p
 def _sample_estimate(step, source, directory, cancellation):
     parameters = step["parameters"]
     bam = parameters["mode"] == "bam"
-    positions = read_snp_positions(Path(step["inputs"]["panel"]), for_bed=bam)
+    if bam:
+        fasta = Path(step["inputs"]["reference"])
+        reference = reference_lengths(Path(str(fasta) + ".fai"))
+    positions = read_snp_positions(Path(step["inputs"]["panel"]), for_bed=bam, contigs=reference if bam else None)
     input_bytes = source.stat().st_size
     # Materialized R tables and plots grow with panel size even at zero depth.
     base = _SAMPLE_BASE_BYTES + 8192 * len(positions)
@@ -163,8 +166,6 @@ def _sample_estimate(step, source, directory, cancellation):
         # Plain-text pileups are already expanded. Charge a generous per-byte
         # multiplier for token vectors, joins, read groups and fallback parsing.
         return base + 512 * input_bytes, {**evidence, "basis": "pileup-bytes"}
-    fasta = Path(step["inputs"]["reference"])
-    reference = reference_lengths(Path(str(fasta) + ".fai"))
     targets = require_reference_windows(reference, ((chrom, pos - 1, pos + 1) for chrom, pos in positions))
     reference_bytes = max(targets.values())
     depth = normalize_settings("snp-call", parameters.get("scientific_settings"))["max_depth"]

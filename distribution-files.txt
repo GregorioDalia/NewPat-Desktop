@@ -294,6 +294,7 @@ src/newpat/experiments/options.py
 src/newpat/experiments/performance.py
 src/newpat/experiments/progress.py
 src/newpat/experiments/recovery.py
+src/newpat/experiments/result_receipts.py
 src/newpat/experiments/runner.py
 src/newpat/experiments/tracking.py
 src/newpat/experiments/transport.py
@@ -348,6 +349,7 @@ src/newpat_scientific/executor.py
 src/newpat_scientific/fetal_sex.py
 src/newpat_scientific/files.py
 src/newpat_scientific/outputs.py
+src/newpat_scientific/chromosomes.py
 src/newpat_scientific/panels.py
 src/newpat_scientific/parallel.R
 src/newpat_scientific/parallel.py

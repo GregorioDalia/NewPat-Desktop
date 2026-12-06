@@ -18,6 +18,7 @@ if __package__ in {None, ""}:
 from newpat_scientific import dnp_pileup as pileup_pool
 from newpat_scientific import progress
 
+from newpat_scientific.scratch import prepare_alignment_index, verify_reference_md5
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
 from newpat_scientific.files import alignment_index_suffixes, cram_reference_options, require_file, require_sidecar, require_snp_pileup, write_input_report
@@ -45,7 +46,7 @@ class SnpPreparation:
 
     reference: Path | None = None
 
-    def _bam_header(self, run_command, work_dir):
+    def _bam_header(self, run_command, work_dir, cancelled=None):
         if self.bam is None:
             return 0, {}, False
         with TemporaryDirectory(prefix=".bam-header-", dir=work_dir) as directory:
@@ -54,17 +55,19 @@ class SnpPreparation:
                                 "-H", "-o", str(header), str(self.bam)])
             if code:
                 return code, {}, False
-            sequences, sorted_header = read_bam_dictionary(header, self.bam)
+            md5s = {}
+            sequences, sorted_header = read_bam_dictionary(header, self.bam, md5s=md5s)
             require_bam_targets(self.bam, sequences, self.target_lengths, self.reference_lengths)
+            verify_reference_md5(self.bam, md5s, self.reference, Path(directory), run_command, cancelled=cancelled)
         return 0, sequences, sorted_header
 
     def validate_bam(self, run_command: Callable[[list[str]], int], work_dir: Path) -> int:
         return self._bam_header(run_command, work_dir)[0]
 
-    def plan_acquisition(self, run_command: Callable[[list[str]], int], work_dir: Path
+    def plan_acquisition(self, run_command: Callable[[list[str]], int], work_dir: Path, *, cancelled=None
                          ) -> tuple[int, list[str] | None]:
         """Check the header once and retain the BAM target order for indexed mpileup."""
-        code, sequences, sorted_header = self._bam_header(run_command, work_dir)
+        code, sequences, sorted_header = self._bam_header(run_command, work_dir, cancelled)
         if code or self.bam is None:
             return code, None
         contigs = [name for name in sequences if name in self.target_lengths]
@@ -77,6 +80,7 @@ class SnpPreparation:
             reason = "non-coordinate-header" if not sorted_header else "single-chromosome"
         elif any(name == "." or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) for name in contigs):
             reason = "ambiguous-contig"
+        index = prepare_alignment_index(self.bam, sequences, run_command, cancelled=cancelled)
         metadata = work_dir / "snp-acquisition.json"
         plan = {"strategy": "sequential-scan" if reason else "planning", "contigs": contigs,
                 "index_access": "sequential-scan" if reason else None, "external_indexes_used": False,
@@ -84,6 +88,8 @@ class SnpPreparation:
                 "parallel": {"reason": reason or "planning", "workers": 1,
                              "observed_max_processes": None, "measurement": "direct-command-unmeasured"
                              if reason else "awaiting-supervisor"}, "processes": []}
+        if index:
+            plan["alignment_index"] = index
         pileup_pool._write_json(metadata, plan)
         if reason:
             return 0, self.preparation_command
@@ -165,7 +171,7 @@ def _run_acquisition(metadata, arguments):
                         with progress.phase("snp-target-selection", workflow="snp-call", sample_ids=[bam.stem]):
                             size, csi_bytes = pileup_pool._stage_target_bam(
                                 bam, bed, target, "samtools", cancellation, document, record,
-                                reference=reference, metadata=metadata)
+                                reference=reference, metadata=metadata, index=document.get("alignment_index"))
                         document["staged_bytes"] = size + csi_bytes
                         overlap_reason = pileup_pool.chromosome_overlap_reason(
                             target, arguments[:-3], "samtools", cancellation, document, bam.stem)
@@ -250,8 +256,7 @@ def prepare_snp(request: object) -> SnpPreparation:
         raise ValidationError("La modalità pileup richiede soltanto il pileup, senza BAM o riferimento.")
 
     panel = require_file(_absolute_path(request["panel"], "Lista SNP"), "Lista SNP")
-    panel_rows = read_snp_list(panel, for_bed=mode == "bam")
-    positions = [(row.chromosome, row.position) for row in panel_rows]
+    warnings = []
     sources = [panel]
     bam = reference = None
     target_lengths = {}
@@ -264,17 +269,22 @@ def prepare_snp(request: object) -> SnpPreparation:
         if reference.suffix.lower() in {".gz", ".bgz", ".bgzf"}:
             sources.append(require_sidecar(reference, ".gzi", "Indice FASTA BGZF").resolve())
         lengths = reference_lengths(fasta_index)
-        target_lengths = require_reference_windows(lengths, (
-            (chromosome, position - 1, position + 1) for chromosome, position in positions
-        ))
+        contigs = lengths.keys()
         for suffix in alignment_index_suffixes(bam):
             for candidate in (Path(str(bam) + suffix), bam.with_suffix(suffix)):
                 if candidate.is_file():
                     sources.append(candidate.resolve())
     else:
         pileup = require_file(_absolute_path(request["pileup"], "Pileup SNP"), "Pileup SNP")
-        require_snp_pileup(pileup)
+        contigs = set()
+        require_snp_pileup(pileup, contigs=contigs)
         sources.append(pileup)
+    panel_rows = read_snp_list(panel, contigs=contigs, warnings=warnings)
+    positions = [(row.chromosome, row.position) for row in panel_rows]
+    if mode == "bam":
+        target_lengths = require_reference_windows(lengths, (
+            (chromosome, position - 1, position + 1) for chromosome, position in positions
+        ))
 
     work_dir = _absolute_path(request["work_dir"], "Cartella di lavoro")
     out_dir = _absolute_path(request["out_dir"], "Cartella risultati")
@@ -299,7 +309,6 @@ def prepare_snp(request: object) -> SnpPreparation:
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     write_snp_list(panel_rows, normalized_panel)
-    warnings = []
     if mode == "pileup":
         acquisition_changes = [key for key, value in scientific.items()
                                if key != "other_fraction_max" and value != defaults("snp-call")[key]]

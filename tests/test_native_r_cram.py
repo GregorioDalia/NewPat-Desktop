@@ -1,5 +1,7 @@
 """Lossless reference-dependent CRAM must produce the same scientific tables offline."""
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -42,7 +44,9 @@ class NativeCramTests(unittest.TestCase):
         self.bams, self.crams = [], []
         for number in (1, 2):
             sam = self.root / "reads.sam"
-            header = "@HD\tVN:1.6\tSO:coordinate\n" + "".join(f"@SQ\tSN:{c}\tLN:{length}\n" for c in contigs)
+            md5 = hashlib.md5(b"A" * length, usedforsecurity=False).hexdigest()
+            header = "@HD\tVN:1.6\tSO:coordinate\n" + "".join(
+                f"@SQ\tSN:{c}\tLN:{length}\tM5:{md5}\n" for c in contigs)
             reads = []
             for chrom in contigs:
                 seq = "A" * 19 + ("GG" if number == 1 else "AA") + "A" * 29
@@ -91,8 +95,17 @@ class NativeCramTests(unittest.TestCase):
             with self.subTest(input=name, execution=mode):
                 run, state = self.plan(paths, name, mode)
                 self.assertEqual(state["status"], "succeeded", state.get("error"))
+                dnp_access = json.loads((run / "steps/dnp/work/dnp-pileup.json").read_text())
+                self.assertFalse(dnp_access["external_indexes_used"])
                 tables = {}
                 for index, identifier in enumerate(("caseA", "caseB"), 1):
+                    snp_access = json.loads((run / f"steps/snp_{identifier}/work/snp-acquisition.json").read_text())
+                    records = [dnp_access["samples"][index - 1]["alignment_index"], snp_access["alignment_index"]]
+                    self.assertCountEqual([r["action"] for r in records], ["generated", "reused"])
+                    self.assertEqual(records[0]["path"], records[1]["path"])
+                    self.assertGreater(records[0]["bytes"], 0)
+                    self.assertEqual(records[0]["format"], "CRAI" if paths[index - 1].suffix == ".cram" else "BAI")
+                    self.assertFalse(Path(records[0]["path"]).exists())  # Removed at experiment end.
                     for step, filename in (("dnp", f"individual_outputs/full_output_sample_{index:04d}.txt"),
                                            ("snp_" + identifier, "SNPcall_output.txt")):
                         path = run / "steps" / step / "output" / filename
@@ -108,17 +121,21 @@ class NativeCramTests(unittest.TestCase):
 
     def test_checksum_mismatch_fails_before_interpretation(self):
         # Same contig names and lengths; only the sequence is wrong.
-        self.reference.write_bytes(self.reference.read_bytes().replace(b"A", b"C"))
+        sequence = self.reference.read_bytes()
+        self.reference.write_bytes(sequence[:-2] + b"C\n")  # Last base of chr1 is outside both panels.
         self.samtools("faidx", self.reference)
-        run, state = self.plan(self.crams, "mismatch", "serial")
-        self.assertEqual(state["status"], "failed")
-        logs = "\n".join(p.read_text(errors="replace") for p in run.rglob("*.log"))
-        self.assertRegex(logs.lower(), "checksum|md5")
-        self.assertFalse(any(run.rglob("full_output_sample*.txt")))
-        snp_run = self.root / "snp-mismatch"
-        result = execute_workflow("snp-call", snp_run, env=os.environ.copy(), mode="bam",
-                                  panel=str(self.snp), reference=str(self.reference),
-                                  bam=str(self.crams[0]), pileup=None)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertRegex((result.stdout + result.stderr).lower(), "checksum|md5")
-        self.assertFalse((snp_run / "output" / "SNPcall_output.txt").exists())
+        for alignment in ("bam", "cram"):
+            inputs = self.bams if alignment == "bam" else self.crams
+            with self.subTest(alignment=alignment):
+                run, state = self.plan(inputs, "mismatch-" + alignment, "serial")
+                self.assertEqual(state["status"], "failed")
+                logs = "\n".join(p.read_text(errors="replace") for p in run.rglob("*.log"))
+                self.assertRegex(logs, r"MD5 \(M5\).*chr1")
+                self.assertFalse(any(run.rglob("full_output_sample*.txt")))
+                snp_run = self.root / ("snp-mismatch-" + alignment)
+                result = execute_workflow("snp-call", snp_run, env=os.environ.copy(), mode="bam",
+                                          panel=str(self.snp), reference=str(self.reference),
+                                          bam=str(inputs[0]), pileup=None)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertRegex(result.stdout + result.stderr, r"MD5 \(M5\).*chr1")
+                self.assertFalse((snp_run / "output" / "SNPcall_output.txt").exists())

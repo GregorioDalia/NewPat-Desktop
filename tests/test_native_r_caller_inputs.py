@@ -237,8 +237,12 @@ class NativeCallerInputs(unittest.TestCase):
                 self.assertEqual(rows, [("50", "G", "2", "2", "0/1"), ("51", "T", "2", "2", "0/1")])
                 calls.append(output.read_bytes())
         self.assertEqual(len(set(calls)), 1)
-        for extra, message in (("Y\t050\tA\tC", "Duplicate SNP coordinates"),
-                               ("chrX\t52\tA\tC", "only chromosome Y"),
+        panel.write_text("Y:50\tA\tG\nchrY:50\tA\tG\nY:51\tA\tT\n")
+        result = self.run_r("NEWPAT/SNPcall/SNPcall.R", args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Collapsed identical", result.stderr)
+        self.assertEqual(output.read_bytes(), calls[0])
+        for extra, message in (("Y\t050\tA\tC", "Conflicting alleles"),
                                ("chrY\t52\tA\tC\textra", "malformed tab-separated SNP list")):
             with self.subTest(extra=extra):
                 output.unlink(missing_ok=True)
@@ -307,7 +311,9 @@ class NativeCallerInputs(unittest.TestCase):
                 subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)],
                                check=True, capture_output=True)
                 (directory / "bamlist.txt").write_text(str(bam) + "\n")
-                (directory / "panel.txt").write_text(f"01\t50\t51\t{allele}\t{'GG' if allele == 'AA' else 'AA'}\n")
+                panel_row = f"01\t50\t51\t{allele}\t{'GG' if allele == 'AA' else 'AA'}\n"
+                panel = "chr\tpos1\tpos2\tREF\tALT\n" + panel_row * 2 if case == "covered" else panel_row
+                (directory / "panel.txt").write_text(panel)
                 result = self.run_r("DNPcall/DNPcall.R", ["--bamlist=bamlist.txt", "--DNPs=panel.txt",
                     "--out=output", f"--reference={reference}"], root=directory)
                 if case == "wrong-ref":

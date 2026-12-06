@@ -117,8 +117,68 @@ newpat_read_marker_table <- function(..., chromosome_column="chr") {
   x
 }
 
-# GRCh37/GRCh38 primary chromosome X names. Other contig names retain their
-# original identity, including distinct custom contigs with an X prefix.
-newpat_cpi_is_x <- function(chromosome) {
-  toupper(chromosome) %in% c("X", "CHRX", "NC_000023.10", "NC_000023.11", "CM000685.1", "CM000685.2")
+# Inspect the original tokens before a positive subnormal input can round to
+# zero. A literal zero still follows the ordinary invalid-frequency path.
+newpat_cpi_frequencies <- function(population, column, site_columns, path) {
+  raw <- trimws(gsub(",", ".", population[[column]], fixed=TRUE))
+  values <- suppressWarnings(as.numeric(raw))
+  zero <- which(values == 0 & !startsWith(raw, "-"))
+  tiny <- zero[grepl("[1-9]", sub("[eE].*", "", raw[zero]))]
+  if (length(tiny)) {
+    i <- tiny[1]
+    site <- paste(unlist(population[i, site_columns], use.names=FALSE), collapse=":")
+    stop(basename(path), ": ", site, ", ", column, "=", raw[i],
+         ": positive frequency below the numeric range of the engine")
+  }
+  if (any(!is.finite(values) | values <= 0 | values > 1))
+    stop("Population frequencies must be finite and in (0, 1]")
+  values
+}
+
+# Normalize native calling lists to the chromosome spelling in their data.
+# Keep versioned accessions and non-primary contig names distinct.
+newpat_panel_sites <- function(panel, positions, alleles, contigs=character()) {
+  alias <- function(names) {
+    code <- toupper(sub("^chr", "", names, ignore.case=TRUE))
+    ordinary <- code %in% c(as.character(1:22), "X", "Y")
+    names[ordinary] <- code[ordinary]
+    names
+  }
+  input_key <- alias(panel$chr)
+  contigs <- unique(contigs)
+  keys <- alias(contigs)
+  ambiguous <- intersect(input_key, keys[duplicated(keys)])
+  if (length(ambiguous)) stop("Ambiguous contig names for chromosome ", ambiguous[[1L]])
+  fallback <- match(input_key, input_key)
+  target <- match(input_key, keys)
+  panel$chr <- ifelse(is.na(target), panel$chr[fallback], contigs[target])
+  sites <- do.call(paste, c(unname(as.list(panel[c("chr", positions)])), sep=":"))
+  same <- match(sites, sites)
+  for (name in alleles) {
+    conflicts <- which(panel[[name]] != panel[[name]][same])
+    if (length(conflicts)) stop("Conflicting alleles at ", sites[conflicts[[1L]]])
+  }
+  repeated <- duplicated(sites)
+  if (any(repeated)) message("Collapsed identical panel markers: ", paste(unique(sites[repeated]), collapse=", "))
+  panel[!repeated, , drop=FALSE]
+}
+
+# Exact primary chromosome aliases in the UCSC hg19/hg38 chromAlias tables.
+# A versioned accession from another build or an alternate scaffold is not a primary.
+.newpat_primary_aliases <- local({
+  chromosomes <- c(as.character(1:22), "X", "Y")
+  hg19_refseq_versions <- c(10,11,11,11,9,11,13,10,11,10,9,11,10,8,9,9,10,9,9,10,8,10,10,9)
+  refseq <- sprintf("NC_%06d.", seq_along(chromosomes))
+  genbank <- sprintf("CM%06d.", 662L + seq_along(chromosomes))
+  names <- c(chromosomes, paste0("CHR", chromosomes), paste0(refseq, hg19_refseq_versions),
+             paste0(refseq, hg19_refseq_versions + 1L), paste0(genbank, 1L), paste0(genbank, 2L))
+  setNames(rep(chromosomes, 6L), names)
+})
+
+newpat_primary_chromosome <- function(chromosome) {
+  unname(.newpat_primary_aliases[toupper(chromosome)])
+}
+
+newpat_cpi_is_autosome <- function(chromosome) {
+  newpat_primary_chromosome(chromosome) %in% as.character(1:22)
 }

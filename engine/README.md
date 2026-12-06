@@ -35,7 +35,7 @@ Before running any workflow, the engine checks all six R sources against the bun
 | --- | --- |
 | `schema_version` | `1` |
 | `interface` | `native-r-v1` |
-| `workflow_interfaces` | `dnp-call-v1`, `snp-call-v2`, `contamination-v2`, `cpi-v4`, `cpin-v2` and `fetal-sex-v3` for their respective workflows |
+| `workflow_interfaces` | `dnp-call-v2`, `snp-call-v3`, `contamination-v2`, `cpi-v5`, `cpin-v3` and `fetal-sex-v4` for their respective workflows |
 | `preparation.interface` | `workflow-preparation-v1` |
 | `plan_execution.interface` | `workflow-plan-execution-v2` |
 | `plan_execution.workflows` | `dnp-call`, `snp-call`, `contamination`, `cpi`, `cpin`, `fetal-sex` |
@@ -108,7 +108,7 @@ With `mode: "pileup"`, both `bam` and `reference` must be `null`. The file speci
 
 With `mode: "bam"`, `pileup` must be `null` and the FASTA reference requires an adjacent `.fai` index. BGZF-compressed references also require `.gzi`. BAM indexes are optional. A direct scan uses the original BAM. Regional workers and the optional multi-sample coverage probe use private target BAMs and CSI indexes derived from a sequential scan of the current data. The engine preserves the chromosome names from the panel, creates three-base BED windows in `work/snp_regions.bed` and runs samtools to generate `work/pileup.txt`. The default maximum depth is 2147483647 reads per position in each BAM, expressed as `-d 0` in samtools.
 
-Both modes produce the 17-column `output/SNPcall_output.txt`, four sample plots and a `summary` directory with genotypes and resources. The normalized panel columns are `chr`, `pos`, `ref` and `alt`. The earlier three-column form (`pos=chr:position`, `ref`, `alt`) is also supported. Panels containing only chromosome Y sites can use the four-column form without a header. The position must be between 2 and 2147483646 inclusive in both modes. The `snp-call-v2` interface identifies the scientific table schema. Requests use `schema_version: 1`.
+Both modes produce the 17-column `output/SNPcall_output.txt`, four sample plots and a `summary` directory with genotypes and resources. The normalized panel columns are `chr`, `pos`, `ref` and `alt`. The earlier three-column form (`pos=chr:position`, `ref`, `alt`) is also supported. SNP panels accept both forms with or without a header. DNP calling panels accept five columns with or without a header. For primary chromosomes, NewPat resolves the chr prefix against the selected reference or imported pileup, records identical duplicates and rejects conflicting alleles. The position must be between 2 and 2147483646 inclusive in both modes. The `snp-call-v3` interface identifies the scientific table schema. Requests use `schema_version: 1`.
 
 ## DNPcall
 
@@ -187,7 +187,7 @@ The engine exports a single combined index per trio in `Summary_Postnatal_CPI.tx
 
 ## Fetal sex
 
-An `execute fetal-sex` request uses `schema_version: 1`, `workflow: "fetal-sex"` and absolute paths for `work_dir`, `out_dir` and the input tables. Supply `dnp` (autosomes and X) and `y` (Y SNPs), or supply `autosomes`, `x` and `y` separately. All tables come from the same maternal cfDNA sample. The summary takes its sample label from the combined or autosomal DNP filename. The optional `scientific_settings` object overrides the source defaults. Each completed run exports `Fetal_sex_summary.txt`, `Autosomal_informative_sites.txt`, `X_informative_sites.txt` and `Y_sites.txt`. [Reference inputs and expected outputs](../tests/fixtures/fetal_sex/README.md)
+An `execute fetal-sex` request uses `schema_version: 1`, `workflow: "fetal-sex"` and absolute paths for `work_dir`, `out_dir` and the input tables. Supply `dnp` (autosomes and X) and `y` (Y SNPs), or supply `autosomes`, `x` and `y` separately. Each separate regional table supports SNP or DNP coordinates. The optional `region_markers` object records and checks each region's expected type. All tables come from the same maternal cfDNA sample. The summary takes its sample label from the combined or autosomal input filename. For combinations other than DNP/DNP/SNP the engine exports regional observations, ratios, marker types and `Not classified`, pending scientific qualification of the decision criteria. The optional `scientific_settings` object overrides the source defaults. Each completed run exports `Fetal_sex_summary.txt`, `Autosomal_informative_sites.txt`, `X_informative_sites.txt` and `Y_sites.txt`. [Reference inputs and expected outputs](../tests/fixtures/fetal_sex/README.md)
 
 ## Readable labels
 

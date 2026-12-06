@@ -39,6 +39,8 @@ def app(tmp_path):
         root = tmp_path / "archive"
         def _run(self, run_id):
             return tmp_path / "run"
+        def get_run(self, run_id):
+            return {"warnings": []}
         def file_path(self, run_id, file_id):
             if (run_id, file_id) != ("run", "file"):
                 raise ValueError("Unknown file")

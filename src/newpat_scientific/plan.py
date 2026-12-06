@@ -253,22 +253,35 @@ def validate_plan(document: object) -> dict:
                 if parameters.pop("project_regions") is not True or any(isinstance(value, dict) for value in inputs.values()):
                     _fail("plan.parameter", f"{identifier}: project_regions requires imported calling tables.")
                 values["project_regions"] = True
+            region_markers = {"dnp": "DNP", "autosomes": "DNP", "x": "DNP", "y": "SNP"}
+            if "region_markers" in parameters:
+                declared = parameters.pop("region_markers")
+                if set(roles) != {"autosomes", "x", "y"}:
+                    _fail("plan.roles", f"{identifier}: regional markers require autosomes, X and Y tables.")
+                _object(declared, set(roles), f"{identifier} region_markers")
+                if any(marker not in ("DNP", "SNP") for marker in declared.values()):
+                    _fail("plan.marker_type", f"{identifier}: each region requires DNP or SNP.")
+                region_markers = values["region_markers"] = dict(declared)
             _object(parameters, set(), f"{identifier} parameters")
             if marker_type is not None:
-                _fail("plan.marker_type", "Fetal sex requires both DNP and SNP tables.")
+                _fail("plan.marker_type", "Fetal sex marker types are selected per region.")
             if any(isinstance(value, dict) for value in inputs.values()):
-                _object(inputs, {"dnp", "y"}, identifier)
-                for role, kind in (("dnp", "dnp-tables"), ("y", "snp-tables")):
+                if "region_markers" not in values:
+                    _object(inputs, {"dnp", "y"}, identifier)
+                for role in roles:
+                    kind = region_markers[role].lower() + "-tables"
                     ref = _table_reference(inputs[role], samples, set(step_ids), identifier, dependencies, references)
                     if ref.get("output") != kind:
                         _fail("plan.output_kind", f"{identifier}: {role} requires a {kind} caller output.")
                     selected[role] = ref
-                mother = selected["dnp"]["sample"]
-                if mother != selected["y"]["sample"]:
-                    _fail("plan.roles", f"{identifier}: both callers must use the same maternal BAM.")
-                _sample(mother, samples, "bam", identifier)
+                mothers = {ref["sample"] for ref in selected.values()}
+                if len(mothers) != 1:
+                    _fail("plan.roles", f"{identifier}: all regions must use the same maternal BAM.")
+                _sample(mothers.pop(), samples, "bam", identifier)
+                if "region_markers" in values:
+                    _unique([ref["step"] for ref in selected.values()], f"{identifier} regional callers")
             else:
-                selected = {role: _sample(inputs[role], samples, "snp-table" if role == "y" else "dnp-table",
+                selected = {role: _sample(inputs[role], samples, region_markers[role].lower() + "-table",
                                           identifier) for role in roles}
                 _unique(list(selected.values()), f"{identifier} region tables")
         elif workflow == "contamination":

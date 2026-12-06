@@ -123,14 +123,15 @@ def step_presentation(plan: dict, step: dict, request: dict, bindings: list[dict
     pair_labels = {}
     workflow = step["workflow"]
     if workflow == "dnp-call":
-        selected = {f"sample_{number:04d}": labels[identity]
-                    for number, identity in enumerate(step["inputs"]["samples"], 1)}
+        selected = {sample["sample_id"]: labels[identity]
+                    for sample, identity in zip(request["samples"], step["inputs"]["samples"], strict=True)}
     elif workflow == "snp-call":
         selected = {"sample_0001": labels[step["inputs"]["sample"]]}
     elif workflow == "fetal-sex":
         region = step["inputs"]
-        if isinstance(region.get("dnp"), dict):
-            selected = {role: labels[region["dnp"]["sample"]] for role in ("autosomes", "x", "y")}
+        first = next(iter(region.values()))
+        if isinstance(first, dict):
+            selected = {role: labels[first["sample"]] for role in ("autosomes", "x", "y")}
         elif step["parameters"].get("project_regions") and "dnp" in region:
             selected = {"autosomes": labels[region["dnp"]], "x": labels[region["dnp"]], "y": labels[region["y"]]}
         else:
@@ -207,7 +208,8 @@ def prepare_presentation(request: dict, script: Path, arguments: list[str]) -> l
     else:
         # The original summary retains its exact numbers and row order.
         export("Summary_FetalFraction_CPI.csv", "Summary_FetalFraction_CPI.csv")
-        export("CPI_excluded_X.tsv", "CPI_excluded_X.tsv", optional=True)
+        for name in ("CPI_excluded_X.tsv", "CPI_excluded_non_autosomal.tsv"):
+            export(name, name, optional=True)
         panels = len(request.get("cutoffs", [])) if request["cutoff_mode"] == "named" else 1
         for identity, label in pairs.items():
             for index in range(1, panels + 1):
@@ -359,8 +361,8 @@ def _interpretation_notes(workflow: str) -> str:
             "Il grafico dei genotipi non assegnati è suddiviso in pagine per mantenere leggibili tutti i loci.</p>"),
         "cpi": (
             "<p>Median_fetal_fraction_raw è una frazione; Median_fetal_fraction_percent è la stessa misura in percentuale. "
-            "Le colonne logCPI e, per compatibilità con lo script originale, CPI_medianFF contengono log10(CPI), "
-            "non CPI grezzo. I grafici distinguono log10(CPI) dai conteggi dei siti matching/mismatching. "
+            "logCPI riporta il log10(CPI) a ogni soglia. Log10_CPI_medianFF conserva il risultato prima "
+            "dell’arrotondamento alla soglia mediana. CPI_medianFF lo riporta a tre decimali. I grafici distinguono log10(CPI) dai conteggi dei siti matching/mismatching. "
             "I confronti senza siti informativi mantengono NA e sono indicati come privi di dati.</p>"),
         "cpin": (
             "<p>Il riepilogo riporta un unico CPI per trio, calcolato come prodotto degli indici dei siti "

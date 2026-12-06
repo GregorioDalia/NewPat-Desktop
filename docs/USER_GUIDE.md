@@ -51,9 +51,9 @@ Use the run's open-folder action to find an experiment if a custom directory was
 
 ### DNPcall
 
-For double-nucleotide polymorphism (DNP) calling, supply one or more BAM or CRAM alignments, the reference FASTA and a DNP panel. Use repeated `--bam` arguments or `--bamlist` with one file per line and no header. Give `--reference` the sequence file itself. Keep its matching `.fai` index next to it; BGZF-compressed FASTA also requires `.gzi`. For CRAM, select the local FASTA used when encoding the reads. NewPat supplies it to samtools for every decoding step, including target selection. BAM and CRAM can be mixed in one experiment. When several chromosomes can run in parallel, it selects reads overlapping the panel and builds temporary regional indices in its own scratch space. External alignment indexes are optional for calling. NewPat records adjacent BAI/CSI (BAM) or CRAI (CRAM) files when present. To view CRAM reads in IGV, provide the matching CRAI.
+For double-nucleotide polymorphism (DNP) calling, supply one or more BAM or CRAM alignments, the reference FASTA and a DNP panel. Use repeated `--bam` arguments or `--bamlist` with one file per line and no header. Give `--reference` the sequence file itself. The CLI expects the matching `.fai` next to it and a `.gzi` for BGZF. When a BGZF reference is imported in the desktop reference catalog, NewPat verifies its indexes. If either is missing or mismatched it creates a private indexed copy, keeping the original compressed FASTA and its files intact. For CRAM, select the local FASTA used when encoding the reads. NewPat supplies it to samtools for every decoding step, including target selection. BAM and CRAM can be mixed in one experiment. The callers compare each available alignment `@SQ M5` tag with the MD5 of the corresponding local reference sequence before pileup acquisition. The reference dictionary is generated once per reference version in an experiment. When several chromosomes can run in parallel, it selects reads overlapping the panel and builds temporary regional indices in its own scratch space. The first caller builds a private full-file alignment index once per input in the experiment. Other steps reuse that index for the same file. NewPat uses BAI for BAM, CSI for contigs longer than the BAI limit and CRAI for CRAM. Regional selection can seek with this index, while serial pileup retains its ordinary traversal. Adjacent alignment indexes remain optional and unchanged. To view CRAM reads in IGV, provide the matching CRAI.
 
-The DNP panel contains five space- or tab-separated fields per line and no header: `chr pos1 pos2 REF ALT`. Use unique loci, adjacent positions (`pos1 >= 2` and `pos2 = pos1 + 1`) and two-base alleles made of A, C, G or T. Check that the BAM, reference and panel describe the same assembly and contigs.
+The DNP panel contains five space- or tab-separated fields per line, with an optional header: `chr pos1 pos2 REF ALT`. Use unique loci, adjacent positions (`pos1 >= 2` and `pos2 = pos1 + 1`) and two-base alleles made of A, C, G or T. Check that the BAM, reference and panel describe the same assembly and contigs.
 
 ```powershell
 & $newpat dnp-call --bam ".\sample.bam" --reference ".\genome.fa" --panel ".\dnp-panel.txt"
@@ -155,14 +155,14 @@ Choose the existing-tables option in the workflow or use `workflow analyze --cal
 
 ## Fetal sex from maternal cfDNA
 
-In the desktop wizard, choosing **Fetal sex** with a maternal cfDNA BAM or CRAM automatically enables both DNP and SNP calling for the experiment. From the command line, run both callers on the same sample. Include autosomal and X loci in the DNP panel and Y loci in the SNP panel. With several BAMs, the ID after `--fetal-sex` selects the maternal one. NewPat reuses its counts for this estimate. Use X and Y markers previously validated for specificity.
+In the desktop wizard, choose **Fetal sex** and the maternal cfDNA BAM or CRAM. The autosomal panel of the selected SNP or DNP branch supplies chromosomes 1–22. Select a separate X panel and Y panel, specifying SNP or DNP independently for each. NewPat runs each regional panel with the corresponding caller on the same maternal sample and reuses the autosomal counts. The X and Y panels must contain markers previously validated for specificity. With **both** autosomal branches enabled, choose which one supplies Fetal Sex.
 
-For a site panel containing only chromosome Y, you can omit the header and supply four tab-separated columns in the order `chr`, `pos`, `ref`, `alt`. Use the chromosome spelling in your BAM and reference. Each position must be unique.
+SNP panels accept four tab-separated columns (`chr`, `pos`, `ref`, `alt`) or three (`chr:pos`, `ref`, `alt`). DNP calling panels take five columns (`chr`, `pos1`, `pos2`, `ref`, `alt`). The header is optional. For human chromosomes 1–22, X and Y, NewPat matches either spelling (for example `1` or `chr1`) to the reference or imported pileup. It records identical duplicates in the input-validation log and reports conflicting alleles before calling.
 
 ```powershell
-& $newpat workflow analyze --caller both --sample Mother ".\maternal.bam" `
-  --reference ".\genome.fa" --dnp-panel ".\autosomes-X.txt" --snp-panel ".\snp-with-Y.tsv" `
-  --fetal-sex Mother
+& $newpat workflow analyze --caller snp --sample Mother ".\maternal.bam" `
+  --reference ".\genome.fa" --snp-panel ".\autosomal-snps.tsv" `
+  --fetal-sex Mother --fetal-autosomes SNP --fetal-x DNP ".\x-dnps.tsv" --fetal-y SNP ".\y-snps.tsv"
 ```
 
 With two existing tables, pass the maternal sample ID, the combined autosomal/X DNP table and the Y SNP table in that order. NewPat assigns DNP rows to regions using the chromosome column, then applies the scientific filters.
@@ -171,13 +171,13 @@ With two existing tables, pass the maternal sample ID, the combined autosomal/X 
 & $newpat workflow analyze --caller tables --fetal-sex Mother ".\maternal_DNP.txt" ".\maternal_Y.txt"
 ```
 
-If autosomal and X DNP counts are in separate tables, supply the three files by name.
+For three regional count tables, supply the autosomal, X and Y files by name. The coordinate columns identify the marker type in each table.
 
 ```powershell
 & $newpat fetal-sex --autosomes ".\maternal_autosomes.txt" --x ".\maternal_X.txt" --y ".\maternal_Y.txt"
 ```
 
-The summary records the classification (F, M or Undetermined), three ratios, site counts and the thresholds used. Three site tables document the underlying observations. The classification thresholds are preliminary. The published [inputs and expected outputs](https://github.com/lpistacchia/NEWPAT/tree/dde1a759e4b994a42ec9c9651f896394c546b109/Fetal_sex/examples) can be used to check an installation.
+The autosomal DNP, X DNP and Y SNP combination can return F, M or Undetermined. For the other seven combinations NewPat reports the observed regional counts and ratios and records **Not classified** pending scientific validation of the decision criteria. Three site tables document the underlying observations. The classification thresholds are preliminary. The published [inputs and expected outputs](https://github.com/lpistacchia/NEWPAT/tree/dde1a759e4b994a42ec9c9651f896394c546b109/Fetal_sex/examples) can be used to check an installation.
 
 ## Text wizard and troubleshooting
 

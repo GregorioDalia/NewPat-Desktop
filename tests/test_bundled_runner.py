@@ -42,13 +42,13 @@ def engine_metadata():
             name: {"script": f"scientific/vendor/{name}/main.R", "sha256": "c" * 64}
             for name in ("dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex")
         },
-        "workflow_interfaces": {"contamination": "contamination-v2", "snp-call": "snp-call-v2",
-                                "dnp-call": "dnp-call-v1", "cpi": "cpi-v4", "cpin": "cpin-v2", "fetal-sex": "fetal-sex-v3"},
+        "workflow_interfaces": {"contamination": "contamination-v2", "snp-call": "snp-call-v3",
+                                "dnp-call": "dnp-call-v2", "cpi": "cpi-v5", "cpin": "cpin-v3", "fetal-sex": "fetal-sex-v4"},
         "preparation": {
             "interface": "workflow-preparation-v1",
             "file_sha256": {name: "d" * 64 for name in (
                 "engine/main.py", "lib/newpat_scientific/__init__.py",
-                "lib/newpat_scientific/errors.py", "lib/newpat_scientific/panels.py",
+                "lib/newpat_scientific/errors.py", "lib/newpat_scientific/chromosomes.py", "lib/newpat_scientific/panels.py",
                 "lib/newpat_scientific/files.py", "lib/newpat_scientific/contamination.py",
                 "lib/newpat_scientific/fetal_sex.py",
                 "lib/newpat_scientific/snp.py", "lib/newpat_scientific/dnp.py",
@@ -78,6 +78,15 @@ class BundledRunnerTests(unittest.TestCase):
                 del description["preparation"]["file_sha256"]["lib/newpat_scientific/settings_data.json"]
             with self.subTest(mutation=mutation), self.assertRaises(RuntimeExecutionError):
                 DockerComposeRunner._validate_engine_description(description)
+
+    def test_chromosome_dependent_interfaces_require_hashed_classifier(self):
+        description = engine_metadata()
+        del description["preparation"]["file_sha256"]["lib/newpat_scientific/chromosomes.py"]
+        validate = DockerComposeRunner._validate_engine_description
+        for workflow in ("dnp-call", "snp-call", "cpi", "cpin", "fetal-sex"):
+            with self.subTest(workflow=workflow), self.assertRaises(RuntimeExecutionError):
+                validate(description, workflow)
+        self.assertEqual(validate(description, "contamination"), description)
 
     def test_optional_desktop_step_budget_requires_its_hashed_module(self):
         description = engine_metadata()
@@ -229,13 +238,13 @@ class BundledRunnerTests(unittest.TestCase):
         # The preceding image can run CPI alone, but cannot execute it as a
         # plan step. Reject it before starting even the upstream DNP analysis.
         legacy = self.plan_metadata()
-        self.assertEqual(legacy["workflow_interfaces"]["cpi"], "cpi-v4")
+        self.assertEqual(legacy["workflow_interfaces"]["cpi"], "cpi-v5")
         variants = [legacy]
         for key in ("workflow_interfaces", "preparation"):
             description = self.plan_metadata()
             description["plan_execution"]["workflows"].append("cpi")
             if key == "workflow_interfaces":
-                description[key]["cpi"] = "cpi-v3"
+                description[key]["cpi"] = "cpi-v4"
             else:
                 del description[key]["file_sha256"]["lib/newpat_scientific/cpi.py"]
             variants.append(description)
@@ -396,8 +405,10 @@ class BundledRunnerTests(unittest.TestCase):
         self.assertNotIn("non confermato", self.stdout.getvalue())
 
     def test_doctor_rejects_each_missing_or_wrong_workflow_contract(self):
-        for workflow in ("dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex"):
-            for value in (None, "incompatible-v2"):
+        previous = {"dnp-call": "dnp-call-v1", "snp-call": "snp-call-v2", "contamination": "contamination-v1",
+                    "cpi": "cpi-v4", "cpin": "cpin-v2", "fetal-sex": "fetal-sex-v3"}
+        for workflow, previous_version in previous.items():
+            for value in (None, previous_version):
                 description = engine_metadata()
                 if value is None:
                     del description["workflow_interfaces"][workflow]

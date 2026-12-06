@@ -99,7 +99,7 @@ if (anyDuplicated(tolower(paste0("Mother", coppie$mamma, "-Father", coppie$papa)
 if (!file.exists(args$popfreq)) stop("popfreq file not found")
 population <- newpat_read_marker_table(args$popfreq, header=TRUE, sep="\t",
                          stringsAsFactors=FALSE, check.names=FALSE,
-                         quote="", comment.char="", colClasses=c(chr="character"))
+                         quote="", comment.char="", colClasses=c(chr="character", Ref_f.pop="character", Alt_f.pop="character"))
 
 marker_type <- function(x, label) {
   has_snp <- "pos" %in% names(x)
@@ -206,8 +206,8 @@ check_sites(population, c(site_columns, "Ref_f.pop", "Alt_f.pop"),
             "population frequencies")
 population$chr <- as.character(population$chr)
 if (has_markers) {
-  # Calling panels may include chromosome X for downstream Fetal Sex.
-  required_markers <- marker_list[!newpat_cpi_is_x(marker_list$chr), , drop=FALSE]
+  # Frequencies are required only for loci eligible for an autosomal CPI.
+  required_markers <- marker_list[newpat_cpi_is_autosome(marker_list$chr), , drop=FALSE]
   frequency_index <- match(site_key(required_markers), site_key(population))
   if (anyNA(frequency_index)) {
     missing_sites <- site_key(required_markers)[is.na(frequency_index)]
@@ -223,12 +223,8 @@ if (has_markers) {
     }
   }
 }
-population$Ref_f.pop <- as.numeric(gsub(",", ".", population$Ref_f.pop))
-population$Alt_f.pop <- as.numeric(gsub(",", ".", population$Alt_f.pop))
-if (any(!is.finite(population$Ref_f.pop) | !is.finite(population$Alt_f.pop) |
-        population$Ref_f.pop <= 0 | population$Ref_f.pop > 1 |
-        population$Alt_f.pop <= 0 | population$Alt_f.pop > 1)) {
-  stop("Population frequencies must be finite and in (0, 1]")
+for (column in c("Ref_f.pop", "Alt_f.pop")) {
+  population[[column]] <- newpat_cpi_frequencies(population, column, site_columns, args$popfreq)
 }
 
 # Keep allele columns outside the join to avoid REF and ALT suffix conflicts.
@@ -325,7 +321,7 @@ if (has_markers) {
       if (any(!is.finite(x[[key]]) | x[[key]] < 1 | x[[key]] != floor(x[[key]]))) stop("Invalid panel coordinates")
     }
     check_sites(x, site_columns, path)
-    required_sites <- x[!newpat_cpi_is_x(x$chr), site_columns, drop=FALSE]
+    required_sites <- x[newpat_cpi_is_autosome(x$chr), site_columns, drop=FALSE]
     if (anyNA(match(site_key(required_sites), site_key(population)))) stop("Missing population frequencies for marker panel")
     x
   })
@@ -342,19 +338,19 @@ calls_cache <- setNames(lapply(call_paths, read_calls), call_paths)
 # Keep the original calls and panels available to all other analyses. In this
 # CPI run, record the excluded coordinates once across all samples and panels.
 input_tables <- c(calls_cache, Filter(Negate(is.null), cutoff_panels))
-x_sites <- unique(do.call(rbind, lapply(input_tables, function(x) {
-  x[newpat_cpi_is_x(x$chr), site_columns, drop=FALSE]
+excluded_sites <- unique(do.call(rbind, lapply(input_tables, function(x) {
+  x[!newpat_cpi_is_autosome(x$chr), site_columns, drop=FALSE]
 })))
-if (nrow(x_sites)) {
-  write.table(x_sites, file.path(args$out_dir, "CPI_excluded_X.tsv"),
+if (nrow(excluded_sites)) {
+  write.table(excluded_sites, file.path(args$out_dir, "CPI_excluded_non_autosomal.tsv"),
               sep="\t", quote=FALSE, row.names=FALSE)
-  message(nrow(x_sites), " chromosome X coordinate(s) excluded from prenatal CPI; see CPI_excluded_X.tsv")
+  message(nrow(excluded_sites), " non-autosomal coordinate(s) excluded from prenatal CPI; see CPI_excluded_non_autosomal.tsv")
+  x_sites <- excluded_sites[newpat_primary_chromosome(excluded_sites$chr) %in% "X", , drop=FALSE]
+  if (nrow(x_sites)) write.table(x_sites, file.path(args$out_dir, "CPI_excluded_X.tsv"),
+                                 sep="\t", quote=FALSE, row.names=FALSE)
 }
-rm(input_tables, x_sites)
-calls_cache <- lapply(calls_cache, function(x) {
-  excluded <- newpat_cpi_is_x(x$chr)
-  if (any(excluded)) x[!excluded, , drop=FALSE] else x
-})
+rm(input_tables, excluded_sites)
+calls_cache <- lapply(calls_cache, function(x) x[newpat_cpi_is_autosome(x$chr), , drop=FALSE])
 for (x in calls_cache) {
   for (panel in cutoff_panels) {
     if (is.null(panel) || !all(c("REF", "ALT") %in% names(panel))) next
@@ -744,7 +740,8 @@ process_pair <- function(i) {
       Error_constant = err_const,
       Min_fetal_reads = if (is.null(min_fetal_reads)) NA_integer_ else min_fetal_reads,
       Min_fetal_percent = if (is.null(min_fetal_percent)) NA_real_ else min_fetal_percent,
-      Marker_type = marker
+      Marker_type = marker,
+      Log10_CPI_medianFF = sprintf("%.17g", cpi_at_med)
     ))
     list(label = cutoff_label, plot_data = res, summary = summary_row, hom_sites=out$pi_hom, het_sites=out$het_sites,
          cfDNA_percent = cfDNA_percent, cpi_at_med = cpi_at_med, median_reads=target_i)
@@ -762,7 +759,7 @@ for (i in seq_along(pair_results)) {
     cutoff_result <- pair_result$cutoffs[[k]]
     if (!cutoff_result$summary$N_sites_mother) {
       warning(pair_name, " (", cutoff_result$label, "): No maternal informative sites satisfy ",
-              "the selected fetal-read filters after excluding chromosome X. Fetal fraction and CPI cannot be calculated.",
+              "the selected fetal-read filters among primary autosomal loci (1–22). Fetal fraction and CPI cannot be calculated.",
               call.=FALSE, immediate.=TRUE)
     }
     per_cutoff_plots[[cutoff_result$label]] <- plot_CPI(

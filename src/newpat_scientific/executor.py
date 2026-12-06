@@ -26,20 +26,20 @@ from newpat_scientific.cpi import prepare_cpi
 from newpat_scientific.cpin import prepare_cpin
 from newpat_scientific.fetal_sex import prepare_fetal_sex, publish_outputs as publish_fetal_sex_outputs, stage_calling_tables
 from newpat_scientific.settings import normalize_settings, settings_context
-from newpat_scientific.dnp import prepare_dnp
+from newpat_scientific.dnp import prepare_dnp, valid_sample_alias
 from newpat_scientific.errors import PlanExecutionError, ValidationError
 from newpat_scientific.files import (
     alignment_index_suffixes,
     require_contamination_input,
     require_dnp_input, require_count_input, require_file, require_population_frequencies, require_sidecar, require_snp_pileup,
 )
-from newpat_scientific.panels import read_dnp_list, read_position_panel, read_snp_positions
+from newpat_scientific.panels import read_dnp_list, read_position_panel, read_regional_panel, read_snp_positions
 from newpat_scientific.outputs import _artifact, _collect_outputs, _cpi_bindings, _cpin_bindings
 from newpat_scientific.plan import validate_plan
 from newpat_scientific.snp import prepare_snp
 from newpat_scientific import progress
 from newpat_scientific.progress import observed_phase as phase
-from newpat_scientific.scratch import dnp_environment
+from newpat_scientific.scratch import dnp_environment, shared_input_indexes
 from newpat_scientific.parallel import execution_environment
 from newpat_scientific.presentation import (
     step_presentation, prepare_presentation, finish_presentation, finish_plan_presentation,
@@ -137,7 +137,17 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
     for step in plan["steps"]:
         inputs = step["inputs"]
         if step["workflow"] == "fetal-sex":
-            # Imported files are checked above and their region-specific contents during preparation.
+            markers = step["parameters"].get("region_markers")
+            if markers:
+                if isinstance(inputs["autosomes"], dict):
+                    producers = {s["id"]: s for s in plan["steps"]}
+                    for role, reference in inputs.items():
+                        panel = require_file(Path(producers[reference["step"]]["inputs"]["panel"]), "Fetal Sex panel")
+                        read_regional_panel(panel, markers[role], role)
+                else:
+                    from newpat_scientific.fetal_sex import validate_inputs
+                    validate_inputs(**{role: samples[sid] for role, sid in inputs.items()},
+                                    region_markers=markers, project_regions=step["parameters"].get("project_regions", False))
             continue
         if step["workflow"] in {"cpi", "cpin"}:
             marker = step["parameters"]["marker_type"]
@@ -185,11 +195,11 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
                 sources.append(require_sidecar(reference, ".gzi", "FASTA BGZF index").resolve())
             for number, identifier in enumerate(inputs["samples"], 1):
                 path = samples[identifier]
-                if (path.stem != f"sample_{number:04d}" or path.suffix not in {".bam", ".cram"}
+                if (not valid_sample_alias(path, number, len(inputs["samples"])) or path.suffix not in {".bam", ".cram"}
                         or not _NATIVE_PATH.fullmatch(path.as_posix())):
                     raise PlanExecutionError(
                         "execution.alias", f"{step['id']}: sample {identifier} requires a safe mounted alias "
-                        f"sample_{number:04d}.bam or .cram matching its position in this DNPcall step.",
+                        "with the expected sample number and the .bam or .cram extension.",
                     )
                 for suffix in alignment_index_suffixes(path):
                     for sidecar in (Path(str(path) + suffix), path.with_suffix(suffix)):
@@ -269,7 +279,7 @@ def _resolve_table(reference: dict, samples: dict, outputs: dict) -> Path:
 def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellation, run_process, persist):
     """Execute one isolated step; only the coordinator owns the global state file."""
     sample_ids = progress.step_sample_ids(step)
-    aliases = ({f"sample_{index:04d}": value for index, value in enumerate(sample_ids, 1)}
+    aliases = ({Path(samples[identity]["path"]).stem: identity for identity in sample_ids}
                if step["workflow"] == "dnp-call" else {})
     with progress.context(step["workflow"], step_id=step["id"],
                           sample_ids=sample_ids, sample_map=aliases), ExitStack() as settings_stack:
@@ -298,8 +308,9 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
         with phase("preparation", workflow=step["workflow"], step=step["id"]):
             if step["workflow"] == "dnp-call":
                 request.update({"panel": step["inputs"]["panel"],
-                                "samples": [{"path": samples[identifier]["path"], "sample_id": f"sample_{number:04d}"}
-                                            for number, identifier in enumerate(step["inputs"]["samples"], 1)],
+                                "samples": [{"path": samples[identifier]["path"],
+                                             "sample_id": Path(samples[identifier]["path"]).stem}
+                                            for identifier in step["inputs"]["samples"]],
                                 "reference": step["inputs"]["reference"], "parallel": step["parameters"]["parallel"]})
                 record_request()
                 prepared = prepare_dnp(request)
@@ -344,7 +355,10 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                         return code
 
                     _, acquisition = prepared.plan_acquisition(
-                        lambda command: run_snp_preparation(command, "bam-header.log"), work)
+                        lambda command: run_snp_preparation(command, {
+                            "view": "bam-header.log", "dict": "reference-md5.log", "index": "alignment-index.log",
+                        }[command[1]]), work,
+                        cancelled=lambda: cancellation.signum is not None)
                     with phase("pileup", workflow=step["workflow"], step=step["id"]):
                         run_snp_preparation(acquisition, "preparation.log")
                     # A zero exit from samtools does not guarantee usable data.
@@ -359,12 +373,16 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
             elif step["workflow"] == "fetal-sex":
                 region = step["inputs"]
                 warnings, normalizations = [], []
-                generated = isinstance(region.get("dnp"), dict)
+                markers = step["parameters"].get("region_markers")
+                if markers is not None:
+                    request["region_markers"] = markers
+                first = next(iter(region.values()))
+                generated = isinstance(first, dict)
                 if generated or step["parameters"].get("project_regions"):
                     table_refs = region if generated else {role: {"sample": sid} for role, sid in region.items()}
                     tables, warnings, normalizations = stage_calling_tables(
                         {role: _resolve_table(ref, samples, outputs) for role, ref in table_refs.items()},
-                        directory / "calling-tables", sample=region["dnp"]["sample"] if generated else None)
+                        directory / "calling-tables", sample=first["sample"] if generated else None, region_markers=markers)
                     request.update({role: str(path) for role, path in tables.items()})
                 else:
                     request.update({role: samples[identifier]["path"] for role, identifier in region.items()})
@@ -473,6 +491,11 @@ def execute_plan(document: object, *, run_dir: Path, script_paths: dict[str, Pat
     """
     with phase("plan-preflight"):
         validated, root, scripts = _preflight(document, run_dir, script_paths)
+    with shared_input_indexes(root.parent):
+        return _run_validated_plan(validated, root, scripts, run_process)
+
+
+def _run_validated_plan(validated, root, scripts, run_process):
     plan = validated["plan"]
     samples = {sample["id"]: sample for sample in plan["samples"]}
     state = {

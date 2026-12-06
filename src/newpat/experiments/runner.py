@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import threading
+import sqlite3
 import uuid
 from contextlib import ExitStack, contextmanager
 from pathlib import Path, PurePosixPath
@@ -35,12 +36,12 @@ from newpat.validation.integrity import verify_sha256_manifest
 
 
 BUNDLED_WORKFLOW_INTERFACES = {
-    "dnp-call": "dnp-call-v1",
+    "dnp-call": "dnp-call-v2",
     "contamination": "contamination-v2",
-    "snp-call": "snp-call-v2",
-    "cpi": "cpi-v4",
-    "cpin": "cpin-v2",
-    "fetal-sex": "fetal-sex-v3",
+    "snp-call": "snp-call-v3",
+    "cpi": "cpi-v5",
+    "cpin": "cpin-v3",
+    "fetal-sex": "fetal-sex-v4",
 }
 BUNDLED_WORKFLOW_LABELS = {
     "contamination": "Contamination", "dnp-call": "DNPcall", "snp-call": "SNPcall", "cpi": "CPI prenatale",
@@ -138,6 +139,15 @@ class DockerComposeRunner:
     def _finalize_status(self, record: RunRecord, status: str) -> None:
         """Set the terminal status before saving run metadata and its report."""
         record.data["status"] = status
+        # A stopped plan can still have completed, reportable steps.
+        has_inventory = (record.run_dir / "output/workflow/workflow-state.json").is_file()
+        if self._bundled_workflow and status != "planned" and (status == "succeeded" or has_inventory):
+            from newpat.experiments.result_receipts import receipt_database, record_receipt
+            record.data["result_receipt"] = 1
+            try:
+                record_receipt(receipt_database(self.layout.data_dir), record.run_dir, record.data)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                self._write(f"Ricevuta di integrità non disponibile ({exc}). Il referto richiede una nuova verifica.\n")
 
     def _write_run_report(self, record: RunRecord) -> None:
         try:
@@ -332,6 +342,10 @@ class DockerComposeRunner:
             interfaces = description.get("workflow_interfaces")
             preparation = description.get("preparation")
             validation = description.get("scientific_validation")
+            if (set(expected_interfaces) - {"contamination"}
+                    or isinstance(validation, dict) and isinstance(validation.get("snp_panel_formats"), list)
+                    and "headerless-chr-pos-ref-alt" in validation["snp_panel_formats"]):
+                required_preparation.add("lib/newpat_scientific/chromosomes.py")
             parallel = description.get("parallel_execution")
             settings = description.get("scientific_settings")
             valid = (
@@ -674,6 +688,8 @@ class DockerComposeRunner:
                                 raise RuntimeExecutionError("Identità immutabile dell'immagine non valida.")
                         self._write_engine_compose(image)
                     record.data["status"] = "planned" if self.dry_run else "running"
+                    if bundled_workflow and not self.dry_run:
+                        record.data["result_receipt"] = 1
                     record.save()
                     yield record
                     self._verify_inputs("after_execution")

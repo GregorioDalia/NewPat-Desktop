@@ -741,11 +741,11 @@ class Workflows:
         popfreq_path = mounts.bind_file(popfreq, target=INPUT_ROOT / "population.tsv")
         checked_inputs = [popfreq]
         samples = []
+        identities = FileIdentities()
         for number, name in enumerate(names, 1):
             source = require_file(input_dir / name, "Tabella campione CPI")
             require_count_input(source, marker_type)
-            if any(source.samefile(previous) for previous in checked_inputs[1:]):
-                raise ValidationError("La stessa tabella fisica non puo' rappresentare campioni CPI distinti.")
+            identities.claim_sample(source, name, "CPI")
             sample_path = mounts.bind_file(
                 source, target=INPUT_ROOT / "cpi" / f"sample_{number:04d}.txt",
             )
@@ -811,6 +811,11 @@ class Workflows:
             maternal_id, = inputs["fetal_sex"]
             bam = next(row for row in mapping if row["sample_id"] == maternal_id)
             fetal_metadata = {"sample_id": maternal_id, "bam": bam["original_path"]}
+            if panels := inputs.get("fetal_panels"):
+                fetal_metadata["panels"] = {
+                    "autosomes": {"marker": panels["autosomes"], "path": str(inputs[panels["autosomes"].lower() + "_panel"])},
+                    **{role: {"marker": panels[role]["marker"], "path": str(panels[role]["path"])} for role in ("x", "y")},
+                }
         run_dir = self.layout.new_run_dir("analysis", run_name)
         with self._record_run(
             run_dir, workflow="analysis", inputs=input_files, mounts=mounts,
@@ -832,7 +837,7 @@ class Workflows:
 
     def fetal_sex(self, *, y: Path, autosomes: Path | None = None, x: Path | None = None,
                   dnp: Path | None = None, run_name: str | None = None) -> Path:
-        """Analyze maternal DNP counts (combined or region-specific) and Y SNP counts."""
+        """Analyze three regional count tables or the historical combined DNP and Y SNP tables."""
         from newpat.experiments.analysis_plan import bind_fetal_sex_tables, fetal_sex_metadata
 
         mounts = InputMounts(self.layout)
@@ -865,11 +870,11 @@ class Workflows:
         mounts = InputMounts(self.layout)
         frequency_target = mounts.bind_file(popfreq, target=INPUT_ROOT / "population.tsv")
         input_files, samples, mapping = [popfreq], [], []
+        identities = FileIdentities()
         for number, name in enumerate(names, 1):
             source = require_file(input_dir / name, "Tabella campione CPI postnatale")
             require_count_input(source, marker_type)
-            if any(source.samefile(previous) for previous in input_files[1:]):
-                raise ValidationError("La stessa tabella fisica non puo' rappresentare campioni CPI postnatale distinti.")
+            identities.claim_sample(source, name, "CPI postnatale")
             target = mounts.bind_file(source, target=INPUT_ROOT / "cpin" / f"sample_{number:04d}.txt")
             input_files.append(source)
             samples.append({"path": str(target), "name": name})

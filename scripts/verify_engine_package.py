@@ -163,15 +163,15 @@ def check_metadata(identifier: str) -> dict:
         raise ValueError("Bundled scientific manifest differs from this checkout.")
     if description.get("workflow_interfaces", {}).get("contamination") != "contamination-v2":
         raise ValueError("The engine lacks the complete Contamination interface.")
-    if description.get("workflow_interfaces", {}).get("snp-call") != "snp-call-v2":
+    if description.get("workflow_interfaces", {}).get("snp-call") != "snp-call-v3":
         raise ValueError("The engine lacks the complete SNPcall interface.")
-    if description.get("workflow_interfaces", {}).get("dnp-call") != "dnp-call-v1":
+    if description.get("workflow_interfaces", {}).get("dnp-call") != "dnp-call-v2":
         raise ValueError("The engine lacks the complete DNPcall interface.")
-    if description.get("workflow_interfaces", {}).get("cpi") != "cpi-v4":
+    if description.get("workflow_interfaces", {}).get("cpi") != "cpi-v5":
         raise ValueError("The engine lacks the complete CPI interface.")
-    if description.get("workflow_interfaces", {}).get("cpin") != "cpin-v2":
+    if description.get("workflow_interfaces", {}).get("cpin") != "cpin-v3":
         raise ValueError("The engine lacks the complete CPIN interface.")
-    if description.get("workflow_interfaces", {}).get("fetal-sex") != "fetal-sex-v3":
+    if description.get("workflow_interfaces", {}).get("fetal-sex") != "fetal-sex-v4":
         raise ValueError("The engine lacks the fetal sex interface.")
     if description.get("desktop_scheduling") != "step-budget-v1":
         raise ValueError("The image lacks the desktop step-budget interface.")
@@ -187,7 +187,8 @@ def check_metadata(identifier: str) -> dict:
         "snp_alleles": "uppercase-working-copy",
         "snp_model": "SNPcall-2.0",
         "snp_output_columns": 17,
-        "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt", "headerless-Y-chr-pos-ref-alt"],
+        "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt", "headerless-Y-chr-pos-ref-alt",
+                                  "headerless-chr-pos-ref-alt", "headerless-chr:pos-ref-alt"],
     }:
         raise ValueError("The image lacks the current semantic input/output contract.")
     preparation = description.get("preparation", {})
@@ -195,7 +196,7 @@ def check_metadata(identifier: str) -> dict:
         raise ValueError("Unexpected preparation metadata interface.")
     source_files = {"engine/main.py": PROJECT / "engine/main.py"}
     for name in (
-        "__init__.py", "errors.py", "panels.py", "files.py", "contamination.py", "snp.py", "snp_summary.py", "snp_parallel.py",
+        "__init__.py", "errors.py", "chromosomes.py", "panels.py", "files.py", "contamination.py", "snp.py", "snp_summary.py", "snp_parallel.py",
         "dnp.py", "cpi.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "settings_data.json", "catalog.py", "plan.py", "executor.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "plots.R", "performance.py",
         "scratch.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R", "parallel.py", "parallel.R", "catalog_data/dnp-call.json",
         "catalog_data/snp-call.json", "catalog_data/contamination.json", "catalog_data/cpi.json", "catalog_data/cpin.json", "catalog_data/fetal-sex.json",

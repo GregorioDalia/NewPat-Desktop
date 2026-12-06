@@ -5,6 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 import struct
+import shutil
+import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock
 import zlib
@@ -192,18 +194,57 @@ def test_bgzf_seeks_and_checks_real_dictionary_across_blocks(tmp_path, catalog, 
         gzi.write_bytes(struct.pack("<QQQ", 1, 0, len(first)))
         with pytest.raises(ValidationError, match="missing or changed"):
             catalog.resolve(entry["id"])
-        with pytest.raises(ValidationError, match="indexes do not match"):
-            catalog.register("custom", path)
+        repaired = catalog.register("custom", path)
+        assert repaired["available"] and Path(repaired["compressedIndex"]).read_bytes() == struct.pack(
+            "<QQQ", 1, len(cfirst), len(first))
+        assert repaired["fasta"] != str(path) and gzi.read_bytes() == struct.pack("<QQQ", 1, 0, len(first))
     gzi.write_bytes(struct.pack("<QQQ", 1, len(cfirst), len(first)))
     index.write_bytes(index.read_bytes().replace(b"second", b"wrongx"))
-    with pytest.raises(ValidationError, match="indexes do not match"):
-        catalog.register("custom", path)
+    assert catalog.register("custom", path) == repaired
+    assert b"wrongx" in index.read_bytes()
     # The .bgzf suffix and leftover indexes do not turn an ordinary gzip
     # stream into BGZF. It gets an independently indexed canonical copy.
     path.write_bytes(gzip.compress(first + second))
     restored = catalog.register("custom", path)
     assert Path(restored["fasta"]).read_bytes() == first + second
     assert "compressedIndex" not in restored and restored["available"]
+
+
+@pytest.mark.skipif(not shutil.which("samtools"), reason="native FASTA index interoperability requires samtools")
+def test_bgzf_picker_repairs_both_indexes_and_samtools_seeks_across_blocks(tmp_path, catalog):
+    dna = b"ACGT" * 50_000
+    raw = b">first desc\r\n" + b"".join(dna[p:p + 79] + b"\r\n" for p in range(0, len(dna), 79))
+    source = tmp_path / "custom.fa.gz"
+    packed = b"".join(bgzf_block(raw[p:p + 63_000]) for p in range(0, len(raw), 63_000)) + bgzf_block(b"")
+    source.write_bytes(packed)
+    stale = Path(str(source) + ".fai")
+    stale.write_text("first\t200000\t1\t80\t81\n")
+    picker = Mock(pick_files=Mock(return_value=[source]))
+    app = DesktopApplication(host=picker, service=SimpleNamespace(reference_catalog=lambda _: catalog))
+    try:
+        entry = app.call("references.register", {"direct": True, "build": "custom", "language": "en"})["entry"]
+    finally:
+        app.server.close()
+    assert catalog.resolve(entry["id"]) == entry and catalog.register("custom", source) == entry
+    assert source.read_bytes() == packed and not Path(str(source) + ".gzi").exists()
+    assert Path(entry["fasta"]).read_bytes() == packed
+    oracle = tmp_path / "oracle.fa.gz"
+    oracle.write_bytes(packed)
+    subprocess.run(["samtools", "faidx", oracle], check=True)
+    for suffix in (".fai", ".gzi"):
+        assert Path(entry["fasta"] + suffix).read_bytes() == Path(str(oracle) + suffix).read_bytes()
+    result = subprocess.check_output(["samtools", "faidx", entry["fasta"], "first:60864-60884", "first:198432-198452"])
+    assert result.splitlines()[1::2] == [dna[60863:60884], dna[198431:198452]]
+
+
+def test_concurrent_bgzf_repair_reuses_a_single_valid_cache(tmp_path, catalog):
+    source = tmp_path / "ref.fa.gz"
+    source.write_bytes(bgzf_block(b">chr1\nACGT\n") + bgzf_block(b""))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        ids = list(pool.map(lambda _: catalog.register("custom", source)["id"], range(8)))
+    assert len(set(ids)) == 1
+    entry = catalog.resolve(ids[0])
+    assert entry["available"] and list(Path(entry["fasta"]).parent.parent.iterdir()) == [Path(entry["fasta"]).parent]
 
 
 def test_single_long_unwrapped_contig_can_be_indexed_and_reopened(tmp_path, catalog):
@@ -294,7 +335,7 @@ def test_interior_line_geometry_incompatible_with_fai(tmp_path, catalog, compres
     if compressed:
         Path(str(path) + ".gzi").write_bytes(struct.pack("<Q", 0))
     Path(str(path) + ".fai").write_bytes(b"chr1\t20\t6\t4\t5\n")
-    with pytest.raises(ValidationError, match="indexes do not match"):
+    with pytest.raises(ValidationError, match="Cannot index|indexes do not match"):
         catalog.register("custom", path)
     assert catalog.list()["entries"] == []
 
@@ -315,8 +356,10 @@ def test_interior_gzi_entry_checked_even_in_one_contig(tmp_path, catalog):
     data = bytearray(gzi.read_bytes())
     data[16] += 1
     gzi.write_bytes(data)
-    with pytest.raises(ValidationError, match="indexes do not match"):
-        catalog.register("custom", path)
+    repaired = catalog.register("custom", path)
+    assert repaired["available"] and repaired["gzi_sha256"] == entry["gzi_sha256"]
+    assert Path(repaired["fasta"]).read_bytes() == path.read_bytes()
+    assert gzi.read_bytes() == data
 
 
 def test_existing_index_with_long_lines_and_sam_contig_name(tmp_path):
@@ -480,8 +523,10 @@ def test_small_bgzf_and_gzip_with_misleading_suffix(tmp_path, catalog):
     raw = b">chr1\nTGCA\n"
     source = tmp_path / "genome.fa.gz"
     source.write_bytes(bgzf_block(raw) + bgzf_block(b""))
-    with pytest.raises(ValidationError, match="BGZF FASTA requires"):
-        catalog.register("custom", source)
+    prepared = catalog.register("custom", source)
+    assert prepared["available"] and prepared["fasta"] != str(source)
+    assert Path(prepared["compressedIndex"]).read_bytes() == bytes(8)
+    assert not Path(str(source) + ".fai").exists() and not Path(str(source) + ".gzi").exists()
     Path(str(source) + ".fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
     Path(str(source) + ".gzi").write_bytes(bytes(8))
     assert catalog.register("custom", source)["fasta"] == str(source)

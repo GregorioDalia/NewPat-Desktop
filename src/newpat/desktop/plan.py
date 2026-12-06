@@ -19,6 +19,7 @@ from newpat.desktop.references import indexed_reference_identity, reference_file
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences
 from newpat.scientific_options import effective_config, normalize_config
+from newpat_scientific.files import detect_marker_type
 from newpat_scientific.panels import read_dnp_list, read_snp_positions
 from newpat_scientific.plan import validate_plan
 
@@ -92,38 +93,55 @@ def _check_named_reference(entry, inputs, caller, language):
     fasta, fai = Path(entry["fasta"]), Path(entry["index"])
     chromosomes = checker.fasta_index(fasta, fai, expected_sha256=entry["index_sha256"])
     lengths = {item["name"]: item["length"] for item in chromosomes}
-    targets = set()
+    def panel_targets(marker, path):
+        if marker == "DNP":
+            windows = ((r.chromosome, r.pos1 - 1, r.pos2 + 1) for r in read_dnp_list(path, contigs=lengths))
+        else:
+            windows = ((chrom, pos - 1, pos + 1) for chrom, pos in read_snp_positions(path, contigs=lengths))
+        targets = set()
+        for chromosome, first, last in windows:
+            if first < 1 or last > lengths.get(chromosome, 0):
+                region = f"{chromosome}:{first}-{last}"
+                checker.fail(f"La finestra {region} del pannello non rientra nel FASTA {fasta.name}.",
+                             f"Panel window {region} is outside FASTA {fasta.name}.")
+            targets.add(chromosome)
+        return targets
 
-    def check_window(chromosome, first, last):
-        if first < 1 or last > lengths.get(chromosome, 0):
-            region = f"{chromosome}:{first}-{last}"
-            checker.fail(f"La finestra {region} del pannello non rientra nel FASTA {fasta.name}.",
-                         f"Panel window {region} is outside FASTA {fasta.name}.")
-        targets.add(chromosome)
-
-    if caller in ("dnp", "both"):
-        for site in read_dnp_list(inputs["dnp_panel"]):
-            check_window(site.chromosome, site.pos1 - 1, site.pos2 + 1)
-    if caller in ("snp", "both"):
-        for chromosome, position in read_snp_positions(inputs["snp_panel"], for_bed=True):
-            check_window(chromosome, position - 1, position + 1)
-    for _, path in inputs["samples"]:
+    targets, maternal_targets = set(), set()
+    for marker in ("DNP", "SNP"):
+        if caller in (marker.lower(), "both"):
+            targets.update(panel_targets(marker, inputs[marker.lower() + "_panel"]))
+    if regional := inputs.get("fetal_panels"):
+        for role in ("x", "y"):
+            choice = regional[role]
+            maternal_targets.update(panel_targets(choice["marker"], choice["path"]))
+    for sample, path in inputs["samples"]:
         # The host BAM reader cannot decode a CRAM dictionary. The engine
         # validates it with samtools and the selected local FASTA before calling.
         if path.suffix.lower() != ".cram":
-            checker.check_bam_reference(path, fasta, fai, lengths, exact_names=True, targets=targets)
+            required = targets | maternal_targets if regional and sample == inputs["fetal_sex"][0] else targets
+            checker.check_bam_reference(path, fasta, fai, lengths, exact_names=True, targets=required)
 
 
 def _fetal_inputs(fetal, language, inputs, registered):
-    fetal = _object(fetal, "Fetal sex", {"id", "source", "dnp", "autosomes", "x", "y", "downstream_dnp"})
+    fetal = _object(fetal, "Fetal sex", {"id", "source", "dnp", "autosomes", "x", "y", "downstream_dnp", "panels", "regional"})
     sample_id = _text(fetal.get("id"), "Maternal cfDNA sample ID" if language == "en" else
                       "ID del campione di cfDNA materno", maximum=48)
     use_registered = fetal.get("source") == "sample-tables"
     if "source" in fetal and not use_registered:
-        if fetal["source"] != "bam" or set(fetal) != {"id", "source"}:
+        if fetal["source"] != "bam" or set(fetal) - {"id", "source", "panels"}:
             raise ValidationError("Choose a maternal BAM or count tables." if language == "en" else
                                   "Seleziona un BAM materno oppure le tabelle di conteggi.")
+        if "panels" in fetal:
+            panels = _object(fetal["panels"], "Fetal Sex", {"autosomes", "x", "y"})
+            choices = {"autosomes": panels.get("autosomes")}
+            for role in ("x", "y"):
+                row = _object(panels.get(role), f"Fetal Sex {role.upper()}", {"marker", "path"})
+                choices[role] = {"marker": row.get("marker"), "path": _path(row.get("path"), role)}
+            inputs["fetal_panels"] = choices
         return (sample_id,)
+    if "panels" in fetal or ("regional" in fetal and (fetal["regional"] is not True or "dnp" in fetal)):
+        raise ValidationError("Invalid regional Fetal Sex input.")
     if "downstream_dnp" in fetal and (not use_registered or "dnp" in fetal):
         raise ValidationError("Choose a downstream DNP table only for separate registered DNP tables."
                               if language == "en" else "La scelta della tabella DNP per le altre analisi richiede due tabelle DNP separate.")
@@ -138,23 +156,32 @@ def _fetal_inputs(fetal, language, inputs, registered):
             raise ValidationError("Choose the combined autosomal and X DNP table and the Y SNP table."
                                   if language == "en" else
                                   "Seleziona la tabella DNP di autosomi e X e la tabella SNP del cromosoma Y.")
+        if fetal.get("regional"):
+            raise ValidationError("Choose a count table each for autosomes, X and Y." if language == "en" else
+                                  "Seleziona una tabella di conteggi per gli autosomi, una per X e una per Y.")
         raise ValidationError("Choose the autosomal DNP, X DNP and Y SNP count tables."
                               if language == "en" else
                               "Seleziona le tre tabelle di conteggi: DNP autosomici, DNP X e SNP Y.")
     if use_registered:
         fetal_only_roles = []
         for role, path in zip(roles, paths, strict=True):
-            kind = "snp-table" if role == "y" else "dnp-table"
             rows = registered.get(path, [])
+            kind = ("snp-table" if role == "y" else "dnp-table")
+            if fetal.get("regional"):
+                kind = detect_marker_type(path).lower() + "-table"
             if len(rows) != 1 or rows[0][:2] != (sample_id, kind):
                 raise ValidationError(
                     f"Select a {kind} registered once for the maternal sample {sample_id}: {path.name}."
                     if language == "en" else
                     f"Seleziona una tabella {kind[:3].upper()} caricata una sola volta per il campione materno {sample_id}: {path.name}.")
+            if fetal.get("regional") and role != "autosomes" and not rows[0][2]:
+                inputs[kind[:3] + "_tables"].remove((sample_id, path))
             if rows[0][2]:
                 fetal_only_roles.append(role)
         options = {"fetal_only_roles": fetal_only_roles}
-        if "x" in roles:
+        if fetal.get("regional"):
+            options["regional"] = True
+        if "x" in roles and not fetal.get("regional"):
             eligible = {"autosomes", "x"} - set(fetal_only_roles)
             choice = fetal.get("downstream_dnp")
             if choice is not None and (not isinstance(choice, str) or choice not in eligible):

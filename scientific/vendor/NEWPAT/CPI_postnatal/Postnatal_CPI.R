@@ -97,7 +97,7 @@ if (anyDuplicated(resolved_sources)) stop("One input file cannot identify distin
 if (!file.exists(args$popfreq)) stop("popfreq file not found")
 population <- newpat_read_marker_table(args$popfreq, header=TRUE, sep="\t",
                          stringsAsFactors=FALSE, check.names=FALSE,
-                         quote="", comment.char="", colClasses=c(chr="character"))
+                         quote="", comment.char="", colClasses=c(chr="character", Ref_f.pop="character", Alt_f.pop="character"))
 
 marker_type <- function(x, label) {
   has_snp <- "pos" %in% names(x)
@@ -188,8 +188,8 @@ check_sites(population, c(site_columns, "Ref_f.pop", "Alt_f.pop"),
             "population frequencies")
 population$chr <- as.character(population$chr)
 if (has_markers) {
-  # Calling panels may include chromosome X for downstream Fetal Sex.
-  required_markers <- marker_list[!newpat_cpi_is_x(marker_list$chr), , drop=FALSE]
+  # Frequencies are required only for loci eligible for an autosomal CPI.
+  required_markers <- marker_list[newpat_cpi_is_autosome(marker_list$chr), , drop=FALSE]
   frequency_index <- match(site_key(required_markers), site_key(population))
   if (anyNA(frequency_index)) {
     missing_sites <- site_key(required_markers)[is.na(frequency_index)]
@@ -205,12 +205,8 @@ if (has_markers) {
     }
   }
 }
-population$Ref_f.pop <- as.numeric(gsub(",", ".", population$Ref_f.pop))
-population$Alt_f.pop <- as.numeric(gsub(",", ".", population$Alt_f.pop))
-if (any(!is.finite(population$Ref_f.pop) | !is.finite(population$Alt_f.pop) |
-        population$Ref_f.pop <= 0 | population$Ref_f.pop > 1 |
-        population$Alt_f.pop <= 0 | population$Alt_f.pop > 1)) {
-  stop("Population frequencies must be finite and in (0, 1]")
+for (column in c("Ref_f.pop", "Alt_f.pop")) {
+  population[[column]] <- newpat_cpi_frequencies(population, column, site_columns, args$popfreq)
 }
 
 # Keep allele columns outside the join to avoid REF and ALT suffix conflicts.
@@ -412,8 +408,10 @@ process_trio <- function(ids) {
   x$Genotype_combination <- classify_combination(m, cgt)
   x$Required_paternal_allele <- required_allele(m, cgt)
   x$Combination_selected <- x$Genotype_combination %in% names(selection)[selection]
+  primary <- newpat_primary_chromosome(x$chr)
   x$Status <- case_when(
-    newpat_cpi_is_x(x$chr) ~ "excluded_chromosome_X",
+    primary %in% "X" ~ "excluded_chromosome_X",
+    !primary %in% as.character(1:22) ~ "excluded_non_autosomal",
     is.na(x$Present_mother) | is.na(x$Present_father) | is.na(x$Present_child) ~ "missing_call",
     !x$Quality_pass_mother | !x$Quality_pass_father | !x$Quality_pass_child ~ "quality_filter",
     is.na(m) ~ "mother_unassigned",
@@ -463,7 +461,7 @@ process_trio <- function(ids) {
     Matching_sites=sum(x$Mismatch %in% FALSE), Mismatching_sites=sum(x$Mismatch %in% TRUE),
     No_obligatory_allele_sites=sum(no_obligatory),
     Maternal_incompatible_sites=sum(x$Status == "mother_child_incompatible"),
-    Log10_CPI=log_cpi, CPI=10^log_cpi, Mismatch_probability=mismatch_probability,
+    Log10_CPI=sprintf("%.17g", log_cpi), CPI=10^log_cpi, Mismatch_probability=mismatch_probability,
     Min_coverage=if (is.null(min_coverage)) NA_integer_ else min_coverage,
     Include_hom_hom=selection[["hom_hom"]], Include_hom_het=selection[["hom_het"]],
     Include_het_hom=selection[["het_hom"]], Include_het_het=selection[["het_het"]])

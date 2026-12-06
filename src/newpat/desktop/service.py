@@ -58,13 +58,13 @@ class GuiService:
 
     def _results(self):
         key = (self.layout.runs_dir, self.ui_get()["language"],
-               self.preferences_store.path.with_name("gui-imports.json"))
+               self.preferences_store.path.with_name("gui-imports.json"), self.layout.data_dir)
         from newpat.desktop.results import ResultsStore
         with self._lock:
             if key != self._results_key:
                 self._results_store = (self.results_factory(key[0]) if self.results_factory is not None
                                        else ResultsStore(key[0], language=key[1], registry_path=key[2],
-                                                         status_observer=self.run_observer.observe))
+                                                         data_dir=key[3], status_observer=self.run_observer.observe))
                 self._results_key = key
             return self._results_store
 
@@ -289,13 +289,26 @@ class GuiService:
         return {"reference": reference, "tracks": tracks, "locus": locus or "all"}
 
     @staticmethod
+    def _sex_chromosome_callers(plan):
+        for step in plan.get("steps", []):
+            if step["workflow"] == "fetal-sex" and "region_markers" in step["parameters"]:
+                return {step["inputs"][r]["step"] for r in ("x", "y") if isinstance(step["inputs"][r], dict)}
+        return set()
+
+    @staticmethod
     def _recorded_fetal_inputs(recorded):
         if "bam" in recorded:
-            return {"id": recorded["sample_id"], "source": "bam"}
+            fetal = {"id": recorded["sample_id"], "source": "bam"}
+            if panels := recorded.get("panels"):
+                fetal["panels"] = {"autosomes": panels["autosomes"]["marker"],
+                                   "x": dict(panels["x"]), "y": dict(panels["y"])}
+            return fetal
         roles = ("autosomes", "x", "y") if "autosomes" in recorded or "x" in recorded else ("dnp", "y")
         fetal = {"id": recorded.get("sample_id", ""), **{role: recorded.get(role, "") for role in roles}}
-        if recorded.get("source") == "sample-tables":
+        if recorded.get("source") == "sample-tables" or recorded.get("region_markers"):
             fetal["source"] = "sample-tables"
+            if recorded.get("regional") or recorded.get("region_markers"):
+                fetal["regional"] = True
             if recorded.get("downstream_dnp"):
                 fetal["downstream_dnp"] = recorded["downstream_dnp"]
         return fetal
@@ -329,7 +342,8 @@ class GuiService:
                      "scientific_settings": effective_config(normalize_config(settings)),
                      "execution": source.get("execution", self._requested_execution(metadata))}
             if fetal.get("source") == "bam":
-                draft.update(caller="both", samples=[row for row in source.get("samples", [])
+                draft.update(caller=fetal["panels"]["autosomes"].lower() if fetal.get("panels") else "both",
+                             samples=[row for row in source.get("samples", [])
                              if row.get("kind") == "bam" and row.get("id") == fetal["id"]],
                              resources={m: {"panel": source.get("resources", {}).get(m, {}).get("panel")}
                                         for m in ("DNP", "SNP")})
@@ -339,12 +353,17 @@ class GuiService:
             elif fetal.get("source") == "sample-tables":
                 paths = {fetal[role] for role in ("dnp", "autosomes", "x", "y") if role in fetal}
                 draft["samples"] = [row for row in source.get("samples", []) if row.get("path") in paths]
+                if not draft["samples"] and recorded_fetal.get("region_markers"):
+                    draft["samples"] = [
+                        {"id": fetal["id"], "path": recorded_fetal[role], "kind": marker.lower() + "-table", "fetal_only": True}
+                        for role, marker in recorded_fetal["region_markers"].items()]
             return draft
         mapping = {row["sample_id"]: row.get("biological_id", row["sample_id"])
                    for row in parameters.get("sample_mapping", [])
                    if isinstance(row, dict) and isinstance(row.get("sample_id"), str)}
         successful = {step["id"] for step in run.get("steps", [])
                       if step.get("status") == "succeeded" and step.get("module") in {"dnp-call", "snp-call"}}
+        successful -= self._sex_chromosome_callers(parameters.get("plan", {}))
         samples = {}
         for marker, recorded_id, path in store.caller_count_tables(run_id, successful, mapping):
             identifier = mapping[recorded_id]
@@ -362,10 +381,11 @@ class GuiService:
         if previous_fetal.get("source") == "sample-tables" and previous_fetal.get("downstream_dnp") in ("autosomes", "x"):
             other = "x" if previous_fetal["downstream_dnp"] == "autosomes" else "autosomes"
             omitted_dnp = previous_fetal.get(other)
+        regional_only = {previous_fetal.get(r) for r in ("x", "y")} if previous_fetal.get("regional") else set()
         for row in source.get("samples", []):
             if not isinstance(row, dict) or row.get("kind") not in {"dnp-table", "snp-table"}:
                 continue
-            if row.get("fetal_only") or row.get("path") == omitted_dnp:
+            if row.get("fetal_only") or row.get("path") == omitted_dnp or row.get("path") in regional_only:
                 continue
             marker, identifier = row["kind"][:3].upper(), row.get("id")
             path = Path(row.get("path", "")).expanduser()
@@ -436,16 +456,21 @@ class GuiService:
         for sample in plan["samples"]:
             row = mapping[sample["id"]]
             role = row.get("fetal_sex_role")
-            if not role or row.get("shared_fetal_sex_table") or fetal.get("source") == "sample-tables":
+            if not role or row.get("shared_fetal_sex_table") or fetal.get("source") == "sample-tables" or fetal.get("region_markers"):
                 samples.append({"id": row.get("biological_id", sample["id"]),
                                 "path": row["original_path"], "kind": sample["kind"],
-                                **({"fetal_only": True} if role in fetal.get("fetal_only_roles", []) else {})})
+                                **({"fetal_only": True} if role in fetal.get("fetal_only_roles", []) or
+                                   (role and fetal.get("region_markers") and fetal.get("source") != "sample-tables"
+                                    and not row.get("shared_fetal_sex_table")) else {})})
         draft = {"name": self._derived_name(metadata.get("run_name", "NewPat")),
                  "caller": p["caller"], "samples": samples, "branches": p["analyses_by_marker"],
                  "resources": {"DNP": {}, "SNP": {}}, "families": {"cpi": [], "cpin": []},
                  "scientific_settings": normalize_config(p.get("scientific_settings_effective", {})),
                  "execution": self._requested_execution(metadata)}
+        regional_callers = self._sex_chromosome_callers(plan)
         for step in plan["steps"]:
+            if step["id"] in regional_callers:
+                continue
             workflow, inputs, parameters = step["workflow"], step["inputs"], step["parameters"]
             if workflow == "fetal-sex":
                 draft["fetal_sex"] = self._recorded_fetal_inputs(p["fetal_sex"])

@@ -35,7 +35,7 @@ Every entry in `steps` contains exactly `id`, `workflow`, `inputs` and `paramete
 | `contamination` | `samples` (list of table references), `panel` (coordinate panel) | No module-specific required field |
 | `cpi` | `pairs` (explicit pairs), `popfreq` (population frequencies), `cutoffs` (selected panels) | `cutoff_mode` (`all`, `panel` or `named`), optional finite `err_const` in `(0, 1]` |
 | `cpin` | `trios` (explicit trios), `popfreq` (population frequencies), `markers` (panel with REF/ALT alleles or `null`) | No module-specific required field |
-| `fetal-sex` | Table IDs from one maternal cfDNA sample, or references to both caller outputs for the same maternal BAM. Use `dnp` (autosomes and X) with `y` (SNP), or `autosomes` and `x` (both DNP) with `y` | No module-specific required field |
+| `fetal-sex` | Table IDs from one maternal cfDNA sample or caller output references for the same maternal BAM. Use `autosomes`, `x` and `y`; legacy plans can use `dnp` (autosomes and X) and `y` (SNP). | `region_markers` assigns `SNP` or `DNP` to each of the three regions. Omitting it selects the historical DNP/DNP/SNP configuration. |
 
 The desktop displays `cpi` as **Prenatal CPI** and `cpin` as **Postnatal CPI**. Saved plans and run records use the workflow IDs above. The [module integration guide](ARCHITECTURE.md#adding-a-downstream-scientific-module) lists the engine and desktop changes for an additional downstream script.
 
@@ -53,7 +53,7 @@ Contamination, prenatal and postnatal CPI accept the following table references.
 - `{"step": "dnp", "output": "dnp-tables", "sample": "sample_a"}` selects the individual table produced by that DNPcall step for the sample.
 - `{"step": "snp_a", "output": "snp-tables", "sample": "sample_a"}` selects the table produced by that SNPcall step for the sample.
 
-For fetal sex from a BAM, use a DNPcall output reference under `dnp` and an SNPcall output reference under `y`. Both references identify the same maternal BAM. The estimator uses autosomal and X DNPs and Y SNPs. Other analyses can use the full caller outputs.
+For fetal sex from three regional panels, the autosomal call can also feed other analyses. X and Y each have their own caller step for the selected maternal BAM and the panel for that chromosome. Each output reference must match the type declared in `region_markers`, for example `{"autosomes":"SNP","x":"DNP","y":"SNP"}`. The program reports counts and ratios for all eight combinations. It applies the historical classification rules to autosomal DNP, X DNP and Y SNP. For the other seven combinations, the summary records `Not classified` and the marker types. Historical BAM plans with a combined autosomal and X DNP panel continue to use a DNPcall reference under `dnp` and an SNPcall reference under `y`.
 
 A reference to a producing step creates a dependency. SNPcall produces `snp-tables` and DNPcall produces `dnp-tables`. A Contamination summary, a prenatal/postnatal CPI result or a guessed path to a future output cannot serve as a count-table reference.
 

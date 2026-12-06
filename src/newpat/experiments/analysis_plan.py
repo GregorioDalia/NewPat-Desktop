@@ -8,8 +8,8 @@ import re
 from newpat.errors import ValidationError
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
 from newpat.validation.files import FileIdentities, require_file, require_snp_pileup
-from newpat_scientific.files import alignment_suffix, require_count_input, require_population_frequencies
-from newpat_scientific.panels import read_dnp_list, read_position_panel, read_snp_positions
+from newpat_scientific.files import alignment_suffix, detect_marker_type, require_count_input, require_population_frequencies
+from newpat_scientific.panels import read_dnp_list, read_position_panel, read_regional_panel, read_snp_positions
 
 _ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,47}\Z")
 _CONSUMERS = ("contamination", "cpi", "cpin")
@@ -68,7 +68,9 @@ def bind_fetal_sex_tables(mounts: InputMounts, autosomes=None, x=None, y=None, *
 
     paths = {"autosomes": autosomes, "x": x, "dnp": dnp, "y": y}
     tables = {role: Path(path).expanduser().resolve() for role, path in paths.items() if path is not None}
-    validate_inputs(**tables, project_regions=project_regions)
+    region_markers = ({role: detect_marker_type(path) for role, path in tables.items()}
+                      if "autosomes" in tables else None)
+    validate_inputs(**tables, project_regions=project_regions, **({"region_markers": region_markers} if region_markers else {}))
     checked = []
     for path in tables.values():
         if any(path.samefile(previous) for previous in checked):
@@ -82,13 +84,16 @@ def bind_fetal_sex_tables(mounts: InputMounts, autosomes=None, x=None, y=None, *
         mapping.append({"sample_id": f"{prefixes[role]}_{sample_id or 'maternal'}",
                         "biological_id": biological_id,
                         "fetal_sex_role": role, "original_path": str(source),
+                        **({"marker_type": region_markers[role]} if region_markers else {}),
                         "container_path": str(target)})
     return mapping
 
 
 def fetal_sex_metadata(mapping: list[dict]) -> dict:
+    markers = {item["fetal_sex_role"]: item["marker_type"] for item in mapping if "marker_type" in item}
     return {"sample_id": mapping[0]["biological_id"],
-            **{item["fetal_sex_role"]: item["original_path"] for item in mapping}}
+            **{item["fetal_sex_role"]: item["original_path"] for item in mapping},
+            **({"region_markers": markers} if markers and markers != {"autosomes": "DNP", "x": "DNP", "y": "SNP"} else {})}
 
 
 def build_analysis_plan(*, layout, caller: str, analyses: list[str],
@@ -99,6 +104,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
                         dnp_contamination_panel=None, snp_contamination_panel=None,
                         dnp_cpi_cutoffs=None, snp_cpi_cutoffs=None,
                         dnp_cpin_panel=None, snp_cpin_panel=None, fetal_sex=None, fetal_table_selection=None,
+                        fetal_panels=None,
                         language="it"):
     from newpat.experiments.workflows import _bind_bam, _bind_reference, _select_cpi_cutoffs
     from newpat_scientific.fetal_sex import chromosome_region
@@ -135,13 +141,23 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
     sex_tables = []
     maternal_bam = None
     project_regions = False
+    if fetal_panels is not None:
+        if (not isinstance(fetal_panels, dict) or set(fetal_panels) != {"autosomes", "x", "y"}
+                or fetal_panels["autosomes"] not in _CALLERS[caller]
+                or not isinstance(fetal_sex, (tuple, list)) or len(fetal_sex) != 1):
+            raise ValidationError("Per i tre pannelli regionali scegliere il BAM materno e il ramo autosomico SNP o DNP attivo.")
+        for role in ("x", "y"):
+            choice = fetal_panels[role]
+            if (not isinstance(choice, dict) or set(choice) != {"marker", "path"}
+                    or choice["marker"] not in ("DNP", "SNP") or not choice["path"]):
+                raise ValidationError(f"Selezionare tipo e file del pannello del cromosoma {role.upper()}.")
     if fetal_sex is not None:
         if (not isinstance(fetal_sex, (tuple, list)) or len(fetal_sex) not in (1, 3, 4)
                 or not isinstance(fetal_sex[0], str) or not _ID.fullmatch(fetal_sex[0])):
             raise ValidationError("Indicare l’ID del BAM materno oppure l’ID seguito da due o tre tabelle.")
         if len(fetal_sex) == 1:
             maternal_bam = fetal_sex[0]
-            if caller != "both":
+            if fetal_panels is None and caller != "both":
                 raise ValidationError("Il sesso fetale da BAM richiede DNPcall e SNPcall.")
         else:
             roles = ("dnp", "y") if len(fetal_sex) == 3 else ("autosomes", "x", "y")
@@ -184,7 +200,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
             file_id = file_ids.key(path)
             shared = sex_by_file.get(file_id)
             if shared:
-                marker = "SNP" if shared["fetal_sex_role"] == "y" else "DNP"
+                marker = shared.get("marker_type", "SNP" if shared["fetal_sex_role"] == "y" else "DNP")
                 if shared["biological_id"] != identifier or branch != marker:
                     raise ValidationError(f"La tabella cfDNA {path.name} è già assegnata al campione "
                                           f"{shared['biological_id']}: riutilizzare lo stesso ID e il ramo {marker}.")
@@ -234,8 +250,10 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
         if dnp_panel is None:
             raise ValidationError("DNPcall richiede --dnp-panel.")
         def check_dnp_panel(path):
+            if fetal_panels and fetal_panels["autosomes"] == "DNP":
+                return read_regional_panel(path, "DNP", "autosomes")
             records = read_dnp_list(path)
-            if maternal_bam is not None:
+            if maternal_bam is not None and fetal_panels is None:
                 regions = {chromosome_region(row.chromosome) for row in records}
                 if not {"autosomes", "x"}.issubset(regions):
                     raise ValidationError("Il sesso fetale richiede marcatori autosomici e X nel pannello DNP.")
@@ -249,8 +267,10 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
         if snp_panel is None:
             raise ValidationError("SNPcall richiede --snp-panel.")
         def check_snp_panel(path):
+            if fetal_panels and fetal_panels["autosomes"] == "SNP":
+                return read_regional_panel(path, "SNP", "autosomes")
             records = read_snp_positions(path, for_bed=bool(bam_ids))
-            if maternal_bam is not None:
+            if maternal_bam is not None and fetal_panels is None:
                 if not any(chromosome_region(chromosome) == "y" for chromosome, _ in records):
                     raise ValidationError("Il sesso fetale richiede marcatori Y nel pannello SNP.")
         panels["SNP"] = bind(snp_panel, "Pannello SNP", "snp-panel.tsv", check_snp_panel)
@@ -318,7 +338,30 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
             steps.append({"id": f"{prefix}_cpin", "workflow": "cpin", "inputs": {
                 "trios": postnatal,
                 "popfreq": popfreq_target, "markers": target}, "parameters": {"marker_type": marker}})
-    if maternal_bam is not None:
+    if fetal_panels:
+        autosomal_type = fetal_panels["autosomes"]
+        region_markers = {"autosomes": autosomal_type}
+        region_refs = {"autosomes": references[autosomal_type][maternal_bam]}
+        for region in ("x", "y"):
+            marker = fetal_panels[region]["marker"]
+            path = require_file(Path(fetal_panels[region]["path"]), f"Pannello {region.upper()}")
+            read_regional_panel(path, marker, region)
+            panel = bind(path, f"Pannello {region.upper()}", f"fetal-sex/{region}/{marker.lower()}-panel.tsv")
+            step_id = f"fetal_{region}_{marker.lower()}"
+            alignment = {"reference": str(reference_target), "panel": panel}
+            if marker == "DNP":
+                alignment["samples"] = [maternal_bam]
+                parameters = {"parallel": False}
+            else:
+                alignment["sample"] = maternal_bam
+                parameters = {"mode": "bam"}
+            steps.append({"id": step_id, "workflow": f"{marker.lower()}-call", "inputs": alignment,
+                          "parameters": parameters})
+            region_refs[region] = {"step": step_id, "output": f"{marker.lower()}-tables", "sample": maternal_bam}
+            region_markers[region] = marker
+        steps.append({"id": "fetal_sex", "workflow": "fetal-sex", "inputs": region_refs,
+                      "parameters": {"region_markers": region_markers}})
+    elif maternal_bam is not None:
         steps.append({"id": "fetal_sex", "workflow": "fetal-sex",
                       "inputs": {"dnp": references["DNP"][maternal_bam], "y": references["SNP"][maternal_bam]},
                       "parameters": {}})
@@ -331,12 +374,15 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
                 continue
             if sid.casefold() in known_ids:
                 raise ValidationError(f"ID campione ambiguo: {sid}")
-            plan_samples.append({"id": sid, "kind": "snp-table" if role == "y" else "dnp-table",
+            plan_samples.append({"id": sid, "kind": item.get("marker_type", "SNP" if role == "y" else "DNP").lower() + "-table",
                                  "path": item["container_path"]})
             input_files.append(Path(item["original_path"]))
         mapping.extend(sex_tables)
-        steps.append({"id": "fetal_sex", "workflow": "fetal-sex", "inputs": roles,
-                      "parameters": {"project_regions": True} if project_regions else {}})
+        parameters = {"project_regions": True} if project_regions else {}
+        table_types = {item["fetal_sex_role"]: item["marker_type"] for item in sex_tables if "marker_type" in item}
+        if table_types and table_types != {"autosomes": "DNP", "x": "DNP", "y": "SNP"}:
+            parameters["region_markers"] = table_types
+        steps.append({"id": "fetal_sex", "workflow": "fetal-sex", "inputs": roles, "parameters": parameters})
     presentation = {"samples": {item["sample_id"]: Path(item["original_path"]).name for item in mapping}, "pairs": {}}
     return ({"schema_version": 1, "samples": plan_samples, "steps": steps,
              "presentation": presentation}, mounts, list(dict.fromkeys(input_files)), mapping, branch_analyses)

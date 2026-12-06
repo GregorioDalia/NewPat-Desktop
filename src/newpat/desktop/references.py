@@ -90,15 +90,15 @@ def _fail_fasta(language):
                                  "Cannot index this FASTA. Check the headers, sequences and line lengths."))
 
 
-def _index_rows(fasta, language, check_cancel, progress):
-    """Stream a plain FASTA, allowing CRLF, short last lines and unwrapped contigs."""
+def _index_rows(fasta, language, check_cancel, progress, *, compressed=False):
+    """Index decompressed FASTA offsets, including CRLF and unwrapped contigs."""
     names = set()
     name = None
     bases = width = total = previous_bases = previous_width = 0
     offset = position = 0
     next_report = 0
     ended = False
-    with fasta.open("rb") as stream:
+    with (gzip.open(fasta, "rb") if compressed else fasta.open("rb")) as stream:
         while raw := stream.readline(1024 * 1024):
             if position >= next_report:
                 if check_cancel:
@@ -203,50 +203,80 @@ class _HashedReader(io.RawIOBase):
         return count
 
 
-def _verify_gzi(source, gzi, error):
-    # Compare every indexed block with the BGZF block size and gzip ISIZE.
-    # Both the first (implicit) record and a terminal empty block need no entry.
+class _InvalidReferenceIndex(ValidationError):
+    """The original FASTA can be retried with freshly derived indexes."""
+
+
+def _gzi_blocks(source, error):
+    """Yield the BGZF directory and flag an optional terminal empty block."""
     size = os.fstat(source.fileno()).st_size
+    if not size:
+        raise ValidationError(error)
     compressed = uncompressed = 0
+    while compressed < size:
+        source.seek(compressed)
+        header = source.read(12)
+        if len(header) != 12 or header[:4] != b"\x1f\x8b\x08\x04":
+            raise ValidationError(error)
+        extra = source.read(int.from_bytes(header[10:12], "little"))
+        pos = 0
+        while pos + 4 <= len(extra):
+            length = int.from_bytes(extra[pos + 2:pos + 4], "little")
+            if pos + 4 + length > len(extra):
+                raise ValidationError(error)
+            if extra[pos:pos + 4] == b"BC\x02\x00":
+                break
+            pos += 4 + length
+        else:
+            raise ValidationError(error)
+        block_size = int.from_bytes(extra[pos + 4:pos + 6], "little") + 1
+        end = compressed + block_size
+        if block_size < 12 + len(extra) + 8 or end > size:
+            raise ValidationError(error)
+        source.seek(end - 4)
+        length = int.from_bytes(source.read(4), "little")
+        if length > 65536:
+            raise ValidationError(error)
+        if compressed:
+            yield compressed, uncompressed, not length and end == size
+        compressed = end
+        uncompressed += length
+    source.seek(0)
+
+
+def _verify_gzi(source, gzi, error):
     with gzi.open("rb") as index:
         count = index.read(8)
         if (len(count) != 8 or gzi.stat().st_size > 32 * 1024 * 1024
                 or gzi.stat().st_size != 8 + 16 * int.from_bytes(count, "little")):
             raise ValidationError(error)
-        while compressed < size:
-            source.seek(compressed)
-            header = source.read(12)
-            if len(header) != 12 or header[:4] != b"\x1f\x8b\x08\x04":
+        for compressed, uncompressed, terminal in _gzi_blocks(source, error):
+            entry = index.read(16)
+            if (entry or not terminal) and entry != struct.pack("<QQ", compressed, uncompressed):
                 raise ValidationError(error)
-            extra = source.read(int.from_bytes(header[10:12], "little"))
-            pos = 0
-            while pos + 4 <= len(extra):
-                length = int.from_bytes(extra[pos + 2:pos + 4], "little")
-                if pos + 4 + length > len(extra):
-                    raise ValidationError(error)
-                if extra[pos:pos + 4] == b"BC\x02\x00":
-                    break
-                pos += 4 + length
-            else:
-                raise ValidationError(error)
-            block_size = int.from_bytes(extra[pos + 4:pos + 6], "little") + 1
-            end = compressed + block_size
-            if block_size < 12 + len(extra) + 8 or end > size:
-                raise ValidationError(error)
-            source.seek(end - 4)
-            length = int.from_bytes(source.read(4), "little")
-            if length > 65536:
-                raise ValidationError(error)
-            if compressed:
-                entry = index.read(16)
-                # Some encoders include the terminal marker in the directory.
-                if (entry or length or end != size) and entry != struct.pack("<QQ", compressed, uncompressed):
-                    raise ValidationError(error)
-            compressed = end
-            uncompressed += length
-        if not size or index.read(1):
+        if index.read(1):
             raise ValidationError(error)
-    source.seek(0)
+
+
+def _build_bgzf_indexes(fasta, language):
+    """Build both adjacent indexes inside an unpublished cache directory."""
+    with fasta.open("rb") as source, Path(str(fasta) + ".gzi").open("xb") as index:
+        index.write(bytes(8))
+        count = 0
+        for compressed, uncompressed, terminal in _gzi_blocks(source, str(_fail_fasta(language))):
+            if not terminal:
+                count += 1
+                if 8 + 16 * count > 32 * 1024 * 1024:
+                    raise _fail_fasta(language)
+                index.write(struct.pack("<QQ", compressed, uncompressed))
+        index.seek(0)
+        index.write(struct.pack("<Q", count))
+    try:
+        with Path(str(fasta) + ".fai").open("x", encoding="ascii", newline="\n") as index:
+            for row in _index_rows(fasta, language, None, None, compressed=True):
+                index.write("\t".join(map(str, row)) + "\n")
+    except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        raise _fail_fasta(language) from exc
 
 
 def _verify_indexed_rows(sequences, index, error):
@@ -484,10 +514,15 @@ class ReferenceCatalog:
         # BGZF selected under some other name is normalized to plain FASTA.
         if kind in {"gzip", "zip"} or (kind == "bgzf" and path.suffix.lower() not in _COMPRESSED):
             return self._import_archive(build, path, kind)
-        entry = self._inspect(build, path)
+        try:
+            entry = self._inspect(build, path)
+        except _InvalidReferenceIndex:
+            if kind != "bgzf":
+                raise
+            return self._import_archive(build, path, kind, preserve_bgzf=True)
         return self._save(entry, lambda: self._require_stamps(path, entry["stamps"], hashes=entry["content_sha256"]))
 
-    def _import_archive(self, build, source, kind):
+    def _import_archive(self, build, source, kind, *, preserve_bgzf=False):
         start = _stamp(source)
         digest = _file_sha256(source)
         original = {"path": str(source), "sha256": digest, "format": kind}
@@ -519,10 +554,19 @@ class ReferenceCatalog:
         with tempfile.TemporaryDirectory(dir=cache, prefix=".import-") as directory:
             prepared = Path(directory) / "prepared"
             prepared.mkdir()
-            path = prepared / "reference.fa"
-            member = unpack_reference(source, kind, path, self.language)
+            member = None
+            if preserve_bgzf:
+                path = prepared / "reference.fa.gz"
+                shutil.copyfile(source, path)
+                _build_bgzf_indexes(path, self.language)
+            else:
+                path = prepared / "reference.fa"
+                member = unpack_reference(source, kind, path, self.language)
             check_source()
             entry = self._inspect(build, path)
+            if preserve_bgzf and entry["content_sha256"][path.name] != digest:
+                raise ValidationError(_text(self.language, "Il FASTA è cambiato durante la copia.",
+                                            "The FASTA changed during copying."))
             check_source()
             entry.update(label=source.name, archive=original)
             if member:
@@ -534,7 +578,7 @@ class ReferenceCatalog:
         index = Path(str(path) + ".fai")
         compressed = path.suffix.lower() in _COMPRESSED
         if compressed and (not index.is_file() or not Path(str(path) + ".gzi").is_file()):
-            raise ValidationError(_text(self.language, "Per il FASTA BGZF servono i suoi indici .fai e .gzi.",
+            raise _InvalidReferenceIndex(_text(self.language, "Per il FASTA BGZF servono i suoi indici .fai e .gzi.",
                                         "A BGZF FASTA requires its .fai and .gzi indexes."))
         if not compressed and not index.is_file():
             build_fasta_index(path, language=self.language)
@@ -542,8 +586,11 @@ class ReferenceCatalog:
             stamps = self._stamps(path)
         except OSError as exc:
             raise ValidationError(_text(self.language, "File FASTA o indici mancanti.", "Missing FASTA file or indexes.")) from exc
-        chromosomes = check.fasta_index(path, index)
-        fasta_hash = _verify_layout(path, index, compressed, self.language)
+        try:
+            chromosomes = check.fasta_index(path, index)
+            fasta_hash = _verify_layout(path, index, compressed, self.language)
+        except ValidationError as exc:
+            raise _InvalidReferenceIndex(str(exc)) from exc
         naming = _identify(chromosomes, build, self.language)
         hashes = {p.name: fasta_hash if p == path else _file_sha256(p) for p in reference_files(path)}
         preview = (_file_sha256(path, preview=True) if stamps[path.name][2] > _FULL_PREVIEW_LIMIT
@@ -584,8 +631,10 @@ class ReferenceCatalog:
             origin = entry.get("archive", {}).get("path", entry["fasta"])
             if prepared is not None:
                 destination = prepared.parent.parent / entry["id"]
-                entry["fasta"] = str(destination / "reference.fa")
+                entry["fasta"] = str(destination / Path(entry["fasta"]).name)
                 entry["index"] = entry["fasta"] + ".fai"
+                if "compressedIndex" in entry:
+                    entry["compressedIndex"] = entry["fasta"] + ".gzi"
             entries = [e for e in entries if e["build"] != entry["build"]
                        or e.get("archive", {}).get("path", e["fasta"]) != origin]
             data = json.dumps({"schema_version": 1, "entries": [*entries, entry]}, ensure_ascii=False).encode("utf-8")

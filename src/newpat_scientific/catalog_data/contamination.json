@@ -3,8 +3,8 @@
   "workflow": "contamination",
   "source": {
     "path": "scientific/vendor/NEWPAT/contamination/detect_contamination.R",
-    "sha256": "d9c46923db75b78ca3fa141d33f9473b893106911aa305557435a0a69119acc3",
-    "line_count": 310
+    "sha256": "3e3c09e02f970611daea2296dcd12c882349764a8ab7602862fc02398b84b047",
+    "line_count": 318
   },
   "public_parameters": [
     {
@@ -151,7 +151,7 @@
       },
       "source_lines": [
         38,
-        86
+        92
       ],
       "description": {
         "it": "Rilevamento del formato del pannello e coordinate dinamiche.",
@@ -168,8 +168,8 @@
         "duplicate_basenames": "rejected ignoring case"
       },
       "source_lines": [
-        88,
-        114
+        94,
+        120
       ],
       "description": {
         "it": "Selezione ricorsiva dei campioni con esclusione del pannello e nomi univoci.",
@@ -190,8 +190,8 @@
         "ratio": "optional"
       },
       "source_lines": [
-        124,
-        174
+        130,
+        182
       ],
       "description": {
         "it": "I conteggi sono validati prima dei filtri.",
@@ -207,8 +207,8 @@
         "zero_depth": "excluded"
       },
       "source_lines": [
-        171,
-        173
+        179,
+        181
       ],
       "description": {
         "it": "Il rapporto è ricavato dai conteggi REF e ALT per ogni sito con copertura utile. Il valore fornito viene controllato per segnalare incoerenze.",
@@ -220,8 +220,8 @@
       "kind": "formula",
       "value": "N_Other/(N_REF+N_ALT+N_Other)",
       "source_lines": [
-        202,
-        211
+        210,
+        219
       ],
       "description": {
         "it": "Il denominatore aggiornato include anche le letture Other; la soglia other_fraction_max è configurabile.",
@@ -233,8 +233,8 @@
       "kind": "filter",
       "value": "ratio>=homozygous_ref_min or ratio<=homozygous_alt_max",
       "source_lines": [
-        213,
-        219
+        221,
+        227
       ],
       "description": {
         "it": "Classificazione omozigote con soglie inclusive configurabili.",
@@ -249,8 +249,8 @@
         "proportion": "N_unexpected/(N_REF+N_ALT)"
       },
       "source_lines": [
-        220,
-        229
+        228,
+        237
       ],
       "description": {
         "it": "Stima per sito in proporzione, non percentuale.",
@@ -262,8 +262,8 @@
       "kind": "filter",
       "value": "include_zero controls per-site rows, site count, mean and SD",
       "source_lines": [
-        228,
-        235
+        236,
+        243
       ],
       "description": {
         "it": "Gli zeri inclusi contribuiscono alle statistiche; NA rimane distinto da zero.",
@@ -280,8 +280,8 @@
         "one_site": "SD NA"
       },
       "source_lines": [
-        246,
-        261
+        254,
+        269
       ],
       "description": {
         "it": "Riduzioni sulla sequenza originale dei siti selezionati.",
@@ -302,8 +302,8 @@
         ]
       },
       "source_lines": [
-        258,
-        310
+        266,
+        318
       ],
       "description": {
         "it": "Tabelle per sito e riepilogo con conteggio indipendente dal tipo di marcatore.",
@@ -321,8 +321,8 @@
         "reduction": "ordered"
       },
       "source_lines": [
-        235,
-        247
+        243,
+        255
       ],
       "description": {
         "it": "Blocchi di righe e campioni usano un budget comune e risultati ordinati.",
@@ -412,7 +412,7 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/settings.R",
-            "sha256": "506eb45ab36a264a5e095fd44069966f4f1c993ad1178fc5fc65a198f59d784d",
+            "sha256": "8b5ed53f53e8e30c4fe3eb31c6261f3464c8e883ee5bd930c3a3d183e7a71bbd",
             "source_lines": [
               1,
               104
@@ -420,7 +420,7 @@
           },
           {
             "path": "src/newpat_scientific/settings_data.json",
-            "sha256": "8e261364c4c485168e89d286f769fe6876bbdd694f357583a49b56b8fe7eecf6",
+            "sha256": "e0e3dae6e10ddd3d4bc13406afe1a63dca49c93c16541fef4cbbb0c31fe62c18",
             "source_lines": [
               1,
               764
@@ -449,34 +449,34 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/contamination.py",
-        "sha256": "95e43a3ed061f1c99ae93f2f4141b81a16ccd96f50667dba8bb6834b1fdbca26",
+        "sha256": "547720bf72b36283279a32cddbab7c61d0712b5d0f38a4d9c80769980994cbb3",
         "source_lines": [
           1,
-          119
+          120
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "c6cf7d1d43576a44663456c283230031243b24012d13d1b01a17b986386c4051",
+            "sha256": "830e8f6b50af15dfc1c0d4aae09dcd5a82e07104136180c67ec47a8fd027d65d",
             "source_lines": [
               1,
-              369
+              403
             ]
           },
           {
             "path": "src/newpat_scientific/panels.py",
-            "sha256": "752ddf25a15be47fc2b7526c3a9d1d7a271bfc45f83427d6823c78362889535b",
+            "sha256": "57cd152d3fec0226cb06ea808fbec3019a02df35b70337151f34f1563784c98f",
             "source_lines": [
               1,
-              311
+              367
             ]
           },
           {
             "path": "src/newpat/experiments/analysis_plan.py",
-            "sha256": "5ba215fac391aa98275e92fef38019f779a7320cde7a816ee7e612add1bf321b",
+            "sha256": "608bde875274500aa2a9e685a4e74a70103376746836dad2220d719ed9460a85",
             "source_lines": [
-              279,
-              299
+              299,
+              319
             ]
           }
         ]
@@ -534,26 +534,26 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              115,
-              136
+              116,
+              137
             ],
-            "sha256": "ec7888bed5e78d9aa0d0f0994bef9f571a58b01fe8826041a258d8c29aacb062"
+            "sha256": "df8fdb7202e8217fe43524299c94b76e680dbc04b3d4b84901639c384ac9a8b5"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              208,
-              231
+              218,
+              241
             ],
-            "sha256": "ec7888bed5e78d9aa0d0f0994bef9f571a58b01fe8826041a258d8c29aacb062"
+            "sha256": "df8fdb7202e8217fe43524299c94b76e680dbc04b3d4b84901639c384ac9a8b5"
           },
           {
             "path": "scientific/vendor/NEWPAT/contamination/detect_contamination.R",
             "source_lines": [
-              269,
-              302
+              277,
+              310
             ],
-            "sha256": "d9c46923db75b78ca3fa141d33f9473b893106911aa305557435a0a69119acc3"
+            "sha256": "3e3c09e02f970611daea2296dcd12c882349764a8ab7602862fc02398b84b047"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
@@ -590,10 +590,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/outputs.py",
-        "sha256": "86ed2b1acd2c9058666c5dd008c3e647283e13bdaa05010e0615283c8e83fd9d",
+        "sha256": "2e97a8461a02d95df22e9d2360ac74671b6fd00a65f4c7e35b29aa01d3f63cbb",
         "source_lines": [
           1,
-          765
+          786
         ]
       }
     },
@@ -611,10 +611,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/presentation.py",
-        "sha256": "17a8be223eb9e7c5c42a02f56ad033d0af4ac2218065c34a158e63cf595a2d7b",
+        "sha256": "c0dc54d330adc08e8f44c43e24b9e9929f1ea8637fb53f53be196d78d9c0a6e4",
         "source_lines": [
           1,
-          426
+          428
         ],
         "dependencies": [
           {
@@ -640,47 +640,47 @@
     },
     {
       "start": 38,
-      "end": 87,
+      "end": 93,
       "summary": {
         "it": "Formato del pannello SNP/DNP.",
         "en": "SNP/DNP panel format."
       }
     },
     {
-      "start": 88,
-      "end": 123,
+      "start": 94,
+      "end": 129,
       "summary": {
         "it": "Selezione dei file e schema del riepilogo.",
         "en": "File selection and summary schema."
       }
     },
     {
-      "start": 124,
-      "end": 167,
+      "start": 130,
+      "end": 175,
       "summary": {
         "it": "Lettura e validazione dei conteggi.",
         "en": "Count reading and validation."
       }
     },
     {
-      "start": 168,
-      "end": 234,
+      "start": 176,
+      "end": 242,
       "summary": {
         "it": "Rapporto REF, filtri e contaminazione per sito.",
         "en": "REF ratio, filters and per-site contamination."
       }
     },
     {
-      "start": 235,
-      "end": 257,
+      "start": 243,
+      "end": 265,
       "summary": {
         "it": "Blocchi paralleli ordinati e statistiche.",
         "en": "Ordered parallel blocks and statistics."
       }
     },
     {
-      "start": 258,
-      "end": 310,
+      "start": 266,
+      "end": 318,
       "summary": {
         "it": "Output per campione, pool dei campioni e riepilogo.",
         "en": "Per-sample output, sample pool and summary."

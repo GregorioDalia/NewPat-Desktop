@@ -104,19 +104,14 @@ if (nrow(snp_input) == 0L || nrow(readr::problems(snp_input)) > 0L) {
 }
 fields <- c("chr", "pos", "ref", "alt")
 first <- vapply(snp_input, `[[`, character(1), 1L, USE.NAMES = FALSE)
-headerless_y <- length(first) == 4L && grepl("^(?i:chr)?Y$", first[1L], perl = TRUE)
-if (headerless_y) {
-  names(snp_input) <- fields
-  if (!all(grepl("^(?i:chr)?Y$", snp_input$chr, perl = TRUE))) {
-    stop("A headerless SNP site list must contain only chromosome Y")
-  }
-} else {
-  if (!identical(first, fields) && !identical(first, fields[-1L])) {
-    stop("Expected SNP columns chr, pos, ref, alt or pos, ref, alt, or four headerless Y fields")
-  }
-  names(snp_input) <- first
-  snp_input <- snp_input[-1L, , drop = FALSE]
+header <- tolower(first)
+columns <- if (length(first) == 4L) fields else if (length(first) == 3L) fields[-1L] else {
+  stop("Expected SNP columns chr, pos, ref, alt or pos, ref, alt")
 }
+if (setequal(header, columns)) {
+  snp_input <- snp_input[-1L, match(columns, header), drop=FALSE]
+}
+names(snp_input) <- columns
 # Three-column panels encode the chromosome and position in a single field.
 if (identical(names(snp_input), c("pos", "ref", "alt"))) {
   keys <- strsplit(snp_input$pos, ":", fixed = TRUE)
@@ -150,15 +145,8 @@ if (any(!snp_input$ref %in% c("A", "C", "G", "T")) ||
     any(snp_input$ref == snp_input$alt)) {
   stop("REF and ALT must be different single A/C/G/T bases")
 }
-fake_DNP <- snp_input %>%
-  transmute(
-    pos = paste(chr, as.integer(positions_numeric), sep = ":"),
-    ref,
-    alt
-  )
-if (anyDuplicated(if (headerless_y) positions_numeric else fake_DNP$pos)) {
-  stop("Duplicate SNP coordinates")
-}
+snp_input$pos <- as.integer(positions_numeric)
+snp_input <- newpat_panel_sites(snp_input, "pos", c("ref", "alt"))
 cat(">> reading pileup...\n")
 if (file.info(pileup_file)$size == 0) return(newpat_snp_empty(snp_input))
 # Keep the first seven fields in memory. The parser also records skipped columns
@@ -181,6 +169,9 @@ if (nrow(issues)) stop(basename(pileup_file), ": data row ", issues$row[1L], ", 
                        ": expected ", issues$expected[1L], ", got ", issues$actual[1L], ". ", schema)
 df <- as.data.frame(df)
 names(df) <- paste0("V", seq_len(7L))
+snp_input <- newpat_panel_sites(snp_input, "pos", c("ref", "alt"), unique(df$V1))
+positions_numeric <- snp_input$pos
+fake_DNP <- snp_input %>% transmute(pos = paste(chr, positions_numeric, sep=":"), ref, alt)
 depth <- suppressWarnings(as.numeric(df$V4))
 if (any(!is.finite(depth) | depth < 0 | depth != floor(depth))) stop("Invalid pileup depth")
 df <- df[depth > 0, , drop = FALSE]
