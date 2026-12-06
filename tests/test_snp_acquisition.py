@@ -17,8 +17,14 @@ from newpat_scientific import snp
 FAKE_SAMTOOLS = r'''
 import json, os, pathlib, sys, time
 args = sys.argv[1:]
-with open(os.environ["SNP_ACQUISITION_LOG"], "a") as log:
-    log.write(json.dumps({"args": args, "pid": os.getpid()}) + "\n")
+# Workers can overlap and the cancellation test reads while they are running.
+# Publish one complete record per invocation before starting the simulated work.
+log_dir = pathlib.Path(os.environ["SNP_ACQUISITION_LOG_DIR"])
+log_dir.mkdir(exist_ok=True)
+record = log_dir / f"{time.monotonic_ns():020d}-{os.getpid()}.json"
+pending = record.with_suffix(".tmp")
+pending.write_text(json.dumps({"args": args, "pid": os.getpid()}), encoding="utf-8")
+pending.replace(record)
 if args[0] == "view" and "-c" in args:
     assert pathlib.Path(args[-1] + ".csi").is_file()
     print(os.environ.get("SNP_PAIRED_COUNT", "0"))
@@ -64,9 +70,9 @@ class SnpAcquisitionTests(unittest.TestCase):
         self.output = self.root / "pileup.txt"
         self.command = ["samtools", "mpileup", "-l", str(self.bed), "-d", "0", "-o", str(self.output), str(self.bam)]
         self.metadata = self.root / "snp-acquisition.json"
-        self.log = self.root / "commands.jsonl"
+        self.command_log = self.root / "commands"
         self.enterContext(patch.dict(os.environ, {"NEWPAT_EXECUTION_MODE": "auto", "NEWPAT_MAX_WORKERS": "3",
-                                                "NEWPAT_PARALLEL_CHILD": "0", "SNP_ACQUISITION_LOG": str(self.log)}))
+                                                "NEWPAT_PARALLEL_CHILD": "0", "SNP_ACQUISITION_LOG_DIR": str(self.command_log)}))
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.enterContext(patch.dict(os.environ, {"PATH": str(self.bin) + os.pathsep + os.environ["PATH"]}))
@@ -75,7 +81,7 @@ class SnpAcquisitionTests(unittest.TestCase):
         self.executable("Rscript", f"print({json.dumps(self.budget)!r})")
 
     def commands(self):
-        return [json.loads(line) for line in self.log.read_text().splitlines()]
+        return [json.loads(path.read_text(encoding="utf-8")) for path in sorted(self.command_log.glob("*.json"))]
 
     def executable(self, name, code):
         path = self.bin / name
@@ -191,7 +197,7 @@ class SnpAcquisitionTests(unittest.TestCase):
                 else:
                     self.assertEqual((self.index.read_bytes(), self.index.stat().st_mtime_ns), before)
             self.output.unlink()
-            self.log.unlink()
+            shutil.rmtree(self.command_log)
 
     def test_failed_target_selection_retries_whole_original(self):
         self.executable("samtools", FAKE_SAMTOOLS)
@@ -216,7 +222,7 @@ class SnpAcquisitionTests(unittest.TestCase):
                 try:
                     deadline = time.monotonic() + 10
                     while time.monotonic() < deadline:
-                        if self.log.exists() and any(stage in record["args"] for record in self.commands()):
+                        if any(stage in record["args"] for record in self.commands()):
                             break
                         self.assertIsNone(process.poll(), "acquisition exited before starting the expected process")
                         time.sleep(.02)
@@ -235,7 +241,7 @@ class SnpAcquisitionTests(unittest.TestCase):
                     if process.poll() is None:
                         process.kill()
                         process.communicate()
-                self.log.unlink()
+                shutil.rmtree(self.command_log)
 
     def test_cross_chromosome_overlap_risk_or_invalid_count_preserves_one_scan(self):
         self.executable("samtools", FAKE_SAMTOOLS)
@@ -255,7 +261,7 @@ class SnpAcquisitionTests(unittest.TestCase):
                 self.assertEqual(self.output.read_text(), "complete\n")
                 self.assertFalse(Path(output).exists())
                 self.output.unlink()
-                self.log.unlink()
+                shutil.rmtree(self.command_log)
 
     @unittest.skipUnless(shutil.which("samtools"), "real samtools required")
     def test_real_mpileup_is_byte_identical_in_header_order(self):
