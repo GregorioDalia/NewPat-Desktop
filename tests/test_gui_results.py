@@ -44,6 +44,54 @@ def make_run(root, module="contamination", name="example", marker="DNP", mapping
     return run
 
 
+def test_archive_dnp_access_requires_an_actual_dispatch(archive):
+    run = make_run(archive, "dnp-call")
+    store = ResultsStore(archive)
+    diagnostic = run / "work/dnp-pileup.json"
+    assert store.get_run("example")["dnp_acquisitions"] == []
+    write_json(diagnostic, {"schema_version": 1, "strategy": "indexed-chromosomes",
+                            "parallel": {"workers": 1, "reason": "stale-index"}})
+    assert store.get_run("example")["dnp_acquisitions"] == []
+    write_json(diagnostic, {"schema_version": 1, "index_access": "private-target-index",
+        "parallel": {"workers": 2, "planned_workers": 2, "reason": "indexed-chromosomes"}})
+    assert store.get_run("example")["dnp_acquisitions"] == [
+        {"method": "private-target-index", "workers": 2, "planned_workers": 2, "reason": "indexed-chromosomes"}]
+
+
+def test_archived_dnp_phase_override_uses_assigned_workers_and_recorded_limit(archive):
+    run = make_run(archive, "dnp-call")
+    store = ResultsStore(archive)
+    meta = json.loads((run / "run.json").read_bytes())
+    # Counts and decisions from the native synthetic DNP distributed-timing run.
+    access = {"schema_version": 1, "index_access": "private-target-index",
+              "parallel": {"workers": 3, "planned_workers": 3, "reason": "indexed-chromosomes"}}
+    budget = {"schema_version": 1, "interface": "newpat-parallel-v1", "tasks": 4,
+              "workers": 3, "reason": "acquisition-memory-budget", "max_workers": 4}
+    blocks = {"schema_version": 1, "status": "succeeded", "scheduling_strategy": "global-sample-blocks",
+              "workers": 2, "observed_workers": 2, "task_count": 2}
+    work = run / "work"
+    write_json(work / "dnp-pileup.json", access)
+    write_json(work / "dnp-acquisition-budget.json", budget)
+    write_json(work / "dnp-blocks.json", blocks)
+    assert store.get_run("example")["dnp_worker_reductions"] == []
+    meta["execution_options"] = {"max_workers": 4}
+    meta["concurrent_execution"] = {"requested_options": {"dnp_pileup_workers": 4, "dnp_r_workers": 4}}
+    write_json(run / "run.json", meta)
+    pileup, r = store.get_run("example")["dnp_worker_reductions"]
+    assert pileup == {"phase": "pileup", "requested": 4, "planned": 3, "assigned": 3,
+                      "reason": "acquisition-memory-budget"}
+    assert r == {"phase": "r", "requested": 4, "assigned": 2, "reason": "task-count"}
+
+    # A full allocation with a lower observed peak is not an allocation reduction.
+    write_json(work / "dnp-blocks.json", {**blocks, "workers": 4, "task_count": 6})
+    assert store.get_run("example")["dnp_worker_reductions"] == [pileup]
+    for partial in ({"observed_workers": 1}, {**blocks, "status": "started"}, {**blocks, "workers": True}):
+        write_json(work / "dnp-blocks.json", partial)
+        assert store.get_run("example")["dnp_worker_reductions"] == [pileup]
+    write_json(work / "dnp-pileup.json", {"schema_version": 1, "index_access": "sequential-scan"})
+    assert store.get_run("example")["dnp_worker_reductions"] == []
+
+
 def validation(run, module, artifacts, warnings=None):
     write_json(run / "work/scientific-validation.json", {"schema_version": 1, "workflow": module,
                "status": "passed", "artifacts": artifacts, "quality_warnings": warnings or []})
@@ -298,6 +346,7 @@ def test_prenatal_guides_require_valid_recorded_parameters_and_completed_step(ar
     write_json(run / "run.json", {**metadata, "status": status})
     write_json(run / "output/scientific-settings.json", {"schema_version": 1, "workflow": workflow,
                "parameters": {"log_cpi_lower": lower, "log_cpi_upper": upper}})
+    validation(run, "cpi", {"scientific-settings": artifact(run, "output/scientific-settings.json")})
     table(run / "output/Summary_FetalFraction_CPI.csv", ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
           [["family", "2", 10, 5]])
     entry = ResultsStore(archive).overview("example")["modules"][0]["entries"][0]
@@ -310,7 +359,7 @@ def test_prenatal_workflow_steps_do_not_share_guides(archive):
     run = make_run(archive, "analysis")
     source = plan_for("SNP", called=False)
     prenatal = next(step for step in source["steps"] if step["workflow"] == "cpi")
-    source["steps"] = [{**prenatal, "id": name} for name in ("first", "second")]
+    source["steps"] = [{**prenatal, "id": name} for name in ("first", "second", "legacy")]
     del source["presentation"]
     plan = validate_plan(source)["plan"]
     expected = [{"id": s["id"], "workflow": s["workflow"]} for s in plan["steps"]]
@@ -319,16 +368,24 @@ def test_prenatal_workflow_steps_do_not_share_guides(archive):
         "sample_mapping": [{"sample_id": s["id"], "original_path": s["id"] + ".tsv", "container_path": s["path"]}
                            for s in plan["samples"]]}
     write_json(run / "run.json", metadata)
-    write_json(run / "output/workflow/workflow-state.json", {"schema_version": 1, "interface": "workflow-plan-execution-v2",
-               "status": "succeeded", "steps": [{**s, "status": "succeeded", "artifacts": {}} for s in expected]})
-    for name, upper in [("first", 1), ("second", 4)]:
-        output = run / "output/workflow/steps" / name / "output"
+    workflow_root = run / "output/workflow"
+    observed = []
+    for step in expected:
+        upper = 4 if step["id"] == "second" else 1
+        relative = f"steps/{step['id']}/output/scientific-settings.json"
+        output = (workflow_root / relative).parent
         write_json(output / "scientific-settings.json", {"schema_version": 1, "workflow": "cpi",
                    "parameters": {"log_cpi_lower": -1, "log_cpi_upper": upper}})
         table(output / "Summary_FetalFraction_CPI.csv", ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
               [["family", "3", "2", "1"]])
+        artifacts = {} if step["id"] == "legacy" else {"scientific-settings": artifact(workflow_root, relative)}
+        observed.append({**step, "status": "succeeded", "artifacts": artifacts})
+    write_json(workflow_root / "workflow-state.json", {"schema_version": 1, "interface": "workflow-plan-execution-v2",
+               "status": "succeeded", "steps": observed})
     entries = ResultsStore(archive).overview("example")["modules"][0]["entries"]
-    assert [(e["step_id"], e["summary"]["guide_band"]["position"]) for e in entries] == [("first", "above"), ("second", "between")]
+    bands = {entry["step_id"]: entry["summary"]["guide_band"] for entry in entries}
+    assert bands["first"]["position"] == "above" and bands["second"]["position"] == "between"
+    assert bands["legacy"] is None
 
 
 def test_summaries_with_insufficient_sites_keep_original_cells(archive):
@@ -470,6 +527,24 @@ def test_scoped_reads_reject_links_traversal_and_unregistered_ids(archive, tmp_p
     forged = hashlib.sha256(b"work/scientific-validation.json").hexdigest()[:32]
     with pytest.raises(ValueError):
         store.file_path("example", forged)
+
+
+def test_archive_registry_recovers_old_whitespace_and_preserves_last_valid_state(archive, tmp_path, monkeypatch):
+    store = ResultsStore(archive)
+    prior = {"schema_version": 1, "imports": {}, "hidden": [str(tmp_path / "old")]}
+    compact_size = len(json.dumps(prior, separators=(",", ":"), ensure_ascii=False).encode()) + 1
+    monkeypatch.setattr(store, "_REGISTRY_BYTES", compact_size + 4)
+    store.registry_path.parent.mkdir(exist_ok=True, parents=True)
+    store.registry_path.write_text(json.dumps(prior, indent=2), encoding="utf-8")
+    assert store.registry_path.stat().st_size > store._REGISTRY_BYTES
+    assert store._registry() == prior
+    store.hide_path(tmp_path / "old")
+    compact = store.registry_path.read_bytes()
+    assert len(compact) <= store._REGISTRY_BYTES
+    with pytest.raises(ValueError, match="dimensione"):
+        store.hide_path(tmp_path / "new")
+    assert store.registry_path.read_bytes() == compact
+    assert store._registry() == prior
 
 
 def test_import_registers_in_place_persists_and_never_changes_native_files(archive, tmp_path):

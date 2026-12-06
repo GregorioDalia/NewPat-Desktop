@@ -14,7 +14,7 @@ import zipfile
 from urllib.parse import urlsplit
 
 import native_evidence
-from release_layout import source_path, uses_newpat_layout
+from release_layout import gui_contract, is_release_1_0, source_path, uses_newpat_layout
 
 SCENARIOS = {
     "windows_clean_wsl", "windows_stable_coexistence", "windows_reinstall_removal",
@@ -150,12 +150,6 @@ REQUIRED_OPERATIVE_PATHS = {
 def require(condition, message):
     if not condition:
         raise ValueError(message)
-
-
-def gui_contract(version):
-    """The reviewed 0.9 desktop line retains the complete 0.8.99 release gates."""
-    return bool(isinstance(version, str)
-                and re.fullmatch(r"0\.9\.[0-9]+(?:(?:a|b|rc)[0-9]+)?", version))
 
 
 def gui_prerelease_contract(version):
@@ -368,7 +362,7 @@ def reviewable_path(path, *, reliability=False, multiplatform=False, revised_r=F
 def acceptance_path(version):
     require(isinstance(version, str) and (re.fullmatch(r"0\.[567]\.[0-9]+(?:(?:a|b|rc)[0-9]+)?", version)
                                          or multiplatform_contract(version)),
-            "Joint publication supports the 0.5–0.7, 0.8.2+ and 0.9 GUI desktop contracts")
+            "Joint publication supports the 0.5–0.7, 0.8.2+, 0.9 GUI and numeric 1.0.x desktop contracts")
     return f".github/release-acceptance/v{version}.json"
 
 
@@ -404,6 +398,10 @@ def linux_evidence_key(version):
     return "linux_clean_install_check" if uses_newpat_layout(version) else "linux_upgrade_check"
 
 
+def research_scope(version):
+    return "research-use" if is_release_1_0(version) else "pre-1.0-research"
+
+
 def template(installer_set, run_id):
     require(type(run_id) is int and run_id > 0, "Invalid build run ID")
     fields = identity(installer_set)
@@ -416,7 +414,7 @@ def template(installer_set, run_id):
     if multiplatform_contract(fields["version"]):
         record = {
             "schema_version": 5, **fields, "build_run_id": run_id, "decision": "pending",
-            "scope": "pre-1.0-research", "review": {"reviewer": "", "reviewed_at": "", "evidence": []},
+            "scope": research_scope(fields["version"]), "review": {"reviewer": "", "reviewed_at": "", "evidence": []},
             "observed_baseline": {"source_commit": "", "observations": [], "evidence": [],
                                   "role": "historical-platform-evidence",
                                   "source_comparison_scope": MULTIPLATFORM_SOURCE_SCOPE},
@@ -560,7 +558,7 @@ def validate_research(record, version, commit, run_id, installer_set=None):
     for field in DIGESTS | (reliability_digests if reliability else set()) | (MACOS_DIGESTS if multiplatform else set()) | zip_fields(version) | payload_fields(version) | testing_entrypoint_fields(version):
         require(isinstance(record[field], str) and re.fullmatch(r"[0-9a-f]{64}", record[field]),
                 f"Invalid acceptance digest: {field}")
-    require(record["decision"] == "accepted-for-research" and record["scope"] == "pre-1.0-research",
+    require(record["decision"] == "accepted-for-research" and record["scope"] == research_scope(version),
             "Research acceptance is pending, rejected or outside its stated scope")
     if explicit_publication_contract(version):
         channel = record["publication_channel"]

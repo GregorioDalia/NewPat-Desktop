@@ -13,7 +13,6 @@ import automatic_release as automatic
 from ci_changes import changed_paths
 import publish_windows_release as publisher
 import qualification_evidence as qualification
-from newpat.repository import REPOSITORY
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -248,31 +247,21 @@ class AutomaticPublicationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 automatic.validate_publication(record, run, sha, channel)
 
-    def test_retry_skips_published_release_and_resumes_exact_draft(self):
+    def test_retry_verifies_public_release_and_resumes_exact_draft(self):
         record = record_fixture()
-        existing = {"tag_name": "v" + record["version"], "target_commitish": record["source_commit"],
-                    "draft": False, "prerelease": False, "id": 42}
         version = record["version"]
-        names = {
-            "NewPat-Setup.exe": "windows_installer_sha256",
-            f"newpat-desktop_{version}_amd64.deb": "linux_installer_sha256",
-            f"NewPat-{version}-macos-arm64.pkg": "macos_arm64_installer_sha256",
-            f"NewPat-{version}-macos-x86_64.pkg": "macos_x86_64_installer_sha256",
-            "installer-manifest.json": "installer_manifest_sha256",
-            f"newpat-scientific-runtime-{version}-amd64.tar.gz": "scientific_archive_sha256",
-            "qualification-evidence.zip": "qualification_evidence_sha256",
-        }
-        existing["assets"] = [{"name": name, "state": "uploaded", "digest": "sha256:" + record[field]}
-                              for name, field in names.items()]
-        with patch.object(publisher, "check_tag") as check:
-            self.assertIsNone(automatic.publication_arguments(record, existing))
-            check.assert_called_once_with("v" + version, record["source_commit"], required=True)
-            with self.assertRaisesRegex(ValueError, "differs from the accepted asset"):
-                automatic.publication_arguments(record, dict(existing, assets=existing["assets"][1:]))
-        args = automatic.publication_arguments(record, dict(existing, draft=True))
-        self.assertEqual(args[-2:], ["--draft-release-id", "42"])
-        with self.assertRaises(ValueError):
-            automatic.publication_arguments(record, dict(existing, target_commitish="f" * 40))
+        existing = {"tag_name": "v" + version, "target_commitish": record["source_commit"],
+                    "draft": False, "prerelease": False, "id": 42}
+        expected = ["--operation", "verify-public", "--run-id", str(record["build_run_id"]),
+                    "--source-commit", record["source_commit"], "--channel", "stable", "--release-id", "42"]
+        self.assertEqual(automatic.publication_arguments(record, existing), expected)
+        draft = automatic.publication_arguments(record, dict(existing, draft=True))
+        self.assertEqual(draft, ["--operation", "prepare-and-publish", *expected[2:-2], "--draft-release-id", "42"])
+        self.assertEqual(automatic.publication_arguments(record, None), draft[:-2])
+        for change in ({"target_commitish": "f" * 40}, {"tag_name": "vother"}, {"prerelease": True},
+                       {"draft": None}, {"id": 0}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                automatic.publication_arguments(record, dict(existing, **change))
         self.assertEqual(automatic.release_channel("0.9.0a1", {"publication_channel": "testing"}), "testing")
 
     def test_numeric_candidate_obeys_explicit_channel(self):
@@ -295,100 +284,64 @@ class AutomaticPublicationTests(unittest.TestCase):
                 automatic.publication_arguments(record, None)
         self.assertEqual(automatic.release_channel("0.9.2", {"publication_channel": "stable"}), "stable")
 
-    def test_retry_requires_the_accepted_complete_windows_zip(self):
-        record = dict(record_fixture(), version="0.8.95", publication_channel="stable",
-                      windows_zip_sha256="e" * 64)
-        existing = {"tag_name": "v0.8.95", "target_commitish": record["source_commit"],
-                    "draft": False, "prerelease": False, "id": 42}
-        names = {
-            "NewPat-Setup.exe": "windows_installer_sha256",
-            "NewPat-0.8.95-Windows-complete.zip": "windows_zip_sha256",
-            "newpat-desktop_0.8.95_amd64.deb": "linux_installer_sha256",
-            "NewPat-0.8.95-macos-arm64.pkg": "macos_arm64_installer_sha256",
-            "NewPat-0.8.95-macos-x86_64.pkg": "macos_x86_64_installer_sha256",
-            "installer-manifest.json": "installer_manifest_sha256",
-            "newpat-scientific-runtime-0.8.95-amd64.tar.gz": "scientific_archive_sha256",
-            "qualification-evidence.zip": "qualification_evidence_sha256",
-        }
-        existing["assets"] = [{"name": name, "state": "uploaded", "digest": "sha256:" + record[field]}
-                              for name, field in names.items()]
-        with patch.object(publisher, "check_tag"):
-            self.assertIsNone(automatic.publication_arguments(record, existing))
-            for replacement in (None, {"name": "NewPat-0.8.95-Windows-complete.zip",
-                                       "state": "uploaded", "digest": "sha256:" + "f" * 64}):
-                assets = [asset for asset in existing["assets"] if not asset["name"].endswith("complete.zip")]
-                if replacement is not None:
-                    assets.append(replacement)
-                with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "accepted asset bytes"):
-                    automatic.publication_arguments(record, dict(existing, assets=assets))
+    def test_public_retry_checks_every_staged_asset_without_writing(self):
+        version = "0.9.100"
+        tag = "v" + version
+        names = ["wsl-rootfs.tar.gz", "SHA256SUMS", "release-provenance.json", "update-manifest.json",
+                 "update-manifest-macos.json", "NewPat-Setup.exe", "qualification-evidence.zip",
+                 f"NewPat-{version}-Windows-complete.zip", f"NewPat-{version}-Windows-payload.zip",
+                 publisher.windows_feed_filename("zip", version), publisher.windows_feed_filename("bootstrap", version)]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            files = {name: root / name for name in names}
+            for name, path in files.items():
+                path.write_bytes(name.encode())
+            assets = [{"name": name, "size": path.stat().st_size, "digest": "sha256:" + publisher.sha256(path),
+                       "state": "uploaded"} for name, path in files.items()]
+            public = {"id": 42, "draft": False, "tag_name": tag, "prerelease": False,
+                      "target_commitish": self.revision, "body": "notes", "assets": assets}
 
-    def test_retry_requires_separate_payload_and_exact_online_feed(self):
-        self.check_bootstrap_retry("0.8.99", "stable")
-        self.check_bootstrap_retry("0.9.7", "stable")
+            def verify(response):
+                with patch.object(publisher, "api", return_value=response) as api, \
+                        patch.object(publisher, "check_tag") as check, \
+                        patch.object(publisher, "command", side_effect=AssertionError("unexpected write")), \
+                        patch.object(publisher, "create_draft", side_effect=AssertionError("unexpected draft")):
+                    try:
+                        return publisher.process_release("verify-public", files, self.revision, tag, version,
+                                                         "notes", root, channel="stable", draft_id="42")
+                    finally:
+                        api.assert_called_once_with("releases/42")
+                        if response["id"] == 42:
+                            check.assert_called_once_with(tag, self.revision, required=True)
 
-    def test_gui_retry_requires_testing_entrypoint_and_exact_testing_feeds(self):
-        for version in ("0.9.0", "0.9.1", "0.9.5"):
-            with self.subTest(version=version):
-                self.check_bootstrap_retry(version, "testing")
+            self.assertEqual(verify(public), public)
+            for position, asset in enumerate(assets):
+                for replacement in ([], [dict(asset, digest="sha256:" + "f" * 64)], [dict(asset, size=1)],
+                                    [dict(asset, state="new")], [asset, asset]):
+                    altered = assets[:position] + replacement + assets[position + 1:]
+                    with self.subTest(name=asset["name"], replacement=replacement), self.assertRaises(ValueError):
+                        verify(dict(public, assets=altered))
+            for change in ({"assets": assets + [dict(assets[0], name="unexpected.txt")]}, {"draft": True},
+                           {"prerelease": True}, {"target_commitish": self.base}, {"body": "changed"},
+                           {"tag_name": "vother"}, {"id": 43}):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    verify(dict(public, **change))
 
-    def check_bootstrap_retry(self, version, channel):
-        record = dict(record_fixture(), version=version, publication_channel=channel,
-                      windows_zip_sha256="e" * 64, windows_payload_sha256="f" * 64)
-        existing = {"tag_name": "v" + version, "target_commitish": record["source_commit"],
-                    "draft": False, "prerelease": channel == "testing", "id": 42}
-        names = {
-            "NewPat-Setup.exe": "windows_installer_sha256",
-            f"NewPat-{version}-Windows-complete.zip": "windows_zip_sha256",
-            f"NewPat-{version}-Windows-payload.zip": "windows_payload_sha256",
-            f"newpat-desktop_{version}_amd64.deb": "linux_installer_sha256",
-            f"NewPat-{version}-macos-arm64.pkg": "macos_arm64_installer_sha256",
-            f"NewPat-{version}-macos-x86_64.pkg": "macos_x86_64_installer_sha256",
-            "installer-manifest.json": "installer_manifest_sha256",
-            f"newpat-scientific-runtime-{version}-amd64.tar.gz": "scientific_archive_sha256",
-            "qualification-evidence.zip": "qualification_evidence_sha256",
-        }
-        if version in {"0.9.0", "0.9.1", "0.9.5"}:
-            record["windows_testing_sha256"] = "d" * 64
-            names[f"NewPat-{version}-Testing-installer.zip"] = "windows_testing_sha256"
-        existing["assets"] = [{"name": name, "state": "uploaded", "size": 100,
-                               "digest": "sha256:" + record[field]} for name, field in names.items()]
-        for filename, platform, feed in (
-            (f"NewPat-{version}-Windows-payload.zip", "windows-bootstrap-x86_64",
-             publisher.windows_feed_filename("bootstrap", version)),
-            (f"NewPat-{version}-Windows-complete.zip", "windows-zip-x86_64",
-             publisher.windows_feed_filename("zip", version)),
-        ):
-            document = {"schema_version": 1, "product": "newpat-desktop", "version": version,
-                "release_tag": "v" + version, "channel": channel, "source_commit": record["source_commit"],
-                "minimum_updater_version": 2, "assets": [{"platform": platform, "name": filename,
-                "size": 100, "sha256": record[names[filename]],
-                "url": f"https://github.com/{REPOSITORY}/releases/download/v{version}/{filename}"}],
-                "release_notes_url": f"https://github.com/{REPOSITORY}/releases/tag/v{version}"}
-            digest = automatic.hashlib.sha256((json.dumps(document, indent=2) + "\n").encode()).hexdigest()
-            existing["assets"].append({"name": feed, "state": "uploaded", "digest": "sha256:" + digest})
-        with patch.object(publisher, "check_tag"):
-            self.assertIsNone(automatic.publication_arguments(record, existing))
-            mixed = copy.deepcopy(existing)
-            mixed["assets"].append({"name": "NIPAT-Setup.exe", "state": "uploaded", "size": 100,
-                                    "digest": "sha256:" + record["windows_installer_sha256"]})
-            with self.assertRaisesRegex(ValueError, "retired product name"):
-                automatic.publication_arguments(record, mixed)
-            required = [f"NewPat-{version}-Windows-payload.zip", publisher.windows_feed_filename("bootstrap", version), *names]
-            if version in {"0.9.0", "0.9.1", "0.9.5"}:
-                required.append(f"NewPat-{version}-Testing-installer.zip")
-                missing_digest = dict(record)
-                del missing_digest["windows_testing_sha256"]
-                with self.assertRaisesRegex(ValueError, "testing entrypoint digest"):
-                    automatic.publication_arguments(missing_digest, existing)
-            for name in required:
-                altered = copy.deepcopy(existing)
-                altered["assets"] = [asset for asset in altered["assets"] if asset["name"] != name]
-                with self.subTest(missing=name), self.assertRaises(ValueError):
-                    automatic.publication_arguments(record, altered)
-                altered = copy.deepcopy(existing)
-                next(asset for asset in altered["assets"] if asset["name"] == name)["digest"] = "sha256:" + "0" * 64
-                with self.subTest(replaced=name), self.assertRaises(ValueError):
-                    automatic.publication_arguments(record, altered)
+    def test_unavailable_build_artifact_cannot_verify_a_public_retry(self):
+        failure = subprocess.CalledProcessError(1, ["gh", "run", "download"])
+        with tempfile.TemporaryDirectory() as folder, patch.object(publisher, "command", side_effect=failure) as run:
+            with self.assertRaisesRegex(ValueError, "original artifacts from build 123.*expired"):
+                publisher.download_build_artifacts("123", Path(folder), ("newpat-linux-setup",), verifying_public=True)
+            run.assert_called_once_with("gh", "run", "download", "123", "--repo", publisher.REPO,
+                                        "--name", "newpat-linux-setup", "--dir", folder)
+
+    def test_public_retry_rejects_partially_available_build_artifacts(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(publisher, "command", return_value=""):
+            destination = Path(folder)
+            (destination / "newpat-linux-setup").mkdir()
+            with self.assertRaisesRegex(ValueError, "missing original artifacts.*newpat-installer-set-evidence"):
+                publisher.download_build_artifacts("123", destination, ("newpat-linux-setup", "newpat-installer-set-evidence"),
+                                                   verifying_public=True)
 
     def test_workflows_only_push_main_and_retain_protected_gate(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()

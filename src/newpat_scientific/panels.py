@@ -4,10 +4,12 @@ from collections.abc import Collection
 import csv
 import re
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.files import input_text, nonnegative_integer, table_rows
+from newpat_scientific.fetal_sex import chromosome_region
+from newpat_scientific.files import alignment_suffix, input_text, nonnegative_integer
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,10 @@ def read_bam_dictionary(header: Path, bam: Path) -> tuple[dict[str, int], bool]:
 def require_bam_targets(bam: Path, sequences: dict[str, int], targets: Collection[str],
                         reference: dict[str, int]) -> None:
     """Require exact panel names and reject conflicting lengths anywhere both dictionaries overlap."""
+    if alignment_suffix(bam) == ".cram":
+        for name in sequences:
+            if name not in reference:
+                raise ValidationError(f"{bam.name}: contig CRAM assente dal riferimento FASTA locale: {name}.")
     for name in targets:
         if name not in sequences:
             raise ValidationError(f"{bam.name}: contig del pannello assente dal dizionario BAM: {name}.")
@@ -167,6 +173,30 @@ def write_position_panel(records: list[DnpRecord | SnpRecord], destination: Path
             writer.writerow(values + ([record.reference, record.alternative] if alleles else []))
 
 
+def _snp_panel_rows(path: Path):
+    columns = ("chr", "pos", "ref", "alt")
+    with input_text(path) as handle:
+        reader = csv.reader(handle, delimiter="\t", strict=True)
+        rows = ((reader.line_num, row) for row in reader if row)
+        first = next(rows, None)
+        if first is None:
+            raise ValidationError(f"Lista SNP vuota: {path}")
+        _, names = first
+        headerless_y = len(names) == len(columns) and chromosome_region(names[0].strip()) == "y"
+        if headerless_y:
+            names = columns
+            rows = chain((first,), rows)
+        elif len(names) != len(set(names)) or set(names) not in (set(columns), set(columns[1:])):
+            raise ValidationError(f"Lista SNP {path.name}: attese le colonne chr, pos, ref, alt oppure pos, ref, alt "
+                                  "con intestazione, o quattro colonne senza intestazione per i loci Y.")
+        for number, fields in rows:
+            if len(fields) != len(names):
+                raise ValidationError(f"{path.name}: riga {number}, attese {len(names)} colonne, trovate {len(fields)}.")
+            if headerless_y and chromosome_region(fields[0].strip()) != "y":
+                raise ValidationError(f"{path.name}: riga {number}, la lista SNP senza intestazione richiede loci Y.")
+            yield number, dict(zip(names, fields, strict=True)), headerless_y
+
+
 def read_snp_list(path: Path, *, for_bed: bool = True) -> list[SnpRecord]:
     """Accept SNPcall 2.0 panels and normalize the legacy chr:position format.
 
@@ -176,15 +206,15 @@ def read_snp_list(path: Path, *, for_bed: bool = True) -> list[SnpRecord]:
     """
     records = []
     seen = set()
-    for line_number, row in table_rows(path, {"pos", "ref", "alt"}, "Lista SNP"):
-        if set(row) not in ({"pos", "ref", "alt"}, {"chr", "pos", "ref", "alt"}):
-            raise ValidationError("Lista SNP: attese le colonne chr, pos, ref, alt oppure pos, ref, alt.")
+    for line_number, row, headerless_y in _snp_panel_rows(path):
         coordinate = row["pos"].strip()
         try:
             if "chr" in row:
                 chromosome, position_text = row["chr"].strip(), coordinate
             else:
                 chromosome, position_text = coordinate.rsplit(":", 1)
+            if headerless_y and not re.fullmatch(r"[0-9]+", position_text):
+                raise ValueError
             position = int(position_text)
         except ValueError as exc:
             raise ValidationError(
@@ -198,7 +228,7 @@ def read_snp_list(path: Path, *, for_bed: bool = True) -> list[SnpRecord]:
         alleles = [row[name].strip().upper() for name in ("ref", "alt")]
         if any(len(allele) != 1 or allele not in "ACGT" for allele in alleles) or alleles[0] == alleles[1]:
             raise ValidationError(f"{path.name}: riga {line_number}, ref e alt devono essere basi distinte A/C/G/T.")
-        key = (chromosome, position)
+        key = ("Y" if headerless_y else chromosome, position)
         if key in seen:
             raise ValidationError(f"{path.name}: riga {line_number}, posizione SNP duplicata: {coordinate}.")
         seen.add(key)

@@ -5,7 +5,7 @@ NewPat can record wall time, CPU, memory, I/O and process activity for a single 
 ## Measure an analysis
 
 1. Record the application version and check the environment. In the terminal menu, use **8**.
-2. Choose the analysis and a new run name. For DNPcall, select a BAM, its matching indexed reference FASTA, and a DNP panel. A valid BAM index enables indexed acquisition when the inputs support it.
+2. Choose the analysis and a new run name. For DNPcall, select a BAM, its matching indexed reference FASTA, and a DNP panel. For parallel runs, include the time and temporary disk space needed to scan the BAM and index the selected reads.
 3. Confirm the input, output, settings and execution mode. Run the analysis normally.
 4. Start a second run with a new name. Choose the launch option with performance diagnostics, or pass the global `--performance-diagnostics` option before the analysis command.
 5. Open `run-report.html` in the second run. Inspect performance diagnostics and compare the scientific tables from both runs.
@@ -26,7 +26,7 @@ The same global option works for a workflow. `newpat --performance-diagnostics w
 | Automatic | `--execution-mode auto` |
 | Automatic with up to two workers | `--execution-mode auto --max-workers 2` |
 
-The run records its initial capacity and worker ceiling at startup. In a desktop workflow sharing a runtime, the budget for a later step can change when an earlier step or independent SNP batch has finished. SNP summaries also check for a new budget before each eligible summary group. Each phase selects its pool from its current assignment, available tasks, CPU limits and workload estimate. A coordinator is accounted for separately. Nested work cannot multiply the worker limit. DNP first acquires a pileup, possibly processing independent target chromosomes concurrently, then builds a global index and computes blocks in R. Start with the same requested limits, normally **32 MiB of raw input** and **64 loci** per block. Record both requested and effective targets. Indivisible groups can exceed them. Raw pileup bytes and resident R memory measure different things. [Resource policy](RESOURCES.md)
+Each run records its fixed allocation at admission. Each phase selects its pool when its inputs are available, within the run's CPU, memory and worker ceilings. A coordinator is accounted for separately. Nested work cannot multiply the worker limit. DNP first acquires a pileup, possibly processing independent target chromosomes concurrently, then builds a global index and computes blocks in R. Start with the same requested limits, normally **32 MiB of raw input** and **64 loci** per block. Record both requested and effective targets. Indivisible groups can exceed them. Raw pileup bytes and resident R memory measure different things. [Resource policy](RESOURCES.md)
 
 In the terminal menu, change parallelism and block size in the run summary. Save reusable defaults in the resources, performance and provenance preferences. On Windows, set `$newpat` to the installed CLI launcher as shown in the [user guide](USER_GUIDE.md), then run the two commands from the folder containing the inputs.
 
@@ -62,9 +62,8 @@ Use the same memory source across runs. Periodic samples can miss short peaks. A
 | --- | --- |
 | `run-report.html` | Human-readable overview and links to measurements. |
 | `run.json` → `resource_budget` | Capacity, reserve, policy and startup worker ceiling. |
-| `run.json` → `concurrent_execution` | Initial desktop CPU and memory assignment, number of participating experiments, and whether the calculation waited for resources. |
-| `work/desktop-scheduling/grants.jsonl` | Host decisions at completed step boundaries, when a desktop budget changes. This path is relative to the top-level run directory. |
-| `output/workflow/workflow-state.json` → `desktop_resource_grants` | Grants applied by the engine, with the next step or group, CPU, memory and worker ceiling. |
+| `run.json` → `concurrent_execution` | Fixed CPU and memory allocation, number of participants at admission and whether the experiment waited. |
+| `work/desktop-scheduling/grants.jsonl` and `workflow-state.json` → `desktop_resource_grants` | Historical runs using step-boundary grants. The two records identify host offers and the grants applied by the engine. |
 | `performance/summary.json` | External Docker observer summary. |
 | `performance/container-samples.jsonl` | Container resource samples. |
 | `performance/engine/summary.json` | Availability and summary of engine measurements. |
@@ -75,7 +74,7 @@ Use the same memory source across runs. Periodic samples can miss short peaks. A
 | `work/dnp-pileup.json` | Acquisition strategy, elapsed time and observed processes. |
 | `work/dnp-blocks.json` | Acquisition, indexing and R block execution metrics. |
 
-The scientific worker and DNP files in `work/` are relative to `output/workflow/steps/<id>/` for a plan. Compare the initial assignment with any grants applied before the step when interpreting different worker counts across runs. Sum task times to describe work performed. Use phase or wall duration to describe time experienced by the user. Short runs, interruptions and file-size caps can leave partial measurements. Inspect collector status alongside analysis state. Reports may include original sample names and paths.
+The scientific worker and DNP files in `work/` are relative to `output/workflow/steps/<id>/` for a plan. Compare the recorded allocation with the phase estimates, eligible tasks and observed worker counts. Sum task times to describe work performed. Use phase or wall duration to describe time experienced by the user. Short runs, interruptions and file-size caps can leave partial measurements. Inspect collector status alongside analysis state. Reports may include original sample names and paths.
 
 <a id="protocollo-per-un-bam-grande"></a>
 <a id="protocollo-per-input-reali"></a>
@@ -97,9 +96,20 @@ python scripts/benchmark_workflows.py \
   --sample-counts 1 --repeats 3 --workflow dnp-call --performance-diagnostics
 ```
 
-`benchmark.json` retains inputs, times, resources and available summaries. To compare one, two and N BAMs in one experiment, pass the desired counts to `--sample-counts` (for example, `1 2 4` for a four-file list). For each count the supervisor selects that many entries from the start of the same ordered list. To measure several desktop experiments competing for the runtime, launch the same workload as separate experiments, record their submission times and compare the elapsed time to finish the whole group with each run’s individual time and resource grants.
+`benchmark.json` retains inputs, times, resources and available summaries. To compare one, two and N BAMs in one experiment, pass the desired counts to `--sample-counts` (for example, `1 2 4` for a four-file list). For each count the supervisor selects that many entries from the start of the same ordered list. To measure several desktop experiments competing for the runtime, launch the same workload as separate experiments, record their submission times and compare the elapsed time to finish the whole group with each run’s individual time and assigned resources.
 
 The [installed synthetic suite](WINDOWS_INSTALLATION_TEST.md) checks known workloads. For a physical Apple Silicon comparison, the [Mac worker benchmark](MACOS_INSTALLER.md#compare-worker-settings-on-an-apple-silicon-mac) uses the installed package and checks each condition against the serial output. The [0.9.10 audit](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.10/docs/AUDIT_0.9.10.md#portable-cpu-and-memory-policy) identifies which measurements came from earlier Mac runs and which exercised the policy on Linux. Measure representative local inputs to estimate elapsed time on a particular machine. [Run records](RUNS.md) · [Docker statistics](https://docs.docker.com/reference/cli/docker/container/stats/) · [Linux cgroup v2 counters](https://docs.kernel.org/admin-guide/cgroup-v2.html)
+
+### Synthetic comparison of the fixed allocation
+
+The [sixteen individual measurements and scientific output digests](https://github.com/GregorioDalia/NewPat-Desktop/issues/106) cover one BAM with 128,000 alignments over four contigs from the [bundled timing fixture](https://github.com/GregorioDalia/NewPat-Desktop/tree/v0.9.100/examples/synthetic-trio/timing). Each caller analyzed 128 loci. The Linux AMD64 scientific runtime used R 4.4.2, samtools 1.25, four logical CPUs selected by affinity and about 9.73 GiB of visible capacity. Each profile was measured twice, reversing the run order on the second pass. Files were on memory-backed storage with a warm cache on a shared host.
+
+| Median engine wall time | Serial | Up to two workers | Up to four workers | Automatic |
+| --- | ---: | ---: | ---: | ---: |
+| DNPcall | 12.58 s | 9.71 s | 9.25 s | 9.25 s |
+| SNPcall | 7.45 s | 7.49 s | 6.86 s | 7.20 s |
+
+Automatic DNP acquisition used three processes and the R phase used two. Automatic SNP acquisition used four. Both pileups and four result tables were byte-identical across profiles. At every site, each caller returned 600 reference reads, 400 alternative reads, zero other reads and genotype 0/1. The elapsed times cover the engine command. Installed GUI startup, VM startup, physical disks and the effect of competing experiments require separate measurements.
 
 <a id="collaudo-dei-cinque-moduli-nella-0850"></a>
 <a id="collaudo-del-parallelismo-0812"></a>

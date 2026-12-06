@@ -102,6 +102,14 @@ class InputModeTests(unittest.TestCase):
         self.workflows.snp_call(pileup=pileup, panel=panel)
         self.assertEqual(len(self.runner.calls), 1)
 
+    def test_snp_rejects_an_import_with_two_sample_groups_before_creating_a_run(self):
+        panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:100\tA\tC\n")
+        pileup = self.write("both.pileup", "chr1\t100\tA\t2\t..\tII\ta1,a2\t2\tCC\tII\tb1,b2\n")
+        with self.assertRaisesRegex(ValidationError, r"both\.pileup: riga 1, trovate 11 colonne"):
+            self.workflows.snp_call(pileup=pileup, panel=panel)
+        self.assertEqual(self.runner.calls, [])
+        self.assertFalse(self.layout.runs_dir.exists())
+
     def test_snp_bam_without_optional_bam_index_delegates_preparation_to_engine(self):
         panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:100\tA\tC\n")
         bam = self.write("sample.bam", "fixture")

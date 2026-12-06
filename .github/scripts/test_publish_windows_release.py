@@ -108,11 +108,31 @@ class ReleaseGuards(unittest.TestCase):
                                   cwd=self.root)
         check = run_step()
         self.assertEqual(check.returncode, 0, check.stderr)
-        self.assertEqual((build / "verified-release/NewPat-Setup.exe").read_bytes(), b"installer fixture")
+        self.assertEqual({path.name for path in build.iterdir()}, {"assets", "output"})
         (build / "output" / publisher.MANIFEST).write_bytes(b"altered")
         rejected = run_step()
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn("Installer/runtime manifests differ", rejected.stderr)
+
+    def test_in_place_checks_and_publication_stage_use_the_same_verified_files(self):
+        def verify():
+            return publisher.verify_assets(self.setup, self.runtime, COMMIT,
+                                           read_source=lambda commit, name: self.sources[name])
+        with patch.object(publisher.shutil, "copyfile", side_effect=AssertionError("unexpected copy")):
+            manifest, files, digests = verify()
+        self.assertEqual(self.prepare(), manifest)
+        stage = self.root / "release"
+        self.assertEqual(publisher.checksums(stage / "SHA256SUMS"), digests)
+        self.assertEqual(set(files), {p.name for p in stage.iterdir()} - {"SHA256SUMS"})
+        for name, source in files.items():
+            self.assertEqual(source.read_bytes(), (stage / name).read_bytes())
+        rootfs = files[manifest["assets"]["rootfs"]["file"]]
+        rootfs.write_bytes(b"X" * rootfs.stat().st_size)
+        with self.assertRaisesRegex(ValueError, "Runtime asset hash/size mismatch"):
+            verify()
+        rootfs.unlink()
+        with self.assertRaisesRegex(ValueError, "Invalid runtime asset"):
+            verify()
 
     def test_bootstrap_fingerprint_covers_exact_compiler_provisioning(self):
         path = publisher.PROJECT / ".github/scripts/windows_bootstrap.py"
@@ -527,6 +547,35 @@ class ReleaseGuards(unittest.TestCase):
         for entry in windows_linux["assets"] + macos["assets"]:
             self.assertEqual(entry["sha256"], hashes[entry["name"]])
 
+    def test_10_update_feeds_identify_every_package_and_reject_a_missing_one(self):
+        for version, channel in (("1.0.0", "testing"), ("1.0.0", "stable"), ("1.0.1", "stable")):
+            with self.subTest(version=version, channel=channel):
+                output = self.root / (version + "-" + channel)
+                output.mkdir()
+                names = {"windows": "NewPat-Setup.exe", "linux": f"newpat-desktop_{version}_amd64.deb",
+                         "windows_zip": f"NewPat-{version}-Windows-complete.zip",
+                         "windows_payload": f"NewPat-{version}-Windows-payload.zip",
+                         "macos_arm64": f"NewPat-{version}-macos-arm64.pkg",
+                         "macos_x86_64": f"NewPat-{version}-macos-x86_64.pkg"}
+                manifest = {"version": version, "source_commit": COMMIT, "release_tag": "v" + version}
+                installer_set = {"version": version, "source_commit": COMMIT}
+                for key, name in names.items():
+                    path = output / name
+                    path.write_bytes(name.encode())
+                    installer_set[key] = {"file": name, "sha256": publisher.sha256(path)}
+                publisher.write_update_manifest(output, manifest, installer_set, channel)
+                advertised = {}
+                for feed in output.glob("update-manifest*.json"):
+                    record = json.loads(feed.read_bytes())
+                    self.assertEqual((record["version"], record["channel"]), (version, channel))
+                    advertised.update({item["name"]: item["sha256"] for item in record["assets"]})
+                self.assertEqual(advertised, {name: installer_set[key]["sha256"] for key, name in names.items()})
+                for key in names:
+                    incomplete = installer_set.copy()
+                    del incomplete[key]
+                    with self.subTest(missing=key), self.assertRaisesRegex(ValueError, "Missing verified installer"):
+                        publisher.write_update_manifest(output, manifest, incomplete, channel)
+
     def test_diagnostic_release_keeps_testing_channel_and_exact_installer_identities(self):
         parts = self.multiplatform_fixture("0.8.5")
         with patch.object(parts[-2], "verify_baseline", return_value={"vendored_r_sources_unchanged": True}):
@@ -771,12 +820,15 @@ class ReleaseGuards(unittest.TestCase):
         changed["apt_packages"]["docker-ce"] = "changed"
         with self.assertRaisesRegex(ValueError, "identity mismatch"):
             publisher.verify_rootfs_source(changed, COMMIT, read)
+        current = dict(provenance, schema_version=3, dpkg_other_states={"retired": {"version": "1", "status": "config-files"}})
+        current["component_sha256"] = component.component_identity(current)
+        publisher.verify_rootfs_source(current, COMMIT, read)
         source["newpat-engine"] += b"\n# unexpected\n"
         with self.assertRaisesRegex(ValueError, "source mismatch"):
             publisher.verify_rootfs_source(provenance, COMMIT, read)
 
     def test_rootfs_unknown_schema_cannot_fall_back_to_commit_only(self):
-        for schema in (True, 3, "2"):
+        for schema in (True, 3.0, 4, "2"):
             with self.subTest(schema=schema), self.assertRaisesRegex(ValueError, "schema"):
                 publisher.verify_rootfs_source({"schema_version": schema, "source_commit": COMMIT},
                                                COMMIT, lambda *_: b"")
@@ -1300,7 +1352,8 @@ class ReleaseGuards(unittest.TestCase):
         command.assert_not_called()
         create.assert_not_called()
 
-    def run_single_pass_publication(self, *, tamper=None, qualification_error=False, upload_error=False, decision=None):
+    def run_single_pass_publication(self, *, tamper=None, qualification_error=False, upload_error=False, decision=None,
+                                    retry=False, manual_check=None):
         """Exercise main, package qualification and both phases with a fake remote."""
         linux, evidence, actual, validator, record = self.multiplatform_fixture()
         if decision is not None:
@@ -1310,6 +1363,8 @@ class ReleaseGuards(unittest.TestCase):
                     **{f"newpat-macos-setup-{arch}": path for arch, path in self.native_directories.items()}}
         self.single_pass = state = {"downloads": [], "mutations": [], "reads": 0, "release": None}
         version = self.manifest["version"]
+        preparation_commit = "b" * 40
+        procedure_commit = preparation_commit
         run = {"id": 123, "head_sha": COMMIT, "status": "completed", "conclusion": "success",
                "event": "workflow_dispatch", "path": ".github/workflows/windows-installer.yml",
                "repository": OFFICIAL_REPO, "head_repository": OFFICIAL_REPO,
@@ -1317,7 +1372,7 @@ class ReleaseGuards(unittest.TestCase):
 
         def command(*args):
             if args == ("git", "rev-parse", "HEAD"):
-                return "b" * 40
+                return procedure_commit
             if args[:3] == ("gh", "run", "download"):
                 for index, value in enumerate(args):
                     if value == "--name":
@@ -1381,15 +1436,22 @@ class ReleaseGuards(unittest.TestCase):
                     requires_windows_audit=original_load(name, path).requires_windows_audit)
             return original_load(name, path)
 
+        def source_at(revision, path):
+            if path.startswith(".github/release-acceptance/"):
+                acceptance = json.dumps(record).encode()
+                if manual_check == "changed-acceptance" and revision != preparation_commit:
+                    return acceptance + b"\n"
+                return acceptance
+            return b"reviewed notes" if revision == preparation_commit else b"later notes"
+
         with ExitStack() as stack:
             stack.enter_context(patch("sys.argv", ["publisher", "--operation", "prepare-and-publish", "--run-id", "123",
                 "--source-commit", COMMIT, "--channel", "stable"]))
             stack.enter_context(patch.dict(os.environ, {**OFFICIAL_CONTEXT,
                 "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch"}, clear=True))
-            stack.enter_context(patch.object(publisher.subprocess, "run"))
+            git = stack.enter_context(patch.object(publisher.subprocess, "run"))
             stack.enter_context(patch.object(publisher, "committed_version", return_value=version))
-            stack.enter_context(patch.object(publisher, "source_bytes", side_effect=lambda commit, path:
-                json.dumps(record).encode() if path.startswith(".github/release-acceptance/") else b"reviewed notes"))
+            stack.enter_context(patch.object(publisher, "source_bytes", side_effect=source_at))
             stack.enter_context(patch.object(publisher, "command", side_effect=command))
             stack.enter_context(patch.object(publisher, "current_latest", return_value=None))
             stack.enter_context(patch.object(publisher, "api", side_effect=api))
@@ -1405,6 +1467,26 @@ class ReleaseGuards(unittest.TestCase):
             phases = stack.enter_context(patch.object(publisher, "process_release", wraps=publisher.process_release))
             try:
                 publisher.main()
+                if retry or manual_check:
+                    from automatic_release import publication_arguments
+                    self.assertCountEqual(state["downloads"], fixtures)
+                    state["downloads"].clear()
+                    args = publication_arguments(record, state["release"])
+                    if manual_check:
+                        procedure_commit = "c" * 40
+                        if manual_check == "changed-provenance":
+                            asset = next(a for a in state["release"]["assets"] if a["name"] == "release-provenance.json")
+                            asset["digest"] = "sha256:" + "f" * 64
+                        publisher.main([*args, "--preparation-commit", preparation_commit])
+                        git.assert_any_call(["git", "merge-base", "--is-ancestor", preparation_commit, "HEAD"], check=True)
+                        git.assert_any_call(["git", "merge-base", "--is-ancestor", COMMIT, preparation_commit], check=True)
+                    else:
+                        event_file = self.root / "event.json"
+                        event_file.write_text("{}")
+                        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "workflow_run", "GITHUB_EVENT_PATH": str(event_file)}), \
+                                patch("automatic_release.accepted_paths", return_value=[validator.acceptance_path(version)]), \
+                                patch("acceptance_ci.read_record", return_value=record):
+                            publisher.main(args)
             finally:
                 state.update(set_verifications=verify_set.call_count, bundle_verifications=verify_bundle.call_count,
                              phases=[call.args[0] for call in phases.call_args_list])
@@ -1417,6 +1499,43 @@ class ReleaseGuards(unittest.TestCase):
         self.assertEqual(self.single_pass["phases"], ["prepare", "publish"])
         self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
         self.assertFalse(self.single_pass["release"]["draft"])
+
+    def test_public_retry_reconstructs_the_complete_accepted_set_with_no_second_write(self):
+        self.run_single_pass_publication(retry=True)
+        self.assertEqual(self.single_pass["phases"], ["prepare", "publish", "verify-public"])
+        self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
+        self.assertEqual(self.single_pass["set_verifications"], 2)
+        self.assertEqual(self.single_pass["bundle_verifications"], 2)
+
+    def test_manual_public_verification_uses_original_preparation_from_later_main(self):
+        self.run_single_pass_publication(manual_check="intact")
+        self.assertEqual(self.single_pass["phases"], ["prepare", "publish", "verify-public"])
+        self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
+
+    def test_manual_public_verification_rejects_changed_acceptance(self):
+        with self.assertRaisesRegex(ValueError, "acceptance changed"):
+            self.run_single_pass_publication(manual_check="changed-acceptance")
+        self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
+
+    def test_manual_public_verification_rejects_changed_provenance(self):
+        with self.assertRaisesRegex(ValueError, "integrity mismatch"):
+            self.run_single_pass_publication(manual_check="changed-provenance")
+        self.assertEqual(self.single_pass["mutations"], ["create", "upload", "publish"])
+
+    def test_manual_public_verification_requires_a_trusted_preparation_on_main(self):
+        args = ["--operation", "verify-public", "--run-id", "123", "--source-commit", COMMIT, "--release-id", "42"]
+        env = {**OFFICIAL_CONTEXT, "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch"}
+        with patch.dict(os.environ, env, clear=True), patch.object(publisher, "api") as remote:
+            for value, reason in (("", "original preparation SHA"), ("malformed", "Full preparation SHA")):
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, reason):
+                    publisher.main([*args, "--preparation-commit", value])
+            foreign = "e" * 40
+            with patch.object(publisher, "command", return_value="c" * 40), \
+                    patch.object(publisher.subprocess, "run", side_effect=[None, subprocess.CalledProcessError(1, "git")]) as git, \
+                    self.assertRaises(subprocess.CalledProcessError):
+                publisher.main([*args, "--preparation-commit", foreign])
+            git.assert_called_with(["git", "merge-base", "--is-ancestor", foreign, "HEAD"], check=True)
+            remote.assert_not_called()
 
     def test_single_pass_does_not_prepare_or_publish_failed_qualification(self):
         with self.assertRaisesRegex(ValueError, "Qualification mismatch"):
@@ -1520,15 +1639,17 @@ class ReleaseGuards(unittest.TestCase):
                 create.assert_not_called()
 
     def test_publish_promotes_only_verified_stable_draft_to_latest(self):
-        for channel in ("testing", "stable"):
+        for version, channel in (("0.6.0", "testing"), ("0.6.0", "stable"), ("1.0.0", "testing"),
+                                 ("1.0.0", "stable"), ("1.0.1", "stable")):
             files, prepared = self.prepared_draft(channel)
+            prepared["tag_name"] = "v" + version
             published = dict(prepared, draft=False)
             responses = [prepared, published] + ([published] if channel == "stable" else [])
-            with self.subTest(channel=channel), patch.object(publisher, "current_latest", return_value=None), \
+            with self.subTest(version=version, channel=channel), patch.object(publisher, "current_latest", return_value=None), \
                     patch.object(publisher, "api", side_effect=responses) as api, \
                     patch.object(publisher, "check_tag") as tag, \
                     patch.object(publisher, "command") as command, patch.object(publisher, "create_draft") as create:
-                result = publisher.process_release("publish", files, COMMIT, "v0.6.0", "0.6.0",
+                result = publisher.process_release("publish", files, COMMIT, "v" + version, version,
                                                    "reviewed notes", self.root, channel=channel, draft_id="42")
             self.assertFalse(result["draft"])
             command.assert_called_once_with("gh", "api", f"repos/{publisher.REPO}/releases/42",
@@ -1537,7 +1658,7 @@ class ReleaseGuards(unittest.TestCase):
             self.assertEqual(payload, {"draft": False, "prerelease": channel == "testing",
                                        "make_latest": "true" if channel == "stable" else "false"})
             self.assertEqual(api.call_args.args[0], "releases/latest" if channel == "stable" else "releases/42")
-            tag.assert_called_with("v0.6.0", COMMIT, required=True)
+            tag.assert_called_with("v" + version, COMMIT, required=True)
             create.assert_not_called()
 
     def test_latest_lookup_distinguishes_first_release_from_api_failure(self):

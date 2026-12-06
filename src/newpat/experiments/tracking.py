@@ -305,11 +305,12 @@ def read_run_status(run_dir: Path, metadata: dict | None = None) -> str:
 
 @dataclass(frozen=True)
 class RunOutcome:
-    """Persisted outcome after the command and client-side checks finish."""
+    """Terminal outcome, including an explicit diagnostic if the record was not saved."""
 
     run_dir: Path
     run_id: str
     status: str
+    persistence_error: str | None = None
 
 
 class RunRecord:

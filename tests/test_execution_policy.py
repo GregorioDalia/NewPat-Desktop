@@ -1,7 +1,9 @@
 import hashlib
 import io
 import json
+import math
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -27,11 +29,40 @@ class ExecutionPolicyTests(unittest.TestCase):
         self.runner = DockerComposeRunner(self.layout, transport=DockerTransport(), dry_run=True)
 
     def test_options_reject_invalid_budgets(self):
-        for options in ({"cpus": float("nan")}, {"cpus": True}, {"cpus": 0},
+        for options in ({"cpus": float("nan")}, {"cpus": float("inf")}, {"cpus": True}, {"cpus": 0},
+                        {"cpus": 1e-10}, {"cpus": math.nextafter(((2**63 - 1) // 100_000) / 1e9, math.inf)},
+                        {"memory_mb": 2**43}, {"memory_mb": 10**500},
                         {"memory_mb": -1}, {"memory_mb": 128.5}, {"pids_limit": 0},
                         {"input_hashes": "cached"}, {"input_hashes": []}, {"cpus": 10 ** 500}):
             with self.subTest(options=options), self.assertRaises(ValidationError):
                 ExecutionOptions(**options)
+
+    def test_large_manual_limits_survive_the_compose_and_r_interfaces(self):
+        memory = 2**43 - 1
+        workers = 2**31 - 1
+        cpus = ((2**63 - 1) // 100_000) / 1e9
+        options = ExecutionOptions(cpus=cpus, memory_mb=memory, max_workers=workers,
+                                   dnp_pileup_workers=workers, dnp_r_workers=workers)
+        self.runner.options = options
+        run = self.layout.new_run_dir("test", "large-budget")
+        with redirect_stdout(io.StringIO()), self.runner.record_run(
+                run, workflow="dnp-call", inputs=[], parameters={}, bundled_workflow="dnp-call"):
+            self.runner.run(["python3", "engine"])
+        service = json.loads((run / "work" / "engine-compose.json").read_text())["services"]["scientific"]
+        self.assertEqual(service["mem_limit"], memory * 2**20)
+        self.assertEqual(service["memswap_limit"], service["mem_limit"])
+        self.assertEqual(service["cpus"], cpus)
+        # Compose 5.6.1 converts its float32 CPU value to nanocpus. Engine
+        # 29.9.2 then multiplies by its CFS period in signed 64-bit arithmetic.
+        def float32(value):
+            return struct.unpack("f", struct.pack("f", value))[0]
+        nanos = int(float32(float32(service["cpus"]) * 1e9))
+        self.assertLessEqual(nanos * 100_000, 2**63 - 1)
+        self.assertEqual(json.loads((run / "run.json").read_text())["execution_options"], options.as_dict())
+        env = service["environment"]
+        self.assertEqual([env["NEWPAT_" + field] for field in ("MAX_WORKERS", "DNP_PILEUP_WORKERS", "DNP_R_WORKERS")],
+                         [str(workers)] * 3)
+        self.assertEqual(env["NEWPAT_MEMORY_LIMIT_MIB"], str(memory))
 
     def test_optional_budgets_are_preserved_in_compose_and_run_record(self):
         options = ExecutionOptions(input_hashes="full", cpus=1.5, memory_mb=512, pids_limit=256)

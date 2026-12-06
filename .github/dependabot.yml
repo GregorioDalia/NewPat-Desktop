@@ -10,11 +10,14 @@ updates:
       actions:
         patterns: ['*']
   - package-ecosystem: pip
-    directory: /.github
+    directories:
+      - /
+      - /.github
     schedule:
       interval: weekly
       day: monday
     open-pull-requests-limit: 3
     groups:
       quality-tools:
-        patterns: ['ruff', 'coverage']
+        group-by: dependency-name
+        patterns: ['ruff', 'coverage', 'pytest']

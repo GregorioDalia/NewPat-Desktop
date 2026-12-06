@@ -22,7 +22,7 @@ from newpat.validation.files import (
 )
 from newpat_scientific.cpi import normalize_pairs
 from newpat_scientific.files import (
-    detect_marker_type, require_count_input, require_population_frequencies,
+    alignment_index_suffixes, alignment_suffix, detect_marker_type, require_count_input, require_population_frequencies,
 )
 from newpat_scientific.panels import read_position_panel
 from newpat.scientific_options import normalize_config, effective_config
@@ -30,11 +30,16 @@ from newpat_scientific.plan import validate_plan
 
 
 def _bind_bam(mounts: InputMounts, bam: Path, target: PurePosixPath) -> list[Path]:
+    if alignment_suffix(bam) == ".cram":
+        with bam.open("rb") as stream:
+            header = stream.read(26)
+        if len(header) != 26 or header[:4] != b"CRAM":
+            raise ValidationError(f"{bam.name}: intestazione CRAM mancante o incompleta.")
     mounts.bind_file(bam, target=target)
     inputs = [bam]
-    # These workflows use mpileup -l without -r: BAM indexes are optional.
-    # Include an available standard index without requiring or creating one.
-    for suffix in (".bai", ".csi"):
+    # Keep optional source indexes in the experiment input record.
+    # Scientific callers build their own indexes when they need regional reads.
+    for suffix in alignment_index_suffixes(bam):
         for candidate in (Path(str(bam) + suffix), bam.with_suffix(suffix)):
             if candidate.is_file():
                 index = candidate.resolve()
@@ -232,10 +237,9 @@ class Workflows:
             input_files.append(source_list)
         samples = []
         for number, path in enumerate(checked, 1):
-            # Upstream derives IDs with an unanchored .bam regex and uses shell
-            # arguments without quoting. Stable safe aliases avoid both problems.
+            # Keep stable file stems for the native caller and preserve the alignment format.
             sample_id = f"sample_{number:04d}"
-            target = INPUT_ROOT / "bams" / f"{sample_id}.bam"
+            target = INPUT_ROOT / "bams" / f"{sample_id}{alignment_suffix(path)}"
             input_files.extend(_bind_bam(mounts, path, target))
             samples.append({"sample_id": sample_id, "original_path": str(path),
                             "container_path": str(target)})
@@ -301,7 +305,7 @@ class Workflows:
         samples = []
         for number, path in enumerate(checked, 1):
             sample_id = f"sample_{number:04d}"
-            target = INPUT_ROOT / "bams" / f"{sample_id}.bam"
+            target = INPUT_ROOT / "bams" / f"{sample_id}{alignment_suffix(path)}"
             input_files.extend(_bind_bam(mounts, path, target))
             samples.append({"sample_id": sample_id, "original_path": str(path),
                             "container_path": str(target)})
@@ -430,7 +434,7 @@ class Workflows:
         samples = []
         for number, path in enumerate(checked, 1):
             sample_id = f"sample_{number:04d}"
-            target = INPUT_ROOT / "bams" / f"{sample_id}.bam"
+            target = INPUT_ROOT / "bams" / f"{sample_id}{alignment_suffix(path)}"
             input_files.extend(_bind_bam(mounts, path, target))
             samples.append({"sample_id": sample_id, "original_path": str(path),
                             "container_path": str(target), "role": roles[sample_id]})
@@ -533,7 +537,7 @@ class Workflows:
         for number, path in enumerate(checked, 1):
             identifier = f"sample_{number:04d}"
             target = INPUT_ROOT / ("bams" if mode == "bam" else "pileups") / (
-                f"{identifier}.bam" if mode == "bam" else f"{identifier}.txt")
+                f"{identifier}{alignment_suffix(path)}" if mode == "bam" else f"{identifier}.txt")
             if mode == "bam":
                 input_files.extend(_bind_bam(mounts, path, target))
             else:
@@ -588,7 +592,7 @@ class Workflows:
         pileup_path = None
         if bam is not None:
             bam = require_file(bam, "BAM")
-            bam_path = INPUT_ROOT / "bam" / "sample.bam"
+            bam_path = INPUT_ROOT / "bam" / ("sample" + alignment_suffix(bam))
             input_files.extend(_bind_bam(mounts, bam, bam_path))
             reference_path, reference_inputs = _bind_reference(mounts, reference)
             input_files.extend(reference_inputs)
@@ -653,6 +657,8 @@ class Workflows:
         names = set()
         for input_path in selected:
             checked = require_file(input_path, "Tabella di conteggi SNP o DNP")
+            if any(checked.samefile(previous) for previous in checked_inputs):
+                raise ValidationError("La stessa tabella di conteggi compare più volte in Contamination.")
             require_contamination_input(checked)
             name = (checked.stem + ".txt").casefold()
             if name in names:

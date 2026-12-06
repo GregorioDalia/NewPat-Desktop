@@ -92,7 +92,7 @@ def prepare_cpi_fixtures(layout):
                 writer.writerows(rows)
             return {"path": relative, "sha256": hashlib.sha256(target.read_bytes()).hexdigest()}
         if module == "cpi":
-            write_table("output/Summary_FetalFraction_CPI.csv",
+            summary = write_table("output/Summary_FetalFraction_CPI.csv",
                 ["Pair", "Median_fetal_fraction_percent", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
                 [[native, "6", "0.602", "10", "9"]])
             write_json(run / "output/scientific-settings.json", {"schema_version": 1, "workflow": "cpi",
@@ -105,7 +105,7 @@ def prepare_cpi_fixtures(layout):
             artifacts = {"cpi-pairs": [{"pair": "M:F", "native_pair": native,
                 "mother": {"sample": "M"}, "father": {"sample": "F"}, "curves": [{**curve, "cutoff": None}]}]}
         else:
-            write_table("output/Summary_Postnatal_CPI.txt", [
+            summary = write_table("output/Summary_Postnatal_CPI.txt", [
                 "Trio", "Marker_type", "N_sites", "N_hom_hom", "N_hom_het", "N_het_hom", "N_het_het",
                 "Matching_sites", "Mismatching_sites", "No_obligatory_allele_sites", "Maternal_incompatible_sites",
                 "Log10_CPI", "CPI", "Mismatch_probability", "Min_coverage", "Include_hom_hom", "Include_hom_het",
@@ -119,8 +119,10 @@ def prepare_cpi_fixtures(layout):
                 [["1", 100, 101, "eligible", "hom_hom", 10],
                  ["1", 200, 201, "quality_filter", "NA", "NA"]])
             artifacts = {"cpin-trios": [{"trio": "family", "native_trio": native, "sites": sites}]}
+        settings = "output/scientific-settings.json"
         write_json(run / "work/scientific-validation.json", {"schema_version": 1, "workflow": module,
-            "status": "passed", "artifacts": artifacts})
+            "status": "passed", "artifacts": {"summary": summary, **artifacts,
+                "scientific-settings": {"path": settings, "sha256": hashlib.sha256((run / settings).read_bytes()).hexdigest()}}})
         preserved.extend(path for path in run.rglob("*") if path.is_file())
     return preserved
 
@@ -467,9 +469,9 @@ def fetal_option_help(page):
 def verify_fetal_sex_form(page, probe, picker, check, directory):
     page.locator('nav [data-view="new"]').click()
     for language, label, options, marker_question in (
-        ("en", "Input files", ["BAM or pileup files", "Calling tables", "Mixed inputs"],
+        ("en", "Input files", ["BAM, CRAM or pileup files", "Calling tables", "Mixed inputs"],
          "Which markers do you want to analyse?"),
-        ("it", "File di input", ["File BAM o pileup", "Tabelle di calling", "Input misti"],
+        ("it", "File di input", ["File BAM, CRAM o pileup", "Tabelle di calling", "Input misti"],
          "Quali marcatori vuoi analizzare?"),
     ):
         page.locator(".language-picker label[lang=" + language + "]").click()
@@ -876,7 +878,10 @@ def run_verification(report_path, executable):
                 page.locator('[data-action="igv-load"]').click()
                 probe.wait("window.NewPatApp.state.igv.loaded")
                 discovered = probe.evaluate("({reference:NewPatApp.state.igv.reference,tracks:NewPatApp.state.igv.tracks})")
-                check(discovered["reference"]["index"].endswith(".fa.fai") and discovered["tracks"][0]["index"].endswith(".bam.bai"), "Reference and BAM indices discovered through actual backend")
+                check(discovered["reference"]["index"] == selection["reference"]["index"] and
+                      discovered["tracks"][0]["path"] == selection["tracks"][0]["path"] and
+                      discovered["tracks"][0]["index"] == "",
+                      "The viewer keeps the selected FASTA index and opens the complete BAM independently of its sidecar")
                 check(page.locator('#igv-chromosome').input_value() == "all", "Initial custom navigation shows whole-genome overview")
                 check(probe.evaluate("() => {const root=document.querySelector('#igv-container').firstElementChild?.shadowRoot;const location=root?.querySelector('.igv-navbar-genomic-location'),zoom=root?.querySelector('[class^=igv-zoom-widget]');return !!location&&!!zoom&&[location,zoom].every(n=>getComputedStyle(n).display==='none')}"), "Duplicate native locus controls are hidden")
                 check(page.get_by_text("Select Tracks", exact=True).is_visible(), "IGV track display tools remain available")

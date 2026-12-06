@@ -3,19 +3,17 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
-import errno
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import subprocess
-import threading
 import time
 import uuid
 
 from newpat.errors import RuntimeExecutionError, ValidationError
-from newpat.experiments.runner import DockerComposeRunner, PLAN_WORKFLOWS
+from newpat.experiments.runner import DockerComposeRunner
 from newpat.preferences import settings_file_lock
 from newpat.processes import background_process_options
 from newpat.resources import ResourceLockBusy, fixed_execution_budget, resource_file_lock
@@ -101,7 +99,7 @@ class DesktopAdmission:
         path.with_suffix(".tmp").unlink(missing_ok=True)
 
     @contextmanager
-    def registration(self):
+    def registration(self, options=None):
         """Register before input hashing. OS releases the owner lock on a crash."""
         owner = self.path.with_suffix(".owner")
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -110,7 +108,10 @@ class DesktopAdmission:
                 with settings_file_lock(self.guard):
                     if self.path.exists():
                         raise ValidationError("Identificativo di esperimento già registrato.")
-                    self._write(self.path, {"state": "preparing"})
+                    ticket = {"state": "preparing"}
+                    if options is not None:
+                        ticket.update(requested_cpus=options.cpus, requested_memory_mib=options.memory_mb)
+                    self._write(self.path, ticket)
                 try:
                     yield
                 finally:
@@ -131,13 +132,9 @@ class DesktopAdmission:
         except ResourceLockBusy:
             return True
 
-    def _check_orphans(self, paths, now, runtime_idle, *, computing=False):
-        # Probe outside the registry lock; require two spaced idle observations
-        # so a crashed caller's in-flight Docker create can become visible.
-        if computing and paths:
-            # Shutdown joins the observer. Limit each pass to one runtime probe
-            # and rotate stale tickets even if the oldest container stays alive.
-            paths = (min(paths, key=lambda p: self._orphan_checks.get(p, (-math.inf, False))[0]),)
+    def _check_orphans(self, paths, now, runtime_idle):
+        # A dead client can still have a running container. Two spaced idle
+        # observations cover Docker creates already underway when it exited.
         for path in paths:
             checked, previously_idle = self._orphan_checks.get(path, (None, False))
             if checked is not None and now - checked < 2:
@@ -146,8 +143,6 @@ class DesktopAdmission:
                 idle = runtime_idle(path.stem)
             except (OSError, RuntimeExecutionError):
                 self._orphan_checks[path] = (now, False)
-                if computing:
-                    continue  # Keep the orphan's charge and the current calculation's budget.
                 raise
             self._orphan_checks[path] = (now, idle)
             if previously_idle and idle:
@@ -196,125 +191,6 @@ class DesktopAdmission:
         self._check_orphans(orphans, now, runtime_idle)
         return None
 
-    def boundary_allocation(self, cpus, memory, options, *, commit=False, queued=0, runtime_idle=None):
-        """Preview, or reserve after engine acknowledgement, the next step's quota."""
-        orphans = []
-        with settings_file_lock(self.guard):
-            mine = json.loads(self.path.read_text(encoding="utf-8"))
-            if mine["state"] != "running":
-                raise ValidationError("Nessuna quota attiva per questo esperimento.")
-            current = Allocation(mine["cpus"], mine["memory_mib"], mine["participants"])
-            running, waiting = [], []
-            for path in self.directory.glob("*.json"):
-                if path != self.path:
-                    row = json.loads(path.read_text(encoding="utf-8"))
-                    if row["state"] == "running":
-                        running.append(row)
-                        if runtime_idle is not None and not self._has_owner(path):
-                            orphans.append(path)
-                    elif self._has_owner(path):
-                        waiting.append(row)
-                    else:
-                        self._remove(path)
-            planned = _allocate(cpus, memory, options, running, 1 + len(waiting) + queued, waiting)
-            if (planned is None or planned.cpus is None or current.cpus is None
-                    or (planned.cpus, planned.memory_mib) == (current.cpus, current.memory_mib)):
-                planned = current if commit else None
-            elif commit:
-                self._write(self.path, {"state": "running", "cpus": planned.cpus,
-                                        "memory_mib": planned.memory_mib, "participants": planned.participants})
-        if orphans:
-            self._check_orphans(orphans, time.monotonic(), runtime_idle, computing=True)
-        return planned
-
-
-class DesktopStepScheduler:
-    """Exchange resource budgets only while the engine is between scientific groups."""
-
-    interface = "step-budget-v1"
-
-    def __init__(self, admission, directory, snapshot, options, *, queued=lambda: 0, runtime_idle=None):
-        self.admission = admission
-        self.directory = directory
-        self.snapshot = snapshot
-        self.options = options
-        self.queued = queued
-        self.runtime_idle = runtime_idle
-        capacity = fixed_execution_budget(snapshot)
-        self.cpus = capacity["cpu_limit"]
-        self.memory = capacity["memory_capacity_mib"]
-        self.token = None
-        self._last_signature = None
-        self._last_check = 0.0
-
-    def _publish(self, name, message):
-        # A bind mount may briefly deny a replacement while the previous
-        # message is open on the other side of the Windows or macOS VM.
-        for delay in (0.025, 0.05, 0.1, 0.2, 0.4, None):
-            try:
-                self.admission._write(self.directory / name, message)
-                return
-            except OSError as exc:
-                busy = exc.errno in {errno.EACCES, errno.EPERM, errno.EBUSY} or getattr(exc, "winerror", 0) in {32, 33}
-                if delay is None or not busy:
-                    raise
-                time.sleep(delay)
-
-    def poll(self):
-        if self.token is None:
-            # Atomic ticket replacements change this directory's timestamp. A
-            # periodic full check also covers coarser Windows timestamp updates.
-            queued = self.queued()
-            signature = (self.admission.directory.stat().st_mtime_ns, queued)
-            now = time.monotonic()
-            if self._last_signature == signature and now - self._last_check < 2:
-                return
-            self._last_signature, self._last_check = signature, now
-            proposal = self.admission.boundary_allocation(self.cpus, self.memory, self.options, queued=queued,
-                                                        runtime_idle=self.runtime_idle)
-            if proposal is not None:
-                self.token = uuid.uuid4().hex
-                self._publish("request.json", {"interface": self.interface, "token": self.token})
-            return
-        try:
-            ack = json.loads((self.directory / "ack.json").read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return
-        if not isinstance(ack, dict) or ack.get("token") != self.token or ack.get("interface") != self.interface:
-            return
-        # The acknowledgement promises that no scientific children are running.
-        # Re-evaluate under the same lock as new entrants before issuing a grant.
-        assigned = self.admission.boundary_allocation(self.cpus, self.memory, self.options,
-                                                      commit=True, queued=self.queued())
-        effective = replace(self.options, cpus=assigned.cpus, memory_mb=assigned.memory_mib)
-        budget = fixed_execution_budget(self.snapshot, effective)
-        budget["basis"] = "assigned-capacity-at-step-boundary"
-        grant = {"interface": self.interface, "token": self.token, "budget": budget}
-        with (self.directory / "grants.jsonl").open("a", encoding="utf-8") as journal:
-            journal.write(json.dumps(grant, allow_nan=False) + "\n")
-        self._publish("grant.json", grant)
-        self.token = None
-
-    @contextmanager
-    def observing(self, on_error):
-        stopped = threading.Event()
-        def observe():
-            try:
-                while not stopped.is_set():
-                    self.poll()
-                    stopped.wait(0.15)
-            except Exception as exc:
-                # An unacknowledged engine retains its previous quota. Once it
-                # has acknowledged it will fail safely on its bounded timeout.
-                on_error(exc)
-        watcher = threading.Thread(target=observe, name="newpat-step-budget", daemon=True)
-        watcher.start()
-        try:
-            yield
-        finally:
-            stopped.set()
-            watcher.join()
-
 
 class CoordinatedComposeRunner(DockerComposeRunner):
     """Register CLI and GUI experiments in the same per-runtime admission queue."""
@@ -323,7 +199,6 @@ class CoordinatedComposeRunner(DockerComposeRunner):
                  language="it", **kwargs):
         super().__init__(*args, **kwargs)
         self._admission = None
-        self._step_scheduler = None
         self._queued_siblings = queued_siblings
         self._after_admission = after_admission
         self._scheduling_language = language
@@ -362,38 +237,19 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         if previous is None and not self.dry_run:
             self._admission = DesktopAdmission(self._transport.metadata, uuid.uuid4().hex)
         try:
-            registration = nullcontext() if self.dry_run else self._admission.registration()
+            registration = nullcontext() if self.dry_run else self._admission.registration(requested)
             with registration, super().record_run(*args, **kwargs) as record:
                 yield record
         finally:
             # A wizard can reuse this runner for several experiments. A prior
             # allocation must not become a user limit or an orphan's identity.
             self.options = requested
-            self._step_scheduler = None
             self._admission = previous
 
     def _wait_for_admission(self, first_wait):
         if first_wait:
             self._write("In attesa delle risorse condivise con gli altri esperimenti.\n")
         time.sleep(0.3)
-
-    def _describe_bundled_engine(self):
-        self._step_scheduler = None
-        result = super()._describe_bundled_engine()
-        if (self._bundled_workflow in PLAN_WORKFLOWS and self._record is not None
-                and result.get("desktop_scheduling") == DesktopStepScheduler.interface):
-            data = self._record.data
-            assigned = data["concurrent_execution"]
-            if assigned["assigned_cpus"] is not None and assigned["assigned_memory_mib"] is not None:
-                directory = self._record.run_dir / "work" / "desktop-scheduling"
-                directory.mkdir()
-                self._step_scheduler = DesktopStepScheduler(
-                    self._admission, directory, data["resource_snapshot"], self.options,
-                    queued=self._queued_siblings, runtime_idle=self._project_idle,
-                )
-                assigned["step_scheduling"] = {"interface": DesktopStepScheduler.interface,
-                                               "grants": "work/desktop-scheduling/grants.jsonl"}
-        return result
 
     def _record_resource_snapshot(self):
         super()._record_resource_snapshot()
@@ -416,7 +272,8 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         self._after_admission()
         if allocation.participants > 1:
             self.options = replace(requested, cpus=allocation.cpus, memory_mb=allocation.memory_mib)
-        data["concurrent_execution"] = {"participants_at_admission": allocation.participants,
+        data["concurrent_execution"] = {"policy": "fixed-at-admission",
+                                        "participants_at_admission": allocation.participants,
                                         "requested_options": requested.as_dict(),
                                         "assigned_cpus": allocation.cpus,
                                         "assigned_memory_mib": allocation.memory_mib,
@@ -431,16 +288,8 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         self._record.save()
 
     def run(self, *args, **kwargs):
-        observer = nullcontext()
-        if self._step_scheduler is not None:
-            def report_error(exc):
-                prefix = ("Desktop step scheduling interrupted" if self._scheduling_language == "en"
-                          else "Coordinamento delle risorse tra i passi interrotto")
-                self._write(f"{prefix}: {exc}\n")
-            observer = self._step_scheduler.observing(report_error)
         try:
-            with observer:
-                return super().run(*args, **kwargs)
+            return super().run(*args, **kwargs)
         finally:
             if self._admission is not None and self._record is not None and self._record.data.get("commands"):
                 stage = self._record.data["commands"][-1]

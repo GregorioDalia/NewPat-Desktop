@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from contextlib import nullcontext, redirect_stdout
 import io
 import json
@@ -79,6 +81,19 @@ class RunRecoveryTests(unittest.TestCase):
         self.assertEqual(output.read_text(), "retain")
         self.assertEqual(len(json.loads((self.run / "recovery.json").read_text())["observations"]), 1)
         self.assertIsNone(self.runner._bundled_workflow)
+
+    def test_simultaneous_recoveries_preserve_both_observations(self):
+        simultaneous = Barrier(2)
+        def stop(identifier):
+            simultaneous.wait(timeout=5)
+            return {"status": "stopped", "id": identifier}
+        runners = [DockerComposeRunner(self.layout, transport=DockerTransport()) for _ in range(2)]
+        with patch("newpat.experiments.recovery.subprocess.run", return_value=self.answer()), \
+                patch.object(DockerComposeRunner, "_stop_container", side_effect=stop), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            reports = list(pool.map(lambda runner: runner.reconcile_run(self.run, stop=True), runners))
+        recorded = json.loads((self.run / "recovery.json").read_text())["observations"]
+        self.assertCountEqual(recorded, reports)
 
     def test_cli_reports_partial_cleanup_when_stop_succeeds_but_removal_fails(self):
         output = io.StringIO()

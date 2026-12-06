@@ -4,6 +4,7 @@ import ast
 import io
 from pathlib import Path
 import re
+import tomllib
 import unittest
 
 import check_native_r
@@ -126,6 +127,19 @@ class REquivalenceCI(unittest.TestCase):
         self.assertIn('"-m", "pytest", "tests"', (ROOT / ".github/scripts/check_macos.py").read_text())
         self.assertIn('"-r", ".github/quality-requirements.txt"', (ROOT / ".github/scripts/check_macos.py").read_text())
         self.assertIn("pytest==", (ROOT / ".github/quality-requirements.txt").read_text())
+
+    def test_quality_version_updates_cover_both_python_manifests(self):
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+        extras = project["project"]["optional-dependencies"]["dev"]
+        pins = set((ROOT / ".github/quality-requirements.txt").read_text().splitlines())
+        # Exact local pins and their CI versions must move in the same change.
+        self.assertTrue({requirement for requirement in extras if "==" in requirement} <= pins)
+        config = (ROOT / ".github/dependabot.yml").read_text().split("package-ecosystem: pip", 1)[1]
+        self.assertRegex(config, r"(?m)^    directories:\s*\n      - /\s*\n      - /\.github$")
+        self.assertRegex(config, r"(?m)^        group-by: dependency-name$")
+        patterns = ast.literal_eval(re.search(r"(?m)^        patterns: (\[.*\])$", config)[1])
+        shared = {re.match(r"[\w.-]+", dep)[0] for dep in extras} & {pin.split("==")[0] for pin in pins}
+        self.assertTrue(shared <= set(patterns))
 
     def test_ci_and_installer_build_require_equivalence_in_the_tested_image(self):
         for name, identifier in (("ci.yml", "scientific"),

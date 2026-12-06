@@ -1,0 +1,364 @@
+"""DNP acquisition must reproduce a scan of the current BAMs, regardless of external sidecars."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from newpat_scientific.dnp_pileup import generate_pileup
+from newpat_scientific.settings import settings_context
+
+from native_engine_helpers import execute_workflow
+from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
+from test_native_r_edge_cases import HELPERS, table
+
+
+def samtools(*args):
+    return subprocess.run(["samtools", *map(str, args)], check=True, capture_output=True).stdout
+
+
+def write_chimeric_fixture(root, contigs=("chr2", "chr1")):
+    """One template has a supplementary R1 on the contig preceding its primary pair."""
+    prefix = ("GGTTTGTGCACAGATTCACTTCCTCCCCATACTGTTCAAGTTATAAGAAGTAGTATGATACAGTATTAAACCGCTAGTGTC"
+              "CCCGAGACTCCAGCCCCTACATCTTAGTGTCACCCCAGGCACATCCCCAAGCTATGGCCGCAGTATCCGTCCAGCGACTCTT"
+              "ACGGGTGTAGTCACATCGAACTGATAAAGAAAGGAGTAGCAGGTAGGCGTATTGGTGATTGCGTCGTGATAACAAACGA")
+    sequence = prefix + "A" * 1_000_100
+    reference = root / "chimeric.fa"
+    reference.write_text("".join(f">{name}\n{sequence}\n" for name in contigs))
+    samtools("faidx", reference)
+    supplementary, primary = contigs
+    r1 = prefix[50:65] + prefix[17:102]
+    r2 = prefix[29:104]
+    # The first 15 R1 bases map to the first contig, the remaining 85 to
+    # the second. Its primary mate and all mate coordinates remain unchanged.
+    sam = root / "chimeric.sam"
+    sam.write_text("@HD\tVN:1.6\tSO:coordinate\n"
+                   + "".join(f"@SQ\tSN:{c}\tLN:{len(sequence)}\n" for c in contigs)
+                   + f"template\t2147\t{supplementary}\t51\t60\t15M85S\t{primary}\t30\t0\t"
+                     f"{r1}\t{'I' * len(r1)}\tSA:Z:{primary},18,+,15S85M,60,0;\n"
+                     f"template\t99\t{primary}\t18\t60\t15S85M\t=\t30\t87\t{r1}\t{'I' * len(r1)}\t"
+                     f"SA:Z:{supplementary},51,+,15M85S,60,0;\n"
+                     f"template\t147\t{primary}\t30\t60\t75M\t=\t18\t-87\t{r2}\t{'I' * len(r2)}\n")
+    bam = root / "sample_0001.bam"
+    samtools("view", "--no-PG", "-b", "-o", bam, sam)
+    return bam, reference, prefix
+
+
+@unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
+class NativeDnpIndexes(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="newpat-index-")))
+        self.inputs = self.root / "inputs"
+        self.inputs.mkdir()
+        # Dictionary order differs from lexical order. Reads span two disjoint BED
+        # windows per contig; the two long contigs also qualify for bounded -r I/O.
+        self.contigs = ("chr2", "chr1")
+        self.sequence = "ACGT" * 250_100
+        self.reference = self.inputs / "reference.fa"
+        self.reference.write_text("".join(f">{name}\n{self.sequence}\n" for name in self.contigs))
+        samtools("faidx", self.reference)
+        self.panel = self.inputs / "panel.tsv"
+        self.panel.write_text("".join(f"{name}\t{pos}\t{pos + 1}\tAC\tGT\n"
+                                      for name in self.contigs for pos in (41, 61)))
+        self.bed = self.inputs / "targets.bed"
+        self.bed.write_text("".join(f"{name}\t{pos - 2}\t{pos + 2}\n"
+                                    for name in self.contigs for pos in (41, 61)))
+        self.bams = [self.inputs / f"sample_{i:04d}.bam" for i in (1, 2)]
+        self.indexes = {}
+        for sample, bam in enumerate(self.bams):
+            self.write_bam(bam, sample, self.contigs[:1])
+            samtools("index", bam)
+            bai = Path(str(bam) + ".bai")
+            stale = bai.read_bytes()
+            self.write_bam(bam, sample, self.contigs)
+            # Demonstrate the failure independently of NewPat: a successful
+            # regional query using the old readable BAI silently loses chr1.
+            self.assertEqual(samtools("view", "-c", bam, "chr1").strip(), b"0")
+            self.assertEqual(samtools("view", "-c", bam).strip(), b"20")
+            bai.unlink()
+            samtools("index", bam)
+            self.indexes[bam] = (bai.read_bytes(), stale)
+            bai.unlink()
+
+    def write_bam(self, bam, sample, contigs, depth=10):
+        sam = self.root / "fixture.sam"
+        header = "@HD\tVN:1.6\tSO:coordinate\n" + "".join(
+            f"@SQ\tSN:{c}\tLN:{len(self.sequence)}\n" for c in self.contigs)
+        reads = []
+        for i, contig in enumerate(contigs):
+            sequence = list(self.sequence[19:99])
+            if i != sample:
+                for pos in (41, 61):
+                    sequence[pos - 20:pos - 18] = "GT"
+            for j in range(depth):
+                reads.append(f"{sample}_{contig}_{j}\t0\t{contig}\t20\t60\t80M\t*\t0\t0\t"
+                             f"{''.join(sequence)}\t{'I' * 80}\n")
+        sam.write_text(header + "".join(reads))
+        samtools("view", "--no-PG", "-b", "-o", bam, sam)
+
+    def set_indexes(self, states):
+        for bam, state in zip(self.bams, states, strict=True):
+            bai = Path(str(bam) + ".bai")
+            if state == "missing":
+                bai.unlink(missing_ok=True)
+                continue
+            current, stale = self.indexes[bam]
+            data = stale if state.startswith("stale") else b"invalid index" if state == "corrupt" else current
+            bai.write_bytes(data)
+            offset = {"older": -10, "stale-equal": 0}.get(state, 10)
+            stamp = bam.stat().st_mtime_ns + offset * 10**9
+            os.utime(bai, ns=(stamp, stamp))
+
+    def input_snapshot(self):
+        return {p.name: (hashlib.sha256(p.read_bytes()).digest(), p.stat().st_mtime_ns)
+                for p in self.inputs.iterdir()}
+
+    def sequential_oracle(self, *settings):
+        # Called before any index is installed, using a BED and no region query.
+        return samtools("mpileup", "-l", self.bed, "-f", self.reference, "--output-QNAME",
+                        "--no-output-ins", "--no-output-del", "--no-output-ends", *settings, *self.bams)
+
+    def acquire(self, name, budget, settings):
+        folder = self.root / name
+        folder.mkdir()
+        bamlist = folder / "inputs.txt"
+        bamlist.write_text("".join(f"{bam}\n" for bam in self.bams))
+        with settings_context("dnp-call", settings, folder):
+            result = generate_pileup(bamlist, self.bed, self.reference, folder / "result",
+                                     folder, folder / "evidence.json", budget=budget)
+        return (folder / "result").read_bytes(), result
+
+    def test_external_indexes_preserve_exact_joint_pileup_and_worker_budget(self):
+        baseline = self.sequential_oracle("-d", "0")
+        self.assertTrue(baseline)
+        layouts = (("current", "current"), ("older", "older"), ("stale-equal", "current"),
+                   ("stale-newer", "current"), ("corrupt", "current"), ("missing", "missing"),
+                   ("stale-newer", "missing"))
+        for mode, workers in (("serial", 1), ("auto", 2), ("unbudgeted", 1)):
+            for states in layouts:
+                with self.subTest(mode=mode, indexes=states):
+                    self.set_indexes(states)
+                    before = self.input_snapshot()
+                    budget = None if mode == "unbudgeted" else dict(
+                        mode=mode, workers=workers, verify_depth_limit=8000,
+                        acquisition_pool_budget_mib=512, memory_per_worker_mib=128)
+                    pileup, result = self.acquire(f"{mode}-{'-'.join(states)}", budget, {})
+                    self.assertEqual(pileup, baseline)
+                    self.assertEqual(self.input_snapshot(), before)
+                    if budget:
+                        self.assertEqual(result["parallel"]["workers"], workers)
+                    self.assertFalse(result["external_indexes_used"])
+                    self.assertEqual(result["index_access"],
+                                     "private-target-index" if workers == 2 else "sequential-scan")
+                    if workers == 2:
+                        regions = [p.get("region") for p in result["processes"] if p["stage"] == "mpileup-chromosome"]
+                        self.assertEqual(regions, ["{chr2}:40-63", "{chr1}:40-63"])
+
+    def test_target_projection_preserves_gapped_reads_overlap_handling_and_depth_caps(self):
+        # The input contains a pair overlapping both loci, a deletion at a
+        # target, and a spliced read skipping a target. BED filtering may drop
+        # off-target reads but must preserve the order and CIGAR of retained reads.
+        bam = self.bams[0]
+        self.bams = [bam]
+        sam = self.root / "gapped.sam"
+        header = samtools("view", "-H", "--no-PG", bam).decode()
+        with sam.open("w") as stream:
+            stream.write(header)
+            for c in self.contigs:
+                def read(name, pos, cigar, seq, flag=0, mate=None, template_length=0):
+                    stream.write(f"{c}_{name}\t{flag}\t{c}\t{pos}\t60\t{cigar}\t{'=' if mate else '*'}\t"
+                                 f"{mate or 0}\t{template_length}\t{seq}\t{'I' * len(seq)}\n")
+
+                read("off-target", 16, "23M", self.sequence[15:38])
+                read("mates", 18, "65M", self.sequence[17:82], 99, 30, 77)
+                read("deletion", 23, "14M7D48M", self.sequence[22:36] + self.sequence[43:91])
+                read("splice", 28, "14M28N30M", self.sequence[27:41] + self.sequence[69:99])
+                read("mates", 30, "65M", self.sequence[29:94], 147, 18, -77)
+        samtools("view", "--no-PG", "-b", "-o", bam, sam)
+        for label, flags, settings in (
+                ("default", ["-d", "0"], {}),
+                ("overlap-included", ["-d", "0", "-B", "-Q", "0", "-x"],
+                 {"baq": False, "min_base_quality": 0, "count_overlaps": True}),
+                ("depth-limited", ["-d", "2"], {"max_depth": 2})):
+            with self.subTest(profile=label):
+                expected = self.sequential_oracle(*flags)
+                self.assertIn(b"mates", expected)
+                if label == "overlap-included":
+                    self.assertIn(b"deletion", expected)
+                    self.assertIn(b"splice", expected)
+                    self.assertNotIn(b"off-target", expected)
+                actual, result = self.acquire(label, {"mode": "auto", "workers": 2}, settings)
+                self.assertEqual(result["index_access"], "private-target-index")
+                self.assertEqual(actual, expected)
+
+    def test_chimeric_template_preserves_sequential_overlap_counts_and_caller_result(self):
+        inputs = self.root / "chimeric"
+        inputs.mkdir()
+        bam, self.reference, sequence = write_chimeric_fixture(inputs, self.contigs)
+        self.bams = [bam]
+        self.panel = inputs / "panel.tsv"
+        with self.panel.open("w") as stream:
+            for c in self.contigs:
+                for pos in (41, 61):
+                    ref = sequence[pos - 1:pos + 1]
+                    stream.write(f"{c}\t{pos}\t{pos + 1}\t{ref}\t{'AC' if ref == 'GT' else 'GT'}\n")
+
+        expected = self.sequential_oracle("-d", "0")
+        expected_depth = {(r[0], int(r[1])): int(r[3]) for r in
+                          (line.split("\t") for line in expected.decode().splitlines())}
+        self.assertEqual(expected_depth[("chr1", 41)], 2)
+        for label, flags, settings, workers in (
+                ("suppress-overlaps", ["-d", "0"], {}, 1),
+                ("count-overlaps", ["-d", "0", "-x"], {"count_overlaps": True}, 2),
+                ("exclude-nonprimary", ["-d", "0", "--ff", "3844"], {"excluded_flags": 3844}, 2)):
+            with self.subTest(profile=label):
+                actual, result = self.acquire(label, {"mode": "auto", "workers": 2}, settings)
+                self.assertEqual(actual, self.sequential_oracle(*flags))
+                self.assertEqual(result["parallel"]["workers"], workers)
+                if workers == 1:
+                    self.assertEqual(result["index_access"], "private-target-scan")
+                    self.assertEqual(result["parallel"]["reason"], "paired-read-overlap")
+
+        # Compare actual tables and validation, including a non-zero native
+        # validation result on repeated QNAMEs for affected model versions.
+        outcomes = []
+        for mode in ("serial", "auto"):
+            folder = self.root / f"caller-{mode}"
+            run = execute_workflow(
+                "dnp-call", folder, panel=str(self.panel), reference=str(self.reference),
+                samples=[{"sample_id": bam.stem, "path": str(bam)}], parallel=mode == "auto", execution_mode=mode,
+                env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_MAX_WORKERS="2"))
+            self.assertEqual((folder / "mpileup.txt").read_bytes(), expected, mode)
+            output = folder / "output" / "individual_outputs" / f"full_output_{bam.stem}.txt"
+            outcomes.append((run.returncode, output.read_bytes()))
+        self.assertEqual(outcomes[0], outcomes[1])
+
+    def test_multisegment_primary_templates_keep_sequential_overlap_counts(self):
+        # SAM v1 permits interior segments (READ1 and READ2) or unknown
+        # segment order (neither). Every record here is a primary alignment.
+        bam = self.bams[0]
+        self.bams = [bam]
+        header = samtools("view", "-H", "--no-PG", bam).decode()
+        sam = self.root / "multisegment.sam"
+        for label, middle in (("ordered", 0xC0), ("unknown", 0)):
+            with self.subTest(ordering=label):
+                with sam.open("w") as stream:
+                    stream.write(header)
+                    for flag, contig, pos, next_contig, next_pos in (
+                            (67, "chr2", 51, "chr1", 18), (middle | 35, "chr1", 18, "=", 30),
+                            (middle | 19, "chr1", 30, "=", 35), (131, "chr1", 35, "chr2", 51)):
+                        seq = self.sequence[pos - 1:pos + 64]
+                        stream.write(f"linked\t{flag}\t{contig}\t{pos}\t60\t65M\t{next_contig}\t"
+                                     f"{next_pos}\t0\t{seq}\t{'I' * len(seq)}\n")
+                samtools("view", "--no-PG", "-b", "-o", bam, sam)
+                expected = self.sequential_oracle("-d", "0", "-B", "--ff", "3844")
+                self.assertIn(b"chr1\t41\tA\t3\t", expected)
+                actual, result = self.acquire(label, {"mode": "auto", "workers": 2},
+                                              {"baq": False, "excluded_flags": 3844})
+                self.assertEqual(actual, expected)
+                self.assertEqual(result["index_access"], "private-target-scan")
+                self.assertEqual(result["parallel"]["reason"], "paired-read-overlap")
+
+    def test_eight_chromosome_pileup_matches_serial_counts_and_genotypes(self):
+        # Only the host capacity is synthetic. The native caller, scheduling,
+        # private indexing, individual samtools processes and tables are real.
+        self.contigs = tuple(f"chr{i}" for i in range(8, 0, -1))
+        self.sequence = "ACGT" * 256
+        self.reference.write_text("".join(f">{name}\n{self.sequence}\n" for name in self.contigs))
+        samtools("faidx", self.reference)
+        self.panel.write_text("".join(f"{name}\t{p}\t{p+1}\tAC\tGT\n"
+                                     for name in self.contigs for p in (41, 61)))
+        self.bed.write_text("".join(f"{name}\t{p-2}\t{p+2}\n"
+                                   for name in self.contigs for p in (41, 61)))
+        self.bams = self.bams[:1]
+        bam = self.bams[0]
+        self.write_bam(bam, 0, self.contigs, depth=1200)
+        expected = self.sequential_oracle("-d", "80")
+        helper = self.root / "capacity.R"
+        helper.write_text(
+            'source(Sys.getenv("NEWPAT_TEST_PARALLEL_SOURCE"))\n'
+            'capacity <- newpat_parallel_capacity()\n'
+            'capacity$cpu_limit <- capacity$worker_ceiling <- 12L\n'
+            'capacity$memory_capacity_mib <- 65536L\n'
+            'capacity$memory_budget_mib <- floor(0.8 * capacity$memory_capacity_mib)\n'
+            '.newpat_parallel_capacity_cache$value <- capacity\n')
+        tables = []
+        for mode, workers in (("serial", 1), ("auto", len(self.contigs))):
+            folder = self.root / mode
+            run = execute_workflow(
+                "dnp-call", folder, panel=str(self.panel), reference=str(self.reference),
+                samples=[{"sample_id": bam.stem, "path": str(bam)}], scientific_settings={"max_depth": 80},
+                parallel=True, execution_mode=mode, parallel_helper=helper,
+                env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_DNP_R_WORKERS="1",
+                         NEWPAT_MAX_WORKERS="", NEWPAT_DNP_PILEUP_WORKERS="", NEWPAT_PARALLEL_CHILD="",
+                         NEWPAT_TEST_PARALLEL_SOURCE=str(HELPERS / "parallel.R")))
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:] + run.stdout[-2000:])
+            decision = json.loads((folder / "work/dnp-pileup.json").read_text())
+            self.assertEqual(decision["parallel"]["workers"], workers)
+            if mode == "auto":
+                self.assertEqual(decision["index_access"], "private-target-index")
+                operated = [p for p in decision["processes"] if p["stage"] == "mpileup-chromosome"]
+                self.assertEqual([p["contig"] for p in operated], list(self.contigs))
+                self.assertTrue(all(p["returncode"] == 0 for p in operated))
+            self.assertEqual((folder / "mpileup.txt").read_bytes(), expected)
+            output = folder / "output" / "individual_outputs" / f"full_output_{bam.stem}.txt"
+            self.assertEqual(len(table(output)), 2 * len(self.contigs))
+            tables.append(output.read_bytes())
+        self.assertEqual(*tables)
+
+    def test_dnp_phase_worker_limits_preserve_joint_caller_outputs(self):
+        outputs = []
+        # The two limits are intentionally reversed in the second run. Host
+        # constraints may shrink either pool further, including to one worker.
+        for pileup, r_workers in ((1, 2), (2, 1)):
+            with self.subTest(pileup=pileup, r_workers=r_workers):
+                folder = self.root / f"capped-{pileup}-{r_workers}"
+                run = execute_workflow(
+                    "dnp-call", folder, panel=str(self.panel), reference=str(self.reference),
+                    samples=[{"sample_id": b.stem, "path": str(b)} for b in self.bams],
+                    parallel=True, execution_mode="auto",
+                    env=dict(os.environ, NEWPAT_DNP_BLOCK_LOCI="1",
+                             NEWPAT_DNP_PILEUP_WORKERS=str(pileup), NEWPAT_DNP_R_WORKERS=str(r_workers)))
+                self.assertEqual(run.returncode, 0, run.stderr[-2000:] + run.stdout[-2000:])
+                acquisition = json.loads((folder / "work/dnp-acquisition-budget.json").read_text())
+                blocks = json.loads((folder / "work/dnp-blocks.json").read_text())
+                applied = json.loads((folder / "work/dnp-pileup.json").read_text())["parallel"]
+                self.assertEqual(acquisition["max_workers"], pileup)
+                self.assertLessEqual(applied["workers"], pileup)
+                self.assertLessEqual(blocks["workers"], r_workers)
+                self.assertEqual(len(list((folder / "output/individual_outputs").glob("full_output_*"))), len(self.bams))
+                outputs.append([(folder / "output/individual_outputs" / f"full_output_{b.stem}.txt").read_bytes()
+                                for b in self.bams])
+        self.assertEqual(outputs[0], outputs[1])
+
+    def test_dnp_genotypes_match_sequential_reference_with_stale_and_mixed_indexes(self):
+        baseline = self.sequential_oracle("-d", "0", "-B")
+        expected_tables = []
+        for states in (("missing", "missing"), ("stale-equal", "current"), ("stale-newer", "missing")):
+            with self.subTest(indexes=states):
+                self.set_indexes(states)
+                before = self.input_snapshot()
+                folder = self.root / "-".join(states)
+                result = execute_workflow(
+                    "dnp-call", folder, panel=str(self.panel), reference=str(self.reference),
+                    samples=[{"sample_id": b.stem, "path": str(b)} for b in self.bams],
+                    parallel=False, scientific_settings={"baq": False},
+                    env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1"))
+                self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:])
+                self.assertEqual((folder / "mpileup.txt").read_bytes(), baseline)
+                self.assertEqual(self.input_snapshot(), before)
+                tables = []
+                for i, bam in enumerate(self.bams):
+                    path = folder / "output" / "individual_outputs" / f"full_output_{bam.stem}.txt"
+                    tables.append(path.read_bytes())
+                    actual = {(r["chr"], int(r["pos1"])): (r["N_REF"], r["N_ALT"], r["total_count"], r["GT"])
+                              for r in table(path)}
+                    self.assertEqual(actual, {(c, p): ("10", "0", "10", "0/0") if i == j
+                                              else ("0", "10", "10", "1/1")
+                                              for j, c in enumerate(self.contigs) for p in (41, 61)})
+                if not expected_tables:
+                    expected_tables = tables
+                self.assertEqual(tables, expected_tables)

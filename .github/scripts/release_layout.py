@@ -2,6 +2,18 @@
 import re
 
 
+def is_release_1_0(version):
+    """The shipped installers accept canonical numeric versions, including testing builds."""
+    return isinstance(version, str) and re.fullmatch(r"1\.0\.(?:0|[1-9][0-9]*)", version) is not None
+
+
+def gui_contract(version):
+    """Both supported GUI release lines retain the full desktop evidence contract."""
+    return is_release_1_0(version) or (
+        isinstance(version, str) and re.fullmatch(r"0\.9\.[0-9]+(?:(?:a|b|rc)[0-9]+)?", version) is not None
+    )
+
+
 def uses_newpat_layout(version):
     match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:(?:a|b|rc)\d+)?", version)
     if not match:

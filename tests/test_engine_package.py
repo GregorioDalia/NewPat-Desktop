@@ -81,7 +81,7 @@ class EnginePackageTests(unittest.TestCase):
             "output_workflows": ["dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex"],
             "snp_alleles": "uppercase-working-copy",
             "snp_model": "SNPcall-2.0", "snp_output_columns": 17,
-            "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt"],
+            "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt", "headerless-Y-chr-pos-ref-alt"],
         })
         hashes = metadata["preparation"]["file_sha256"]
         self.assertEqual(len(hashes), 1 + len(engine.PREPARATION_FILES) + len(engine.CATALOG_FILES))

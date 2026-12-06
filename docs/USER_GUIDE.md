@@ -51,7 +51,7 @@ Use the run's open-folder action to find an experiment if a custom directory was
 
 ### DNPcall
 
-For double-nucleotide polymorphism (DNP) calling, supply one or more aligned BAMs, the reference FASTA and a DNP panel. Use repeated `--bam` arguments or `--bamlist` with one file per line and no header. Give `--reference` the sequence file itself. Keep its matching `.fai` index next to it; BGZF-compressed FASTA also requires `.gzi`. A suitable BAM index enables indexed acquisition. An unindexed BAM can use the scanning path.
+For double-nucleotide polymorphism (DNP) calling, supply one or more BAM or CRAM alignments, the reference FASTA and a DNP panel. Use repeated `--bam` arguments or `--bamlist` with one file per line and no header. Give `--reference` the sequence file itself. Keep its matching `.fai` index next to it; BGZF-compressed FASTA also requires `.gzi`. For CRAM, select the local FASTA used when encoding the reads. NewPat supplies it to samtools for every decoding step, including target selection. BAM and CRAM can be mixed in one experiment. When several chromosomes can run in parallel, it selects reads overlapping the panel and builds temporary regional indices in its own scratch space. External alignment indexes are optional for calling. NewPat records adjacent BAI/CSI (BAM) or CRAI (CRAM) files when present. To view CRAM reads in IGV, provide the matching CRAI.
 
 The DNP panel contains five space- or tab-separated fields per line and no header: `chr pos1 pos2 REF ALT`. Use unique loci, adjacent positions (`pos1 >= 2` and `pos2 = pos1 + 1`) and two-base alleles made of A, C, G or T. Check that the BAM, reference and panel describe the same assembly and contigs.
 
@@ -61,13 +61,15 @@ The DNP panel contains five space- or tab-separated fields per line and no heade
 
 ### SNPcall
 
-For single-nucleotide polymorphism (SNP) calling, supply a SNP panel and either a BAM with its indexed reference or a single-sample pileup. The panel is tab-separated with headers `chr`, `pos`, `ref`, `alt`. It can also contain `pos`, `ref`, `alt` with a coordinate such as `chr1:1770788` in `pos`. Each coordinate must be unique, with distinct reference and alternate bases. The chromosome name excludes whitespace and colons. For the three-base window, positions range from 2 through 2147483646.
+For single-nucleotide polymorphism (SNP) calling, supply a SNP panel and either a BAM or CRAM alignment with its indexed local reference, or a single-sample pileup. The panel is tab-separated with headers `chr`, `pos`, `ref`, `alt`. It can also contain `pos`, `ref`, `alt` with a coordinate such as `chr1:1770788` in `pos`. A Y-only list may omit the header when its four fields are chromosome, position, reference and alternate base, in that order. Use the same chromosome spelling as in the BAM or pileup. Each coordinate must be unique, with distinct reference and alternate bases. The chromosome name excludes whitespace and colons. For the three-base window, positions range from 2 through 2147483646.
 
-Imported pileups are tab-separated, have no header and include QNAME (read names) in column seven. Their acquisition filters come from the command that generated them. For BAM input NewPat generates the pileup with read names. Both callers default to 2147483647 reads per BAM per position, passed to samtools 1.21 as `-d 0`.
+Import one pileup per sample. Use a tab-separated file with the same number of fields on every row, QNAME (read names) in column seven, and no header. NewPat accepts trailing fields when the layout identifies a single sample, for example `--output-extra FLAG` or `--output-extra FLAG,POS,MAPQ`. If NewPat reports an ambiguous layout, regenerate the pileup from one BAM with `samtools mpileup --output-QNAME` and omit extra fields. For multiple samples, generate each pileup from its own BAM and submit the files together using `workflow snp-batch`. Acquisition filters come from the command that generated the pileup. For BAM or CRAM input NewPat generates the pileup with read names. Both callers default to 2147483647 reads per BAM per position, passed to samtools as `-d 0`.
 
 ```powershell
 & $newpat snp-call --pileup ".\sample.pileup" --panel ".\snp-panel.tsv"
 ```
+
+SNPcall reads the selected alignment directly. For chromosome-level parallel processing it can index a temporary copy of the reads overlapping the panel.
 
 `SNPcall_output.txt` records coordinates and alleles, `N_REF`, `N_ALT`, `N_Other`, `total_count`, the REF fraction among REF and ALT counts, natural-log genotype likelihoods (`GL0`, `GL1`, `GL2`), the assigned genotype (`GT`), indel discard counts and ratios, and paired `combined_bases` and `combined_counts` fields. `GT` can be `NA` when informative observations are absent or the other-base filter fails.
 
@@ -80,6 +82,8 @@ Count tables need nonnegative integer `N_REF`, `N_ALT` and `N_Other` and unique 
 ```powershell
 & $newpat contamination --input ".\sample-counts.txt" --panel ".\dnp-panel.txt"
 ```
+
+In the desktop results and PDF, each prenatal CPI family shows the alleged father’s contamination estimate. Each postnatal trio shows its mother, alleged father and child. If a sample belongs to more than one selected family or analysis, its estimate is shown under each applicable role. Each marker branch uses its own family assignments. With Contamination alone, all selected samples remain available. The original per-sample tables are retained in the archive.
 
 ### Prenatal CPI
 
@@ -134,7 +138,7 @@ In this example the same two BAMs feed both callers. The DNP counts go to prenat
 
 Use `--pair ID MATERNAL_CFDNA FATHER` for prenatal CPI and `--trio ID MOTHER FATHER CHILD` for postnatal CPI. Assign the roles explicitly for each family. If both branches use a pair or trio, its sample IDs must be present in both. The shared `--analyses` option sets the downstream analyses for all selected branches; `--dnp-analyses` and `--snp-analyses` select individual branches. Each prenatal or postnatal CPI branch needs its corresponding frequencies.
 
-**Presets.** `workflow dnp-contamination`, `workflow dnp-cpi` and `workflow dnp-contamination-cpi` use the DNP counts for their downstream stages. An optional `--snp-panel` adds SNP calling on the same BAMs. `workflow snp-batch` accepts multiple BAMs (or a BAM list) or multiple existing pileups. Use `workflow analyze` for explicit sample IDs and branch-specific choices.
+**Presets.** `workflow dnp-contamination`, `workflow dnp-cpi` and `workflow dnp-contamination-cpi` use the DNP counts for their downstream stages. An optional `--snp-panel` adds SNP calling on the same BAMs. `workflow snp-batch` accepts multiple BAM or CRAM files (or a list of their paths) or multiple existing pileups. Use `workflow analyze` for explicit sample IDs and branch-specific choices.
 
 ```powershell
 & $newpat workflow dnp-contamination --bam ".\a.bam" --bam ".\b.bam" `
@@ -151,7 +155,9 @@ Choose the existing-tables option in the workflow or use `workflow analyze --cal
 
 ## Fetal sex from maternal cfDNA
 
-In the desktop wizard, choosing **Fetal sex** with a maternal cfDNA BAM automatically enables both DNP and SNP calling for the experiment. From the command line, run both callers on the same sample. Include autosomal and X loci in the DNP panel and Y loci in the SNP panel. With several BAMs, the ID after `--fetal-sex` selects the maternal one. NewPat reuses its counts for this estimate. Use X and Y markers previously validated for specificity.
+In the desktop wizard, choosing **Fetal sex** with a maternal cfDNA BAM or CRAM automatically enables both DNP and SNP calling for the experiment. From the command line, run both callers on the same sample. Include autosomal and X loci in the DNP panel and Y loci in the SNP panel. With several BAMs, the ID after `--fetal-sex` selects the maternal one. NewPat reuses its counts for this estimate. Use X and Y markers previously validated for specificity.
+
+For a site panel containing only chromosome Y, you can omit the header and supply four tab-separated columns in the order `chr`, `pos`, `ref`, `alt`. Use the chromosome spelling in your BAM and reference. Each position must be unique.
 
 ```powershell
 & $newpat workflow analyze --caller both --sample Mother ".\maternal.bam" `

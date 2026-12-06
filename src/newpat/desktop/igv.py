@@ -1,25 +1,25 @@
-"""Bounded, local-file validation for the desktop IGV viewer.
-
-This inspects indexes and alignment headers, never reads complete BAMs or
-recomputes scientific outputs. File type checks do not prove index freshness.
-"""
+"""Prepare verified local references, alignments and navigation for IGV."""
 from __future__ import annotations
 
 import gzip
 import hashlib
+import os
 from pathlib import Path
 import re
 import struct
+import zlib
 
+from .bam_tracks import BamTrackIndexes
 from newpat.errors import ValidationError
 from newpat.experiments.tracking import input_stat_snapshot
 
 
 class LocalIGV:
-    def __init__(self, register, *, language="it", register_reference=None):
+    def __init__(self, register, *, language="it", register_reference=None, bam_indexes=None):
         self.register = register
         self.register_reference = register_reference or (lambda path, **_: register(path))
         self.language = language
+        self.bam_indexes = bam_indexes if bam_indexes is not None else BamTrackIndexes()
 
     def text(self, italian, english):
         return english if self.language == "en" else italian
@@ -47,7 +47,7 @@ class LocalIGV:
             opener = gzip.open if compressed else open
             with opener(path, "rb") as stream:
                 return stream.read(size)
-        except (OSError, EOFError):
+        except (OSError, EOFError, zlib.error):
             self.fail(f"File non leggibile o incompleto: {path.name}.",
                       f"Unreadable or incomplete file: {path.name}.")
 
@@ -186,7 +186,7 @@ class LocalIGV:
                     seen.add(name)
                     references.append((name, length))
                 return references
-        except (OSError, EOFError, ValueError, struct.error):
+        except (OSError, EOFError, ValueError, zlib.error, struct.error):
             self.fail(f"Il file {path.name} non contiene un’intestazione BAM valida o è incompleto. Seleziona il BAM del campione, non il suo indice.",
                       f"{path.name} has an invalid or incomplete BAM header. Select the sample BAM file, not its index.")
 
@@ -290,8 +290,30 @@ class LocalIGV:
             fmt = str(item.get("format") or stem.rsplit(".", 1)[-1]).lower()
             if fmt not in formats:
                 self.fail(f"Formato della traccia non supportato: {path.name}.", f"Unsupported track format: {path.name}.")
+            if fmt == "bam":
+                if item.get("index") and Path(str(item["index"])).suffix.lower() not in {".bai", ".csi"}:
+                    self.fail("Per il BAM è previsto un indice BAI/CSI. Il FAI appartiene al riferimento FASTA.",
+                              "BAM tracks use a BAI/CSI index. FAI belongs to the FASTA reference.")
+                with path.open("rb") as guard:
+                    handle_identity = input_stat_snapshot(os.fstat(guard.fileno()))
+                    identity = input_stat_snapshot(path.stat())
+                    self.check_bam_reference(path, fasta, fai, lengths, targets=required_contigs,
+                                             exact_names=build in ("grch37", "grch38"))
+                    index = self.bam_indexes.prepare(path, identity, self.language)
+                    track = {"name": str(item.get("name") or path.name), "format": fmt, "type": "alignment",
+                             "url": self.register_reference(path, expected_identity=identity)["url"], "indexed": bool(index)}
+                    if index:
+                        track["indexURL"] = self.register_reference(index[0], expected_identity=index[1])["url"]
+                    if input_stat_snapshot(os.fstat(guard.fileno())) != handle_identity:
+                        self.fail("Il BAM è cambiato durante la preparazione di IGV.",
+                                  "The BAM changed while preparing IGV.")
+                prepared.append(track)
+                # A session stores original paths. Private resource paths and
+                # unrelated source sidecars must never be restored as trusted indexes.
+                sources["tracks"].append({"name": track["name"], "path": str(path), "format": fmt, "index": ""})
+                continue
             index = item.get("index")
-            suffixes = (".bai", ".csi") if fmt == "bam" else (".crai",) if fmt == "cram" else ()
+            suffixes = (".crai",) if fmt == "cram" else ()
             if not suffixes and path.name.lower().endswith((".gz", ".bgz")) and fmt in {"vcf", "bed", "gff", "gff3", "gtf"}:
                 suffixes = (".tbi", ".csi")
             if not index and suffixes:
@@ -314,16 +336,7 @@ class LocalIGV:
                 if len(header) != minimum or header[:4] != magic:
                     self.fail(f"Il file {index_path.name} non è un indice {index_path.suffix[1:].upper()} valido.",
                               f"{index_path.name} is not a valid {index_path.suffix[1:].upper()} index.")
-            if fmt == "bam":
-                count = self.check_bam_reference(path, fasta, fai, lengths, targets=required_contigs,
-                                                 exact_names=build in ("grch37", "grch38"))
-                if index_path and index_path.suffix.lower() == ".bai":
-                    header = self._prefix(index_path, 8)
-                    if (len(header) != 8 or struct.unpack("<i", header[4:])[0] != count
-                            or index_path.stat().st_size < 8 + 8 * count):
-                        self.fail("L’indice BAI non corrisponde al numero di cromosomi del BAM o è incompleto. Seleziona il suo indice o rigeneralo.",
-                                  "The BAI index does not match the BAM chromosome count or is incomplete. Select its matching index or regenerate it.")
-            elif fmt == "cram" and self._prefix(path) != b"CRAM":
+            if fmt == "cram" and self._prefix(path) != b"CRAM":
                 self.fail("La traccia selezionata non è un file CRAM valido.", "The selected track is not a valid CRAM file.")
             track = {"name": str(item.get("name") or path.name), "format": fmt, "type": formats[fmt],
                      "url": self.register(path)["url"], "indexed": bool(index_path)}

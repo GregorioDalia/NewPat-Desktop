@@ -1,6 +1,6 @@
 """Prepare a verified draft, or explicitly prepare and publish without rebuilding."""
 
-from release_layout import source_path
+from release_layout import gui_contract as requires_gui_contract, is_release_1_0, source_path
 
 import argparse
 import hashlib
@@ -84,12 +84,6 @@ def requires_macos(version):
 def sha256(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def requires_gui_contract(version):
-    """The reviewed 0.9 desktop line retains the complete 0.8.99 release gates."""
-    return bool(isinstance(version, str)
-                and re.fullmatch(r"0\.9\.[0-9]+(?:(?:a|b|rc)[0-9]+)?", version))
 
 
 def requires_gui_prerelease(version):
@@ -259,9 +253,9 @@ def verify_installation_profile(manifest, commit, read_source):
 def verify_rootfs_source(provenance, commit, read_source):
     require(isinstance(provenance, dict), "Invalid rootfs provenance")
     schema = provenance.get("schema_version")
-    require(schema is None or (type(schema) is int and schema in (1, 2)),
+    require(schema is None or (type(schema) is int and schema in (1, 2, 3)),
             "Unsupported rootfs provenance schema")
-    if schema == 2:
+    if schema in (2, 3):
         component = load_module("newpat_release_runtime_component", PROJECT / "installer/runtime/component.py")
         expected_sources = {
             name: hashlib.sha256(read_source(commit, f"installer/runtime/{name}")).hexdigest()
@@ -425,6 +419,8 @@ def prepare_installer_set(setup, runtime, linux, evidence, output, commit, accep
 def publication_channel(version, channel):
     """Release maturity is explicit; a numeric version is not proof of stability."""
     require(channel in {"stable", "testing"}, "Unknown publication channel")
+    if isinstance(version, str) and version.startswith("1.0."):
+        require(is_release_1_0(version), "The 1.0 installer requires a numeric version, including on testing")
     require(not requires_gui_prerelease(version) or channel == "testing",
             "GUI previews must use the testing publication channel")
     if channel == "stable":
@@ -634,7 +630,8 @@ def verify_desktop_installer(desktop, setup, package, staged_hashes, manifest, m
     return installer
 
 
-def prepare_assets(setup, runtime, output, commit, read_source=source_bytes, desktop=None):
+def verify_assets(setup, runtime, commit, read_source=source_bytes, desktop=None):
+    """Validate the release inputs in place and return their manifest, paths and digests."""
     manifest_bytes = (setup / MANIFEST).read_bytes()
     require(manifest_bytes == (runtime / MANIFEST).read_bytes(), "Installer/runtime manifests differ")
     manifest = json.loads(manifest_bytes)
@@ -707,6 +704,11 @@ def prepare_assets(setup, runtime, output, commit, read_source=source_bytes, des
                     if requires_desktop_installer(version) else portable)
         files[delivery.name] = delivery
         digests[delivery.name] = sha256(delivery)
+    return manifest, files, digests
+
+
+def prepare_assets(setup, runtime, output, commit, read_source=source_bytes, desktop=None):
+    manifest, files, digests = verify_assets(setup, runtime, commit, read_source, desktop)
     output.mkdir()
     for name, path in files.items():
         shutil.copyfile(path, output / name)
@@ -780,11 +782,32 @@ def current_latest():
         return None
 
 
+def download_build_artifacts(run_id, destination, names, *, verifying_public=False):
+    selectors = [argument for name in names for argument in ("--name", name)]
+    try:
+        command("gh", "run", "download", run_id, "--repo", REPO, *selectors, "--dir", str(destination))
+    except subprocess.CalledProcessError as error:
+        if verifying_public:
+            raise ValueError(f"Cannot verify the complete public release: original artifacts from build {run_id} "
+                             "could not be downloaded (they may have expired). No release changes were made.") from error
+        raise
+    if verifying_public and len(names) > 1:
+        missing = [name for name in names if not (destination / name).is_dir()]
+        require(not missing, f"Cannot verify the complete public release: missing original artifacts from build {run_id}: {missing}")
+
+
 def process_release(operation, files, commit, tag, version, notes, root, channel="testing", draft_id=""):
     """Publishing never creates, repairs, replaces or adds assets to a prepared draft."""
-    require(operation in {"prepare", "publish"}, "Unknown release operation")
+    require(operation in {"prepare", "publish", "verify-public"}, "Unknown release operation")
     publication_channel(version, channel)
     require(operation != "publish" or draft_id, "Publishing requires the exact prepared draft ID")
+    if operation == "verify-public":
+        require(re.fullmatch(r"[1-9][0-9]*", draft_id), "Verification requires the exact public release ID")
+        public = api(f"releases/{draft_id}")
+        require(type(public.get("id")) is int and public["id"] == int(draft_id), "Unexpected public release ID")
+        check_tag(tag, commit, required=True)
+        verify_uploaded(public, files, commit, tag, notes, complete=True, channel=channel, expect_draft=False)
+        return public
     check_tag(tag, commit)
     release = api(f"releases/{draft_id}") if draft_id else find_release(tag)
     if release is None and operation == "prepare":
@@ -831,10 +854,10 @@ def process_release(operation, files, commit, tag, version, notes, root, channel
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--operation", choices=("prepare", "publish", "prepare-and-publish"), default="prepare")
+    parser.add_argument("--operation", choices=("prepare", "publish", "prepare-and-publish", "verify-public"), default="prepare")
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--source-commit", required=True)
-    parser.add_argument("--draft-release-id", default="")
+    parser.add_argument("--draft-release-id", "--release-id", default="")
     parser.add_argument("--preparation-commit", default="")
     parser.add_argument("--channel", choices=("testing", "stable"), default="testing")
     args = parser.parse_args(argv)
@@ -843,12 +866,16 @@ def main(argv=None):
     require(not args.draft_release_id or re.fullmatch(r"[1-9][0-9]*", args.draft_release_id), "Invalid draft ID")
     require(not args.preparation_commit or re.fullmatch(r"[0-9a-f]{40}", args.preparation_commit),
             "Full preparation SHA is required")
+    verifying_public = args.operation == "verify-public"
+    require(not verifying_public or args.draft_release_id, "Verification requires the exact public release ID")
     require(args.operation != "publish" or (args.draft_release_id and args.preparation_commit),
             "Publishing requires the exact prepared draft ID and preparation commit")
     require(official_actions_context() and os.environ.get("GITHUB_REPOSITORY") == REPO
             and os.environ.get("GITHUB_REF") == "refs/heads/main"
             and os.environ.get("GITHUB_EVENT_NAME") in {"workflow_dispatch", "workflow_run"},
             "Publication must run through an authorized workflow on this repository's main branch")
+    if verifying_public and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+        require(args.preparation_commit, "Manual verification requires the original preparation SHA from the Actions summary")
     commit = args.source_commit
     procedure_commit = command("git", "rev-parse", "HEAD")
     require(re.fullmatch(r"[0-9a-f]{40}", procedure_commit), "Invalid publication procedure commit")
@@ -858,16 +885,17 @@ def main(argv=None):
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
         paths = accepted_paths(event, procedure_commit)
         record_path = f".github/release-acceptance/v{committed_version(commit)}.json"
-        require(record_path in paths and args.operation == "prepare-and-publish" and not args.preparation_commit,
+        require(record_path in paths and args.operation in {"prepare-and-publish", "verify-public"}
+                and not args.preparation_commit,
                 "Automatic publication must use the acceptance verified by the completed main CI")
         validate_publication(read_record(record_path, procedure_commit), args.run_id, commit, args.channel)
-    require(args.operation == "publish" or not args.preparation_commit,
+    require(args.operation in {"publish", "verify-public"} or not args.preparation_commit,
             "Preparation uses the current main commit; leave preparation_commit empty")
     # Keep the generated provenance byte-for-byte stable across the two phases.
     # Current main still supplies the procedure and must retain the same acceptance.
     publication_commit = args.preparation_commit or procedure_commit
     subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], check=True)
-    if args.operation == "publish":
+    if args.preparation_commit:
         subprocess.run(["git", "merge-base", "--is-ancestor", publication_commit, "HEAD"], check=True)
         subprocess.run(["git", "merge-base", "--is-ancestor", commit, publication_commit], check=True)
     version = committed_version(commit)
@@ -879,10 +907,10 @@ def main(argv=None):
         if validator.explicit_publication_contract(version):
             require(acceptance["publication_channel"] == args.channel,
                     "Publication channel differs from the committed acceptance")
-        if args.operation == "publish":
+        if args.preparation_commit and publication_commit != procedure_commit:
             _, current_acceptance_bytes = validator.load(version, commit, int(args.run_id), procedure_commit, source_bytes)
             require(acceptance_bytes == current_acceptance_bytes,
-                    "Committed acceptance changed since preparation; publishing is blocked")
+                    "Committed acceptance changed since preparation")
     require_publication_supported(version, acceptance, commit, int(args.run_id))
     if acceptance is not None:
         verify_research_baseline(acceptance, validator)
@@ -896,24 +924,23 @@ def main(argv=None):
         require(len(matches) == 1 and matches[0]["conclusion"] == "success", f"Missing successful job: {name}")
     with tempfile.TemporaryDirectory(prefix="newpat-release-") as temporary:
         root = Path(temporary)
-        command("gh", "run", "download", args.run_id, "--repo", REPO,
-                "--name", "newpat-windows-setup", "--name", "newpat-runtime-assets", "--dir", str(root / "artifacts"))
+        download_build_artifacts(args.run_id, root / "artifacts", ("newpat-windows-setup", "newpat-runtime-assets"),
+                                 verifying_public=verifying_public)
         build_manifest = json.loads((root / "artifacts/newpat-runtime-assets" / MANIFEST).read_text(encoding="utf-8"))
         require(build_manifest["version"] == version, "Manifest version differs from the built commit")
         desktop = None
         if requires_desktop_bundle(build_manifest["version"]):
             desktop = root / "artifacts/newpat-docker-desktop"
-            command("gh", "run", "download", args.run_id, "--repo", REPO,
-                    "--name", "newpat-docker-desktop", "--dir", str(desktop))
+            download_build_artifacts(args.run_id, desktop, ("newpat-docker-desktop",),
+                                     verifying_public=verifying_public)
         output = root / "release"
         if requires_installation_profile(version):
-            command("gh", "run", "download", args.run_id, "--repo", REPO,
-                    "--name", "newpat-linux-setup", "--name", "newpat-installer-set-evidence", "--dir", str(root / "artifacts"))
+            download_build_artifacts(args.run_id, root / "artifacts", ("newpat-linux-setup", "newpat-installer-set-evidence"),
+                                     verifying_public=verifying_public)
             macos = None
             if requires_macos(version):
-                command("gh", "run", "download", args.run_id, "--repo", REPO,
-                        "--name", "newpat-macos-setup-arm64", "--name", "newpat-macos-setup-x86_64",
-                        "--dir", str(root / "artifacts"))
+                download_build_artifacts(args.run_id, root / "artifacts", ("newpat-macos-setup-arm64", "newpat-macos-setup-x86_64"),
+                                         verifying_public=verifying_public)
                 macos = {arch: root / f"artifacts/newpat-macos-setup-{arch}" for arch in ("arm64", "x86_64")}
             source_project = root / "build-source"
             extract_build_source(commit, source_project)
@@ -943,7 +970,13 @@ def main(argv=None):
             else:
                 notes += "Lo ZIP Docker Desktop e' una distribuzione alternativa per chi dispone gia' di Docker Desktop. "
             notes += "Gli archivi runtime separati sono conservati come asset di recupero e verifica.\n"
-        if requires_windows_bootstrap(version):
+        testing_1_0 = is_release_1_0(version) and args.channel == "testing"
+        if testing_1_0:
+            notes += (f"\nPer installare questa versione Testing su Windows usare lo ZIP completo "
+                      f"**{windows_complete_filename(version)}**. Il setup online scarica la release stabile. "
+                      "Per Ubuntu 24.04 x86_64 usare il pacchetto **newpat-desktop_*.deb** tramite APT. "
+                      "Il record di accettazione descrive le verifiche di distribuzione.\n")
+        elif requires_windows_bootstrap(version):
             notes += ("\nPer Windows **NewPat-Setup.exe** e' un installer online: scarica e verifica "
                       "il pacchetto applicativo separato della release stabile. Include il Python "
                       "necessario al download; non include il motore scientifico. L'installer di base "
@@ -967,7 +1000,8 @@ def main(argv=None):
                       "nel record di accettazione.\n")
         if requires_windows_zip(version):
             entrypoint = "1_INSTALL.cmd"
-            notes += (f"\nMetodo aggiuntivo Windows: **{windows_complete_filename(version)}**. "
+            zip_label = "Installazione dello ZIP Windows" if testing_1_0 else "Metodo aggiuntivo Windows"
+            notes += (f"\n{zip_label}: **{windows_complete_filename(version)}**. "
                       f"Estrarre completamente e avviare **{entrypoint}** con doppio clic. "
                       "Include Python, filesystem WSL e motore scientifico; Windows puo' richiedere Internet "
                       "per i propri prerequisiti WSL. " +
@@ -989,9 +1023,10 @@ def main(argv=None):
             # draft and checks all remote digests, metadata and tag before PATCH.
             release = process_release("publish", files, commit, tag, manifest["version"], notes, root,
                                       channel=args.channel, draft_id=str(release["id"]))
-        action = "Prepared private draft" if args.operation == "prepare" else "Published"
+        action = {"prepare": "Prepared private draft", "verify-public": "Verified existing public release"}.get(
+            args.operation, "Published")
         report = (f"{action} [{tag}]({release['html_url']}) from `{commit}`.\n\n"
-                  f"Build run: `{args.run_id}`; channel: `{args.channel}`; draft ID: `{release['id']}`; "
+                  f"Build run: `{args.run_id}`; channel: `{args.channel}`; release ID: `{release['id']}`; "
                   f"preparation commit: `{publication_commit}`.\n\n"
                   f"All {len(files)} release assets match their verified SHA-256 digests.\n")
         if args.operation == "prepare":

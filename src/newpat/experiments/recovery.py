@@ -14,6 +14,7 @@ import tempfile
 from typing import Any
 
 from newpat.errors import RuntimeExecutionError, ValidationError
+from newpat.preferences import settings_file_lock
 from newpat.processes import background_process_options
 from newpat.experiments.tracking import read_run_metadata, read_run_status, utc_now
 
@@ -81,6 +82,21 @@ def reconcile_run(runner, run_dir: Path, *, stop: bool = False) -> dict[str, Any
     return _reconcile_record(runner, run_dir, record, read_run_status(run_dir, record), stop=stop)
 
 
+def _recovery_history(destination: Path) -> list:
+    if destination.is_symlink():
+        raise ValidationError("recovery.json non deve essere un collegamento simbolico.")
+    previous_reports = []
+    if destination.exists():
+        try:
+            previous_document = json.loads(destination.read_text(encoding="utf-8"))
+            previous_reports = previous_document["observations"]
+            if not isinstance(previous_reports, list):
+                raise ValueError
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
+            raise ValidationError("Il precedente recovery.json non e leggibile.") from exc
+    return previous_reports
+
+
 def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop: bool) -> dict[str, Any]:
     transport = record.get("transport", {})
     current = runner._transport.metadata
@@ -138,17 +154,11 @@ def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop:
     if not recoverable or any(not item["owned"] for item in recoverable):
         raise ValidationError("Nessun container identificato in modo sicuro per la pulizia di questo run.")
     destination = run_dir / "recovery.json"
-    if destination.is_symlink():
-        raise ValidationError("recovery.json non deve essere un collegamento simbolico.")
-    previous_reports = []
-    if destination.exists():
-        try:
-            previous_document = json.loads(destination.read_text(encoding="utf-8"))
-            previous_reports = previous_document["observations"]
-            if not isinstance(previous_reports, list):
-                raise ValueError
-        except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
-            raise ValidationError("Il precedente recovery.json non e leggibile; arresto non eseguito.") from exc
+    # Refuse an unreadable journal before stopping any container.
+    try:
+        _recovery_history(destination)
+    except ValidationError as exc:
+        raise ValidationError(f"{exc} arresto non eseguito.") from exc
     previous = runner._bundled_workflow
     try:
         workflow = record.get("bundled_workflow")
@@ -158,16 +168,22 @@ def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop:
             item["cleanup"] = runner._stop_container(item["container_id"])
     finally:
         runner._bundled_workflow = previous
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=run_dir,
-                                     prefix=".recovery-", suffix=".json", delete=False) as handle:
-        temporary = Path(handle.name)
-        json.dump({"schema_version": 1, "observations": [*previous_reports, report]},
-                  handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
-    try:
-        temporary.replace(destination)
-    finally:
-        temporary.unlink(missing_ok=True)
+    # Container cleanup can take minutes. Serialize only the journal update and
+    # read it again under the lock to keep observations from other clients.
+    with settings_file_lock(destination):
+        previous_reports = _recovery_history(destination)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=run_dir,
+                                             prefix=".recovery-", suffix=".json", delete=False) as handle:
+                temporary = Path(handle.name)
+                json.dump({"schema_version": 1, "observations": [*previous_reports, report]},
+                          handle, ensure_ascii=False, indent=2)
+                handle.write("\n")
+            temporary.replace(destination)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
     return report
 
 

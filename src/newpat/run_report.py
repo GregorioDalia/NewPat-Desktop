@@ -10,6 +10,7 @@ import json
 import math
 import os
 from pathlib import Path, PureWindowsPath
+import stat
 from urllib.parse import quote
 
 from newpat.experiments.tracking import WORKFLOW_STEPS, read_run_metadata, read_run_status, recorded_client_version, workflow_steps
@@ -37,7 +38,7 @@ _PARAMETERS = {"reference": "Genoma di riferimento", "panel": "Pannello", "snp_p
 
 
 def _read_json(path: Path, *, max_bytes: int = _MAX_JSON) -> dict:
-    if path.is_symlink() or not path.is_file():
+    if path.is_symlink() or not stat.S_ISREG(path.stat().st_mode):
         raise ValueError(f"Metadati non disponibili: {path.name}")
     with path.open("rb") as stream:
         content = stream.read(max_bytes + 1)
@@ -176,6 +177,34 @@ def _positive_integer(value: object) -> bool:
     return type(value) is int and value > 0
 
 
+def _dnp_access(acquisition: dict) -> dict | None:
+    method = acquisition.get("index_access")
+    if method not in ("sequential-scan", "private-target-index", "private-target-scan"):
+        return None
+    parallel = acquisition.get("parallel")
+    if not isinstance(parallel, dict):
+        return {"method": method}
+    planned, applied = parallel.get("planned_workers"), parallel.get("workers")
+    if not (_positive_integer(planned) and _positive_integer(applied) and applied <= planned):
+        return None
+    reason = parallel.get("reason")
+    return {"method": method, "planned_workers": planned, "workers": applied,
+            "reason": reason if isinstance(reason, str) and len(reason) <= 80 else None}
+
+
+def read_dnp_access(run_dir: Path, step_id: str | None) -> dict | None:
+    """Read the recorded DNP dispatch for a validated workflow step or a standalone run."""
+    work = f"output/workflow/steps/{step_id}/work" if step_id is not None else "work"
+    try:
+        acquisition = read_run_metadata(run_dir, work + "/dnp-pileup.json", max_bytes=4 * 1024 * 1024)
+    except (OSError, ValueError):
+        return None
+    decision = _dnp_access(acquisition)
+    if decision is not None and step_id is not None:
+        decision["step_id"] = step_id
+    return decision
+
+
 def _parallel_section(run_dir: Path, metadata: dict) -> str:
     """Show bounded, run-owned execution evidence, including without telemetry.
 
@@ -204,20 +233,32 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
     file_count = 0
     groups = {}
     acquisition_rows = []
+    unreadable_acquisitions = []
     for step, relative, parallel_directory in work_dirs:
-        try:
-            acquisition = _read_json(_performance_file(run_dir, relative + "/dnp-pileup.json"),
-                                     max_bytes=1024 * 1024)
+        for module, filename in (("DNPcall", "dnp-pileup.json"), ("SNPcall", "snp-acquisition.json")):
+            try:
+                acquisition = _read_json(_performance_file(run_dir, relative + "/" + filename),
+                                         max_bytes=1024 * 1024)
+            except FileNotFoundError:
+                continue  # Acquisition records are optional, including in older runs.
+            except (OSError, ValueError, RecursionError):
+                unreadable_acquisitions.append(f"{step} ({module})")
+                continue
             parallel = acquisition.get("parallel")
-            if isinstance(parallel, dict):
-                planned = parallel.get("workers")
-                observed = parallel.get("observed_max_processes")
-                acquisition_rows.append([step, acquisition.get("strategy"),
-                    planned if _positive_integer(planned) else None,
-                    observed if type(observed) is int and observed >= 0 else None,
-                    acquisition.get("status"), parallel.get("reason")])
-        except (OSError, ValueError, RecursionError):
-            pass  # Older runs do not include acquisition scheduling evidence.
+            method = acquisition.get("index_access")
+            if not isinstance(parallel, dict) and method is None and not isinstance(acquisition.get("strategy"), str):
+                unreadable_acquisitions.append(f"{step} ({module})")
+                continue
+            parallel = parallel if isinstance(parallel, dict) else {}
+            applied = parallel.get("workers")
+            planned = parallel.get("planned_workers")
+            observed = parallel.get("observed_max_processes")
+            acquisition_rows.append([step, module, acquisition.get("strategy"),
+                applied if _positive_integer(applied) else None,
+                observed if type(observed) is int and observed >= 0 else None,
+                acquisition.get("status"), parallel.get("reason"),
+                method if method in ("sequential-scan", "private-target-index", "private-target-scan") else None,
+                planned if _positive_integer(planned) else None])
         try:
             directory = _performance_file(run_dir, parallel_directory)
             if not directory.is_dir():
@@ -293,16 +334,20 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
             maximum = max(maximum, active)
         observed = (f"Almeno {maximum} (eventi incompleti)" if partial else maximum) if events else None
         rows.append([step, label, group["workers"], observed])
-    if not requested and not rows and not acquisition_rows:
+    if not requested and not rows and not acquisition_rows and not unreadable_acquisitions:
         return ""
     body = ["<h2>Parallelismo effettivamente registrato</h2>"]
     if rows:
         body.append(_table(["Passaggio", "Fase", "Processi pianificati", "Task simultanei osservati"], rows))
     if acquisition_rows:
-        body.append(_table(["Passaggio", "Preparazione pileup", "Processi pianificati",
-                            "Massimo di processi samtools osservati", "Stato", "Motivo"], acquisition_rows))
+        body.append(_table(["Passaggio", "Modulo", "Preparazione pileup", "Processi assegnati",
+                            "Massimo di processi samtools osservati", "Stato", "Motivo", "Accesso ai BAM",
+                            "Processi previsti prima della verifica"], acquisition_rows))
     if not rows and not acquisition_rows:
         body.append("<p>Decisioni e attività dei processi non disponibili per questa esecuzione.</p>")
+    if unreadable_acquisitions:
+        body.append("<p>Diagnostica di acquisizione non consultabile per " +
+                    html.escape(", ".join(unreadable_acquisitions)) + ".</p>")
     if incomplete:
         body.append("<p>Parte della diagnostica è assente, non leggibile o supera i limiti del resoconto; "
                     "le osservazioni mostrate possono essere incomplete.</p>")
@@ -515,6 +560,10 @@ def write_run_report(run_dir: Path) -> dict:
                 ["Massimo di processi di calcolo", options.get("max_workers") or "Scelta automatica entro le risorse disponibili"],
             ]
             if has_dnp:
+                for key, label in (("dnp_pileup_workers", "Massimo processi per il pileup DNP"),
+                                   ("dnp_r_workers", "Massimo processi per il calcolo R dei DNP")):
+                    if key in options:
+                        limits.append([label, options[key] if options[key] is not None else "Scelta automatica"])
                 limits.extend([
                     ["Dimensione obiettivo dei blocchi DNP (MiB)", options.get("dnp_block_mib")],
                     ["Massimo di loci per blocco DNP", options.get("dnp_block_loci")],

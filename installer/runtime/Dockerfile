@@ -33,7 +33,7 @@ RUN rm -f /etc/dpkg/dpkg.cfg.d/docker \
         "docker-ce=${DOCKER_ENGINE_VERSION}" "docker-ce-cli=${DOCKER_ENGINE_VERSION}" \
         "containerd.io=${CONTAINERD_VERSION}" "docker-buildx-plugin=${BUILDX_VERSION}" \
         "docker-compose-plugin=${COMPOSE_VERSION}" \
-    && dpkg-query -W -f='${Package}\t${Version}\n' \
+    && dpkg-query -W -f='${binary:Package}\t${Version}\t${db:Status-Status}\n' \
         > /usr/share/newpat/apt-versions.tsv \
     && apt-cache show "docker-ce=${DOCKER_ENGINE_VERSION}" "docker-ce-cli=${DOCKER_ENGINE_VERSION}" \
         "containerd.io=${CONTAINERD_VERSION}" "docker-buildx-plugin=${BUILDX_VERSION}" \

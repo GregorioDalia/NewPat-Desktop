@@ -16,10 +16,12 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 import zlib
 
 from newpat_scientific.errors import PlanExecutionError, ValidationError
+from newpat_scientific.files import cram_reference_options
 from newpat_scientific.panels import (read_bam_dictionary, read_snp_positions, reference_lengths,
                                      require_bam_targets, require_reference_windows)
 from newpat_scientific.parallel import THREAD_LIMITS
@@ -86,23 +88,18 @@ class _ProbeWindow:
         return self.cancellation.exit_code if self.cancellation.signum else 124
 
 
-def _indexed_observations(source, positions, reference, directory, identifier, probe):
-    """Measure each three-base window; overlapping windows may overcount."""
+def _indexed_observations(source, positions, reference, directory, identifier, probe, fasta=None):
+    """Measure each three-base window from the actual BAM; overlapping windows may overcount."""
+    from newpat_scientific.dnp_pileup import target_scan_command
     from newpat_scientific.executor import _run_process
 
     if len(positions) > _MAX_PROBE_SITES:
         return None, "panel-exceeds-probe-limit"
     if probe.signum is not None:
         return None, "probe-budget-exhausted"
-    indexes = [p for ext in (".bai", ".csi")
-               for p in (Path(str(source) + ext), source.with_suffix(ext)) if p.is_file()]
-    if not indexes:
-        return None, "missing-index"
-    if any(p.stat().st_mtime_ns < source.stat().st_mtime_ns for p in indexes):
-        return None, "stale-index"
     header = directory / f"coverage-{identifier}.sam"
     log = directory / f"coverage-{identifier}.log"
-    if _run_process(["samtools", "view", "--no-PG", "-H", "-o", str(header), str(source)],
+    if _run_process(["samtools", "view", "--no-PG", *cram_reference_options(source, fasta), "-H", "-o", str(header), str(source)],
                     directory, log, probe) or probe.signum is not None:
         return None, "header-timeout" if probe.signum else "header-command-failed"
     sequences, sorted_header = read_bam_dictionary(header, source)
@@ -114,13 +111,23 @@ def _indexed_observations(source, positions, reference, directory, identifier, p
     with bed.open("x", encoding="utf-8") as handle:
         for chrom, position in positions:
             handle.write(f"{chrom}\t{position - 2}\t{position + 1}\n")
-    # Include all mapped flags and leave D/N included. The extra count covers
-    # all accepted alignments at the window. Well before the probe can clip
-    # depth, retreat to one sample; scientific mpileup keeps its own settings.
-    command = ["samtools", "bedcov", "-g", "0x704", "-c", "--max-depth", str(_PROBE_DEPTH),
-               str(bed), str(source)]
-    if _run_process(command, directory, output, probe) or probe.signum is not None:
-        return None, "coverage-timeout" if probe.signum else "coverage-command-failed"
+    # A readable external index can omit real reads and understate the memory
+    # charge. Scan the source within the same optional probe deadline.
+    with TemporaryDirectory(prefix=".coverage-targets-", dir=directory) as scratch:
+        target = Path(scratch) / "targets.bam"
+        index = Path(str(target) + ".csi")
+        scan_log = directory / f"coverage-{identifier}-selection.log"
+        selection = target_scan_command("samtools", source, bed, target, fasta)
+        if _run_process(selection, directory, scan_log, probe) or probe.signum is not None:
+            return None, "selection-timeout" if probe.signum else "selection-failed"
+        if not all(path.is_file() and path.stat().st_size for path in (target, index)):
+            return None, "selection-incomplete"
+        # Include all mapped flags and D/N. Retreat before the probe can clip
+        # depth; the actual mpileup retains its scientific settings.
+        command = ["samtools", "bedcov", "-g", "0x704", "-c", "--max-depth", str(_PROBE_DEPTH),
+                   "-X", str(bed), str(target), str(index)]
+        if _run_process(command, directory, output, probe) or probe.signum is not None:
+            return None, "coverage-timeout" if probe.signum else "coverage-command-failed"
     total = peak = count = 0
     with output.open(encoding="utf-8") as rows:
         for row in rows:
@@ -156,7 +163,8 @@ def _sample_estimate(step, source, directory, cancellation):
         # Plain-text pileups are already expanded. Charge a generous per-byte
         # multiplier for token vectors, joins, read groups and fallback parsing.
         return base + 512 * input_bytes, {**evidence, "basis": "pileup-bytes"}
-    reference = reference_lengths(Path(step["inputs"]["reference"] + ".fai"))
+    fasta = Path(step["inputs"]["reference"])
+    reference = reference_lengths(Path(str(fasta) + ".fai"))
     targets = require_reference_windows(reference, ((chrom, pos - 1, pos + 1) for chrom, pos in positions))
     reference_bytes = max(targets.values())
     depth = normalize_settings("snp-call", parameters.get("scientific_settings"))["max_depth"]
@@ -175,10 +183,11 @@ def _sample_estimate(step, source, directory, cancellation):
     # sparse panel it can overstate the workload by orders of magnitude.
     if observations is None or observations * _BYTES_PER_OBSERVATION > _SAMPLE_BASE_BYTES:
         measured, evidence["probe_status"] = _indexed_observations(
-            source, positions, reference, directory, step["id"], cancellation)
+            source, positions, reference, directory, step["id"], cancellation, fasta)
         if measured is not None:
             observations, peak = measured
             basis = "indexed-window-coverage"
+            evidence["index_access"] = "private-target-index"
     if observations is None:
         return None, {**evidence, "basis": "bam-coverage-unavailable"}
     # The largest referenced chromosome can be resident during acquisition.

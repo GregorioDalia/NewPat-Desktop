@@ -3,8 +3,8 @@
   "workflow": "fetal-sex",
   "source": {
     "path": "scientific/vendor/NEWPAT/Fetal_sex/Fetal_sex.R",
-    "sha256": "cc4ad06d8d5df9feb021b37264a8b13459e30ec11aad7d77ee9dd0735ba3fd46",
-    "line_count": 577
+    "sha256": "d8483918a73c8b3869be7b689e35b1d43b310a180e5462afc6e529f821d0668f",
+    "line_count": 603
   },
   "public_parameters": [
     {
@@ -415,8 +415,8 @@
         "en": "Mean non-maternal reads at informative autosomal or X sites. An empty set has a missing mean."
       },
       "source_lines": [
-        355,
-        371
+        381,
+        397
       ]
     },
     {
@@ -428,8 +428,8 @@
         "en": "Mean REF + ALT reads across included Y sites. With no included sites the value is zero."
       },
       "source_lines": [
-        373,
-        377
+        399,
+        403
       ]
     },
     {
@@ -445,8 +445,8 @@
         "en": "Ratios A, B and C compare the three means. Missing inputs or 0/0 yield NA. A positive numerator divided by zero yields Inf."
       },
       "source_lines": [
-        383,
-        407
+        409,
+        433
       ]
     },
     {
@@ -458,8 +458,8 @@
         "en": "All three criteria for one class must hold. Missing or discordant ratios produce an undetermined result. The thresholds are preliminary."
       },
       "source_lines": [
-        413,
-        437
+        439,
+        463
       ]
     }
   ],
@@ -485,15 +485,15 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/fetal_sex.py",
-        "sha256": "8732832280ce4b6b35c4696bf213b63f37618511f0caea5216382657e1fe7f1c",
+        "sha256": "92057bd9b94cb1f31e4ecf168dcb0214ec7908037ca2d739e958e7af340d0cb0",
         "source_lines": [
           1,
-          262
+          271
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/settings.py",
-            "sha256": "becfd9167cbc3baaa2f72d53f5db837bbea69248805f8b76192b4d584367183d",
+            "sha256": "c26a696dfbaa6f57c13daee947d9ada410fb1c7c7b2684035c74ad3caa3a83fe",
             "source_lines": [
               1,
               206
@@ -501,7 +501,7 @@
           },
           {
             "path": "src/newpat_scientific/settings_data.json",
-            "sha256": "e210031cfe557a1da9c65ffba63c4072984852d26bf9f988646264c7d889eeef",
+            "sha256": "f0c9c1c33517cfd9f0e3ecb4470fca6fa2579616b8a523714721bfc53efa0f87",
             "source_lines": [
               1,
               764
@@ -509,10 +509,10 @@
           },
           {
             "path": "src/newpat_scientific/executor.py",
-            "sha256": "aef287c549ded718593627a04b62dc004c2b59c5832c9982a62921561bf65b15",
+            "sha256": "ae9e26672a52ead0512a87054615c65ec19f84238a61b72f45031a7fe9cf0b41",
             "source_lines": [
-              355,
-              371
+              357,
+              373
             ]
           }
         ]
@@ -538,79 +538,79 @@
     },
     {
       "start": 151,
-      "end": 264,
+      "end": 290,
       "summary": {
         "it": "Controllo di intestazioni, cromosomi, duplicati e conteggi interi. Scrittura delle tabelle con valori mancanti NA.",
         "en": "Check headers, chromosomes, duplicates and integer read counts. Write tables with NA for missing values."
       }
     },
     {
-      "start": 265,
-      "end": 282,
+      "start": 291,
+      "end": 308,
       "summary": {
         "it": "Lettura delle tre tabelle cfDNA.",
         "en": "Read the three cfDNA count tables."
       }
     },
     {
-      "start": 283,
-      "end": 339,
+      "start": 309,
+      "end": 365,
       "summary": {
         "it": "Selezione dei siti informativi autosomici e X.",
         "en": "Select informative autosomal and X sites."
       }
     },
     {
-      "start": 340,
-      "end": 350,
+      "start": 366,
+      "end": 376,
       "summary": {
         "it": "Conteggio delle letture e selezione dei siti Y.",
         "en": "Count reads and select Y sites."
       }
     },
     {
-      "start": 351,
-      "end": 378,
+      "start": 377,
+      "end": 404,
       "summary": {
         "it": "Media delle letture per ciascuna regione.",
         "en": "Calculate mean read counts in each region."
       }
     },
     {
-      "start": 379,
-      "end": 408,
+      "start": 405,
+      "end": 434,
       "summary": {
         "it": "Rapporti A, B e C, inclusi denominatori nulli e dati mancanti.",
         "en": "Calculate ratios A, B and C, including zero denominators and missing values."
       }
     },
     {
-      "start": 409,
-      "end": 438,
+      "start": 435,
+      "end": 464,
       "summary": {
         "it": "Classificazione mediante tre criteri concordanti.",
         "en": "Classify using three concordant criteria."
       }
     },
     {
-      "start": 439,
-      "end": 510,
+      "start": 465,
+      "end": 536,
       "summary": {
         "it": "Costruzione del riepilogo con conteggi, medie, rapporti, esito e soglie.",
         "en": "Assemble counts, means, ratios, outcome and thresholds in the summary."
       }
     },
     {
-      "start": 511,
-      "end": 544,
+      "start": 537,
+      "end": 570,
       "summary": {
         "it": "Scrittura del riepilogo e delle tre tabelle dei siti.",
         "en": "Write the summary and three site tables."
       }
     },
     {
-      "start": 545,
-      "end": 577,
+      "start": 571,
+      "end": 603,
       "summary": {
         "it": "Presentazione dei risultati a terminale.",
         "en": "Print the results to the terminal."

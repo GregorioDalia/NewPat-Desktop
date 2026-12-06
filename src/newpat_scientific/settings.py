@@ -191,7 +191,7 @@ def samtools_options(workflow: str, overrides: dict | None = None) -> list[str]:
         raise ValidationError("Le opzioni pileup richiedono SNPcall o DNPcall.")
     values = normalize_settings(workflow, overrides)
     depth = values["max_depth"]
-    # samtools 1.21 spells its maximum per-input depth as -d 0.
+    # samtools spells its maximum per-input depth as -d 0.
     result = ["-d", "0" if depth == 2147483647 else str(depth)]
     for key, flag, native_default in (("min_base_quality", "-Q", 13),
                                       ("min_mapping_quality", "-q", 0),

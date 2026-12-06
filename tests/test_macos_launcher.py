@@ -178,7 +178,7 @@ class MacLauncherSignalTests(unittest.TestCase):
                 time.sleep(.4)
                 require_lease()
                 os.write(descriptor, b"1\n1\n")
-                until(b"Percorso del primo BAM:")
+                until(b"Percorso del primo BAM o CRAM:")
                 os.write(descriptor, b"\x03")
                 until(b"Operazione annullata. Ritorno al menu principale.")
                 require_lease()

@@ -16,10 +16,11 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from newpat_scientific import dnp_pileup as pileup_pool
+from newpat_scientific import progress
 
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
-from newpat_scientific.files import require_file, require_sidecar, require_snp_pileup, write_input_report
+from newpat_scientific.files import alignment_index_suffixes, cram_reference_options, require_file, require_sidecar, require_snp_pileup, write_input_report
 from newpat_scientific.panels import (
     read_bam_dictionary, read_snp_list, reference_lengths, require_bam_targets, require_reference_windows,
     write_snp_bed, write_snp_list,
@@ -42,12 +43,15 @@ class SnpPreparation:
     target_lengths: dict[str, int]
     reference_lengths: dict[str, int]
 
+    reference: Path | None = None
+
     def _bam_header(self, run_command, work_dir):
         if self.bam is None:
             return 0, {}, False
         with TemporaryDirectory(prefix=".bam-header-", dir=work_dir) as directory:
             header = Path(directory) / "header.sam"
-            code = run_command(["samtools", "view", "--no-PG", "-H", "-o", str(header), str(self.bam)])
+            code = run_command(["samtools", "view", "--no-PG", *cram_reference_options(self.bam, self.reference),
+                                "-H", "-o", str(header), str(self.bam)])
             if code:
                 return code, {}, False
             sequences, sorted_header = read_bam_dictionary(header, self.bam)
@@ -64,8 +68,6 @@ class SnpPreparation:
         if code or self.bam is None:
             return code, None
         contigs = [name for name in sequences if name in self.target_lengths]
-        indices = [p for ext in (".bai", ".csi") for p in (Path(str(self.bam) + ext), self.bam.with_suffix(ext))
-                   if p.is_file()]
         reason = None
         if os.getenv("NEWPAT_EXECUTION_MODE") == "serial":
             reason = "requested-serial"
@@ -73,12 +75,11 @@ class SnpPreparation:
             reason = "shared-worker-limit"
         elif not sorted_header or len(contigs) < 2:
             reason = "non-coordinate-header" if not sorted_header else "single-chromosome"
-        elif not indices or any(p.stat().st_mtime_ns < self.bam.stat().st_mtime_ns for p in indices):
-            reason = "missing-or-older-index"
         elif any(name == "." or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) for name in contigs):
             reason = "ambiguous-contig"
         metadata = work_dir / "snp-acquisition.json"
         plan = {"strategy": "sequential-scan" if reason else "planning", "contigs": contigs,
+                "index_access": "sequential-scan" if reason else None, "external_indexes_used": False,
                 "largest_target_length": max(self.target_lengths.values()),
                 "parallel": {"reason": reason or "planning", "workers": 1,
                              "observed_max_processes": None, "measurement": "direct-command-unmeasured"
@@ -123,9 +124,12 @@ def _check_pool_rss(processes, limit_mib):
 def _run_acquisition(metadata, arguments):
     document = json.loads(metadata.read_text())
     contigs = document["contigs"]
-    if arguments[-3] != "-o":
-        raise ValidationError("Output mpileup non valido.")
+    if len(arguments) < 5 or arguments[-3] != "-o" or "-l" not in arguments[:-4]:
+        raise ValidationError("Input o output mpileup non valido.")
     output = Path(arguments[-2])
+    bam = Path(arguments[-1])
+    bed = Path(arguments[arguments.index("-l") + 1])
+    reference = Path(arguments[arguments.index("-f") + 1]) if "-f" in arguments else None
     command = ["samtools", "mpileup", *arguments[:-3], arguments[-1]]
     cancellation = pileup_pool.Cancellation()
     with pileup_pool.cancellation_handlers(cancellation), TemporaryDirectory(
@@ -146,26 +150,54 @@ def _run_acquisition(metadata, arguments):
             plan = pileup_pool._budget(budget)
             available = max(0, (budget.get("memory_budget_mib") or 0) - (budget.get("coordinator_rss_mib") or 0)) / 2
             plan["workers"] = min(plan["workers"], max(1, int(available // estimate)))
-            plan.update(tasks=len(contigs), pool_rss_limit_mib=available, measurement="supervised-samtools")
+            plan.update(tasks=len(contigs), planned_workers=plan["workers"], pool_rss_limit_mib=available,
+                        measurement="supervised-samtools")
             document["parallel"] = plan
             completed = False
             if plan["workers"] > 1:
-                document["strategy"] = plan["reason"] = "indexed-chromosomes"
+                # The input sidecars cannot prove which BAM bytes they index.
+                # Prepare indexed reads for this panel before starting any regional process.
+                fallback_reason = "target-index-unavailable"
                 try:
-                    with staged_output.open("xb") as handle:
-                        pileup_pool._parallel_chromosomes(
-                            contigs, command[:-1], staging, handle, cancellation, document, metadata,
-                            monitor=lambda live: _check_pool_rss(live, available), inputs=[command[-1]],
-                        )
+                    with TemporaryDirectory(prefix="targets-", dir=staging) as directory:
+                        target = Path(directory) / "target.bam"
+                        record = {"stage": "scan-targets", "sample_id": bam.stem}
+                        with progress.phase("snp-target-selection", workflow="snp-call", sample_ids=[bam.stem]):
+                            size, csi_bytes = pileup_pool._stage_target_bam(
+                                bam, bed, target, "samtools", cancellation, document, record,
+                                reference=reference, metadata=metadata)
+                        document["staged_bytes"] = size + csi_bytes
+                        overlap_reason = pileup_pool.chromosome_overlap_reason(
+                            target, arguments[:-3], "samtools", cancellation, document, bam.stem)
+                        with staged_output.open("xb") as handle:
+                            if overlap_reason:
+                                # Keep HTSlib's overlap bookkeeping across chromosome boundaries.
+                                document.update(strategy="sequential-scan", index_access="private-target-scan")
+                                plan.update(reason=overlap_reason, workers=1)
+                                fallback_reason = "private-target-read-failed"
+                                pileup_pool._tracked_execute(
+                                    [*command[:-1], str(target)], handle, cancellation, document,
+                                    {"stage": "mpileup-sequential"}, metadata=metadata)
+                            else:
+                                document.update(index_access="private-target-index", strategy="indexed-chromosomes")
+                                plan["reason"] = "indexed-chromosomes"
+                                fallback_reason = "regional-read-failed"
+                                pileup_pool._parallel_chromosomes(
+                                    contigs, command[:-1], target.parent, handle, cancellation, document, metadata,
+                                    monitor=lambda live: _check_pool_rss(live, available), inputs=[str(target)],
+                                )
                     completed = True
-                except (_PoolMemoryLimit, pileup_pool.PileupError) as exc:
+                except (_PoolMemoryLimit, pileup_pool.PileupError, OSError) as exc:
                     cancellation.check()
-                    plan["reason"] = str(exc)
+                    plan["reason"] = "memory-budget" if isinstance(exc, _PoolMemoryLimit) else fallback_reason
+                    document["fallback_detail"] = str(exc)
                     print(f"SNP acquisition: retrying the sequential scan ({exc})", file=sys.stderr)
             else:
                 plan["reason"] = "single-worker-budget"
             if not completed:
-                document["strategy"] = "sequential-scan"
+                plan["workers"] = 1
+                document.update(strategy="sequential-scan", index_access="sequential-scan")
+                pileup_pool._write_json(metadata, document)
                 with staged_output.open("wb") as handle:
                     pileup_pool._tracked_execute(command, handle, cancellation, document,
                                                 {"stage": "mpileup-sequential"})
@@ -194,8 +226,8 @@ def prepare_snp(request: object) -> SnpPreparation:
     """Validate a request before writes and describe samtools/R execution.
 
     SNPcall 2.0 uses three-base windows and base qualities, with uncapped depth by default.
-    Indexes are supplied as read-only sidecars, never generated next
-    to user inputs. Only BAM mode writes the BED and later produces a pileup.
+    Regional chromosome acquisition uses private BAMs and indexes for the target
+    windows. Only BAM mode writes the BED and later produces a pileup.
     """
     if (not isinstance(request, dict) or not REQUEST_FIELDS <= set(request)
             or set(request) - REQUEST_FIELDS - {"presentation", "scientific_settings"}):
@@ -234,7 +266,7 @@ def prepare_snp(request: object) -> SnpPreparation:
         target_lengths = require_reference_windows(lengths, (
             (chromosome, position - 1, position + 1) for chromosome, position in positions
         ))
-        for suffix in (".bai", ".csi"):
+        for suffix in alignment_index_suffixes(bam):
             for candidate in (Path(str(bam) + suffix), bam.with_suffix(suffix)):
                 if candidate.is_file():
                     sources.append(candidate.resolve())
@@ -288,7 +320,7 @@ def prepare_snp(request: object) -> SnpPreparation:
     return SnpPreparation(command, [
         "--pileup", str(pileup), "--snplist", str(normalized_panel),
         "--out", str(out_dir / "SNPcall_output.txt"),
-    ], generated_pileup if mode == "bam" else None, bam, target_lengths, lengths)
+    ], generated_pileup if mode == "bam" else None, bam, target_lengths, lengths, reference)
 
 
 if __name__ == "__main__":

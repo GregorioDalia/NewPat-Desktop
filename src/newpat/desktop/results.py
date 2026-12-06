@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
+from itertools import islice
 import json
 import os
 import re
@@ -25,7 +27,7 @@ from newpat.experiments.tracking import (
     WORKFLOW_STEPS, read_run_metadata, read_run_status, read_workflow_state, recorded_client_version, workflow_steps,
 )
 from newpat.preferences import settings_file_lock
-from newpat.run_report import original_basename, sample_rows
+from newpat.run_report import original_basename, read_dnp_access, sample_rows
 
 MODULE_LABELS = {
     "dnp-call": ("Genotipi DNP", "DNP genotypes"),
@@ -154,6 +156,7 @@ FIELDS = {
 }
 SITE_REASONS = {
     "eligible": ("Ammissibile", "Eligible"),
+    "excluded_chromosome_X": ("Cromosoma X escluso dal CPI", "Chromosome X excluded from CPI"),
     "missing_call": ("Sito assente in almeno un campione", "Site missing from at least one sample"),
     "missing_population_frequency": ("Frequenza di popolazione assente", "Missing population frequency"),
     "combination_not_selected": ("Combinazione madre–figlio esclusa", "Mother–child combination excluded"),
@@ -275,25 +278,35 @@ def column_description(key: str, *, language="it", samples: dict | None = None, 
     return result
 
 
-def _cpi_guides(run, descriptor, workflow):
-    """Read the two guides emitted by R for this step, including older models."""
+def _cpi_guides(run, descriptor, workflow, language):
+    """Return verified step-specific guides or a reportable reason for their absence."""
+    if descriptor is None:
+        return None, _translation((
+            "scientific-settings.json manca. Le soglie per interpretare il CPI non sono disponibili.",
+            "scientific-settings.json is missing. The thresholds for interpreting the CPI are unavailable."
+        ), language)
+    if descriptor.get("recorded_sha256") is None:
+        return None, _translation((
+            "Manca l’impronta SHA-256 di scientific-settings.json. Le soglie per interpretare il CPI non sono verificabili.",
+            "The archive has no SHA-256 digest for scientific-settings.json. The thresholds for interpreting the CPI cannot be verified."
+        ), language)
     try:
         path = _scoped(run, descriptor["relative_path"], file=True)
         settings = _json(path, max_bytes=4 * 1024 * 1024, parse_float=Decimal,
-                         expected_sha256=descriptor.get("recorded_sha256"))
-        if (type(settings.get("schema_version")) is not int or settings["schema_version"] != 1
-                or settings.get("workflow") != workflow):
-            return None
-        parameters = settings["parameters"]
-        values = [parameters[name] for name in ("log_cpi_lower", "log_cpi_upper")]
-        if any(type(v) not in (int, Decimal) for v in values):
-            return None
-        lower, upper = map(Decimal, values)
-        if lower.is_finite() and upper.is_finite() and lower < upper:
-            return lower, upper
+                         expected_sha256=descriptor["recorded_sha256"])
+        if (type(settings.get("schema_version")) is int and settings["schema_version"] == 1
+                and settings.get("workflow") == workflow):
+            values = [settings["parameters"][name] for name in ("log_cpi_lower", "log_cpi_upper")]
+            if all(type(value) in (int, Decimal) for value in values):
+                lower, upper = map(Decimal, values)
+                if lower.is_finite() and upper.is_finite() and lower < upper:
+                    return (lower, upper), None
     except (OSError, ValueError, KeyError, TypeError, InvalidOperation):
         pass
-    return None
+    return None, _translation((
+        "Le soglie in scientific-settings.json non hanno superato la verifica. Il CPI non può essere classificato.",
+        "The thresholds in scientific-settings.json failed verification. The CPI cannot be classified."
+    ), language)
 
 
 def _prenatal_support_fields(row):
@@ -391,18 +404,53 @@ def _lines(stream):
 
 def _rows(path: Path) -> Iterator[dict]:
     """Stream native cells with bounded individual rows and exact decimal strings."""
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        yield from _stream_rows(stream, path.suffix)
+
+
+def _stream_rows(stream, suffix):
     try:
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            reader = csv.DictReader(_lines(stream), delimiter="," if path.suffix.lower() == ".csv" else "\t", strict=True)
-            columns = reader.fieldnames or []
-            if not columns or len(columns) != len(set(columns)) or any(not c for c in columns):
-                raise ValueError("La tabella ha colonne mancanti o duplicate.")
-            for number, row in enumerate(reader, 2):
-                if None in row or any(value is None for value in row.values()):
-                    raise ValueError(f"La riga {number} della tabella non è completa.")
-                yield row
+        reader = csv.DictReader(_lines(stream), delimiter="," if suffix.lower() == ".csv" else "\t", strict=True)
+        columns = reader.fieldnames or []
+        if not columns or len(columns) != len(set(columns)) or any(not c for c in columns):
+            raise ValueError("La tabella ha colonne mancanti o duplicate.")
+        for number, row in enumerate(reader, 2):
+            if None in row or any(value is None for value in row.values()):
+                raise ValueError(f"La riga {number} della tabella non è completa.")
+            yield row
     except (UnicodeError, csv.Error) as exc:
         raise ValueError("Il formato della tabella non è leggibile.") from exc
+
+
+class _DigestReader(io.RawIOBase):
+    """Hash the original bytes passed to the CSV decoder, including any BOM and line endings."""
+
+    def __init__(self, source):
+        self.source = source
+        self.digest = hashlib.sha256()
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        count = self.source.readinto(buffer)
+        self.digest.update(memoryview(buffer)[:count])
+        return count
+
+
+def _summary_rows(path, expected_digest, language):
+    if expected_digest is None:
+        return list(islice(_rows(path), _MAX_SUMMARY + 1))
+    with path.open("rb") as source:
+        reader = _DigestReader(source)
+        with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", newline="") as stream:
+            rows = list(islice(_stream_rows(stream, path.suffix), _MAX_SUMMARY + 1))
+            # The decoder may already have read beyond the last displayed row.
+            # Finish the same hash from the same binary stream, without reopening the path.
+            if hashlib.file_digest(source, lambda: reader.digest).hexdigest() != expected_digest:
+                raise ValueError(_translation(("Il riepilogo è cambiato dopo la verifica dell’esperimento.",
+                                               "The summary has changed since the experiment was verified."), language))
+    return rows
 
 
 def _columns(path: Path) -> list[str]:
@@ -450,6 +498,10 @@ def _file_label_it(name):
             return label
     if name.startswith("contamination_"):
         return "Contaminazione per sito"
+    if name == "CPI_excluded_X.tsv":
+        return "Siti del cromosoma X esclusi dal CPI"
+    if name.endswith("_HET_child_sites.txt"):
+        return "Siti con feto presunto eterozigote"
     if name.endswith("_HOM_child_sites.txt"):
         return "Siti con feto presunto omozigote"
     if name.endswith("_CPI_iterations.csv"):
@@ -472,6 +524,8 @@ def _file_label(name, language="it"):
         "Riepilogo della contaminazione": "Contamination summary", "Frazione fetale e CPI": "Fetal fraction and CPI",
         "Riepilogo CPI postnatale": "Postnatal CPI summary", "Impostazioni scientifiche": "Scientific settings",
         "Tempo e memoria": "Time and memory", "Genotipi non assegnati": "Unassigned genotypes",
+        "Siti del cromosoma X esclusi dal CPI": "Chromosome X sites excluded from CPI",
+        "Siti con feto presunto eterozigote": "Presumed heterozygous fetal sites",
         "Siti con feto presunto omozigote": "Presumed homozygous fetal sites",
         "Contributi al CPI per soglia": "CPI contributions by threshold",
         "Tutti i grafici di paternità": "All paternity plots", "Provenienza dell’esperimento": "Experiment provenance",
@@ -548,12 +602,131 @@ def _marker_types(marker):
     return ("DNP", "SNP") if marker == "DNP+SNP" else (marker,)
 
 
+def _contamination_families(context, step, families):
+    """Use the declared family even if its CPI step failed or has not yet run."""
+    parameters = context["parameters"]
+    if context["metadata"].get("workflow") == "analysis":
+        # _observed_steps already checked this plan against the recorded samples.
+        inputs = next(s["inputs"] for s in parameters["plan"]["steps"] if s["id"] == step["id"])
+        key = "pairs" if step["module"] == "cpi" else "trios"
+        return [{"id": f["id"], **{role: ref["sample"] for role, ref in f.items() if role != "id"}}
+                for f in inputs[key]]
+    pairs = parameters.get("pair_mapping")
+    if step["module"] == "cpi" and isinstance(pairs, list):
+        return [{"id": pair.get("pair_id"), "father": pair.get("father_sample_id")}
+                for pair in pairs if isinstance(pair, dict)]
+    # Older preset archives can retain the family mapping only in the CPI outputs.
+    return [family for family in families if family["step_id"] == step["id"]]
+
+
+def _scope_contamination(group, context, families, native_samples, language):
+    family_steps = [step for step in context["steps"] if step["module"] in {"cpi", "cpin"}
+                    and step["marker"] == group["marker"]]
+    if not family_steps:
+        return
+
+    # A native row label is local to the contamination step. Only the recorded
+    # table-to-sample mapping can link it to a relative in another step.
+    by_sample = {}
+    incomplete = False
+    for entry in group["entries"]:
+        sample = native_samples.get((entry["step_id"], entry["row"].get("individuo")))
+        if sample is None:
+            incomplete = True
+            continue
+        by_sample.setdefault(sample, {}).setdefault(entry["step_id"], []).append(entry)
+
+    selected = []
+    role_labels = {"mother": ("Madre", "Mother"), "father": ("Padre", "Father"), "child": ("Figlio/a", "Child")}
+    for step in sorted(family_steps, key=lambda step: step["module"]):
+        module = step["module"]
+        assignments = _contamination_families(context, step, families)
+        if not assignments:
+            incomplete = True
+        roles = ("father",) if module == "cpi" else ("mother", "father", "child")
+        for family in assignments:
+            family_id = family.get("id")
+            for role in roles:
+                sample = family.get(role)
+                if (not isinstance(family_id, str) or not family_id or not isinstance(sample, str)
+                        or sample not in by_sample):
+                    incomplete = True
+                    continue
+                scope = {"module": module, "step_id": step["id"], "id": family_id, "role": role}
+                label = " · ".join((_translation(MODULE_LABELS[module], language), family_id,
+                                    _translation(role_labels[role], language)))
+                for matches in by_sample[sample].values():
+                    if len(matches) != 1:
+                        incomplete = True
+                        continue
+                    entry = matches[0]
+                    selected.append({**entry, "family_context": scope, "family_context_label": label,
+                                     "label": f"{label} · {entry['sample_label']}"})
+    if incomplete:
+        group["warnings"].append(_translation((
+            "Per alcuni campioni non è disponibile un risultato di contaminazione associabile con certezza "
+            "al ruolo familiare. Controllare le tabelle originali.",
+            "Some contamination results or family assignments are unavailable or ambiguous. "
+            "Check the original tables."), language))
+    group["entries"] = selected
+
+
 def _standalone_marker(metadata):
     if metadata.get("workflow") == "fetal-sex":
         return "DNP+SNP"
     parameters = metadata.get("parameters")
     default = "SNP" if metadata.get("workflow") == "snp-call" else "DNP"
     return parameters.get("marker_type", default) if isinstance(parameters, dict) else default
+
+
+def _dnp_worker_reductions(run, step_id, requested, acquisition):
+    """Compare explicit phase overrides with recorded assignments for this step."""
+    if not isinstance(requested, dict):
+        return []
+    work = f"output/workflow/steps/{step_id}/work" if step_id else "work"
+    reductions = []
+    for phase, option in (("pileup", "dnp_pileup_workers"), ("r", "dnp_r_workers")):
+        limit = requested.get(option)
+        if type(limit) is not int or limit < 2:
+            continue
+        if phase == "pileup":
+            if not acquisition or "workers" not in acquisition:
+                continue
+            assigned = acquisition["workers"]
+            if assigned >= limit:
+                continue
+            planned = acquisition["planned_workers"]
+            fallback = assigned < planned
+            reason = acquisition.get("reason") if fallback else None
+            try:
+                budget = read_run_metadata(run, work + "/dnp-acquisition-budget.json", max_bytes=65536)
+            except (OSError, ValueError):
+                budget = {}
+            if not fallback and budget.get("interface") == "newpat-parallel-v1" and budget.get("workers") == assigned:
+                reason = "task-count" if budget.get("tasks") == assigned else budget.get("reason")
+            entry = {"phase": phase, "requested": limit, "assigned": assigned, "planned": planned}
+        else:
+            try:
+                blocks = read_run_metadata(run, work + "/dnp-blocks.json")
+            except (OSError, ValueError):
+                continue
+            assigned, tasks = blocks.get("workers"), blocks.get("task_count")
+            if (blocks.get("schema_version") != 1 or blocks.get("status") != "succeeded"
+                    or blocks.get("scheduling_strategy") != "global-sample-blocks"
+                    or type(assigned) is not int or not 1 <= assigned < limit
+                    or type(tasks) is not int or assigned > tasks):
+                continue
+            reason = "task-count" if assigned == tasks else None
+            entry = {"phase": phase, "requested": limit, "assigned": assigned}
+        if not reason and requested.get("execution_mode") == "serial" and assigned == 1:
+            reason = "requested-serial"
+        if not reason and requested.get("max_workers") == assigned:
+            reason = "global-cap"
+        entry["reason"] = reason if isinstance(reason, str) and len(reason) <= 80 else None
+        if step_id:
+            entry["step_id"] = step_id
+        reductions.append(entry)
+    return reductions
 
 
 class ResultsStore:
@@ -586,12 +759,15 @@ class ResultsStore:
         _scoped(path, "run.json", file=True)
         return path
 
+    # Existing indented archives may exceed the writer limit but fit compactly.
+    _REGISTRY_BYTES = 4 * 1024 * 1024
+
     def _registry(self) -> dict:
         if not self.registry_path.is_file():
             return {"schema_version": 1, "imports": {}, "hidden": []}
         if _is_link(self.registry_path):
             raise ValueError("Il registro degli esperimenti non può essere un collegamento.")
-        value = _json(self.registry_path, max_bytes=4 * 1024 * 1024)
+        value = _json(self.registry_path, max_bytes=2 * self._REGISTRY_BYTES)
         entries = value.get("imports")
         if value.get("schema_version") != 1 or not isinstance(entries, dict) or any(
             not isinstance(k, str) or not re.fullmatch(r"imported-[a-f0-9]{32}", k) or not isinstance(v, str)
@@ -613,8 +789,11 @@ class ResultsStore:
         fd, temporary = tempfile.mkstemp(prefix=".gui-imports-", suffix=".json", dir=self.registry_path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump(value, stream, ensure_ascii=False, indent=2)
+                json.dump(value, stream, ensure_ascii=False, separators=(",", ":"))
                 stream.write("\n")
+            if Path(temporary).stat().st_size > self._REGISTRY_BYTES:
+                raise ValueError("Il registro degli esperimenti supera la dimensione consentita. "
+                                 "La versione precedente è stata conservata.")
             os.replace(temporary, self.registry_path)
         finally:
             Path(temporary).unlink(missing_ok=True)
@@ -1057,8 +1236,9 @@ class ResultsStore:
                             used = support.get("paternal_used_at_median")
                             if type(used) is int and used >= 0:
                                 record["paternal_used_at_median"] = used
-                        if isinstance(value.get("sha256"), str):
-                            record["recorded_sha256"] = value["sha256"]
+                        if "sha256" in value:
+                            # A malformed fingerprint is distinct from an old record without one.
+                            record["recorded_sha256"] = value["sha256"] if isinstance(value["sha256"], str) else ""
                         index[relative] = {**index.get(relative, {}), **record}
             for key, item in value.items():
                 if key not in {"source", "request", "command", "script_sha256"}:
@@ -1077,17 +1257,28 @@ class ResultsStore:
         record = self._run_record(run_id, context)
         _, families = self._artifact_index(context)
         settings = []
+        dnp_acquisitions = []
+        dnp_worker_reductions = []
+        execution = context["gui"].get("execution", context["metadata"].get("execution_options"))
+        admission = context["metadata"].get("concurrent_execution")
+        if isinstance(admission, dict) and admission:
+            execution = context["metadata"].get("execution_options", execution)
+        requested = admission.get("requested_options", execution) if isinstance(admission, dict) else execution
         for step in context["steps"]:
+            if step["module"] == "dnp-call":
+                step_id = None if step["output_prefix"] == "output/" else step["id"]
+                decision = read_dnp_access(context["run"], step_id)
+                if decision is not None:
+                    dnp_acquisitions.append(decision)
+                dnp_worker_reductions.extend(_dnp_worker_reductions(context["run"], step_id, requested, decision))
             try:
                 path = _scoped(context["run"], step["output_prefix"] + "scientific-settings.json")
                 if path.is_file():
                     settings.append({"step_id": step["id"], "module": step["module"], "marker": step["marker"], "document": _json(path)})
             except (OSError, ValueError) as exc:
                 record["warnings"].append({"code": "archive.settings", "message": str(exc)})
-        execution = context["gui"].get("execution", context["metadata"].get("execution_options"))
-        if context["metadata"].get("concurrent_execution"):
-            execution = context["metadata"].get("execution_options", execution)
         record.update(steps=context["steps"], families=families, settings=settings,
+                      dnp_acquisitions=dnp_acquisitions, dnp_worker_reductions=dnp_worker_reductions,
                       draft=context["gui"].get("draft"), execution=execution,
                       configuration_source="gui" if context["gui"].get("draft") else "run",
                       recorded_parameters=context["parameters"], error=context["metadata"].get("error"))
@@ -1107,7 +1298,7 @@ class ResultsStore:
                                         and name not in {"work", "inputs", "parallel", "__pycache__"})
                 for name in sorted(files):
                     path = current / name
-                    if _is_link(path) or not stat.S_ISREG(path.stat().st_mode):
+                    if _is_link(path) or not path.is_file():
                         continue
                     paths.append(path)
         # Standalone runs keep artifact identities and quality warnings here;
@@ -1144,7 +1335,10 @@ class ResultsStore:
             sample = info.get("sample_id")
             family = next((f for f in families if f["id"] == info.get("family_id") and f.get("step_id") == info.get("step_id")), None)
             display = samples.get(sample, {}).get("label", sample)
-            size = path.stat().st_size
+            try:
+                size = path.stat().st_size
+            except FileNotFoundError:
+                continue
             descriptors.append({"id": hashlib.sha256(relative.encode("utf-8")).hexdigest()[:32],
                                 "relative_path": relative, "name": path.name, "kind": _file_kind(path),
                                 "label": _file_label(path.name, self.language), "size_bytes": size,
@@ -1399,8 +1593,9 @@ class ResultsStore:
         if marker is not None and marker not in {"DNP", "SNP"}:
             raise ValueError("Marcatore dei risultati non riconosciuto.")
         context = self._context(run_id)
-        files = self._file_descriptors(run_id, context)
-        _, families = self._artifact_index(context)
+        artifact_index = self._artifact_index(context)
+        files = self._file_descriptors(run_id, context, artifact_index=artifact_index)
+        indexed, families = artifact_index
         samples = {s["id"]: s for s in context["samples"]}
         groups = {}
         step_status = {step["id"]: step["status"] for step in context["steps"]}
@@ -1439,20 +1634,51 @@ class ResultsStore:
                 continue
             name = {"fetal-sex": "Fetal_sex_summary.txt", "contamination": "contamination_summary.txt", "cpi": "Summary_FetalFraction_CPI.csv", "cpin": "Summary_Postnatal_CPI.txt"}[key[0]]
             prefixes = {step["id"]: step["output_prefix"] for step in group["steps"]}
-            guides = {f["step_id"]: _cpi_guides(context["run"], f, key[0]) for f in relevant
-                      if key[0] in {"cpi", "cpin"} and f.get("step_id") in prefixes and step_status[f["step_id"]] == "succeeded"
-                      and f["relative_path"] == prefixes[f["step_id"]] + "scientific-settings.json"}
-            for summary in (f for f in relevant if f.get("step_id") in prefixes
-                            and f["relative_path"] == prefixes[f["step_id"]] + name):
+            settings_files = {f["step_id"]: f for f in relevant if f.get("step_id") in prefixes
+                              and f["relative_path"] == prefixes[f["step_id"]] + "scientific-settings.json"}
+            summaries = {f["step_id"]: f for f in relevant if f.get("step_id") in prefixes
+                         and f["relative_path"] == prefixes[f["step_id"]] + name}
+            if key[0] == "contamination":
+                native_samples = {}
+                for relative, info in indexed.items():
+                    native, sample = info.get("native_name"), info.get("sample_id")
+                    owner = info.get("step_id")
+                    if (owner in prefixes and isinstance(native, str) and isinstance(sample, str)
+                            and relative == f"{prefixes[owner]}contamination_{native}.txt"):
+                        native_samples[(owner, native)] = sample
+                site_tables = {(f["step_id"], f["native_name"]): f for f in relevant
+                               if f.get("step_id") in prefixes and isinstance(f.get("native_name"), str)
+                               and f["relative_path"] == f"{prefixes[f['step_id']]}contamination_{f['native_name']}.txt"}
+            for step_id in prefixes:
+                summary = summaries.get(step_id)
+                if summary is None:
+                    if step_status[step_id] == "succeeded":
+                        group["warnings"].append(f"{prefixes[step_id]}{name}: " + _translation((
+                            "Il riepilogo non è disponibile.", "The summary is unavailable."), self.language))
+                    continue
                 try:
                     path = _scoped(context["run"], summary["relative_path"], file=True)
-                    if key[0] == "fetal-sex" and summary.get("recorded_sha256"):
-                        self.verify_count_table(path, summary["recorded_sha256"])
-                    count = 0
-                    for count, row in enumerate(_rows(path), 1):
-                        if count > _MAX_SUMMARY:
-                            group["warnings"].append("Riepilogo limitato a 10000 righe; tutte le righe restano consultabili nella tabella originale.")
-                            break
+                    digest = summary.get("recorded_sha256")
+                    rows = _summary_rows(path, digest, self.language)
+                    group.setdefault("summary_truncated", False)
+                    if len(rows) > _MAX_SUMMARY:
+                        group["summary_truncated"] = True
+                        group["warnings"].append(_translation((
+                            "L’elenco mostra fino a 10.000 righe per tabella. Le altre righe sono consultabili nella tabella originale.",
+                            "The list shows up to 10,000 rows per table. Additional rows are available in the original table."
+                        ), self.language))
+                    if digest is None:
+                        summary["verification_note"] = _translation((
+                            "L’archivio non contiene l’impronta SHA-256 per verificare questo riepilogo.",
+                            "The archive contains no SHA-256 digest to verify this summary."
+                        ), self.language)
+                        group["warnings"].append(f"{summary['relative_path']}: {summary['verification_note']}")
+                    guides, guide_note = None, None
+                    if key[0] in {"cpi", "cpin"} and step_status[step_id] == "succeeded":
+                        guides, guide_note = _cpi_guides(context["run"], settings_files.get(step_id), key[0], self.language)
+                        if guide_note:
+                            group["warnings"].append(f"{step_id} — {guide_note}")
+                    for count, row in enumerate(islice(rows, _MAX_SUMMARY), 1):
                         entry = {"file_id": summary["id"], "row": row, "row_number": count - 1, "metrics": [],
                                  "step_id": summary.get("step_id"), "curve_file_ids": [], "plot_file_ids": []}
                         if key[0] == "fetal-sex":
@@ -1466,9 +1692,9 @@ class ResultsStore:
                             metric_keys = ["Fetal_sex", "Ratio_A", "Ratio_B", "Ratio_C",
                                            "N_A_sites", "N_X_sites", "N_Y_sites_used", "MFF_A", "MFF_X", "MFF_Y"]
                         elif key[0] == "contamination":
-                            table = next((f for f in relevant if f.get("step_id") == summary.get("step_id") and
-                                          f.get("native_name") == row.get("individuo") and f["name"].startswith("contamination_") and f["name"] != name), None)
-                            sample_id = table.get("sample_id") if table else row.get("individuo")
+                            native = row.get("individuo")
+                            table = site_tables.get((step_id, native))
+                            sample_id = native_samples.get((step_id, native), native)
                             entry.update(sample_id=sample_id, sample_label=samples.get(sample_id, {}).get("label", sample_id),
                                          label=samples.get(sample_id, {}).get("label", sample_id), site_file_id=table["id"] if table else None)
                             metric_keys = ["mean_contamination", "sd_contamination", "informative_sites"]
@@ -1519,12 +1745,14 @@ class ResultsStore:
                             "metrics": [self._summary_metric(field, row) for field in summary_keys],
                         }
                         if key[0] == "cpi" or key[0] == "cpin" and "Mismatch_probability" in row:
-                            entry["summary"]["guide_band"] = _reported_cpi_band(
-                                row, guides.get(summary.get("step_id")), key[1], key[0])
+                            entry["summary"]["guide_band"] = _reported_cpi_band(row, guides, key[1], key[0])
+                            if guide_note:
+                                entry["summary"]["guide_note"] = guide_note
                         group["entries"].append(entry)
-                    group["summary_truncated"] = group.get("summary_truncated", False) or count > _MAX_SUMMARY
                 except (OSError, ValueError) as exc:
-                    group["warnings"].append(str(exc))
+                    group["warnings"].append(f"{summary['relative_path']}: {exc}")
+            if key[0] == "contamination":
+                _scope_contamination(group, context, families, native_samples, self.language)
         return {"run_id": run_id, "modules": list(groups.values()), "warnings": context["warnings"],
                 "not_run": [m for m in MODULE_LABELS if m not in {s["module"] for s in context["steps"]}],
                 "interpretation": {k: _translation(text, self.language) for k, text in {

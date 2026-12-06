@@ -435,14 +435,6 @@ jobs:
             -ManifestPath 'build/assets/installer-manifest.json' -OutputPath 'build/output/windows-zip-check.json'
           if ($LASTEXITCODE -ne 0) { throw 'Complete Windows ZIP packaged checks failed.' }
           Copy-Item 'build/windows-installer/app/.distribution/application-files.json' 'build/output/application-files.json'
-      - name: Bind the testing entrypoint to the exact release downloads
-        shell: powershell
-        run: |
-          $manifest = Get-Content -LiteralPath 'build/assets/installer-manifest.json' -Raw -Encoding UTF8 | ConvertFrom-Json
-          if ($manifest.version -match '^0\.9\.(?:0|1|5)(?:(?:a|b|rc)[0-9]+)?$') {
-            python installer/windows/testing_package.py --manifest build/assets/installer-manifest.json --output build/output
-            if ($LASTEXITCODE -ne 0) { throw 'Release-specific testing entrypoint failed.' }
-          }
       - name: Verify the final WSL package without publishing
         shell: powershell
         run: |
@@ -453,8 +445,7 @@ jobs:
           sys.path.insert(0, str(Path(".github/scripts").resolve()))
           import publish_windows_release as publisher
           manifest = json.loads(Path("build/assets/installer-manifest.json").read_text())
-          publisher.prepare_assets(Path("build/output"), Path("build/assets"),
-                                   Path("build/verified-release"), manifest["source_commit"])
+          publisher.verify_assets(Path("build/output"), Path("build/assets"), manifest["source_commit"])
           print("PASS: stable bootstrap and independent payload identify the verified source and runtime archives.")
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw 'Final distribution verification failed.' }
@@ -824,9 +815,11 @@ jobs:
         run: |
           echo "[NewPat $TRIAL_VERSION · Kit finale Mac Apple Silicon]($TRIAL_URL)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build the field benchmark for this exact Windows and macOS candidate
+      - name: Build the 0.9.100 Windows and macOS field benchmark
+        if: needs.release-source.outputs.version == '0.9.100'
         run: python scripts/field_kit/build.py --source-commit "$GITHUB_SHA" --output build/NewPat-Field-Benchmark.zip
-      - name: Retain the Windows and macOS benchmark
+      - name: Retain the 0.9.100 Windows and macOS benchmark
+        if: needs.release-source.outputs.version == '0.9.100'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: NewPat-Field-Benchmark
@@ -841,7 +834,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.qualify_macos_runtime == true &&
       github.repository_id == '1307623649' &&
-      ((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/0.8.')) || startsWith(github.ref, 'refs/heads/release/0.9.'))
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/0.9.') || startsWith(github.ref, 'refs/heads/release/1.0.'))
     # installer-required depends on release-source, which verifies that the branch
     # exactly matches the package version and the Desktop installation profile.
     needs: installer-required

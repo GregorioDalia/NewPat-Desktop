@@ -1,4 +1,4 @@
-"""Failure and lifecycle contracts around real pipes with a fake samtools."""
+"""Exercise DNP acquisition, process limits and cleanup using a fake samtools."""
 import json
 import os
 from pathlib import Path
@@ -20,8 +20,9 @@ import json, os, pathlib, signal, sys, time
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 args = sys.argv[1:]
 stage = args[0]
+inputs = pathlib.Path(args[args.index('-b') + 1]).read_text().splitlines() if stage == 'mpileup' else []
 with open(os.environ['FAKE_LOG'], 'a') as log:
-    log.write(json.dumps({'stage': stage, 'args': args, 'pid': os.getpid()}) + '\n')
+    log.write(json.dumps({'stage': stage, 'args': args, 'inputs': inputs, 'pid': os.getpid()}) + '\n')
 if stage == 'view':
     if os.environ.get('VIEW_FAIL'):
         raise SystemExit(13)
@@ -31,12 +32,24 @@ if stage == 'view':
             '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr2\tLN:1000\n'
             '@SQ\tSN:chr1\tLN:1000\n@SQ\tSN:chr10\tLN:1000\n@SQ\tSN:chr3\tLN:1000\n')
         raise SystemExit(0)
-    if os.environ.get('VIEW_CONTINUOUS'):
-        while True:
-            os.write(1, b'x' * 65536)
-    sys.stdout.buffer.write(pathlib.Path(args[-1]).read_bytes())
+    if '-c' in args:
+        assert pathlib.Path(args[-1] + '.csi').is_file()
+        print(os.environ.get('DNP_PAIRED_COUNT', '0'))
+        raise SystemExit(0)
+    if '-M' in args or '--write-index' not in args or '-L' not in args:
+        raise SystemExit('Target selection must scan its source without a region index')
+    selected = pathlib.Path(args[args.index('-o') + 1])
+    selected.write_bytes(pathlib.Path(args[-1]).read_bytes())
+    if os.environ.get('SCAN_FAIL') == args[-1]:
+        raise SystemExit(13)
+    if os.environ.get('SCAN_OMIT_INDEX') == args[-1]:
+        raise SystemExit(0)
+    if os.environ.get('SCAN_SLEEP'):
+        time.sleep(60)
+    pathlib.Path(str(selected) + '.csi').write_bytes(b'private:' + selected.read_bytes())
 elif stage == 'mpileup':
     if os.environ.get('MPILEUP_FAIL'):
+        sys.stdout.buffer.write(b'partial pileup\n')
         raise SystemExit(17)
     if os.environ.get('MPILEUP_SLEEP'):
         time.sleep(60)
@@ -50,6 +63,7 @@ elif stage == 'mpileup':
     if os.environ.get('MPILEUP_EMPTY'):
         raise SystemExit(0)
     if contig == os.environ.get('MPILEUP_FAIL_CONTIG', ''):
+        sys.stdout.buffer.write(b'partial chromosome\n')
         raise SystemExit(19)
     if contig == 'chr2' and os.environ.get('MPILEUP_RELEASE_FILE'):
         deadline = time.monotonic() + 10
@@ -59,10 +73,12 @@ elif stage == 'mpileup':
             time.sleep(0.01)
     if contig:
         time.sleep(json.loads(os.environ.get('MPILEUP_DELAYS', '{}')).get(contig, 0.1))
-    names = pathlib.Path(args[args.index('-b')+1]).read_text().splitlines() if '-b' in args else ['-']
     data = []
-    for name in names:
-        data.append(sys.stdin.buffer.read() if name == '-' else pathlib.Path(name).read_bytes())
+    for name in inputs:
+        content = pathlib.Path(name).read_bytes()
+        if contig and pathlib.Path(name + '.csi').read_bytes() != b'private:' + content:
+            raise SystemExit('Unexpected index used for chromosome access')
+        data.append(content)
     sys.stdout.buffer.write((contig.encode() + b':' + b'|'.join(data) + b'\n') if contig else
                             (b'pileup\n' + b'|'.join(data)))
 else:
@@ -94,8 +110,8 @@ class DnpPileupTests(unittest.TestCase):
         self.metadata = self.root / 'dnp-pileup.json'
         self.enterContext(patch.dict(os.environ, {'FAKE_LOG': str(self.log),
                            'PATH': str(self.bin) + os.pathsep + os.environ.get('PATH', '')}, clear=False))
-        for key in ('VIEW_FAIL', 'VIEW_CONTINUOUS', 'MPILEUP_FAIL', 'MPILEUP_SLEEP',
-                    'MPILEUP_FAIL_CONTIG', 'MPILEUP_DELAYS', 'MPILEUP_RELEASE_FILE'):
+        for key in ('VIEW_FAIL', 'SCAN_FAIL', 'SCAN_OMIT_INDEX', 'SCAN_SLEEP', 'MPILEUP_FAIL', 'MPILEUP_SLEEP',
+                    'MPILEUP_EMPTY', 'MPILEUP_FAIL_CONTIG', 'MPILEUP_DELAYS', 'MPILEUP_RELEASE_FILE'):
             os.environ.pop(key, None)
 
     def samples(self, indexed):
@@ -123,25 +139,26 @@ class DnpPileupTests(unittest.TestCase):
     def assert_no_intermediates(self):
         self.assertEqual(list(self.scratch.iterdir()), [])
 
-    def test_single_index_streams_and_preserves_scientific_options(self):
+    def test_no_budget_reads_the_original_without_index_and_preserves_scientific_options(self):
         bams = self.samples([True])
         result = self.generate()
-        self.assertEqual(result['strategy'], 'indexed-pipe')
+        self.assertEqual(result['strategy'], 'sequential')
         self.assertEqual(result['status'], 'succeeded')
         self.assertEqual(self.output.read_bytes(), b'pileup\nreads-0')
         commands = {x['stage']: x['args'] for x in self.commands()}
-        self.assertEqual(commands['view'], ['view', '--no-PG', '-u', '-M', '-L', str(self.bed), str(bams[0])])
-        self.assertEqual(commands['mpileup'], ['mpileup', '-l', str(self.bed), '-f', str(self.reference),
-                                             *dnp_pileup.MPILEUP_OPTIONS, '-d', '0', '-'])
-        self.assertEqual([x['returncode'] for x in result['processes']], [0, 0, 0])
+        self.assertEqual(commands['view'], ['view', '--no-PG', '-H', str(bams[0])])
+        self.assertEqual(commands['mpileup'][:-1], ['mpileup', '-l', str(self.bed), '-f', str(self.reference),
+                                                   *dnp_pileup.MPILEUP_OPTIONS, '-d', '0', '-b'])
+        self.assertEqual(self.commands()[-1]['inputs'], [str(bams[0])])
+        self.assertEqual([x['returncode'] for x in result['processes']], [0, 0])
         self.assertIsNone(result['samples'][0]['selected_bytes'])
         self.assertEqual(result['staged_bytes'], 0)
         self.assertEqual(list(self.scratch.iterdir()), [self.output])
         self.assertEqual(json.loads(self.metadata.read_text()), result)
 
     def test_depth_probe_uses_all_inputs_and_falls_back_without_changing_scientific_depth(self):
-        bams = self.samples([True, True])
-        samples = [{"index_candidates": [str(bam) + ".bai"]} for bam in bams]
+        bams = self.samples([False, False])
+        samples = [{}, {}]
         targets = {"chr1": 100, "chr2": 100}
         windows = [("chr1", 21, 24), ("chr2", 31, 34)]
         at_limit = [["chr1", "20", "24", "16000", "4000"], ["chr2", "30", "34", "0", "0"]]
@@ -153,23 +170,18 @@ class DnpPileupTests(unittest.TestCase):
                     dnp_pileup._verify_depth_budget(bams, samples, self.bed, windows, targets,
                                                     "samtools", dnp_pileup.Cancellation(), parallel)
                 self.assertEqual(probe.call_count, 2)
+                for call, bam in zip(probe.call_args_list, bams, strict=True):
+                    self.assertEqual(call.args[0][-2:], [str(bam), str(bam) + ".csi"])
                 self.assertEqual(parallel["workers"], workers)
                 self.assertEqual(samples[0]["depth_evidence"]["upper_bound"], 8000)
-        os.utime(samples[0]["index_candidates"][0], (1, 1))
-        with patch.object(dnp_pileup, "_probe_rows") as probe:
-            parallel = {"budget": {"verify_depth_limit": 8000}, "workers": 2}
-            dnp_pileup._verify_depth_budget(bams, samples, self.bed, windows, targets,
-                                            "samtools", dnp_pileup.Cancellation(), parallel)
-            probe.assert_not_called()
-            self.assertEqual(parallel["workers"], 1)
 
     def test_large_panel_uses_one_indexed_count_and_honours_the_probe_deadline(self):
-        bam, = self.samples([True])
-        indexes = [str(bam) + ".bai"]
+        bam, = self.samples([False])
+        index = Path(str(bam) + ".csi")
         windows = [("chr1", 21, 24)] * 2049
         cancel = dnp_pileup.Cancellation()
         with patch.object(dnp_pileup, "_probe_rows", return_value=[["8500"]]) as probe:
-            self.assertEqual(dnp_pileup._sample_depth_evidence(bam, indexes, self.bed, windows,
+            self.assertEqual(dnp_pileup._sample_depth_evidence(bam, index, self.bed, windows,
                              8000, "samtools", time.monotonic() + 5, cancel), ("indexed-panel-count", 8500))
             self.assertEqual(probe.call_args.args[0][1:5], ["view", "-c", "-M", "-L"])
         with patch.object(dnp_pileup.subprocess, "run") as run:
@@ -233,6 +245,26 @@ class DnpPileupTests(unittest.TestCase):
             child.kill()
             child.wait()
 
+    def test_live_guard_rechecks_briefly_missing_memory_before_stopping_worker(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+        try:
+            record = {}
+            active = {0: (child, time.monotonic(), record)}
+            parallel = {"worker_address_limit_bytes": 64 * 1024 * 1024}
+            valid = "VmPeak: 4096 kB\nVmRSS: 512 kB\n"
+            with patch.object(Path, "read_text", side_effect=["", valid, "", ""]):
+                for _ in range(3):
+                    dnp_pileup._watch_guarded_pool(active, parallel)
+                    self.assertIsNone(child.poll())
+                    self.assertNotIn("retry_reason", record)
+                self.assertEqual(parallel["sampled_pool_rss_peak_bytes"], 512 * 1024)
+                dnp_pileup._watch_guarded_pool(active, parallel)
+                self.assertEqual(record["retry_reason"], "memory-readings-unavailable")
+                self.assertIsNotNone(child.poll())
+        finally:
+            child.kill()
+            child.wait()
+
     def test_custom_acquisition_settings_apply_with_and_without_budget(self):
         self.samples([True, True])
         settings = {"min_base_quality": 21, "min_mapping_quality": 17, "max_depth": 500,
@@ -251,16 +283,15 @@ class DnpPileupTests(unittest.TestCase):
             self.output.unlink()
             self.metadata.unlink()
 
-    def test_multiple_inputs_keep_order_duplicate_names_and_staging_cost(self):
-        self.samples([True, False, True])
+    def test_multiple_inputs_keep_order_duplicate_names_and_avoid_serial_staging(self):
+        bams = self.samples([True, False, True])
         result = self.generate()
-        self.assertEqual(result['strategy'], 'indexed-disk')
+        self.assertEqual(result['strategy'], 'sequential')
         self.assertEqual(self.output.read_bytes(), b'pileup\nreads-0|reads-1|reads-2')
-        self.assertEqual([x['staged_bytes'] for x in result['samples']], [7, 0, 7])
-        self.assertEqual(result['staged_bytes'], 14)
-        self.assertEqual([x['strategy'] for x in result['samples']],
-                         ['indexed-disk', 'sequential-no-index', 'indexed-disk'])
-        self.assertEqual([x['stage'] for x in self.commands()], ['view'] * 5 + ['mpileup'])
+        self.assertEqual(result['staged_bytes'], 0)
+        self.assertEqual([x['indexed'] for x in result['samples']], [True, False, True])
+        self.assertEqual([x['stage'] for x in self.commands()], ['view'] * 3 + ['mpileup'])
+        self.assertEqual(self.commands()[-1]['inputs'], list(map(str, bams)))
         self.assertEqual(list(self.scratch.iterdir()), [self.output])
 
     def test_missing_index_checks_header_then_scans_originals(self):
@@ -270,41 +301,68 @@ class DnpPileupTests(unittest.TestCase):
         self.assertEqual([x['stage'] for x in self.commands()], ['view', 'mpileup'])
         self.assertEqual(self.output.read_bytes(), b'pileup\nreads-0')
 
-    def test_failed_indexed_producer_cannot_report_success_or_retain_output(self):
+    def test_target_scan_failure_discards_all_private_files_and_rescans_every_original(self):
+        first, second = self.samples([True, False])
+        self.bed.write_text('chr1\t0\t10\nchr2\t0\t10\n')
+        for preparation_error, code, fallback_fails in (('SCAN_FAIL', 13, False), ('SCAN_FAIL', 13, True),
+                                                        ('SCAN_OMIT_INDEX', 0, False)):
+            with self.subTest(error=preparation_error, fallback_fails=fallback_fails), patch.dict(
+                    os.environ, {preparation_error: str(second), 'MPILEUP_FAIL': '1' if fallback_fails else ''}):
+                budget = {'mode': 'auto', 'workers': 2}
+                if fallback_fails:
+                    with self.assertRaises(dnp_pileup.PileupError):
+                        self.generate(budget)
+                    self.assert_no_intermediates()
+                else:
+                    self.generate(budget)
+                    self.assertEqual(self.output.read_bytes(), b'pileup\nreads-0|reads-1')
+                    self.assertEqual(list(self.scratch.iterdir()), [self.output])
+                    self.output.unlink()
+                result = json.loads(self.metadata.read_text())
+                self.assertEqual(result['status'], 'failed' if fallback_fails else 'succeeded')
+                self.assertTrue(result['preparation_error'])
+                self.assertEqual(result['index_access'], 'sequential-scan')
+                self.assertEqual(result['parallel']['reason'], 'target-index-unavailable')
+                self.assertEqual(result['parallel']['planned_workers'], 2)
+                self.assertEqual(result['parallel']['workers'], 1)
+                scans = [p for p in result['processes'] if p['stage'] == 'scan-targets']
+                self.assertEqual([p['returncode'] for p in scans], [0, code])
+                joint = [c for c in self.commands() if c['stage'] == 'mpileup']
+                self.assertEqual(len(joint), 1)
+                self.assertEqual(joint[0]['inputs'], [str(first), str(second)])
+                self.assertNotIn('-r', joint[0]['args'])
+                self.metadata.unlink()
+                self.log.unlink()
+
+    def test_sequential_mpileup_failure_reaps_child(self):
         self.samples([True])
-        os.environ['VIEW_FAIL'] = '1'
+        os.environ['MPILEUP_FAIL'] = '1'
         with self.assertRaises(dnp_pileup.PileupError):
             self.generate()
         self.assertEqual(json.loads(self.metadata.read_text())['status'], 'failed')
-        self.assert_no_intermediates()
-
-    def test_early_consumer_failure_reaps_blocked_producer(self):
-        self.samples([True])
-        os.environ.update(VIEW_CONTINUOUS='1', MPILEUP_FAIL='1')
-        started = time.monotonic()
-        with self.assertRaises(dnp_pileup.PileupError):
-            self.generate()
-        self.assertLess(time.monotonic() - started, 4)
         self.assert_no_intermediates()
         for command in self.commands():
             with self.assertRaises(ProcessLookupError):
                 os.kill(command['pid'], 0)
 
-    def test_group_cancellation_reaps_children_and_removes_owned_partials(self):
-        self.samples([True])
-        os.environ.update(VIEW_CONTINUOUS='1', MPILEUP_SLEEP='1')
+    def test_group_cancellation_reaps_partial_target_scan_and_removes_owned_files(self):
+        self.samples([True, False])
+        self.bed.write_text('chr1\t0\t10\nchr2\t0\t10\n')
+        os.environ['SCAN_SLEEP'] = '1'
+        budget = self.root / 'budget.json'
+        budget.write_text(json.dumps({'mode': 'auto', 'workers': 2}))
         arguments = [sys.executable, str(Path(dnp_pileup.__file__)), '--bamlist', str(self.bamlist),
                      '--bed', str(self.bed), '--reference', str(self.reference), '--output', str(self.output),
-                     '--scratch-dir', str(self.scratch), '--metadata', str(self.metadata)]
+                     '--scratch-dir', str(self.scratch), '--metadata', str(self.metadata), '--budget', str(budget)]
         process = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         try:
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
-                if self.log.exists() and len(self.commands()) == 3:
+                if self.log.exists() and any('--write-index' in c['args'] for c in self.commands()):
                     break
                 time.sleep(0.02)
             else:
-                self.fail('Both pipe children did not start')
+                self.fail('Target scan did not start')
             os.killpg(process.pid, signal.SIGTERM)
             _, stderr = process.communicate(timeout=5)
             self.assertEqual(process.returncode, 143, stderr.decode())
@@ -372,34 +430,34 @@ class DnpPileupTests(unittest.TestCase):
                 self.assertNotIn('-B', item['args'])
                 self.assertNotIn('-@', item['args'])
 
-    def test_serial_budget_uses_one_process_and_preserves_dictionary_order(self):
-        self.samples([True])
+    def test_serial_budget_scans_originals_in_one_process_even_with_an_index(self):
+        bams = self.samples([True])
         self.bed.write_text('chr1\t0\t10\nchr2\t0\t10\n')
         result = self.generate({'mode': 'serial', 'workers': 4})
         self.assertEqual(result['parallel']['workers'], 1)
         self.assertEqual(result['parallel']['observed_max_processes'], 1)
-        tasks = [item for item in result['processes'] if item['stage'] == 'mpileup-chromosome']
-        self.assertLessEqual(tasks[0]['finished_at_unix'], tasks[1]['started_at_unix'])
-        self.assertEqual(self.output.read_bytes(), b'chr2:reads-0\nchr1:reads-0\n')
+        self.assertEqual(result['index_access'], 'sequential-scan')
+        self.assertEqual(result['staged_bytes'], 0)
+        self.assertEqual([item['stage'] for item in self.commands()], ['view', 'mpileup'])
+        self.assertEqual(self.commands()[-1]['inputs'], list(map(str, bams)))
+        self.assertNotIn('-r', self.commands()[-1]['args'])
+        self.assertEqual(self.output.read_bytes(), b'pileup\nreads-0')
 
-    def test_optimized_io_streams_identical_ordered_or_empty_pileup_only_with_one_worker(self):
+    def test_preserves_outputs_and_empty_selections_in_serial_and_parallel(self):
         self.samples([True, True])
         self.bed.write_text('chr1\t0\t10\nchr2\t0\t10\n')
         for empty in ('', '1'):
-            outputs = []
-            for optimized_io, workers in (('', 1), ('1', 1), ('1', 2)):
-                with self.subTest(empty=empty, optimized_io=optimized_io, workers=workers), patch.dict(
-                        os.environ, MPILEUP_EMPTY=empty, NEWPAT_DNP_OPTIMIZED_IO=optimized_io):
+            for workers in (1, 2):
+                with self.subTest(empty=empty, workers=workers), patch.dict(os.environ, MPILEUP_EMPTY=empty):
                     result = self.generate({'mode': 'auto', 'workers': workers})
-                    direct = result['parallel'].get('output_strategy') == 'direct-dictionary-order'
-                    self.assertEqual(direct, bool(optimized_io) and workers == 1)
-                    outputs.append(self.output.read_bytes())
+                    self.assertEqual(result['parallel']['workers'], workers)
+                    expected = (b'pileup\nreads-0|reads-1' if workers == 1 else
+                                b'chr2:reads-0|reads-1\nchr1:reads-0|reads-1\n')
+                    self.assertEqual(self.output.read_bytes(), b'' if empty else expected)
                     self.output.unlink()
                     self.metadata.unlink()
-            expected = b'' if empty else b'chr2:reads-0|reads-1\nchr1:reads-0|reads-1\n'
-            self.assertEqual(outputs, [expected] * 3)
 
-    def test_optimized_io_bounds_only_large_contigs_with_clustered_targets(self):
+    def test_bounds_only_large_contigs_with_clustered_targets(self):
         bam, = self.samples([True])
         sizes = {"cluster": 2_000_000, "spread": 2_000_000, "tiny": 1000}
         self.reference.with_suffix(".fa.fai").write_text(
@@ -408,42 +466,53 @@ class DnpPileupTests(unittest.TestCase):
             f"@SQ\tSN:{name}\tLN:{size}\n" for name, size in sizes.items()))
         self.bed.write_text("tiny\t5\t10\nspread\t100\t110\ncluster\t1000040\t1000050\n"
                             "spread\t1800000\t1800004\ncluster\t50\t54\n")
-        for flag, expected in (("", "cluster"), ("1", "{cluster}:51-1000050")):
-            with self.subTest(flag=flag), patch.dict(os.environ, NEWPAT_DNP_OPTIMIZED_IO=flag):
-                result = self.generate({"mode": "auto", "workers": 1})
-                args = [item["args"] for item in self.commands() if item["stage"] == "mpileup"]
-                self.assertEqual([cmd[cmd.index("-r") + 1] for cmd in args], [expected, "spread", "tiny"])
-                tasks = [item for item in result["processes"] if item["stage"] == "mpileup-chromosome"]
-                self.assertEqual([item["contig"] for item in tasks], list(sizes))
-                self.assertEqual([item["region"] for item in tasks if "region" in item],
-                                 [expected] if flag else [])
-                self.assertEqual(result["staged_bytes"], 0)
+        expected = "{cluster}:51-1000050"
+        result = self.generate({"mode": "auto", "workers": 2})
+        args = [item["args"] for item in self.commands() if item["stage"] == "mpileup"]
+        self.assertCountEqual([cmd[cmd.index("-r") + 1] for cmd in args], [expected, "spread", "tiny"])
+        tasks = [item for item in result["processes"] if item["stage"] == "mpileup-chromosome"]
+        self.assertEqual([item["contig"] for item in tasks], list(sizes))
+        self.assertEqual([item["region"] for item in tasks if "region" in item], [expected])
+        self.assertGreater(result["staged_bytes"], result["samples"][0]["selected_bytes"])
+
+    def test_depth_probe_failure_scans_prepared_targets_sequentially(self):
+        paths = self.samples([True, False])
+        self.bed.write_text('chr2\t0\t10\nchr1\t0\t10\n')
+        with patch.object(dnp_pileup, '_probe_rows', return_value=[]) as probe:
+            result = self.generate({'mode': 'auto', 'workers': 4, 'verify_depth_limit': 8000})
+        self.assertEqual(result['index_access'], 'private-target-scan')
+        self.assertEqual(result['parallel']['reason'], 'depth-budget')
+        self.assertEqual(result['parallel']['planned_workers'], 2)
+        self.assertEqual(result['parallel']['workers'], 1)
+        stage_files = [item['args'][item['args'].index('-o') + 1]
+                       for item in self.commands() if '--write-index' in item['args']]
+        self.assertEqual(len(stage_files), len(paths))
+        self.assertEqual(probe.call_args.args[0][-2:], [stage_files[0], stage_files[0] + '.csi'])
+        self.assertEqual(self.commands()[-1]['inputs'], stage_files)
+        self.assertNotIn('-r', self.commands()[-1]['args'])
+        self.assertEqual(self.output.read_bytes(), b'pileup\nreads-0|reads-1')
+
+    def test_cross_chromosome_overlap_risk_and_unreadable_check_scan_targets_once(self):
+        self.samples([True])
+        self.bed.write_text('chr2\t0\t10\nchr1\t0\t10\n')
+        for count, reason in (('1', 'paired-read-overlap'), ('bad', 'overlap-check-unavailable')):
+            with self.subTest(count=count), patch.dict(os.environ, DNP_PAIRED_COUNT=count):
+                result = self.generate({'mode': 'auto', 'workers': 2})
+                self.assertEqual(result['index_access'], 'private-target-scan')
+                self.assertEqual(result['parallel']['reason'], reason)
+                self.assertEqual((result['parallel']['workers'], result['parallel']['planned_workers']), (1, 2))
+                commands = self.commands()
+                scan, = [c['args'] for c in commands if '--write-index' in c['args']]
+                target = scan[scan.index('-o') + 1]
+                check, = [c['args'] for c in commands if '-c' in c['args']]
+                self.assertEqual(check[-1], target)
+                self.assertEqual(commands[-1]['inputs'], [target])
+                self.assertNotIn('-r', commands[-1]['args'])
+                self.assertEqual(self.output.read_bytes(), b'pileup\nreads-0')
+                self.assertFalse(Path(target).exists())
                 self.output.unlink()
                 self.metadata.unlink()
                 self.log.unlink()
-
-    def test_streamed_failure_on_second_contig_discards_first_contig(self):
-        self.samples([True])
-        self.bed.write_text('chr2\t0\t10\nchr1\t0\t10\n')
-        with patch.dict(os.environ, MPILEUP_FAIL_CONTIG='chr1', NEWPAT_DNP_OPTIMIZED_IO='1'):
-            with self.assertRaises(dnp_pileup.PileupError):
-                self.generate({'mode': 'auto', 'workers': 1})
-        result = json.loads(self.metadata.read_text())
-        self.assertEqual(result['status'], 'failed')
-        self.assertEqual([row['outcome'] for row in result['processes'] if 'contig' in row],
-                         ['succeeded', 'failed'])
-        self.assert_no_intermediates()
-
-    def test_mixed_indices_preserve_index_validation_with_sequential_staging(self):
-        self.samples([True, False])
-        result = self.generate({'mode': 'auto', 'workers': 4})
-        self.assertEqual(result['strategy'], 'sequential-budgeted')
-        self.assertEqual(result['parallel']['reason'], 'missing-index')
-        self.assertEqual(result['parallel']['workers'], 1)
-        self.assertEqual(result['parallel']['observed_max_processes'], 1)
-        self.assertEqual([item['stage'] for item in self.commands()], ['view'] * 3 + ['mpileup'])
-        self.assertEqual(result['staged_bytes'], 7)
-        self.assertEqual(self.output.read_bytes(), b'pileup\nreads-0|reads-1')
 
     def test_reordered_dictionaries_fail_before_joint_pileup_with_or_without_index(self):
         bams = self.samples([True, False])
@@ -469,16 +538,16 @@ class DnpPileupTests(unittest.TestCase):
 
     def test_region_ambiguous_contig_uses_original_stream(self):
         bams = self.samples([True])
-        Path(str(bams[0]) + '.header').write_text('@HD\tSO:coordinate\n@SQ\tSN:chr1:2\tLN:1000\n')
-        self.bed.write_text('chr1:2\t0\t10\n')
+        Path(str(bams[0]) + '.header').write_text('@HD\tSO:coordinate\n@SQ\tSN:chr1:2\tLN:1000\n@SQ\tSN:chr2\tLN:1000\n')
+        self.bed.write_text('chr1:2\t0\t10\nchr2\t0\t10\n')
         result = self.generate({'mode': 'auto', 'workers': 4})
         self.assertEqual(result['parallel']['reason'], 'ambiguous-contig')
         self.assertEqual(self.output.read_bytes(), b'pileup\nreads-0')
 
     def test_dot_contig_is_not_interpreted_as_samtools_special_region(self):
         bams = self.samples([True])
-        Path(str(bams[0]) + '.header').write_text('@HD\tSO:coordinate\n@SQ\tSN:.\tLN:1000\n')
-        self.bed.write_text('.\t0\t10\n')
+        Path(str(bams[0]) + '.header').write_text('@HD\tSO:coordinate\n@SQ\tSN:.\tLN:1000\n@SQ\tSN:chr2\tLN:1000\n')
+        self.bed.write_text('.\t0\t10\nchr2\t0\t10\n')
         result = self.generate({'mode': 'auto', 'workers': 4})
         self.assertEqual(result['parallel']['reason'], 'ambiguous-contig')
         self.assertEqual(self.output.read_bytes(), b'pileup\nreads-0')
@@ -505,16 +574,43 @@ class DnpPileupTests(unittest.TestCase):
         self.assertEqual(json.loads(self.metadata.read_text())['status'], 'failed')
         self.assert_no_intermediates()
 
-    def test_present_index_failure_remains_fatal_when_another_index_is_missing(self):
-        self.samples([True, False])
-        os.environ['VIEW_FAIL'] = '1'
-        with self.assertRaises(dnp_pileup.PileupError):
-            self.generate({'mode': 'auto', 'workers': 4})
-        result = json.loads(self.metadata.read_text())
-        self.assertEqual(result['status'], 'failed')
-        self.assertEqual(result['processes'][0]['stage'], 'header')
-        self.assertEqual([item['stage'] for item in self.commands()], ['view'])
-        self.assert_no_intermediates()
+    def test_copied_stale_or_missing_external_indexes_cannot_select_reads_or_limit_workers(self):
+        first, second = self.samples([True, False])
+        external = Path(str(first) + '.bai')
+        Path(str(first) + '.csi').write_bytes(b'corrupt external CSI')
+        self.bed.write_text('chr2\t0\t10\nchr1\t0\t10\n')
+
+        def originals():
+            return {p: (p.read_bytes(), p.stat().st_mtime_ns)
+                    for directory in (first.parent, second.parent) for p in directory.iterdir()}
+
+        for timestamp in (1, first.stat().st_mtime_ns + 2_000_000_000):
+            with self.subTest(index_mtime_ns=timestamp):
+                os.utime(external, ns=(timestamp, timestamp))
+                before = originals()
+                result = self.generate({'mode': 'auto', 'workers': 8, 'cpu_limit': 2.5,
+                                        'memory_worker_limit': 3})
+                self.assertEqual(result['index_access'], 'private-target-index')
+                self.assertEqual(result['parallel']['planned_workers'], 2)
+                self.assertEqual(result['parallel']['workers'], 2)
+                commands = self.commands()
+                self.assertNotIn('index', [item['stage'] for item in commands])
+                scans = [item['args'] for item in commands if '--write-index' in item['args']]
+                self.assertEqual([cmd[-1] for cmd in scans], [str(first), str(second)])
+                private = [cmd[cmd.index('-o') + 1] for cmd in scans]
+                self.assertEqual(len(set(private)), 2)
+                for cmd, output in zip(scans, private, strict=True):
+                    self.assertTrue(Path(output).is_relative_to(self.scratch))
+                    self.assertEqual(cmd[cmd.index('-L') + 1], str(self.bed))
+                    self.assertNotIn('-M', cmd)
+                regional = [item for item in commands if '-r' in item['args']]
+                self.assertEqual(len(regional), 2)
+                self.assertTrue(all(item['inputs'] == private for item in regional))
+                self.assertEqual(self.output.read_bytes(), b'chr2:reads-0|reads-1\nchr1:reads-0|reads-1\n')
+                self.assertEqual(originals(), before)
+            self.output.unlink()
+            self.metadata.unlink()
+            self.log.unlink()
 
     def test_parallel_task_failure_reaps_siblings_and_never_commits_output(self):
         self.samples([True])
@@ -530,9 +626,20 @@ class DnpPileupTests(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(item['pid'], 0)
 
-    def test_streamed_cancellation_discards_output_and_reaps_child(self):
-        with patch.dict(os.environ, NEWPAT_DNP_OPTIMIZED_IO='1'):
-            self.check_chromosome_cancellation(1)
+    def test_completed_and_partial_chromosomes_are_discarded_together_on_late_failure(self):
+        self.samples([False])
+        self.bed.write_text('chr1\t0\t10\nchr2\t0\t10\nchr10\t0\t10\n')
+        with patch.dict(os.environ, MPILEUP_FAIL_CONTIG='chr10'), self.assertRaises(dnp_pileup.PileupError):
+            self.generate({'mode': 'auto', 'workers': 2})
+        result = json.loads(self.metadata.read_text())
+        tasks = [p for p in result['processes'] if p['stage'] == 'mpileup-chromosome']
+        self.assertIn('succeeded', [p['outcome'] for p in tasks])
+        self.assertEqual([(p['contig'], p['returncode']) for p in tasks if p['outcome'] == 'failed'], [('chr10', 19)])
+        self.assertEqual(result['status'], 'failed')
+        self.assert_no_intermediates()
+
+    def test_serial_scan_cancellation_discards_output_and_reaps_child(self):
+        self.check_chromosome_cancellation(1)
 
     def test_parallel_cancellation_reaps_all_children_and_records_partial_evidence(self):
         self.check_chromosome_cancellation(2)
@@ -561,7 +668,8 @@ class DnpPileupTests(unittest.TestCase):
             result = json.loads(self.metadata.read_text())
             self.assertEqual(result['status'], 'cancelled')
             self.assertEqual(result['parallel']['observed_max_processes'], workers)
-            tasks = [item for item in result['processes'] if item['stage'] == 'mpileup-chromosome']
+            tasks = [item for item in result['processes'] if item['stage'].startswith('mpileup')]
+            self.assertEqual(len(tasks), workers)
             self.assertTrue(all(item['outcome'] == 'cancelled' for item in tasks))
             self.assert_no_intermediates()
             for item in self.commands():

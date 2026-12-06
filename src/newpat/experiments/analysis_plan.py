@@ -7,8 +7,8 @@ import re
 
 from newpat.errors import ValidationError
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
-from newpat.validation.files import require_file, require_snp_pileup
-from newpat_scientific.files import require_count_input, require_population_frequencies
+from newpat.validation.files import FileIdentities, require_file, require_snp_pileup
+from newpat_scientific.files import alignment_suffix, require_count_input, require_population_frequencies
 from newpat_scientific.panels import read_dnp_list, read_position_panel, read_snp_positions
 
 _ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,47}\Z")
@@ -149,9 +149,9 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
                                               **dict(zip(roles, fetal_sex[1:], strict=True)))
     input_files, mapping, plan_samples, steps = [], [], [], []
     references = {"DNP": {}, "SNP": {}}
-    physical_samples = {}
     known_ids = set()
-    input_identities = {}
+    file_ids = FileIdentities()
+    sex_by_file = {file_ids.key(Path(item["original_path"])): item for item in sex_tables}
 
     def bind(source, label, relative, validator=None):
         path = require_file(Path(source), label)
@@ -162,14 +162,15 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
 
     def identified(entries, kind, branch=None):
         collected = []
-        branch_ids = set()
+        branch_ids = {key.casefold() for key in references.get(branch, {})}
+        seen_files = set()
         for entry in entries:
             if not isinstance(entry, (list, tuple)) or len(entry) != 2:
                 raise ValidationError("Ogni campione richiede ID e percorso.")
             identifier, source = entry
             if not isinstance(identifier, str) or not _ID.fullmatch(identifier):
                 raise ValidationError("ID campione: 1-48 lettere ASCII, numeri, '-' o '_', iniziando con una lettera.")
-            if identifier.casefold() in branch_ids or identifier.casefold() in {key.casefold() for key in references.get(branch, {})}:
+            if identifier.casefold() in branch_ids:
                 raise ValidationError(f"ID campione duplicato nella stessa analisi: {identifier}")
             branch_ids.add(identifier.casefold())
             # External tables have separate plan identities; biological IDs are
@@ -179,23 +180,19 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
                 raise ValidationError(f"ID campione ambiguo: {identifier}")
             known_ids.add(plan_id.casefold())
             path = require_file(Path(source), "Campione " + identifier)
-            shared = next((item for item in sex_tables if path.samefile(item["original_path"])), None)
+            file_id = file_ids.key(path)
+            shared = sex_by_file.get(file_id)
             if shared:
                 marker = "SNP" if shared["fetal_sex_role"] == "y" else "DNP"
                 if shared["biological_id"] != identifier or branch != marker:
                     raise ValidationError(f"La tabella cfDNA {path.name} è già assegnata al campione "
                                           f"{shared['biological_id']}: riutilizzare lo stesso ID e il ramo {marker}.")
-            identity_group = branch or kind
-            previous_paths = input_identities.setdefault(identity_group, [])
-            if any(path.samefile(previous) for previous in previous_paths):
+            if file_id in seen_files:
                 raise ValidationError("Lo stesso file compare con piu' identificativi: usare un unico ID e riutilizzarlo nei ruoli.")
-            previous_paths.append(path)
+            seen_files.add(file_id)
             if kind == "bam":
-                if any(path.samefile(previous) for previous in physical_samples.values()):
-                    raise ValidationError("Lo stesso BAM compare con piu' identificativi: usare un unico ID e riutilizzarlo nei ruoli.")
-                target = INPUT_ROOT / "bams" / f"sample_{len(physical_samples) + 1:04d}.bam"
+                target = INPUT_ROOT / "bams" / f"sample_{len(collected) + 1:04d}{alignment_suffix(path)}"
                 input_files.extend(_bind_bam(mounts, path, target))
-                physical_samples[identifier] = path
             elif kind == "snp-pileup":
                 require_snp_pileup(path)
                 target = INPUT_ROOT / "pileups" / f"{plan_id}.txt"

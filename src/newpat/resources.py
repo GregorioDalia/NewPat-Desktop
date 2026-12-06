@@ -57,22 +57,63 @@ def _run(argv: list[str], *, timeout: int = 20) -> str:
     return stdout.strip()
 
 
-def host_resources() -> dict:
-    """Physical memory, not available/free memory or a predicted run budget."""
-    memory = None
+def _minimum_known(*values):
+    return min((v for v in values if (type(v) is int or (type(v) is float and math.isfinite(v)))
+                and v >= 0), default=None)
+
+
+def _mac_available_mib():
+    # vm_stat reports pages, whose size differs between Intel and Apple Silicon.
     try:
-        if os.name == "nt":
-            memory = _windows_memory()
-        elif sys.platform == "darwin":
-            memory = int(_run(["/usr/sbin/sysctl", "-n", "hw.memsize"])) // _MIB
-        else:
-            memory = int(os.sysconf("SC_PHYS_PAGES")) * int(os.sysconf("SC_PAGE_SIZE")) // _MIB
-    except (OSError, ValueError, RuntimeExecutionError):
-        memory = None
-    return {"memory_mib": memory, "cpus": os.cpu_count()}
+        report = _run(["/usr/bin/vm_stat"], timeout=5)
+        page = re.search(r"page size of (\d+) bytes", report)
+        free = re.search(r"^Pages free:\s*(\d+)\.", report, re.MULTILINE)
+        inactive = re.search(r"^Pages inactive:\s*(\d+)\.", report, re.MULTILINE)
+        if page and free and inactive and int(page[1]) > 0:
+            return (int(free[1]) + int(inactive[1])) * int(page[1]) // _MIB
+    except (ValueError, RuntimeExecutionError):
+        pass
+    return None
 
 
-def _windows_memory() -> int | None:
+def _linux_limits(root, proc):
+    """Intersect the limits of this process and each visible cgroup ancestor."""
+    from newpat_scientific.performance import _controller_paths
+
+    try:
+        paths = _controller_paths(root, proc)
+    except (OSError, ValueError):
+        return None, None, None
+    cpus = capacity = available = None
+    unified = "unified" in paths
+    for controller in ("cpu", "memory"):
+        path = paths.get("unified") if unified else paths.get(controller)
+        while path is not None and path.is_relative_to(root):
+            try:
+                if controller == "cpu":
+                    if unified:
+                        quota, period = (path / "cpu.max").read_text().split()
+                    else:
+                        quota = (path / "cpu.cfs_quota_us").read_text()
+                        period = (path / "cpu.cfs_period_us").read_text()
+                    if int(quota) > 0 and int(period) > 0:
+                        cpus = _minimum_known(cpus, int(quota) / int(period))
+                else:
+                    limit = int((path / ("memory.max" if unified else "memory.limit_in_bytes")).read_text())
+                    if limit >= 0:
+                        capacity = _minimum_known(capacity, limit // _MIB)
+                        usage = int((path / ("memory.current" if unified else "memory.usage_in_bytes")).read_text())
+                        if usage >= 0:
+                            available = _minimum_known(available, max(0, limit - usage) // _MIB)
+            except (OSError, ValueError):  # missing/unlimited controller at this level
+                pass
+            if path == root:
+                break
+            path = path.parent
+    return cpus, capacity, available
+
+
+def _windows_resources(logical_cpus):
     import ctypes
     from ctypes import wintypes
 
@@ -85,17 +126,88 @@ def _windows_memory() -> int | None:
 
     status = MemoryStatus()
     status.length = ctypes.sizeof(status)
-    function = ctypes.WinDLL("kernel32", use_last_error=True).GlobalMemoryStatusEx
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    function = kernel.GlobalMemoryStatusEx
     function.argtypes = [ctypes.POINTER(MemoryStatus)]
     function.restype = wintypes.BOOL
-    return int(status.total) // _MIB if function(ctypes.byref(status)) else None
+    total = available = None
+    if function(ctypes.byref(status)):
+        total, available = int(status.total) // _MIB, int(status.available) // _MIB
+    # A single affinity mask cannot represent several Windows processor groups.
+    effective = None
+    if logical_cpus and logical_cpus <= 8 * ctypes.sizeof(ctypes.c_size_t):
+        affinity = kernel.GetProcessAffinityMask
+        affinity.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+        affinity.restype = wintypes.BOOL
+        current = kernel.GetCurrentProcess
+        current.restype = wintypes.HANDLE
+        process_mask, system_mask = ctypes.c_size_t(), ctypes.c_size_t()
+        if affinity(current(), ctypes.byref(process_mask), ctypes.byref(system_mask)) and process_mask.value:
+            effective = process_mask.value.bit_count()
+    return total, available, effective
 
 
-def suggested_resources(host: dict) -> dict:
-    """Conservative starting values, never a claim about scientific requirements."""
-    memory, cpus = host.get("memory_mib"), host.get("cpus")
-    return {"memory_mib": min(8192, max(128, memory // 2)) if type(memory) is int and memory > 0 else None,
-            "cpus": max(1, min(4, cpus - 1)) if type(cpus) is int and cpus > 0 else None}
+def host_resources() -> dict:
+    """Keep installed capacity separate from process constraints and available RAM."""
+    cpus = os.cpu_count()
+    effective_cpu = os.process_cpu_count() if hasattr(os, "process_cpu_count") else cpus
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            effective_cpu = _minimum_known(effective_cpu, len(os.sched_getaffinity(0)))
+        except OSError:
+            pass
+    total = available = limit = None
+    if os.name == "nt":
+        try:
+            total, available, affinity = _windows_resources(cpus)
+            effective_cpu = _minimum_known(effective_cpu, affinity)
+        except OSError:
+            pass
+    else:
+        try:
+            size, pages = os.sysconf("SC_PAGE_SIZE"), os.sysconf("SC_PHYS_PAGES")
+            if size > 0 and pages > 0:
+                total = size * pages // _MIB
+        except (ValueError, OSError):
+            pass
+        if sys.platform == "darwin":
+            if total is None:
+                try:
+                    total = int(_run(["/usr/sbin/sysctl", "-n", "hw.memsize"], timeout=5)) // _MIB
+                except (ValueError, RuntimeExecutionError):
+                    pass
+            available = _mac_available_mib()
+        elif sys.platform.startswith("linux"):
+            proc = Path("/proc")
+            try:
+                fields = dict(re.findall(r"^(MemAvailable|MemTotal):\s*(\d+) kB$", (proc / "meminfo").read_text(), re.M))
+                if "MemAvailable" in fields:
+                    available = int(fields["MemAvailable"]) // 1024
+                if total is None and "MemTotal" in fields:
+                    total = int(fields["MemTotal"]) // 1024
+            except (OSError, ValueError):
+                pass
+            quota, limit, headroom = _linux_limits(Path("/sys/fs/cgroup"), proc)
+            effective_cpu = _minimum_known(effective_cpu, quota)
+            available = _minimum_known(available, headroom)
+    return {"memory_mib": total, "cpus": cpus, "effective_cpus": _minimum_known(cpus, effective_cpu),
+            "effective_memory_mib": _minimum_known(total, limit),
+            "available_memory_mib": _minimum_known(available, total, limit) if available is not None else None}
+
+
+# Existing minimum accepted by the VM configuration interface.
+_MIN_VM_MEMORY_MIB = 128
+
+
+def suggested_resources(host: dict, *, vm_running: bool = False) -> dict:
+    """Size a guest once, retaining half the memory basis and one logical CPU for the host."""
+    memory = _minimum_known(host.get("memory_mib"), host.get("effective_memory_mib"))
+    if not vm_running:
+        memory = _minimum_known(memory, host.get("available_memory_mib"))
+    cpus = _minimum_known(host.get("cpus"), host.get("effective_cpus"))
+    assigned = int(memory) // 2 if memory is not None else 0
+    return {"memory_mib": assigned if assigned >= _MIN_VM_MEMORY_MIB else None,
+            "cpus": max(1, math.floor(cpus) - 1) if cpus else None}
 
 
 def fixed_execution_budget(snapshot: dict, options=None) -> dict:
@@ -120,7 +232,12 @@ def fixed_execution_budget(snapshot: dict, options=None) -> dict:
         measured = effective.get(key)
         if not positive(measured):
             return None
-        values = [measured, configured.get(key), host.get(key), explicit]
+        # Host affinity and quotas bound NewPat's submission policy. The Docker
+        # daemon/guest has its own limits, so always require its measurement too.
+        host_bound = host.get("effective_" + key)
+        if host_bound == 0:
+            return None
+        values = [measured, configured.get(key), host.get(key), host_bound, explicit]
         return min(value for value in values if positive(value))
 
     memory = capacity("memory_mib", settings.get("memory_mb"))
@@ -448,6 +565,7 @@ class ResourceManager:
 
     def snapshot(self, container_options=None) -> dict:
         host, warnings = host_resources(), []
+        guest_active = False
         configured, effective, path, running = dict(_EMPTY), dict(_EMPTY), None, None
         try:
             path, _, configured = self._configuration()
@@ -455,6 +573,8 @@ class ResourceManager:
             warnings.append(str(exc))
         try:
             instances = self._running()
+            # WSL2 shares one VM, even when only another distribution is running.
+            guest_active = self.backend in {"wsl", "lima"} and bool(instances)
             running = (self.transport.distro in instances if self.backend == "wsl" else
                        bool(instances) if self.backend == "lima" else True)
             if running:
@@ -475,18 +595,20 @@ class ResourceManager:
                 "runtime": {"configured": configured, "effective": effective, "running": running,
                             "scope": {"wsl": "all-wsl2-distributions", "lima": "newpat-lima", "native": "host"}[self.backend],
                             "config_path": str(path) if path else None},
-                "container": container, "suggested": suggested_resources(host), "warnings": warnings}
+                "container": container, "suggested": suggested_resources(host, vm_running=guest_active), "warnings": warnings}
 
     @staticmethod
     def _validate(memory_mib: int, cpus: int, host: dict) -> None:
-        if type(memory_mib) is not int or not 128 <= memory_mib <= 1_048_576:
-            raise ValidationError("La RAM della VM deve essere un intero tra 128 e 1048576 MiB.")
-        if type(cpus) is not int or not 1 <= cpus <= 1024:
-            raise ValidationError("Il numero di CPU della VM deve essere un intero tra 1 e 1024.")
-        if host.get("memory_mib") is not None and memory_mib >= host["memory_mib"]:
-            raise ValidationError("Lasciare memoria al sistema operativo: la RAM della VM deve essere inferiore alla RAM fisica.")
-        if host.get("cpus") is not None and cpus > host["cpus"]:
-            raise ValidationError("Le CPU della VM non possono superare quelle del computer.")
+        if type(memory_mib) is not int or not _MIN_VM_MEMORY_MIB <= memory_mib <= sys.maxsize // _MIB:
+            raise ValidationError("La RAM della VM deve essere un intero di almeno 128 MiB.")
+        if type(cpus) is not int or not 1 <= cpus <= sys.maxsize:
+            raise ValidationError("Il numero di CPU della VM deve essere un intero positivo.")
+        host_memory = _minimum_known(host.get("memory_mib"), host.get("effective_memory_mib"))
+        host_cpus = _minimum_known(host.get("cpus"), host.get("effective_cpus"))
+        if host_memory is not None and memory_mib >= host_memory:
+            raise ValidationError("Lasciare memoria al sistema operativo: la RAM della VM deve essere inferiore alla capacità del computer.")
+        if host_cpus is not None and (host_cpus == 0 or cpus > max(1, math.floor(host_cpus))):
+            raise ValidationError("Le CPU della VM non possono superare quelle utilizzabili sul computer.")
 
     def preview(self, memory_mib: int, cpus: int) -> ResourceChange:
         if self.backend not in {"wsl", "lima"}:

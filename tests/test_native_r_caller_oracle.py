@@ -12,12 +12,13 @@ import itertools
 import math
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
 from native_engine_helpers import execute_workflow
 from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
-from test_native_r_edge_cases import table
+from test_native_r_edge_cases import PAYLOAD, table
 
 
 # Each triple is (REF, ALT, Other). The last five distinguish <, == and >
@@ -193,6 +194,41 @@ class NativeCallerOracle(unittest.TestCase):
                 loci = allele_matrix(width)
                 self.assertEqual(len(loci), 120 if width == 1 else 2400)
                 self.run_and_check(width, root / "matrix", write_fixture(root, loci), loci, {"baq": False})
+
+    def test_imported_snp_pileup_keeps_one_sample_and_unambiguous_extra_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            samples = {}
+            for name, allele in (("mother", "A"), ("father", "C")):
+                folder = root / name
+                folder.mkdir()
+                locus = Locus("chr1", 100, "A", "C", (Read(allele, (40,)),) * 24)
+                samples[name] = (write_fixture(folder, [locus]), locus)
+            (mother, panel, ref), _ = samples["mother"]
+            father = samples["father"][0][0]
+            command = ["samtools", "mpileup", "-B", "-f", str(ref), "--output-QNAME", "-r", "chr1:99-101"]
+            cases = (("mother", [], [mother]), ("father", [], [father]),
+                     ("flags", ["--output-extra", "FLAG"], [mother]),
+                     ("three-extra", ["--output-extra", "FLAG,POS,MAPQ"], [mother]),
+                     ("both", [], [mother, father]))
+            for name, flags, bams in cases:
+                with self.subTest(pileup_case=name):
+                    pileup = root / (name + ".pileup")
+                    pileup.write_bytes(subprocess.check_output([*command, *flags, *bams], stderr=subprocess.PIPE))
+                    if name == "both":
+                        native_output = root / "raw.tsv"
+                        raw = subprocess.run([sys.executable, str(PAYLOAD / "engine/main.py"), "run", "snp-call", "--",
+                                              "--pileup", str(pileup), "--snplist", str(panel), "--out", str(native_output)],
+                                             capture_output=True, text=True, timeout=90)
+                        self.assertNotEqual(raw.returncode, 0)
+                        self.assertIn("data row 1 has 11 columns", raw.stderr)
+                        self.assertFalse(native_output.exists())
+                    else:
+                        sources, locus = samples["father" if name == "father" else "mother"]
+                        self.run_and_check(1, root / ("call-" + name), sources, [locus], {}, imported=pileup)
+            canonical = (root / "call-mother/output/SNPcall_output.txt").read_bytes()
+            for name in ("flags", "three-extra"):
+                self.assertEqual((root / ("call-" + name) / "output/SNPcall_output.txt").read_bytes(), canonical)
 
     def test_acquisition_and_mask_boundaries(self):
         # Full reads with one measurement just below the cut, equal, or above it.

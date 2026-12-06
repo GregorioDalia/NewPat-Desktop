@@ -28,6 +28,24 @@ CONTAMINATION_COLUMNS = {"chr", "pos1", "pos2", "N_REF", "N_ALT", "N_Other"}
 POPFREQ_COLUMNS = {"chr", "pos1", "pos2", "Ref_f.pop", "Alt_f.pop"}
 
 
+def alignment_suffix(path: Path) -> str:
+    """Preserve CRAM in mounted paths and keep legacy BAM aliases for other input names."""
+    return ".cram" if path.suffix.lower() == ".cram" else ".bam"
+
+
+def alignment_index_suffixes(path: Path) -> tuple[str, ...]:
+    return (".crai",) if alignment_suffix(path) == ".cram" else (".bai", ".csi")
+
+
+def cram_reference_options(alignment: Path, reference: Path | None) -> list[str]:
+    """The samtools view reader must decode CRAM against the experiment's local FASTA."""
+    if alignment_suffix(alignment) != ".cram":
+        return []
+    if reference is None:
+        raise ValidationError("CRAM richiede il riferimento FASTA locale.")
+    return ["-T", str(reference)]
+
+
 @contextmanager
 def input_text(path: Path):
     """Translate expected text/parser failures at the shared input boundary."""
@@ -275,27 +293,42 @@ def require_contamination_input(path: Path) -> list[dict]:
 
 
 def require_snp_pileup(path: Path, *, allow_empty: bool = False) -> None:
-    """Check the quality-bearing seven-column single-sample pileup contract.
+    """Check a QNAME pileup whose field layout identifies a single sample.
 
     A successful samtools call can produce no rows when the entire panel has
     zero coverage; callers must opt in for that generated intermediate.
     """
-    found = False
+    expected_width = None
     with input_text(path) as handle:
         for number, line in enumerate(handle, 1):
             if not line.strip():
                 continue
             fields = line.rstrip("\r\n").split("\t")
-            if len(fields) < 7:
+            width = len(fields)
+            if expected_width is None:
+                # samtools repeats the same fields (at least depth, bases and
+                # qualities) for every BAM after three shared site columns.
+                sample_fields = width - 3
+                ambiguous = sample_fields >= 6 and any(
+                    sample_fields % divisor == 0 for divisor in range(2, math.isqrt(sample_fields) + 1)
+                )
+                if width < 7 or ambiguous:
+                    raise ValidationError(
+                        f"{path.name}: riga {number}, trovate {width} colonne. "
+                        "Il formato deve identificare un solo campione e avere almeno 7 colonne, con QNAME nella settima. "
+                        "Rigenerare il pileup da un solo BAM con --output-QNAME senza campi extra."
+                    )
+                expected_width = width
+            elif width != expected_width:
                 raise ValidationError(
-                    "SNPcall richiede un pileup con almeno 7 colonne, con QNAME nella settima "
-                    "(--output-QNAME), senza intestazione."
+                    f"{path.name}: riga {number}, trovate {width} colonne invece di {expected_width}. "
+                    "Usare lo stesso formato per tutte le righe. Rigenerare il pileup da un solo BAM "
+                    "con --output-QNAME senza campi extra."
                 )
             try:
                 if not fields[0] or int(fields[1]) < 1 or int(fields[3]) < 0:
                     raise ValueError
             except ValueError as exc:
                 raise ValidationError(f"Pileup SNP: riga {number} non valida o intestazione presente.") from exc
-            found = True
-    if not found and not allow_empty:
+    if expected_width is None and not allow_empty:
         raise ValidationError(f"Pileup SNP vuoto: {path}")

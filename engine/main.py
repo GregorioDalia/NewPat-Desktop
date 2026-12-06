@@ -143,7 +143,7 @@ def verify_bundle(bundle_root: Path) -> dict:
             "snp_alleles": "uppercase-working-copy",
             "snp_model": "SNPcall-2.0",
             "snp_output_columns": 17,
-            "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt"],
+            "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt", "headerless-Y-chr-pos-ref-alt"],
         },
         "plan_execution": {
             "interface": "workflow-plan-execution-v2",
@@ -162,7 +162,7 @@ def verify_bundle(bundle_root: Path) -> dict:
         "parallel_execution": {
             "interface": "newpat-parallel-v1", "schema_version": 1,
             "workflows": [name for name in SCRIPT_PATHS if name != "fetal-sex"], "default_mode": "auto",
-            "modes": ["auto", "serial"], "max_workers": True,
+            "modes": ["auto", "serial"], "max_workers": True, "dnp_phase_worker_limits": True,
             "budget_scope": "one scientific analysis; nested pools disabled",
             "memory_budget": "conservative estimate; not a hard memory guarantee",
             "diagnostics": "work/parallel/*.jsonl",

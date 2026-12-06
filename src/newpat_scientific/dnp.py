@@ -14,7 +14,7 @@ import unicodedata
 
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
-from newpat_scientific.files import require_file, require_sidecar, write_input_report
+from newpat_scientific.files import alignment_index_suffixes, require_file, require_sidecar, write_input_report
 from newpat_scientific.panels import read_dnp_list, reference_lengths, require_reference_windows, write_dnp_list
 from newpat_scientific.settings import normalize_settings
 
@@ -92,8 +92,8 @@ def prepare_dnp(request: object) -> DnpPreparation:
             raise ValidationError(f"Alias campione DNPcall non valido: atteso {expected_id}.")
         bam = require_file(_absolute_path(item["path"], "BAM"), "BAM")
         native_bam = _native_path(bam, "BAM")
-        if bam.name != f"{expected_id}.bam":
-            raise ValidationError(f"Il BAM deve usare il nome alias {expected_id}.bam.")
+        if bam.stem != expected_id or bam.suffix not in {".bam", ".cram"}:
+            raise ValidationError(f"L'allineamento deve usare il nome alias {expected_id}.bam o {expected_id}.cram.")
         info = bam.stat()
         identity = (info.st_dev, info.st_ino)
         if identity in seen:
@@ -101,9 +101,9 @@ def prepare_dnp(request: object) -> DnpPreparation:
         seen.add(identity)
         bams.append(native_bam)
         sources.append(bam)
-        # Indexed selection is used when a sidecar exists; absent indexes retain
-        # the sequential mpileup path. Never create indexes next to user data.
-        for suffix in (".bai", ".csi"):
+        # Protect adjacent user files from output-directory collisions too.
+        # Regional acquisition uses indexes produced inside this run's scratch.
+        for suffix in alignment_index_suffixes(bam):
             for candidate in (Path(str(bam) + suffix), bam.with_suffix(suffix)):
                 if candidate.is_file():
                     sources.append(candidate.resolve())

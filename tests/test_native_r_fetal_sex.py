@@ -12,7 +12,7 @@ import unittest
 
 from native_engine_helpers import execute_workflow
 from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
-from test_native_r_edge_cases import HELPERS, PAYLOAD, ROOT
+from test_native_r_edge_cases import HELPERS, PAYLOAD, ROOT, table
 
 
 FIXTURE = ROOT / "tests/fixtures/fetal_sex"
@@ -183,7 +183,7 @@ class NativeFetalSex(unittest.TestCase):
 
         dnp, snp = self.root / "dnp.tsv", self.root / "snp.tsv"
         dnp.write_text("chr1\t2\t3\tAC\tGT\nchrX\t2\t3\tAC\tGT\n")
-        snp.write_text("chr\tpos\tref\talt\nchr1\t2\tA\tG\nchrY\t2\tA\tG\n")
+        snp.write_text("chr\tpos\tref\talt\nchr1\t2\tA\tG\nchrX\t2\tA\tG\nchrY\t2\tA\tG\n")
         settings = {"scientific_settings": {"baq": False}}
         plan = {"schema_version": 1, "samples": [{"id": "mother", "kind": "bam", "path": str(bam)}],
                 "steps": [
@@ -196,6 +196,31 @@ class NativeFetalSex(unittest.TestCase):
                     {"id": "sex", "workflow": "fetal-sex", "inputs": {
                         "dnp": {"step": "dnp", "output": "dnp-tables", "sample": "mother"},
                         "y": {"step": "snp", "output": "snp-tables", "sample": "mother"}}, "parameters": {}}]}
+        # The same maternal caller outputs must retain X for fetal sex and
+        # exclude it from the two paternity analyses, even with an X frequency.
+        for marker, positions, key, alleles in (("dnp", "pos1\tpos2", "2\t3", "AC\tGT"),
+                                                ("snp", "pos", "2", "A\tG")):
+            frequency = self.root / (marker + "-frequencies.tsv")
+            frequency.write_text(f"chr\t{positions}\tRef_f.pop\tAlt_f.pop\n" +
+                                 "".join(f"{chrom}\t{key}\t0.5\t0.5\n" for chrom in ("chr1", "chrX")))
+            family = {"mother": {"step": marker, "output": marker + "-tables", "sample": "mother"}}
+            for role, counts in (("father", "0\t100"), ("child", "50\t50")):
+                identifier = marker + "_" + role
+                path = self.root / (identifier + ".tsv")
+                path.write_text(f"chr\t{positions}\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\n" +
+                                "".join(f"{chrom}\t{key}\t{alleles}\t{counts}\t0\t100\n" for chrom in ("chr1", "chrX")))
+                plan["samples"].append({"id": identifier, "kind": marker + "-table", "path": str(path)})
+                family[role] = {"sample": identifier}
+            pair = {role: family[role] for role in ("mother", "father")}
+            plan["steps"].extend([
+                {"id": marker + "_prenatal", "workflow": "cpi", "inputs": {
+                    "pairs": [{"id": "p", **pair}], "popfreq": str(frequency), "cutoffs": []},
+                 "parameters": {"cutoff_mode": "all"}},
+                {"id": marker + "_postnatal", "workflow": "cpin", "inputs": {
+                    "trios": [{"id": "t", **family}], "popfreq": str(frequency), "markers": None}, "parameters": {}},
+            ])
+        plan["presentation"] = {"samples": {sample["id"]: Path(sample["path"]).name for sample in plan["samples"]},
+                                "pairs": {}}
         manifest = self.root / "plan.json"
         manifest.write_text(json.dumps(plan))
         run = self.root / "generated"
@@ -213,7 +238,21 @@ class NativeFetalSex(unittest.TestCase):
         with snp_counts.open() as stream:
             reader = csv.DictReader(stream, delimiter="\t")
             rows = list(reader)
-        self.assertEqual({r["chr"] for r in rows}, {"chr1", "chrY"})
+        self.assertEqual({r["chr"] for r in rows}, {"chr1", "chrX", "chrY"})
+        for marker in ("dnp", "snp"):
+            prenatal = run / f"steps/{marker}_prenatal/output"
+            row, = table(prenatal / "Summary_FetalFraction_CPI.csv", ",")
+            self.assertEqual((row["N_sites_HET_child"], row["CPI_medianFF"], row["Median_fetal_fraction_percent"]),
+                             ("1", "0.301", "12"))
+            self.assertEqual([r["chr"] for r in table(prenatal / "CPI_excluded_X.tsv")], ["chrX"])
+            readable = prenatal / "presentation"
+            self.assertEqual(table(readable / "CPI_excluded_X.tsv"), table(prenatal / "CPI_excluded_X.tsv"))
+            self.assertEqual([r["chr"] for r in table(next(readable.glob("*_HET_child_sites.txt")))], ["chr1"])
+            postnatal = run / f"steps/{marker}_postnatal/output"
+            row, = table(postnatal / "Summary_Postnatal_CPI.txt")
+            self.assertEqual((row["N_sites"], row["CPI"]), ("1", "2"))
+            sites = table(next(postnatal.glob("*_sites.txt")))
+            self.assertEqual([r["chr"] for r in sites if r["Status"] == "excluded_chromosome_X"], ["chrX"])
         y_counts = self.root / "maternal_Y.txt"
         with y_counts.open("w", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=reader.fieldnames, delimiter="\t")
@@ -288,6 +327,41 @@ class NativeFetalSex(unittest.TestCase):
                 row = self.summary(flag, inputs, "--include_zero_coverage_Y", flag)
                 self.assertEqual([row[key] for key in ("N_Y_covered_sites", "N_Y_sites_used", "MFF_Y", "Fetal_sex")],
                                  ["1", used, mean, outcome])
+
+    def test_imported_y_preserves_text_identifiers_and_counts_each_site_once(self):
+        inputs = example("Male_fetus")
+        for chromosome, ref, alt in (("Y", "T", "C"), ("chrY", "A", "T")):
+            with self.subTest(chromosome=chromosome):
+                source = self.root / (chromosome + ".tsv")
+                source.write_text("chr\tpos\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\tID\n"
+                                  f"{chromosome}\t0010\t{ref}\t{alt}\t30\t0\t0\t30\t0007\n"
+                                  f"{chromosome}\t0020\t{ref}\t{alt}\t6\t0\t0\t6\t0008\n")
+                run = self.root / chromosome
+                result = execute_workflow("fetal-sex", run, **dict(inputs, y=str(source)))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                with (run / "output/Fetal_sex_summary.txt").open() as stream:
+                    summary, = csv.DictReader(stream, delimiter="\t")
+                self.assertEqual([summary[key] for key in ("N_Y_sites", "Reads_Y", "MFF_Y", "Ratio_B", "Fetal_sex")],
+                                 ["2", "36", "18", "0.9", "Undetermined"])
+                with (run / "output/Y_sites.txt").open() as stream:
+                    rows = list(csv.DictReader(stream, delimiter="\t"))
+                self.assertEqual([(r["chr"], r["pos"], r["REF"], r["ALT"], r["ID"]) for r in rows],
+                                 [(chromosome, "0010", ref, alt, "0007"), (chromosome, "0020", ref, alt, "0008")])
+
+    def test_native_entrypoint_rejects_ambiguous_marker_tables(self):
+        inputs = example("Male_fetus")
+        cases = (("y", "chrY\t10\tC\tT", "Y\t010\tC\tG", "data rows 1 and 2"),
+                 ("y", "chrY\t10\tC\tT", "chrY\t20\tA\tC,G", "distinct single SNP bases"),
+                 ("x", "X\t10\t11\tAC\tGT", "chrX\t10\t11\tAC\tGT", "data rows 1 and 2"))
+        for index, (role, first, second, reason) in enumerate(cases):
+            with self.subTest(role=role, second=second):
+                source = self.root / f"ambiguous-{index}.tsv"
+                header = Path(inputs[role]).read_text().splitlines()[0]
+                source.write_text(f"{header}\n{first}\t30\t0\t0\t30\n{second}\t6\t0\t0\t6\n")
+                result, out = self.invoke(f"reject-{index}", dict(inputs, **{role: str(source)}))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertFalse(out.exists())
 
     def test_rejects_wrong_chromosomes_and_inconsistent_thresholds(self):
         inputs = example("Male_fetus")

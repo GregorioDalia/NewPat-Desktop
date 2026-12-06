@@ -71,7 +71,7 @@ class ScientificCatalogTests(unittest.TestCase):
                 root = Path(directory)
                 self.copy_review_sources(document, root)
                 path = root / dockerfile
-                path.write_text(path.read_text().replace("SAMTOOLS_VERSION=1.21", "SAMTOOLS_VERSION=1.22"))
+                path.write_text(path.read_text().replace(f"SAMTOOLS_VERSION={version}", "SAMTOOLS_VERSION=0.0-test"))
                 with self.assertRaisesRegex(CatalogError, "stale.*Dockerfile"):
                     verify_review_dependencies(document, root)
 

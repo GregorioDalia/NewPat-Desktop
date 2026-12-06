@@ -146,21 +146,15 @@ def _tracks(sample_ids, mapping, tracks, evidence):
         path = Path(options[0]["path"])
         if path.suffix.lower() != ".bam" or path in identities:
             return [], {}
-        indices = [i for suffix in (".bai", ".csi") for i in (Path(str(path) + suffix), path.with_suffix(suffix))
-                   if str(i) in evidence]
-        if not indices:
+        stamp = _recorded_identity(path, evidence)
+        if not stamp:
             return [], {}
-        index = indices[0]
-        for source in (path, index):
-            stamp = _recorded_identity(source, evidence)
-            if not stamp:
-                return [], {}
-            identities[source] = stamp
-        selected.append({"name": name, "path": str(path), "index": str(index)})
+        identities[path] = stamp
+        selected.append({"name": name, "path": str(path)})
     return selected, identities
 
 
-def report_igv_views(store, run_id, case_ids, register):
+def report_igv_views(store, run_id, case_ids, register, *, bam_indexes=None):
     """Return only loopback resource URLs, never paths from the archived run."""
     def t(it, en):
         return en if store.language == "en" else it
@@ -205,11 +199,13 @@ def report_igv_views(store, run_id, case_ids, register):
             if not selected:
                 continue
 
-            def register_track(path):
-                # Pin each HTTP range response to the same recorded BAM and index.
-                return register(path, expected_identity=identities[path])
+            def register_verified(path, *, expected_identity):
+                if path in identities and identities[path] != expected_identity:
+                    raise ValidationError(no_files)
+                return register(path, expected_identity=expected_identity)
 
-            igv = LocalIGV(register_track, language=store.language, register_reference=register)
+            igv = LocalIGV(register, language=store.language, register_reference=register_verified,
+                           bam_indexes=bam_indexes)
             prepared = igv.prepare({"reference": reference, "tracks": selected, "locus": site},
                                    reference_cache=reference_cache, require_locus=True)
             name = prepared["locus"].rsplit(":", 1)[0]

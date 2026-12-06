@@ -12,11 +12,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from newpat.errors import RuntimeExecutionError
 from newpat.experiments.options import ExecutionOptions
-from newpat.desktop.admission import DesktopAdmission, DesktopStepScheduler
-from newpat.desktop.jobs import JobManager
-from newpat.preferences import settings_file_lock
+from newpat.desktop.admission import DesktopAdmission
+from newpat.desktop.jobs import JobManager, _preparation_limit
 
 
 class DesktopAdmissionTests(unittest.TestCase):
@@ -89,128 +87,47 @@ class DesktopAdmissionTests(unittest.TestCase):
                 self.assertEqual(round(quota.cpus * 10**9), self.cpus * 10**9 // lanes)
                 self.assertEqual(quota.memory_mib, self.memory // lanes)
 
-    def test_staggered_default_arrivals_give_up_quota_at_step_boundaries(self):
-        for count in (3, 5, 13):
-            with self.subTest(count=count), ExitStack() as stack:
-                registrations = [self.register(stack, 0)]
-                first = registrations[0][0]
-                full = self.admit(first)
-                self.assertEqual((full.cpus, full.memory_mib), (self.cpus, self.memory))
-
-                # The first calculation has started when later experiments arrive.
-                for i in range(1, count):
-                    job, lease = self.register(stack, i)
-                    registrations.append((job, lease))
-                    self.assertIsNone(self.admit(job))
-                registrations[1][1].close()
-                self.assertEqual(self.admit(first), full)
-
-                # Until the engine confirms the change, no waiter may use the offer.
-                offered = first.boundary_allocation(self.cpus, self.memory, self.options, commit=False)
-                self.assertIsNotNone(offered)
-                for job, _ in registrations[2:]:
-                    self.assertIsNone(self.admit(job))
-                self.assertEqual(self.admit(first), full)
-                first.boundary_allocation(self.cpus, self.memory, self.options, commit=True)
-
-                active, waiting, admitted = [0], [], [0]
-                for i, (job, _) in enumerate(registrations[2:], start=2):
-                    if self.admit(job) is None:
-                        waiting.append(i)
-                    else:
-                        active.append(i)
-                        admitted.append(i)
-                    self.check_limits([registrations[j][0] for j in active])
-                self.assertGreater(len(active), 1)
-                # Let survivors advance without another engine boundary.
-                while waiting:
-                    registrations[active.pop(0)][1].close()
-                    i = waiting.pop(0)
-                    self.assertIsNotNone(self.admit(registrations[i][0]))
-                    active.append(i)
-                    admitted.append(i)
-                    self.check_limits([registrations[j][0] for j in active])
-                self.assertEqual(admitted, [0, *range(2, count)])
-
-    def test_boundary_yields_only_capacity_a_waiting_profile_can_use(self):
+    def test_single_active_run_keeps_its_quota_until_exit_and_waiters_keep_arrival_order(self):
         with ExitStack() as stack:
-            first, _ = self.register(stack, 0)
-            self.admit(first)
-            limited, _ = self.register(stack, 1)
+            first, first_lease = self.register(stack, 0)
+            full = self.admit(first)
+            self.assertEqual((full.cpus, full.memory_mib), (self.cpus, self.memory))
+            second, _ = self.register(stack, 1)
+            third, _ = self.register(stack, 2)
+            self.assertIsNone(self.admit(second))
+            self.assertIsNone(self.admit(third))
+            self.assertEqual(self.admit(first), full)
+            first_lease.close()
+            self.assertIsNone(self.admit(third))  # The second job was ready first.
+            for job in (second, third):
+                share = self.admit(job)
+                expected_memory = self.memory // 2 if job is second else self.memory - self.memory // 2
+                self.assertEqual((share.cpus, share.memory_mib), (2, expected_memory))
+
+    def test_preparing_peer_declares_limits_before_another_run_is_admitted(self):
+        with ExitStack() as stack:
+            first, first_lease = self.register(stack, 0)
+            other = DesktopAdmission({"backend": "native"}, "capped", home=self.home)
             caps = ExecutionOptions(cpus=1, memory_mb=512)
-            self.assertIsNone(limited.try_admit(self.cpus, self.memory, caps, None))
-            share = first.boundary_allocation(self.cpus, self.memory, self.options)
-            self.assertEqual((share.cpus, share.memory_mib), (3, self.memory - 512))
+            stack.enter_context(other.registration(caps))
+            assigned = self.admit(first)
+            self.assertEqual((assigned.cpus, assigned.memory_mib), (3, self.memory - 512))
+            capped = other.try_admit(self.cpus, self.memory, caps, None)
+            self.assertEqual((capped.cpus, capped.memory_mib), (1, 512))
+            first_lease.close()
+            self.assertEqual(self.admit(other), capped)
+            newcomer, _ = self.register(stack, 2)
+            free = self.admit(newcomer)
+            self.assertEqual((free.cpus, free.memory_mib), (3, self.memory - 512))
 
-            # A ticket written by an older session carries no requested limits.
-            actual = json.loads(limited.path.read_text(encoding="utf-8"))
-            limited._write(limited.path, {"state": "ready", "since": actual["since"]})
-            legacy = first.boundary_allocation(self.cpus, self.memory, self.options)
-            self.assertEqual((legacy.cpus, legacy.memory_mib), (2, self.memory // 2))
-
-            limited._write(limited.path, actual)
-            first.boundary_allocation(self.cpus, self.memory, self.options, commit=True)
-            assigned = limited.try_admit(self.cpus, self.memory, caps, None)
-            self.assertEqual((assigned.cpus, assigned.memory_mib), (1, 512))
-            self.check_limits([first, limited])
-
-    def test_running_session_recovers_an_orphan_share_without_another_submission(self):
+    def test_unknown_capacity_waits_for_current_owner_to_finish(self):
         with ExitStack() as stack:
-            first, _ = self.register(stack, 0)
-            self.admit(first)
-            late, lease = self.register(stack, 1)
-            self.assertIsNone(self.admit(late))
-            share = first.boundary_allocation(self.cpus, self.memory, self.options, commit=True)
-            self.assertEqual(share.cpus, 2)
-            self.assertEqual(self.admit(late).cpus, 2)
-            late.unconfirmed_cleanup = True
+            first, lease = self.register(stack, 0)
+            self.assertIsNone(first.try_admit(4, None, self.options, None).memory_mib)
+            second, _ = self.register(stack, 1)
+            self.assertIsNone(self.admit(second))
             lease.close()
-
-            probe = Mock(side_effect=[True, RuntimeExecutionError("busy"), False, True, True])
-            def idle(identifier):
-                with settings_file_lock(first.guard):  # Runtime calls leave the ledger unlocked.
-                    return probe(identifier)
-
-            control = self.home / "control"
-            control.mkdir()
-            scheduler = DesktopStepScheduler(first, control, {"runtime": {"effective": {
-                "cpus": self.cpus, "memory_mib": self.memory}}}, self.options, runtime_idle=idle)
-            with patch("newpat.desktop.admission.time", wraps=time) as clock:
-                for attempt in range(5):
-                    clock.monotonic.return_value = 3 * attempt
-                    scheduler.poll()
-                    self.assertEqual(late.path.exists(), attempt < 4)
-                    self.assertFalse((control / "request.json").exists())
-                    self.assertEqual(self.admit(first).cpus, 2)
-                clock.monotonic.return_value = 15
-                scheduler.poll()
-                message = json.loads((control / "request.json").read_text(encoding="utf-8"))
-                first._write(control / "ack.json", message)
-                scheduler.poll()
-            self.assertEqual([x.args for x in probe.call_args_list], [(late.id,)] * 5)
-            restored = json.loads((control / "grant.json").read_text(encoding="utf-8"))["budget"]
-            self.assertEqual((restored["cpu_limit"], restored["memory_capacity_mib"]), (self.cpus, self.memory))
-
-    def test_boundary_checks_one_unconfirmed_session_per_poll(self):
-        limited = ExecutionOptions(cpus=1, memory_mb=512)
-        with ExitStack() as stack:
-            first, _ = self.register(stack, 0)
-            first.try_admit(self.cpus, self.memory, limited, None)
-            registrations = [self.register(stack, i) for i in (1, 2)]
-            for other, _ in registrations:
-                self.assertIsNotNone(other.try_admit(self.cpus, self.memory, limited, None))
-            for other, lease in registrations:
-                other.unconfirmed_cleanup = True
-                lease.close()
-            idle = Mock(return_value=False)
-            with patch("newpat.desktop.admission.time", wraps=time) as clock:
-                for i in range(4):
-                    clock.monotonic.return_value = i * 3
-                    first.boundary_allocation(self.cpus, self.memory, limited, runtime_idle=idle)
-                    self.assertEqual(idle.call_count, i + 1)
-            identifiers = [c.args[0] for c in idle.call_args_list]
-            self.assertEqual(set(identifiers[:2]), {"job-001", "job-002"})
-            self.assertEqual(identifiers[:2], identifiers[2:])
+            self.assertEqual(self.admit(second).cpus, self.cpus)
 
     def prepared(self):
         return SimpleNamespace(
@@ -224,9 +141,19 @@ class DesktopAdmissionTests(unittest.TestCase):
         (path / "run.json").write_text('{"schema_version":1,"status":"succeeded"}', encoding="utf-8")
         return path
 
-    def test_job_manager_keeps_more_than_one_hundred_unfinished_requests(self):
+    def test_preparation_limit_uses_measured_capacity_with_a_serial_fallback(self):
+        for cpu, memory, host, configured, expected in (
+                (1, 8192, {}, {}, 1), (64, 32768, {}, {}, 7), (64, 256, {}, {}, 1),
+                (64, 32768, {"cpus": 4}, {}, 3), (64, 32768, {}, {"cpus": 1.5}, 1),
+                (None, 32768, {"cpus": 64}, {}, 1), (64, None, {}, {}, 1)):
+            with self.subTest(cpu=cpu, memory=memory, host=host, configured=configured):
+                snapshot = {"runtime": {"effective": {"cpus": cpu, "memory_mib": memory},
+                                        "configured": configured}, "host": host}
+                self.assertEqual(_preparation_limit(snapshot), expected)
+
+    def test_job_manager_keeps_large_fifo_burst_without_thread_per_request(self):
         # Start the real JobManager worker callbacks under explicit test control.
-        # Queueing their entry points avoids allocating a hundred OS threads.
+        # Queueing their entry points lets us count submitted OS threads.
         callbacks = deque()
         started = []
         backlog = []
@@ -241,56 +168,64 @@ class DesktopAdmissionTests(unittest.TestCase):
 
         def workflows(_layout, runner, _settings):
             def analyze(*, run_name, **_):
-                runner.job.admission_ready()
+                runner.job.admission_ready({"runtime": {"effective": {"cpus": 16, "memory_mib": 8192}}})
                 return self.complete_run(run_name)
             return SimpleNamespace(analyze=analyze)
 
         prepared = self.prepared()
         manager = JobManager(runner_factory=runner, workflows_factory=workflows)
         with patch("newpat.desktop.jobs.threading.Thread", new=deferred_thread):
-            ids = [manager.start(prepared)["id"] for _ in range(103)]
+            ids = [manager.start(prepared)["id"] for _ in range(1003)]
             self.assertEqual({j["id"] for j in manager.active()["jobs"]}, set(ids))
-            self.assertEqual(len(callbacks), 2)
+            self.assertEqual(len(callbacks), 1)
             self.assertEqual(manager.get(ids[-1])["status"], "queued")
             self.assertEqual(manager.cancel(ids[-1])["status"], "interrupted")
             self.assertEqual(manager.wait(ids[-1], 0)["status"], "interrupted")
-            self.assertEqual(len(callbacks), 2)
+            self.assertEqual(len(callbacks), 1)
             latest = manager.start(prepared)["id"]
             expected = ids[:-1] + [latest]
             self.assertEqual({j["id"] for j in manager.active()["jobs"]}, set(expected))
             self.assertEqual({j["id"] for j in manager.list()}, set(expected))
             while callbacks:
-                self.assertLessEqual(len(callbacks), 2)
+                self.assertLessEqual(len(callbacks), 5)
                 callbacks.popleft()()
             self.assertEqual(started, expected)
-            self.assertEqual((backlog[0], backlog[-1]), (101, 0))
+            self.assertEqual((backlog[0], backlog[-1]), (1002, 0))
             self.assertFalse(manager.active()["active"])
             self.assertTrue(all(manager.get(i)["status"] == "succeeded" for i in expected))
+            # A resize or maintenance may have taken place while idle.
+            second_burst = [manager.start(prepared)["id"] for _ in range(3)]
+            self.assertEqual(len(callbacks), 1)
+            self.assertTrue(all(manager.cancel(i)["status"] == "interrupted" for i in second_burst[1:]))
+            callbacks.popleft()()
+            self.assertEqual(manager.wait(second_burst[0], 0)["status"], "succeeded")
 
     def test_preparation_limit_does_not_limit_scientific_calculations(self):
         release_preparation, release_science = threading.Event(), threading.Event()
-        first_pair, all_computing = threading.Event(), threading.Event()
+        first_admission, measured_slots_full, all_computing = threading.Event(), threading.Event(), threading.Event()
         lock = threading.Lock()
         preparing, computing = set(), set()
         peak_preparing = 0
-        count = 5
+        count = 7
 
         def workflows(_layout, runner, _settings):
             def analyze(*, run_name, **_):
                 nonlocal peak_preparing
                 job = runner.job
                 with lock:
+                    first = not computing and not preparing
                     preparing.add(job.id)
                     peak_preparing = max(peak_preparing, len(preparing))
-                    if len(preparing) == 2:
-                        first_pair.set()
-                if not release_preparation.wait(10):
+                    if len(preparing) == 3:
+                        measured_slots_full.set()
+                gate = first_admission if first else release_preparation
+                if not gate.wait(10):
                     raise TimeoutError("Timed out releasing preparation")
                 with lock:
                     preparing.remove(job.id)
-                job.admission_ready()
-                with lock:
                     computing.add(job.id)
+                job.admission_ready({"runtime": {"effective": {"cpus": 4, "memory_mib": 4096}}})
+                with lock:
                     if len(computing) == count:
                         all_computing.set()
                 if not release_science.wait(10):
@@ -304,13 +239,16 @@ class DesktopAdmissionTests(unittest.TestCase):
         try:
             for _ in range(count):
                 ids.append(manager.start(self.prepared())["id"])
-            self.assertTrue(first_pair.wait(5))
-            self.assertEqual([manager.get(i)["status"] for i in ids[2:]], ["queued"] * 3)
+            self.assertEqual([manager.get(i)["status"] for i in ids[1:]], ["queued"] * 6)
+            first_admission.set()
+            self.assertTrue(measured_slots_full.wait(5))
+            self.assertEqual([manager.get(i)["status"] for i in ids[4:]], ["queued"] * 3)
             release_preparation.set()
             self.assertTrue(all_computing.wait(5))
-            self.assertEqual(peak_preparing, 2)
+            self.assertEqual(peak_preparing, 3)
             self.assertEqual(computing, set(ids))
         finally:
+            first_admission.set()
             release_preparation.set()
             release_science.set()
             results = [manager.wait(i, 5) for i in ids]

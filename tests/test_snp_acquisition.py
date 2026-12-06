@@ -14,25 +14,74 @@ from unittest.mock import patch
 from newpat_scientific import snp
 
 
+FAKE_SAMTOOLS = r'''
+import json, os, pathlib, sys, time
+args = sys.argv[1:]
+# Workers can overlap and the cancellation test reads while they are running.
+# Publish one complete record per invocation before starting the simulated work.
+log_dir = pathlib.Path(os.environ["SNP_ACQUISITION_LOG_DIR"])
+log_dir.mkdir(exist_ok=True)
+record = log_dir / f"{time.monotonic_ns():020d}-{os.getpid()}.json"
+pending = record.with_suffix(".tmp")
+pending.write_text(json.dumps({"args": args, "pid": os.getpid()}), encoding="utf-8")
+pending.replace(record)
+if args[0] == "view" and "-c" in args:
+    assert pathlib.Path(args[-1] + ".csi").is_file()
+    print(os.environ.get("SNP_PAIRED_COUNT", "0"))
+elif args[0] == "view":
+    if "--write-index" not in args or "-M" in args or "-L" not in args:
+        raise SystemExit("Unsafe target selection")
+    target = pathlib.Path(args[args.index("-o") + 1])
+    target.write_bytes(pathlib.Path(args[-1]).read_bytes())
+    if os.environ.get("SNP_SCAN_SLEEP"):
+        time.sleep(30)
+    if os.environ.get("SNP_SCAN_FAIL"):
+        raise SystemExit(13)
+    pathlib.Path(str(target) + ".csi").write_bytes(b"private:" + target.read_bytes())
+elif args[0] == "mpileup" and "-r" in args:
+    assert pathlib.Path(args[-1] + ".csi").read_bytes() == b"private:" + pathlib.Path(args[-1]).read_bytes()
+    if os.environ.get("SNP_REGION_SLEEP"):
+        time.sleep(30)
+    if os.environ.get("SNP_REGION_FAIL"):
+        print("partial")
+        raise SystemExit(9)
+    print(args[args.index("-r") + 1])
+elif args[0] == "mpileup":
+    if os.environ.get("SNP_CHECK_PRIVATE_GONE"):
+        assert not list(pathlib.Path(args[-1]).parent.glob(".snp-acquisition-*/targets-*"))
+    sys.stdout.buffer.write(b"complete\n")
+    if os.environ.get("SNP_SERIAL_FAIL"):
+        raise SystemExit(3)
+else:
+    raise SystemExit(99)
+'''
+
+
 class SnpAcquisitionTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.bam = self.root / "sample.bam"
-        self.bam.touch()
+        self.bam.write_bytes(b"synthetic alignments")
         self.index = Path(str(self.bam) + ".bai")
         self.index.touch()
         self.contigs = ("chr10", "chr2", "chr1")
+        self.bed = self.root / "panel.bed"
+        self.bed.write_text("".join(f"{contig}\t8\t11\n" for contig in self.contigs))
         self.output = self.root / "pileup.txt"
-        self.command = ["samtools", "mpileup", "-d", "0", "-o", str(self.output), str(self.bam)]
+        self.command = ["samtools", "mpileup", "-l", str(self.bed), "-d", "0", "-o", str(self.output), str(self.bam)]
         self.metadata = self.root / "snp-acquisition.json"
+        self.command_log = self.root / "commands"
         self.enterContext(patch.dict(os.environ, {"NEWPAT_EXECUTION_MODE": "auto", "NEWPAT_MAX_WORKERS": "3",
-                                                "NEWPAT_PARALLEL_CHILD": "0"}))
+                                                "NEWPAT_PARALLEL_CHILD": "0", "SNP_ACQUISITION_LOG_DIR": str(self.command_log)}))
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.enterContext(patch.dict(os.environ, {"PATH": str(self.bin) + os.pathsep + os.environ["PATH"]}))
         self.budget = dict(mode="auto", workers=2, max_workers=2, cpu_limit=2, memory_worker_limit=2,
                            memory_budget_mib=4096, coordinator_rss_mib=64)
         self.executable("Rscript", f"print({json.dumps(self.budget)!r})")
+
+    def commands(self):
+        return [json.loads(path.read_text(encoding="utf-8")) for path in sorted(self.command_log.glob("*.json"))]
 
     def executable(self, name, code):
         path = self.bin / name
@@ -77,22 +126,25 @@ class SnpAcquisitionTests(unittest.TestCase):
         self.assertEqual(self.planned("unsorted"), self.command)
         self.assertIsNone(json.loads(self.metadata.read_text())["parallel"]["observed_max_processes"])
         self.index.unlink()
-        self.assertEqual(self.planned(), self.command)
+        self.assertEqual(self.planned()[0], sys.executable)
         self.index.touch()
         os.utime(self.index, ns=(1, 1))
-        self.assertEqual(self.planned(), self.command)
+        self.assertEqual(self.planned()[0], sys.executable)
         self.index.touch()
         self.contigs = ("chr1", "chr1:5-8")
         self.assertEqual(self.planned(), self.command)
 
     def test_budget_and_failed_index_retry_full_scan_atomically(self):
-        self.executable("samtools", "import sys\nif '-r' in sys.argv:\n"
-                        "    print('partial')\n    sys.exit(9)\nsys.stdout.buffer.write(b'complete\\n')")
-        self.run_with_fixtures(self.planned())
+        self.executable("samtools", FAKE_SAMTOOLS)
+        with patch.dict(os.environ, SNP_REGION_FAIL="1", SNP_CHECK_PRIVATE_GONE="1"):
+            self.run_with_fixtures(self.planned())
         self.assertEqual(self.output.read_bytes(), b"complete\n")
         diag = json.loads(self.metadata.read_text())
         self.assertEqual(diag["strategy"], "sequential-scan")
-        self.assertIn("exit code 9", diag["parallel"]["reason"])
+        self.assertEqual(diag["parallel"]["reason"], "regional-read-failed")
+        self.assertIn("exit code 9", diag["fallback_detail"])
+        self.assertEqual((diag["parallel"]["planned_workers"], diag["parallel"]["workers"]), (2, 1))
+        self.assertEqual(self.commands()[-1]["args"][-1], str(self.bam))
         self.assertEqual(diag["status"], "completed")
         self.output.unlink()
         self.budget["memory_budget_mib"] = 400
@@ -104,37 +156,112 @@ class SnpAcquisitionTests(unittest.TestCase):
         self.assertEqual([r["stage"] for r in diag["processes"]], ["mpileup-sequential"])
 
     def test_pool_rss_fallback_and_failure_leave_no_partial_pileup(self):
-        self.executable("samtools", "import sys\nprint('serial')\nsys.exit(3)")
+        self.executable("samtools", FAKE_SAMTOOLS)
         command = self.planned()
-        with patch.object(snp, "_check_pool_rss", side_effect=snp._PoolMemoryLimit("RSS test")):
+        with patch.dict(os.environ, SNP_SERIAL_FAIL="1"), patch.object(
+                snp, "_check_pool_rss", side_effect=snp._PoolMemoryLimit("RSS test")):
             with self.assertRaises(snp.pileup_pool.PileupError):
                 self.run_with_fixtures(command)
         self.assertFalse(self.output.exists())
         self.assertFalse(list(self.root.glob(".snp-acquisition-*")))
-        self.assertEqual(json.loads(self.metadata.read_text())["parallel"]["reason"], "RSS test")
+        result = json.loads(self.metadata.read_text())
+        self.assertEqual(result["parallel"]["reason"], "memory-budget")
+        self.assertEqual(result["fallback_detail"], "RSS test")
+
+    def test_external_sidecars_never_select_snp_reads_or_change_workers(self):
+        self.executable("samtools", FAKE_SAMTOOLS)
+        self.index.unlink()
+        for timestamp in (None, 1, self.bam.stat().st_mtime_ns + 2_000_000_000):
+            with self.subTest(timestamp=timestamp):
+                if timestamp is not None:
+                    self.index.write_bytes(b"an index from different BAM content")
+                    os.utime(self.index, ns=(timestamp, timestamp))
+                    before = self.index.read_bytes(), self.index.stat().st_mtime_ns
+                self.run_with_fixtures(self.planned())
+                result = json.loads(self.metadata.read_text())
+                self.assertEqual(result["index_access"], "private-target-index")
+                self.assertFalse(result["external_indexes_used"])
+                self.assertEqual(result["parallel"]["workers"], 2)
+                self.assertEqual(self.output.read_text().splitlines(), list(self.contigs))
+                commands = [c["args"] for c in self.commands()]
+                scan, = [c for c in commands if "--write-index" in c]
+                target = Path(scan[scan.index("-o") + 1])
+                self.assertEqual(scan[-1], str(self.bam))
+                self.assertEqual(scan[scan.index("-L") + 1], str(self.bed))
+                regions = [c for c in commands if "-r" in c]
+                self.assertEqual(len(regions), len(self.contigs))
+                self.assertTrue(all(c[-1] == str(target) for c in regions))
+                self.assertFalse(target.exists())
+                if timestamp is None:
+                    self.assertFalse(self.index.exists())
+                else:
+                    self.assertEqual((self.index.read_bytes(), self.index.stat().st_mtime_ns), before)
+            self.output.unlink()
+            shutil.rmtree(self.command_log)
+
+    def test_failed_target_selection_retries_whole_original(self):
+        self.executable("samtools", FAKE_SAMTOOLS)
+        with patch.dict(os.environ, SNP_SCAN_FAIL="1", SNP_CHECK_PRIVATE_GONE="1"):
+            self.run_with_fixtures(self.planned())
+        result = json.loads(self.metadata.read_text())
+        self.assertEqual(result["parallel"]["reason"], "target-index-unavailable")
+        self.assertEqual(result["index_access"], "sequential-scan")
+        self.assertEqual(result["parallel"]["workers"], 1)
+        self.assertEqual(self.output.read_bytes(), b"complete\n")
+        commands = [c["args"] for c in self.commands()]
+        self.assertFalse(any("-r" in c for c in commands))
+        self.assertEqual(commands[-1][-1], str(self.bam))
+        self.assertFalse(list(self.root.glob(".snp-acquisition-*")))
 
     @unittest.skipUnless(os.name == "posix", "Linux engine cancellation")
     def test_signal_cleans_workers_and_staged_output(self):
-        self.executable("samtools", "import time\ntime.sleep(30)")
-        process = subprocess.Popen(self.planned(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            deadline = time.monotonic() + 5
-            while not (diag := json.loads(self.metadata.read_text()))["processes"]:
-                self.assertLess(time.monotonic(), deadline)
-                time.sleep(.02)
-            process.send_signal(signal.SIGTERM)
-            self.assertEqual(process.wait(5), 128 + signal.SIGTERM)
-            self.assertEqual(json.loads(self.metadata.read_text())["status"], "cancelled")
-            for record in diag["processes"]:
-                if record.get("pid"):
-                    with self.assertRaises(ProcessLookupError):
-                        os.kill(record["pid"], 0)
-            self.assertFalse(self.output.exists())
-            self.assertFalse(list(self.root.glob(".snp-acquisition-*")))
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
+        self.executable("samtools", FAKE_SAMTOOLS)
+        for stage, wait_switch in (("--write-index", "SNP_SCAN_SLEEP"), ("-r", "SNP_REGION_SLEEP")):
+            with self.subTest(stage=stage), patch.dict(os.environ, {wait_switch: "1"}):
+                process = subprocess.Popen(self.planned(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                try:
+                    deadline = time.monotonic() + 10
+                    while time.monotonic() < deadline:
+                        if any(stage in record["args"] for record in self.commands()):
+                            break
+                        self.assertIsNone(process.poll(), "acquisition exited before starting the expected process")
+                        time.sleep(.02)
+                    else:
+                        self.fail(f"samtools {stage} did not start")
+                    process.send_signal(signal.SIGTERM)
+                    _, stderr = process.communicate(timeout=7)
+                    self.assertEqual(process.returncode, 128 + signal.SIGTERM, stderr.decode())
+                    self.assertEqual(json.loads(self.metadata.read_text())["status"], "cancelled")
+                    for record in self.commands():
+                        with self.assertRaises(ProcessLookupError):
+                            os.kill(record["pid"], 0)
+                    self.assertFalse(self.output.exists())
+                    self.assertFalse(list(self.root.glob(".snp-acquisition-*")))
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.communicate()
+                shutil.rmtree(self.command_log)
+
+    def test_cross_chromosome_overlap_risk_or_invalid_count_preserves_one_scan(self):
+        self.executable("samtools", FAKE_SAMTOOLS)
+        for count, reason in (("2", "paired-read-overlap"), ("?", "overlap-check-unavailable")):
+            with self.subTest(count=count), patch.dict(os.environ, SNP_PAIRED_COUNT=count):
+                self.run_with_fixtures(self.planned())
+                result = json.loads(self.metadata.read_text())
+                self.assertEqual(result["index_access"], "private-target-scan")
+                self.assertEqual(result["parallel"]["reason"], reason)
+                self.assertEqual((result["parallel"]["workers"], result["parallel"]["planned_workers"]), (1, 2))
+                commands = [c["args"] for c in self.commands()]
+                output = next(c[c.index("-o") + 1] for c in commands if "--write-index" in c)
+                count_args, = [c for c in commands if "-c" in c]
+                self.assertEqual(count_args[-1], output)
+                self.assertEqual(commands[-1][-1], output)
+                self.assertFalse(any("-r" in c for c in commands))
+                self.assertEqual(self.output.read_text(), "complete\n")
+                self.assertFalse(Path(output).exists())
+                self.output.unlink()
+                shutil.rmtree(self.command_log)
 
     @unittest.skipUnless(shutil.which("samtools"), "real samtools required")
     def test_real_mpileup_is_byte_identical_in_header_order(self):
@@ -180,4 +307,4 @@ class SnpAcquisitionTests(unittest.TestCase):
                 diag = json.loads((work / "snp-acquisition.json").read_text())
                 self.assertEqual(diag["strategy"], "indexed-chromosomes")
                 self.assertEqual(diag["parallel"]["workers"], 2)
-                self.assertEqual([r["contig"] for r in diag["processes"]], list(self.contigs))
+                self.assertEqual([r["contig"] for r in diag["processes"] if r["stage"] == "mpileup-chromosome"], list(self.contigs))

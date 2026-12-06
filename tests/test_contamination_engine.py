@@ -97,6 +97,15 @@ class ContaminationEngineTests(unittest.TestCase):
             prepare_contamination(request)
         self.assert_no_staging()
 
+    def test_hardlinked_tables_are_rejected_before_staging(self):
+        alias = self.inputs / "second.tsv"
+        alias.hardlink_to(self.sample)
+        request = copy.deepcopy(self.request)
+        request["samples"].append({"path": str(alias), "name": "Second.txt"})
+        with self.assertRaisesRegex(ValidationError, "stessa tabella"):
+            prepare_contamination(request)
+        self.assert_no_staging()
+
     def test_all_tables_are_checked_before_first_copy(self):
         invalid = self.inputs / "invalid.txt"
         invalid.write_text("chr\tpos1\tpos2\nchr1\t100\t101\n", encoding="utf-8")

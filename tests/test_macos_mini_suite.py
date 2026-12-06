@@ -1,4 +1,5 @@
 """The mini-suite must separate numerical regressions from actual process overlap."""
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -36,15 +37,23 @@ def test_samtools_window_uses_elapsed_time_not_sum_of_overlapping_tasks():
 
 
 @pytest.mark.parametrize("problem,expected_code", [("none", 0), ("runtime", 1), ("oracle", 1),
-                                                   ("prepare", 1), ("wrong-build", 1)])
+                                                   ("prepare", 1), ("wrong-build", 1),
+                                                   ("wrong-package", 1), ("missing-pin", 1), ("missing-checksum", 1),
+                                                   ("historical", 0), ("historical-pin-only", 0)])
 def test_mini_records_failures_and_completes_independent_cases(tmp_path, monkeypatch, problem, expected_code):
     app, output = tmp_path / "app", tmp_path / "output"
     output.mkdir()
     commit, image = "a" * 40, "sha256:" + "b" * 64
+    version = "0.9.100" if problem.startswith("historical") else "1.0.0"
     write(app / ".distribution/macos-manifest.json", {"architecture": "arm64", "scientific_platform": "linux/arm64",
-                                                      "source_commit": commit, "version": "0.9.100"})
+                                                      "source_commit": commit, "version": version})
     pinned = tmp_path / "source-commit"
     pinned.write_text("c" * 40 if problem == "wrong-build" else commit)
+    package_version = "1.0.1" if problem == "wrong-package" else version
+    if problem not in ("missing-checksum", "historical", "historical-pin-only"):
+        (tmp_path / "SHA256SUMS").write_text(f"{'d' * 64}  NewPat-{package_version}-macos-arm64.pkg\n")
+    if problem in ("missing-pin", "historical"):
+        pinned = None
     state = tmp_path / "Library/Application Support/NewPat-Desktop/.runtime/macos/runtime.json"
     write(state, {"phase": "ready", "source_commit": commit, "runtime_image": image})
     monkeypatch.syspath_prepend(str(ROOT / "scripts/acceptance"))
@@ -86,7 +95,7 @@ def test_mini_records_failures_and_completes_independent_cases(tmp_path, monkeyp
     assert mini.run_suite(app, output, pinned) == expected_code
     html = (output / mini.REPORT).read_text(encoding="utf-8")
     assert f"Mini-suite NewPat · {'PASS' if not expected_code else 'FAIL'}</h1>" in html
-    if problem in ("prepare", "wrong-build"):
+    if problem in ("prepare", "wrong-build", "wrong-package", "missing-pin", "missing-checksum"):
         assert not launches and html.count("NON ESEGUITO") == 3
     else:
         assert launches == list(mini.TITLES) and "calling" in checked
@@ -96,11 +105,9 @@ def test_mini_records_failures_and_completes_independent_cases(tmp_path, monkeyp
             assert "Tabella diversa dal riferimento" in html
 
 
-def test_downloadable_kit_matches_the_tested_sources_and_launches_from_finder():
-    paths = ["installer/macos/Mini-Test-NewPat.command", "scripts/mini_suite_macos.py", "docs/MINI_SUITE_MAC.md"]
+def test_archived_standalone_09100_kit_keeps_its_published_bytes_and_finder_launcher():
     archive = ROOT / "docs/validation/NewPat-0.9.100-Mini-Test-Mac.zip"
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == "c2c5e8fa2eaaa0b3f0db4d43d77b92670403338cc4e2a1a489cf19d28dc4fc45"
     with ZipFile(archive) as kit:
-        assert sorted(kit.namelist()) == sorted(Path(path).name for path in paths)
-        for path in paths:
-            assert kit.read(Path(path).name) == (ROOT / path).read_bytes()
+        assert set(kit.namelist()) == {"Mini-Test-NewPat.command", "mini_suite_macos.py", "MINI_SUITE_MAC.md"}
         assert kit.getinfo("Mini-Test-NewPat.command").external_attr >> 16 & 0o111 == 0o111

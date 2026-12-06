@@ -104,11 +104,11 @@ The engine validates the panel and tables, copies the tables byte for byte into 
 }
 ```
 
-With `mode: "pileup"`, both `bam` and `reference` must be `null`. The file specified by `pileup` must include QNAME in column seven. Additional columns are allowed. This mode runs without samtools and does not create BAM preparation files.
+With `mode: "pileup"`, both `bam` and `reference` must be `null`. The file specified by `pileup` must represent one sample, with QNAME in column seven and equal width on every row. Additional columns are allowed when the layout identifies a single sample, including `--output-extra FLAG,POS,MAPQ` (10 columns). After the three shared site columns, samtools emits equal groups of at least three fields per BAM. NewPat rejects widths compatible with multiple such groups, including 9 and 11 columns. Regenerate ambiguous files from one BAM with `--output-QNAME` and no extra fields. This mode runs without samtools and does not create BAM preparation files.
 
-With `mode: "bam"`, `pileup` must be `null` and the FASTA reference requires an adjacent `.fai` index. BGZF-compressed references also require `.gzi`. A BAM index is optional because samtools uses the `-l` position list. The engine preserves the chromosome names from the panel, creates three-base BED windows in `work/snp_regions.bed` and runs samtools to generate `work/pileup.txt`. The default maximum depth is 2147483647 reads per position in each BAM, expressed as `-d 0` in samtools 1.21.
+With `mode: "bam"`, `pileup` must be `null` and the FASTA reference requires an adjacent `.fai` index. BGZF-compressed references also require `.gzi`. BAM indexes are optional. A direct scan uses the original BAM. Regional workers and the optional multi-sample coverage probe use private target BAMs and CSI indexes derived from a sequential scan of the current data. The engine preserves the chromosome names from the panel, creates three-base BED windows in `work/snp_regions.bed` and runs samtools to generate `work/pileup.txt`. The default maximum depth is 2147483647 reads per position in each BAM, expressed as `-d 0` in samtools.
 
-Both modes produce the 17-column `output/SNPcall_output.txt`, four sample plots and a `summary` directory with genotypes and resources. The normalized panel columns are `chr`, `pos`, `ref` and `alt`. The earlier three-column form (`pos=chr:position`, `ref`, `alt`) is also supported. The position must be between 2 and 2147483646 inclusive in both modes. The `snp-call-v2` interface identifies the scientific table schema. Requests use `schema_version: 1`.
+Both modes produce the 17-column `output/SNPcall_output.txt`, four sample plots and a `summary` directory with genotypes and resources. The normalized panel columns are `chr`, `pos`, `ref` and `alt`. The earlier three-column form (`pos=chr:position`, `ref`, `alt`) is also supported. Panels containing only chromosome Y sites can use the four-column form without a header. The position must be between 2 and 2147483646 inclusive in both modes. The `snp-call-v2` interface identifies the scientific table schema. Requests use `schema_version: 1`.
 
 ## DNPcall
 
@@ -133,7 +133,7 @@ The engine checks the aliases and panel and writes `work/DNP_list.txt` and `work
 
 Existing staging files, a nonempty output directory or existing `mpileup.txt` and `bedfile_for_mpileup.bed` in the run root prevent preparation. In ordinary execution the R script creates the latter two files and removes them when it finishes. The request, normalized panel and BAM list remain available.
 
-DNPcall passes its effective process budget to the pileup acquisition helper. If the helper fails, R stops the analysis. `work/dnp-pileup.json` records the strategy and processes. The engine checks the required result tables before recording success. See the [DNPcall acquisition paths](../scientific/README.md#dnpcall).
+DNPcall passes its effective process budget to the pileup acquisition helper. A serial pass reads the original BAMs directly. When the acquisition runs by chromosome, it uses private indexes built from the current input's selected alignments. An adjacent BAI or CSI and its modification date do not determine the DNP counts or worker count. `work/dnp-pileup.json` records the access method, workers and processes. The engine checks the required result tables before recording success. See the [DNPcall acquisition paths](../scientific/README.md#dnpcall).
 
 <a id="cpi"></a>
 

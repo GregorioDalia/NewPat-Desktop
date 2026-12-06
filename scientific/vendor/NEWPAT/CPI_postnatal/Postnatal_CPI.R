@@ -188,17 +188,19 @@ check_sites(population, c(site_columns, "Ref_f.pop", "Alt_f.pop"),
             "population frequencies")
 population$chr <- as.character(population$chr)
 if (has_markers) {
-  frequency_index <- match(site_key(marker_list), site_key(population))
+  # Calling panels may include chromosome X for downstream Fetal Sex.
+  required_markers <- marker_list[!newpat_cpi_is_x(marker_list$chr), , drop=FALSE]
+  frequency_index <- match(site_key(required_markers), site_key(population))
   if (anyNA(frequency_index)) {
-    missing_sites <- site_key(marker_list)[is.na(frequency_index)]
+    missing_sites <- site_key(required_markers)[is.na(frequency_index)]
     stop("Missing population frequencies for marker-list sites: ",
          paste(head(missing_sites, 5), collapse=", "))
   }
   population <- population[frequency_index, , drop=FALSE]
   if (all(c("REF", "ALT") %in% names(population))) {
     if (anyNA(population[c("REF", "ALT")]) ||
-        any(toupper(population$REF) != marker_list$REF |
-            toupper(population$ALT) != marker_list$ALT)) {
+        any(toupper(population$REF) != required_markers$REF |
+            toupper(population$ALT) != required_markers$ALT)) {
       stop("Population frequency alleles differ from the marker list")
     }
   }
@@ -411,6 +413,7 @@ process_trio <- function(ids) {
   x$Required_paternal_allele <- required_allele(m, cgt)
   x$Combination_selected <- x$Genotype_combination %in% names(selection)[selection]
   x$Status <- case_when(
+    newpat_cpi_is_x(x$chr) ~ "excluded_chromosome_X",
     is.na(x$Present_mother) | is.na(x$Present_father) | is.na(x$Present_child) ~ "missing_call",
     !x$Quality_pass_mother | !x$Quality_pass_father | !x$Quality_pass_child ~ "quality_filter",
     is.na(m) ~ "mother_unassigned",
@@ -470,7 +473,7 @@ summary <- bind_rows(newpat_parallel_lapply(trios, process_trio, label="cpin-tri
 write.table(summary, file.path(args$out_dir, "Summary_Postnatal_CPI.txt"),
             sep="\t", quote=FALSE, row.names=FALSE, na="NA")
 for (trio in summary$Trio[summary$N_sites == 0L]) {
-  warning(trio, ": no eligible sites after applying trio quality, genotype, frequency and selection criteria. CPI cannot be calculated.",
+  warning(trio, ": no eligible sites after applying chromosome X exclusion, trio quality, genotype, frequency and selection criteria. CPI cannot be calculated.",
           call.=FALSE)
 }
 message("Done: trio CPI summary and site-level results saved.")
