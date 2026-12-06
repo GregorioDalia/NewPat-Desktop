@@ -46,7 +46,6 @@ RUN apt-get update \
     && install -D -m 0644 lz4/LICENSE /usr/share/doc/newpat-samtools/lz4/LICENSE \
     && rm -rf /tmp/samtools-src /tmp/samtools.tar.bz2 \
     && install -d /usr/share/newpat \
-    && dpkg-query -W -f='${Package}\t${Version}\n' > /usr/share/newpat/apt-versions.tsv \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
@@ -69,7 +68,7 @@ RUN Rscript /usr/local/lib/newpat/verify-packages.R \
 # Cairo embeds readable Latin/Greek sample labels in presentation PDF copies.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fonts-dejavu-core \
-    && dpkg-query -W -f='${Package}\t${Version}\n' > /usr/share/newpat/apt-versions.tsv \
+    && dpkg-query -W -f='${binary:Package}\t${Version}\t${db:Status-Status}\n' > /usr/share/newpat/apt-versions.tsv \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

@@ -66,6 +66,8 @@ For source changes selected for native parity, `required` verifies that the two 
 
 ## Installer construction
 
+The build compares each stored dpkg inventory with the database in the exact AMD64 scientific image and exported WSL rootfs. Schema 2 of `component-inventory.json` records binary package name, version and dpkg state in the TSV columns. Count rows in state `installed` for the installed package total. The WSL provenance marker (schema 3) separates installed versions in `apt_packages` from residual or transitional records in `dpkg_other_states`. Earlier two-column inventories remain verifiable and contain no package state information.
+
 The manual build accepts a matching release revision of `main`, `release/VERSION` or `release/VERSION-…`. Package and client versions must match the reviewed source. The Windows checks and Linux runtime build can run in parallel after source verification. Windows package construction depends on the relevant Windows and runtime outputs. The default full build requires all four installers and their shared archive to pass `installer-required`.
 
 For a local Windows test, select **Installers (review build)**, choose the reviewed revision and enable `windows_zip_only`. A Linux runner prepares the same scientific image and WSL filesystem used by the complete ZIP. A Windows runner builds and extracts the ZIP and checks the embedded client. Download `newpat-windows-review-zip` from that run. This mode skips the full scientific qualification, Windows setup EXE and macOS/Ubuntu installers. Official acceptance requires a separate full build.

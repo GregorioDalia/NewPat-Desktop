@@ -800,12 +800,15 @@ class ReleaseGuards(unittest.TestCase):
         changed["apt_packages"]["docker-ce"] = "changed"
         with self.assertRaisesRegex(ValueError, "identity mismatch"):
             publisher.verify_rootfs_source(changed, COMMIT, read)
+        current = dict(provenance, schema_version=3, dpkg_other_states={"retired": {"version": "1", "status": "config-files"}})
+        current["component_sha256"] = component.component_identity(current)
+        publisher.verify_rootfs_source(current, COMMIT, read)
         source["newpat-engine"] += b"\n# unexpected\n"
         with self.assertRaisesRegex(ValueError, "source mismatch"):
             publisher.verify_rootfs_source(provenance, COMMIT, read)
 
     def test_rootfs_unknown_schema_cannot_fall_back_to_commit_only(self):
-        for schema in (True, 3, "2"):
+        for schema in (True, 3.0, 4, "2"):
             with self.subTest(schema=schema), self.assertRaisesRegex(ValueError, "schema"):
                 publisher.verify_rootfs_source({"schema_version": schema, "source_commit": COMMIT},
                                                COMMIT, lambda *_: b"")

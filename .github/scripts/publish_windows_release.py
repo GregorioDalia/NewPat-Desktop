@@ -253,9 +253,9 @@ def verify_installation_profile(manifest, commit, read_source):
 def verify_rootfs_source(provenance, commit, read_source):
     require(isinstance(provenance, dict), "Invalid rootfs provenance")
     schema = provenance.get("schema_version")
-    require(schema is None or (type(schema) is int and schema in (1, 2)),
+    require(schema is None or (type(schema) is int and schema in (1, 2, 3)),
             "Unsupported rootfs provenance schema")
-    if schema == 2:
+    if schema in (2, 3):
         component = load_module("newpat_release_runtime_component", PROJECT / "installer/runtime/component.py")
         expected_sources = {
             name: hashlib.sha256(read_source(commit, f"installer/runtime/{name}")).hexdigest()
