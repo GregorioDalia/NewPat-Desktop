@@ -493,7 +493,7 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/settings.py",
-            "sha256": "becfd9167cbc3baaa2f72d53f5db837bbea69248805f8b76192b4d584367183d",
+            "sha256": "c26a696dfbaa6f57c13daee947d9ada410fb1c7c7b2684035c74ad3caa3a83fe",
             "source_lines": [
               1,
               206
@@ -501,7 +501,7 @@
           },
           {
             "path": "src/newpat_scientific/settings_data.json",
-            "sha256": "e210031cfe557a1da9c65ffba63c4072984852d26bf9f988646264c7d889eeef",
+            "sha256": "f0c9c1c33517cfd9f0e3ecb4470fca6fa2579616b8a523714721bfc53efa0f87",
             "source_lines": [
               1,
               764

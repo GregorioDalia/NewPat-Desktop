@@ -969,7 +969,7 @@
     {
       "id": "mpileup_inherited_defaults",
       "value": {
-        "samtools_version": "1.21",
+        "samtools_version": "1.25",
         "minimum_mapping_quality": 0,
         "minimum_base_quality": 13,
         "maximum_depth_per_file_per_position": 2147483647,
@@ -987,8 +987,8 @@
       "applies_to": "dnp-call",
       "origin": "samtools_documented_defaults",
       "description": {
-        "en": "NewPat requests a maximum of 2147483647 reads per BAM and position by default, using -d 0 in samtools 1.21. A saved depth overrides this value. Mapping and base quality are Phred scores. Imported pileups already reflect the filters used to generate them.",
-        "it": "Per impostazione predefinita NewPat richiede fino a 2147483647 letture per BAM e posizione, con -d 0 in samtools 1.21. Un limite salvato nel profilo ha la precedenza. Le qualità di mappatura e delle basi sono punteggi Phred. I pileup importati riflettono i filtri usati per generarli."
+        "en": "NewPat requests a maximum of 2147483647 reads per BAM and position by default, using -d 0 in samtools. A saved depth overrides this value. Mapping and base quality are Phred scores. Imported pileups already reflect the filters used to generate them.",
+        "it": "Per impostazione predefinita NewPat richiede fino a 2147483647 letture per BAM e posizione, con -d 0 in samtools. Un limite salvato nel profilo ha la precedenza. Le qualità di mappatura e delle basi sono punteggi Phred. I pileup importati riflettono i filtri usati per generarli."
       },
       "evidence": {
         "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1020,7 +1020,7 @@
               5,
               6
             ],
-            "sha256": "0c614ca66e9e32d4f6899d09ea2def7c7a59d5a51fd5e04c2f70f2cd83770a43"
+            "sha256": "81b368eb86535b11ef41a53d5b6d03f42c8769be87e62b50dce1bbdb2e9bdbe6"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1032,7 +1032,7 @@
           },
           {
             "path": "src/newpat_scientific/settings.py",
-            "sha256": "becfd9167cbc3baaa2f72d53f5db837bbea69248805f8b76192b4d584367183d",
+            "sha256": "c26a696dfbaa6f57c13daee947d9ada410fb1c7c7b2684035c74ad3caa3a83fe",
             "source_lines": [
               1,
               206
@@ -1040,14 +1040,14 @@
           },
           {
             "path": "src/newpat_scientific/settings_data.json",
-            "sha256": "e210031cfe557a1da9c65ffba63c4072984852d26bf9f988646264c7d889eeef",
+            "sha256": "f0c9c1c33517cfd9f0e3ecb4470fca6fa2579616b8a523714721bfc53efa0f87",
             "source_lines": [
               1,
               764
             ]
           }
         ],
-        "url": "https://www.htslib.org/doc/1.21/samtools-mpileup.html"
+        "url": "https://www.htslib.org/doc/1.25/samtools-mpileup.html"
       }
     },
     {
@@ -1833,7 +1833,7 @@
           "max_depth": {
             "default": 2147483647,
             "type": "integer",
-            "description": "Numero massimo di letture per posizione in ciascun BAM. Il valore predefinito è 2147483647. In samtools 1.21 anche 0 indica lo stesso massimo.",
+            "description": "Numero massimo di letture per posizione in ciascun BAM. Il valore predefinito è 2147483647. In samtools anche 0 indica lo stesso massimo.",
             "unit": "letture",
             "minimum": 0,
             "maximum": 2147483647
@@ -1951,7 +1951,7 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/settings_data.json",
-        "sha256": "e210031cfe557a1da9c65ffba63c4072984852d26bf9f988646264c7d889eeef",
+        "sha256": "f0c9c1c33517cfd9f0e3ecb4470fca6fa2579616b8a523714721bfc53efa0f87",
         "source_lines": [
           1,
           764
@@ -1959,7 +1959,7 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/settings.py",
-            "sha256": "becfd9167cbc3baaa2f72d53f5db837bbea69248805f8b76192b4d584367183d",
+            "sha256": "c26a696dfbaa6f57c13daee947d9ada410fb1c7c7b2684035c74ad3caa3a83fe",
             "source_lines": [
               1,
               206

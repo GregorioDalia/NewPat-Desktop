@@ -2,8 +2,8 @@
 # scientific regression suite against the resulting image.
 FROM rocker/r-ver:4.4.2@sha256:df26749182af64d5263bf64149d51a427b476ed28c4e046997143be3f97fdd7c
 
-ARG SAMTOOLS_VERSION=1.21
-ARG SAMTOOLS_SHA256=05724b083a6b6f0305fcae5243a056cc36cf826309c3cb9347a6b89ee3fc5ada
+ARG SAMTOOLS_VERSION=1.25
+ARG SAMTOOLS_SHA256=8bbd2b3cb447953149a74ab0b00e3ec4e88a789a27b8373a31fa6b5b2dee02b1
 ENV NEWPAT_CRAN_REPOSITORY=https://p3m.dev/cran/__linux__/noble/2025-02-27
 
 RUN apt-get update \
@@ -63,7 +63,7 @@ RUN install2.r --error --skipinstalled --ncpus -1 --repos "$NEWPAT_CRAN_REPOSITO
 COPY docker/scientific-runtime/r-packages.tsv /usr/share/newpat/r-packages.tsv
 COPY docker/scientific-runtime/verify-packages.R /usr/local/lib/newpat/verify-packages.R
 RUN Rscript /usr/local/lib/newpat/verify-packages.R \
-    && samtools --version | head -n 1 \
+    && test "$(samtools --version-only)" = "${SAMTOOLS_VERSION}+htslib-${SAMTOOLS_VERSION}" \
     && R --version | head -n 1
 
 # Cairo embeds readable Latin/Greek sample labels in presentation PDF copies.
