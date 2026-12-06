@@ -466,6 +466,26 @@ class SnpQualificationPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outer workers"):
             self.check(require_inner=False)
 
+    def test_skipped_sample_estimates_require_single_worker_grant_and_unmeasured_samples(self):
+        self.budget.update(workers=1, worker_ceiling=1, reason="fixed-capacity-serial",
+                           workload_model="not-observed", memory_per_worker_mib=None)
+        self.write_outer()
+        skipped = {"basis": "fixed-capacity-serial", "memory_mib": None, "estimate_seconds": 0.0}
+        estimates = {step["id"]: skipped.copy() for step in self.state["steps"]}
+        path = self.outer / "sample-estimates.json"
+        path.write_text(json.dumps(estimates))
+        self.check()
+        self.budget["worker_ceiling"] = 2
+        self.write_outer()
+        with self.assertRaisesRegex(ValueError, "single-worker budget"):
+            self.check()
+        self.budget["worker_ceiling"] = 1
+        self.write_outer()
+        estimates["snp1"]["memory_mib"] = 900
+        path.write_text(json.dumps(estimates))
+        with self.assertRaisesRegex(ValueError, "single-worker budget"):
+            self.check()
+
     def test_inconsistent_or_missing_outer_plan(self):
         self.budget["workers"] = 1
         with self.assertRaisesRegex(ValueError, "Inconsistent"):

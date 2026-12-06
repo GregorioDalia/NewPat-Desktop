@@ -393,6 +393,26 @@ class SnpParallelTests(unittest.TestCase):
         self.assertEqual(estimate.call_count, 3)
         self.assertEqual(budget["workers"], 1)
 
+    def test_only_a_fixed_single_worker_skips_sample_estimates(self):
+        fixed = {"interface": "newpat-fixed-resources-v1", "worker_ceiling": 1}
+        paths = {item["id"]: item["path"] for item in self.plan["samples"]}
+        for n, (grant, skip) in enumerate(((fixed, True), ({**fixed, "worker_ceiling": 2}, False),
+                                            ({**fixed, "worker_ceiling": True}, False),
+                                            ({**fixed, "interface": "unknown"}, False), (None, False))):
+            with self.subTest(grant=grant), patch.dict(os.environ, {
+                    **self.environment, "NEWPAT_FIXED_RESOURCE_BUDGET": json.dumps(grant)}), patch(
+                    "newpat_scientific.snp_parallel._sample_estimate", wraps=_sample_estimate) as estimate:
+                directory = self.root / str(n)
+                directory.mkdir()
+                budget, _ = _query_budget(self.plan["steps"], paths, directory, _Cancellation())
+                self.assertEqual(estimate.call_count, 0 if skip else len(self.plan["steps"]))
+                self.assertEqual(budget["workers"], 1 if skip else len(self.plan["steps"]))
+                if skip:
+                    self.assertEqual(budget["reason"], "fixed-capacity-serial")
+                    evidence = json.loads((directory / "sample-estimates.json").read_text())
+                    self.assertEqual(set(evidence), set(step["id"] for step in self.plan["steps"]))
+                    self.assertTrue(all(entry["memory_mib"] is None for entry in evidence.values()))
+
     def test_mixed_plan_batches_ready_snp_samples_and_registers_each_result_for_downstream(self):
         panel = self.root / "contamination_panel.tsv"
         panel.write_text("chr\tpos\nchr1\t10\n")

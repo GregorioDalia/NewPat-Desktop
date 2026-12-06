@@ -196,14 +196,28 @@ def _sample_estimate(step, source, directory, cancellation):
     return size, {**evidence, "basis": basis, "observations": observations, "peak_depth_bound": peak}
 
 
+def _fixed_single_worker():
+    """The desktop grant cannot grow, so measuring inputs cannot admit a second worker."""
+    try:
+        fixed = json.loads(os.environ["NEWPAT_FIXED_RESOURCE_BUDGET"])
+    except (KeyError, ValueError):
+        return False
+    return (isinstance(fixed, dict) and fixed.get("interface") == "newpat-fixed-resources-v1"
+            and type(fixed.get("worker_ceiling")) is int and fixed["worker_ceiling"] == 1)
+
+
 def _query_budget(steps, samples, directory, cancellation):
     from newpat_scientific.executor import _run_process
 
     estimates = {}
     probe = _ProbeWindow(cancellation)
+    skip_estimates = _fixed_single_worker()
     for step in steps:
         if cancellation.signum is not None:
             raise KeyboardInterrupt
+        if skip_estimates:
+            estimates[step["id"]] = {"basis": "fixed-capacity-serial", "memory_mib": None, "estimate_seconds": 0.0}
+            continue
         source = Path(samples[step["inputs"]["sample"]])
         started = time.monotonic()
         try:
@@ -240,6 +254,8 @@ def _query_budget(steps, samples, directory, cancellation):
             or (memory == "unknown" and budget["workers"] != 1)):
         raise PlanExecutionError("execution.parallel_budget", "The R process budget is inconsistent with the batch.")
     costs = {}
+    if skip_estimates:
+        budget["reason"] = "fixed-capacity-serial"
     if budget["workers"] > 1:
         capacity, rss, floor = (budget.get(key) for key in
                                 ("memory_budget_mib", "coordinator_rss_mib", "memory_per_worker_mib"))
