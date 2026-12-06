@@ -246,12 +246,16 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Run shared Windows unit, installer and launcher checks
+        id: windows_checks
         shell: powershell
         env:
           DESKTOP_SCOPE: ${{ needs.changes.outputs.desktop_scope }}
         run: ./.github/scripts/check_windows.ps1 -DesktopOnly:($env:DESKTOP_SCOPE -eq 'focused')
       - name: Retain compiled installer fixture results, including failures
-        if: always() && needs.changes.outputs.desktop_scope != 'focused'
+        if: >-
+          ${{ !cancelled() && needs.changes.outputs.desktop_scope != 'focused' &&
+          (steps.windows_checks.outcome == 'success' ||
+          (steps.windows_checks.outcome == 'failure' && hashFiles('build/windows-installer-fixture/**') != '')) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: newpat-windows-installer-fixture

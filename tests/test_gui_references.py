@@ -429,6 +429,11 @@ def test_source_replaced_while_registering_keeps_newer_reference(tmp_path, catal
         source.write_bytes(bgzf_block(raw) + bgzf_block(b""))
         Path(str(source) + ".fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
         Path(str(source) + ".gzi").write_bytes(bytes(8))
+    # Reproduce Windows timestamps deterministically, even on a POSIX host.
+    stamp = references._stamp
+    original_stamp = stamp(source)
+    monkeypatch.setattr(references, "_STAMP_HAS_CHANGE_TIME", False)
+    monkeypatch.setattr(references, "_stamp", lambda p: original_stamp if p == source else stamp(p))
     changed = b">chr1\nGGGG\n"
     lock = references.settings_file_lock
     latest = {}

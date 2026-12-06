@@ -318,6 +318,17 @@ class RequiredGate(unittest.TestCase):
         self.assertIn("if: ${{ !cancelled() && steps.coverage_reports.outcome == 'success' }}", upload)
         self.assertIn("if-no-files-found: error", upload)
 
+    def test_windows_fixture_upload_requires_a_successful_producer_or_partial_evidence(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
+        job = workflow.split("\n  windows-checks:\n", 1)[1].split("\n  macos-checks:\n", 1)[0]
+        self.assertIn("id: windows_checks", job)
+        upload, = [step for step in job.split("      - name: ") if "name: newpat-windows-installer-fixture" in step]
+        on = " ".join(upload.split())
+        self.assertIn("!cancelled() && needs.changes.outputs.desktop_scope != 'focused' && "
+                      "(steps.windows_checks.outcome == 'success' || (steps.windows_checks.outcome == 'failure' "
+                      "&& hashFiles('build/windows-installer-fixture/**') != ''))", on)
+        self.assertIn("if-no-files-found: error", upload)
+
     def test_documentation_selection_does_not_hide_an_unexpected_scientific_result(self):
         results = self.results("false")
         results["scientific"]["result"] = "failure"

@@ -46,6 +46,9 @@ _CONTIG = re.compile(rb"[A-Za-z0-9_.-]+")
 _NUCLEAR = re.compile(r"(chr)?([1-9]|1[0-9]|2[0-2]|X|Y)\Z")
 _REFSEQ = re.compile(r"NC_0000(0[1-9]|1[0-9]|2[0-4])\.([0-9]+)\Z")
 _FULL_PREVIEW_LIMIT = 1024 * 1024
+# Windows st_ctime is the creation time. Equal-size rewrites may also keep the
+# last-write timestamp, so a stat check cannot identify the bytes at commit.
+_STAMP_HAS_CHANGE_TIME = os.name == "posix"
 
 
 def _text(language, italian, english):
@@ -412,9 +415,11 @@ class ReferenceCatalog:
     def _stamps(fasta):
         return {p.name: _stamp(p) for p in reference_files(fasta)}
 
-    def _require_stamps(self, path, stamps):
+    def _require_stamps(self, path, stamps, *, hashes=None):
         try:
-            if self._stamps(path) == stamps:
+            if self._stamps(path) == stamps and (
+                    hashes is None or _STAMP_HAS_CHANGE_TIME
+                    or (_content_hashes(path) == hashes and self._stamps(path) == stamps)):
                 return
         except FileNotFoundError:
             pass
@@ -480,7 +485,7 @@ class ReferenceCatalog:
         if kind in {"gzip", "zip"} or (kind == "bgzf" and path.suffix.lower() not in _COMPRESSED):
             return self._import_archive(build, path, kind)
         entry = self._inspect(build, path)
-        return self._save(entry, lambda: self._require_stamps(path, entry["stamps"]))
+        return self._save(entry, lambda: self._require_stamps(path, entry["stamps"], hashes=entry["content_sha256"]))
 
     def _import_archive(self, build, source, kind):
         start = _stamp(source)
@@ -488,9 +493,11 @@ class ReferenceCatalog:
         original = {"path": str(source), "sha256": digest, "format": kind}
         invalid = set()
 
-        def check_source():
+        def check_source(*, final=False):
             try:
                 unchanged = _stamp(source) == start
+                if unchanged and final and not _STAMP_HAS_CHANGE_TIME:
+                    unchanged = _file_sha256(source) == digest and _stamp(source) == start
             except FileNotFoundError:
                 unchanged = False
             if not unchanged:
@@ -501,9 +508,10 @@ class ReferenceCatalog:
         for item in self._read():
             if item["build"] == build and item.get("archive") == original:
                 current = self._public(item, exact=True)
-                check_source()
                 if current["available"]:
+                    check_source(final=True)
                     return current
+                check_source()
                 invalid.add(item["id"])
 
         cache = self.path.parent / "reference-genomes" / "imported"
@@ -519,7 +527,7 @@ class ReferenceCatalog:
             entry.update(label=source.name, archive=original)
             if member:
                 entry["archive_member"] = member
-            return self._save(entry, check_source, prepared=prepared, invalid=invalid)
+            return self._save(entry, lambda: check_source(final=True), prepared=prepared, invalid=invalid)
 
     def _inspect(self, build, path):
         check = LocalIGV(None, language=self.language)
