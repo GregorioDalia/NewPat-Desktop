@@ -133,7 +133,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
-            python3-cairo python3-gi-cairo xvfb xauth dbus-x11 poppler-utils samtools
+            python3-cairo python3-gi-cairo xvfb xauth dbus-x11 poppler-utils \
+            build-essential curl libbz2-dev libcurl4-openssl-dev liblzma-dev libncurses-dev libssl-dev zlib1g-dev
+      - name: Build the pinned samtools for host integration tests
+        working-directory: ${{ runner.temp }}
+        run: |
+          runtime="$GITHUB_WORKSPACE/docker/scientific-runtime/Dockerfile"
+          version=$(sed -n 's/^ARG SAMTOOLS_VERSION=//p' "$runtime")
+          sha256=$(sed -n 's/^ARG SAMTOOLS_SHA256=//p' "$runtime")
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ && "$sha256" =~ ^[0-9a-f]{64}$ ]]
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/samtools/samtools/releases/download/$version/samtools-$version.tar.bz2" -o samtools.tar.bz2
+          printf '%s  samtools.tar.bz2\n' "$sha256" | sha256sum --check --strict -
+          tar -xjf samtools.tar.bz2
+          cd "samtools-$version"
+          ./configure
+          make -j"$(nproc)" samtools
+          test "$(./samtools --version-only)" = "$version+htslib-$version"
+          install -D -m 0755 samtools "$RUNNER_TEMP/newpat-test-bin/samtools"
+          echo "$RUNNER_TEMP/newpat-test-bin" >> "$GITHUB_PATH"
       - name: Exercise the source application in native GTK
         # This fails before runtime/package builds; package smoke checks remain separate.
         timeout-minutes: 5

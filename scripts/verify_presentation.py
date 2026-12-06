@@ -24,6 +24,7 @@ from verify_dnp_engine import check_dnp_outputs
 
 PROJECT = Path(__file__).resolve().parents[1]
 ERR = 0.0000892303778101497
+CPI_EXCLUDED_X = "CPI_excluded_X.tsv"
 
 
 def digest(path: Path) -> str:
@@ -56,7 +57,13 @@ def check_readable(run: Path, *, artifact_root: Path | None = None) -> dict:
             raise ValueError(f"Readable artifact checksum mismatch: {artifact}")
     directory = run / "output/presentation"
     for source, export in config["tables"].items():
-        expected = read_table(run / "output" / source)
+        native = run / "output" / source
+        readable = directory / export["target"]
+        if config["workflow"] == "cpi" and source == CPI_EXCLUDED_X and not native.exists():
+            if export.get("optional") is not True or readable.exists():
+                raise ValueError("Unexpected chromosome X export without a canonical audit table")
+            continue
+        expected = read_table(native)
         headers = expected[0][:]
         expected[0] = [config["replacements"].get(value, value) if value.startswith("GT_") else value
                        for value in headers]
@@ -68,7 +75,7 @@ def check_readable(run: Path, *, artifact_root: Path | None = None) -> dict:
             expected[0].insert(0, "Sample")
             for row in expected[1:]:
                 row.insert(0, config["samples"][export["sample"]])
-        if read_table(directory / export["target"]) != expected:
+        if read_table(readable) != expected:
             raise ValueError(f"Readable table changed a scientific field: {source}")
     extracted = {}
     for source, export in config["plots"].items():
@@ -198,6 +205,8 @@ def check_plan(identifier: str, root: Path, inputs: Path) -> None:
         relative = Path("steps") / step["id"]
         check_canonical(roots[0] / relative / "output", roots[1] / relative / "output")
         check_readable(roots[1] / relative, artifact_root=roots[1])
+        if step["id"] == "cpi" and (roots[1] / relative / "output" / CPI_EXCLUDED_X).exists():
+            raise ValueError("The autosomal-only plan reported excluded chromosome X loci")
     # The consumer deliberately receives reversed registry order.
     config = json.loads((roots[1] / "steps/contamination/work/presentation-config.json").read_text())
     if config["samples"] != {"table_0001": "Padre β.bam", "table_0002": 'Madre à "A".bam'}:
@@ -248,13 +257,21 @@ def main() -> int:
     execute(identifier, root, contamination, {"workflow": "contamination", "panel": "/inputs/DNP_list.txt",
             "samples": [{"path": f"/inputs/samples/{name}", "name": Path(name).stem + ".txt"} for name in names]},
             {Path(name).stem: name for name in names}, "contamination")
-    cpi = PROJECT / "tests/fixtures/cpi"
+    cpi = root / "cpi-inputs"
+    shutil.copytree(PROJECT / "tests/fixtures/cpi", cpi)
+    with (cpi / "samples/MotherInformative.txt").open("a", encoding="utf-8") as sample:
+        sample.write("chrX\t1200\t1201\tAA\tCC\t98\t2\t0\t100\n")
     names = ("MotherInformative", "FatherInformative", "MotherNoSites", "FatherNoSites")
-    execute(identifier, root, cpi, {"workflow": "cpi", "samples": [{"path": f"/inputs/samples/{name}.txt", "name": name + ".txt"} for name in names],
-            "pairs": "Informative:Informative,NoSites:NoSites", "mother_prefix": "Mother", "father_prefix": "Father",
-            "popfreq": "/inputs/pop_allFreq.txt", "err_const": ERR, "cutoff_mode": "all", "cutoffs": []},
-            {name: f'{"Madre" if name.startswith("Mother") else "Padre"} à {index}_' + "IonXpress_008_" * 13 + ".txt"
-             for index, name in enumerate(names)}, "cpi")
+    cpi_run = execute(identifier, root, cpi, {
+        "workflow": "cpi",
+        "samples": [{"path": f"/inputs/samples/{name}.txt", "name": name + ".txt"} for name in names],
+        "pairs": "Informative:Informative,NoSites:NoSites", "mother_prefix": "Mother", "father_prefix": "Father",
+        "popfreq": "/inputs/pop_allFreq.txt", "err_const": ERR, "cutoff_mode": "all", "cutoffs": [],
+    }, {name: f'{"Madre" if name.startswith("Mother") else "Padre"} à {index}_' + "IonXpress_008_" * 13 + ".txt"
+        for index, name in enumerate(names)}, "cpi")
+    for output in (cpi_run / "output", cpi_run / "output/presentation"):
+        if read_table(output / CPI_EXCLUDED_X) != [["chr", "pos1", "pos2"], ["chrX", "1200", "1201"]]:
+            raise ValueError("The canonical and readable CPI audits must identify the excluded DNP")
     for marker in ("SNP", "DNP"):
         cpin = PROJECT / "tests/fixtures/cpin" / marker
         names = ("MotherM1", "FatherF1", "ChildC1")
