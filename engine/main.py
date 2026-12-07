@@ -32,7 +32,7 @@ PREPARATION_FILES = (
     "__init__.py", "errors.py", "chromosomes.py", "panels.py", "files.py", "contamination.py", "snp.py", "dnp.py", "cpi.py",
     "catalog.py", "plan.py", "executor.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "performance.py",
     "scratch.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R",
-    "parallel.py", "parallel.R", "plots.R", "snp_summary.py", "snp_parallel.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "settings_data.json",
+    "parallel.py", "parallel.R", "plots.R", "snp_summary.py", "snp_parallel.py", "caller_budget.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "settings_data.json",
 )
 CATALOG_FILES = tuple(f"catalog_data/{workflow}.json" for workflow in SCRIPT_PATHS)
 WORKFLOW_INTERFACES = {
@@ -137,6 +137,7 @@ def verify_bundle(bundle_root: Path) -> dict:
         "workflows": workflows,
         "workflow_interfaces": WORKFLOW_INTERFACES.copy(),
         "desktop_scheduling": "step-budget-v1",
+        "experimental_caller_overlap": "fixed-grant-caller-overlap-v1",
         "scientific_validation": {
             "interface": "scientific-validation-v1",
             "input_workflows": list(SCRIPT_PATHS),

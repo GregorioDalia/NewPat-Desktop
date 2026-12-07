@@ -99,9 +99,11 @@ newpat_dnp_target_bytes <- function(requested, tasks = .Machine$integer.max, sha
   max(1, min(requested, floor((allocation - 512) / expansion * 1024^2)))
 }
 
+newpat_dnp_requested_bytes <- function() newpat_dnp_number("NEWPAT_DNP_BLOCK_BYTES", 32 * 1024^2)
+
 newpat_dnp_plan <- function(index, labels, ref_alt,
                            max_loci = newpat_dnp_number("NEWPAT_DNP_BLOCK_LOCI", 64),
-                           max_bytes = newpat_dnp_number("NEWPAT_DNP_BLOCK_BYTES", 32 * 1024^2)) {
+                           max_bytes = newpat_dnp_requested_bytes()) {
   requested_max_bytes <- max_bytes
   # Approximate the number of tasks before reducing any blocks. Independent
   # samples share the pool. The final partition enforces complete locus groups.

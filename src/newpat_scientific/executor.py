@@ -533,6 +533,13 @@ def _run_validated_plan(validated, root, scripts, run_process):
                 state.setdefault("desktop_resource_grants", []).append({"next_phase": label, **grant})
                 _atomic_json(root / "workflow-state.json", state)
 
+    def register_tables(records):
+        for finished in records:
+            kind = {"snp-call": "snp-tables", "dnp-call": "dnp-tables"}.get(finished["workflow"])
+            if kind is not None and finished["status"] == "succeeded":
+                for artifact in finished["artifacts"][kind]:
+                    outputs[(finished["id"], artifact["sample"])] = root / artifact["path"]
+
     def record_cancellation():
         state.update(status="cancelled", exit_code=cancellation.exit_code,
                      error={"code": "execution.cancelled", "message": "Workflow execution was cancelled."})
@@ -545,7 +552,9 @@ def _run_validated_plan(validated, root, scripts, run_process):
         for signum in (signal.SIGINT, signal.SIGTERM):
             previous[signum] = signal.getsignal(signum)
             signal.signal(signum, cancellation.receive)
-        from newpat_scientific.snp_parallel import execute_independent_snp_steps
+        from newpat_scientific.snp_parallel import execute_ready_callers, execute_independent_snp_steps
+        if run_process is None and execute_ready_callers(plan, state, root, scripts, cancellation, atomic_json=_atomic_json):
+            register_tables(state["steps"])
         parallel_attempted = False
         for step, record in zip(plan["steps"], state["steps"], strict=True):
             if record["status"] == "succeeded":
@@ -554,10 +563,7 @@ def _run_validated_plan(validated, root, scripts, run_process):
                 step_boundary("snp-batch")
                 parallel_attempted = True
                 execute_independent_snp_steps(plan, state, root, scripts, cancellation, atomic_json=_atomic_json)
-                for finished in state["steps"]:
-                    if finished["workflow"] == "snp-call" and finished["status"] == "succeeded":
-                        for artifact in finished["artifacts"]["snp-tables"]:
-                            outputs[(finished["id"], artifact["sample"])] = root / artifact["path"]
+                register_tables(state["steps"])
             if record["status"] == "succeeded":
                 continue
             step_boundary(step["id"])

@@ -41,6 +41,7 @@ Before running any workflow, the engine checks all six R sources against the bun
 | `plan_execution.workflows` | `dnp-call`, `snp-call`, `contamination`, `cpi`, `cpin`, `fetal-sex` |
 | `scientific_settings.interface` | `scientific-settings-v1`, with a shared registry and effective values per step |
 | `plan_execution.scheduling` | `dependency-order-with-bounded-independent-snp` |
+| `experimental_caller_overlap` | `fixed-grant-caller-overlap-v1` for the opt-in single-experiment comparison described in the [workflow contract](../docs/WORKFLOW_CONTRACT.md) |
 | `plan_execution.resume` | `false` |
 | Scientific identity | Manifest hash and path/hash of each of the six R scripts |
 | `preparation.file_sha256` | Hashes of the engine entry point, shared preparation modules, R presentation adapter and JSON catalog records |

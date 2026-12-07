@@ -79,6 +79,16 @@ class BundledRunnerTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(RuntimeExecutionError):
                 DockerComposeRunner._validate_engine_description(description)
 
+    def test_experimental_caller_capability_requires_its_budget_module(self):
+        description = engine_metadata()
+        validate = DockerComposeRunner._validate_engine_description
+        validate(description)
+        description["experimental_caller_overlap"] = "fixed-grant-caller-overlap-v1"
+        with self.assertRaises(RuntimeExecutionError):
+            validate(description)
+        description["preparation"]["file_sha256"]["lib/newpat_scientific/caller_budget.py"] = "f" * 64
+        validate(description)
+
     def test_chromosome_dependent_interfaces_require_hashed_classifier(self):
         description = engine_metadata()
         del description["preparation"]["file_sha256"]["lib/newpat_scientific/chromosomes.py"]

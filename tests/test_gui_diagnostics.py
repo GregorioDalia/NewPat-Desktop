@@ -74,6 +74,9 @@ def test_run_export_only_copies_allowlisted_metadata_and_logs(layout, tmp_path):
     put(run, "output/workflow/steps/dnp/work/input-validation.json", '{"status":"validated"}')
     cost_path = "output/workflow/parallel/snp/sample-estimates.json"
     put(run, cost_path, '{"snp_0001":{"probe_reason":"coverage-timeout"}}')
+    admission_dir = "output/workflow/parallel/caller-admission"
+    put(run, admission_dir + "/decision.json", '{"interface":"caller-overlap-admission-v1","reason":"admitted"}')
+    put(run, admission_dir + "/dnp-probe.json", '{"reference":"PRIVATE LOCAL REFERENCE PATH"}')
     acquisition = "output/workflow/steps/snp_0001/work/snp-acquisition.json"
     put(run, acquisition, '{"parallel":{"workers":2}}')
     for prefix in ("work/", "output/workflow/steps/dnp/work/"):
@@ -84,6 +87,8 @@ def test_run_export_only_copies_allowlisted_metadata_and_logs(layout, tmp_path):
     content = read_bundle(result["path"])
     assert content["experiment/output/workflow/steps/dnp/command.log"] == b"DNP error\n"
     assert json.loads(content["experiment/" + cost_path])["snp_0001"]["probe_reason"] == "coverage-timeout"
+    assert json.loads(content["experiment/" + admission_dir + "/decision.json"])["reason"] == "admitted"
+    assert b"PRIVATE LOCAL REFERENCE PATH" not in b"".join(content.values())
     assert json.loads(content["experiment/" + acquisition])["parallel"]["workers"] == 2
     for prefix in ("work/", "output/workflow/steps/dnp/work/"):
         assert json.loads(content["experiment/" + prefix + "dnp-block-progress.json"])["completed_groups"] == 2

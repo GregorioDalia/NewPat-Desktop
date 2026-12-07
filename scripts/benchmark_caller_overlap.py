@@ -1,8 +1,9 @@
-"""Measure the shipped combined plan against independent DNP/SNP plans on Linux.
+"""Measure DNP/SNP caller timing and validate results on Linux.
 
 Generate deterministic public test alignments on a disk filesystem. Run the
 benchmark on the same host with R and the scientific runtime dependencies in PATH.
-The concurrent alternative is an experiment with two engine states.
+Compare two independent engine states, integrated execution in one state, or
+the normal combined plan on two source revisions.
 """
 from __future__ import annotations
 
@@ -113,13 +114,15 @@ def plans(folder, target):
         write_json(target / f"{name}.json", {"schema_version": 1, "samples": samples, "steps": steps})
 
 
-def launch(name, cpus, cpu_budget, memory, target, source=ROOT):
+def launch(name, cpus, cpu_budget, memory, target, source=ROOT, *, integrated=False):
     run = target / name
     helpers = source / "src/newpat_scientific"
     env = {key: value for key, value in os.environ.items() if not key.startswith("NEWPAT_")}
     env.update(NEWPAT_EXECUTION_MODE="auto", NEWPAT_CPU_LIMIT=str(cpu_budget),
                NEWPAT_MEMORY_LIMIT_MIB=str(memory), TMPDIR=str(target / "scratch"),
                NEWPAT_SCRATCH_ROOT=str(target / "scratch"))
+    if integrated:
+        env["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
     options = ExecutionOptions(cpus=cpu_budget, memory_mb=memory)
     capacity = {"cpus": cpu_budget, "memory_mib": memory}
     snapshot = {"host": {"cpus": len(os.sched_getaffinity(0))}, "runtime": {"effective": capacity}}
@@ -148,7 +151,7 @@ def schedule(folder, target, strategy, cpus, memory, source=ROOT):
     target.mkdir()
     (target / "scratch").mkdir()
     plans(folder, target)
-    if strategy == "combined":
+    if strategy in ("combined", "integrated"):
         jobs = [("combined", cpus, len(cpus), memory)]
     else:
         left = cpus[:max(1, len(cpus) // 2)]
@@ -160,7 +163,7 @@ def schedule(folder, target, strategy, cpus, memory, source=ROOT):
     started = time.perf_counter()
     try:
         for name, cores, cpu_budget, mib in jobs:
-            process = launch(name, cores, cpu_budget, mib, target, source)
+            process = launch(name, cores, cpu_budget, mib, target, source, integrated=strategy == "integrated")
             processes.append((name, process))
             if strategy == "split-sequential" and process.wait():
                 raise RuntimeError(f"Failed {name}; see {target / (name + '.log')}")
@@ -175,12 +178,24 @@ def schedule(folder, target, strategy, cpus, memory, source=ROOT):
     return time.perf_counter() - started, [target / job[0] for job in jobs]
 
 
+def check_shared_indexes(records, inputs):
+    """Each input contributes two calls sharing the same experiment-owned index."""
+    for i, sample in enumerate(IDS, 1):
+        source = inputs / f"sample_{i:04d}.bam"
+        indexes = records.get(source, [])
+        if (len(indexes) != 2 or {step for step, _ in indexes} != {"dnp", "snp_" + sample}
+                or sorted(index["action"] for _, index in indexes) != ["generated", "reused"]
+                or len({index["path"] for _, index in indexes}) != 1):
+            raise ValueError(f"{sample}: expected one shared index for DNP and SNP")
+
+
 def verify_outcomes(runs, folder):
     panels = {}
     with (folder / "inputs/dnp.tsv").open() as panel:
         for chrom, first, second, ref, alt in csv.reader(panel, delimiter="\t"):
             panels[(chrom, first)] = (second, ref, alt)
     hashes, events, index_actions = {}, {}, {}
+    indexes_by_input = {}
     acquisition_seconds = {}
     for run in runs:
         state = json.loads((run / "workflow-state.json").read_bytes())
@@ -230,6 +245,9 @@ def verify_outcomes(runs, folder):
             acquisition = json.loads((run / step["work_dir"] / metadata).read_bytes())
             source = acquisition["samples"] if kind == "dnp" else [acquisition]
             index_actions[identity] = [item["alignment_index"]["action"] for item in source]
+            for item in source:
+                index = item["alignment_index"]
+                indexes_by_input.setdefault(Path(index["source"]), []).append((identity, index))
             acquisition_seconds[identity] = acquisition.get("elapsed_seconds")
         for summary in state.get("snp_summary", []):
             artifact = summary["genotypes"]
@@ -239,6 +257,8 @@ def verify_outcomes(runs, folder):
             hashes["genotypes/merged-snp"] = actual
     if set(events) != {"dnp", "snp_a", "snp_b"} or len(hashes) != 8:
         raise ValueError("Incomplete set of caller results")
+    if len(runs) == 1:
+        check_shared_indexes(indexes_by_input, folder / "inputs")
     lo, hi = events["dnp"]
     # Duration of the union, clipped to the DNP step, so two simultaneous SNP steps count once.
     overlap = 0.0
@@ -254,7 +274,10 @@ def source_state(source):
     head = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
     changes = subprocess.check_output(["git", "-C", source, "diff", "--binary", "HEAD", "--",
                                        "src", "engine", "scientific"])
-    return {"commit": head, "tracked_runtime_diff_sha256": hashlib.sha256(changes).hexdigest() if changes else None}
+    untracked = subprocess.check_output(["git", "-C", source, "ls-files", "-z", "--others", "--exclude-standard",
+                                         "--", "src", "engine", "scientific"], text=True)
+    return {"commit": head, "tracked_runtime_diff_sha256": hashlib.sha256(changes).hexdigest() if changes else None,
+            "untracked_runtime_sha256": {name: digest(source / name) for name in untracked.split("\0") if name}}
 
 
 def run_evidence(runs):
@@ -273,12 +296,69 @@ def run_evidence(runs):
     return {"fixed_budgets": budgets, "snp_probes": probes, "snp_pools": pools}
 
 
-def run_matrix(folder, results, budgets, memory, rounds, candidate=None, baseline=ROOT):
+def integrated_evidence(run, overlap, strategy):
+    states = list(run.rglob("workflow-state.json"))
+    if states != [run / "workflow-state.json"]:
+        raise ValueError(f"{run}: expected a single experiment state")
+    state = json.loads(states[0].read_bytes())
+    fixed = json.loads((run.parent / f"{run.name}-budget.json").read_bytes())
+    fields = ("worker_ceiling", "cpu_limit", "memory_capacity_mib", "memory_budget_mib")
+    group = state.get("caller_overlap")
+    if strategy == "combined" and group is not None:
+        raise ValueError("The ordinary control enabled experimental scheduling")
+    if (group is not None) != (overlap > 0):
+        raise ValueError("Caller admission and observed step overlap disagree")
+    grants = {}
+    if group is not None:
+        grants = {kind: {k: group["allocations"][kind][k] for k in fields} for kind in ("dnp-call", "snp-call")}
+        for key in fields:
+            if any(g[key] <= 0 for g in grants.values()) or sum(g[key] for g in grants.values()) > fixed[key]:
+                raise ValueError(f"Child grants exceed the experiment's {key}")
+    phases = {}
+    for step in state["steps"]:
+        limit = grants.get(step["workflow"], fixed)
+        work = run / step["work_dir"]
+        counts = []
+        for log in (work / "parallel").glob("*.jsonl"):
+            for line in log.read_text().splitlines():
+                event = json.loads(line)
+                if event["event"] == "plan":
+                    if (event["workers"] > limit["worker_ceiling"] or event["worker_ceiling"] > limit["worker_ceiling"]
+                            or event["cpu_limit"] > limit["cpu_limit"] or event["memory_budget_mib"] > limit["memory_budget_mib"]):
+                        raise ValueError(f"{step['id']}: R phase exceeds its assigned grant")
+                    counts.append(event["workers"])
+        if not counts:
+            raise ValueError(f"{step['id']}: no R worker budget recorded")
+        kind = step["workflow"]
+        name = "dnp-pileup.json" if kind == "dnp-call" else "snp-acquisition.json"
+        acquisition = json.loads((work / name).read_bytes())["parallel"]
+        observed = acquisition.get("observed_max_processes")
+        if max(acquisition["workers"], observed or 0) > limit["worker_ceiling"]:
+            raise ValueError(f"{step['id']}: acquisition exceeds its assigned worker ceiling")
+        phases[step["id"]] = {"r_workers_planned_max": max(counts), "acquisition_workers": acquisition["workers"],
+                              "acquisition_observed_max": observed}
+    decision = "ordinary" if strategy == "combined" else "admitted" if grants else "fallback"
+    evidence = {"decision": decision, "allocations": grants, "phases": phases}
+    record = run / "parallel/caller-admission/decision.json"
+    if record.is_file():
+        admission = json.loads(record.read_bytes())
+        if strategy == "combined" or (admission["reason"] == "admitted") != bool(grants):
+            raise ValueError("The admission decision disagrees with the experiment state")
+        evidence["admission"] = admission
+    elif strategy == "integrated" and fixed["worker_ceiling"] > 1:
+        raise ValueError("The integrated trial is missing its admission decision")
+    return evidence
+
+
+def run_matrix(folder, results, budgets, memory, rounds, candidate=None, baseline=ROOT, *, integrated=False):
     import resource
     if rounds < 2 or len(set(budgets)) != len(budgets):
         raise ValueError("At least two rounds and unique CPU budgets are required")
+    if integrated and candidate:
+        raise ValueError("Integrated scheduling must be compared on the same runtime revision")
     ExecutionOptions(memory_mb=memory)
-    if candidate is None:
+    split_plans = candidate is None and not integrated
+    if split_plans:
         ExecutionOptions(memory_mb=memory // 2)
     available = sorted(os.sched_getaffinity(0))
     if not budgets or any(c < 1 or c > len(available) for c in budgets):
@@ -319,14 +399,18 @@ def run_matrix(folder, results, budgets, memory, rounds, candidate=None, baselin
         if expected is not None and hashes != expected:
             raise RuntimeError(f"Scientific outputs differ: {target}")
         expected = report["scientific_table_sha256"] = hashes
-        metrics.update(run_evidence(runs), round=round_number, cpu=cpu, strategy=strategy, wall_seconds=round(seconds, 6),
+        metrics.update(run_evidence(runs))
+        if integrated:
+            metrics["caller_execution"] = integrated_evidence(runs[0], metrics["overlap_seconds"], strategy)
+        metrics.update(round=round_number, cpu=cpu, strategy=strategy, wall_seconds=round(seconds, 6),
                        process_cpu_seconds=round(r1.ru_utime + r1.ru_stime - r0.ru_utime - r0.ru_stime, 6),
                        inblock=r1.ru_inblock - r0.ru_inblock, oublock=r1.ru_oublock - r0.ru_oublock)
         report["runs"].append(metrics)
         write_json(results / "report.json", report)
         print(f"round={round_number} cpu={cpu} {strategy} seconds={seconds:.3f} overlap={metrics['overlap_seconds']:.3f}", flush=True)
 
-    strategies = ("combined", "candidate" if candidate else "split-concurrent")
+    alternative = "split-concurrent" if split_plans else "integrated" if integrated else "candidate"
+    strategies = ("combined", alternative)
     for strategy in strategies:
         timed(0, max(budgets), strategy)
     for round_index in range(rounds):
@@ -336,13 +420,15 @@ def run_matrix(folder, results, budgets, memory, rounds, candidate=None, baselin
             order = list(strategies)
             if round_index % 2:
                 order.reverse()
-            if candidate is None and cpu == max(budgets):
+            if split_plans and cpu == max(budgets):
                 order.insert((2 - round_index) % 3, "split-sequential")
             for strategy in order:
                 timed(round_index + 1, cpu, strategy)
     for name, expected in fixture["files"].items():
         if digest(folder / "inputs" / name) != expected:
             raise ValueError("The benchmark modified an input")
+    if integrated and source_state(baseline) != sources["combined"]:
+        raise ValueError("The engine sources changed during the integrated benchmark")
     return report
 
 
@@ -359,7 +445,10 @@ def main():
     run.add_argument("--memory-mib", type=int, required=True, help="Total engine planning allowance")
     run.add_argument("--rounds", type=int, default=3)
     run.add_argument("--baseline-revision", type=Path, default=ROOT, help="Checkout used for the baseline plans")
-    run.add_argument("--compare-revision", type=Path, help=(
+    comparison = run.add_mutually_exclusive_group()
+    comparison.add_argument("--integrated", action="store_true", help=(
+        "Compare ordinary and experimental caller scheduling in one combined plan on the same revision."))
+    comparison.add_argument("--compare-revision", type=Path, help=(
         "Instead of splitting callers, compare combined plans from the baseline checkout and the supplied "
         "checkout. An Rscript container wrapper must mount the checkout in NEWPAT_BENCHMARK_SOURCE."))
     args = parser.parse_args()
@@ -374,7 +463,7 @@ def main():
         signal.signal(signal.SIGTERM, terminate)
         candidate = args.compare_revision.resolve() if args.compare_revision else None
         run_matrix(args.folder.resolve(), args.results.resolve(), args.cpus, args.memory_mib, args.rounds, candidate,
-                   args.baseline_revision.resolve())
+                   args.baseline_revision.resolve(), integrated=args.integrated)
 
 
 if __name__ == "__main__":

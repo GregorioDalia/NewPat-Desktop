@@ -174,6 +174,26 @@ class RunReportTests(unittest.TestCase):
         self.assertIn("batch SNP possono eseguire campioni indipendenti in parallelo", page)
         self.assertNotIn("I passaggi del workflow sono sequenziali", page)
 
+    def test_integrated_caller_events_report_observed_overlap(self):
+        events = self.root / "output/workflow/parallel/callers"
+        self.parallel_events(events, label="caller-overlap", workers=2)
+        self.save()
+        write_run_report(self.root)
+        page = (self.root / "run-report.html").read_text(encoding="utf-8")
+        self.assertIn("DNPcall e SNPcall</pre></td><td><pre>caller-overlap</pre></td>"
+                      "<td><pre>2</pre></td><td><pre>2", page)
+
+    def test_caller_memory_fallback_is_explained_without_worker_events(self):
+        decision = self.root / "output/workflow/parallel/caller-admission/decision.json"
+        decision.parent.mkdir(parents=True)
+        decision.write_text(json.dumps({"interface": "caller-overlap-admission-v1",
+                                        "reason": "caller-minimum-exceeds-share"}))
+        self.save()
+        write_run_report(self.root)
+        page = (self.root / "run-report.html").read_text(encoding="utf-8")
+        self.assertIn("la memoria stimata supera la quota assegnata a un caller", page)
+        self.assertNotIn("ha ammesso DNPcall e SNPcall in parallelo", page)
+
     def test_snp_batch_diagnostics_never_follow_an_external_symlink(self):
         outside = self.root / "outside"
         self.parallel_events(outside, label="SECRET_SNP_BATCH")

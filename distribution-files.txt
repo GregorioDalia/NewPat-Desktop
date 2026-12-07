@@ -331,6 +331,7 @@ src/newpat/wizard_forms.py
 src/newpat/wizard_settings.py
 src/newpat/workflow_forms.py
 src/newpat_scientific/__init__.py
+src/newpat_scientific/caller_budget.py
 src/newpat_scientific/catalog.py
 src/newpat_scientific/catalog_data/contamination.json
 src/newpat_scientific/catalog_data/cpi.json

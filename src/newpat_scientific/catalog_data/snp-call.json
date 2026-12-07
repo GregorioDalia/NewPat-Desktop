@@ -796,7 +796,7 @@
               5,
               6
             ],
-            "sha256": "b21709fa115e1307892f03520941040bc27b686a6bf53a665c91763b77fa4b0c"
+            "sha256": "2cf60c92299a35a9381c293c9ce49598b1cbba1546f7b356b3460cef3b2267b2"
           },
           {
             "path": "src/newpat_scientific/settings.py",
@@ -1033,7 +1033,7 @@
               222,
               241
             ],
-            "sha256": "df8fdb7202e8217fe43524299c94b76e680dbc04b3d4b84901639c384ac9a8b5"
+            "sha256": "c84cdf8ee7ceed42ab9eaf6033d496abb32319b4be2ff6f2932adba6a22f1401"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1046,10 +1046,10 @@
           {
             "path": "engine/main.py",
             "source_lines": [
-              490,
-              497
+              491,
+              498
             ],
-            "sha256": "9376e16f1ecc6f381eb55ce7e6ace2118b8b3c79085dc702d64ef59b777d0259"
+            "sha256": "c4ba4a932f7e0a55117dc240a43bfd9a4546e47068ddf8a39f0ff386438489e4"
           },
           {
             "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
@@ -1073,7 +1073,7 @@
               116,
               137
             ],
-            "sha256": "df8fdb7202e8217fe43524299c94b76e680dbc04b3d4b84901639c384ac9a8b5"
+            "sha256": "c84cdf8ee7ceed42ab9eaf6033d496abb32319b4be2ff6f2932adba6a22f1401"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1081,7 +1081,7 @@
               218,
               241
             ],
-            "sha256": "df8fdb7202e8217fe43524299c94b76e680dbc04b3d4b84901639c384ac9a8b5"
+            "sha256": "c84cdf8ee7ceed42ab9eaf6033d496abb32319b4be2ff6f2932adba6a22f1401"
           },
           {
             "path": "src/newpat_scientific/snp_parallel.py",
@@ -1089,7 +1089,7 @@
               48,
               295
             ],
-            "sha256": "3bc2960d3428554e31e525d41b1d3c00125b9a36786cc55017a6ab0912640227"
+            "sha256": "299965fb026cd35bb7e1de8c9a15de0670679ccf7aee5e531a8ee64e0f9b5825"
           },
           {
             "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
@@ -1143,10 +1143,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/snp_parallel.py",
-        "sha256": "3bc2960d3428554e31e525d41b1d3c00125b9a36786cc55017a6ab0912640227",
+        "sha256": "299965fb026cd35bb7e1de8c9a15de0670679ccf7aee5e531a8ee64e0f9b5825",
         "source_lines": [
           1,
-          534
+          614
         ],
         "dependencies": [
           {
@@ -1167,10 +1167,10 @@
           },
           {
             "path": "src/newpat_scientific/executor.py",
-            "sha256": "0032d5f1ed80e741bf46f2cf4a087f42d22bdd69941a40cfb2c7d081d32bbc76",
+            "sha256": "fa0c7d3a5f5dd2069a55820177f96f87e7e39a509f93eeb3e7e2191c26d3d755",
             "source_lines": [
               1,
-              630
+              636
             ]
           },
           {
@@ -1434,6 +1434,48 @@
               1,
               104
             ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "experimental_caller_overlap",
+      "origin": "NewPat scientific engine",
+      "applies_to": "combined BAM DNPcall and SNPcall plans",
+      "value": {
+        "default": "off",
+        "environment": "NEWPAT_EXPERIMENTAL_CALLER_OVERLAP",
+        "experiment_state": "one",
+        "admission": "parallel/caller-admission/decision.json",
+        "grants": "caller_overlap.allocations"
+      },
+      "description": {
+        "it": "Nel motore POSIX, una prova di sviluppo può eseguire DNPcall insieme a un campione SNP alla volta. L’ammissione considera il grant iniziale, i limiti del processo e le stime di memoria. I caller usano quote separate, condividono gli indici verificati e completano le tabelle prima dei moduli successivi. La modalità seriale, gli override manuali dei worker, la diagnostica estesa o risorse insufficienti mantengono il piano ordinario.",
+        "en": "The POSIX engine offers an opt-in development experiment that can run DNPcall alongside one SNP sample at a time. Admission considers the initial grant, runtime limits and workload memory estimates. The callers receive separate grants, share verified indexes and complete their tables before downstream modules start. Serial mode, manual worker overrides, extended diagnostics or insufficient capacity retain ordinary scheduling."
+      },
+      "evidence": {
+        "path": "src/newpat_scientific/snp_parallel.py",
+        "source_lines": [
+          397,
+          452
+        ],
+        "sha256": "299965fb026cd35bb7e1de8c9a15de0670679ccf7aee5e531a8ee64e0f9b5825",
+        "dependencies": [
+          {
+            "path": "src/newpat_scientific/caller_budget.py",
+            "source_lines": [
+              1,
+              154
+            ],
+            "sha256": "4bdc81c979b75d063a0c8239de57753d4eb3664bdd346ad6a0ffe0cb8a2ac592"
+          },
+          {
+            "path": "src/newpat_scientific/executor.py",
+            "source_lines": [
+              498,
+              636
+            ],
+            "sha256": "fa0c7d3a5f5dd2069a55820177f96f87e7e39a509f93eeb3e7e2191c26d3d755"
           }
         ]
       }

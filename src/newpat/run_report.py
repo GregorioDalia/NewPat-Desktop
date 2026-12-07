@@ -205,6 +205,29 @@ def read_dnp_access(run_dir: Path, step_id: str | None) -> dict | None:
     return decision
 
 
+def _caller_admission_note(run_dir: Path) -> str:
+    path = "output/workflow/parallel/caller-admission/decision.json"
+    try:
+        decision = _read_json(_performance_file(run_dir, path), max_bytes=1024 * 1024)
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError, RecursionError):
+        return "Decisione sulla concorrenza dei caller non consultabile."
+    if decision.get("interface") != "caller-overlap-admission-v1":
+        return ""
+    reason = decision.get("reason")
+    if reason == "admitted":
+        return "Il motore ha ammesso DNPcall e SNPcall in parallelo."
+    if reason in ("caller-minimum-exceeds-share", "snp-estimate-exceeds-share"):
+        return "DNPcall e SNPcall seguono il piano ordinario perché la memoria stimata supera la quota assegnata a un caller."
+    if reason == "runtime-worker-ceiling":
+        return "DNPcall e SNPcall seguono il piano ordinario perché la capacità effettiva consente un solo worker."
+    if reason in ("runtime-capacity-or-dnp-estimate-unavailable", "snp-estimate-unavailable",
+                  "admission-input-unavailable"):
+        return "DNPcall e SNPcall seguono il piano ordinario perché il motore non ha potuto confermare risorse sufficienti per entrambi."
+    return "Decisione sulla concorrenza dei caller non consultabile."
+
+
 def _parallel_section(run_dir: Path, metadata: dict) -> str:
     """Show bounded, run-owned execution evidence, including without telemetry.
 
@@ -215,7 +238,8 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
     options = metadata.get("execution_options")
     requested = isinstance(options, dict) and "execution_mode" in options
     work_dirs = [("Analisi", "work", "work/parallel"),
-                 ("Campioni SNP", "output/workflow", "output/workflow/parallel/snp")]
+                 ("Campioni SNP", "output/workflow", "output/workflow/parallel/snp"),
+                 ("DNPcall e SNPcall", None, "output/workflow/parallel/callers")]
     incomplete = False
     try:
         steps = _performance_file(run_dir, "output/workflow/steps")
@@ -234,8 +258,9 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
     groups = {}
     acquisition_rows = []
     unreadable_acquisitions = []
+    acquisitions = (("DNPcall", "dnp-pileup.json"), ("SNPcall", "snp-acquisition.json"))
     for step, relative, parallel_directory in work_dirs:
-        for module, filename in (("DNPcall", "dnp-pileup.json"), ("SNPcall", "snp-acquisition.json")):
+        for module, filename in (acquisitions if relative is not None else ()):
             try:
                 acquisition = _read_json(_performance_file(run_dir, relative + "/" + filename),
                                          max_bytes=1024 * 1024)
@@ -334,9 +359,12 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
             maximum = max(maximum, active)
         observed = (f"Almeno {maximum} (eventi incompleti)" if partial else maximum) if events else None
         rows.append([step, label, group["workers"], observed])
-    if not requested and not rows and not acquisition_rows and not unreadable_acquisitions:
+    caller_note = _caller_admission_note(run_dir)
+    if not requested and not rows and not acquisition_rows and not unreadable_acquisitions and not caller_note:
         return ""
     body = ["<h2>Parallelismo effettivamente registrato</h2>"]
+    if caller_note:
+        body.append(f"<p>{caller_note}</p>")
     if rows:
         body.append(_table(["Passaggio", "Fase", "Processi pianificati", "Task simultanei osservati"], rows))
     if acquisition_rows:
@@ -351,11 +379,10 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
     if incomplete:
         body.append("<p>Parte della diagnostica è assente, non leggibile o supera i limiti del resoconto; "
                     "le osservazioni mostrate possono essere incomplete.</p>")
-    body.append("<p>Il limite richiesto e i processi pianificati non dimostrano da soli il parallelismo. "
-                "I task simultanei derivano dagli intervalli di attività registrati; "
-                "non misurano il numero di core occupati. I batch SNP possono eseguire campioni indipendenti "
-                "in parallelo; gli altri passaggi del workflow mantengono il proprio ordine. "
-                "I valori di fasi diverse non vanno sommati.</p>")
+    body.append("<p>Il picco di attività simultanee deriva dagli intervalli registrati. "
+                "Questi intervalli non misurano il numero di core occupati. I batch SNP possono eseguire "
+                "campioni indipendenti in parallelo. Ogni analisi che usa una tabella di calling "
+                "attende che sia disponibile. I valori di fasi diverse non vanno sommati.</p>")
     return "\n".join(body)
 
 

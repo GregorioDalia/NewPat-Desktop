@@ -1,4 +1,4 @@
-"""Bound independent SNP samples to the shared R budget, with isolated workers.
+"""Supervise isolated caller steps under the experiment's resource budget.
 
 Only the coordinator writes workflow-state.json. Each fresh Python worker owns
 one step and one process group, including its R and samtools descendants.
@@ -37,9 +37,9 @@ def _utc():
     return datetime.now(timezone.utc).isoformat()
 
 
-def _event(directory, event, budget, coordinator, index=None, outcome=None):
+def _event(directory, event, budget, coordinator, index=None, outcome=None, *, label="snp-samples"):
     payload = {"schema_version": 1, "interface": "newpat-parallel-v1", "event": event,
-               "label": "snp-samples", "coordinator_pid": coordinator, "pid": os.getpid(),
+               "label": label, "coordinator_pid": coordinator, "pid": os.getpid(),
                "task_index": index, "outcome": outcome, "observed_at_unix": time.time(),
                "elapsed_seconds": time.monotonic() - _STARTED, **budget}
     with (directory / f"worker-{os.getpid()}.jsonl").open("a", encoding="utf-8") as stream:
@@ -337,14 +337,14 @@ def _merge_record(record, path, *, attempts=_STATE_READ_ATTEMPTS):
             if attempt + 1 == attempts:
                 raise PlanExecutionError(
                     "execution.worker_state",
-                    f"Cannot read completed SNP step state {path.name} after {attempts} attempt(s): "
+                    f"Cannot read completed step state {path.name} after {attempts} attempt(s): "
                     f"{type(exc).__name__}: {exc}",
                 ) from exc
             time.sleep(_STATE_READ_DELAY)
     if (not isinstance(updated, dict) or updated.get("id") != record["id"]
-            or updated.get("workflow") != "snp-call"
+            or updated.get("workflow") != record["workflow"]
             or updated.get("script_sha256") != record["script_sha256"]):
-        raise PlanExecutionError("execution.worker_state", f"SNP step state {path.name} has a different identity.")
+        raise PlanExecutionError("execution.worker_state", f"Step state {path.name} has a different identity.")
     record.clear()
     record.update(updated)
 
@@ -374,10 +374,91 @@ def execute_independent_snp_steps(plan, state, root, scripts, cancellation, *, a
     atomic_json(root / "workflow-state.json", state)
     if budget["workers"] == 1:
         return False
+
+    def admissions(pending, active):
+        available = budget["sample_budget_mib"] - sum(
+            costs[identifier] or budget["sample_budget_mib"] for identifier in active)
+        count = len(active)
+        for identifier in pending:
+            if count >= budget["workers"] or available <= 0:
+                break
+            charge = costs[identifier]
+            if (charge is None and count) or (charge is not None and charge > available):
+                continue
+            count += 1
+            available -= charge if charge is not None else budget["sample_budget_mib"]
+            yield identifier, {"exclusive": charge is None}
+
+    _run_step_pool(steps, state, root, scripts, cancellation, directory, atomic_json,
+                   admissions, budget, "snp-samples")
+    return True
+
+
+def execute_ready_callers(plan, state, root, scripts, cancellation, *, atomic_json):
+    """Run independent source-only callers ahead of their downstream consumers."""
+    # The optional performance observer records phase boundaries in the parent
+    # interpreter. Keep its ordinary DNP phase evidence until workers can forward it.
+    if (os.name != "posix" or os.environ.get("NEWPAT_EXPERIMENTAL_CALLER_OVERLAP") != "1"
+            or os.environ.get("NEWPAT_EXECUTION_MODE", "auto") != "auto"
+            or os.environ.get("NEWPAT_PERFORMANCE_DIR")
+            or any(os.environ.get(key) for key in ("NEWPAT_PARALLEL_CHILD", "NEWPAT_MAX_WORKERS",
+                   "NEWPAT_DNP_PILEUP_WORKERS", "NEWPAT_DNP_R_WORKERS", "NEWPAT_DESKTOP_SCHEDULER"))):
+        return False
+
+    # Canonical ordering can place a DNP consumer before the SNP producers.
+    # Both caller contracts read only external inputs already validated by preflight.
+    steps = [step for step in plan["steps"] if step["workflow"] in {"dnp-call", "snp-call"}]
+    dnp = [step for step in steps if step["workflow"] == "dnp-call"]
+    snp = [step for step in steps if step["workflow"] == "snp-call"]
+    # DNP's parallel parameter controls its own native algorithm independently
+    # of experiment scheduling and is passed unchanged to its worker.
+    if len(dnp) != 1 or not snp:
+        return False
+    inputs = dnp[0]["inputs"]
+    # Regional jobs can call the same sample repeatedly with multiple panels.
+    # Qualify the common single-panel-per-caller case independently first.
+    if (len({step["inputs"]["sample"] for step in snp}) != len(snp)
+            or len({step["inputs"]["panel"] for step in snp}) != 1):
+        return False
+    if any(step["parameters"]["mode"] != "bam" or step["inputs"]["sample"] not in inputs["samples"]
+           or step["inputs"]["reference"] != inputs["reference"] for step in snp):
+        return False
+    if cancellation.signum is not None:
+        raise KeyboardInterrupt
+    from newpat_scientific.caller_budget import caller_allocations
+    samples = {sample["id"]: sample["path"] for sample in plan["samples"]}
+    grants = caller_allocations(dnp[0], snp, samples, root / "parallel" / "caller-admission", cancellation)
+    if grants is None:
+        return False
+    directory = root / "parallel" / "callers"
+    directory.mkdir(parents=True)
+    state["caller_overlap"] = {"interface": "newpat-caller-overlap-v1", "allocations": grants,
+                               "diagnostics": "parallel/callers", "steps": [step["id"] for step in steps]}
+    atomic_json(root / "workflow-state.json", state)
+    workflow = {step["id"]: step["workflow"] for step in steps}
+
+    def admissions(pending, active):
+        occupied = {workflow[identifier] for identifier in active}
+        for identifier in pending:
+            kind = workflow[identifier]
+            if kind not in occupied:
+                occupied.add(kind)
+                yield identifier, {"allocation": grants[kind]}
+
+    budget = {"workers": len(grants), "tasks": len(steps)}
+    _event(directory, "plan", budget, os.getpid(), label="caller-overlap")
+    _run_step_pool(steps, state, root, scripts, cancellation, directory, atomic_json,
+                   admissions, budget, "caller-overlap")
+    return True
+
+
+def _run_step_pool(steps, state, root, scripts, cancellation, directory, atomic_json,
+                   admissions, budget, label):
+    """Supervise isolated step processes. Only this process publishes global state."""
+    records = {record["id"]: record for record in state["steps"]}
     environment = {**os.environ, **THREAD_LIMITS}
     module_root = str(Path(__file__).resolve().parent.parent)
     environment["PYTHONPATH"] = module_root + (os.pathsep + environment["PYTHONPATH"] if environment.get("PYTHONPATH") else "")
-    shared_environment = {**environment, "NEWPAT_PARALLEL_CHILD": "1", "NEWPAT_MAX_WORKERS": "1"}
     pending = {step["id"]: index for index, step in enumerate(steps, 1)}
     active = {}
     try:
@@ -405,36 +486,30 @@ def execute_independent_snp_steps(plan, state, root, scripts, cancellation, *, a
                     _kill_group(process, signal.SIGKILL)
                     if record.get("status") not in {"failed", "cancelled"}:
                         record.update(status="failed", exit_code=code if code > 0 else 2, finished_utc=_utc(),
-                                      error={"code": "execution.worker", "message": "SNP worker exited without a successful result."})
+                                      error={"code": "execution.worker", "message": "Worker exited without a successful result."})
                     state["exit_code"] = record.get("exit_code") or 2
                     atomic_json(root / "workflow-state.json", state)
-                    raise PlanExecutionError("execution.process", f"{identifier}: isolated SNP worker failed; see parallel/snp/worker-{identifier}.log.")
+                    raise PlanExecutionError("execution.process", f"{identifier}: isolated worker failed; see {directory.relative_to(root)}/worker-{identifier}.log.")
             if active and not changed:
                 time.sleep(0.05)
                 continue
-            available = budget["sample_budget_mib"] - sum(
-                costs[identifier] or budget["sample_budget_mib"] for identifier in active)
-            # Preserve plan indices. A later small sample may occupy unused
-            # capacity while an earlier, larger one waits for its reservation.
-            for identifier, index in list(pending.items()):
+            # Snapshot keys before removing admitted work. The policy accounts for
+            # every yielded job against the slots and resources still available.
+            for identifier, admission in admissions(list(pending), active):
                 if cancellation.signum is not None:
                     raise KeyboardInterrupt
-                if len(active) >= budget["workers"] or available <= 0:
-                    break
-                charge = costs[identifier]
-                if (charge is None and active) or (charge is not None and charge > available):
-                    continue
+                index = pending[identifier]
                 record = records[identifier]
                 job = directory / f"job-{identifier}.json"
                 record_path = directory / f"state-{identifier}.json"
                 atomic_json(job, {"schema_version": 1, "root": str(root), "step_id": identifier,
                                   "record": record, "scripts": {key: str(value) for key, value in scripts.items()},
                                   "budget": budget, "coordinator_pid": os.getpid(), "task_index": index,
-                                  "exclusive": charge is None})
+                                  "label": label, **admission})
                 log = (directory / f"worker-{identifier}.log").open("xb")
                 try:
                     process = subprocess.Popen([sys.executable, "-m", "newpat_scientific.snp_parallel", "--worker", str(job)],
-                                               cwd=root, env=environment if charge is None else shared_environment,
+                                               cwd=root, env=environment,
                                                stdin=subprocess.DEVNULL,
                                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
                 except BaseException:
@@ -444,12 +519,10 @@ def execute_independent_snp_steps(plan, state, root, scripts, cancellation, *, a
                 record.update(status="running", started_utc=_utc())
                 changed = True
                 del pending[identifier]
-                available -= charge if charge is not None else budget["sample_budget_mib"]
             if changed:
                 atomic_json(root / "workflow-state.json", state)
             if active:
                 time.sleep(0.05)
-        return True
     finally:
         _stop_workers(active)
         for _process, record, record_path, _log in active.values():
@@ -461,7 +534,7 @@ def execute_independent_snp_steps(plan, state, root, scripts, cancellation, *, a
                 record["state_read_error"] = {"code": exc.code, "message": str(exc)}
             if record.get("status") in {"pending", "running"}:
                 record.update(status="cancelled", exit_code=cancellation.exit_code, finished_utc=_utc(),
-                              error={"code": "execution.stopped", "message": "Stopped with the SNP batch."})
+                              error={"code": "execution.stopped", "message": "Stopped with the parallel batch."})
         atomic_json(root / "workflow-state.json", state)
 
 
@@ -504,9 +577,15 @@ def _worker(job_path):
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, cancellation.receive)
     os.environ.update(THREAD_LIMITS)
-    if not job["exclusive"]:
+    if "allocation" in job:
+        grant = job["allocation"]
+        os.environ.update(NEWPAT_FIXED_RESOURCE_BUDGET=json.dumps(grant),
+                          NEWPAT_CPU_LIMIT=str(grant["cpu_limit"]),
+                          NEWPAT_MEMORY_LIMIT_MIB=str(grant["memory_capacity_mib"]))
+    elif not job["exclusive"]:
         os.environ.update(NEWPAT_PARALLEL_CHILD="1", NEWPAT_MAX_WORKERS="1")
-    _event(job_path.parent, "task-start", job["budget"], job["coordinator_pid"], job["task_index"])
+    label = job.get("label", "snp-samples")
+    _event(job_path.parent, "task-start", job["budget"], job["coordinator_pid"], job["task_index"], label=label)
     try:
         _execute_step(plan, step, record, root, {key: Path(value) for key, value in job["scripts"].items()},
                       {sample["id"]: sample for sample in plan["samples"]}, {}, cancellation,
@@ -514,13 +593,14 @@ def _worker(job_path):
                       lambda: _atomic_json(state_path, record))
     except KeyboardInterrupt:
         record.update(status="cancelled", exit_code=cancellation.exit_code, finished_utc=_utc(),
-                      error={"code": "execution.cancelled", "message": "SNP worker was cancelled."})
+                      error={"code": "execution.cancelled", "message": "Worker was cancelled."})
     except Exception as exc:
         record.update(status="failed", exit_code=record.get("exit_code") or 2, finished_utc=_utc(),
                       error={"code": getattr(exc, "code", "execution.worker"), "message": str(exc)})
     finally:
         _atomic_json(state_path, record)
-        _event(job_path.parent, "task-end", job["budget"], job["coordinator_pid"], job["task_index"], record["status"])
+        _event(job_path.parent, "task-end", job["budget"], job["coordinator_pid"], job["task_index"],
+               record["status"], label=label)
     return 0 if record["status"] == "succeeded" else record.get("exit_code") or 2
 
 

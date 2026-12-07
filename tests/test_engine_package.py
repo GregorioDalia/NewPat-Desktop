@@ -87,7 +87,7 @@ class EnginePackageTests(unittest.TestCase):
         hashes = metadata["preparation"]["file_sha256"]
         self.assertEqual(len(hashes), 1 + len(engine.PREPARATION_FILES) + len(engine.CATALOG_FILES))
         self.assertIn("lib/newpat_scientific/performance.py", hashes)
-        for name in ("scratch.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R", "parallel.py", "parallel.R"):
+        for name in ("caller_budget.py", "scratch.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R", "parallel.py", "parallel.R"):
             self.assertIn(f"lib/newpat_scientific/{name}", hashes)
         self.assertIn("engine/main.py", hashes)
         self.assertIn("lib/newpat_scientific/contamination.py", hashes)

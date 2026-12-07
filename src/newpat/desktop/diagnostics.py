@@ -42,6 +42,7 @@ RUN_FILES = (
     "run.json", GRANT_JOURNAL, "execution.log", "performance/summary.json",
     "performance/engine/summary.json", "performance/engine/phases.jsonl",
     "output/workflow/workflow-state.json", "work/input-validation.json",
+    "output/workflow/parallel/caller-admission/decision.json",
     "output/workflow/parallel/snp/budget.json", "output/workflow/parallel/snp/sample-estimates.json",
     "work/snp-acquisition.json",
     "work/dnp-blocks.json", "work/dnp-block-progress.json", "work/dnp-pileup.json", "work/dnp-acquisition-budget.json",

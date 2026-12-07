@@ -393,6 +393,8 @@ class DockerComposeRunner:
                 files = preparation["file_sha256"]
                 if description.get("desktop_scheduling") == "step-budget-v1":
                     required_preparation.add("lib/newpat_scientific/desktop_scheduling.py")
+                if description.get("experimental_caller_overlap") == "fixed-grant-caller-overlap-v1":
+                    required_preparation.add("lib/newpat_scientific/caller_budget.py")
                 valid = required_preparation.issubset(files) and all(
                     (path == "engine/main.py" or relative_path(path, "lib/newpat_scientific/"))
                     and has_digest(value) for path, value in files.items()

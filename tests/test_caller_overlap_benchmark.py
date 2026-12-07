@@ -50,3 +50,43 @@ def test_split_callers_share_the_assigned_cpu_and_memory_budget(tmp_path, monkey
     allocations = [call.args[:4] for call in launch.call_args_list]
     assert [allocation[:3] for allocation in allocations] == expected
     assert [allocation[3] for allocation in allocations] == [1024, 1025]
+
+
+@pytest.mark.parametrize(("strategy", "experimental"), [("combined", False), ("integrated", True)])
+def test_integrated_comparison_launches_one_identical_plan_and_full_grant(tmp_path, monkeypatch, strategy, experimental):
+    launch = Mock(return_value=Mock(wait=Mock(return_value=0), poll=Mock(return_value=0)))
+    monkeypatch.setattr(benchmark, "launch", launch)
+    target = tmp_path / "trial"
+
+    _, runs = benchmark.schedule(tmp_path, target, strategy, [2, 4], 2048)
+
+    assert runs == [target / "combined"]
+    launch.assert_called_once_with("combined", [2, 4], 2, 2048, target, benchmark.ROOT, integrated=experimental)
+
+
+def test_shared_index_oracle_accepts_both_creation_orders_and_rejects_duplicate_indexes(tmp_path):
+    def item(action, path):
+        return {"action": action, "path": path}
+
+    a = tmp_path / "sample_0001.bam"
+    b = tmp_path / "sample_0002.bam"
+    records = {a: [("dnp", item("generated", "first.bai")), ("snp_a", item("reused", "first.bai"))],
+               b: [("dnp", item("reused", "second.bai")), ("snp_b", item("generated", "second.bai"))]}
+    benchmark.check_shared_indexes(records, tmp_path)
+    records[b][0][1]["path"] = "other.bai"
+    with pytest.raises(ValueError, match="expected one shared index"):
+        benchmark.check_shared_indexes(records, tmp_path)
+
+
+def test_integrated_evidence_rejects_silent_serialization_and_oversubscription(tmp_path):
+    run = tmp_path / "combined"
+    run.mkdir()
+    fixed = {"worker_ceiling": 2, "cpu_limit": 2, "memory_budget_mib": 1000, "memory_capacity_mib": 1200}
+    (tmp_path / "combined-budget.json").write_text(json.dumps(fixed))
+    child = dict(worker_ceiling=1, cpu_limit=1, memory_budget_mib=501, memory_capacity_mib=600)
+    state = {"steps": [], "caller_overlap": {"allocations": {"dnp-call": child, "snp-call": child}}}
+    (run / "workflow-state.json").write_text(json.dumps(state))
+    with pytest.raises(ValueError, match="observed step overlap"):
+        benchmark.integrated_evidence(run, 0, "integrated")
+    with pytest.raises(ValueError, match="memory_budget_mib"):
+        benchmark.integrated_evidence(run, 1, "integrated")
