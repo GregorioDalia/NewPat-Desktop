@@ -16,6 +16,7 @@ import time
 from typing import Iterator
 
 from newpat_scientific.errors import ValidationError
+from newpat_scientific.files import alignment_index_suffixes
 
 
 @contextmanager
@@ -76,11 +77,33 @@ def _identity(path):
     return (key, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
 
+def _cache_path(directory, stamp, suffix):
+    name = hashlib.sha256(repr(stamp).encode()).hexdigest()
+    return directory / (name + suffix)
+
+
+@contextmanager
+def existing_alignment_index(source):
+    """Borrow a published index of the current input without waiting for or building one."""
+    directory = os.getenv("NEWPAT_INPUT_INDEX_DIR")
+    if not directory:
+        yield None
+        return
+    stamp = _identity(source)
+    for suffix in alignment_index_suffixes(source):
+        index = _cache_path(Path(directory), stamp, suffix)
+        if index.is_file():
+            yield index
+            if _identity(source) != stamp:
+                raise ValidationError(f"{source.name}: file modificato durante la misura della copertura.")
+            return
+    yield None
+
+
 def _cached_index(source, directory, suffix, build, cancelled):
     stamp = _identity(source)
-    name = hashlib.sha256(repr(stamp).encode()).hexdigest()
-    cached = directory / (name + suffix)
-    with (directory / (name + suffix + ".lock")).open("a+b") as lock:
+    cached = _cache_path(directory, stamp, suffix)
+    with cached.with_suffix(suffix + ".lock").open("a+b") as lock:
         if os.name == "posix":
             import fcntl
             while True:

@@ -873,10 +873,10 @@
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
-              109,
-              148
+              132,
+              171
             ],
-            "sha256": "32c202126cc750dae149690c8c7d7ff059ae8d47d0e6d6d47a0793c447f11ca7"
+            "sha256": "7d78e18a61a204042fc94bb7b88705c0498cd07ffd7d9b160ce683683952c0fa"
           },
           {
             "path": "src/newpat/desktop/references.py",
@@ -1300,10 +1300,10 @@
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
-              109,
-              148
+              132,
+              171
             ],
-            "sha256": "32c202126cc750dae149690c8c7d7ff059ae8d47d0e6d6d47a0793c447f11ca7"
+            "sha256": "7d78e18a61a204042fc94bb7b88705c0498cd07ffd7d9b160ce683683952c0fa"
           }
         ]
       }
@@ -1409,10 +1409,10 @@
       "evidence": {
         "path": "src/newpat_scientific/scratch.py",
         "source_lines": [
-          20,
-          148
+          21,
+          171
         ],
-        "sha256": "32c202126cc750dae149690c8c7d7ff059ae8d47d0e6d6d47a0793c447f11ca7",
+        "sha256": "7d78e18a61a204042fc94bb7b88705c0498cd07ffd7d9b160ce683683952c0fa",
         "dependencies": [
           {
             "path": "src/newpat/experiments/runner.py",

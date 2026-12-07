@@ -7,6 +7,7 @@ one step and one process group, including its R and samtools descendants.
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import gzip
 import json
@@ -26,6 +27,7 @@ from newpat_scientific.panels import (read_bam_dictionary, read_snp_positions, r
                                      require_bam_targets, require_reference_windows)
 from newpat_scientific.parallel import THREAD_LIMITS
 from newpat_scientific.settings import normalize_settings
+from newpat_scientific.scratch import existing_alignment_index
 
 _STARTED = time.monotonic()
 _STATE_READ_ATTEMPTS = 20
@@ -88,7 +90,7 @@ class _ProbeWindow:
         return self.cancellation.exit_code if self.cancellation.signum else 124
 
 
-def _indexed_observations(source, positions, reference, directory, identifier, probe, fasta=None):
+def _indexed_observations(source, positions, reference, directory, identifier, probe, fasta=None, *, source_index=None):
     """Measure each three-base window from the actual BAM; overlapping windows may overcount."""
     from newpat_scientific.dnp_pileup import target_scan_command
     from newpat_scientific.executor import _run_process
@@ -111,21 +113,26 @@ def _indexed_observations(source, positions, reference, directory, identifier, p
     with bed.open("x", encoding="utf-8") as handle:
         for chrom, position in positions:
             handle.write(f"{chrom}\t{position - 2}\t{position + 1}\n")
-    # A readable external index can omit real reads and understate the memory
-    # charge. Scan the source within the same optional probe deadline.
-    with TemporaryDirectory(prefix=".coverage-targets-", dir=directory) as scratch:
-        target = Path(scratch) / "targets.bam"
-        index = Path(str(target) + ".csi")
-        scan_log = directory / f"coverage-{identifier}-selection.log"
-        selection = target_scan_command("samtools", source, bed, target, fasta)
-        if _run_process(selection, directory, scan_log, probe) or probe.signum is not None:
-            return None, "selection-timeout" if probe.signum else "selection-failed"
-        if not all(path.is_file() and path.stat().st_size for path in (target, index)):
-            return None, "selection-incomplete"
+    # A readable external sidecar can omit real reads. Only query an index
+    # published by this experiment. On a miss, scan within the probe deadline.
+    with ExitStack() as stack:
+        target, index = source, source_index
+        command = ["samtools", "bedcov", "-g", "0x704", "-c", "--max-depth", str(_PROBE_DEPTH)]
+        if index is None:
+            scratch = stack.enter_context(TemporaryDirectory(prefix=".coverage-targets-", dir=directory))
+            target = Path(scratch) / "targets.bam"
+            index = Path(str(target) + ".csi")
+            scan_log = directory / f"coverage-{identifier}-selection.log"
+            selection = target_scan_command("samtools", source, bed, target, fasta)
+            if _run_process(selection, directory, scan_log, probe) or probe.signum is not None:
+                return None, "selection-timeout" if probe.signum else "selection-failed"
+            if not all(path.is_file() and path.stat().st_size for path in (target, index)):
+                return None, "selection-incomplete"
+        elif source.suffix.lower() == ".cram":
+            command.extend(["--reference", str(fasta)])
         # Include all mapped flags and D/N. Retreat before the probe can clip
         # depth; the actual mpileup retains its scientific settings.
-        command = ["samtools", "bedcov", "-g", "0x704", "-c", "--max-depth", str(_PROBE_DEPTH),
-                   "-X", str(bed), str(target), str(index)]
+        command.extend(["-X", str(bed), str(target), str(index)])
         if _run_process(command, directory, output, probe) or probe.signum is not None:
             return None, "coverage-timeout" if probe.signum else "coverage-command-failed"
     total = peak = count = 0
@@ -183,12 +190,13 @@ def _sample_estimate(step, source, directory, cancellation):
     # A whole-file/depth upper bound is enough for small jobs. Across a large
     # sparse panel it can overstate the workload by orders of magnitude.
     if observations is None or observations * _BYTES_PER_OBSERVATION > _SAMPLE_BASE_BYTES:
-        measured, evidence["probe_status"] = _indexed_observations(
-            source, positions, reference, directory, step["id"], cancellation, fasta)
+        with existing_alignment_index(source) as source_index:
+            measured, evidence["probe_status"] = _indexed_observations(
+                source, positions, reference, directory, step["id"], cancellation, fasta, source_index=source_index)
         if measured is not None:
             observations, peak = measured
             basis = "indexed-window-coverage"
-            evidence["index_access"] = "private-target-index"
+            evidence["index_access"] = "private-alignment-index" if source_index is not None else "private-target-index"
     if observations is None:
         return None, {**evidence, "basis": "bam-coverage-unavailable"}
     # The largest referenced chromosome can be resident during acquisition.

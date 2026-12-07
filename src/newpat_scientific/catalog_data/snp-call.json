@@ -688,10 +688,10 @@
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
-              109,
-              148
+              132,
+              171
             ],
-            "sha256": "32c202126cc750dae149690c8c7d7ff059ae8d47d0e6d6d47a0793c447f11ca7"
+            "sha256": "7d78e18a61a204042fc94bb7b88705c0498cd07ffd7d9b160ce683683952c0fa"
           },
           {
             "path": "src/newpat/desktop/references.py",
@@ -1086,10 +1086,10 @@
           {
             "path": "src/newpat_scientific/snp_parallel.py",
             "source_lines": [
-              46,
-              287
+              48,
+              295
             ],
-            "sha256": "519af325fb08571543e02a6e223086a4db558b4c77f4f45fd7e1d3eb24202c8f"
+            "sha256": "3bc2960d3428554e31e525d41b1d3c00125b9a36786cc55017a6ab0912640227"
           },
           {
             "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
@@ -1133,20 +1133,20 @@
         "failure": "stop active worker process groups and do not launch pending samples",
         "state_collection": "read only after worker exit; retry read/JSON failures up to 20 times, 50 ms between attempts",
         "group_cleanup": "Darwin EPERM is ignored only after worker exit; permission errors on live workers remain fatal",
-        "workload_estimate": "Individual costs from pileup bytes and panel sites, or BAM observations bounded by input size, configured depth or per-window coverage measured on independently scanned, privately indexed targets and largest target chromosome. Evidence in parallel/snp/sample-estimates.json.",
+        "workload_estimate": "Individual costs from pileup bytes and panel sites, or BAM observations bounded by input size, configured depth or per-window coverage measured with an existing private alignment index or an independently scanned and indexed target subset and largest target chromosome. Evidence in parallel/snp/sample-estimates.json.",
         "admission": "Require two usable sample estimates; charge the greater of each estimate and the shared R minimum. Admit ready tasks within available memory and worker count, or run an unestimated/incompatible sample alone.",
         "sample_estimates": "Per-sample estimation time in seconds and, when an indexed probe is attempted, its outcome or reason for falling back."
       },
       "description": {
-        "it": "Il coordinatore può eseguire insieme passaggi SNP pronti e indipendenti, anche quando il piano comprende analisi successive. Quando dispone di almeno due stime, assegna a ciascun campione il maggiore fra il costo stimato e il minimo stabilito dal budget R. Un campione può partire quando il suo costo si somma a quello dei campioni attivi entro il budget e un worker è disponibile. Un campione più piccolo può partire mentre uno più grande attende. Per un pileup usa la dimensione su disco e i siti del pannello. Per un BAM usa la lunghezza del cromosoma target maggiore e un limite alle osservazioni basato sui byte decompressi per input piccoli, sulla profondità configurata o sulla copertura misurata con samtools bedcov nelle finestre di tre basi. La stima scansiona il BAM attuale e crea un indice privato delle letture sovrapposte alle finestre. Il controllo indicizzato considera fino a 2.048 siti e ha cinque secondi di tempo complessivo per il lotto. Per usare la misura devono esserci meno di 1.024 letture in ogni finestra. Registra le stime, i tempi di stima e l’esito delle sonde indicizzate in parallel/snp/sample-estimates.json. Ogni interprete worker possiede il proprio passaggio e gruppo di processi; samtools e R restano entro quel gruppo. I campioni contemporanei usano un worker di calcolo ciascuno. I campioni con costo sconosciuto o troppo grandi per la condivisione vengono elaborati da soli con il normale budget interno. Il coordinatore conserva identità e ordine nello stato, propaga errori e interruzioni e ferma il lavoro attivo prima di terminare. Con un solo campione o una stima insufficiente, il calcolo interno può utilizzare il budget disponibile. Lo stato del singolo worker viene letto dopo la sua uscita, con tentativi limitati per errori temporanei di lettura; gli errori persistenti conservano file e causa originale. Un errore di lettura durante la chiusura non sostituisce il guasto principale e non impedisce la finalizzazione degli altri campioni. Se il budget assegnato consente già un solo worker, il coordinatore salta le stime per campione e ne registra il motivo.",
-        "en": "The coordinator can process ready, independent SNP steps together, including in plans with downstream analyses. When at least two costs are available, it charges each sample the greater of its estimate and the minimum set by the R budget. A waiting sample can run when its cost fits together with active samples and a worker is available. The coordinator can admit a later, smaller sample while a larger one waits. For a pileup, this uses input bytes and panel size. For a BAM, it accounts for the largest target chromosome and an observation bound from decompressed bytes for small inputs, configured depth, or coverage measured with samtools bedcov across three-base windows. The probe first scans the current BAM and indexes its target reads in scratch. It accepts up to 2,048 sites and has a five-second time budget across the batch. Every window must have fewer than 1,024 reads to use this measurement. It records estimates in parallel/snp/sample-estimates.json. Each worker interpreter owns one step and process group; samtools and R remain within that group. Concurrent samples use one computational worker each. Samples of unknown cost or too large to share run alone with the ordinary internal budget. The coordinator preserves identity and order in state, propagates errors and cancellation and stops active work before exiting. For one sample or insufficient sample estimates, internal computation can use the available budget. Individual worker state is read after exit, with bounded retries for transient read failures; persistent errors retain the filename and original cause. A cleanup read error does not replace the primary failure or prevent the remaining samples from being finalized. Each estimate includes its elapsed time and the outcome of any indexed probe. When the fixed budget allows only one worker, the coordinator skips sample estimation and records the reason."
+        "it": "Il coordinatore può eseguire insieme passaggi SNP pronti e indipendenti, anche quando il piano comprende analisi successive. Quando dispone di almeno due stime, assegna a ciascun campione il maggiore fra il costo stimato e il minimo stabilito dal budget R. Un campione può partire quando il suo costo si somma a quello dei campioni attivi entro il budget e un worker è disponibile. Un campione più piccolo può partire mentre uno più grande attende. Per un pileup usa la dimensione su disco e i siti del pannello. Per un BAM usa la lunghezza del cromosoma target maggiore e un limite alle osservazioni basato sui byte decompressi per input piccoli, sulla profondità configurata o sulla copertura misurata con samtools bedcov nelle finestre di tre basi. Se l’esperimento ha già indicizzato il BAM o CRAM corrente, la sonda usa quell’indice per leggere le finestre richieste. Altrimenti scansiona l’allineamento e indicizza una copia delle sole letture sovrapposte. Per i CRAM usa il riferimento FASTA locale selezionato. Il controllo indicizzato considera fino a 2.048 siti e ha cinque secondi di tempo complessivo per il lotto. Per usare la misura devono esserci meno di 1.024 letture in ogni finestra. Registra le stime, i tempi di stima e l’esito delle sonde indicizzate in parallel/snp/sample-estimates.json. Ogni interprete worker possiede il proprio passaggio e gruppo di processi; samtools e R restano entro quel gruppo. I campioni contemporanei usano un worker di calcolo ciascuno. I campioni con costo sconosciuto o troppo grandi per la condivisione vengono elaborati da soli con il normale budget interno. Il coordinatore conserva identità e ordine nello stato, propaga errori e interruzioni e ferma il lavoro attivo prima di terminare. Con un solo campione o una stima insufficiente, il calcolo interno può utilizzare il budget disponibile. Lo stato del singolo worker viene letto dopo la sua uscita, con tentativi limitati per errori temporanei di lettura; gli errori persistenti conservano file e causa originale. Un errore di lettura durante la chiusura non sostituisce il guasto principale e non impedisce la finalizzazione degli altri campioni. Se il budget assegnato consente già un solo worker, il coordinatore salta le stime per campione e ne registra il motivo.",
+        "en": "The coordinator can process ready, independent SNP steps together, including in plans with downstream analyses. When at least two costs are available, it charges each sample the greater of its estimate and the minimum set by the R budget. A waiting sample can run when its cost fits together with active samples and a worker is available. The coordinator can admit a later, smaller sample while a larger one waits. For a pileup, this uses input bytes and panel size. For a BAM, it accounts for the largest target chromosome and an observation bound from decompressed bytes for small inputs, configured depth, or coverage measured with samtools bedcov across three-base windows. When the experiment has already indexed the current BAM or CRAM, the probe uses that private index to query the requested windows. Otherwise it scans the alignment and indexes a temporary subset of overlapping reads. CRAM reads use the selected local FASTA. It accepts up to 2,048 sites and has a five-second time budget across the batch. Every window must have fewer than 1,024 reads to use this measurement. It records estimates in parallel/snp/sample-estimates.json. Each worker interpreter owns one step and process group; samtools and R remain within that group. Concurrent samples use one computational worker each. Samples of unknown cost or too large to share run alone with the ordinary internal budget. The coordinator preserves identity and order in state, propagates errors and cancellation and stops active work before exiting. For one sample or insufficient sample estimates, internal computation can use the available budget. Individual worker state is read after exit, with bounded retries for transient read failures; persistent errors retain the filename and original cause. A cleanup read error does not replace the primary failure or prevent the remaining samples from being finalized. Each estimate includes its elapsed time and the outcome of any indexed probe. When the fixed budget allows only one worker, the coordinator skips sample estimation and records the reason."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp_parallel.py",
-        "sha256": "519af325fb08571543e02a6e223086a4db558b4c77f4f45fd7e1d3eb24202c8f",
+        "sha256": "3bc2960d3428554e31e525d41b1d3c00125b9a36786cc55017a6ab0912640227",
         "source_lines": [
           1,
-          526
+          534
         ],
         "dependencies": [
           {
@@ -1180,6 +1180,14 @@
               543,
               548
             ]
+          },
+          {
+            "path": "src/newpat_scientific/scratch.py",
+            "source_lines": [
+              57,
+              129
+            ],
+            "sha256": "7d78e18a61a204042fc94bb7b88705c0498cd07ffd7d9b160ce683683952c0fa"
           }
         ]
       }

@@ -17,6 +17,7 @@ from unittest.mock import Mock, patch
 
 from newpat_scientific.executor import _atomic_json, _Cancellation, execute_plan
 from newpat_scientific.parallel import THREAD_LIMITS
+from newpat_scientific.scratch import existing_alignment_index, prepare_alignment_index, shared_input_indexes
 from newpat_scientific.snp_parallel import (
     _indexed_observations, _kill_group, _ProbeWindow, _query_budget, _sample_estimate, execute_independent_snp_steps,
 )
@@ -347,6 +348,15 @@ class SnpParallelTests(unittest.TestCase):
         positions = [("chr1", 13), ("chr1", 14)] + [("chr1", i) for i in range(30, 1030)]
         self.assertEqual(_indexed_observations(source, positions, {"chr1": 10000}, self.root,
                                                "sparse", _ProbeWindow(_Cancellation())), ((22, 4), "measured"))
+        with shared_input_indexes(self.root):
+            prepare_alignment_index(source, {"chr1": 10000}, lambda args: subprocess.run(args, check=True).returncode)
+            with existing_alignment_index(source) as private:
+                self.assertIsNotNone(private)
+                self.assertEqual(_indexed_observations(source, positions, {"chr1": 10000}, self.root,
+                                                       "cached", _ProbeWindow(_Cancellation()), source_index=private),
+                                 ((22, 4), "measured"))
+            self.assertEqual((self.root / "coverage-cached.tsv").read_bytes(),
+                             (self.root / "coverage-sparse.tsv").read_bytes())
         self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
         self.assertFalse(any(self.root.glob(".coverage-targets-*")))
 
@@ -357,6 +367,60 @@ class SnpParallelTests(unittest.TestCase):
         subprocess.run(["samtools", "index", str(source)], check=True)
         self.assertEqual(_indexed_observations(source, positions[:1], {"chr1": 10000}, self.root,
                                                 "saturated", _ProbeWindow(_Cancellation())), (None, "coverage-outside-qualified-range"))
+
+    @unittest.skipUnless(shutil.which("samtools"), "requires real samtools")
+    def test_sample_probe_reuses_private_bai_csi_and_offline_crai(self):
+        def run(*args, check=True):
+            return subprocess.run(["samtools", *map(str, args)], check=check, capture_output=True)
+
+        reference = self.root / "selected.fa"
+        reference.write_text(">chr1\n" + "ACGT" * 2500 + "\n")
+        run("faidx", reference)
+        panel = self.root / "aliases.tsv"
+        panel.write_text("chr\tpos\tref\talt\n1\t13\tA\tC\n1\t14\tC\tA\n1\t300\tT\tG\n")
+        step = {"id": "probe", "inputs": {"reference": str(reference), "panel": str(panel)},
+                "parameters": {"mode": "bam", "scientific_settings": {"max_depth": 0}}}
+        offline = {key: str(self.root / "offline" / "%s") for key in ("REF_PATH", "REF_CACHE")}
+        for fmt in ("bai", "csi", "crai"):
+            with self.subTest(fmt=fmt), shared_input_indexes(self.root), patch.dict(os.environ, offline):
+                work = self.root / fmt
+                work.mkdir()
+                lengths = {"chr1": 10000}
+                if fmt == "csi":
+                    lengths["long"] = 2 ** 29 + 10
+                header = "@HD\tVN:1.6\tSO:coordinate\n" + "".join(
+                    f"@SQ\tSN:{chrom}\tLN:{length}\n" for chrom, length in lengths.items())
+                sam = work / "reads.sam"
+                sam.write_text(header + "".join(
+                    f"r{i}\t{flag}\tchr1\t10\t60\t{cigar}\t*\t0\t0\t{'A' * length}\t{'I' * length}\n"
+                    for i, (flag, cigar, length) in enumerate(((0, "4M2D4M", 8), (0, "3M4N3M", 6),
+                                                                (0, "2M3I3M", 8), (1024, "5M", 5)))))
+                source = work / ("reads.cram" if fmt == "crai" else "reads.bam")
+                if fmt == "crai":
+                    encoding = work / "unavailable.fa"
+                    shutil.copyfile(reference, encoding)
+                    run("faidx", encoding)
+                    run("view", "-C", "-T", encoding, "--output-fmt-option", "embed_ref=0", "-o", source, sam)
+                    encoding.unlink()
+                    Path(str(encoding) + ".fai").unlink()
+                    self.assertNotEqual(run("view", source, check=False).returncode, 0)
+                else:
+                    run("view", "-b", "-o", source, sam)
+
+                def measure(route):
+                    directory = work / route
+                    directory.mkdir()
+                    with patch("newpat_scientific.snp_parallel._small_bam_records", return_value=None):
+                        estimate, evidence = _sample_estimate(step, source, directory, _ProbeWindow(_Cancellation()))
+                    self.assertEqual(evidence["index_access"], route)
+                    self.assertEqual((evidence["observations"], evidence["peak_depth_bound"]), (22, 4))
+                    self.assertEqual((directory / "coverage-probe-selection.log").exists(), route == "private-target-index")
+                    return estimate, (directory / "coverage-probe.tsv").read_bytes()
+
+                scanned = measure("private-target-index")
+                index = prepare_alignment_index(source, lengths, lambda args: run(*args[1:]).returncode)
+                self.assertEqual(index["format"], fmt.upper())
+                self.assertEqual(measure("private-alignment-index"), scanned)
 
     def test_expiring_optional_probe_reaps_a_stubborn_descendant_and_does_not_cancel_analysis(self):
         source = self.root / "reads.bam"

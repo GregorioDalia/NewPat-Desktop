@@ -9,7 +9,9 @@ import unittest
 from unittest.mock import patch
 
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.scratch import dnp_environment, prepare_alignment_index, shared_input_indexes, verify_reference_md5
+from newpat_scientific.scratch import (
+    dnp_environment, existing_alignment_index, prepare_alignment_index, shared_input_indexes, verify_reference_md5,
+)
 
 
 SAMTOOLS = shutil.which("samtools")
@@ -80,6 +82,32 @@ class ScientificScratchTests(unittest.TestCase):
                 prepare_alignment_index(bam, {"chr1": length}, runner)
             self.assertFalse(any(self.root.glob("sample.bam.*")))
             self.assertEqual(len(list(Path(index["path"]).parent.glob("*.csi"))), 1)
+
+    def test_optional_index_ignores_external_indexes_and_changed_input(self):
+        source = self.root / "reads.bam"
+        source.write_bytes(b"one")
+        Path(str(source) + ".bai").write_bytes(b"external")
+        with shared_input_indexes(self.work):
+            directory = Path(os.environ["NEWPAT_INPUT_INDEX_DIR"])
+            with existing_alignment_index(source) as index:
+                self.assertIsNone(index)
+            self.assertEqual(list(directory.iterdir()), [])
+
+            def build(args):
+                Path(args[args.index("-o") + 1]).write_bytes(b"private")
+                return 0
+
+            published = prepare_alignment_index(source, {"chr1": 100}, build)
+            with self.assertRaisesRegex(ValidationError, "modificato"):
+                with existing_alignment_index(source) as index:
+                    self.assertEqual(index, Path(published["path"]))
+                    replacement = self.root / "replacement.bam"
+                    replacement.write_bytes(b"two")
+                    stamp = source.stat()
+                    os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                    replacement.replace(source)
+            with existing_alignment_index(source) as index:
+                self.assertIsNone(index)
 
     def test_native_execution_uses_unique_run_disk_directories_and_restores_environment(self):
         os.environ["NEWPAT_DNP_SCRATCH"] = "original"
