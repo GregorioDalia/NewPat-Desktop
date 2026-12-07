@@ -144,7 +144,7 @@ def _tracks(sample_ids, mapping, tracks, evidence):
         if len(options) != 1 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", name):
             return [], {}
         path = Path(options[0]["path"])
-        if path.suffix.lower() != ".bam" or path in identities:
+        if path.suffix.lower() not in {".bam", ".cram"} or path in identities:
             return [], {}
         stamp = _recorded_identity(path, evidence)
         if not stamp:
@@ -167,8 +167,8 @@ def report_igv_views(store, run_id, case_ids, register, *, bam_indexes=None):
     reference, tracks = store.igv_sources(run_id)
     run = store._run(run_id)
     reference_cache = {}
-    no_files = t("FASTA, BAM o indici originali non disponibili o non verificabili per questi campioni.",
-                 "The original FASTA, BAMs or indexes are unavailable or cannot be verified for these samples.")
+    no_files = t("Riferimento o allineamenti BAM/CRAM non disponibili o non verificabili per questi campioni.",
+                 "The reference or the BAM/CRAM alignments are unavailable or cannot be verified for these samples.")
     for case, group, entry, _ in _cases(store, run_id, record=record):
         if case["id"] not in views:
             continue

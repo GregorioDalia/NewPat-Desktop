@@ -44,8 +44,15 @@ def number(actual, expected, label, *, tolerance=1e-9):
 
 def pdf(path):
     path = Path(path)
-    require(path.is_file() and path.stat().st_size > 5 and path.read_bytes().startswith(b"%PDF-"),
-            f"PDF assente o non valido: {path}")
+    message = f"PDF assente o non valido: {path}"
+    require(path.is_file() and path.stat().st_size > 5, message)
+    with path.open("rb") as stream:
+        require(stream.read(5) == b"%PDF-", message)
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def keyed(path, coordinates):
@@ -146,7 +153,7 @@ def check_plan(parent, workflows):
     executed = {step["id"]: step for step in state["steps"]}
     require(len(planned) == len(plan["steps"]) == len(executed) == len(state["steps"]) and planned.keys() == executed.keys(),
             "Step persi o duplicati")
-    require(state.get("plan_sha256") == hashlib.sha256((root / "plan.json").read_bytes()).hexdigest(), "Hash del piano non corrispondente")
+    require(state.get("plan_sha256") == file_hash(root / "plan.json"), "Hash del piano non corrispondente")
     artifact_count = 0
     for identity, step in executed.items():
         require(step.get("status") == "succeeded" and step.get("exit_code") == 0 and step.get("finished_utc"),
@@ -155,7 +162,7 @@ def check_plan(parent, workflows):
             relative = Path(artifact["path"])
             path = (root / relative).resolve()
             require(not relative.is_absolute() and path.is_relative_to(root.resolve()) and path.is_file(), "Artefatto fuori dal run o mancante")
-            require(hashlib.sha256(path.read_bytes()).hexdigest() == artifact["sha256"], f"Hash artefatto diverso: {path}")
+            require(file_hash(path) == artifact["sha256"], f"Hash artefatto diverso: {path}")
             artifact_count += 1
         step_root = root / "steps" / identity
         effective = json.loads((step_root / "work/effective-scientific-settings.json").read_text())

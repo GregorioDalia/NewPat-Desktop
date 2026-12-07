@@ -7,11 +7,14 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import hashlib
 from itertools import islice
 import json
+import math
 import os
 from pathlib import Path
 import platform
+import re
 import stat
 import sys
 import tempfile
@@ -28,13 +31,15 @@ MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 16 * 1024 * 1024
 MAX_FILES = 128
 MAX_STEPS = 32
+MAX_GRANT_ROWS = 256
+GRANT_JOURNAL = "work/desktop-scheduling/grants.jsonl"
 WORKSPACE_FILES = (
     "logs/gui.log", ".runtime/macos/setup.log", ".runtime/macos/runtime.json", ".runtime/macos/lima-lifecycle.json",
     ".runtime/linux/setup.log", ".runtime/linux/state.json",
     ".runtime/windows/setup.log", ".runtime/windows/runtime.json",
 )
 RUN_FILES = (
-    "run.json", "execution.log", "performance/summary.json",
+    "run.json", GRANT_JOURNAL, "execution.log", "performance/summary.json",
     "performance/engine/summary.json", "performance/engine/phases.jsonl",
     "output/workflow/workflow-state.json", "work/input-validation.json",
     "output/workflow/parallel/snp/budget.json", "output/workflow/parallel/snp/sample-estimates.json",
@@ -60,6 +65,65 @@ def _regular_stream(path: Path):
         os.close(descriptor)
 
 
+def _grant_metrics(record, *, offer):
+    """Keep numeric limits and a join key for historical host/engine evidence."""
+    if (not isinstance(record, dict) or not isinstance(record.get("token"), str)
+            or not re.fullmatch("[0-9a-f]{32}", record["token"])):
+        raise ValueError("invalid desktop grant token")
+    budget = record
+    fields = ("cpu_limit", "worker_ceiling", "memory_capacity_mib")
+    if offer:
+        budget = record.get("budget")
+        if (record.get("interface") != "step-budget-v1" or not isinstance(budget, dict)
+                or budget.get("interface") != "newpat-fixed-resources-v1"
+                or type(budget.get("schema_version")) is not int or budget["schema_version"] != 1):
+            raise ValueError("unrecognized desktop grant format")
+        fields += ("memory_budget_mib", "memory_reserve_fraction", "memory_allocation_per_worker_mib")
+    result = {"grant_id": hashlib.sha256(record["token"].encode("ascii")).hexdigest()}
+    for field in fields:
+        if field in budget:
+            number = budget[field]
+            if number is not None and not (type(number) is int or (type(number) is float and math.isfinite(number))):
+                raise ValueError("invalid desktop grant metric")
+            result[field] = number
+    if not {"cpu_limit", "worker_ceiling", "memory_capacity_mib"} <= result.keys():
+        raise ValueError("incomplete desktop grant metrics")
+    return result
+
+
+def _grant_journal(path: Path, limit: int, entry: dict) -> bytes:
+    with _regular_stream(path) as stream:
+        size = os.fstat(stream.fileno()).st_size
+        start = max(0, size - limit)
+        # Inspect the preceding byte to distinguish an exact line boundary.
+        offset = max(0, start - 1)
+        stream.seek(offset)
+        raw = stream.read(size - offset)
+    if start:
+        raw = raw.partition(b"\n")[2]
+    lines = raw.rstrip(b"\n").rsplit(b"\n", MAX_GRANT_ROWS) if raw else []
+    entry["truncated"] = bool(start or len(lines) > MAX_GRANT_ROWS)
+    remaining = limit
+    kept = []
+    invalid = 0
+    for line in reversed(lines[-MAX_GRANT_ROWS:]):
+        try:
+            record = _grant_metrics(json.loads(line), offer=True)
+        except (ValueError, RecursionError):
+            invalid += 1
+            continue
+        row = (json.dumps(record, separators=(",", ":")) + "\n").encode("ascii")
+        if len(row) > remaining:
+            entry["truncated"] = True
+            break
+        kept.append(row)
+        remaining -= len(row)
+    entry.update(rows=len(kept), invalid_rows=invalid)
+    if size and not kept:
+        raise ValueError("no complete desktop grant within diagnostic limits")
+    return b"".join(reversed(kept))
+
+
 def _snapshot_json(path: Path, limit: int) -> bytes:
     """Reject oversized/non-object JSON instead of cutting a document mid-value."""
     with _regular_stream(path) as stream:
@@ -72,6 +136,27 @@ def _snapshot_json(path: Path, limit: int) -> bytes:
     # Workflow aggregation is a result, not needed to diagnose the execution.
     if path.name == "workflow-state.json":
         value.pop("snp_summary", None)
+        if "desktop_resource_grants" in value:
+            grants = value.pop("desktop_resource_grants")
+            if not isinstance(grants, list):
+                raise ValueError("unrecognized applied desktop grant format")
+            order = value.get("execution_order", [])
+            steps = {step: i for i, step in enumerate(order, 1) if isinstance(step, str)} if isinstance(order, list) else {}
+            applied = []
+            for record in grants[-MAX_GRANT_ROWS:]:
+                try:
+                    grant = _grant_metrics(record, offer=False)
+                except ValueError:
+                    continue
+                phase = record.get("next_phase")
+                if phase in ("snp-batch", "snp-summary"):
+                    grant["next_phase"] = phase
+                elif isinstance(phase, str) and phase in steps:
+                    grant["step_number"] = steps[phase]
+                applied.append(grant)
+            value["desktop_resource_grants"] = applied
+            if len(applied) != len(grants):
+                value["desktop_resource_grants_omitted"] = len(grants) - len(applied)
     return (json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode("utf-8")
 
 
@@ -109,7 +194,9 @@ def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | 
             limit = min(MAX_FILE_BYTES, remaining)
             if len(files) >= MAX_FILES or limit <= 0:
                 raise ValueError("bundle size or file count limit reached")
-            if path.suffix == ".json":
+            if relative == GRANT_JOURNAL:
+                raw = _grant_journal(path, limit, entry)
+            elif path.suffix == ".json":
                 raw = _snapshot_json(path, limit)
                 if len(raw) > limit:
                     raise ValueError("formatted metadata exceeds diagnostic size limit")
@@ -174,7 +261,7 @@ def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | 
         "resources": resources, "experiment": run_dir.name if run_dir else None,
         "scope": "Allowlisted logs and metadata only; no input BAM/FASTA or scientific result tables. Logs may contain local paths and sample names.",
         "limits": {"file_bytes": MAX_FILE_BYTES, "total_file_bytes": MAX_TOTAL_BYTES,
-                   "files": MAX_FILES, "workflow_steps": MAX_STEPS},
+                   "files": MAX_FILES, "workflow_steps": MAX_STEPS, "grant_rows_per_source": MAX_GRANT_ROWS},
         "files": observations,
     }
     encoded_manifest = (json.dumps(manifest, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode("utf-8")

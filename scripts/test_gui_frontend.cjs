@@ -621,6 +621,10 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  await app.action('igv-all',{});check(app.state.igv.locus==='all'&&app.state.igv.navigation.wholeGenome,'Whole-genome button synchronizes actual navigation state');await app.action('igv-back',{});check(app.state.igv.locus==='chr1:100-200','Previous-region control synchronizes the displayed locus');await app.action('igv-zoom-in',{});check(app.state.igv.locus==='chr1:125-175','Zoom updates the same region control');
  dialogPaths=['/correct.fa.fai'];await app.action('choose-path',{key:'igv-reference.index',filter:'fai'});check(requests.at(-1).params.filters[0].extensions.join(',')==='fai','FASTA index picker excludes binary BAM indices');
  check(!element('main').innerHTML.includes('data-key="igv-track.0.index"'),'A BAM track does not ask the researcher to supply an index');
+ const viewedAlignment=app.state.igv.tracks[0].path;
+ app.state.igv.tracks[0].path='/sample.cram';app.render();
+ check(!element('main').innerHTML.includes('data-key="igv-track.0.index"'),'A CRAM track uses a private CRAI without asking for a sidecar');
+ app.state.igv.tracks[0].path=viewedAlignment;app.render();
  const html=fs.readFileSync(path.join(web,'index.html'),'utf8');check(!/(?:src|href)=["']https?:/.test(html),'All frontend scripts/styles packaged offline');check(!fs.readFileSync(path.join(web,'app.js'),'utf8').includes('window.open('),'No external-browser launch in frontend');
 
  // A new experiment starts from saved defaults after any previous job outcome.

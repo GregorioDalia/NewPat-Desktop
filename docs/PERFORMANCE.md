@@ -85,6 +85,8 @@ Use the same memory source across runs. Periodic samples can miss short peaks. A
 | `work/dnp-pileup.json` | Acquisition strategy, elapsed time and observed processes. |
 | `work/dnp-blocks.json` | Acquisition, indexing and R block execution metrics. |
 
+When you export diagnostics for a selected experiment, its `run.json` includes the startup budget. For older experiments that adjusted resources between steps, the ZIP also includes the recorded numerical offers and applied limits when available. Match them by `grant_id` to see which offers took effect. The export keeps up to the latest 256 records from each source within the bundle’s byte limits. The ZIP manifest reports truncation and unreadable journal rows.
+
 The scientific worker and DNP files in `work/` are relative to `output/workflow/steps/<id>/` for a plan. Compare the recorded allocation with the phase estimates, eligible tasks and observed worker counts. Sum task times to describe work performed. Use phase or wall duration to describe time experienced by the user. Short runs, interruptions and file-size caps can leave partial measurements. Inspect collector status alongside analysis state. Reports may include original sample names and paths.
 
 <a id="protocollo-per-un-bam-grande"></a>

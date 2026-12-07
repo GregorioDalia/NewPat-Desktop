@@ -174,7 +174,6 @@ const strings = {
  igvAboutFailed:["Impossibile aprire la guida IGV nel browser predefinito.", "The default browser could not open the IGV guide."],
  igvSelectReference:["Seleziona il genoma FASTA, poi premi “Apri nel visualizzatore”. Per vedere le letture aggiungi anche il BAM o CRAM del campione.", "Select the FASTA genome, then press “Open in viewer”. To see reads, also add the sample BAM or CRAM."],
  igvAddAlignment:["Il riferimento è aperto. Per visualizzare le letture, espandi “File del visualizzatore”, aggiungi il BAM o CRAM del campione e premi “Applica file e riapri”. Puoi esplorare il riferimento anche senza campioni.", "The reference is open. To view reads, expand “Viewer files”, add the sample BAM or CRAM and press “Apply files and reopen”. You can also explore the reference without samples."],
- cramIndex:["Indice del campione · .crai (automatico se presente)","Sample index · .crai (automatic when present)"],
  annotationIndex:["Indice della traccia · .tbi / .csi, se richiesto","Track index · .tbi / .csi, if required"],
  elapsed:["Tempo trascorso", "Elapsed time"],
  currentPhase:["fase corrente", "current phase"],

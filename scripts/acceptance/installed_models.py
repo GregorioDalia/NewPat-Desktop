@@ -65,7 +65,8 @@ def table(path: Path, required: set[str]) -> list[dict]:
 
 
 def file_hash(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def tree_hashes(root: Path) -> dict[str, str]:
@@ -261,9 +262,12 @@ def check_pdfs(output: Path, expected: set[str]) -> None:
               if "presentation" not in path.relative_to(output).parts}
     require(actual == expected, "Missing or unexpected analytical PDF")
     for relative in expected:
-        data = (output / relative).read_bytes()
-        require(len(data) > 64 and data.startswith(b"%PDF-") and b"%%EOF" in data[-1024:],
-                f"Empty or incomplete analytical PDF: {relative}")
+        with (output / relative).open("rb") as stream:
+            header = stream.read(5)
+            size = stream.seek(0, 2)
+            stream.seek(max(0, size - 1024))
+            require(size > 64 and header == b"%PDF-" and b"%%EOF" in stream.read(1024),
+                    f"Empty or incomplete analytical PDF: {relative}")
 
 
 def check_cpi(output: Path, marker: str, minimum: int | None, families: int, mismatch: bool, percent: float | None) -> int:

@@ -290,32 +290,36 @@ class LocalIGV:
             fmt = str(item.get("format") or stem.rsplit(".", 1)[-1]).lower()
             if fmt not in formats:
                 self.fail(f"Formato della traccia non supportato: {path.name}.", f"Unsupported track format: {path.name}.")
-            if fmt == "bam":
-                if item.get("index") and Path(str(item["index"])).suffix.lower() not in {".bai", ".csi"}:
-                    self.fail("Per il BAM è previsto un indice BAI/CSI. Il FAI appartiene al riferimento FASTA.",
-                              "BAM tracks use a BAI/CSI index. FAI belongs to the FASTA reference.")
+            if fmt in {"bam", "cram"}:
+                suffixes = (".crai",) if fmt == "cram" else (".bai", ".csi")
+                if item.get("index") and Path(str(item["index"])).suffix.lower() not in suffixes:
+                    names = "/".join(suffix[1:].upper() for suffix in suffixes)
+                    self.fail(f"Per il {fmt.upper()} è previsto un indice {names}. Il FAI appartiene al riferimento FASTA.",
+                              f"{fmt.upper()} tracks use a {names} index. FAI belongs to the FASTA reference.")
                 with path.open("rb") as guard:
                     handle_identity = input_stat_snapshot(os.fstat(guard.fileno()))
                     identity = input_stat_snapshot(path.stat())
-                    self.check_bam_reference(path, fasta, fai, lengths, targets=required_contigs,
-                                             exact_names=build in ("grch37", "grch38"))
-                    index = self.bam_indexes.prepare(path, identity, self.language)
+                    if fmt == "bam":
+                        self.check_bam_reference(path, fasta, fai, lengths, targets=required_contigs,
+                                                 exact_names=build in ("grch37", "grch38"))
+                    elif guard.read(4) != b"CRAM":
+                        self.fail("La traccia selezionata non è un file CRAM valido.", "The selected track is not a valid CRAM file.")
+                    index = self.bam_indexes.prepare(path, identity, self.language, cram=fmt == "cram")
                     track = {"name": str(item.get("name") or path.name), "format": fmt, "type": "alignment",
                              "url": self.register_reference(path, expected_identity=identity)["url"], "indexed": bool(index)}
                     if index:
                         track["indexURL"] = self.register_reference(index[0], expected_identity=index[1])["url"]
                     if input_stat_snapshot(os.fstat(guard.fileno())) != handle_identity:
-                        self.fail("Il BAM è cambiato durante la preparazione di IGV.",
-                                  "The BAM changed while preparing IGV.")
+                        self.fail(f"Il {fmt.upper()} è cambiato durante la preparazione di IGV.",
+                                  f"The {fmt.upper()} changed while preparing IGV.")
                 prepared.append(track)
                 # A session stores original paths. Private resource paths and
                 # unrelated source sidecars must never be restored as trusted indexes.
                 sources["tracks"].append({"name": track["name"], "path": str(path), "format": fmt, "index": ""})
                 continue
             index = item.get("index")
-            suffixes = (".crai",) if fmt == "cram" else ()
-            if not suffixes and path.name.lower().endswith((".gz", ".bgz")) and fmt in {"vcf", "bed", "gff", "gff3", "gtf"}:
-                suffixes = (".tbi", ".csi")
+            suffixes = ((".tbi", ".csi") if path.name.lower().endswith((".gz", ".bgz"))
+                        and fmt in {"vcf", "bed", "gff", "gff3", "gtf"} else ())
             if not index and suffixes:
                 candidates = [candidate for suffix in suffixes
                               for candidate in (Path(str(path) + suffix), path.with_suffix(suffix))]
@@ -336,8 +340,6 @@ class LocalIGV:
                 if len(header) != minimum or header[:4] != magic:
                     self.fail(f"Il file {index_path.name} non è un indice {index_path.suffix[1:].upper()} valido.",
                               f"{index_path.name} is not a valid {index_path.suffix[1:].upper()} index.")
-            if fmt == "cram" and self._prefix(path) != b"CRAM":
-                self.fail("La traccia selezionata non è un file CRAM valido.", "The selected track is not a valid CRAM file.")
             track = {"name": str(item.get("name") or path.name), "format": fmt, "type": formats[fmt],
                      "url": self.register(path)["url"], "indexed": bool(index_path)}
             if index_path:
