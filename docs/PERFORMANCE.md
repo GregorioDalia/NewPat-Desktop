@@ -48,6 +48,40 @@ The Linux native engine was run on the same three synthetic BAMs before and afte
 
 Three paired runs per mode used R 4.4.2 and samtools 1.25, with the joint acquisition at commit `d83f729`. The two implementations ran in alternating order on a shared host. Timing covered the native engine, including parsing, R computation, plots and output validation. BAQ was disabled, the block limit was one locus and diagnostic pileups were retained. In these conditions both acquisition strategies used one samtools worker. Automatic mode used two R workers. The joint pileup occupied 6,096 bytes and the three sample files occupied 5,840 bytes in total. These measurements describe this small fixture. Production-scale processing and other resource settings need separate measurements.
 
+### Two callers on distinct disk-backed alignments
+
+The 1.0 development benchmark ran the complete DNPcall and SNPcall engine steps on two different synthetic BAMs with 1,128,000 and 432,000 reads (149.3 MiB combined). Both panels covered 128 loci on four contigs. The two samples had different expected genotypes and coverage. Timing included engine startup, both callers, plots and internal output validation. After each run, the benchmark also compared the eight output tables by SHA-256 and verified the expected alleles, counts and genotypes across 512 sample/locus results.
+
+The ordinary combined plan finished DNPcall before starting the SNPcall steps in the same experiment. The prototype launched two independent plans concurrently with the same total CPU and memory allowance. It split CPU affinity between the plans whenever at least two CPUs were available. On one CPU both plans shared the same core. Each split plan received half of the planning allowance. The experiment used 6,144 MiB at one, two and four CPUs, then 3,072 MiB at four CPUs. All inputs, working files and outputs used ext4 on a virtual Linux disk with the cache warm. R was 4.4.2 and samtools/HTSlib were 1.25.
+
+| CPUs | Total planning allowance | Combined plan, median (s) | Concurrent plans, median (s) | Change in median wall time |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 6,144 MiB | 33.53 | 38.44 | +14.6% |
+| 2 | 6,144 MiB | 28.01 | 18.94 | -32.4% |
+| 4 | 6,144 MiB | 26.35 | 19.77 | -25.0% |
+| 4 | 3,072 MiB | 33.35 | 20.79 | -37.7% |
+
+At four CPUs, running the same two independent plans sequentially took 34.83 s at 6,144 MiB and 40.10 s at 3,072 MiB. This control preserves the per-plan allocations and changes only the launch order. Each separate plan built its own pair of private alignment indexes. The combined plan built one pair and reused both indexes in SNPcall. At four CPUs the combined plan admitted two SNP sample workers with 6,144 MiB and one with 3,072 MiB. Each cell is the median of three measured runs. Percentages compare the two medians in the same row.
+
+A separate paired comparison kept the ordinary combined plan, four CPUs and 6,144 MiB. Reusing the verified alignment indexes for the SNP memory estimates changed the median time for the two estimates together from 2.12 s to 0.48 s. Median whole-job time changed from 27.95 s to 27.51 s (-1.6%). Both versions admitted the same number of SNP sample workers and produced identical tables. The estimates were faster in all three pairs. Whole-job time improved in one pair and increased in two, so this run establishes a saving in the estimation phase only.
+
+These timings apply to this fixture and host. Benchmark representative multi-gigabyte inputs on the target desktops before selecting an automatic policy. Individual timings, measured caller overlap and index-reuse results are available in the [aggregate benchmark results](validation/1.0-caller-overlap-linux.json).
+
+To reproduce from the development checkout on Linux, put Python 3.12 with the NewPat dependencies, R with the scientific dependencies, samtools, `taskset` and `findmnt` on `PATH`. Use a disk-backed working directory with space for repeated runs. The following commands create new input and output directories. If `Rscript` runs inside a container, its wrapper must expose the scientific payload from `NEWPAT_BENCHMARK_SOURCE` for each process.
+
+```sh
+git worktree add --detach ../newpat-bench-base 73e9508cf537fda5659ba5fd17307b7eda942ec1
+git worktree add --detach ../newpat-bench-index 40882cc7430c7f9ffe432d412a4d3c27d5fa2763
+python scripts/benchmark_caller_overlap.py prepare ../newpat-bench-inputs
+python scripts/benchmark_caller_overlap.py run ../newpat-bench-inputs ../newpat-bench-schedules \
+  --baseline-revision ../newpat-bench-base --cpus 1 2 4 --memory-mib 6144 --rounds 3
+python scripts/benchmark_caller_overlap.py run ../newpat-bench-inputs ../newpat-bench-lower-memory \
+  --baseline-revision ../newpat-bench-base --cpus 4 --memory-mib 3072 --rounds 3
+python scripts/benchmark_caller_overlap.py run ../newpat-bench-inputs ../newpat-bench-probes \
+  --baseline-revision ../newpat-bench-base --compare-revision ../newpat-bench-index \
+  --cpus 4 --memory-mib 6144 --rounds 3
+```
+
 <a id="misure-e-significato"></a>
 
 ## Interpreting measurements
