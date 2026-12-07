@@ -300,12 +300,14 @@ def compare_individual_pileups(reference: Path, directory: Path, bamlist: tuple[
         with (directory / name).open("rb") as candidate, reference.open("rb") as original:
             row = candidate.readline()
             for original_row in original:
-                fields = original_row.rstrip(b"\n").split(b"\t")
+                content = original_row.rstrip(b"\r\n")
+                line_ending = original_row[len(content):]
+                fields = content.split(b"\t")
                 if len(fields) != 3 + 4 * len(bamlist):
                     raise ValueError("Invalid column count in the joint oracle")
                 start = 3 + 4 * number
                 sample_fields = fields[start:start + 4]
-                expected = b"\t".join(fields[:3] + sample_fields) + b"\n"
+                expected = b"\t".join(fields[:3] + sample_fields) + line_ending
                 if row == expected:
                     digest.update(row)
                     rows += 1

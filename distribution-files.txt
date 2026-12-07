@@ -436,4 +436,6 @@ tests/fixtures/snp_engine/SNPlist.tsv
 tests/fixtures/snp_engine/expected.tsv
 tests/fixtures/snp_engine/reads.sam
 tests/fixtures/snp_engine/reference.fa
+tests/fixtures/synthetic-trio-v2/expected.tsv
+tests/fixtures/synthetic-trio-v2/inputs.sha256
 tests/fixtures/workflow_cpi/README.md

@@ -415,17 +415,26 @@ class REquivalenceTests(unittest.TestCase):
             verification.compare_tables(self.root / "joint", self.root / "candidate", individual={"B": self.root})
 
     def test_sample_pileups_must_match_values_and_order_of_the_joint_oracle(self):
-        reference = self.file("reference/mpileup.txt",
-            "1\t60\tA\t1\t.\tI\talpha\t0\t*\t*\t*\n1\t61\tC\t0\t*\t*\t*\t1\t,\tH\tbeta\n")
-        first = self.file("candidate/A.pileup", "1\t60\tA\t1\t.\tI\talpha\n")
-        second = self.file("candidate/B.pileup", "1\t61\tC\t1\t,\tH\tbeta\n")
+        reference = self.file("reference/mpileup.txt", "")
+        first = self.file("candidate/A.pileup", "")
+        second = self.file("candidate/B.pileup", "")
+        joint = [b"1\t60\tA\t1\t.\tI\talpha\t0\t*\t*\t*", b"1\t61\tC\t0\t*\t*\t*\t1\t,\tH\tbeta"]
+        row_a = b"1\t60\tA\t1\t.\tI\talpha"
+        row_b = b"1\t61\tC\t1\t,\tH\tbeta"
         paths = ("A.bam", "B.bam")
-        report = verification.compare_individual_pileups(reference, first.parent, paths)
-        self.assertEqual(report["samples"]["B.pileup"]["sha256"], verification.digest(second))
-        for different in ("", first.read_text(), second.read_text() * 2, second.read_text().replace("beta", "alpha")):
-            second.write_text(different)
-            with self.assertRaises(ValueError):
-                verification.compare_individual_pileups(reference, first.parent, paths)
+        for ending, other_ending in ((b"\n", b"\r\n"), (b"\r\n", b"\n")):
+            with self.subTest(ending=ending):
+                reference.write_bytes(ending.join(joint) + ending)
+                first.write_bytes(row_a + ending)
+                second.write_bytes(row_b + ending)
+                report = verification.compare_individual_pileups(reference, first.parent, paths)
+                for sample in (first, second):
+                    self.assertEqual(report["samples"][sample.name], {"sha256": verification.digest(sample), "rows": 1})
+                for different in (b"", first.read_bytes(), (row_b + ending) * 2,
+                                  row_b.replace(b"beta", b"alpha") + ending, row_b + other_ending):
+                    second.write_bytes(different)
+                    with self.assertRaises(ValueError):
+                        verification.compare_individual_pileups(reference, first.parent, paths)
 
     def test_indexed_pileup_requires_exact_nonempty_bytes(self):
         reference = self.file("reference/mpileup.txt", "1\t60\tA\t1\t.\tI\tshared\n")
