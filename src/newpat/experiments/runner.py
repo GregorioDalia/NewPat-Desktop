@@ -53,6 +53,7 @@ BUNDLED_WORKFLOW_LABELS = {
     "workflow-plan-with-snp": "Workflow automatico con SNPcall",
 }
 PLAN_EXECUTION_INTERFACE = "workflow-plan-execution-v2"
+CALLER_OVERLAP_INTERFACE = "fixed-grant-caller-overlap-v1"
 PLAN_WORKFLOWS = {
     "workflow-plan-all": tuple(BUNDLED_WORKFLOW_INTERFACES),
     "workflow-plan": ("dnp-call", "contamination"),
@@ -235,6 +236,15 @@ class DockerComposeRunner:
             service["environment"]["NEWPAT_FIXED_RESOURCE_BUDGET"] = json.dumps(
                 budget, ensure_ascii=True, allow_nan=False, separators=(",", ":"),
             )
+            if setting("EXPERIMENTAL_CALLER_OVERLAP") == "1":
+                steps = self._record.data.get("parameters", {}).get("plan", {}).get("steps", ())
+                if {"dnp-call", "snp-call"}.issubset(step["workflow"] for step in steps):
+                    engine = self._record.data["runtime"]["engine"]
+                    if engine.get("experimental_caller_overlap") == CALLER_OVERLAP_INTERFACE:
+                        service["environment"]["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
+                    else:
+                        self._write("Il motore installato non supporta l'esecuzione sperimentale simultanea "
+                                    "di DNPcall e SNPcall. NewPat usa la pianificazione ordinaria.\n")
         for limit in ("max_workers", "dnp_pileup_workers", "dnp_r_workers"):
             value = getattr(self.options, limit)
             if value is not None:
@@ -393,7 +403,7 @@ class DockerComposeRunner:
                 files = preparation["file_sha256"]
                 if description.get("desktop_scheduling") == "step-budget-v1":
                     required_preparation.add("lib/newpat_scientific/desktop_scheduling.py")
-                if description.get("experimental_caller_overlap") == "fixed-grant-caller-overlap-v1":
+                if description.get("experimental_caller_overlap") == CALLER_OVERLAP_INTERFACE:
                     required_preparation.add("lib/newpat_scientific/caller_budget.py")
                 valid = required_preparation.issubset(files) and all(
                     (path == "engine/main.py" or relative_path(path, "lib/newpat_scientific/"))

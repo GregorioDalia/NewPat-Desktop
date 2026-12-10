@@ -2,14 +2,34 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 import subprocess
 
 from native_evidence import NativeEvidenceError, verify_report
 
 
-def compare_reports(directory, commit):
+def caller_result(evidence):
+    record = json.loads((evidence / "caller-overlap.json").read_bytes())
+    if (not isinstance(record, dict) or type(record.get("schema_version")) is not int
+            or record["schema_version"] != 1 or record.get("index_actions") != ["generated", "reused"]):
+        raise NativeEvidenceError("Missing or invalid single-experiment index evidence")
+    admitted, seconds = record.get("admitted"), record.get("overlap_seconds")
+    reason = record.get("reason")
+    if (type(admitted) is not bool or type(seconds) not in (int, float) or not math.isfinite(seconds)
+            or seconds < 0 or admitted != (seconds > 0) or admitted != (reason == "admitted")):
+        raise NativeEvidenceError("Inconsistent caller admission and observed overlap")
+    if admitted:
+        return True, "overlap observed"
+    if reason not in ("insufficient-fixed-capacity", "caller-minimum-exceeds-share", "snp-estimate-exceeds-share",
+                      "runtime-worker-ceiling", "runtime-capacity-or-dnp-estimate-unavailable"):
+        raise NativeEvidenceError("Unexpected caller fallback for the qualification fixture")
+    return False, f"ordinary plan ({reason})"
+
+
+def compare_reports(directory, commit, *, caller_overlap=False):
     reports = []
+    caller_results = []
     for arch, machine in (("amd64", "x86_64"), ("arm64", "aarch64")):
         evidence = directory / f"scientific-oracles-{arch}"
         if (evidence / "source-commit").read_text().strip() != commit:
@@ -20,6 +40,9 @@ def compare_reports(directory, commit):
         raw = (evidence / "native-r.json").read_bytes()
         verify_report(raw, commit)
         reports.append(json.loads(raw))
+        if caller_overlap:
+            admitted, detail = caller_result(evidence)
+            caller_results.append((admitted, f"{arch} {detail}"))
 
     baseline, candidate = reports
     for version in ("r_version", "samtools_version"):
@@ -28,13 +51,20 @@ def compare_reports(directory, commit):
     cases = [{row["case"] for row in report["subcases"]} for report in reports]
     if cases[0] != cases[1]:
         raise NativeEvidenceError("The architectures exercised different scientific oracle subcases")
-    return (f"Both native images passed {baseline['tests_run']} tests with the same "
+    summary = (f"Both native images passed {baseline['tests_run']} tests with the same "
             f"{len(cases[0])} subcases at `{commit}`. "
             f"{baseline['r_version']}, samtools {baseline['samtools_version']}.")
+    if caller_results:
+        if not any(admitted for admitted, _ in caller_results):
+            raise NativeEvidenceError("Neither native runner exercised concurrent callers")
+        summary += " Single-experiment callers — " + ", ".join(detail for _, detail in caller_results) + "."
+    return summary
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Directory with both architecture-specific evidence artifacts")
+    parser.add_argument("--caller-overlap", action="store_true", help="Require scheduling evidence from both images")
     args = parser.parse_args()
-    print(compare_reports(args.directory, subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()))
+    print(compare_reports(args.directory, subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+                          caller_overlap=args.caller_overlap))

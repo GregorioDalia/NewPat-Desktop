@@ -172,10 +172,10 @@ class BundledRunnerTests(unittest.TestCase):
         process.poll.return_value = code
         return process
 
-    def begin(self, name="bundled", workflow="contamination"):
+    def begin(self, name="bundled", workflow="contamination", parameters=None):
         run = self.layout.new_run_dir(workflow, name)
         context = self.runner.record_run(
-            run, workflow=workflow, inputs=[self.source], parameters={},
+            run, workflow=workflow, inputs=[self.source], parameters=parameters or {},
             mounts=self.mounts, bundled_workflow=workflow,
         )
         return run, context
@@ -243,6 +243,29 @@ class BundledRunnerTests(unittest.TestCase):
         record = json.loads((run / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(record["runtime"]["engine"]["plan_execution"], description["plan_execution"])
         self.assertEqual(record["status"], "succeeded")
+
+    def test_desktop_passes_caller_trial_only_to_compatible_mixed_plans_on_request(self):
+        flag = "NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"
+        for enabled, supported, mixed, expected in (
+            ("1", True, True, True), ("0", True, True, False),
+            ("1", False, True, False), ("1", True, False, False),
+        ):
+            with self.subTest(enabled=enabled, supported=supported, mixed=mixed), patch.dict("os.environ", {flag: enabled}):
+                description = self.plan_metadata()
+                description["plan_execution"]["workflows"] = list(description["workflows"])
+                if supported:
+                    description["experimental_caller_overlap"] = "fixed-grant-caller-overlap-v1"
+                    description["preparation"]["file_sha256"]["lib/newpat_scientific/caller_budget.py"] = "f" * 64
+                steps = [{"workflow": "dnp-call"}]
+                if mixed:
+                    steps.append({"workflow": "snp-call"})
+                run, context = self.begin(f"trial-{enabled}-{supported}-{mixed}", "workflow-plan-all",
+                                          {"plan": {"steps": steps}})
+                with redirect_stdout(self.stdout), patch.object(self.runner, "_capture", side_effect=self.captured(description)), context:
+                    environment = json.loads((run / "work/engine-compose.json").read_text())["services"]["scientific"]["environment"]
+                self.assertEqual(environment.get(flag), "1" if expected else None)
+                self.assertEqual("pianificazione ordinaria" in (run / "execution.log").read_text(),
+                                 enabled == "1" and mixed and not supported)
 
     def test_cpi_plan_requires_composition_support_beyond_native_cpi(self):
         # The preceding image can run CPI alone, but cannot execute it as a

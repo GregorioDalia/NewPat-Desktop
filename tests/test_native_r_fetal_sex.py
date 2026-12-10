@@ -1,6 +1,7 @@
 """Check the installed fetal-sex program against published tables and hand-worked cases."""
 
 import csv
+from datetime import datetime
 import json
 from itertools import product
 import os
@@ -201,19 +202,21 @@ class NativeFetalSex(unittest.TestCase):
         self.assertEqual(row["informative_sites"], "2")
         self.assertAlmostEqual(float(row["mean_contamination"]), 0.02)
 
-    def maternal_bam(self):
+    def maternal_bam(self, *, stored_baq=False):
         fasta = self.root / "genome.fa"
         sam = self.root / "reads.sam"
         bam = self.root / "sample_0001.bam"
         recipe = (("chr1", 94, 6), ("chrX", 98, 2), ("chrY", 12, 0))
         fasta.write_text("".join(f">{chrom}\nGACT\n" for chrom, _, _ in recipe))
         with sam.open("w") as stream:
+            # A zero Phred adjustment preserves the known counts when BAQ is enabled.
+            tag = "\tBQ:Z:@@@@" if stored_baq else ""
             stream.write("@HD\tVN:1.6\tSO:coordinate\n")
             for chrom, _, _ in recipe:
                 stream.write(f"@SQ\tSN:{chrom}\tLN:4\n")
             for chrom, n_ref, n_alt in recipe:
                 for index, allele in enumerate(["AC"] * n_ref + ["GT"] * n_alt):
-                    stream.write(f"{chrom}_{index}\t0\t{chrom}\t1\t60\t4M\t*\t0\t0\tG{allele}T\tIIII\n")
+                    stream.write(f"{chrom}_{index}\t0\t{chrom}\t1\t60\t4M\t*\t0\t0\tG{allele}T\tIIII{tag}\n")
         for args in (["faidx", fasta], ["view", "-bo", bam, sam], ["index", bam]):
             subprocess.run(["samtools", *args], check=True, capture_output=True)
         return fasta, bam
@@ -267,11 +270,12 @@ class NativeFetalSex(unittest.TestCase):
     @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
     @unittest.skipUnless(shutil.which("samtools"), "samtools required to build a synthetic maternal BAM")
     def test_maternal_bam_to_fetal_sex_matches_reimported_tables(self):
-        fasta, bam = self.maternal_bam()
+        evidence_path = os.environ.get("NEWPAT_NATIVE_OVERLAP_REPORT")
+        fasta, bam = self.maternal_bam(stored_baq=bool(evidence_path))
         dnp, snp = self.root / "dnp.tsv", self.root / "snp.tsv"
         dnp.write_text("chr1\t2\t3\tAC\tGT\nchrX\t2\t3\tAC\tGT\n")
         snp.write_text("chr\tpos\tref\talt\nchr1\t2\tA\tG\nchrX\t2\tA\tG\nchrY\t2\tA\tG\n")
-        settings = {"scientific_settings": {"baq": False}}
+        settings = {"scientific_settings": {"baq": bool(evidence_path)}}
         plan = {"schema_version": 1, "samples": [{"id": "mother", "kind": "bam", "path": str(bam)}],
                 "steps": [
                     {"id": "dnp", "workflow": "dnp-call", "inputs": {
@@ -290,6 +294,8 @@ class NativeFetalSex(unittest.TestCase):
             frequency = self.root / (marker + "-frequencies.tsv")
             frequency.write_text(f"chr\t{positions}\tRef_f.pop\tAlt_f.pop\n" +
                                  "".join(f"{chrom}\t{key}\t0.5\t0.5\n" for chrom in ("chr1", "chrX")))
+            autosomal_site = self.root / (marker + "-contamination.tsv")
+            autosomal_site.write_text(f"chr\t{positions}\nchr1\t{key}\n")
             family = {"mother": {"step": marker, "output": marker + "-tables", "sample": "mother"}}
             for role, counts in (("father", "0\t100"), ("child", "50\t50")):
                 identifier = marker + "_" + role
@@ -300,6 +306,8 @@ class NativeFetalSex(unittest.TestCase):
                 family[role] = {"sample": identifier}
             pair = {role: family[role] for role in ("mother", "father")}
             plan["steps"].extend([
+                {"id": marker + "_contamination", "workflow": "contamination", "inputs": {
+                    "samples": [family["mother"]], "panel": str(autosomal_site)}, "parameters": {"marker_type": marker.upper()}},
                 {"id": marker + "_prenatal", "workflow": "cpi", "inputs": {
                     "pairs": [{"id": "p", **pair}], "popfreq": str(frequency), "cutoffs": []},
                  "parameters": {"cutoff_mode": "all"}},
@@ -311,15 +319,25 @@ class NativeFetalSex(unittest.TestCase):
         manifest = self.root / "plan.json"
         manifest.write_text(json.dumps(plan))
         run = self.root / "generated"
+        environment = dict(os.environ, NEWPAT_PARALLEL_HELPER=str(HELPERS / "parallel.R"),
+                           NEWPAT_PLOTS_HELPER=str(HELPERS / "plots.R"),
+                           NEWPAT_DNP_BLOCKS_HELPER=str(HELPERS / "dnp_blocks.R"))
+        if evidence_path:
+            from newpat.resources import fixed_execution_budget, host_resources
+            available = host_resources()
+            measured = {"cpus": available["effective_cpus"], "memory_mib": available["effective_memory_mib"]}
+            requested_memory = int(os.environ["NEWPAT_NATIVE_QUALIFICATION_MEMORY_MIB"])
+            configured = {"cpus": int(os.environ["NEWPAT_NATIVE_QUALIFICATION_CPUS"]), "memory_mib": requested_memory}
+            grant = fixed_execution_budget({"host": available, "runtime": {"effective": measured, "configured": configured}})
+            environment.update(NEWPAT_EXECUTION_MODE="auto", NEWPAT_EXPERIMENTAL_CALLER_OVERLAP="1",
+                               NEWPAT_FIXED_RESOURCE_BUDGET=json.dumps(grant))
         result = subprocess.run([sys.executable, str(PAYLOAD / "engine/main.py"), "execute-plan",
                                  "--plan", str(manifest), "--run-dir", str(run)],
-                                env=dict(os.environ, NEWPAT_PARALLEL_HELPER=str(HELPERS / "parallel.R"),
-                                         NEWPAT_PLOTS_HELPER=str(HELPERS / "plots.R"),
-                                         NEWPAT_DNP_BLOCKS_HELPER=str(HELPERS / "dnp_blocks.R")),
-                                capture_output=True, text=True, timeout=120)
+                                env=environment, capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr +
                          "".join(log.read_text()[-2000:] for log in run.glob("steps/*/command.log")))
-        steps = {s["id"]: s for s in json.loads((run / "workflow-state.json").read_text())["steps"]}
+        state = json.loads((run / "workflow-state.json").read_text())
+        steps = {s["id"]: s for s in state["steps"]}
         dnp_counts = run / steps["dnp"]["artifacts"]["dnp-tables"][0]["path"]
         snp_counts = run / steps["snp"]["artifacts"]["snp-tables"][0]["path"]
         with snp_counts.open() as stream:
@@ -327,6 +345,10 @@ class NativeFetalSex(unittest.TestCase):
             rows = list(reader)
         self.assertEqual({r["chr"] for r in rows}, {"chr1", "chrX", "chrY"})
         for marker in ("dnp", "snp"):
+            contamination = run / f"steps/{marker}_contamination/output"
+            row, = table(contamination / "contamination_summary.txt")
+            self.assertEqual(row["informative_sites"], "1")
+            self.assertAlmostEqual(float(row["mean_contamination"]), 6 / 100)
             prenatal = run / f"steps/{marker}_prenatal/output"
             row, = table(prenatal / "Summary_FetalFraction_CPI.csv", ",")
             self.assertEqual((row["N_sites_HET_child"], row["CPI_medianFF"], row["Median_fetal_fraction_percent"]),
@@ -359,6 +381,35 @@ class NativeFetalSex(unittest.TestCase):
         for source in (FIXTURE / "outputs/Male_fetus").glob("*.txt"):
             self.assertEqual((observed / source.name).read_bytes(), (direct / "output" / source.name).read_bytes(),
                              source.name)
+        if evidence_path:
+            self.record_caller_overlap(run, state, steps, grant, requested_memory, Path(evidence_path))
+
+    def record_caller_overlap(self, run, state, steps, grant, requested_memory, destination):
+        callers = [steps["dnp"], steps["snp"]]
+        start = max(datetime.fromisoformat(step["started_utc"]) for step in callers)
+        finish = min(datetime.fromisoformat(step["finished_utc"]) for step in callers)
+        seconds = max(0.0, (finish - start).total_seconds())
+        admitted = "caller_overlap" in state
+        self.assertEqual(admitted, seconds > 0)
+        if grant["worker_ceiling"] >= 2 and grant["memory_capacity_mib"] == requested_memory:
+            self.assertTrue(admitted, "The qualification fixture should fit the assigned profile")
+        decision = run / "parallel/caller-admission/decision.json"
+        reason = json.loads(decision.read_text())["reason"] if decision.is_file() else "insufficient-fixed-capacity"
+        self.assertEqual(admitted, reason == "admitted")
+        if admitted:
+            joined = max(datetime.fromisoformat(step["finished_utc"]) for step in callers)
+            for step in steps.values():
+                if step["id"] not in ("dnp", "snp"):
+                    self.assertGreaterEqual(datetime.fromisoformat(step["started_utc"]), joined)
+        dnp = json.loads((run / steps["dnp"]["work_dir"] / "dnp-pileup.json").read_text())
+        snp = json.loads((run / steps["snp"]["work_dir"] / "snp-acquisition.json").read_text())
+        actions = sorted(row["alignment_index"]["action"] for row in [*dnp["samples"], snp])
+        self.assertEqual(actions, ["generated", "reused"])
+        destination.write_text(json.dumps({"schema_version": 1, "admitted": admitted, "reason": reason,
+                                          "overlap_seconds": seconds, "index_actions": actions,
+                                          "worker_ceiling": grant["worker_ceiling"],
+                                          "memory_capacity_mib": grant["memory_capacity_mib"]}) + "\n",
+                               encoding="utf-8")
 
     def test_classification_uses_all_three_exact_boundaries(self):
         # Published male input gives A=1/8, B=3/2 and C=12. A equality is

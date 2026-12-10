@@ -74,11 +74,16 @@ jobs:
           docker image inspect --format '{{.Id}}' "$IMAGE" > "$RUNNER_TEMP/evidence/image-id"
           printf 'runner=%s\nimage=%s\nR=%s\n' "$MACHINE" "$platform" "$r_arch" > "$RUNNER_TEMP/evidence/architecture.txt"
       - name: Run the installed payload against the synthetic scientific oracles
+        env:
+          NEWPAT_NATIVE_QUALIFICATION_CPUS: '4'
+          NEWPAT_NATIVE_QUALIFICATION_MEMORY_MIB: '8192'
         run: |
           set -o pipefail
-          docker run --rm --network=none --cpus=4 --memory=8g \
+          docker run --rm --network=none --cpus="$NEWPAT_NATIVE_QUALIFICATION_CPUS" --memory="${NEWPAT_NATIVE_QUALIFICATION_MEMORY_MIB}m" \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/qualification,readonly" \
             --workdir /qualification --env PYTHONPATH=/opt/newpat/lib:/qualification/src \
+            --env NEWPAT_NATIVE_QUALIFICATION_CPUS --env NEWPAT_NATIVE_QUALIFICATION_MEMORY_MIB \
+            --env NEWPAT_NATIVE_OVERLAP_REPORT=/evidence/caller-overlap.json \
             --mount "type=bind,source=$RUNNER_TEMP/evidence,target=/evidence" \
             --entrypoint python3 "$IMAGE" /qualification/.github/scripts/check_native_r.py \
             --report /evidence/native-r.json 2>&1 | tee "$RUNNER_TEMP/evidence/native-r.log"
@@ -131,7 +136,7 @@ jobs:
       - name: Verify both reports against the tested checkout and compare coverage
         id: comparison
         run: |
-          python3 .github/scripts/compare_native_oracles.py "$RUNNER_TEMP/oracles" >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/scripts/compare_native_oracles.py "$RUNNER_TEMP/oracles" --caller-overlap >> "$GITHUB_STEP_SUMMARY"
           echo "qualified_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   macos-preview:

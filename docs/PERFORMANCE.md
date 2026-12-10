@@ -82,6 +82,33 @@ python scripts/benchmark_caller_overlap.py run ../newpat-bench-inputs ../newpat-
   --cpus 4 --memory-mib 6144 --rounds 3
 ```
 
+### DNPcall and SNPcall within one experiment
+
+The development engine at `8f9f8b1` can overlap the two callers in the same experiment. The comparison used the two synthetic BAMs described above. For each profile both modes ran the same plan on the same revision, with identical parameters and inputs. Each mode ran once to warm up, then three times in alternating order. Linux enforced the CPU affinity. The memory figures are allowances for NewPat's planner. The test used a warm ext4 filesystem, R 4.4.2 and samtools/HTSlib 1.25. Timing starts at engine launch and ends after the callers, their plots and internal validation finish.
+
+| CPUs | Planning memory | Ordinary median | Experimental median | Change | Observed DNP/SNP overlap |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 3,072 MiB | 29.23 s | 30.07 s | +2.9% | 0 s |
+| 4 | 6,144 MiB | 25.53 s | 19.50 s | −23.6% | 14.00–15.10 s |
+| 2 | 6,144 MiB | 24.23 s | 20.87 s | −13.9% | 13.08–13.42 s |
+
+With 6,144 MiB the experiment admitted both callers and finished sooner in all three pairs on each CPU profile. Each caller received two workers at four CPUs and one at two CPUs. At 3,072 MiB the estimated DNP task alone required 2,048 MiB, beyond its 1,228 MiB usable share. The engine used its ordinary schedule in every repeat. Including the admission check, this mode was slower in two of three pairs. A separate functional run restricted to one CPU used the ordinary schedule immediately and skipped the admission probes.
+
+All modes produced the same eight scientific tables by SHA-256. The benchmark independently checked 512 sample/locus results against expected alleles, counts and genotypes in every run. Each BAM had one private index generated and reused by the other caller. All steps wrote one experiment state. [Individual timings, allocations and validation results](validation/1.0-integrated-callers-linux.json)
+
+The ordinary scheduler remains the default. These measurements cover a 149.3 MiB synthetic workload on one Linux host. The next comparison needs multi-gigabyte BAMs on Windows and Apple Silicon, including cold-cache runs. Desktop preparation, VM startup and PDF reporting also contribute to the elapsed time seen by a researcher.
+
+These commands reproduce the three comparisons with the Linux prerequisites above.
+
+```sh
+git worktree add --detach ../newpat-overlap-bench 8f9f8b1eed7f1999b32cc4f76d60e4c7e832354a
+cd ../newpat-overlap-bench
+python scripts/benchmark_caller_overlap.py prepare ../integrated-inputs
+python scripts/benchmark_caller_overlap.py run ../integrated-inputs ../integrated-4cpu-3g --integrated --cpus 4 --memory-mib 3072 --rounds 3
+python scripts/benchmark_caller_overlap.py run ../integrated-inputs ../integrated-4cpu-6g --integrated --cpus 4 --memory-mib 6144 --rounds 3
+python scripts/benchmark_caller_overlap.py run ../integrated-inputs ../integrated-2cpu-6g --integrated --cpus 2 --memory-mib 6144 --rounds 3
+```
+
 <a id="misure-e-significato"></a>
 
 ## Interpreting measurements
