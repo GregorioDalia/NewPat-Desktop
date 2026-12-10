@@ -704,7 +704,7 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir,
 
 
 def run_verification(report_path, executable):
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
 
     report_path.parent.mkdir(parents=True, exist_ok=True)
     evidence = {"schema_version": 1, "status": "failed", "newpat_version": __version__,
@@ -873,21 +873,41 @@ def run_verification(report_path, executable):
                       "A local FASTA registered in IGV can be selected in a new experiment")
                 page.locator('nav [data-view="igv"]').click()
                 page.locator("#igv-reference-assembly").select_option("file")
+                open_viewer = page.locator('[data-action="igv-load"]')
+                expect(open_viewer).to_be_disabled()
                 picker.paths = [Path(selection["reference"]["fasta"])]
                 page.locator('[data-action="choose-path"][data-key="igv-reference.fasta"]').click()
+                expect(open_viewer).to_be_enabled()
+                check(probe.evaluate("NewPatApp.state.igv.reference.fasta") == selection["reference"]["fasta"],
+                      "A confirmed FASTA can open without an alignment track")
                 page.locator('[data-action="igv-add-track"]').click()
+                expect(open_viewer).to_be_disabled()
                 picker.paths = [Path(selection["tracks"][0]["path"])]
-                page.locator('[data-action="choose-path"][data-key="igv-track.0.path"]').click()
+                picker_opened, release_picker = Event(), Event()
+                def delayed_track_choice(*_args):
+                    picker_opened.set()
+                    if not release_picker.wait(timeout=15):
+                        raise TimeoutError("The test did not release the alignment picker")
+                    return picker.paths
+                with patch.object(picker, "pick_files", side_effect=delayed_track_choice):
+                    try:
+                        page.locator('[data-action="choose-path"][data-key="igv-track.0.path"]').click()
+                        check(picker_opened.wait(timeout=10) and open_viewer.is_disabled(),
+                              "A pending alignment choice keeps Open disabled until the BAM is confirmed")
+                    finally:
+                        release_picker.set()
+                expect(page.locator(".igv-track .file-field input").first).to_have_value(selection["tracks"][0]["path"])
+                expect(open_viewer).to_be_enabled()
                 resources_url = app.server.base_url + "resources/*"
                 def reject_resource(route):
                     simulated_conflicts.add(route.request.url)
                     route.fulfill(status=409, body="Reference identity changed")
                 page.route(resources_url, reject_resource)
                 try:
-                    page.locator('[data-action="igv-load"]').click()
+                    open_viewer.click()
                     error = page.locator("#igv-container").get_by_text("HTTP 409", exact=False)
                     error.wait_for(state="visible")
-                    check(app.server.token not in error.inner_text() and
+                    check(bool(simulated_conflicts) and app.server.token not in error.inner_text() and
                           page.locator("#igv-container").get_by_text("Select Tracks", exact=True).count() == 0,
                           "An interrupted local FAI load leaves a visible error without a stale renderer or private URL")
                 finally:
