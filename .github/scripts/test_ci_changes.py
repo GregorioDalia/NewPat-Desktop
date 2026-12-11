@@ -82,6 +82,8 @@ class ScientificSelection(unittest.TestCase):
         for path in ("engine/main.py", "src/newpat_scientific/panels.py", "docker/scientific-runtime/Dockerfile",
                      "tests/test_native_r_fetal_sex.py", "tests/test_scientific_settings.py", "tests/native_r_helpers.py",
                      "tests/native_engine_helpers.py", "tests/downstream_oracle_tables.py", "tests/fixtures/cpin/data",
+                     "examples/synthetic-trio/counts/snp/mother.txt", "examples/synthetic-trio/frequencies/dnp.tsv",
+                     "examples/synthetic-trio/panels/snp.tsv",
                      ".github/scripts/check_native_r.py", ".github/scripts/native_evidence.py",
                      "docs/MINI_SUITE_MAC.md", "docs/MACOS_CANDIDATE_TEST.md"):
             self.assertTrue(changes.requires_native_parity([path]), path)

@@ -351,6 +351,7 @@ src/newpat_scientific/errors.py
 src/newpat_scientific/executor.py
 src/newpat_scientific/fetal_sex.py
 src/newpat_scientific/files.py
+src/newpat_scientific/locus_review.py
 src/newpat_scientific/outputs.py
 src/newpat_scientific/chromosomes.py
 src/newpat_scientific/panels.py

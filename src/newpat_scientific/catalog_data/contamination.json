@@ -473,7 +473,7 @@
           },
           {
             "path": "src/newpat/experiments/analysis_plan.py",
-            "sha256": "d4d29786dd27d5ecfd802c35b440bae5b8b48c9a7457c87fd8c15953aa05357e",
+            "sha256": "cb762b4290151958c901cd39af4e9becfb450cf377b35bed7bff1e1f98b6aca5",
             "source_lines": [
               286,
               312
@@ -537,7 +537,7 @@
               120,
               138
             ],
-            "sha256": "5434a7ab44a834a5c489eb13756c2c340f921f7071dc9dab75223a7540d4ec01"
+            "sha256": "781740ae1e5c6f8a57c5535cab918ac22563449a907b5938066ac70dba9282ee"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -545,7 +545,7 @@
               230,
               255
             ],
-            "sha256": "5434a7ab44a834a5c489eb13756c2c340f921f7071dc9dab75223a7540d4ec01"
+            "sha256": "781740ae1e5c6f8a57c5535cab918ac22563449a907b5938066ac70dba9282ee"
           },
           {
             "path": "scientific/vendor/NEWPAT/contamination/detect_contamination.R",

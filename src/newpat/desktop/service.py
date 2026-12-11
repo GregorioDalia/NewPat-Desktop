@@ -76,7 +76,8 @@ class GuiService:
             "bootstrap": self.bootstrap, "catalog.get": self.catalog,
             "preferences.get": self.preferences_get, "preferences.save": self.preferences_save,
             "ui.get": self.ui_get, "ui.save": self.ui_save,
-            "plan.preview": self.plan_preview, "analysis.start": self.analysis_start,
+            "plan.preview": self.plan_preview, "plan.loci": self.plan_loci,
+            "plan.review_loci": self.plan_review_loci, "analysis.start": self.analysis_start,
             "jobs.list": self.jobs.list, "jobs.get": self.jobs.get, "jobs.logs": self.jobs.logs,
             "jobs.cancel": self.jobs.cancel, "jobs.active": self.jobs.active, "jobs.remove": self.job_remove,
             "jobs.result_id": self.job_result_id, "close_status": self.jobs.active, "run.reuse": self.run_reuse,
@@ -194,6 +195,70 @@ class GuiService:
                 self._plans.popitem(last=False)
         return {"preview_id": token, **deepcopy(prepared.preview)}
 
+    def _review_target(self, preview_id: str, step: str, sample: str):
+        with self._lock:
+            prepared = self._plans.get(preview_id)
+        if prepared is None:
+            raise DesktopMessageError("preview_expired", "Verifica di nuovo l’esperimento.")
+        target = next((t for t in prepared.preview["reviewable_tables"]
+                       if t["step"] == step and t["sample"] == sample), None)
+        if target is None:
+            raise ValidationError("Select an input table from this analysis." if prepared.language == "en"
+                                  else "Seleziona una tabella di ingresso di questa analisi.")
+        paths = {row["sample_id"]: Path(row["original_path"]) for row in prepared.preview["samples"]}
+        prepared.assert_inputs_unchanged()
+        return prepared, target, paths
+
+    def plan_loci(self, preview_id: str, step: str, sample: str, offset=0, limit=100, query=""):
+        from newpat_scientific.locus_review import review_page
+        _, target, paths = self._review_target(preview_id, step, sample)
+        return review_page(paths[sample], target["marker"], offset=offset, limit=limit, query=query)
+
+    def plan_review_loci(self, preview_id: str, step: str, sample: str, source_sha256: str, loci: list):
+        from newpat_scientific.chromosomes import prefix_alias
+        from newpat_scientific.locus_review import cpi_table_selection, validate_review
+        prepared, target, paths = self._review_target(preview_id, step, sample)
+        draft = deepcopy(prepared.draft)
+        reviews = draft.setdefault("locus_reviews", {}).setdefault(step, {})
+        proposed = {"source_sha256": source_sha256, "loci": loci}
+        selected = validate_review(proposed, target["marker"], allow_empty=True)
+        if target["module"] in {"cpi", "cpin"}:
+            def coordinates(keys):
+                return {(prefix_alias(chrom), *pos) for chrom, *pos in keys}
+
+            previous = coordinates(reviews.get(sample, {}).get("loci", []))
+            requested = coordinates(selected)
+            for table in prepared.preview["reviewable_tables"]:
+                if table["step"] != step:
+                    continue
+                sid = table["sample"]
+                matching = cpi_table_selection(paths[sid], table["marker"], reviews.get(sid, {}),
+                                               requested - previous, previous - requested)
+                if sid == sample and (matching["source_sha256"] != source_sha256
+                                      or {tuple(key) for key in matching["loci"]} != selected):
+                    raise ValidationError("La selezione non corrisponde alla tabella visualizzata." if prepared.language == "it"
+                                          else "The selection does not match the displayed table.")
+                reviews[sid] = matching  # Pin even tables in which the site was absent.
+            family_scopes = draft.setdefault("locus_review_families", {})
+            if any(r["loci"] for r in reviews.values()):
+                fields = next(s["inputs"] for s in prepared.preview["steps"] if s["id"] == step)
+                family_scopes[step] = fields.get("pairs", fields.get("trios"))
+            else:
+                reviews.clear()
+                family_scopes.pop(step, None)
+                if not family_scopes:
+                    del draft["locus_review_families"]
+        elif selected:
+            reviews[sample] = proposed
+        else:
+            reviews.pop(sample, None)
+        if not reviews:
+            del draft["locus_reviews"][step]
+        if not draft["locus_reviews"]:
+            del draft["locus_reviews"]
+        return {**self.plan_preview(draft), "locus_reviews": draft.get("locus_reviews", {}),
+                "locus_review_families": draft.get("locus_review_families", {})}
+
     def analysis_start(self, preview_id: str) -> dict:
         with self._lock:
             prepared = self._plans.pop(preview_id, None)
@@ -224,6 +289,8 @@ class GuiService:
             draft = gui.get("draft")
         if isinstance(draft, dict):
             draft = deepcopy(draft)
+            draft.pop("locus_reviews", None)  # A new analysis starts with the original tables.
+            draft.pop("locus_review_families", None)
             if "scientific_settings" in draft:
                 draft["scientific_settings"] = normalize_config(draft["scientific_settings"])
             draft["name"] = self._derived_name(draft.get("name", run_id))
@@ -313,7 +380,7 @@ class GuiService:
                 fetal["downstream_dnp"] = recorded["downstream_dnp"]
         return fetal
 
-    def run_prepare(self, run_id: str, module: str) -> dict:
+    def run_prepare(self, run_id: str, module: str, from_calling_tables: bool = False) -> dict:
         """Prepare an analysis using its recorded input mode.
 
         Output identities come from the results adapter's validated artifact
@@ -324,6 +391,10 @@ class GuiService:
             raise ValidationError("Scegliere un modulo disponibile per le tabelle di conteggi.")
         store = self._results()
         run, metadata = store.get_run(run_id), store.metadata(run_id)
+        if from_calling_tables:
+            failure = next((w for w in run.get("warnings", []) if w.get("code") == "archive.integrity"), None)
+            if failure:
+                raise ValidationError(failure["message"])
         parameters = metadata.get("parameters", {})
         source = run.get("draft")
         if not isinstance(source, dict):
@@ -341,7 +412,33 @@ class GuiService:
                      "caller": "tables", "samples": [], "fetal_sex": fetal,
                      "scientific_settings": effective_config(normalize_config(settings)),
                      "execution": source.get("execution", self._requested_execution(metadata))}
-            if fetal.get("source") == "bam":
+            if from_calling_tables and fetal.get("source") == "bam":
+                plan = parameters.get("plan", {})
+                sex_step = next((s for s in plan.get("steps", []) if s["workflow"] == "fetal-sex"), {})
+                roles = sex_step.get("inputs", {})
+                successful = {s["id"] for s in run.get("steps", []) if s["status"] == "succeeded"}
+                producers = {ref["step"] for ref in roles.values() if isinstance(ref, dict)}
+                mother = fetal["id"]
+                if not producers or not producers <= successful:
+                    raise ValidationError("Select the completed maternal count tables in a new analysis."
+                                          if self.ui_get()["language"] == "en" else
+                                          "Seleziona le tabelle materne di calling completate in una nuova analisi.")
+                choices = {(entry["step_id"], entry["sample_id"]): (entry["marker"], path)
+                           for entry, path in store.caller_count_tables(run_id, producers, {mother})}
+                assignment = {"source": "sample-tables", "id": mother}
+                for role, ref in roles.items():
+                    choice = choices.get((ref["step"], ref["sample"]))
+                    if choice is None:
+                        raise ValidationError("Missing maternal count table." if self.ui_get()["language"] == "en"
+                                              else "Tabella di conteggi materni mancante.")
+                    marker, path = choice
+                    draft["samples"].append({"id": mother, "kind": marker.lower() + "-table",
+                                             "path": str(path), "fetal_only": True})
+                    assignment[role] = str(path)
+                if "autosomes" in roles:
+                    assignment["regional"] = True
+                draft["fetal_sex"] = assignment
+            elif fetal.get("source") == "bam":
                 draft.update(caller=fetal["panels"]["autosomes"].lower() if fetal.get("panels") else "both",
                              samples=[row for row in source.get("samples", [])
                              if row.get("kind") == "bam" and row.get("id") == fetal["id"]],
@@ -365,8 +462,9 @@ class GuiService:
                       if step.get("status") == "succeeded" and step.get("module") in {"dnp-call", "snp-call"}}
         successful -= self._sex_chromosome_callers(parameters.get("plan", {}))
         samples = {}
-        for marker, recorded_id, path in store.caller_count_tables(run_id, successful, mapping):
-            identifier = mapping[recorded_id]
+        for entry, path in store.caller_count_tables(run_id, successful, mapping):
+            marker = entry["marker"]
+            identifier = mapping[entry["sample_id"]]
             if not identifier:
                 continue
             key = (marker, identifier)

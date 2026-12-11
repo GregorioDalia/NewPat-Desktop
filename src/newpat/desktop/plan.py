@@ -20,11 +20,12 @@ from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences
 from newpat.scientific_options import effective_config, normalize_config
 from newpat_scientific.files import detect_marker_type
+from newpat_scientific.locus_review import cpi_loci, filter_counts, imported_table_ids, required_regions
 from newpat_scientific.panels import read_dnp_list, read_snp_positions
 from newpat_scientific.plan import validate_plan
 
 _DRAFT_FIELDS = {"name", "caller", "samples", "branches", "reference", "resources",
-                 "families", "fetal_sex", "scientific_settings", "execution", "reference_id", "reference_genome"}
+                 "families", "fetal_sex", "locus_reviews", "locus_review_families", "scientific_settings", "execution", "reference_id", "reference_genome"}
 _RESOURCE_FIELDS = {"panel", "popfreq", "contamination_panel", "cpi_cutoffs", "cpin_panel"}
 _KINDS = {"bam": "samples", "snp-pileup": "pileups", "dnp-table": "dnp_tables",
           "snp-table": "snp_tables"}
@@ -200,6 +201,36 @@ def _fetal_inputs(fetal, language, inputs, registered):
     return (sample_id, *paths)
 
 
+def _review_targets(plan, mapping, language):
+    origins = {row["sample_id"]: row for row in mapping}
+    sample_kinds = {row["id"]: row["kind"] for row in plan["samples"]}
+    targets = []
+    for step in plan["steps"]:
+        workflow, fields = step["workflow"], step["inputs"]
+        families = fields.get("pairs", fields.get("trios", []))
+        if any("step" in ref for family in families for role, ref in family.items() if role != "id"):
+            # Reviewing a whole CPI requires the counts of all participating individuals.
+            continue
+        families_by_sample = {}
+        for family in families:
+            for role, ref in family.items():
+                if role != "id":
+                    families_by_sample.setdefault(ref["sample"], []).append(family["id"])
+        family_loci = cpi_loci(step)
+        for sid in sorted(imported_table_ids(workflow, fields)):
+            origin = origins[sid]
+            path = Path(origin["original_path"])
+            marker = sample_kinds[sid][:3].upper()
+            review = step["parameters"].get("locus_reviews", {}).get(sid)
+            if review:
+                filter_counts(path, marker, review, required_regions=required_regions(step, sid),
+                              family_loci=family_loci, language=language)
+            targets.append({"step": step["id"], "module": workflow, "sample": sid, "marker": marker,
+                            "name": path.name, "biological_id": origin.get("biological_id", sid),
+                            "families": families_by_sample.get(sid, []), "regions": required_regions(step, sid)})
+    return targets
+
+
 def prepare_analysis(draft: dict, layout: ProjectLayout,
                      preferences: Preferences | None = None, *, language: str = "it",
                      reference_catalog=None) -> PreparedAnalysis:
@@ -288,6 +319,8 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
                         **_object(draft.get("execution", {}), "Risorse dell’analisi",
                                   set(ExecutionOptions.__dataclass_fields__))}
     execution = ExecutionOptions(**execution_values)
+    if "locus_reviews" in draft:
+        inputs["locus_reviews"] = _object(draft["locus_reviews"], "Loci")
     plan, _mounts, files, mapping, analyses = build_analysis_plan(
         layout=layout, caller=caller, analyses=[], language=language, **inputs)
     if inputs["samples"] and inputs["reference"] and not reference_id:
@@ -314,6 +347,14 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
                "samples": mapping, "analyses_by_marker": analyses,
                "effective_settings": effective_config(settings), "execution": execution.as_dict(),
                "input_count": len(files), "results_dir": str(layout.runs_dir)}
+    preview["reviewable_tables"] = _review_targets(plan, mapping, language)
+    reviewed_families = _object(draft.get("locus_review_families", {}), "CPI")
+    for step in plan["steps"]:
+        if step["workflow"] in {"cpi", "cpin"} and step["parameters"].get("locus_reviews"):
+            families = step["inputs"].get("pairs", step["inputs"].get("trios"))
+            if reviewed_families.get(step["id"]) != families:
+                raise ValidationError("Le famiglie del CPI sono cambiate. Rimuovi le esclusioni e rivedi i loci."
+                                      if language == "it" else "The CPI families have changed. Clear the exclusions and review the loci again.")
     if "reference_genome" in draft:
         preview["reference_genome"] = deepcopy(draft["reference_genome"])
     return PreparedAnalysis(normalized_draft, inputs, layout, settings, execution, preview, evidence, language)

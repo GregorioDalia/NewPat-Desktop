@@ -104,7 +104,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
                         dnp_contamination_panel=None, snp_contamination_panel=None,
                         dnp_cpi_cutoffs=None, snp_cpi_cutoffs=None,
                         dnp_cpin_panel=None, snp_cpin_panel=None, fetal_sex=None, fetal_table_selection=None,
-                        fetal_panels=None,
+                        fetal_panels=None, locus_reviews=None,
                         language="it"):
     from newpat.experiments.workflows import _bind_bam, _bind_reference, _select_cpi_cutoffs
     from newpat_scientific.fetal_sex import chromosome_region
@@ -395,6 +395,13 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
         if table_types and table_types != {"autosomes": "DNP", "x": "DNP", "y": "SNP"}:
             parameters["region_markers"] = table_types
         steps.append({"id": "fetal_sex", "workflow": "fetal-sex", "inputs": roles, "parameters": parameters})
+    if locus_reviews is not None:
+        if not isinstance(locus_reviews, dict) or set(locus_reviews) - {step["id"] for step in steps}:
+            raise ValidationError("Una selezione di loci appartiene a un’analisi rimossa. Rivedi le esclusioni."
+                                  if language == "it" else "A locus selection belongs to a removed analysis. Review the exclusions.")
+        for step in steps:
+            if step["id"] in locus_reviews:
+                step["parameters"]["locus_reviews"] = locus_reviews[step["id"]]
     presentation = {"samples": {item["sample_id"]: Path(item["original_path"]).name for item in mapping}, "pairs": {}}
     return ({"schema_version": 1, "samples": plan_samples, "steps": steps,
              "presentation": presentation}, mounts, list(dict.fromkeys(input_files)), mapping, branch_analyses)

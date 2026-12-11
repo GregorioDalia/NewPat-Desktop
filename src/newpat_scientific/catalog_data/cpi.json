@@ -1060,7 +1060,7 @@
               120,
               138
             ],
-            "sha256": "5434a7ab44a834a5c489eb13756c2c340f921f7071dc9dab75223a7540d4ec01"
+            "sha256": "781740ae1e5c6f8a57c5535cab918ac22563449a907b5938066ac70dba9282ee"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1068,7 +1068,7 @@
               230,
               255
             ],
-            "sha256": "5434a7ab44a834a5c489eb13756c2c340f921f7071dc9dab75223a7540d4ec01"
+            "sha256": "781740ae1e5c6f8a57c5535cab918ac22563449a907b5938066ac70dba9282ee"
           },
           {
             "path": "src/newpat/desktop/jobs.py",

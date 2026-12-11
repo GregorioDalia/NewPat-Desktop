@@ -796,7 +796,7 @@
               5,
               6
             ],
-            "sha256": "2cf60c92299a35a9381c293c9ce49598b1cbba1546f7b356b3460cef3b2267b2"
+            "sha256": "fb8770fc535fb9aaca18bb30fdb5419f759e6917a38c21627a9cf51be919de37"
           },
           {
             "path": "src/newpat_scientific/settings.py",
@@ -1033,7 +1033,7 @@
               222,
               229
             ],
-            "sha256": "5434a7ab44a834a5c489eb13756c2c340f921f7071dc9dab75223a7540d4ec01"
+            "sha256": "781740ae1e5c6f8a57c5535cab918ac22563449a907b5938066ac70dba9282ee"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1046,10 +1046,10 @@
           {
             "path": "engine/main.py",
             "source_lines": [
-              491,
-              498
+              492,
+              499
             ],
-            "sha256": "c4ba4a932f7e0a55117dc240a43bfd9a4546e47068ddf8a39f0ff386438489e4"
+            "sha256": "1cc03e2b394e5d5dd0d1d2e4c1f35f4de44574af587b806739a782afb9869cd7"
           },
           {
             "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
@@ -1073,7 +1073,7 @@
               120,
               138
             ],
-            "sha256": "5434a7ab44a834a5c489eb13756c2c340f921f7071dc9dab75223a7540d4ec01"
+            "sha256": "781740ae1e5c6f8a57c5535cab918ac22563449a907b5938066ac70dba9282ee"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1081,7 +1081,7 @@
               230,
               255
             ],
-            "sha256": "5434a7ab44a834a5c489eb13756c2c340f921f7071dc9dab75223a7540d4ec01"
+            "sha256": "781740ae1e5c6f8a57c5535cab918ac22563449a907b5938066ac70dba9282ee"
           },
           {
             "path": "src/newpat_scientific/snp_parallel.py",
@@ -1167,10 +1167,10 @@
           },
           {
             "path": "src/newpat_scientific/executor.py",
-            "sha256": "fa0c7d3a5f5dd2069a55820177f96f87e7e39a509f93eeb3e7e2191c26d3d755",
+            "sha256": "1b3406a19d6979e8301a5eb674f119c3d3e00ea9f6c738053aa21a5c1896945c",
             "source_lines": [
               1,
-              636
+              655
             ]
           },
           {
@@ -1472,10 +1472,10 @@
           {
             "path": "src/newpat_scientific/executor.py",
             "source_lines": [
-              498,
-              636
+              517,
+              655
             ],
-            "sha256": "fa0c7d3a5f5dd2069a55820177f96f87e7e39a509f93eeb3e7e2191c26d3d755"
+            "sha256": "1b3406a19d6979e8301a5eb674f119c3d3e00ea9f6c738053aa21a5c1896945c"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1483,7 +1483,7 @@
               239,
               247
             ],
-            "sha256": "5434a7ab44a834a5c489eb13756c2c340f921f7071dc9dab75223a7540d4ec01"
+            "sha256": "781740ae1e5c6f8a57c5535cab918ac22563449a907b5938066ac70dba9282ee"
           }
         ]
       }

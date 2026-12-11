@@ -16,6 +16,7 @@ import unicodedata
 
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.fetal_sex import input_roles as fetal_sex_roles
+from newpat_scientific.locus_review import imported_table_ids, validate_review
 from newpat_scientific.presentation import normalize_presentation
 from newpat_scientific.settings import validate_call_acquisition
 
@@ -200,6 +201,7 @@ def validate_plan(document: object) -> dict:
             _fail("plan.fields", f"{identifier}: parameters must be an object.")
         parameters = dict(step["parameters"])
         scientific_settings = parameters.pop("scientific_settings", None)
+        manual = parameters.pop("locus_reviews", None)
         panel_region = parameters.pop("panel_region", None)
         if panel_region is not None and (panel_region != "autosomes" or workflow not in {"dnp-call", "snp-call", "cpi", "cpin"}):
             _fail("plan.parameter", f"{identifier}: only calling and CPI panels can be declared autosomal.")
@@ -360,6 +362,23 @@ def validate_plan(document: object) -> dict:
                 _fail("plan.roles", f"{identifier}: inconsistent roles across trios.")
             selected = {"trios": trios, "popfreq": _path(inputs["popfreq"], f"{identifier} popfreq"),
                         "markers": _path(inputs["markers"], f"{identifier} markers") if inputs["markers"] is not None else None}
+        if manual is not None:
+            eligible = imported_table_ids(workflow, selected)
+            if not isinstance(manual, dict) or not manual or not set(manual) <= eligible:
+                _fail("plan.locus_review", f"{identifier}: select a count table used by this downstream step.")
+            cpi_scope = workflow in {"cpi", "cpin"}
+            if cpi_scope and (set(manual) != eligible or any(
+                    "step" in ref for family in selected.get("pairs", selected.get("trios", []))
+                    for role, ref in family.items() if role != "id")):
+                _fail("plan.locus_review", f"{identifier}: review the original count tables of all CPI participants.")
+            for sid, review in manual.items():
+                try:
+                    validate_review(review, samples[sid]["kind"][:3].upper(), allow_empty=cpi_scope)
+                except ValidationError as exc:
+                    _fail("plan.locus_review", str(exc))
+            if not any(review["loci"] for review in manual.values()):
+                _fail("plan.locus_review", f"{identifier}: the manual selection contains no loci.")
+            values["locus_reviews"] = manual
         if panel_region is not None:
             values["panel_region"] = panel_region
         if scientific_settings is not None:

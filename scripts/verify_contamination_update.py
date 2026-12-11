@@ -134,6 +134,8 @@ def check_bundled_run(run_dir: Path, layout: ProjectLayout, *, workflow: str = "
     ))}
     if "headerless-chr-pos-ref-alt" in engine.get("scientific_validation", {}).get("snp_panel_formats", []):
         required.add("lib/newpat_scientific/chromosomes.py")
+    if engine.get("manual_locus_review") == "table-step-v1":
+        required.add("lib/newpat_scientific/locus_review.py")
     if engine.get("desktop_scheduling") == "step-budget-v1":
         required.add("lib/newpat_scientific/desktop_scheduling.py")
     if engine.get("experimental_caller_overlap") == "fixed-grant-caller-overlap-v1":

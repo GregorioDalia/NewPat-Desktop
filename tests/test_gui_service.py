@@ -82,6 +82,54 @@ class GuiFixture(unittest.TestCase):
 
 
 class GuiPlanTests(GuiFixture):
+    def test_review_from_father_explicitly_filters_all_cpi_tables_and_leaves_other_modules_intact(self):
+        service = self.service()
+        draft = self.draft("tables", dnp=["cpi", "cpin", "contamination"])
+        for row in draft["samples"]:
+            path = Path(row["path"])
+            original = path.read_text()
+            next_row = original.splitlines()[1].replace("2\t3", "3\t4")
+            if row["id"] == "Plasma":
+                original = original.replace("chr1\t", "1\t")
+            path.write_text(original + next_row + "\n")
+        preview = service.plan_preview(draft)
+        source = {"preview_id": preview["preview_id"], "step": "dnp_cpi", "sample": "dnp_Father"}
+        page = service.call("plan.loci", {**source, "limit": 1})
+        original = {r["path"]: Path(r["path"]).read_bytes() for r in draft["samples"]}
+        selected = service.call("plan.review_loci", {**source, "source_sha256": page["source_sha256"],
+                                                      "loci": [page["rows"][0]["locus"]]})
+        rows = selected["locus_reviews"]["dnp_cpi"]
+        self.assertEqual(rows["dnp_Father"]["loci"], [["chr1", 2, 3]])
+        self.assertEqual(rows["dnp_Plasma"]["loci"], [["1", 2, 3]])
+        self.assertEqual([s["id"] for s in selected["steps"] if "locus_reviews" in s["parameters"]], ["dnp_cpi"])
+        self.assertNotIn("locus_reviews", draft)
+        self.assertEqual(original, {path: Path(path).read_bytes() for path in original})
+        with self.assertRaises(ValidationError):
+            service.plan_loci(preview["preview_id"], "dnp_cpi", "dnp_Child")
+        ready = {**draft, **{k: selected[k] for k in ("locus_reviews", "locus_review_families")}}
+        ready["families"]["cpi"][0]["id"] = "Another"
+        with self.assertRaisesRegex(ValidationError, "famiglie"):
+            service.plan_preview(ready)
+        undone = service.call("plan.review_loci", {**source, "preview_id": selected["preview_id"],
+                                                   "source_sha256": page["source_sha256"], "loci": []})
+        self.assertFalse(undone["locus_reviews"])
+        self.assertFalse(undone["locus_review_families"])
+
+    def test_cpi_review_pins_a_relative_table_even_when_the_selected_site_is_absent(self):
+        service = self.service()
+        draft = self.draft("tables", snp=["cpin"])
+        child = next(Path(r["path"]) for r in draft["samples"] if r["id"] == "Child")
+        child.write_text(child.read_text().replace("chr1\t2", "chr1\t3"))
+        preview = service.plan_preview(draft)
+        params = dict(preview_id=preview["preview_id"], step="snp_cpin", sample="snp_Father")
+        page = service.plan_loci(**params)
+        selected = service.plan_review_loci(**params, source_sha256=page["source_sha256"], loci=[["chr1", 2]])
+        self.assertEqual(selected["locus_reviews"]["snp_cpin"]["snp_Child"], {
+            "source_sha256": hashlib.sha256(child.read_bytes()).hexdigest(), "loci": []})
+        child.write_text(child.read_text().replace("chr1\t3", "chr1\t2"))
+        with self.assertRaisesRegex(ValidationError, "cambiata"):
+            service.plan_preview({**draft, **{k: selected[k] for k in ("locus_reviews", "locus_review_families")}})
+
     def test_preview_identifies_the_caller_with_incompatible_acquisition_settings(self):
         for workflow in ("snp-call", "dnp-call"):
             draft = self.draft("both")

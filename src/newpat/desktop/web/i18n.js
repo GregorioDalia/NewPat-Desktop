@@ -1,6 +1,19 @@
 /* UI translations never change scientific values, persisted keys or source files. */
 window.NewPatI18n = (() => {
 const strings = {
+ applyCpiLoci:['Applica a tutte le tabelle di questo CPI','Apply to all tables in this CPI'],
+ cpiLocusScope:['Le esclusioni si applicano ai campioni e alle famiglie di questo CPI.','Exclusions apply to the samples and families in this CPI.'],
+ fromPreviousCalls:['Nuova analisi dalle tabelle di calling','New analysis from calling tables'],
+ manualLoci:['Esclusione manuale dei loci','Manual locus exclusion'],
+ reviewCountTables:['Scegli tabella e analisi','Choose a table and analysis'],
+ manualLociScope:['Scegli il calcolo e la tabella in cui rivedere i loci. Prima di applicare le esclusioni vedrai quali campioni sono coinvolti.','Choose the calculation and the table to review. You will see which samples are affected before applying the selection.'],
+ noReviewTables:['Questa analisi non utilizza tabelle di calling già disponibili.','This analysis does not use any existing count tables.'],
+ markToExclude:['Spunta i loci da escludere. La tabella originale resta consultabile.','Tick the loci to exclude. The original table remains available.'],
+ excludedLoci:['loci esclusi','excluded loci'],excludeLocus:['Escludi locus','Exclude locus'],
+ retainedLoci:['loci mantenuti','loci retained'],
+ applyLocusSelection:['Applica selezione','Apply selection'],clearLocusSelections:['Rimuovi tutte le esclusioni','Clear all exclusions'],
+ locusSearch:['Cerca coordinate o alleli','Search coordinates or alleles'],
+ reviewSourceChanged:['La tabella è cambiata. Ripeti la selezione.','The table has changed. Review it again.'],
  "error.plan.snp-call.overlapping_reads":["SNPcall: due letture sovrapposte possono avere lo stesso identificativo (QNAME) alla stessa posizione. Nei parametri di SNPcall disattiva «Conta entrambe le letture sovrapposte» e imposta «Qualità minima delle basi» ad almeno 1.", "SNPcall: overlapping mates can share a read name (QNAME) at the same position. In the SNPcall settings, turn off “Count both overlapping reads” and set “Minimum base quality” to at least 1."],
  "error.plan.dnp-call.overlapping_reads":["DNPcall: due letture sovrapposte possono avere lo stesso identificativo (QNAME) alla stessa posizione. Nei parametri di DNPcall disattiva «Conta entrambe le letture sovrapposte» e imposta «Qualità minima delle basi» ad almeno 1.", "DNPcall: overlapping mates can share a read name (QNAME) at the same position. In the DNPcall settings, turn off “Count both overlapping reads” and set “Minimum base quality” to at least 1."],
  "error.update_confirmation":["Confermare l’installazione dell’aggiornamento verificato.", "Confirm installation of the verified update."],

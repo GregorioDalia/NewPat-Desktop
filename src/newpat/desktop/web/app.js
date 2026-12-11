@@ -620,7 +620,89 @@ function renderProfilePicker(){
  return `<div class="section-gap">${select(t('parameterProfile'),'parameter-profile',profileOptions(state.baseline),selected,'data-field="profileChoice"')}<p class="help">${t('profileScope')}</p><div class="actions">${button(t('applyProfile'),'apply-profile')}${button(t('saveAsProfile'),'new-profile',{},'','plus')}${selected?button(t('removeProfile'),'remove-profile',{name:selected},'quiet'):''}</div></div>`;
 }
 function renderParameters(){return `<h2>${t('parameters')}</h2>${renderProfilePicker()}${selectedModules().map(m=>`<details class="disclosure" open><summary>${moduleName(m)}</summary><div class="details-body">${m==='cpin'?`<p class="help">${t('postnatalSelectionHelp')}</p>`:''}${parameterRows(m)}</div></details>`).join('')}<details class="disclosure"><summary>${t('execution')}</summary><div class="details-body">${executionFields(state.draft.execution)}</div></details>`}
-function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${d.fetal_sex?`<p><b>${t('fetalSex')}</b> · ${esc(d.fetal_sex.id)}</p>`:''}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div><div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p></div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>`<li>${esc(moduleName(step.workflow||step.module))}${step.parameters?.marker_type?' · '+esc(step.parameters.marker_type):''}${step.inputs?.sample?' · '+esc(step.inputs.sample):''}</li>`).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
+let locusEditor=null;
+function locusLabel(key){return key[0]+':'+key.slice(1).join('–')}
+function reviewTargetLabel(target){
+ return [moduleName(target.module),target.marker,target.biological_id,target.name,...target.regions.map(r=>r==='autosomes'?t('regionAutosomes'):r.toUpperCase()),...target.families].filter(Boolean).join(' · ');
+}
+function reviewSelections(reviewsByStep,targets=[]){
+ return Object.entries(reviewsByStep||{}).flatMap(([step,reviews])=>Object.entries(reviews).map(([sample,review])=>{
+  const target=targets.find(item=>item.step===step&&item.sample===sample);
+  const title=target?reviewTargetLabel(target):step+' · '+sample;
+  const retained=Number.isInteger(review.retained)&&Number.isInteger(review.total)?` · ${t('retainedLoci')} ${review.retained}/${review.total}`:'';
+  return `<details class="disclosure"><summary>${esc(title)} · ${review.loci.length} ${t('excludedLoci')}${retained}</summary><p class="details-body">${review.loci.map(key=>esc(locusLabel(key))).join(', ')}</p></details>`;
+ })).join('');
+}
+function reviewControls(){
+ const selections=reviewSelections(state.draft.locus_reviews,state.preview?.reviewable_tables);
+ if(!selections&&!state.draft.samples.some(sample=>sample.kind.endsWith('-table')))return '';
+ return `<div class="review-block"><h3>${t('manualLoci')}</h3><p class="help">${t('manualLociScope')}</p>${selections}
+  <div class="actions">${button(t('reviewCountTables'),'review-tables')}${selections?button(t('clearLocusSelections'),'clear-locus-reviews',{},'quiet'):''}</div></div>`;
+}
+async function openReviewTargets(){
+ locusEditor=null;
+ const draft=state.draft,revision=draftRevision;
+ modal(t('reviewCountTables'),esc(t('loading')));
+ const generation=modalRevision;
+ const current=()=>draft===state.draft&&revision===draftRevision&&generation===modalRevision&&state.view==='new';
+ try{
+  const preview=state.preview||await rpc('plan.preview',{draft:submittedDraft()});
+  if(!current())return;
+  state.preview=preview;render();
+  const targets=preview.reviewable_tables||[];
+  const items=targets.map((target,index)=>button(reviewTargetLabel(target),'review-table',{index})).join('');
+  modal(t('reviewCountTables'),items?`<p class="help">${t('manualLociScope')}</p><div class="actions">${items}</div>`:empty(t('noReviewTables')));
+ }catch(error){if(current()){closeModal();throw error}}
+}
+async function loadLocusPage(editor,offset,query){
+ const sequence=++editor.sequence,generation=modalRevision;
+ const current=()=>editor===locusEditor&&sequence===editor.sequence&&generation===modalRevision&&
+  editor.draft===state.draft&&editor.revision===draftRevision&&state.view==='new';
+ try{
+  const page=await rpc('plan.loci',{preview_id:editor.preview,step:editor.target.step,sample:editor.target.sample,offset,query});
+  if(!current())return;
+  if(editor.digest&&editor.digest!==page.source_sha256)throw new Error(t('reviewSourceChanged'));
+  editor.digest=page.source_sha256;editor.page=page;editor.query=query;
+  const rows=page.rows.map((row,index)=>{
+   const key=JSON.stringify(row.locus),label=locusLabel(row.locus);
+   return `<tr><td><label><input type="checkbox" data-locus-index="${index}" aria-label="${esc(t('excludeLocus')+' '+label)}" ${editor.selected.has(key)?'checked':''}> ${esc(label)}</label></td>${['REF','ALT','N_REF','N_ALT','N_Other'].map(col=>`<td>${esc(row[col]??'—')}</td>`).join('')}</tr>`;
+  }).join('');
+  const pager=`<div class="actions">${offset?button(t('previous'),'review-page',{offset:Math.max(0,offset-page.limit)},'small'):''}${offset+page.rows.length<page.matched?button(t('next'),'review-page',{offset:offset+page.limit},'small'):''}</div>`;
+  const cpi=['cpi','cpin'].includes(editor.target.module);
+  const scope=cpi?state.preview.reviewable_tables.filter(t=>t.step===editor.target.step):[];
+  const scopeText=scope.length?`<p>${t('cpiLocusScope')} ${esc([...new Set(scope.flatMap(t=>t.families))].join(', '))} · ${esc(scope.map(t=>t.biological_id).join(', '))}</p>`:'';
+  modal(reviewTargetLabel(editor.target),`${scopeText}<p class="help">${t('markToExclude')}</p><div class="form-row">${input(t('locusSearch'),'locus-query',query)}${button(t('search'),'review-search')}</div>
+   <div class="table-scroll"><table class="table"><caption>${offset+(rows?1:0)}–${offset+page.rows.length} / ${page.matched}</caption><thead><tr><th>${t('excludeLocus')}</th><th>REF</th><th>ALT</th><th>N_REF</th><th>N_ALT</th><th>N_Other</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}
+   <p role="status" id="locus-count">${editor.selected.size} ${t('excludedLoci')}</p><p role="alert" id="locus-review-error"></p>`,
+   button(t(cpi?'applyCpiLoci':'applyLocusSelection'),'apply-loci',{},'primary'),'review-tables');
+ }catch(error){if(current()){if($('locus-review-error'))$('locus-review-error').textContent=humanError(error);else{closeModal();throw error}}}
+}
+async function editLoci(index){
+ const target=state.preview?.reviewable_tables?.[index];
+ if(!target)return;
+ const review=state.draft.locus_reviews?.[target.step]?.[target.sample];
+ const editor={target,draft:state.draft,revision:draftRevision,preview:state.preview.preview_id,digest:review?.source_sha256,
+  selected:new Map((review?.loci||[]).map(key=>[JSON.stringify(key),key])),sequence:0};
+ locusEditor=editor;
+ await loadLocusPage(editor,0,'');
+}
+async function applyLoci(){
+ const editor=locusEditor;
+ if(!editor?.page)return;
+ const generation=modalRevision,sequence=++editor.sequence;
+ const {step,sample}=editor.target;
+ const current=()=>editor===locusEditor&&editor.draft===state.draft&&editor.revision===draftRevision&&
+  generation===modalRevision&&sequence===editor.sequence&&state.view==='new';
+ try{
+  const preview=await rpc('plan.review_loci',{preview_id:editor.preview,step,sample,source_sha256:editor.digest,loci:[...editor.selected.values()]});
+  if(!current())return;
+  for(const key of ['locus_reviews','locus_review_families']){
+   if(Object.keys(preview[key]).length)state.draft[key]=preview[key];else delete state.draft[key];
+  }
+  invalidate();state.preview=preview;closeModal();render();
+ }catch(error){if(current())$('locus-review-error').textContent=humanError(error)}
+}
+function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${d.fetal_sex?`<p><b>${t('fetalSex')}</b> · ${esc(d.fetal_sex.id)}</p>`:''}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p></div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>`<li>${esc(moduleName(step.workflow||step.module))}${step.parameters?.marker_type?' · '+esc(step.parameters.marker_type):''}${step.inputs?.sample?' · '+esc(step.inputs.sample):''}</li>`).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
 function renderNew(){
  const d=state.draft,outcomes=selectedModules();
  const steps=['samples','analysis','parameters','review'].map((key,i)=>
@@ -863,6 +945,7 @@ function outcomePanel(entry,compact=false){
 function reportButton(){return button(t('exportReport'),'choose-report',{},'','file')}
 function renderResultsSummary(){
  const groups=state.overview?.modules||[];
+ const hasCounts=groups.some(group=>group.module.endsWith('-call')&&group.entries?.length);
  const cards=groups.map(group=>{
   const entries=group.entries||[],warnings=group.warnings||[];
   const available=entries.length||(!warnings.length&&(group.files||[]).some(file=>['table','pdf'].includes(file.kind)));
@@ -875,7 +958,7 @@ function renderResultsSummary(){
  }).join('');
  const missing=Object.keys(state.settings).filter(module=>!groups.some(group=>group.module===module));
  const additional=missing.map(module=>`<div class="section-title"><h3>${esc(moduleName(module))}</h3>${button(t('prepareAnalysis'),'prepare-module',{module},'small','plus')}</div>`).join('');
- return `<div class="section-title"><h2>${t('results')}</h2><div class="actions">${groups.some(group=>group.entries?.length)?reportButton():''}${button(t('downloadAll'),'export-run',{},'','download')}</div></div>${cards?`<div class="module-grid">${cards}</div>`:empty(t('noResults'))}${additional?`<details class="disclosure"><summary>${t('notRun')}</summary><div class="details-body">${additional}</div></details>`:''}${resultHelp()}`;
+ return `<div class="section-title"><h2>${t('results')}</h2><div class="actions">${hasCounts?button(t('fromPreviousCalls'),'choose-count-analysis',{},'small','plus'):''}${groups.some(group=>group.entries?.length)?reportButton():''}${button(t('downloadAll'),'export-run',{},'','download')}</div></div>${cards?`<div class="module-grid">${cards}</div>`:empty(t('noResults'))}${additional?`<details class="disclosure"><summary>${t('notRun')}</summary><div class="details-body">${additional}</div></details>`:''}${resultHelp()}`;
 }
 function shownColumns(table,all=false){if(all)return table.columns;const preferred=['chr','pos','pos1','pos2','REF','ALT','GT','N_REF','N_ALT','N_Other','contamination','Status','Paternity_Index','Mismatch','Child_support','GT_child','Genotype_combination','Paternity_status','CPI','Log10_CPI','log_CPI','Iteration','Min_child_reads','Through_min_child_reads','N_sites','Matching_sites','Mismatching_sites'];const selected=table.columns.filter(c=>preferred.includes(c.key));return selected.length?selected:table.columns.slice(0,8)}
 function rowLocus(row){
@@ -998,7 +1081,12 @@ function renderArchivedSettings(run){
   return `<div><dt>${esc(label)}</dt><dd>${esc(rendered)}</dd></div>`
  }).join('');
  const provenance=L.language==='it'?'Valori registrati per questo esperimento, conservati in sola lettura.':'Recorded values for this experiment, preserved as read only.';
- return `<div class="panel-body"><p class="help">${provenance}</p>${sections}${execution?`<details class="disclosure"><summary>${t('execution')} · ${t('readOnly')}</summary><div class="details-body"><dl class="detail-values">${execution}</dl></div></details>`:''}${!sections&&!execution?empty(t('noResults')):''}</div>`
+ const reviewTargets=Object.entries(run.locus_reviews||{}).flatMap(([step,reviews])=>Object.keys(reviews).map(sample=>{
+  const analysis=run.steps.find(s=>s.id===step),row=run.samples.find(s=>s.id===sample);
+  return {step,sample,module:analysis?.module||step,marker:analysis?.marker,biological_id:row?.biological_id||sample,
+   name:row?.filename,regions:[],families:[]};
+ }));
+ return reviewSelections(run.locus_reviews,reviewTargets)+`<div class="panel-body"><p class="help">${provenance}</p>${sections}${execution?`<details class="disclosure"><summary>${t('execution')} · ${t('readOnly')}</summary><div class="details-body"><dl class="detail-values">${execution}</dl></div></details>`:''}${!sections&&!execution?empty(t('noResults')):''}</div>`
 }
 function math(expr,label){return `<div class="formula"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block" aria-label="${esc(label)}"><mrow>${expr}</mrow></math></div>`}
 const mn=v=>`<mn>${v}</mn>`,mi=v=>`<mi>${v}</mi>`,mo=v=>`<mo>${esc(v)}</mo>`,sub=(v,s)=>`<msub>${mi(v)}<mtext>${s}</mtext></msub>`,frac=(a,b)=>`<mfrac><mrow>${a}</mrow><mrow>${b}</mrow></mfrac>`,power=(a,b)=>`<msup><mrow>${a}</mrow><mrow>${b}</mrow></msup>`,par=s=>mo('(')+s+mo(')');
@@ -1094,7 +1182,7 @@ function humanError(error){let message=String(error?.message||error||t('operatio
 function showError(error){const message=humanError(error);if(state.view==='new'){state.error=message;render()}else toast(message)}
 let modalRevision=0,reportCaptureController=null;
 function modal(title,body,footer='',backAction=''){modalRevision++;if(!$('modal-root').innerHTML)previousFocus=document.activeElement;$('modal-root').innerHTML=`<div class="modal-backdrop" data-action="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="dialog-title"><header class="modal-header"><h2 id="dialog-title">${esc(title)}</h2>${backAction?button(t('back'),backAction,{},'small','back'):button(t('close'),'close-modal',{},'small','close')}</header><div class="modal-body">${body}</div>${footer?`<footer class="modal-footer">${footer}</footer>`:''}</section></div>`;$('modal-root').querySelector('button')?.focus()}
-function closeModal(){modalRevision++;reportCaptureController?.abort();$('modal-root').innerHTML='';state.modalTable=null;previousFocus?.focus?.();previousFocus=null}
+function closeModal(){locusEditor=null;modalRevision++;reportCaptureController?.abort();$('modal-root').innerHTML='';state.modalTable=null;previousFocus?.focus?.();previousFocus=null}
 function reportSelection(){
  const field=$('report-cases');
  return Array.from(field.querySelectorAll('input[name="report-case"]'));
@@ -1313,6 +1401,16 @@ async function action(name,data,element){
  if(name==='add-cutoff'){const r=state.draft.resources[data.marker];r.cpi_cutoffs??=[];r.cpi_cutoffs.push({label:'Panel_'+(r.cpi_cutoffs.length+1),path:''});invalidate();render();return}
  if(name==='remove-cutoff'){state.draft.resources[data.marker].cpi_cutoffs.splice(Number(data.index),1);invalidate();render();return}
  if(name==='reset-param'){const target=data.scope==='defaults'?(state.preferences.scientific_settings[data.module]??={}):state.draft.scientific_settings[data.module];target[data.key]=state.settings[data.module].parameters[data.key].default;invalidate();render();return}
+ if(name==='choose-count-analysis'){
+  modal(t('fromPreviousCalls'),['cpi','cpin','contamination','fetal-sex'].map(module=>
+   button(moduleName(module),'prepare-module',{module,counts:'true'})).join(''));return;
+ }
+ if(name==='review-tables')return openReviewTargets();
+ if(name==='review-table')return editLoci(Number(data.index));
+ if(name==='review-page'&&locusEditor)return loadLocusPage(locusEditor,Number(data.offset),locusEditor.query);
+ if(name==='review-search'&&locusEditor)return loadLocusPage(locusEditor,0,$('locus-query').value);
+ if(name==='apply-loci')return applyLoci();
+ if(name==='clear-locus-reviews'){delete state.draft.locus_reviews;delete state.draft.locus_review_families;invalidate();render();return}
  if(name==='validate-plan'){state.error='';const revision=draftRevision,draft=state.draft;let result;try{result=await rpc('plan.preview',{draft:submittedDraft()})}catch(error){if(draft===state.draft&&revision===draftRevision)throw error;return}if(draft!==state.draft)return;if(revision!==draftRevision){toast(L.language==='it'?'La configurazione è cambiata. Verificala di nuovo.':'Configuration changed. Validate it again.');return}state.preview=result;render();return}
  if(name==='start-analysis'){
   const draft=state.draft,revision=draftRevision;
@@ -1409,10 +1507,14 @@ async function action(name,data,element){
  if(name==='run-igv'){const version=runLoadVersion;const selection=await rpc('run.igv',{run_id:state.runId,...(data.locus?{locus:data.locus}:{})});if(version!==runLoadVersion||state.view!=='archive')return;rememberPage();closeModal();state.igv={reference:selection.reference,tracks:selection.tracks,locus:selection.locus||'all',loaded:false,padResultLocus:!!data.locus};await navigate('igv',{remember:false});return action('igv-load',{})}
  if(name==='prepare-module'){
   const caller=data.module.endsWith('-call'),version=++draftLoadVersion,revision=draftRevision;
+  const origin=state.runId,dialog=modalRevision,fromCounts=data.counts==='true';
+  const current=()=>version===draftLoadVersion&&revision===draftRevision&&
+   (!fromCounts||dialog===modalRevision&&state.runId===origin&&state.view==='archive');
   let result;
-  try{result=await rpc(caller?'run.reuse':'run.prepare',{run_id:state.runId,...(caller?{}:{module:data.module})})}
-  catch(error){if(version===draftLoadVersion&&revision===draftRevision)throw error;return}
-  if(version!==draftLoadVersion||revision!==draftRevision)return;
+  try{result=await rpc(caller?'run.reuse':'run.prepare',{run_id:state.runId,...(caller?{}:{module:data.module,...(data.counts==='true'?{from_calling_tables:true}:{})})})}
+  catch(error){if(current())throw error;return}
+  if(!current())return;
+  if(fromCounts)closeModal();
   applyDraft(result);
   if(caller){
    delete state.draft.fetal_sex;state.draft.caller=data.module.startsWith('dnp')?'dnp':'snp';state.source='bam';
@@ -1428,7 +1530,7 @@ async function action(name,data,element){
      const samples=state.draft.samples.filter(row=>row.id===id);
      return samples.some(row=>row.kind==='snp-table')&&samples.filter(row=>row.kind==='dnp-table').length>=needed;
     });
-    if(ready)state.step=1;
+    if(ready||fetal?.regional&&fetalRoles(fetal).every(([role])=>fetalTableRow(role,fetal[role])))state.step=1;
    }
   }else state.step=1;
   return navigate('new');
@@ -1514,6 +1616,12 @@ async function action(name,data,element){
  if(name==='igv-save'){const snapshot=await window.NewPatIGV.exportSession(),sources=state.igv.loadedSources||state.igv;await rpc('igv.session.save',{session:{schema_version:1,reference:sources.reference,tracks:sources.tracks,locus:snapshot.locus||state.igv.locus,view:snapshot}});return}
 }
 function onValue(target){const value=target.type==='checkbox'?target.checked:target.value;
+ if(target.dataset.locusIndex!==undefined&&locusEditor?.page){
+  const key=locusEditor.page.rows[Number(target.dataset.locusIndex)].locus;
+  if(value)locusEditor.selected.set(JSON.stringify(key),key);else locusEditor.selected.delete(JSON.stringify(key));
+  ++locusEditor.sequence;
+  $('locus-count').textContent=locusEditor.selected.size+' '+t('excludedLoci');return;
+ }
  if(target.name==='report-case'){updateReportCount();return}
  if(target.dataset.referenceBuild)return chooseReferenceBuild(target.dataset.referenceBuild,value).catch(showError);
  if(target.dataset.referenceEntry)return selectReferenceEntry(target.dataset.referenceEntry,value).catch(showError);

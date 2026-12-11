@@ -36,6 +36,7 @@ from newpat_scientific.files import (
 from newpat_scientific.panels import read_dnp_list, read_position_panel, read_regional_panel, read_snp_positions
 from newpat_scientific.outputs import _artifact, _collect_outputs, _cpi_bindings, _cpin_bindings
 from newpat_scientific.plan import validate_plan
+from newpat_scientific.locus_review import cpi_loci, filter_counts, required_regions
 from newpat_scientific.snp import prepare_snp
 from newpat_scientific import progress
 from newpat_scientific.progress import observed_phase as phase
@@ -306,6 +307,24 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
             _atomic_json(directory / "request.json", request)
 
         with phase("preparation", workflow=step["workflow"], step=step["id"]):
+            if reviews := step["parameters"].get("locus_reviews"):
+                # The same registered sample can be used unfiltered by another step.
+                samples = samples.copy()
+                inputs_dir = directory / "inputs" / "locus-review"
+                inputs_dir.mkdir(parents=True)
+                evidence = {}
+                family_loci = cpi_loci(step)
+                for sid, review in reviews.items():
+                    source = Path(samples[sid]["path"])
+                    sample_dir = inputs_dir / sid
+                    sample_dir.mkdir()
+                    target = sample_dir / source.name  # Fetal Sex derives its sample label from the basename.
+                    evidence[sid] = filter_counts(source, samples[sid]["kind"][:3].upper(), review,
+                                                  destination=target, required_regions=required_regions(step, sid),
+                                                  family_loci=family_loci)
+                    samples[sid] = {**samples[sid], "path": str(target)}
+                record["locus_reviews"] = evidence
+                persist()
             if step["workflow"] == "dnp-call":
                 request.update({"panel": step["inputs"]["panel"],
                                 "samples": [{"path": samples[identifier]["path"],

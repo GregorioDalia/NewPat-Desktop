@@ -29,7 +29,7 @@ SCRIPT_PATHS = {
     "fetal-sex": "vendor/NEWPAT/Fetal_sex/Fetal_sex.R",
 }
 PREPARATION_FILES = (
-    "__init__.py", "errors.py", "chromosomes.py", "panels.py", "files.py", "contamination.py", "snp.py", "dnp.py", "cpi.py",
+    "__init__.py", "errors.py", "chromosomes.py", "locus_review.py", "panels.py", "files.py", "contamination.py", "snp.py", "dnp.py", "cpi.py",
     "catalog.py", "plan.py", "executor.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "performance.py",
     "scratch.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R",
     "parallel.py", "parallel.R", "plots.R", "snp_summary.py", "snp_parallel.py", "caller_budget.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "settings_data.json",
@@ -136,6 +136,7 @@ def verify_bundle(bundle_root: Path) -> dict:
         },
         "workflows": workflows,
         "workflow_interfaces": WORKFLOW_INTERFACES.copy(),
+        "manual_locus_review": "table-step-v1",
         "desktop_scheduling": "step-budget-v1",
         "experimental_caller_overlap": "fixed-grant-caller-overlap-v1",
         "scientific_validation": {

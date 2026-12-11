@@ -844,6 +844,33 @@ def test_archive_filters_revalidate_workflow_state_without_run_metadata_change(a
     assert store.list_runs(status="succeeded", marker="DNP")["total"] == 1
 
 
+def test_archive_shows_applied_loci_only_while_the_engine_inventory_matches_its_receipt(archive):
+    from newpat.experiments.result_receipts import receipt_database, record_receipt
+    run = make_run(archive, "dnp-contamination")
+    metadata = json.loads((run / "run.json").read_text())
+    metadata.update(result_receipt=1, run_id="reviewed-run")
+    write_json(run / "run.json", metadata)
+    workflow_root = run / "output/workflow"
+    relative = "steps/contamination/output/Summary.txt"
+    table(workflow_root / relative, ["Sample", "N_sites"], [["A", 2]])
+    review = {"A": {"source_sha256": "a" * 64, "filtered_sha256": "b" * 64,
+                    "loci": [["chr1", 10, 11]], "total": 3, "retained": 2}}
+    state = {"schema_version": 1, "interface": "workflow-plan-execution-v2", "status": "succeeded", "steps": [
+        {"id": "dnp", "workflow": "dnp-call", "status": "succeeded"},
+        {"id": "contamination", "workflow": "contamination", "status": "succeeded", "locus_reviews": review,
+         "artifacts": {"summary": artifact(workflow_root, relative)}}]}
+    state_file = workflow_root / "workflow-state.json"
+    write_json(state_file, state)
+    store = ResultsStore(archive, data_dir=archive.parent)
+    record_receipt(receipt_database(archive.parent), run, metadata)
+    assert store.get_run("example")["locus_reviews"] == {"contamination": review}
+    review["A"]["loci"] = [["chr1", 20, 21]]
+    write_json(state_file, state)
+    changed = store.get_run("example")
+    assert any(w["code"] == "archive.integrity" for w in changed["warnings"])
+    assert "locus_reviews" not in changed
+
+
 def test_archive_filtered_card_uses_the_observation_that_selected_it(archive):
     run = make_run(archive)
     metadata = json.loads((run / "run.json").read_text(encoding="utf-8"))

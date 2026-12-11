@@ -1444,6 +1444,12 @@ class ResultsStore:
         record = self._run_record(run_id, context)
         record["integrity_required"] = context["metadata"].get("result_receipt") == 1
         record["warnings"].extend(self._integrity_warnings(context, record["status"]))
+        # Read applied selections from the engine inventory covered by the local receipt.
+        if record["integrity_required"] and not any(w.get("code") == "archive.integrity" for w in record["warnings"]):
+            reviews = {step["id"]: step["locus_reviews"] for document, _, _ in context["documents"]
+                       for step in document.get("steps", []) if step.get("status") == "succeeded" and step.get("locus_reviews")}
+            if reviews:
+                record["locus_reviews"] = reviews
         _, families = self._artifact_index(context)
         settings = []
         dnp_acquisitions = []
@@ -1569,7 +1575,7 @@ class ResultsStore:
             if entry["canonical"] and eligible(entry, entry["name"]):
                 path = _scoped(context["run"], entry["relative_path"], file=True)
                 self.verify_count_table(path, entry.get("recorded_sha256"))
-                yield entry["marker"], entry["sample_id"], path
+                yield entry, path
 
     def require_count_table(self, path):
         if not path.is_file():

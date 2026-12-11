@@ -401,6 +401,8 @@ class DockerComposeRunner:
             )
             if valid:
                 files = preparation["file_sha256"]
+                if description.get("manual_locus_review") == "table-step-v1":
+                    required_preparation.add("lib/newpat_scientific/locus_review.py")
                 if description.get("desktop_scheduling") == "step-budget-v1":
                     required_preparation.add("lib/newpat_scientific/desktop_scheduling.py")
                 if description.get("experimental_caller_overlap") == CALLER_OVERLAP_INTERFACE:

@@ -82,6 +82,7 @@ NATIVE_FILES = IMAGE_NOTICES | NATIVE_SUITE_SUPPORT | {
     "src/newpat/experiments/transport.py", "src/newpat/experiments/runner.py",
 }
 NATIVE_PREFIXES = ("docker/scientific-runtime/", "scientific/", "src/newpat_scientific/",
+                   "examples/synthetic-trio/counts/", "examples/synthetic-trio/frequencies/", "examples/synthetic-trio/panels/",
                    "tests/fixtures/", "tests/test_native_r_", "installer/macos/")
 
 

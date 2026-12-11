@@ -542,6 +542,27 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         if mode == "regional":
             check(preview["steps"][0]["parameters"]["region_markers"] == {"autosomes": "SNP", "x": "DNP", "y": "DNP"},
                   "The regional import preserves SNP autosomes and DNP X and Y in the validated plan")
+            page.locator('[data-action="review-tables"]').click()
+            page.get_by_role("button", name=re.compile("Maternal-Y-DNP")).click()
+            rows = page.locator("[data-locus-index]")
+            rows.first.wait_for()
+            for box in rows.all():
+                box.check()
+            page.locator('[data-action="apply-loci"]').click()
+            page.locator("#locus-review-error").get_by_text(re.compile("nessun locus disponibile per Y")).wait_for()
+            check(not probe.evaluate("NewPatApp.state.draft.locus_reviews"),
+                  "An empty Y panel cannot replace a zero-coverage measurement or commit an invalid draft")
+            rows.last.uncheck()
+            removed = rows.count() - 1
+            page.locator('[data-action="apply-loci"]').click()
+            probe.wait("Boolean(NewPatApp.state.draft.locus_reviews)")
+            checked = probe.evaluate("NewPatApp.state.preview.steps[0].parameters.locus_reviews")
+            check(sum(len(choice["loci"]) for choice in checked.values()) == removed
+                  and page.locator('[role="dialog"]').count() == 0,
+                  "The real desktop confirms the DNP coordinates actually excluded from fetal sex")
+            page.locator('[data-action="clear-locus-reviews"]').click()
+            check(not probe.evaluate("NewPatApp.state.draft.locus_reviews"),
+                  "Clearing exclusions restores the ordinary draft")
             page.locator('[role="tab"][data-index="1"]').click()
             page.locator("#fetal-table-layout").select_option("combined")
             check(not probe.evaluate("NewPatApp.state.draft.fetal_sex.y"),

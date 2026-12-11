@@ -1,5 +1,7 @@
 """Maternal count tables belong to one sample in preview and archive reuse."""
 from copy import deepcopy
+import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -279,6 +281,43 @@ def test_three_regional_panels_dispatch_and_reopen(tmp_path, autosomes, x, y):
     for repeated in (service.run_reuse(run.name), service.run_prepare(run.name, "fetal-sex")):
         assert repeated["fetal_sex"] == draft["fetal_sex"]
         assert prepare_analysis(repeated, layout).preview["steps"] == prepared.preview["steps"]
+
+    # Archive all three caller outputs with their actual native basenames, often identical.
+    # Rerunning from these tables must preserve their producer-to-region assignments.
+    metadata_file = run / "run.json"
+    metadata = json.loads(metadata_file.read_text())
+    metadata["status"] = "succeeded"
+    metadata_file.write_text(json.dumps(metadata))
+    archive = run / "output/workflow"
+    observed, original_paths = [], {}
+    for role, chrom in (("y", "chrY"), ("x", "chrX"), ("autosomes", "chr1")):
+        ref = consumer["inputs"][role]
+        marker = markers[role]
+        filename = "SNPcall_output.txt" if marker == "SNP" else "individual_outputs/full_output_sample_0001.txt"
+        relative = f"steps/{ref['step']}/output/{filename}"
+        path = archive / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        positions, alleles = ("pos", "2\tC\tA") if marker == "SNP" else ("pos1\tpos2", "2\t3\tCG\tAT")
+        path.write_text(f"chr\t{positions}\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\n"
+                        f"{chrom}\t{alleles}\t98\t2\t0\t100\n")
+        original_paths[role] = str(path)
+        artifact = {"path": relative, "sample": "Mother", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        record = {"id": ref["step"], "workflow": marker.lower() + "-call", "status": "succeeded",
+                  "artifacts": {ref["output"]: [artifact]}}
+        if marker == "SNP":
+            record["sample_mapping"] = {"sample": "Mother", "mode": "bam",
+                "path": metadata["parameters"]["sample_mapping"][0]["container_path"]}
+        observed.append(record)
+    observed.append({"id": consumer["id"], "workflow": "fetal-sex", "status": "succeeded"})
+    (archive / "workflow-state.json").write_text(json.dumps({"schema_version": 1, "status": "succeeded",
+        "interface": "workflow-plan-execution-v2", "steps": observed}))
+    next_draft = service.run_prepare(run.name, "fetal-sex", from_calling_tables=True)
+    assert next_draft["caller"] == "tables"
+    assert next_draft["fetal_sex"] == {"id": "Mother", "source": "sample-tables", "regional": True, **original_paths}
+    reviewed = prepare_analysis(next_draft, layout).preview
+    assert [s["workflow"] for s in reviewed["steps"]] == ["fetal-sex"]
+    assert {t["regions"][0]: t["marker"] for t in reviewed["reviewable_tables"]} == markers
+    assert {r["fetal_sex_role"]: r["original_path"] for r in reviewed["samples"]} == original_paths
 
     # A regional list reused in the wrong slot is rejected before planning acquisition.
     x_panel = Path(panels["x"]["path"])
