@@ -246,6 +246,7 @@ src/newpat/desktop/references.py
 src/newpat/desktop/report_bundle.py
 src/newpat/desktop/report_charts.py
 src/newpat/desktop/report_igv.py
+src/newpat/desktop/result_tables.py
 src/newpat/desktop/results.py
 src/newpat/desktop/server.py
 src/newpat/desktop/service.py
