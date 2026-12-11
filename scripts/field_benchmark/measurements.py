@@ -438,7 +438,10 @@ def caller_schedule_evidence(run, state, fixed, overlap, *, experimental):
         phases[step["id"]] = {"r_workers_planned_max": max(counts), "acquisition_workers": acquisition["workers"],
                               "acquisition_observed_max": observed}
     decision = "ordinary" if not experimental else "admitted" if grants else "fallback"
-    evidence = {"decision": decision, "allocations": grants, "phases": phases}
+    metrics = _json(run / "parallel/caller-metrics.json")
+    peak = metrics.get("memory_peak_bytes") if metrics.get("scope") == "engine-cgroup-at-plan-completion" else None
+    evidence = {"decision": decision, "allocations": grants, "phases": phases,
+                "cgroup_peak_mib": peak / 2**20 if type(peak) is int and 0 < peak < 2**63 else None}
     record = run / "parallel/caller-admission/decision.json"
     if record.is_file():
         admission = json.loads(record.read_bytes())

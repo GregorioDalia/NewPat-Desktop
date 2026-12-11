@@ -250,7 +250,8 @@ class BundledRunnerTests(unittest.TestCase):
             ("1", True, True, True), ("0", True, True, False),
             ("1", False, True, False), ("1", True, False, False),
         ):
-            with self.subTest(enabled=enabled, supported=supported, mixed=mixed), patch.dict("os.environ", {flag: enabled}):
+            with self.subTest(enabled=enabled, supported=supported, mixed=mixed), patch.dict(
+                    "os.environ", {flag: enabled, "NEWPAT_CALLER_BENCHMARK": "1"}):
                 description = self.plan_metadata()
                 description["plan_execution"]["workflows"] = list(description["workflows"])
                 if supported:
@@ -264,6 +265,7 @@ class BundledRunnerTests(unittest.TestCase):
                 with redirect_stdout(self.stdout), patch.object(self.runner, "_capture", side_effect=self.captured(description)), context:
                     environment = json.loads((run / "work/engine-compose.json").read_text())["services"]["scientific"]["environment"]
                 self.assertEqual(environment.get(flag), "1" if expected else None)
+                self.assertEqual(environment.get("NEWPAT_CALLER_BENCHMARK"), "1" if mixed and supported else None)
                 self.assertEqual("pianificazione ordinaria" in (run / "execution.log").read_text(),
                                  enabled == "1" and mixed and not supported)
 

@@ -3,13 +3,17 @@
 import argparse
 import re
 import stat
+import subprocess
 import tempfile
+import tomllib
 import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RUNNER = HERE.parent / "field_benchmark"
-DRIVERS = ("field_benchmark.py", "measurements.py", "synthetic.py", "downstream.py", "caller_comparison.py")
+PROJECT = HERE.parents[1] / "pyproject.toml"
+DRIVERS = ("field_benchmark.py", "measurements.py", "synthetic.py", "downstream.py", "caller_comparison.py",
+           "kit_identity.py")
 LAUNCHERS = ("LEGGIMI.txt", "Avvia-Collaudo-Mac.command", "Avvia-Collaudo-Windows.cmd",
              "avvio.py", "avvia_kit.py", "avvio_windows.ps1", "Confronto-caller.txt")
 
@@ -23,9 +27,12 @@ def member(name):
     return entry
 
 
-def build(output, source_commit=None):
-    if source_commit is not None and not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+def build(output, source_commit):
+    if not isinstance(source_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", source_commit):
         raise ValueError("source-commit must be a full hexadecimal Git commit")
+    version = tomllib.loads(PROJECT.read_text(encoding="utf-8"))["project"]["version"]
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Unexpected project version")
     files = {name: HERE / name for name in LAUNCHERS}
     for name in DRIVERS:
         files["field_benchmark/" + name] = RUNNER / name
@@ -38,8 +45,8 @@ def build(output, source_commit=None):
                 if name.endswith((".ps1", ".cmd")):
                     data = data.replace(b"\n", b"\r\n")
                 archive.writestr(member(name), data)
-            if source_commit:
-                archive.writestr(member("source-commit.txt"), source_commit + "\n")
+            archive.writestr(member("source-version.txt"), version + "\n")
+            archive.writestr(member("source-commit.txt"), source_commit + "\n")
         with zipfile.ZipFile(stage) as archive:
             if archive.testzip() is not None:
                 raise ValueError("Checksum error in generated kit")
@@ -52,6 +59,9 @@ def build(output, source_commit=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--source-commit", help="Require this exact installed build on both test machines.")
+    parser.add_argument("--source-commit", help="Verify that the checked-out commit matches the installer build.")
     args = parser.parse_args()
-    build(args.output, args.source_commit)
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
+    if args.source_commit is not None and args.source_commit != head:
+        parser.error("The checkout does not match the requested installer commit.")
+    build(args.output, head)

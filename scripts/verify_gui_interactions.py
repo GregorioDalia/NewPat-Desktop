@@ -146,7 +146,11 @@ def prepare_fixture(directory):
     job.log("UI verification fixture: no scientific calculation is running.")
     service.jobs._jobs[job.id] = job
     run = layout.runs_dir / "archived-ui-fixture"
+    write_json(run / "work/dnp-pileup.json", {"parallel": {"workers": 2, "planned_workers": 3,
+               "observed_max_processes": 1, "reason": "acquisition-memory-budget"}})
     write_json(run / "run.json", {"schema_version": 1, "workflow": "dnp-call", "status": "interrupted",
+               "resource_budget": {"cpu_limit": 4, "worker_ceiling": 4, "memory_capacity_mib": 4096,
+                                   "memory_budget_mib": 3276},
                "run_name": "Esperimento interrotto · verifica UI", "started_at": "2026-11-15T10:00:00Z",
                "finished_at": "2026-11-15T10:01:00Z", "source": {"newpat_version": __version__},
                "parameters": {"marker_type": "DNP", "sample_mapping": [{"sample_id": "Synthetic",
@@ -1095,6 +1099,17 @@ def run_verification(report_path, executable):
                 page.locator('[data-action="navigate"][data-view="archive"]').click()
                 page.locator('[data-action="open-run"][data-id="archived-ui-fixture"]').click()
                 page.wait_for_selector('[data-action="reuse-run"]')
+                page.locator('[data-tab="parameters"]').click()
+                page.locator('[data-action="phase-resources"]').click()
+                details = page.locator('[role="dialog"] .phase-resources')
+                cells = details.locator("tbody tr").first
+                cells.wait_for()
+                check(cells.locator("td").nth(1).inner_text() == "2"
+                      and cells.locator("td").nth(2).inner_text().startswith("1")
+                      and "memoria" in cells.inner_text() and "4 CPU" in page.locator('[role="dialog"]').inner_text(),
+                      "Archived resource details distinguish grants, reasons and observed samtools activity")
+                page.locator('[role="dialog"] [data-action="close-modal"]').click()
+                page.locator('[data-tab="results"]').click()
                 page.locator('[role="tab"][data-module="dnp-call|DNP"]').click()
                 check(page.locator('.outcome-panel [data-outcome-value]').inner_text() == "Analisi incompleta",
                       "An interrupted call with a partial site table does not appear complete")

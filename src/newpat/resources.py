@@ -200,14 +200,18 @@ _MIN_VM_MEMORY_MIB = 128
 
 
 def suggested_resources(host: dict, *, vm_running: bool = False) -> dict:
-    """Size a guest once, retaining half the memory basis and one logical CPU for the host."""
+    """Keep host headroom without subtracting a CPU twice on constrained hosts."""
     memory = _minimum_known(host.get("memory_mib"), host.get("effective_memory_mib"))
     if not vm_running:
         memory = _minimum_known(memory, host.get("available_memory_mib"))
-    cpus = _minimum_known(host.get("cpus"), host.get("effective_cpus"))
+    logical = _minimum_known(host.get("cpus"))
+    cpus = _minimum_known(logical, host.get("effective_cpus"))
+    if cpus:
+        # A quota or affinity restriction may already leave room on the host.
+        cpus = max(1, math.floor(min(cpus, (logical or cpus) - 1)))
     assigned = int(memory) // 2 if memory is not None else 0
     return {"memory_mib": assigned if assigned >= _MIN_VM_MEMORY_MIB else None,
-            "cpus": max(1, math.floor(cpus) - 1) if cpus else None}
+            "cpus": cpus or None}
 
 
 def fixed_execution_budget(snapshot: dict, options=None) -> dict:
@@ -507,6 +511,10 @@ class ResourceManager:
             raise ValidationError("La configurazione WSL è disponibile solo da Windows.")
         executable = Path(os.environ.get("WINDIR", "C:\\Windows")) / "System32" / "wsl.exe"
         return _run([str(executable), *arguments], timeout=180 if "--shutdown" in arguments else 30)
+
+    def wsl_distribution_running(self) -> bool:
+        return self.backend == "wsl" and any(name.casefold() == self.transport.distro.casefold()
+                                            for name in self._running())
 
     def _running(self) -> tuple[str, ...]:
         if self.backend == "wsl":

@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -18,11 +19,72 @@ def load(name):
     return module
 
 
-launch = load("avvio")
+with patch.object(sys, "path", list(sys.path)):
+    launch = load("avvio")
 builder = load("build")
 
 
 class FieldKitTests(unittest.TestCase):
+    def test_extracted_kit_checks_exact_version_and_commit_on_both_platforms(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "pyproject.toml"
+            project.write_text('[project]\nversion = "1.0.1"\n', encoding="utf-8")
+            kit = root / "field kit.zip"
+            with patch.object(builder, "PROJECT", project):
+                builder.build(kit, "d" * 40)
+            with zipfile.ZipFile(kit) as z:
+                z.extractall(root)
+            self.assertEqual((root / "source-version.txt").read_text().strip(), "1.0.1")
+            dist = root / "application/.distribution"
+            dist.mkdir(parents=True)
+            for name in ("installer-manifest.json", "macos-manifest.json"):
+                (dist / name).write_text(json.dumps({"version": "1.0.1", "source_commit": "d" * 40,
+                                                     "architecture": "arm64"}))
+            # Use only the files in the ZIP, as in the embedded interpreter.
+            check = """
+import json, platform, sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd()))
+import avvia_kit, avvio, field_benchmark
+platform.machine = lambda: 'arm64'
+app = Path('application')
+for system in ('win32', 'darwin'):
+    sys.platform = system
+    path = field_benchmark.manifest_path(app)
+    original = avvio.read_identity(app)
+    assert original == field_benchmark.read_identity(Path.cwd(), app)
+    for bad in ({'version':'1.0.0'}, {'source_commit':'c'*40}):
+        path.write_text(json.dumps({**original, **bad}))
+        try:
+            avvio.read_identity(app)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('Mismatched installed package accepted')
+    path.write_text(json.dumps(original))
+for name in ('source-version.txt', 'source-commit.txt'):
+    stamp = Path(name)
+    data = stamp.read_bytes()
+    stamp.unlink()
+    try:
+        avvio.read_identity(app)
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError('Unbound kit accepted')
+    stamp.write_bytes(data)
+"""
+            subprocess.run([sys.executable, "-I", "-B", "-c", check], cwd=root, check=True)
+
+    def test_builder_never_emits_an_unbound_kit(self):
+        with TemporaryDirectory() as tmp:
+            output = Path(tmp) / "kit.zip"
+            for commit in (None, "", "a" * 39, "g" * 40):
+                with self.assertRaises(ValueError):
+                    builder.build(output, commit)
+            self.assertFalse(output.exists())
+
     def test_archive_contains_only_kit_and_driver_with_cross_platform_permissions(self):
         with TemporaryDirectory() as tmp:
             directory = Path(tmp)
@@ -37,7 +99,7 @@ class FieldKitTests(unittest.TestCase):
                 builder.build(kit, "a" * 40)
             with zipfile.ZipFile(kit) as z:
                 drivers = {"field_benchmark/" + name for name in builder.DRIVERS}
-                self.assertEqual(set(z.namelist()), set(builder.LAUNCHERS) | drivers | {"source-commit.txt"})
+                self.assertEqual(set(z.namelist()), set(builder.LAUNCHERS) | drivers | {"source-commit.txt", "source-version.txt"})
                 cmd = z.getinfo("Avvia-Collaudo-Mac.command")
                 self.assertEqual(cmd.create_system, 3)
                 self.assertEqual(cmd.external_attr >> 16 & 0o777, 0o755)
@@ -52,8 +114,9 @@ class FieldKitTests(unittest.TestCase):
             dist = project / ".distribution"
             dist.mkdir(parents=True)
             (dist / "installer-manifest.json").write_text(json.dumps({
-                "version": launch.VERSION, "source_commit": "b" * 40}))
+                "version": "1.0.0", "source_commit": "b" * 40}))
             (root / "source-commit.txt").write_text("b" * 40)
+            (root / "source-version.txt").write_text("1.0.0")
             (root / "field_benchmark").mkdir()
             driver = root / "field_benchmark/field_benchmark.py"
             driver.write_text("pass\n")
@@ -82,8 +145,9 @@ class FieldKitTests(unittest.TestCase):
             dist = app / ".distribution"
             dist.mkdir(parents=True)
             (dist / "macos-manifest.json").write_text(json.dumps({
-                "version": launch.VERSION, "source_commit": "c" * 40, "architecture": "arm64"}))
+                "version": "1.0.0", "source_commit": "c" * 40, "architecture": "arm64"}))
             (root / "source-commit.txt").write_text("c" * 40)
+            (root / "source-version.txt").write_text("1.0.0")
             (root / "field_benchmark").mkdir()
             (root / "field_benchmark/field_benchmark.py").touch()
             inputs = root / "Downloads" / "FileSapienzaTest"
@@ -93,7 +157,7 @@ class FieldKitTests(unittest.TestCase):
             dnp = inputs / "DNPs_list_newpat_.txt"
             for path in (bam, reference, dnp):
                 path.touch()
-            with (patch.object(sys, "platform", "darwin"), patch.object(launch.platform, "machine", return_value="arm64"),
+            with (patch.object(sys, "platform", "darwin"), patch.object(launch.kit_identity.platform, "machine", return_value="arm64"),
                   patch.object(launch, "KIT", root), patch.object(Path, "home", return_value=root),
                   patch.object(launch, "select_file", side_effect=AssertionError),
                   patch("builtins.input", side_effect=AssertionError),

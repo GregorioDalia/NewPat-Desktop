@@ -241,6 +241,17 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  check(app.submittedDraft().scientific_settings['fetal-sex'].b_female_max===0.07,'Applying the profile clears pending edits');
  handlers['run.reuse']=savedReuse;app.state.baseline.parameter_profiles=savedProfiles;
  env.NewPatI18n.setLanguage('it');
+ const savedResources=handlers['resources.get'];
+ let finishResources;
+ handlers['resources.get']=()=>new Promise(resolve=>{finishResources=resolve});
+ const opening=app.action('new-experiment',{});
+ await tick();
+ const firstForm=element('main').innerHTML;
+ app.onValue({dataset:{draft:'name'},type:'text',value:'Typing while CPU and RAM load'});
+ finishResources(savedResources());await opening;
+ check(app.state.draft.name==='Typing while CPU and RAM load'&&element('main').innerHTML===firstForm,
+       'A delayed resource snapshot leaves the sample form in place while the user is typing');
+ handlers['resources.get']=savedResources;
  await app.action('new-experiment',{});
  const pickBuild=(scope,value)=>app.onValue({dataset:{referenceBuild:scope},type:'select-one',value});
  const pickEntry=(scope,value)=>app.onValue({dataset:{referenceEntry:scope},type:'select-one',value});
@@ -412,6 +423,21 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  env.NewPatI18n.setLanguage('it');
  delete app.state.run.dnp_worker_reductions;
  delete app.state.run.dnp_acquisitions;
+ handlers['runs.resources']=()=>({budget:{cpu_limit:2.5,worker_ceiling:2},incomplete:true,
+  phases:[{step:'<step>',phase:'dnp-blocks',reason:'workload-memory-budget',kind:'tasks',workers:2,observed:1,lower_bound:true}]});
+ await app.action('run-tab',{tab:'parameters'});
+ check(app.renderRun().includes('data-action="phase-resources"')&&!requests.some(r=>r.method==='runs.resources'),
+       'Archive does not open worker logs before resource details are requested');
+ for(const [lang,heading,lower] of [['it','Risorse per fase','Almeno 1'],['en','Resources by phase','At least 1']]){
+  env.NewPatI18n.setLanguage(lang);
+  await app.action('phase-resources',{});
+  const body=element('modal-root').innerHTML;
+  check(body.includes(heading)&&body.includes(lower)&&body.includes('&lt;step&gt;')&&!body.includes('<step>'),
+        'Phase dialog localizes lower bounds and escapes untrusted labels '+lang);
+  await app.action('close-modal',{});
+ }
+ env.NewPatI18n.setLanguage('it');
+ await app.action('run-tab',{tab:'results'});
  const reportChoices=[
   {id:'a',label:'Prenatal CPI · DNP · Family 1',module:'cpi',marker:'DNP',file_id:'cpi-summary',row_number:0},
   {id:'b',label:'Postnatal CPI · SNP · Family <2>',module:'cpin',marker:'SNP',file_id:'other-summary',row_number:7}

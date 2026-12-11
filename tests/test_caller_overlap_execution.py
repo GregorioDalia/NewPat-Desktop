@@ -159,7 +159,10 @@ def result(process, run):
 def test_shared_budget_join_and_consumer_identity(experiment, dnp_parallel):
     plan, run, markers, start = experiment
     plan["steps"][0]["parameters"]["parallel"] = dnp_parallel
-    state = result(start(cpus=3, mode="rendezvous"), run)
+    state = result(start(cpus=3, mode="rendezvous", overrides={"NEWPAT_CALLER_BENCHMARK": "1"}), run)
+    metrics = json.loads((run / "parallel/caller-metrics.json").read_bytes())
+    assert metrics["scope"] == "engine-cgroup-at-plan-completion"
+    assert metrics["memory_peak_bytes"] is None or metrics["memory_peak_bytes"] > 0
     assert state["status"] == "succeeded", state
     assert [s["status"] for s in state["steps"]] == ["succeeded"] * 4
     observed = {p.stem: json.loads(p.read_text()) for p in markers.glob("*.json")}

@@ -876,14 +876,13 @@ async function refreshJobLog(job){
  }
 }
 function dnaLoader(){return `<div class="dna-loader helix ${state.motion?'':'paused'}" aria-hidden="true">${Array.from({length:10},(_,i)=>`<span class="dna-rung" style="--rung:${i}"></span>`).join('')}</div>`}
-function dnpAcquisitionMarkup(decisions,showAll=false,reductions=[]){
- const english=L.language==='en';
- const methods={
-  'sequential-scan':['Lettura sequenziale dei BAM','Sequential BAM scan'],
-  'private-target-index':['Lettura per cromosoma con indici temporanei creati dai BAM di questo esperimento','Chromosome-by-chromosome access using temporary indices built from this experiment’s BAMs'],
-  'private-target-scan':['Lettura sequenziale delle regioni selezionate per il pannello','Sequential scan of reads selected for the panel']
- };
- const reasons={
+const workerReasons={
+  'workload-memory-budget':['La stima di memoria limita il numero di processi.','Estimated memory use limits the worker count.'],
+  'workload-memory-unavailable':['Memoria richiesta non stimabile.','Memory requirements could not be estimated.'],
+  'workload-exceeds-budget-serial':['La memoria stimata supera quella assegnata. Esecuzione seriale.','Estimated memory exceeds the allocation. Running serially.'],
+  'shared-budget-child':['Questa attività è già parte di un gruppo parallelo.','This task is already running inside a parallel group.'],
+  'fixed-capacity-task-budget':['Il piano tiene conto dei limiti assegnati e delle attività disponibili.','The plan accounts for the allocation and available tasks.'],
+  'memory-budget':['La memoria disponibile limita il numero di processi.','Available memory limits the worker count.'],
   'task-count':['Il numero di attività indipendenti disponibili limita i processi utilizzabili.','The number of independent tasks limits the workers the phase can use.'],
   'global-cap':['È stato raggiunto il limite complessivo dei processi per l’esperimento.','The experiment’s overall worker limit was reached.'],
   'requested-serial':['L’esperimento è stato avviato in modalità seriale.','The experiment was started in serial mode.'],
@@ -900,6 +899,47 @@ function dnpAcquisitionMarkup(decisions,showAll=false,reductions=[]){
   'overlap-check-unavailable':['Per preservare la correzione delle sovrapposizioni tra letture appaiate, il motore le elabora insieme quando non può verificare che sia possibile suddividerle per cromosoma.','The engine processes paired reads together to preserve overlap correction when it cannot verify that splitting them by chromosome is safe.'],
   'target-index-unavailable':['Non è stato possibile preparare gli indici temporanei delle regioni del pannello.','The temporary indices for the panel regions could not be prepared.']
  };
+const phaseNames={
+ 'Analisi':['Analisi','Analysis'],'Campioni SNP':['Campioni SNP','SNP samples'],
+ 'DNPcall e SNPcall':['DNPcall e SNPcall','DNPcall and SNPcall'],
+ 'dnp-blocks':['Blocchi DNP','DNP blocks'],'dnp-sample-blocks':['Blocchi DNP per campione','DNP sample blocks'],
+ 'snp-read-groups':['Gruppi di letture SNP','SNP read groups'],'snp-likelihood-loci':['Verosimiglianza per SNP','SNP likelihoods'],
+ 'snp-samples':['Campioni SNP','SNP samples'],'caller-overlap':['Esecuzione dei caller','Caller scheduling'],
+ 'cpi-pairs':['Coppie CPI','CPI pairs'],'cpin-trios':['Trii CPI','CPI trios'],'cpi-thresholds':['Soglie CPI','CPI thresholds'],
+ 'cpi-cutoffs':['Pannelli CPI','CPI panels'],'contamination-rows':['Righe per la contaminazione','Contamination rows'],
+ 'contamination-samples':['Campioni per la contaminazione','Contamination samples']
+};
+function phaseResourceMarkup(data){
+ const en=L.language==='en',lang=en?1:0,b=data.budget,unset=t('notAvailable');
+ const label=key=>Object.hasOwn(phaseNames,key)?phaseNames[key][lang]:key;
+ const count=v=>v==null?unset:format(v,0);
+ const memory=v=>v==null?unset:format(v,0)+' MiB';
+ const cpu=v=>v==null?unset:format(v,3)+' CPU';
+ const fields=[[t('cpuLimit'),cpu(b.cpu_limit)],[t('memoryLimit'),memory(b.memory_capacity_mib)],
+               [t('phaseMemory'),memory(b.memory_budget_mib)],[t('phaseCeiling'),count(b.worker_ceiling)]];
+ const summary='<dl class="detail-values">'+fields.map(([name,value])=>`<div><dt>${esc(name)}</dt><dd>${esc(value)}</dd></div>`).join('')+'</dl>';
+ const rows=data.phases.map(p=>{
+  const task=p.kind==='tasks';
+  const step=label(p.step),phase=task?label(p.phase):p.phase+' · samtools';
+  const reason=Object.hasOwn(workerReasons,p.reason)?workerReasons[p.reason][lang]:null;
+  const limits=[p.cpu!=null?cpu(p.cpu):null,p.memory_mib!=null?memory(p.memory_mib):null,
+   p.ceiling!=null?t('phaseCeiling')+' '+count(p.ceiling):null,
+   p.planned!=null?t('phasePlanned')+' '+count(p.planned):null].filter(Boolean).join(' · ');
+  const measured=(p.lower_bound?t('atLeast')+' ':'')+count(p.observed);
+  const title=[step,phase].filter((item,i,all)=>item&&all.indexOf(item)===i).join(' · ');
+  return `<tr><td><b>${esc(title)}</b>${[limits,reason].filter(Boolean).map(s=>'<p class="help">'+esc(s)+'</p>').join('')}</td><td>${esc(count(p.workers))}</td><td>${esc(measured)}<p class="help">${t(task?'phaseTasks':'phaseProcesses')}</p></td></tr>`;
+ }).join('');
+ const table=rows?`<div class="table-scroll"><table class="table phase-resources"><thead><tr><th>${t('phaseName')}</th><th>${t('phaseAssigned')}</th><th>${t('phasePeak')}</th></tr></thead><tbody>${rows}</tbody></table></div>`:notice(t('noPhaseDetails'));
+ return summary+'<p class="help">'+t('phaseObservedHelp')+'</p>'+(data.incomplete?notice(t('partialPhaseDetails'),'warning'):'')+table;
+}
+function dnpAcquisitionMarkup(decisions,showAll=false,reductions=[]){
+ const english=L.language==='en';
+ const methods={
+  'sequential-scan':['Lettura sequenziale dei BAM','Sequential BAM scan'],
+  'private-target-index':['Lettura per cromosoma con indici temporanei creati dai BAM di questo esperimento','Chromosome-by-chromosome access using temporary indices built from this experiment’s BAMs'],
+  'private-target-scan':['Lettura sequenziale delle regioni selezionate per il pannello','Sequential scan of reads selected for the panel']
+ };
+ const reasons=workerReasons;
  const warnings=reductions.map(d=>{
   const phase=(d.phase==='pileup'?(english?'DNP pileup':'Pileup DNP'):(english?'DNP R calculation':'Calcolo R DNP'))+(d.step_id?' ('+d.step_id+')':'');
   const counts=english?`Requested workers: ${d.requested}. Assigned: ${d.assigned}.`:`Processi richiesti: ${d.requested}. Assegnati: ${d.assigned}.`;
@@ -1196,7 +1236,7 @@ function renderArchivedSettings(run){
   return {step,sample,module:analysis?.module||step,marker:analysis?.marker,biological_id:row?.biological_id||sample,
    name:row?.filename,regions:[],families:[]};
  }));
- return reviewSelections(run.locus_reviews,reviewTargets)+`<div class="panel-body"><p class="help">${provenance}</p>${sections}${execution?`<details class="disclosure"><summary>${t('execution')} · ${t('readOnly')}</summary><div class="details-body"><dl class="detail-values">${execution}</dl></div></details>`:''}${!sections&&!execution?empty(t('noResults')):''}</div>`
+ return reviewSelections(run.locus_reviews,reviewTargets)+`<div class="panel-body"><p class="help">${provenance}</p><div class="actions">${button(t('phaseResources'),'phase-resources',{},'small','info')}</div>${sections}${execution?`<details class="disclosure"><summary>${t('execution')} · ${t('readOnly')}</summary><div class="details-body"><dl class="detail-values">${execution}</dl></div></details>`:''}${!sections&&!execution?empty(t('noResults')):''}</div>`
 }
 function math(expr,label){return `<div class="formula"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block" aria-label="${esc(label)}"><mrow>${expr}</mrow></math></div>`}
 const mn=v=>`<mn>${v}</mn>`,mi=v=>`<mi>${v}</mi>`,mo=v=>`<mo>${esc(v)}</mo>`,sub=(v,s)=>`<msub>${mi(v)}<mtext>${s}</mtext></msub>`,frac=(a,b)=>`<mfrac><mrow>${a}</mrow><mrow>${b}</mrow></mfrac>`,power=(a,b)=>`<msup><mrow>${a}</mrow><mrow>${b}</mrow></msup>`,par=s=>mo('(')+s+mo(')');
@@ -1440,7 +1480,11 @@ async function openFile(id,offset=0){
   if(generation===runLoadVersion)modal(file.label||file.name,`<p class="help">${t('pdfFallback')}</p><iframe class="pdf-preview" src="${esc(safeLocalUrl(info.url))}" title="${esc(file.label||file.name)}"></iframe>`,button(t('download'),'export-file',{id},'','download'),'close-modal');
  }
 }
-async function navigate(view,{remember=true,keepRun=false}={}){if(!nav.includes(view))return;clearTimeout(archiveSearchTimer);++archiveListVersion;if(remember&&(view!==state.view||view==='archive'&&state.run&&!keepRun))rememberPage();if(view==='home')pageTrail.length=0;if(view!=='activity')visibleLogs.clear();++runLoadVersion;++entryLoadVersion;++tableLoadVersion;if(state.view==='igv'&&view!=='igv'){++igvLoadVersion;igvNavigationUnsubscribe?.();igvNavigationUnsubscribe=null;window.NewPatIGV?.dispose();state.igv.loaded=false}state.error='';state.view=view;if(view==='archive'&&!keepRun){state.run=null;state.archiveListing=null}render();$('main').focus();try{if(['home','archive'].includes(view)){await refreshVisibleRuns()}else if(view==='activity'){const jobs=await rpc('jobs.list',{include_logs:false});state.jobs=jobs.jobs||jobs;if(state.view===view)render()}else if(['new','settings','igv'].includes(view)){const reads=[];if(view!=='settings')reads.push(loadReferenceEntries());if(view!=='igv')reads.push(rpc('resources.get').then(snapshot=>{if(state.view===view)state.environment=snapshot}).catch(()=>{if(state.view===view)state.environment=null}));await Promise.all(reads);if(state.view===view)render()}else if(view==='environment'){const results=await Promise.allSettled([rpc('resources.get'),rpc('installation.get')]);if(results[0].status==='fulfilled')state.environment=results[0].value;else showError(results[0].reason);if(results[1].status==='fulfilled')state.installation=results[1].value;if(state.view===view)render()}}catch(error){showError(error)}}
+async function navigate(view,{remember=true,keepRun=false}={}){if(!nav.includes(view))return;clearTimeout(archiveSearchTimer);++archiveListVersion;if(remember&&(view!==state.view||view==='archive'&&state.run&&!keepRun))rememberPage();if(view==='home')pageTrail.length=0;if(view!=='activity')visibleLogs.clear();++runLoadVersion;++entryLoadVersion;++tableLoadVersion;if(state.view==='igv'&&view!=='igv'){++igvLoadVersion;igvNavigationUnsubscribe?.();igvNavigationUnsubscribe=null;window.NewPatIGV?.dispose();state.igv.loaded=false}state.error='';state.view=view;if(view==='archive'&&!keepRun){state.run=null;state.archiveListing=null}render();$('main').focus();try{if(['home','archive'].includes(view)){await refreshVisibleRuns()}else if(view==='activity'){const jobs=await rpc('jobs.list',{include_logs:false});state.jobs=jobs.jobs||jobs;if(state.view===view)render()}else if(['new','settings','igv'].includes(view)){const reads=[];if(view!=='settings')reads.push(loadReferenceEntries());if(view!=='igv')reads.push(rpc('resources.get').then(snapshot=>{if(state.view===view)state.environment=snapshot}).catch(()=>{if(state.view===view)state.environment=null}));await Promise.all(reads);
+ // The initial sample form with a local FASTA uses neither of these responses.
+ // Replacing its inputs here can interrupt typing or discard a pending input event.
+ if(state.view===view&&!(view==='new'&&state.step===0&&referenceForm('new').build==='file'))render();
+}else if(view==='environment'){const results=await Promise.allSettled([rpc('resources.get'),rpc('installation.get')]);if(results[0].status==='fulfilled')state.environment=results[0].value;else showError(results[0].reason);if(results[1].status==='fulfilled')state.installation=results[1].value;if(state.view===view)render()}}catch(error){showError(error)}}
 async function savePreferences(){const saved=await rpc('preferences.save',{preferences:state.preferences,baseline:state.baseline});if(saved.runs_dir!==state.baseline.runs_dir){++archiveListVersion;state.recentRuns=[];state.archiveListing=null;state.archivePage=0}state.preferences=clone(saved);state.baseline=clone(saved);await rpc('ui.save',{preferences:{language:L.language,reduce_motion:!state.motion}});toast(t('saved'))}
 async function persistProfile(name,remove=false){
  const baseline=state.baseline;
@@ -1572,6 +1616,13 @@ async function action(name,data,element){
   return;
  }
  if(name==='import-run'){const paths=await choosePath(null,'directory');if(paths.length){const result=await rpc('runs.import',{path:paths[0]});const id=result.imported?.[0];if(id)return loadRun(id);await navigate('archive')}return}
+ if(name==='phase-resources'){
+  const run=state.run,rev=modalRevision;
+  const data=await rpc('runs.resources',{run_id:run.id});
+  if(state.view==='archive'&&state.run===run&&state.runTab==='parameters'&&rev===modalRevision)
+   modal(t('phaseResources'),phaseResourceMarkup(data));
+  return;
+ }
  if(name==='run-tab'){state.runTab=data.tab;render();return}
  if(name==='result-module'){++entryLoadVersion;++tableLoadVersion;state.module=data.module||null;state.entry=0;state.tableSearch='';if(state.module&&state.module!=='files')await loadEntry();else render();return}
  if(name==='table-page')return loadTable(Number(data.offset));

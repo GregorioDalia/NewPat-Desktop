@@ -4,6 +4,7 @@ import json
 import math
 import os
 import sys
+import time
 from pathlib import Path
 
 from newpat_scientific.errors import ValidationError
@@ -60,8 +61,8 @@ def _runtime_budget(step, directory, cancellation):
 
     inputs = step["inputs"]
     reference = inputs["reference"]
-    chromosomes = {row.chromosome for row in read_dnp_list(Path(inputs["panel"]),
-                   contigs=reference_lengths(Path(reference + ".fai")))}
+    loci = read_dnp_list(Path(inputs["panel"]), contigs=reference_lengths(Path(reference + ".fai")))
+    chromosomes = {row.chromosome for row in loci}
     request = directory / "dnp-probe.json"
     request.write_text(json.dumps({"reference": reference, "chromosomes": sorted(chromosomes),
         "samples": len(inputs["samples"]), "settings": normalize_settings("dnp-call", step["parameters"].get("scientific_settings"))}), encoding="utf-8")
@@ -71,11 +72,16 @@ def _runtime_budget(step, directory, cancellation):
     code = _run_process(args, directory, output, cancellation)
     if cancellation.signum is not None:
         raise KeyboardInterrupt
-    return None if code else json.loads(output.read_text(encoding="utf-8"))
+    if code:
+        return None
+    runtime = json.loads(output.read_text(encoding="utf-8"))
+    if isinstance(runtime, dict):
+        runtime["dnp_site_samples"] = len(loci) * len(inputs["samples"])
+    return runtime
 
 
-def _split(grant, runtime, evidence):
-    """Split measured capacity once and preserve the parent's reserve in both grants."""
+def _capacity(grant, runtime, evidence):
+    """Reject impossible pairs before probing coverage or building an index."""
     evidence["reason"] = "runtime-capacity-or-dnp-estimate-unavailable"
     if (not isinstance(runtime, dict) or type(runtime.get("workers")) is not int or runtime["workers"] < 2
             or type(runtime.get("worker_ceiling")) is not int or runtime["worker_ceiling"] < 2
@@ -87,20 +93,50 @@ def _split(grant, runtime, evidence):
     if slots < 2:
         evidence["reason"] = "runtime-worker-ceiling"
         return None
-    slots_snp, memory_snp = slots // 2, memory // 2
-    allocations = {}
-    for workflow, workers, capacity in (("dnp-call", slots - slots_snp, memory - memory_snp), ("snp-call", slots_snp, memory_snp)):
-        usable = math.floor(capacity * (1 - grant["memory_reserve_fraction"]))
-        allocations[workflow] = {**grant, "cpu_limit": workers, "worker_ceiling": workers,
-            "memory_capacity_mib": capacity, "memory_budget_mib": usable,
-            "memory_allocation_per_worker_mib": usable / workers}
     rss = runtime["coordinator_rss_mib"]
-    evidence["usable_memory_mib"] = {workflow: child["memory_budget_mib"] for workflow, child in allocations.items()}
     evidence["coordinator_rss_mib"] = rss
     evidence["dnp_task_estimate_mib"] = runtime["dnp_estimate_mib"]
-    # Each active caller carries a coordinator and at least one scientific task.
+    usable = 1 - grant["memory_reserve_fraction"]
+    dnp_min = math.ceil((rss + max(2 * rss, runtime["dnp_estimate_mib"])) / usable)
+    snp_min = math.ceil(3 * rss / usable)
+    if dnp_min + snp_min > memory:
+        evidence["reason"] = "caller-minimum-exceeds-share"
+        return None
+    return slots, memory, dnp_min
+
+
+def _split(grant, runtime, capacity, snp_work, evidence):
+    """Size the two fixed grants from panel work and minimum working sets."""
+    slots, memory, dnp_min = capacity
+    dnp_work = runtime.get("dnp_site_samples")
+    if type(dnp_work) is not int or dnp_work < 1 or snp_work < 1:
+        evidence["reason"] = "admission-input-unavailable"
+        return None
+    # Use counts already read for admission. These are work proxies, not times.
+    total = dnp_work + snp_work
+    dnp_slots = min(slots - 1, max(1, (slots * dnp_work + total // 2) // total))
+    usable = 1 - grant["memory_reserve_fraction"]
+    rss = runtime["coordinator_rss_mib"]
+    # SNP samples run successively. Bound the largest, not the sum of all samples.
+    largest = max(evidence["snp_task_estimates_mib"].values())
+    snp_min = math.ceil((rss + max(2 * rss, largest)) / usable)
+    evidence["site_samples"] = {"dnp-call": dnp_work, "snp-call": snp_work}
+    evidence["minimum_capacity_mib"] = {"dnp-call": dnp_min, "snp-call": snp_min}
+    if dnp_min + snp_min > memory:
+        evidence["reason"] = "snp-estimate-exceeds-share"
+        return None
+    dnp_memory = max(dnp_min, min(memory - snp_min, (memory * dnp_slots + slots - 1) // slots))
+    allocations = {}
+    for workflow, workers, amount in (("dnp-call", dnp_slots, dnp_memory),
+                                      ("snp-call", slots - dnp_slots, memory - dnp_memory)):
+        budget = math.floor(amount * usable)
+        allocations[workflow] = {**grant, "cpu_limit": workers, "worker_ceiling": workers,
+            "memory_capacity_mib": amount, "memory_budget_mib": budget,
+            "memory_allocation_per_worker_mib": budget / workers}
+    evidence["usable_memory_mib"] = {name: child["memory_budget_mib"] for name, child in allocations.items()}
     if (allocations["dnp-call"]["memory_budget_mib"] < rss + max(2 * rss, runtime["dnp_estimate_mib"])
-            or allocations["snp-call"]["memory_budget_mib"] < 3 * rss):
+            or allocations["snp-call"]["memory_budget_mib"] < rss + max(2 * rss, largest)
+            or sum(evidence["usable_memory_mib"].values()) > grant["memory_budget_mib"]):
         evidence["reason"] = "caller-minimum-exceeds-share"
         return None
     return allocations
@@ -116,31 +152,44 @@ def caller_allocations(dnp_step, snp_steps, samples, directory, cancellation):
     grant = _fixed_grant()
     if not grant:
         return None
+    started = time.monotonic()
     evidence = {"interface": "caller-overlap-admission-v1", "snp_task_estimates_mib": {},
                 "alignment_indexes": {}, "snp_probes": {}}
     try:
         directory.mkdir(parents=True, exist_ok=True)
         runtime = _runtime_budget(dnp_step, directory, cancellation)
-        allocations = _split(grant, runtime, evidence)
-        if allocations is None:
+        capacity = _capacity(grant, runtime, evidence)
+        if capacity is None:
             return None
         probe = _ProbeWindow(cancellation)
-        # The SNP lane runs one sample at a time. Every sample must fit alongside DNP.
-        available = allocations["snp-call"]["memory_budget_mib"] - runtime["coordinator_rss_mib"]
+        snp_work = 0
         for step in snp_steps:
             alignment = Path(samples[step["inputs"]["sample"]])
             size, measured = _sample_estimate(step, alignment, directory, probe, admission_indexes=evidence["alignment_indexes"])
             if cancellation.signum is not None:
                 raise KeyboardInterrupt
-            evidence["snp_task_estimates_mib"][step["id"]] = math.ceil(size / 1024**2) if size is not None else None
+            estimate = math.ceil(size / 1024**2) if _positive(size) else None
+            evidence["snp_task_estimates_mib"][step["id"]] = estimate
             evidence["snp_probes"][step["id"]] = {key: measured[key] for key in ("basis", "probe_status", "index_access")
                                                  if key in measured}
-            if size is None:
+            if estimate is None:
                 evidence["reason"] = "snp-estimate-unavailable"
                 return None
-            if size > available * 1024**2:
+            # Even the largest possible SNP share cannot fit this sample.
+            # Avoid probing or indexing the remaining inputs on this path.
+            _, memory, dnp_min = capacity
+            if estimate + runtime["coordinator_rss_mib"] > math.floor(
+                    (memory - dnp_min) * (1 - grant["memory_reserve_fraction"])):
                 evidence["reason"] = "snp-estimate-exceeds-share"
                 return None
+            sites = measured.get("panel_sites")
+            if type(sites) is not int or sites <= 0:
+                evidence["reason"] = "admission-input-unavailable"
+                return None
+            snp_work += sites
+        allocations = _split(grant, runtime, capacity, snp_work, evidence)
+        if allocations is None:
+            return None
         evidence["reason"] = "admitted"
         return allocations
     except (OSError, ValueError, OverflowError, ValidationError):
@@ -152,6 +201,7 @@ def caller_allocations(dnp_step, snp_steps, samples, directory, cancellation):
     finally:
         if cancellation.signum is None:
             try:
+                evidence["admission_seconds"] = time.monotonic() - started
                 _atomic_json(directory / "decision.json", evidence)
             except OSError:
                 pass

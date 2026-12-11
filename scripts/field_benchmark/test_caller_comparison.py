@@ -6,7 +6,7 @@ import sys
 
 import caller_comparison as compare
 import field_benchmark as bench
-from test_field_benchmark import check_plan, fake_cli, verify_run, write
+from test_field_benchmark import __version__, check_plan, fake_cli, verify_run, write
 
 
 def installed_command(argv):
@@ -19,11 +19,12 @@ def installed_command(argv):
     run = Path(value("--runs-dir")) / value("--run-name")
     root = run / "output/workflow"
     requested = os.environ.get("NEWPAT_EXPERIMENTAL_CALLER_OVERLAP") == "1"
+    assert os.environ["NEWPAT_CALLER_BENCHMARK"] == "1"
     fixed = {"cpu_limit": 4, "worker_ceiling": 4, "memory_capacity_mib": 6144, "memory_budget_mib": 4915,
              "memory_reserve_fraction": .2}
     if requested and marker == b"different-budget":
         fixed.update(worker_ceiling=1, cpu_limit=1)
-    admitted = requested and fixed["worker_ceiling"] > 1
+    admitted = requested and fixed["worker_ceiling"] > 1 and marker != b"fallback"
     grant = dict(worker_ceiling=2, cpu_limit=2, memory_capacity_mib=3072, memory_budget_mib=2457) if admitted else fixed
     state, plan = (bench.read(root / name) for name in ("workflow-state.json", "plan.json"))
     for i, (step, definition) in enumerate(zip(state["steps"], plan["steps"], strict=True)):
@@ -47,10 +48,14 @@ def installed_command(argv):
     if admitted:
         state["caller_overlap"] = {"allocations": {kind: grant for kind in ("dnp-call", "snp-call")}}
         write(root / "parallel/caller-admission/decision.json", {"reason": "admitted"})
+    elif requested and marker == b"fallback":
+        write(root / "parallel/caller-admission/decision.json", {"reason": "snp-estimate-exceeds-share"})
     write(root / "plan.json", plan)
     state["plan_sha256"] = bench.digest(root / "plan.json")
     write(root / "workflow-state.json", state)
-    env = {"NEWPAT_FIXED_RESOURCE_BUDGET": json.dumps(fixed)}
+    env = {"NEWPAT_FIXED_RESOURCE_BUDGET": json.dumps(fixed), "NEWPAT_CALLER_BENCHMARK": "1"}
+    write(root / "parallel/caller-metrics.json", {"scope": "engine-cgroup-at-plan-completion",
+                                                  "memory_peak_bytes": 1750 * 2**20 if admitted else None})
     if requested:
         env["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
     write(run / "work/engine-compose.json", {"services": {"scientific": {"environment": env}}})
@@ -70,16 +75,17 @@ import pytest
 
 @pytest.mark.parametrize(("marker", "status"), [
     (b"example", "PASS"), (b"different-budget", "BUDGET_DIFFERENTI"), (b"wrong-merged", "FAIL"),
+    (b"fallback", "CONFRONTO_INCOMPLETO"),
 ])
 def test_installed_comparison_validates_real_command_records_and_output_bytes(tmp_path, monkeypatch, marker, status):
     app = tmp_path / "install"
     app.mkdir()
-    (app / "pyproject.toml").write_text('version = "0.9.100"', encoding="utf-8")
+    (app / "pyproject.toml").write_text(f'version = "{__version__}"', encoding="utf-8")
     commit = "a" * 40
-    write(bench.manifest_path(app), {"version": bench.VERSION, "source_commit": commit})
+    write(bench.manifest_path(app), {"version": __version__, "source_commit": commit})
     write(app / "release.json", {"source_git": {"commit": commit}})
     cli = [sys.executable, str(Path(__file__).resolve()), "--fake-app", str(app), "--fake-backend", "wsl"]
-    install = bench.Installation(app, cli, "wsl", commit, "sha256:" + "b" * 64, [])
+    install = bench.Installation(app, cli, "wsl", commit, "sha256:" + "b" * 64, [], __version__)
     monkeypatch.setattr(bench, "installation", lambda *_: (install, verify_run, check_plan))
     # Even if the developer's shell opted in, the ordinary arm must strip the flag.
     monkeypatch.setenv("NEWPAT_EXPERIMENTAL_CALLER_OVERLAP", "1")
@@ -101,11 +107,15 @@ def test_installed_comparison_validates_real_command_records_and_output_bytes(tm
         return
     assert len(report["signatures"]["tables"]) == 8
     assert report["inputs_unchanged"] is True
+    assert report["version"] == __version__ and report["commit"] == commit
+    assert report["memory_peak_status"] == "incomplete"
+    assert all(t["cgroup_peak_mib"] == (1750 if t["decision"] == "admitted" else None) for t in report["trials"])
     assert [(t["stage"], t["pair"], t["mode"]) for t in report["trials"]] == [
         ("first-access", 0, "overlap"), ("warmup", 0, "ordinary"), ("paired", 1, "overlap"),
         ("paired", 1, "ordinary"), ("paired", 2, "ordinary"), ("paired", 2, "overlap")]
     assert len(report["comparison"]["pairs"]) == 2
-    if status == "BUDGET_DIFFERENTI":
+    if status in {"BUDGET_DIFFERENTI", "CONFRONTO_INCOMPLETO"}:
+        assert all(pair["change_percent"] is None for pair in report["comparison"]["pairs"])
         assert report["comparison"]["median_paired_change_percent"] is None
         assert all(t["decision"] == "fallback" for t in report["trials"] if t["mode"] == "overlap")
     else:
@@ -122,6 +132,10 @@ def test_pairs_compare_elapsed_time_and_never_combine_unequal_grants():
     rows = [row("ordinary", 1, 100, 4), row("overlap", 1, 80, 4),
             row("overlap", 2, 60, 4), row("ordinary", 2, 100, 4)]
     assert compare.summarize(rows)["median_paired_change_percent"] == pytest.approx(-30)
+    rows[1]["decision"] = "fallback"
+    assert compare.summarize(rows)["pairs_with_overlap"] == 1
+    assert compare.summarize(rows)["median_paired_change_percent"] is None
+    rows[1]["decision"] = "admitted"
     rows[-1]["budget"]["worker_ceiling"] = 2
     result = compare.summarize(rows)
     assert not result["comparable"] and result["median_paired_change_percent"] is None

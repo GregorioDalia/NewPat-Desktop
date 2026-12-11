@@ -330,6 +330,7 @@ class NativeFetalSex(unittest.TestCase):
             configured = {"cpus": int(os.environ["NEWPAT_NATIVE_QUALIFICATION_CPUS"]), "memory_mib": requested_memory}
             grant = fixed_execution_budget({"host": available, "runtime": {"effective": measured, "configured": configured}})
             environment.update(NEWPAT_EXECUTION_MODE="auto", NEWPAT_EXPERIMENTAL_CALLER_OVERLAP="1",
+                               NEWPAT_CALLER_BENCHMARK="1",
                                NEWPAT_FIXED_RESOURCE_BUDGET=json.dumps(grant))
         result = subprocess.run([sys.executable, str(PAYLOAD / "engine/main.py"), "execute-plan",
                                  "--plan", str(manifest), "--run-dir", str(run)],
@@ -385,6 +386,10 @@ class NativeFetalSex(unittest.TestCase):
             self.record_caller_overlap(run, state, steps, grant, requested_memory, Path(evidence_path))
 
     def record_caller_overlap(self, run, state, steps, grant, requested_memory, destination):
+        metrics = json.loads((run / "parallel/caller-metrics.json").read_bytes())
+        self.assertEqual(metrics["scope"], "engine-cgroup-at-plan-completion")
+        peak = metrics["memory_peak_bytes"]
+        self.assertTrue(peak is None or (type(peak) is int and peak > 0))
         callers = [steps["dnp"], steps["snp"]]
         start = max(datetime.fromisoformat(step["started_utc"]) for step in callers)
         finish = min(datetime.fromisoformat(step["finished_utc"]) for step in callers)
@@ -397,6 +402,11 @@ class NativeFetalSex(unittest.TestCase):
         reason = json.loads(decision.read_text())["reason"] if decision.is_file() else "insufficient-fixed-capacity"
         self.assertEqual(admitted, reason == "admitted")
         if admitted:
+            evidence = json.loads(decision.read_bytes())
+            self.assertGreaterEqual(evidence["admission_seconds"], 0)
+            for kind, child in state["caller_overlap"]["allocations"].items():
+                self.assertGreater(evidence["site_samples"][kind], 0)
+                self.assertGreaterEqual(child["memory_capacity_mib"], evidence["minimum_capacity_mib"][kind])
             joined = max(datetime.fromisoformat(step["finished_utc"]) for step in callers)
             for step in steps.values():
                 if step["id"] not in ("dnp", "snp"):

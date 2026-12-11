@@ -75,15 +75,15 @@ class ResourceConfigurationTests(unittest.TestCase):
     def test_suggestions_use_current_headroom_on_creation_and_keep_occupied_guest_memory(self):
         host = {"memory_mib": 32768, "cpus": 12, "effective_cpus": 5,
                 "effective_memory_mib": 16384, "available_memory_mib": 6144}
-        self.assertEqual(suggested_resources(host), {"memory_mib": 3072, "cpus": 4})
-        self.assertEqual(suggested_resources(host, vm_running=True), {"memory_mib": 8192, "cpus": 4})
+        self.assertEqual(suggested_resources(host), {"memory_mib": 3072, "cpus": 5})
+        self.assertEqual(suggested_resources(host, vm_running=True), {"memory_mib": 8192, "cpus": 5})
         for available in (0, 1, 255):
             self.assertIsNone(suggested_resources({**host, "available_memory_mib": available})["memory_mib"])
         self.assertEqual(suggested_resources({"memory_mib": 256, "cpus": 1}),
                          {"memory_mib": 128, "cpus": 1})
 
     def test_suggested_vcpus_are_integral_for_fractional_process_quotas(self):
-        for quota, expected in ((0.75, 1), (2.5, 1), (8.5, 7)):
+        for quota, expected in ((0.75, 1), (2, 2), (2.5, 2), (8.5, 8), (11.5, 11), (12, 11)):
             with self.subTest(quota=quota):
                 host = {**HOST, "effective_cpus": quota}
                 suggestion = suggested_resources(host)

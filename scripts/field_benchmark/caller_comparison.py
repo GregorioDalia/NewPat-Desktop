@@ -55,6 +55,7 @@ def time_job(install, session, name, experimental, samples, reference, dnp, snp)
     for alias, path in samples.items():
         command.extend(["--sample", alias, str(path)])
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NEWPAT_", "NIPAT_", "PYTHON"))}
+    env["NEWPAT_CALLER_BENCHMARK"] = "1"
     if experimental:
         env["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
@@ -128,6 +129,8 @@ def observe(run, experimental):
                   "Il motore installato non supporta il confronto dei caller.")
     bench.require(env.get("NEWPAT_EXPERIMENTAL_CALLER_OVERLAP") == ("1" if experimental else None),
                   "Il client non ha trasmesso la modalità di confronto richiesta.")
+    bench.require(env.get("NEWPAT_CALLER_BENCHMARK") == "1",
+                  "Il client non ha richiesto la misura del picco di memoria.")
     fixed = record["resource_budget"]
     bench.require(json.loads(env["NEWPAT_FIXED_RESOURCE_BUDGET"]) == fixed,
                   "Il budget registrato non corrisponde a quello del motore.")
@@ -142,7 +145,9 @@ def observe(run, experimental):
             "steps": [{"kind": row["kind"], "ordinal": row["ordinal"], "seconds": row["wall_seconds"]}
                       for row in metrics["steps"]],
             "decision": evidence["decision"], "allocations": evidence["allocations"], "phases": evidence["phases"],
-            "reason": evidence.get("admission", {}).get("reason")}
+            "reason": evidence.get("admission", {}).get("reason"),
+            "admission_seconds": evidence.get("admission", {}).get("admission_seconds"),
+            "cgroup_peak_mib": evidence["cgroup_peak_mib"]}
 
 
 def summarize(trials):
@@ -156,11 +161,15 @@ def summarize(trials):
         same = ordinary["budget"] == overlap["budget"]
         results.append({"pair": number, "same_budget": same, "ordinary_seconds": ordinary["wall_seconds"],
                         "overlap_requested_seconds": overlap["wall_seconds"], "decision": overlap["decision"],
-                        "change_percent": 100 * (overlap["wall_seconds"] / ordinary["wall_seconds"] - 1) if same else None})
+                        "change_percent": (100 * (overlap["wall_seconds"] / ordinary["wall_seconds"] - 1)
+                                           if same and overlap["decision"] == "admitted" else None)})
     budgets = [pair["ordinary"]["budget"] for pair in pairs.values()]
     comparable = bool(results) and all(row["same_budget"] for row in results) and all(b == budgets[0] for b in budgets)
-    return {"pairs": results, "comparable": comparable,
-            "median_paired_change_percent": median(row["change_percent"] for row in results) if comparable else None}
+    admitted = sum(row["decision"] == "admitted" for row in results)
+    observed = comparable and admitted == len(results)
+    return {"pairs": results, "comparable": comparable, "pairs_with_overlap": admitted,
+            "all_pairs_overlapped": observed,
+            "median_paired_change_percent": median(row["change_percent"] for row in results) if observed else None}
 
 
 def run(options, app, output):
@@ -193,7 +202,7 @@ def run(options, app, output):
     try:
         sys.path[:0] = [str(app / "src"), str(app / "scripts/acceptance")]
         install, verify, check_plan = bench.installation(app, session)
-        report.update(commit=install.commit, image=install.image, backend=install.backend)
+        report.update(version=install.version, commit=install.commit, image=install.image, backend=install.backend)
         initial = input_stamps(inputs())
         baseline = None
         for stage, pair, mode in schedule(options.rounds, options.first):
@@ -219,11 +228,14 @@ def run(options, app, output):
             bench.save(session, report)
         bench.require(bench.snapshot(inputs()) == report["inputs"] and input_stamps(inputs()) == initial,
                       "Le impronte finali degli input non corrispondono.")
-        bench.require(bench.read(bench.manifest_path(app))["source_commit"] == install.commit,
-                      "L’installazione è cambiata durante il collaudo.")
+        bench.verify_installation(install)
         report["inputs_unchanged"] = True
         report["comparison"] = summarize(report["trials"])
-        report["status"] = "PASS" if report["comparison"]["comparable"] else "BUDGET_DIFFERENTI"
+        report["status"] = ("BUDGET_DIFFERENTI" if not report["comparison"]["comparable"]
+                            else "CONFRONTO_INCOMPLETO" if not report["comparison"]["all_pairs_overlapped"]
+                            else "PASS")
+        report["memory_peak_status"] = ("complete" if all(row["cgroup_peak_mib"] is not None
+                                                        for row in report["trials"]) else "incomplete")
     except KeyboardInterrupt:
         report["status"] = "INTERROTTO"
     except Exception as exc:

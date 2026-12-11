@@ -236,13 +236,18 @@ class DockerComposeRunner:
             service["environment"]["NEWPAT_FIXED_RESOURCE_BUDGET"] = json.dumps(
                 budget, ensure_ascii=True, allow_nan=False, separators=(",", ":"),
             )
-            if setting("EXPERIMENTAL_CALLER_OVERLAP") == "1":
+            trial = setting("EXPERIMENTAL_CALLER_OVERLAP") == "1"
+            measure = setting("CALLER_BENCHMARK") == "1"
+            if trial or measure:
                 steps = self._record.data.get("parameters", {}).get("plan", {}).get("steps", ())
                 if {"dnp-call", "snp-call"}.issubset(step["workflow"] for step in steps):
                     engine = self._record.data["runtime"]["engine"]
                     if engine.get("experimental_caller_overlap") == CALLER_OVERLAP_INTERFACE:
-                        service["environment"]["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
-                    else:
+                        if trial:
+                            service["environment"]["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
+                        if measure:
+                            service["environment"]["NEWPAT_CALLER_BENCHMARK"] = "1"
+                    elif trial:
                         self._write("Il motore installato non supporta l'esecuzione sperimentale simultanea "
                                     "di DNPcall e SNPcall. NewPat usa la pianificazione ordinaria.\n")
         for limit in ("max_workers", "dnp_pileup_workers", "dnp_r_workers"):

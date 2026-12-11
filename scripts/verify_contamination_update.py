@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from newpat.errors import NewPatError, ValidationError
-from newpat.experiments.runner import DockerComposeRunner
+from newpat.validation.self_test import self_test_runner
 from newpat.experiments.workflows import Workflows
 from newpat.paths import ProjectLayout
 
@@ -170,7 +170,7 @@ def main() -> int:
             for name in ("NoRatio.tsv", "WithRatio.TXT", "NoSites.txt")
         ]
         originals = {path: path.read_bytes() for path in inputs}
-        run_dir = Workflows(layout, DockerComposeRunner(layout)).contamination(
+        run_dir = Workflows(layout, self_test_runner(layout)).contamination(
             inputs=inputs, panel=fixture / "DNP_list.txt", run_name=args.run_name
         )
         print(f"Risultati del test: {run_dir}", flush=True)

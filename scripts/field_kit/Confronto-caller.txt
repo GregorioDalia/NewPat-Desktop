@@ -1,5 +1,8 @@
 Confronto dei caller su BAM propri (sviluppo 1.0)
 -------------------------------------------------
+Usa lo ZIP della stessa build dell'installazione. Il kit controlla
+versione e commit prima di avviare le prove.
+
 Questo collaudo facoltativo misura un singolo esperimento con DNPcall e
 SNPcall sull'installazione di sviluppo abbinata al kit. Servono un FASTA
 con il suo .fai, entrambi i pannelli e i BAM degli stessi campioni. Gli
@@ -19,8 +22,15 @@ sistema. La preparazione della VM è fuori dal tempo del job.
 
 Il report.json di questa sessione riporta i tempi del job, la sovrapposizione
 misurata e le verifiche di uguaglianza delle tabelle e dei parametri. Un
-ritorno alla sequenza ordinaria è registrato come fallback. Se le risorse
+ritorno alla sequenza ordinaria in una coppia misurata produce lo stato
+CONFRONTO_INCOMPLETO e impedisce il calcolo della mediana. Se le risorse
 assegnate cambiano nel corso delle coppie misurate, lo stato è
 BUDGET_DIFFERENTI e manca la percentuale complessiva. In caso di
 disaccordo scientifico lo stato è FAIL. Il confronto non si avvia quando
 usi NewPat normalmente.
+
+Il campo admission_seconds indica il tempo speso per valutare l'esecuzione
+simultanea. cgroup_peak_mib riporta il picco di memoria dell'intero gruppo
+di processi del motore, inclusa la cache, rilevato a fine piano. Se il
+sistema non espone il dato, il campo rimane vuoto e memory_peak_status
+vale incomplete. Un dato assente non equivale a zero.

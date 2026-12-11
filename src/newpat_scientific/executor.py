@@ -648,8 +648,27 @@ def _run_validated_plan(validated, root, scripts, run_process):
             # The HTML and JSON use the same final status. Keep signal handlers
             # installed while publishing both so a late stop cannot split them.
             state["finished_utc"] = _utc()
+            if os.environ.get("NEWPAT_CALLER_BENCHMARK") == "1":
+                _record_caller_peak(root)
             _atomic_json(root / "workflow-state.json", state)
         finally:
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
     return state
+
+
+def _record_caller_peak(root: Path) -> None:
+    """Read the cgroup high-water mark once, without starting the phase sampler."""
+    from newpat_scientific.performance import cgroup_sample
+
+    try:
+        peak = cgroup_sample().get("memory_peak_bytes")
+        directory = root / "parallel"
+        directory.mkdir(exist_ok=True)
+        _atomic_json(directory / "caller-metrics.json", {
+            "scope": "engine-cgroup-at-plan-completion",
+            "memory_peak_bytes": peak if type(peak) is int and peak > 0 else None,
+        })
+    except (OSError, ValueError):
+        # Optional performance evidence must not change the scientific outcome.
+        pass

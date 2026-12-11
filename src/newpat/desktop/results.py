@@ -28,7 +28,7 @@ from newpat.experiments.tracking import (
 )
 from newpat.preferences import settings_file_lock
 from newpat.experiments.result_receipts import check_receipt, receipt_database
-from newpat.run_report import original_basename, read_dnp_access, sample_rows
+from newpat.run_report import original_basename, phase_resource_summary, read_dnp_access, sample_rows
 
 MODULE_LABELS = {
     "dnp-call": ("Genotipi DNP", "DNP genotypes"),
@@ -1382,6 +1382,9 @@ class ResultsStore:
     def metadata(self, run_id) -> dict:
         """Validated original metadata for rebuilding a plan; never frontend paths."""
         return self._metadata(run_id)[1]
+
+    def phase_resources(self, run_id) -> dict:
+        return phase_resource_summary(*self._metadata(run_id))
 
     def get_run(self, run_id) -> dict:
         context = self._context(run_id)

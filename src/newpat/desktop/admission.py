@@ -15,9 +15,10 @@ import uuid
 from newpat.errors import RuntimeExecutionError, ValidationError
 from newpat.experiments.options import ExecutionOptions, MIN_MEMORY_MIB
 from newpat.experiments.runner import DockerComposeRunner
+from newpat.experiments.transport import WslDockerTransport
 from newpat.preferences import settings_file_lock
 from newpat.processes import background_process_options
-from newpat.resources import ResourceLockBusy, fixed_execution_budget, resource_file_lock
+from newpat.resources import ResourceLockBusy, ResourceManager, fixed_execution_budget, resource_file_lock
 
 
 @dataclass(frozen=True)
@@ -88,8 +89,12 @@ def _allocate(cpus, memory, requested, running, pending, waiting=()):
 class DesktopAdmission:
     def __init__(self, runtime, job_id, *, home=None):
         backend = runtime["backend"]
+        self.wsl_distro = None
         if backend == "wsl":
-            target = [backend, runtime["wsl_distro"].casefold()]
+            # WSL2 distributions share the user's utility VM, but each has
+            # its own Docker daemon for checking abandoned containers.
+            target = [backend, "shared-vm"]
+            self.wsl_distro = runtime["wsl_distro"]
         elif backend == "lima":
             target = [backend, str(Path(runtime["lima_home"]).resolve()), runtime["lima_instance"]]
         else:
@@ -150,12 +155,12 @@ class DesktopAdmission:
     def _check_orphans(self, paths, now, runtime_idle):
         # A dead client can still have a running container. Two spaced idle
         # observations cover Docker creates already underway when it exited.
-        for path in paths:
+        for path, distro in paths:
             checked, previously_idle = self._orphan_checks.get(path, (None, False))
             if checked is not None and now - checked < 2:
                 continue
             try:
-                idle = runtime_idle(path.stem)
+                idle = runtime_idle(path.stem, wsl_distro=distro) if self.wsl_distro else runtime_idle(path.stem)
             except (OSError, RuntimeExecutionError):
                 self._orphan_checks[path] = (now, False)
                 raise
@@ -183,7 +188,7 @@ class DesktopAdmission:
                     if row["state"] != "running":
                         self._remove(path)
                         continue
-                    orphans.append(path)
+                    orphans.append((path, row.get("wsl_distro")))
                 if row["state"] == "running":
                     running.append(row)
                 else:
@@ -197,11 +202,13 @@ class DesktopAdmission:
             # future jobs could each inherit the same permanently reduced quota.
             pending_probe = any(path not in self._orphan_checks
                                 or self._orphan_checks[path][1]
-                                or now - self._orphan_checks[path][0] >= 2 for path in orphans)
+                                or now - self._orphan_checks[path][0] >= 2 for path, _ in orphans)
             if allocation is not None and not pending_probe:
-                self._write(self.path, {"state": "running", "cpus": allocation.cpus,
-                                        "memory_mib": allocation.memory_mib,
-                                        "participants": allocation.participants})
+                record = {"state": "running", "cpus": allocation.cpus,
+                          "memory_mib": allocation.memory_mib, "participants": allocation.participants}
+                if self.wsl_distro:
+                    record["wsl_distro"] = self.wsl_distro
+                self._write(self.path, record)
                 return allocation
         self._check_orphans(orphans, now, runtime_idle)
         return None
@@ -218,7 +225,7 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         self._after_admission = after_admission
         self._scheduling_language = language
 
-    def _project_idle(self, job_id):
+    def _project_idle(self, job_id, *, wsl_distro=None):
         # Docker Compose labels scientific containers with our unique project.
         # Exited containers no longer consume the running quota.
         command = ["docker", "ps", "--all", "--quiet", "--filter",
@@ -226,11 +233,20 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         for status in ("created", "running", "restarting", "paused", "removing"):
             command.extend(["--filter", "status=" + status])
         environment = self._environment()
+        transport = self._transport
         try:
-            result = subprocess.run(self._transport.command(command, environment), env=environment,
+            if transport.backend == "wsl":
+                if not isinstance(wsl_distro, str):
+                    raise ValidationError("Distribuzione WSL non identificata.")
+                transport = WslDockerTransport(wsl_distro)
+                # Never start a stopped distribution just to inspect a stale ticket.
+                if not ResourceManager(transport).wsl_distribution_running():
+                    return True
+            # docker ps needs no client paths, especially inside a different distribution.
+            result = subprocess.run(transport.command(command, {} if transport.backend == "wsl" else environment), env=environment,
                                     stdin=subprocess.DEVNULL, capture_output=True, check=True,
                                     timeout=8, **background_process_options())
-        except (OSError, subprocess.SubprocessError) as exc:
+        except (OSError, subprocess.SubprocessError, ValidationError, RuntimeExecutionError) as exc:
             message = ("Cannot confirm that the previous experiment has stopped. Check the runtime and retry."
                        if self._scheduling_language == "en" else
                        "Impossibile verificare l’arresto dell’esperimento precedente. Controlla il runtime e riprova.")

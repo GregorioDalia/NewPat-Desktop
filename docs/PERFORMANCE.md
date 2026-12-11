@@ -131,7 +131,13 @@ python scripts/benchmark_caller_overlap.py run ../large-inputs ../large-after --
 
 ### Measuring an installed Windows or Apple Silicon job
 
+Use the `NewPat-Field-Benchmark` ZIP from the installer build for the installed candidate. The launcher and the comparison check both the project version and the complete source commit against the package manifest. Mixing two builds with the same version but different commits stops the comparison.
+
 The development field kit accepts repeated `--bam` arguments, an indexed FASTA, a DNP panel and an SNP panel. Both arms use the installed CLI, the same BAMs and the same scientific settings. The kit checks the actual overlap or fallback, the resource grants and the output tables. It measures the first access before hashing the inputs, warms up the other mode and alternates the order for three timed pairs. A second session started with `--first overlap` reverses the initial order. Prior cache state needs separate evidence for a cold-cache claim. VM preparation and PDF export fall outside the timer. The portable report contains sample aliases, file sizes, digests and timings. The BAMs and full logs stay on the testing machine.
+
+The report includes the time spent evaluating the experimental schedule and the engine cgroup's memory high-water mark at plan completion when available. That peak covers all work charged to the cgroup, including file cache. A shared Linux cgroup may include unrelated processes. An unavailable peak stays empty and the report marks memory evidence as incomplete. This one-time reading leaves both modes free of continuous diagnostics.
+
+A pair contributes a timing change only when the two budgets match and the caller steps actually overlap in the experimental job. A fallback in a measured pair gives `CONFRONTO_INCOMPLETO`. A budget mismatch within or across pairs gives `BUDGET_DIFFERENTI`. Either condition suppresses the overall median. A mismatch in scientific tables or settings fails the comparison.
 
 The next decision about automatic overlap needs these comparisons on Windows/WSL2 and Apple Silicon/Lima with representative inputs and panel coverage. The kit is a development tool and adds no setup or calibration step to the desktop workflow. The extracted ZIP includes the commands for both platforms. [Field kit instructions](https://github.com/GregorioDalia/NewPat-Desktop/blob/dev/1.0-integration/scripts/field_kit/Confronto-caller.txt)
 

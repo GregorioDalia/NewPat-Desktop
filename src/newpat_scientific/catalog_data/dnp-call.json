@@ -1260,10 +1260,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              248,
-              255
+              253,
+              260
             ],
-            "sha256": "5218cd3062c395aa092d85134335fed51bb70a67bfebe1491bc9646092e5f8dd"
+            "sha256": "c95de071d37e0370f2e4523d27d1cf98122d7c6af51acd1dc98535e029d6df3d"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1386,7 +1386,7 @@
               223,
               225
             ],
-            "sha256": "5218cd3062c395aa092d85134335fed51bb70a67bfebe1491bc9646092e5f8dd"
+            "sha256": "c95de071d37e0370f2e4523d27d1cf98122d7c6af51acd1dc98535e029d6df3d"
           }
         ]
       }
@@ -1420,15 +1420,15 @@
               203,
               220
             ],
-            "sha256": "5218cd3062c395aa092d85134335fed51bb70a67bfebe1491bc9646092e5f8dd"
+            "sha256": "c95de071d37e0370f2e4523d27d1cf98122d7c6af51acd1dc98535e029d6df3d"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              1003,
-              1018
+              1008,
+              1023
             ],
-            "sha256": "5218cd3062c395aa092d85134335fed51bb70a67bfebe1491bc9646092e5f8dd"
+            "sha256": "c95de071d37e0370f2e4523d27d1cf98122d7c6af51acd1dc98535e029d6df3d"
           }
         ]
       }
@@ -1664,7 +1664,7 @@
               222,
               229
             ],
-            "sha256": "5218cd3062c395aa092d85134335fed51bb70a67bfebe1491bc9646092e5f8dd"
+            "sha256": "c95de071d37e0370f2e4523d27d1cf98122d7c6af51acd1dc98535e029d6df3d"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1717,10 +1717,10 @@
           {
             "path": "src/newpat/resources.py",
             "source_lines": [
-              213,
-              266
+              217,
+              270
             ],
-            "sha256": "cbce4aa383af685f815ca95d02755f85120b2d80dadc189236af27a9020eb11b"
+            "sha256": "32106dcb4446fc7f53528360e0044b4e89bf9dd97fdee3dfaacb9d8d9ce9553f"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1728,15 +1728,15 @@
               120,
               138
             ],
-            "sha256": "5218cd3062c395aa092d85134335fed51bb70a67bfebe1491bc9646092e5f8dd"
+            "sha256": "c95de071d37e0370f2e4523d27d1cf98122d7c6af51acd1dc98535e029d6df3d"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
               230,
-              255
+              260
             ],
-            "sha256": "5218cd3062c395aa092d85134335fed51bb70a67bfebe1491bc9646092e5f8dd"
+            "sha256": "c95de071d37e0370f2e4523d27d1cf98122d7c6af51acd1dc98535e029d6df3d"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
@@ -1766,9 +1766,9 @@
             "path": "src/newpat/desktop/admission.py",
             "source_lines": [
               1,
-              312
+              328
             ],
-            "sha256": "9ceaf9bea21b5a90f50c48b8b5dec5d8c07c47e84af4eef120c4e878024276c5"
+            "sha256": "01733931fcab80c132c7b372175459646f7e25672315dfc36e877bf5e3b67cbe"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1995,8 +1995,8 @@
         "grants": "caller_overlap.allocations"
       },
       "description": {
-        "it": "Nel motore POSIX, una prova di sviluppo può eseguire DNPcall insieme a un campione SNP alla volta. L’ammissione considera il grant iniziale, i limiti del processo e le stime di memoria. I caller usano quote separate, condividono gli indici verificati e completano le tabelle prima dei moduli successivi. La modalità seriale, gli override manuali dei worker, la diagnostica estesa o risorse insufficienti mantengono il piano ordinario. Il client inoltra la richiesta per i piani con entrambi i caller quando il motore verificato dichiara il supporto.",
-        "en": "The POSIX engine offers an opt-in development experiment that can run DNPcall alongside one SNP sample at a time. Admission considers the initial grant, runtime limits and workload memory estimates. The callers receive separate grants, share verified indexes and complete their tables before downstream modules start. Serial mode, manual worker overrides, extended diagnostics or insufficient capacity retain ordinary scheduling. The client forwards the request for mixed plans when the verified engine advertises support."
+        "it": "Nel motore POSIX, una prova di sviluppo può eseguire DNPcall insieme a un campione SNP alla volta. Il numero di siti per campione orienta la ripartizione delle CPU. La memoria segue le quote CPU, garantendo lo spazio stimato per il coordinatore e almeno un’attività per ciascun caller. L’ammissione considera il grant iniziale, i limiti del processo e le stime di memoria. I caller usano quote separate, condividono gli indici verificati e completano le tabelle prima dei moduli successivi. La modalità seriale, gli override manuali dei worker, la diagnostica estesa o risorse insufficienti mantengono il piano ordinario. Il client inoltra la richiesta per i piani con entrambi i caller quando il motore verificato dichiara il supporto.",
+        "en": "The POSIX engine offers an opt-in development experiment that can run DNPcall alongside one SNP sample at a time. Panel sites summed across samples guide the CPU split. Memory follows CPU shares within the estimated minimum for each coordinator and at least one task per caller. Admission considers the initial grant, runtime limits and workload memory estimates. The callers receive separate grants, share verified indexes and complete their tables before downstream modules start. Serial mode, manual worker overrides, extended diagnostics or insufficient capacity retain ordinary scheduling. The client forwards the request for mixed plans when the verified engine advertises support."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp_parallel.py",
@@ -2010,25 +2010,25 @@
             "path": "src/newpat_scientific/caller_budget.py",
             "source_lines": [
               1,
-              157
+              207
             ],
-            "sha256": "478026ea91f0eac07fc4eadb3f73d5290987ff549677200890c50ae0f59bc3eb"
+            "sha256": "55e40cb842cd6d69044abcd6fa56328a041e3cf6d790aca11e81847ba39ae730"
           },
           {
             "path": "src/newpat_scientific/executor.py",
             "source_lines": [
               517,
-              655
+              674
             ],
-            "sha256": "1b3406a19d6979e8301a5eb674f119c3d3e00ea9f6c738053aa21a5c1896945c"
+            "sha256": "bc1b2533071149f3c0c840d527f43b8c585f9bf5cc203dbc2e1003c17c898c3d"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
               239,
-              247
+              252
             ],
-            "sha256": "5218cd3062c395aa092d85134335fed51bb70a67bfebe1491bc9646092e5f8dd"
+            "sha256": "c95de071d37e0370f2e4523d27d1cf98122d7c6af51acd1dc98535e029d6df3d"
           }
         ]
       }

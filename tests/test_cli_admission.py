@@ -12,6 +12,7 @@ from unittest.mock import patch
 from newpat.cli import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
 from newpat.paths import ProjectLayout
+from newpat.validation.self_test import self_test_runner
 
 
 CPU = 8
@@ -25,7 +26,11 @@ def _run_client(root, name, prepared, admitted, release, repeat):
     workspace = root / name
     layout = ProjectLayout(root / "project", workspace, workspace / "data",
                            workspace / "runs", root / "project" / "compose.yaml")
-    runner = DockerComposeRunner(layout, transport=DockerTransport())
+    if name == "self-test":
+        os.environ["NEWPAT_SELF_TEST_OPTIONS"] = json.dumps({"max_workers": 1})
+        runner = self_test_runner(layout)
+    else:
+        runner = DockerComposeRunner(layout, transport=DockerTransport())
     plan = {"steps": [{"id": "dnp", "workflow": "dnp-call"},
                       {"id": "snp_0001", "workflow": "snp-call"}]}
     snapshot = {"runtime": {"effective": {"cpus": CPU, "memory_mib": MEMORY_MIB}}}
@@ -69,6 +74,12 @@ class CliAdmissionTests(unittest.TestCase):
         return record, service, budget
 
     def test_concurrent_cli_budgets_bound_the_containers_and_release_for_reuse(self):
+        self.check_concurrent("second")
+
+    def test_self_test_shares_a_queue_with_cli_across_processes(self):
+        self.check_concurrent("self-test")
+
+    def check_concurrent(self, peer):
         ctx = multiprocessing.get_context("spawn")
         prepared = ctx.Barrier(2)
         release, repeat = ctx.Event(), ctx.Event()
@@ -77,18 +88,20 @@ class CliAdmissionTests(unittest.TestCase):
             root = Path(temp)
             clients = [
                 ctx.Process(target=_run_client, args=(root, name, prepared, ready, release, again))
-                for name, ready, again in zip(("first", "second"), admitted, (repeat, None))
+                for name, ready, again in zip(("first", peer), admitted, (repeat, None))
             ]
             try:
                 for process in clients:
                     process.start()
                 for ready in admitted:
                     self.assertTrue(ready.wait(TIMEOUT), "Both CLI processes must enter before either finishes")
-                for name in ("first", "second"):
+                for name in ("first", peer):
                     record, service, budget = self.run_state(root / name / "runs" / "overlap")
                     self.assertEqual(record["status"], "running")
                     self.assertEqual(budget["memory_capacity_mib"], MEMORY_MIB // 2)
                     self.assertEqual(budget["cpu_limit"], CPU / 2)
+                    if name == "self-test":
+                        self.assertEqual(budget["worker_ceiling"], 1)
                     self.assertEqual(service["mem_limit"], (MEMORY_MIB // 2) * 2**20)
                     self.assertEqual(float(service["cpus"]), CPU / 2)
 

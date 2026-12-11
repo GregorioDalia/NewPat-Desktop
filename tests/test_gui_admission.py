@@ -13,8 +13,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from newpat.experiments.options import ExecutionOptions
-from newpat.desktop.admission import DesktopAdmission
+from newpat.desktop.admission import CoordinatedComposeRunner, DesktopAdmission
 from newpat.desktop.jobs import JobManager, _preparation_limit
+from newpat.errors import RuntimeExecutionError
+from newpat.experiments.transport import WslDockerTransport
 
 
 class DesktopAdmissionTests(unittest.TestCase):
@@ -45,6 +47,49 @@ class DesktopAdmissionTests(unittest.TestCase):
             self.assertGreaterEqual(a.memory_mib, 128)
         self.assertLessEqual(sum(round(a.cpus * 10**9) for a in allocations), self.cpus * 10**9)
         self.assertLessEqual(sum(a.memory_mib for a in allocations), self.memory)
+
+    def test_wsl_distributions_share_one_capacity_but_lima_instances_stay_independent(self):
+        first, second = [DesktopAdmission(WslDockerTransport(name).metadata, name, home=self.home)
+                         for name in ("NewPatFirst", "NewPatSecond")]
+        self.assertEqual(first.directory, second.directory)
+        with first.registration(), second.registration():
+            self.check_limits([first, second])
+            self.assertEqual(self.admit(first).cpus + self.admit(second).cpus, self.cpus)
+        with first.registration():
+            self.assertEqual(self.admit(first).cpus, self.cpus)
+            with second.registration():
+                self.assertIsNone(self.admit(second))
+        lima = {"backend": "lima", "lima_home": str(self.home)}
+        a, b = [DesktopAdmission({**lima, "lima_instance": name}, name, home=self.home)
+                for name in ("first", "second")]
+        self.assertNotEqual(a.directory, b.directory)
+
+    def test_wsl_orphan_is_checked_on_the_original_daemon_without_starting_it(self):
+        old, current = [DesktopAdmission(WslDockerTransport(name).metadata, name, home=self.home)
+                        for name in ("OldDistro", "NewDistro")]
+        with old.registration():
+            self.admit(old)
+            old.unconfirmed_cleanup = True
+        runner = CoordinatedComposeRunner(Mock(), transport=WslDockerTransport("NewDistro"))
+        with (current.registration(), patch.object(runner, "_environment", return_value={}),
+              patch("newpat.resources.ResourceManager._wsl") as listing,
+              patch("newpat.desktop.admission.subprocess.run") as inspect,
+              patch("newpat.desktop.admission.time", wraps=time) as clock):
+            clock.monotonic.side_effect = [1, 4, 7]
+            listing.return_value = "NewDistro\nOLDDISTRO\n"
+            inspect.return_value.stdout = b"container\n"
+            for attempt in range(3):
+                self.assertIsNone(current.try_admit(self.cpus, self.memory, self.options, runner._project_idle))
+                if attempt == 0:
+                    command = inspect.call_args.args[0]
+                    self.assertEqual(command[command.index("--distribution") + 1], "OldDistro")
+                    self.assertIn("label=com.docker.compose.project=newpat-OldDistro", command)
+                    listing.return_value = "NewDistro\n"
+                self.assertEqual(old.path.exists(), attempt < 2)
+            inspect.assert_called_once()
+            self.assertEqual(self.admit(current).cpus, self.cpus)
+            with self.assertRaises(RuntimeExecutionError):
+                runner._project_idle("unknown", wsl_distro=None)
 
     def test_default_bursts_serve_all_survivors_within_aggregate_capacity(self):
         for count in (3, 5, 13):

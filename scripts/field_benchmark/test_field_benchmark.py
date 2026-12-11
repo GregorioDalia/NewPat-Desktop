@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/acceptance")]
 from installed_workflows import check_plan
 from installed_suite import verify_run
+from newpat import __version__
 from newpat.experiments.tracking import project_evidence
 
 
@@ -110,7 +111,7 @@ class FieldRunnerTests(unittest.TestCase):
     def test_compact_schedule_and_worker_cap(self):
         self.assertEqual(bench.schedule(), (("id16", "serial"), ("id16", "auto"), ("synthetic", "serial"),
                                             ("synthetic", "auto"), ("synthetic", "cap2"), ("synthetic", "dual")))
-        install = bench.Installation(Path("."), ["newpat"], "lima", "a"*40, "b"*64, [])
+        install = bench.Installation(Path("."), ["newpat"], "lima", "a"*40, "b"*64, [], __version__)
         samples = {s: Path("bam/" + s + ".bam") for s in ("SYN01", "SYN02")}
         cmd = bench.command(install, Path("session"), "trial", "cap2", samples, Path("ref"), Path("dnp"), Path("snp"), "synthetic")
         self.assertEqual([cmd[n+1] for n, v in enumerate(cmd) if v == "--sample"], list(samples))
@@ -156,10 +157,10 @@ class FieldRunnerTests(unittest.TestCase):
     def perform(self, work, bam_bytes, backend="wsl", invalid_identity=False, oracle_error=None):
         app = work / "install"
         app.mkdir()
-        (app / "pyproject.toml").write_text('version = "0.9.100"', encoding="utf-8")
+        (app / "pyproject.toml").write_text(f'version = "{__version__}"', encoding="utf-8")
         commit = "a" * 40
         hashes = project_evidence(app)["file_sha256"]
-        write(bench.manifest_path(app), {"version": bench.VERSION, "source_commit": commit, "source_sha256": hashes})
+        write(bench.manifest_path(app), {"version": __version__, "source_commit": commit, "source_sha256": hashes})
         if backend == "wsl":
             write(app / "release.json", {"source_git": {"commit": "b"*40 if invalid_identity else commit}})
         elif invalid_identity:
@@ -171,7 +172,7 @@ class FieldRunnerTests(unittest.TestCase):
             (inputs/name).write_bytes(data)
         cli = [sys.executable, str(Path(__file__).resolve()), "--fake", "--fake-app", str(app), "--fake-backend", backend]
         install = bench.Installation(app, cli, backend, commit,
-                                     "sha256:"+"b"*64, [])
+                                     "sha256:" + "b" * 64, [], __version__)
         with (patch.object(bench, "installation", return_value=(install, verify_run, check_plan)),
               patch.object(bench, "run_downstream", return_value={"status": "PASS"}) as family,
               patch.object(bench, "prepare_synthetic", side_effect=self.prepare_fixture) as generator,

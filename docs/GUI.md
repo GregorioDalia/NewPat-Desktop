@@ -73,6 +73,8 @@ Choose **Save PDF** once. Reports use the local archive and the current interfac
 
 For prenatal and postnatal CPI, Contamination and Fetal Sex, NewPat checks the summary against the fingerprint recorded when the run finished. If a summary has changed or is missing, the results view names the affected file and the corresponding case cannot be exported. Older archives that lack a fingerprint remain readable, with a verification notice in both the results view and the PDF.
 
+Open **Settings used → Resources by phase** in a saved experiment to see the run limits, the workers assigned to each recorded phase and the reason for a reduction when available. The observed peak counts simultaneous tasks or samtools processes. Peaks from different phases can occur at different times. **At least** marks a lower bound from partial records. A missing measurement stays unavailable. Opening these details reads saved logs and leaves the original inputs untouched.
+
 Use **Open existing results** to add an existing run folder to the archive. NewPat records its location. **Remove from list** hides the entry and leaves its files on disk. You can register that folder again.
 
 If NewPat closes during calculation, reopen the application and check the run status. **Needs verification** means NewPat cannot determine whether the underlying process is still active. Wait for confirmation before relaunching or removing the entry. Completed output from one step may be available while the overall experiment is still incomplete. The [run guide](RUNS.md) explains how to inspect the runtime.

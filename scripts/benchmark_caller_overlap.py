@@ -124,6 +124,8 @@ def launch(name, cpus, cpu_budget, memory, target, source=ROOT, *, integrated=Fa
     env.update(NEWPAT_EXECUTION_MODE="auto", NEWPAT_CPU_LIMIT=str(cpu_budget),
                NEWPAT_MEMORY_LIMIT_MIB=str(memory), TMPDIR=str(target / "scratch"),
                NEWPAT_SCRATCH_ROOT=str(target / "scratch"))
+    if name == "combined":
+        env["NEWPAT_CALLER_BENCHMARK"] = "1"
     if integrated:
         env["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
     options = ExecutionOptions(cpus=cpu_budget, memory_mb=memory)

@@ -16,7 +16,7 @@ from acceptance.installed_models import (
     PRENATAL_EXAMPLE_EPSILON, check_prenatal_example, copy_prenatal_fixtures, prenatal_outputs,
 )
 from newpat.errors import NewPatError, ValidationError
-from newpat.experiments.runner import DockerComposeRunner
+from newpat.validation.self_test import self_test_runner
 from newpat.experiments.workflows import Workflows
 from newpat.paths import ProjectLayout
 from verify_contamination_update import check_bundled_run
@@ -122,7 +122,7 @@ def main() -> int:
                 "Usare la venv di questa repository e verificare l'installazione editable."
             )
         fixtures = layout.project_dir / "tests" / "fixtures" / "cpi"
-        workflow = Workflows(layout, DockerComposeRunner(layout))
+        workflow = Workflows(layout, self_test_runner(layout))
         run_dir = workflow.cpi(
             input_dir=fixtures / "samples",
             pairs="Informative:Informative,NoSites:NoSites",

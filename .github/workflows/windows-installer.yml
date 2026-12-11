@@ -139,7 +139,7 @@ jobs:
       - name: Python unit tests with branch coverage
         run: |
           mkdir -p build/quality
-          python -m coverage run -m pytest tests
+          python -m coverage run -m pytest tests scripts/field_benchmark
           python -m coverage json
           python -m coverage report > build/quality/coverage.txt
       - name: CI selection, release and installer-set guard tests
@@ -826,11 +826,9 @@ jobs:
         run: |
           echo "[NewPat $TRIAL_VERSION · Kit finale Mac Apple Silicon]($TRIAL_URL)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build the 0.9.100 Windows and macOS field benchmark
-        if: needs.release-source.outputs.version == '0.9.100'
+      - name: Build the Windows and macOS field benchmark for this exact candidate
         run: python scripts/field_kit/build.py --source-commit "$GITHUB_SHA" --output build/NewPat-Field-Benchmark.zip
-      - name: Retain the 0.9.100 Windows and macOS benchmark
-        if: needs.release-source.outputs.version == '0.9.100'
+      - name: Retain the Windows and macOS benchmark
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: NewPat-Field-Benchmark

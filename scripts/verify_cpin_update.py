@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from newpat.errors import NewPatError, ValidationError
-from newpat.experiments.runner import DockerComposeRunner
+from newpat.validation.self_test import self_test_runner
 from newpat.experiments.workflows import Workflows
 from newpat.paths import ProjectLayout
 from verify_contamination_update import check_bundled_run, check_number, read_tsv
@@ -67,7 +67,7 @@ def main() -> int:
         if layout.project_dir != Path(__file__).resolve().parents[1]:
             raise ValidationError("Usare la venv di questa repository e verificare NEWPAT_PROJECT_DIR.")
         fixture = layout.project_dir / "tests/fixtures/cpin"
-        workflow = Workflows(layout, DockerComposeRunner(layout))
+        workflow = Workflows(layout, self_test_runner(layout))
         for marker in ("SNP", "DNP"):
             directory = fixture / marker
             originals = {path: path.read_bytes() for path in directory.iterdir()}

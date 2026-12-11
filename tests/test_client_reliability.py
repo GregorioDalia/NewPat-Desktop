@@ -296,8 +296,17 @@ class ClientRoutingTests(unittest.TestCase):
                          ExecutionOptions("full", 2.0, 4096, 256))
         self.assertEqual(self.workflows.return_value.snp_call.call_args.kwargs["panel"], Path("panel.tsv"))
 
+    def test_self_test_forwards_resource_limits_but_rejects_inapplicable_options(self):
+        with patch("newpat.cli.run_self_tests") as checks:
+            result = main(["--cpus", "2", "--memory-mb", "4096", "--max-workers", "1", "self-test"])
+            self.assertEqual(result, 0)
+            self.assertEqual(checks.call_args.kwargs["execution"], {"cpus": 2, "memory_mb": 4096, "max_workers": 1})
+            with self.assertRaises(SystemExit):
+                main(["--dnp-r-workers", "2", "self-test"])
+            checks.assert_called_once()
+
     def test_non_analysis_does_not_silently_ignore_execution_options(self):
-        for command in (["self-test"], ["doctor"], ["runs", "inspect"], ["installation", "inspect"]):
+        for command in (["doctor"], ["runs", "inspect"], ["installation", "inspect"]):
             with self.subTest(command=command), self.assertRaises(SystemExit) as caught:
                 main(["--cpus", "2", *command])
             self.assertEqual(caught.exception.code, 2)

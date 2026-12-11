@@ -5,7 +5,15 @@ import pytest
 
 from newpat.resources import fixed_execution_budget
 from newpat_scientific import caller_budget
-from newpat_scientific.executor import _Cancellation
+from newpat_scientific.executor import _Cancellation, _record_caller_peak
+
+
+@pytest.mark.parametrize(("peak", "expected"), [(128 * 2**20, 128 * 2**20), (0, None), (None, None), (True, None)])
+def test_optional_peak_records_only_valid_cgroup_bytes(tmp_path, peak, expected):
+    with patch("newpat_scientific.performance.cgroup_sample", return_value={"memory_peak_bytes": peak, "other": 1}):
+        _record_caller_peak(tmp_path)
+    assert json.loads((tmp_path / "parallel/caller-metrics.json").read_bytes()) == {
+        "scope": "engine-cgroup-at-plan-completion", "memory_peak_bytes": expected}
 
 
 def grant(cpus=4, mib=6144):
@@ -14,7 +22,7 @@ def grant(cpus=4, mib=6144):
 
 def runtime(**limits):
     return {"workers": 2, "worker_ceiling": 4, "cpu_limit": 4, "memory_capacity_mib": 6144,
-            "coordinator_rss_mib": 64, "dnp_estimate_mib": 2048, **limits}
+            "coordinator_rss_mib": 64, "dnp_estimate_mib": 2048, "dnp_site_samples": 200, **limits}
 
 
 def decide(tmp_path, fixed, actual, sizes, cancellation=None):
@@ -22,7 +30,7 @@ def decide(tmp_path, fixed, actual, sizes, cancellation=None):
     with patch.dict("os.environ", {"NEWPAT_FIXED_RESOURCE_BUDGET": json.dumps(fixed)}), \
             patch.object(caller_budget, "_runtime_budget", return_value=actual) as probe, \
             patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=[
-                (size * 1024**2 if size is not None else None, {}) for size in sizes]):
+                (size * 1024**2 if size is not None else None, {"panel_sites": 100}) for size in sizes]):
         decision = caller_budget.caller_allocations({}, steps, {"a": "alignment"}, tmp_path,
                                                    cancellation or _Cancellation())
     evidence = tmp_path / "decision.json"
@@ -35,13 +43,33 @@ def test_odd_runtime_limits_fractional_cpus_and_reserve(tmp_path):
     dnp, snp = children['dnp-call'], children['snp-call']
     assert [dnp['worker_ceiling'], snp['worker_ceiling']] == [3, 2]
     assert [dnp['cpu_limit'], snp['cpu_limit']] == [3, 2]
-    assert [dnp['memory_capacity_mib'], snp['memory_capacity_mib']] == [3752, 3751]
-    assert [dnp['memory_budget_mib'], snp['memory_budget_mib']] == [3001, 3000]
+    assert [dnp['memory_capacity_mib'], snp['memory_capacity_mib']] == [4502, 3001]
+    assert [dnp['memory_budget_mib'], snp['memory_budget_mib']] == [3601, 2400]
     for child in children.values():
         assert child['memory_reserve_fraction'] == 0.2
         assert child['memory_allocation_per_worker_mib'] == child['memory_budget_mib'] / child['worker_ceiling']
     assert evidence['reason'] == 'admitted'
     assert evidence['snp_task_estimates_mib'] == {'snp-0': 1210, 'snp-1': 1000}
+    assert evidence["admission_seconds"] >= 0
+
+
+@pytest.mark.parametrize(("dnp_work", "dnp_workers"), [(25, 1), (100, 2), (400, 3), (10**6, 3)])
+def test_unbalanced_panels_scale_worker_shares_without_sacrificing_memory(tmp_path, dnp_work, dnp_workers):
+    children, evidence, _ = decide(tmp_path, grant(), runtime(dnp_site_samples=dnp_work), [2500])
+    assert evidence["site_samples"] == {"dnp-call": dnp_work, "snp-call": 100}
+    assert children["dnp-call"]["worker_ceiling"] == dnp_workers
+    assert children["snp-call"]["worker_ceiling"] == 4 - dnp_workers
+    assert children["dnp-call"]["memory_budget_mib"] >= 2048 + 64
+    assert children["snp-call"]["memory_budget_mib"] >= 2500 + 64
+    for key in ("worker_ceiling", "memory_capacity_mib", "memory_budget_mib"):
+        assert sum(c[key] for c in children.values()) <= grant()[key]
+
+
+def test_asymmetric_working_sets_can_fit_when_equal_halves_would_not(tmp_path):
+    children, evidence, _ = decide(tmp_path, grant(), runtime(dnp_estimate_mib=2900), [1000, 1100])
+    assert children["dnp-call"]["memory_budget_mib"] >= 2964
+    assert children["snp-call"]["memory_budget_mib"] >= 1164
+    assert evidence["reason"] == "admitted"
 
 
 @pytest.mark.parametrize('bad', [None, [], {}, grant(1), {**grant(), "cpu_limit": 10**400},
@@ -59,14 +87,23 @@ def test_invalid_or_single_worker_rejects_before_any_measurement(tmp_path, bad):
     (runtime(dnp_estimate_mib=None), [], 'runtime-capacity-or-dnp-estimate-unavailable'),
     (runtime(cpu_limit=1.5), [], 'runtime-worker-ceiling'),
     (runtime(memory_capacity_mib=1), [], 'caller-minimum-exceeds-share'),
-    (runtime(dnp_estimate_mib=2600), [], 'caller-minimum-exceeds-share'),
-    (runtime(), [2200, 2400], 'snp-estimate-exceeds-share'),
+    (runtime(dnp_estimate_mib=4900), [], 'caller-minimum-exceeds-share'),
+    (runtime(), [2200, 2900], 'snp-estimate-exceeds-share'),
+    (runtime(), [], 'admission-input-unavailable'),
+    (runtime(dnp_site_samples=None), [100], 'admission-input-unavailable'),
     (runtime(), [None], 'snp-estimate-unavailable'),
+    (runtime(), [0], 'snp-estimate-unavailable'),
 ])
 def test_absent_or_oversize_workloads_retain_the_ordinary_plan(tmp_path, actual, sizes, reason):
     children, evidence, _ = decide(tmp_path, grant(), actual, sizes)
     assert children is None
     assert evidence['reason'] == reason
+
+
+def test_impossible_first_sample_skips_remaining_index_probes(tmp_path):
+    children, evidence, _ = decide(tmp_path, grant(), runtime(), [3000, 100])
+    assert children is None and evidence["reason"] == "snp-estimate-exceeds-share"
+    assert evidence["snp_task_estimates_mib"] == {"snp-0": 3000}
 
 
 def test_optional_probe_io_failure_retains_the_ordinary_plan(tmp_path):

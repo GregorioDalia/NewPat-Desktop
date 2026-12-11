@@ -7,7 +7,7 @@ if [ -x "$python" ]; then
     "$python" -I -B -X utf8 -u "$here/avvia_kit.py" --app "$resources/app" "$@"
     status=$?
 else
-    printf '%s\n' 'Installa il PKG NewPat 0.9.100 per Apple Silicon, poi riapri il collaudo.'
+    printf '%s\n' 'Installa il PKG NewPat per Apple Silicon della stessa build del kit, poi riapri il collaudo.'
     status=2
 fi
 if [ -t 0 ]; then

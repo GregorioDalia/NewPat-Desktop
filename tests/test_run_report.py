@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from newpat.run_report import sample_rows, write_run_report
+from newpat.run_report import phase_resource_summary, sample_rows, write_run_report
 
 
 class RunReportTests(unittest.TestCase):
@@ -148,6 +148,41 @@ class RunReportTests(unittest.TestCase):
                 self.assertEqual("Parallelismo effettivamente registrato" in page, present)
                 for name in report["files"]:
                     (self.root / name).unlink()
+
+    def test_phase_details_keep_assignments_separate_from_observed_peaks(self):
+        work = self.root / "work"
+        events = work / "parallel"
+        self.parallel_events(events)
+        p = events / "worker-8.jsonl"
+        plan = json.loads(p.read_bytes())
+        plan.update(worker_ceiling=6, memory_budget_mib=4800, tasks=3, reason="fixed-capacity-task-budget")
+        p.write_text(json.dumps(plan) + "\n")
+        (work / "snp-acquisition.json").write_text(json.dumps({"parallel": {
+            "workers": 1, "reason": "requested-serial", "observed_max_processes": None}}))
+        summary = phase_resource_summary(self.root, {"resource_budget": {"cpu_limit": 6, "worker_ceiling": 6}})
+        self.assertEqual(summary["budget"]["cpu_limit"], 6)
+        self.assertFalse(summary["incomplete"])
+        acquisition, tasks = summary["phases"]
+        self.assertEqual((acquisition["workers"], acquisition["observed"]), (1, None))
+        self.assertEqual((tasks["ceiling"], tasks["workers"], tasks["observed"]), (6, 3, 2))
+        self.assertEqual((tasks["reason"], tasks["memory_mib"]), ("task-count", 4800))
+        with p.open("a") as out:
+            out.write('{"event":')
+        summary = phase_resource_summary(self.root, {})
+        self.assertTrue(summary["incomplete"])
+        self.assertTrue(summary["phases"][-1]["lower_bound"])
+        self.assertEqual(summary["phases"][-1]["observed"], 2)
+
+    def test_missing_whole_task_trace_only_establishes_a_lower_bound(self):
+        events = self.root / "work/parallel"
+        self.parallel_events(events)
+        p = events / "worker-8.jsonl"
+        p.write_text(json.dumps({**json.loads(p.read_bytes()), "tasks": 3}) + "\n")
+        (events / "worker-25.jsonl").unlink()
+        summary = phase_resource_summary(self.root, {})
+        self.assertTrue(summary["incomplete"])
+        self.assertTrue(summary["phases"][0]["lower_bound"])
+        self.assertEqual(summary["phases"][0]["observed"], 2)
 
     def test_incomplete_worker_events_only_establish_lower_bound(self):
         self.parallel_events(self.root / "work/parallel")

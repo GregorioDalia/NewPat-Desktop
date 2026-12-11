@@ -17,7 +17,7 @@ from newpat.paths import ProjectLayout
 from newpat.preferences import PreferencesStore
 from newpat.i18n import translate
 from newpat.recovery_ui import recovery_lines
-from newpat.validation.self_test import run_self_tests
+from newpat.validation.self_test import SELF_TEST_OPTIONS, run_self_tests
 from newpat.wizard import run_wizard
 from newpat_scientific.settings import defaults
 from newpat.scientific_options import (WORKFLOWS, load_scientific_config, effective_config, settings_lines)
@@ -319,11 +319,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         if getattr(args, name) is not None
     }
-    if execution_overrides and args.command not in {
+    if args.command == "self-test":
+        if execution_overrides.keys() - SELF_TEST_OPTIONS:
+            parser.error("L’autotest accetta solo limiti generali di esecuzione e diagnostica delle prestazioni.")
+    elif execution_overrides and args.command not in {
         "wizard", "workflow", "dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex",
     }:
         parser.error("Le opzioni di provenienza, risorse e prestazioni si applicano alle analisi e al wizard; "
-                     "rimuoverle per diagnostica, autotest e manutenzione.")
+                     "rimuoverle per diagnostica e manutenzione.")
     completion_label = "Esecuzione pianificata" if args.dry_run else "Esecuzione completata"
 
     activity = ExitStack()
@@ -478,7 +481,7 @@ def main(argv: list[str] | None = None) -> int:
                     ui.message(f"Passaggio alla manutenzione confermato. Esito finale: {report}")
                 return HANDOFF_EXIT_CODE
         elif args.command == "self-test":
-            run_self_tests(layout)
+            run_self_tests(layout, execution=execution_overrides)
         elif args.command == "workflow":
             if args.preset == "analyze":
                 fetal_options = {}
