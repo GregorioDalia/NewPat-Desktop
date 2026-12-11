@@ -30,8 +30,8 @@ def steps(job):
 
 class ScientificReuseWorkflows(unittest.TestCase):
     def setUp(self):
-        self.ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.installer = (ROOT / ".github/workflows/windows-installer.yml").read_text()
+        self.ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.installer = (ROOT / ".github/workflows/windows-installer.yml").read_text(encoding="utf-8")
         self.producer = jobs(self.ci)["scientific"]
         self.runtime = jobs(self.installer)["linux-runtime"]
 

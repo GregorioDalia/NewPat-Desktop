@@ -26,7 +26,7 @@ def job_text(workflow, identifier):
 
 class REquivalenceCI(unittest.TestCase):
     def test_evidence_preflight_is_required_before_runtime_export_and_installers(self):
-        workflow = (ROOT / ".github/workflows/windows-installer.yml").read_text()
+        workflow = (ROOT / ".github/workflows/windows-installer.yml").read_text(encoding="utf-8")
         runtime = job_text(workflow, "linux-runtime")
         name = "Preflight scientific evidence before building installers"
         self.assertLess(runtime.index(CHECK_NAME), runtime.index(name))
@@ -46,7 +46,7 @@ class REquivalenceCI(unittest.TestCase):
     def test_new_analysis_models_are_required_in_the_packaged_image(self):
         for name, identifier in (("ci.yml", "scientific"),
                                  ("windows-installer.yml", "linux-runtime")):
-            job = job_text((ROOT / ".github/workflows" / name).read_text(), identifier)
+            job = job_text((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), identifier)
             self.assertIn('scripts/verify_five_modules.py --image "$NEWPAT_RUNTIME_IMAGE"', job)
             self.assertIn('--output "$TMPDIR/artifacts" --full', job)
             self.assertIn('${{ runner.temp }}/newpat-five-modules-check/', job)
@@ -55,7 +55,7 @@ class REquivalenceCI(unittest.TestCase):
 
     def test_native_edge_and_settings_regressions_cannot_skip_in_image(self):
         for name, identifier in (("ci.yml", "scientific"), ("windows-installer.yml", "linux-runtime")):
-            job = job_text((ROOT / ".github/workflows" / name).read_text(), identifier)
+            job = job_text((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), identifier)
             self.assertIn("/qualification/.github/scripts/check_native_r.py", job)
             self.assertIn("--env PYTHONPATH=/opt/newpat/lib:/qualification/src", job)
             self.assertIn("--network=none", job)
@@ -110,7 +110,7 @@ class REquivalenceCI(unittest.TestCase):
         required = {"jsonlite"}
         for relative in ("CPI_postnatal/Postnatal_CPI.R", "CPI_from_cffDNA/cfDNA_CPI_estimator.R",
                          "contamination/detect_contamination.R", "Fetal_sex/Fetal_sex.R"):
-            source = (ROOT / "scientific/vendor/NEWPAT" / relative).read_text()
+            source = (ROOT / "scientific/vendor/NEWPAT" / relative).read_text(encoding="utf-8")
             required.update(re.findall(r"library\(([A-Za-z][A-Za-z0-9.]*)\)", source))
         required.discard("tools")  # Included with base R, not a CRAN dependency.
         self.assertEqual(set(packages), required)
@@ -121,7 +121,7 @@ class REquivalenceCI(unittest.TestCase):
 
     def test_python_collection_includes_pytest_functions_and_unittest_classes(self):
         for name in ("ci.yml", "windows-installer.yml"):
-            workflow = (ROOT / ".github/workflows" / name).read_text()
+            workflow = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
             self.assertIn("python -m coverage run -m pytest tests", workflow)
         self.assertIn("'pytest', 'tests'", (ROOT / ".github/scripts/check_windows.ps1").read_text())
         self.assertIn('"-m", "pytest", "tests"', (ROOT / ".github/scripts/check_macos.py").read_text())
@@ -184,7 +184,7 @@ class REquivalenceCI(unittest.TestCase):
                 triggers = re.search(r"(?ms)^on:\n(.*?)(?=^[^ #\n])", workflow)[1]
                 self.assertIn("workflow_dispatch:", triggers)
                 self.assertNotRegex(triggers, r"(?m)^  (push|pull_request|workflow_run|release):")
-        publisher = (ROOT / ".github/workflows/publish-windows-release.yml").read_text()
+        publisher = (ROOT / ".github/workflows/publish-windows-release.yml").read_text(encoding="utf-8")
         self.assertIn("github.ref == 'refs/heads/main'", publisher)
         self.assertIn("default: testing", publisher)
 

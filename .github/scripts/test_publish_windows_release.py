@@ -82,7 +82,7 @@ class ReleaseGuards(unittest.TestCase):
         self.write_installer_evidence()
 
     def test_windows_review_stdin_entrypoint_verifies_sources_in_an_isolated_interpreter(self):
-        workflow = (publisher.PROJECT / ".github/workflows/windows-installer.yml").read_text()
+        workflow = (publisher.PROJECT / ".github/workflows/windows-installer.yml").read_text(encoding="utf-8")
         step = workflow.split("- name: Verify the final WSL package without publishing", 1)[1].split("- name:", 1)[0]
         program = textwrap.dedent(re.search(r"@'\n(.*?)^ *'@ \| python -", step, re.M | re.S)[1])
         for folder in (".github/scripts", "src"):

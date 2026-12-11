@@ -17,7 +17,7 @@ SPEC.loader.exec_module(bootstrap)
 
 class BootstrapWorkflowTests(unittest.TestCase):
     def test_packaging_installs_the_compiler_only_when_reuse_misses(self):
-        workflow = (bootstrap.ROOT / ".github/workflows/windows-installer.yml").read_text()
+        workflow = (bootstrap.ROOT / ".github/workflows/windows-installer.yml").read_text(encoding="utf-8")
         job = workflow.split("\n  windows-installer:\n", 1)[1].split("\n  linux-installer:\n", 1)[0]
         steps = re.split(r"(?m)^      - ", job)[1:]
         reuse, = [step for step in steps if "windows_bootstrap.py reuse " in step]

@@ -27,6 +27,10 @@ downloads = load("installer_downloads")
 publisher = load("publish_windows_release")
 
 
+def installer_workflow():
+    return (Path(__file__).resolve().parents[1] / "workflows/windows-installer.yml").read_text(encoding="utf-8")
+
+
 class OfficialDeliveryTests(unittest.TestCase):
     def test_source_preflight_uses_real_distribution_blobs_and_manifest_changes(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -164,7 +168,7 @@ class OfficialDeliveryTests(unittest.TestCase):
         self.assertIn("fetch-depth: 0", changes)
         self.assertIn("verify_release_source.py --delta-only", changes)
         self.assertNotIn("continue-on-error", changes)
-        installer = (workflows / "windows-installer.yml").read_text(encoding="utf-8")
+        installer = installer_workflow()
         self.assertIn("NEWPAT_CHECK_ACCEPTANCE_DELTA: '1'", installer)
         self.assertIn("run: python .github/scripts/verify_release_source.py\n", installer)
         self.assertNotIn("--delta-only", installer)
@@ -272,7 +276,7 @@ class OfficialDeliveryTests(unittest.TestCase):
                                          dict(source.PROFILE, **{key: f"different-{value}"}))
 
     def test_dedicated_runners_require_explicit_true_on_the_owned_manual_branch(self):
-        workflow = (Path(__file__).resolve().parents[1] / "workflows/windows-installer.yml").read_text()
+        workflow = installer_workflow()
         self.assertRegex(workflow, r"qualify_macos_runtime:\n(?: +[^\n]*\n)*?"
                                   r"        required: false\n        default: false\n        type: boolean")
         match = re.search(r"^  macos-runtime:\n(?:    #[^\n]*\n)*    if: >-\n"
@@ -307,12 +311,12 @@ class OfficialDeliveryTests(unittest.TestCase):
             with self.subTest(platform=key), self.assertRaises(ValueError):
                 downloads.download_rows(record)
             record[key]["sha256"] = original
-        workflow = (Path(__file__).resolve().parents[1] / "workflows/windows-installer.yml").read_text()
+        workflow = installer_workflow()
         self.assertNotIn("archive: false", workflow)
         self.assertNotIn("Provide Windows as one downloadable installer", workflow)
 
     def test_review_build_requires_clean_ubuntu_install_and_requires_all_platforms(self):
-        workflow = (Path(__file__).resolve().parents[1] / "workflows/windows-installer.yml").read_text()
+        workflow = installer_workflow()
         self.assertIn("needs: [windows-installer, linux-installer, macos-installer]", workflow)
         for verifier in ("verify_linux_dependencies.py", "verify_linux_installer.py",
                          "verify_installer_set.py", "verify_presentation.py", "verify_performance.py"):
@@ -328,7 +332,7 @@ class OfficialDeliveryTests(unittest.TestCase):
         import acceptance_ci
         import release_acceptance
 
-        workflow = (Path(__file__).resolve().parents[1] / "workflows/windows-installer.yml").read_text()
+        workflow = installer_workflow()
         full = workflow.split("\n  installer-required:\n")[1].split("\n  macos-runtime:")[0]
         self.assertLess(full.index("name: newpat-installer-set-evidence"), full.index("scripts/release_acceptance.py"))
         self.assertIn('--run-id "$GITHUB_RUN_ID" --output build/acceptance-for-review.json', full)
@@ -348,7 +352,7 @@ class OfficialDeliveryTests(unittest.TestCase):
             with mock.patch("sys.argv", ["release_acceptance.py", "--installer-set", str(evidence),
                                          "--run-id", "123", "--output", str(pending)]), mock.patch("builtins.print"):
                 release_acceptance.main()
-            template = json.loads(pending.read_text())
+            template = json.loads(pending.read_text(encoding="utf-8"))
             self.assertEqual((template["decision"], template["publication_channel"], template["build_run_id"]),
                              ("pending", None, 123))
             self.assertEqual(template["source_commit"], record["source_commit"])
@@ -361,10 +365,10 @@ class OfficialDeliveryTests(unittest.TestCase):
                     mock.patch("sys.argv", ["installer_downloads.py", "--evidence", str(evidence)]):
                 downloads.main()
             for item in (template_url, record["source_commit"], "build `123`, attempt `2`", "v0.9.10.json"):
-                self.assertIn(item, summary.read_text())
+                self.assertIn(item, summary.read_text(encoding="utf-8"))
 
     def test_parallel_runtime_keeps_windows_success_required_for_final_evidence(self):
-        workflow = (Path(__file__).resolve().parents[1] / "workflows/windows-installer.yml").read_text()
+        workflow = installer_workflow()
         jobs = dict(re.findall(r"^  ([a-z][a-z-]+):\n(.*?)(?=^  [a-z][a-z-]+:\n|\Z)",
                                workflow, flags=re.MULTILINE | re.DOTALL))
         for name in ("windows-checks", "linux-runtime"):
@@ -395,7 +399,7 @@ class OfficialDeliveryTests(unittest.TestCase):
                     exec(code, {})
 
     def test_windows_zip_review_reuses_the_offline_package_and_executes_it_before_upload(self):
-        workflow = (Path(__file__).resolve().parents[1] / "workflows/windows-installer.yml").read_text()
+        workflow = installer_workflow()
         self.assertRegex(workflow, r"windows_zip_only:\n(?: +[^\n]*\n)*?        default: false\n        type: boolean")
         self.assertIn("  release-source:\n    if: ${{ !inputs.windows_zip_only }}", workflow)
         self.assertIn("  installer-required:\n    if: always() && !inputs.windows_zip_only", workflow)
@@ -432,7 +436,7 @@ class OfficialDeliveryTests(unittest.TestCase):
             acceptance_ci.evidence_artifact({"artifacts": [{"name": "newpat-windows-review-zip"}]}, record)
 
     def test_publisher_required_jobs_match_actual_workflow_display_names(self):
-        workflow = (Path(__file__).resolve().parents[1] / "workflows/windows-installer.yml").read_text()
+        workflow = installer_workflow()
         blocks = re.findall(r"^  ([a-z][a-z-]+):\n(.*?)(?=^  [a-z][a-z-]+:\n|\Z)",
                             workflow, flags=re.MULTILINE | re.DOTALL)
         names = set()
