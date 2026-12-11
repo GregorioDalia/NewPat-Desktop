@@ -33,6 +33,15 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
   env.fetch=async()=>({ok:true,json:async()=>({error:{code,message:'verbatim tool output'}})});
   await assert.rejects(env.newpatRpc('updates.install'),error=>error.message===expected);
  }
+ const inputName='cpi $& <file>.tsv';
+ for(const [language,code,expected] of [
+  ['en','input_changed','The file “'+inputName+'” has changed.'],
+  ['it','input_unavailable','Il file «'+inputName+'» non è disponibile.']
+ ]){
+  env.NewPatI18n.setLanguage(language);
+  env.fetch=async()=>({ok:true,json:async()=>({error:{code,filename:inputName,message:'original diagnostic'}})});
+  await assert.rejects(env.newpatRpc('analysis.start'),error=>error.message.startsWith(expected));
+ }
  env.NewPatI18n.setLanguage('it');env.fetch=initialTransport;
  const recent=app.state.recentRuns;
  const emptyActivity=app.renderActivity();
@@ -256,6 +265,41 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  env.NewPatI18n.setLanguage('it');
  delete jobs[0].dnp_acquisitions;
  const previousJobs=app.state.jobs;
+ const savedArchive={run:app.state.run,runTab:app.state.runTab};
+ const diagnostic='vendor: cpi <file> & max_depth';
+ for(const [code,italian,english] of [
+  ['oom_confirmed','ha esaurito la memoria','ran out of memory'],
+  ['cgroup_oom_kill','almeno un processo','at least one process'],
+  ['sigkill_unconfirmed','La causa è incerta','The cause is uncertain'],
+  ['lima_vm_stopped','risultava spenta','was stopped when checked'],
+  ['lima_execution_unverified','Controlla gli esperimenti attivi','Check active experiments'],
+  ['runtime_unavailable','«Ambiente e guida» scegli «Verifica ambiente»','“Environment and help”, select “Check environment”'],
+  ['input_changed','«cpi $&amp; &lt;file&gt;.tsv» è cambiato','“cpi $&amp; &lt;file&gt;.tsv” has changed'],
+  ['interrupted','L’analisi è stata interrotta','The analysis was interrupted']
+ ]){
+  const status=['interrupted','lima_vm_stopped'].includes(code)?'interrupted':'failed';
+  app.state.jobs=[{id:'diagnostic',status,error:diagnostic,error_code:code,error_filename:inputName}];
+  app.state.run={...run,status,error:{code,message:diagnostic,filename:inputName}};
+  app.state.runTab='provenance';
+  for(const [language,label] of [['it',italian],['en',english]]){
+   env.NewPatI18n.setLanguage(language);
+   for(const markup of [app.renderActivity(),app.renderRun()]){
+    check(markup.includes(label)&&markup.includes('vendor: cpi &lt;file&gt; &amp; max_depth')&&!markup.includes('<file>'),
+          'Translated experiment guidance retains the original diagnostic as escaped text: '+code+' '+language);
+    if(code==='sigkill_unconfirmed')check(!markup.includes('ran out of memory')&&!markup.includes('esaurito la memoria'),
+         'An unconfirmed forced stop does not claim a memory failure');
+   }
+  }
+ }
+ app.state.jobs=[{id:'storage',status:'interrupted',error:diagnostic,error_code:'interrupted',
+                  persistence_error:'run.json: disk full'}];
+ const failedSave=app.renderActivity();
+ check(failedSave.includes('The analysis was interrupted')&&failedSave.includes('could not save the final status')&&
+       failedSave.includes('run.json: disk full'),'A failed save and an interruption remain visible together');
+ app.state.run={...run,status:'failed',error:diagnostic};
+ check(app.renderRun().includes('vendor: cpi &lt;file&gt; &amp; max_depth'),'Uncoded legacy diagnostics remain readable');
+ Object.assign(app.state,savedArchive);
+ env.NewPatI18n.setLanguage('it');
  app.state.jobs=[...Array.from({length:5},(_,i)=>({id:'queued-'+i,name:'Pending '+i,status:'queued'})),
   {id:'capacity',name:'Waiting for capacity',status:'running',progress:{phase:'waiting-for-resources'}},jobs[0]];
  const activityWithQueue=app.renderActivity();

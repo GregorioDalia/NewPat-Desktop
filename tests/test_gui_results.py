@@ -44,6 +44,31 @@ def make_run(root, module="contamination", name="example", marker="DNP", mapping
     return run
 
 
+def test_archived_experiment_only_recovers_a_matching_terminal_diagnosis(archive):
+    run = make_run(archive)
+    store = ResultsStore(archive)
+    metadata = json.loads((run / "run.json").read_bytes())
+    failure = {"type": "RuntimeExecutionError", "message": "old diagnostic"}
+    command = {"status": "failed", "returncode": 137,
+               "container_diagnostics": {"diagnosis": {"kind": "sigkill_unconfirmed"}}}
+
+    def reopen(error, commands, status="failed"):
+        write_json(run / "run.json", {**metadata, "status": status, "commands": commands, "error": error})
+        original = (run / "run.json").read_bytes()
+        observed = store.get_run("example")["error"]
+        assert (run / "run.json").read_bytes() == original
+        return observed
+
+    assert reopen(failure, [command]) == {**failure, "code": "sigkill_unconfirmed"}
+    cancelled = {"type": "KeyboardInterrupt", "message": ""}
+    assert reopen(cancelled, [command], "interrupted") == {**cancelled, "code": "interrupted"}
+    for error in ("old text", {**failure, "code": "runtime_timeout"}, {**failure, "type": "ValidationError"}):
+        assert reopen(error, [command]) == error
+    for last in (None, {}, {**command, "returncode": 0}, {**command, "status": "succeeded"},
+                 {**command, "container_diagnostics": {"diagnosis": "unknown"}}):
+        assert reopen(failure, [command, last]) == failure
+
+
 def test_archive_dnp_access_requires_an_actual_dispatch(archive):
     run = make_run(archive, "dnp-call")
     store = ResultsStore(archive)

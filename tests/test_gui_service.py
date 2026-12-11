@@ -499,9 +499,15 @@ class GuiJobTests(GuiRuntimeFixture):
         finished = manager.wait(submitted["id"], 5)
         self.assertEqual(finished["status"], "failed", finished)
         self.assertIn(source.name, finished["error"])
+        self.assertEqual(finished["error_code"], "input_changed")
+        self.assertEqual(finished["error_filename"], source.name)
         record = json.loads((self.layout.runs_dir / finished["run_id"] / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(record["status"], "failed")
         self.assertEqual(record["commands"], [])
+        reopened = service.call("runs.get", {"run_id": finished["run_id"]})
+        self.assertEqual(reopened["error"]["code"], "input_changed")
+        self.assertEqual(reopened["error"]["filename"], source.name)
+        self.assertEqual(reopened["error"]["message"], finished["error"])
 
     def test_preparation_reports_unknown_runtime_progress_and_measured_input_bytes(self):
         prepared = prepare_analysis(self.draft(), self.layout)
@@ -934,12 +940,19 @@ with ticket.registration():
             with self.subTest(code=code), patch("newpat.experiments.runner.subprocess.run", return_value=
                     subprocess.CompletedProcess(["runtime"], code, "runtime output\n", "runtime detail\n")):
                 if code:
-                    with self.assertRaises(RuntimeExecutionError):
+                    with self.assertRaises(RuntimeExecutionError) as error:
                         runner._capture_process(["runtime"])
+                    self.assertEqual(error.exception.code, "runtime_check_failed")
                 else:
                     self.assertEqual(runner._capture_process(["runtime"]), "runtime output")
         self.assertIn("runtime output", runner._log.getvalue())
         self.assertIn("runtime detail", job.snapshot()["logs"])
+        for failure, expected in ((FileNotFoundError(), "runtime_unavailable"),
+                                  (subprocess.TimeoutExpired("runtime", 90), "runtime_timeout")):
+            with self.subTest(expected=expected), patch("newpat.experiments.runner.subprocess.run", side_effect=failure):
+                with self.assertRaises(RuntimeExecutionError) as error:
+                    runner._capture_process(["runtime"])
+                self.assertEqual(error.exception.code, expected)
 
     def test_environment_capture_log_contract_handles_success_and_runtime_failure(self):
         def doctor(runner, check_runtime):
@@ -1075,6 +1088,36 @@ with ticket.registration():
         self.assertEqual(result["status"], "interrupted", result)
         metadata = json.loads((self.layout.runs_dir / result["run_id"] / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(metadata["status"], "interrupted")
+        self.assertEqual(result["error_code"], "interrupted")
+        self.assertEqual(metadata["error"]["code"], result["error_code"])
+
+    def test_final_write_failure_keeps_the_original_cause_in_activity(self):
+        from newpat.experiments.tracking import RunRecord
+
+        save = RunRecord.save
+
+        def disk_full(record):
+            if record.data.get("finished_at"):
+                raise OSError(28, "No space left on device")
+            save(record)
+
+        class InterruptedRunner(GuiRunner):
+            def _prepare_runtime(self):
+                raise cause
+
+        for cause, status, code in (
+                (KeyboardInterrupt("Analisi annullata."), "interrupted", "interrupted"),
+                (DesktopMessageError("runtime_unavailable", "Runtime unavailable"), "failed", "runtime_unavailable")):
+            with self.subTest(status=status), patch.object(RunRecord, "save", disk_full):
+                manager = JobManager(runner_factory=InterruptedRunner)
+                job = manager.start(prepare_analysis(self.draft(), self.layout))
+                result = manager.wait(job["id"], 5)
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["error"], str(cause))
+                self.assertEqual(result["error_code"], code)
+                self.assertIn("run.json", result["persistence_error"])
+                self.assertIn("No space left", manager.list(include_logs=False)[0]["persistence_error"])
+                self.assertFalse(manager.active()["active"])
 
     def test_cancel_only_stops_a_positively_owned_container(self):
         running = threading.Event()

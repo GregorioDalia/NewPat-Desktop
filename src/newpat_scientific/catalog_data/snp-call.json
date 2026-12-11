@@ -1033,7 +1033,7 @@
               222,
               229
             ],
-            "sha256": "781740ae1e5c6f8a57c5535cab918ac22563449a907b5938066ac70dba9282ee"
+            "sha256": "5218cd3062c395aa092d85134335fed51bb70a67bfebe1491bc9646092e5f8dd"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1073,7 +1073,7 @@
               120,
               138
             ],
-            "sha256": "781740ae1e5c6f8a57c5535cab918ac22563449a907b5938066ac70dba9282ee"
+            "sha256": "5218cd3062c395aa092d85134335fed51bb70a67bfebe1491bc9646092e5f8dd"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1081,7 +1081,7 @@
               230,
               255
             ],
-            "sha256": "781740ae1e5c6f8a57c5535cab918ac22563449a907b5938066ac70dba9282ee"
+            "sha256": "5218cd3062c395aa092d85134335fed51bb70a67bfebe1491bc9646092e5f8dd"
           },
           {
             "path": "src/newpat_scientific/snp_parallel.py",
@@ -1102,10 +1102,10 @@
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              139,
-              150
+              144,
+              155
             ],
-            "sha256": "039f49145a02f7b6e87d002297c59a2cc874a7e50b619e8c1af468f340ec7fee"
+            "sha256": "3c06a5a636c8ad9cf1b58a241f936c624308339fe7da86239ea6cb39fad14782"
           },
           {
             "path": "src/newpat/desktop/admission.py",
@@ -1483,7 +1483,7 @@
               239,
               247
             ],
-            "sha256": "781740ae1e5c6f8a57c5535cab918ac22563449a907b5938066ac70dba9282ee"
+            "sha256": "5218cd3062c395aa092d85134335fed51bb70a67bfebe1491bc9646092e5f8dd"
           }
         ]
       }

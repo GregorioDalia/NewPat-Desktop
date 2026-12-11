@@ -119,8 +119,13 @@ class ExecutionPolicyTests(unittest.TestCase):
         path.write_text("BBBB")
         now = file_evidence(path, mode="full")
         expected = {**now, "sha256": original["sha256"]}
-        with self.assertRaisesRegex(ValidationError, "Contenuto"):
+        with self.assertRaisesRegex(ValidationError, "Contenuto") as changed:
             verify_input_evidence(expected)
+        self.assertEqual(changed.exception.code, "input_changed")
+        path.unlink()
+        with self.assertRaises(ValidationError) as missing:
+            verify_input_evidence(expected)
+        self.assertEqual((missing.exception.code, missing.exception.filename), ("input_unavailable", path.name))
 
     def test_checksum_can_be_cancelled(self):
         path = Path(self.temp) / "input.txt"
@@ -169,6 +174,8 @@ class ExecutionPolicyTests(unittest.TestCase):
         record = json.loads((run / "run.json").read_text())
         self.assertEqual(record["status"], "failed")
         self.assertIn("ValidationError", record["error"]["type"])
+        self.assertEqual(record["error"]["code"], "input_changed")
+        self.assertEqual(record["error"]["filename"], path.name)
 
     def test_failed_exited_client_still_stops_container_preserving_exit_code(self):
         for cleanup_status in ("removed", "absent", "not_confirmed"):

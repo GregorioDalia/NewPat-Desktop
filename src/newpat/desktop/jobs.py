@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 
-from newpat.errors import RuntimeInterruptedError, ValidationError
+from newpat.errors import RuntimeInterruptedError, ValidationError, run_error_record
 from newpat.experiments.progress import ProgressSnapshot
 from newpat.experiments.recovery import reconcile_run
 from newpat.experiments.tracking import read_run_status
@@ -53,7 +53,8 @@ class Job:
         self.run_dir: Path | None = None
         self.progress = None
         self.dnp_acquisitions = {}
-        self.error = None
+        self.error: dict[str, str] | None = None
+        self.persistence_error = None
         self.logs = deque(maxlen=250)
         self.log_revision = 0
         self.events = deque(maxlen=5)
@@ -79,11 +80,15 @@ class Job:
     def snapshot(self, *, include_logs=True) -> dict:
         with self.lock:
             status = "finalizing" if self.status in _TERMINAL and not self.done.is_set() else self.status
+            error = self.error or {}
             return {"id": self.id, "name": self.name, "status": status,
                     "created_at": self.created_at, "finished_at": self.finished_at,
                     "run_id": self.run_dir.name if self.run_dir else None,
                     "results_root": str(self.prepared.layout.runs_dir),
-                    "progress": deepcopy(self.progress), "error": self.error,
+                    "progress": deepcopy(self.progress),
+                    "error": error.get("message") or error.get("type") or self.persistence_error,
+                    "error_code": error.get("code"), "error_filename": error.get("filename"),
+                    "persistence_error": self.persistence_error,
                     "dnp_acquisitions": list(self.dnp_acquisitions.values()),
                     "log_revision": self.log_revision, "event_revision": self.event_revision,
                     "events": list(self.events), "sample_count": len(self.sample_labels),
@@ -131,8 +136,8 @@ class Job:
         with self.lock:
             self.run_dir = Path(outcome.run_dir)
             self.status = outcome.status
-            if getattr(outcome, "persistence_error", None):
-                self.error = outcome.persistence_error
+            self.persistence_error = getattr(outcome, "persistence_error", None)
+            self.error = getattr(outcome, "error", None)
             self._record_dnp_access()
 
 
@@ -331,7 +336,7 @@ class JobManager:
                     return  # Retry on the next admission or completion.
                 with job.lock:
                     job.status = "failed"
-                    job.error = str(exc)
+                    job.error = {"code": "start_failed", "message": str(exc)}
                     self._mark_finished(job)
 
     def _mark_finished(self, job: Job) -> None:
@@ -385,15 +390,16 @@ class JobManager:
                 job.status = read_run_status(job.run_dir)
                 if job.status not in _TERMINAL:
                     job.status = "failed"
-                    job.error = "Il risultato finale non è verificabile: consultare il registro dell’esperimento."
-        except (KeyboardInterrupt, RuntimeInterruptedError) as exc:
+                    job.error = {"code": "unverified",
+                                 "message": "Il risultato finale non è verificabile: consultare il registro dell’esperimento."}
+        except (KeyboardInterrupt, Exception) as exc:
             with job.lock:
-                job.status = "interrupted"
-                job.error = str(exc) or "Analisi annullata."
-        except Exception as exc:
-            with job.lock:
-                job.status = "failed"
-                job.error = str(exc) or type(exc).__name__
+                # The final callback has the original cause and status even when a
+                # failed run.json write wraps the exception raised by the runner.
+                if not job.persistence_error:
+                    interrupted = isinstance(exc, (KeyboardInterrupt, RuntimeInterruptedError))
+                    job.status = "interrupted" if interrupted else "failed"
+                    job.error = run_error_record(exc)
         finally:
             with self._lock:
                 with job.lock:

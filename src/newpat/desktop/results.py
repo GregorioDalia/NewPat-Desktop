@@ -594,6 +594,31 @@ def _run_name(gui, metadata, run_id):
     return name if isinstance(name, str) else run_id
 
 
+def _archived_error(metadata):
+    """Recover a missing message key only from the matching terminal command of older runs."""
+    error = metadata.get("error")
+    if not isinstance(error, dict) or "code" in error:
+        return error
+    status = metadata.get("status")
+    if status == "interrupted" and error.get("type") == "KeyboardInterrupt":
+        return {**error, "code": "interrupted"}
+    commands = metadata.get("commands")
+    if not isinstance(commands, list) or not commands or not isinstance(commands[-1], dict):
+        return error
+    last = commands[-1]
+    diagnostics = last.get("container_diagnostics")
+    diagnosis = diagnostics.get("diagnosis") if isinstance(diagnostics, dict) else None
+    if (not isinstance(diagnosis, dict) or last.get("status") != status
+            or type(last.get("returncode")) is not int or not last["returncode"]):
+        return error
+    kind = diagnosis.get("kind")
+    if (status == "interrupted" and error.get("type") == "RuntimeInterruptedError" and kind == "lima_vm_stopped"
+            or status == "failed" and error.get("type") == "RuntimeExecutionError"
+            and kind in ("oom_confirmed", "cgroup_oom_kill", "sigkill_unconfirmed", "lima_execution_unverified", "failed")):
+        return {**error, "code": kind}
+    return error
+
+
 def _gui_metadata(run):
     try:
         path = _scoped(run, "gui.json")
@@ -1395,7 +1420,7 @@ class ResultsStore:
                       dnp_acquisitions=dnp_acquisitions, dnp_worker_reductions=dnp_worker_reductions,
                       draft=context["gui"].get("draft"), execution=execution,
                       configuration_source="gui" if context["gui"].get("draft") else "run",
-                      recorded_parameters=context["parameters"], error=context["metadata"].get("error"))
+                      recorded_parameters=context["parameters"], error=_archived_error(context["metadata"]))
         return record
 
     def _file_descriptors(self, run_id, context=None, *, artifact_index=None):

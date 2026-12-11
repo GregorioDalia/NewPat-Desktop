@@ -17,7 +17,7 @@ from typing import Any, Callable, Iterable, Iterator, TextIO
 
 from newpat import __version__
 from newpat.environment import setting
-from newpat.errors import RuntimeExecutionError, RuntimeInterruptedError, ValidationError
+from newpat.errors import RuntimeExecutionError, RuntimeInterruptedError, ValidationError, run_error_record
 from newpat.experiments.diagnostics import (
     diagnose, inspect_container, observe_lima_failure, sampled_oom_kills, settle_oom_observation,
 )
@@ -556,15 +556,15 @@ class DockerComposeRunner:
             if result.returncode:
                 raise RuntimeExecutionError(
                     f"Controllo del runtime fallito (codice {result.returncode}). "
-                    + self._transport.unavailable_message
+                    + self._transport.unavailable_message, code="runtime_check_failed",
                 )
             return result.stdout.strip()
         except FileNotFoundError as exc:
-            raise RuntimeExecutionError(self._transport.unavailable_message) from exc
+            raise RuntimeExecutionError(self._transport.unavailable_message, code="runtime_unavailable") from exc
         except subprocess.TimeoutExpired as exc:
             raise RuntimeExecutionError(
                 f"Il controllo del runtime ha superato {timeout} secondi. "
-                + self._transport.unavailable_message
+                + self._transport.unavailable_message, code="runtime_timeout",
             ) from exc
         finally:
             with _finish_cleanup():
@@ -713,7 +713,7 @@ class DockerComposeRunner:
                     with _finish_cleanup():
                         status = "interrupted" if isinstance(exc, (KeyboardInterrupt, SystemExit, RuntimeInterruptedError)) else "failed"
                         self._finalize_status(record, status)
-                        record.data["error"] = {"type": type(exc).__name__, "message": str(exc)}
+                        record.data["error"] = run_error_record(exc)
                         try:
                             self._write(f"{record.data['status']}: {type(exc).__name__}: {exc}\n")
                         except OSError as log_error:
@@ -752,7 +752,7 @@ class DockerComposeRunner:
             if (finalized or persistence_error) and self._run_finished_callback is not None:
                 status = read_run_status(run_dir) if finalized else (
                     "interrupted" if record.data["status"] == "interrupted" else "failed")
-                outcome = RunOutcome(run_dir, record.data["run_id"], status, persistence_error)
+                outcome = RunOutcome(run_dir, record.data["run_id"], status, persistence_error, record.data["error"])
                 try:
                     self._run_finished_callback(outcome)
                 except Exception:
@@ -902,12 +902,12 @@ class DockerComposeRunner:
                 diagnosis = stage["container_diagnostics"]["diagnosis"]
                 message = f"Il comando di esecuzione è terminato con codice {stage['returncode']}. {diagnosis['message']}"
                 if diagnosis["kind"] == "lima_vm_stopped":
-                    raise RuntimeInterruptedError(message)
-                raise RuntimeExecutionError(message)
+                    raise RuntimeInterruptedError(message, code=diagnosis["kind"])
+                raise RuntimeExecutionError(message, code=diagnosis["kind"])
             stage["status"] = "succeeded"
         except FileNotFoundError as exc:
             stage["status"] = "failed"
-            raise RuntimeExecutionError(self._transport.unavailable_message) from exc
+            raise RuntimeExecutionError(self._transport.unavailable_message, code="runtime_unavailable") from exc
         except BaseException as exc:
             interrupted = isinstance(exc, (KeyboardInterrupt, SystemExit))
             with _finish_cleanup():

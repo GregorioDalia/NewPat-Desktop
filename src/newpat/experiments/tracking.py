@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from newpat import __version__
-from newpat.errors import ValidationError
+from newpat.errors import InputValidationError, ValidationError
 from newpat.processes import background_process_options
 
 HASH_LIMIT_BYTES = 16 * 1024 * 1024
@@ -69,7 +69,8 @@ def file_evidence(
             "Not hashed: input exceeds 16 MiB; size/mtime are metadata, not content identity."
         )
     if input_stat_snapshot(path.stat()) != input_stat_snapshot(stat):
-        raise ValidationError(f"Input modificato durante la raccolta della provenienza: {path}")
+        raise InputValidationError("input_changed", f"Input modificato durante la raccolta della provenienza: {path}",
+                                   filename=path.name)
     return evidence
 
 
@@ -81,13 +82,16 @@ def verify_input_evidence(
     try:
         current = input_stat_snapshot(path.stat())
         if any(current[key] != evidence.get(key) for key in current):
-            raise ValidationError(f"Input modificato dopo la preparazione: {path}")
+            raise InputValidationError("input_changed", f"Input modificato dopo la preparazione: {path}",
+                                       filename=path.name)
         if evidence.get("sha256") is not None:
             observed = file_evidence(path, mode="full", progress=progress)
             if observed["sha256"] != evidence["sha256"]:
-                raise ValidationError(f"Contenuto dell'input modificato dopo la preparazione: {path}")
+                raise InputValidationError("input_changed", f"Contenuto dell'input modificato dopo la preparazione: {path}",
+                                           filename=path.name)
     except OSError as exc:
-        raise ValidationError(f"Input non piu accessibile dopo la preparazione: {path}") from exc
+        raise InputValidationError("input_unavailable", f"Input non piu accessibile dopo la preparazione: {path}",
+                                   filename=path.name) from exc
 
 
 def recorded_client_version(source: object) -> str | None:
@@ -313,6 +317,7 @@ class RunOutcome:
     run_id: str
     status: str
     persistence_error: str | None = None
+    error: dict[str, str] | None = None
 
 
 class RunRecord:

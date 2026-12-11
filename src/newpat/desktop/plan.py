@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from newpat.errors import ValidationError
+from newpat.errors import InputValidationError, ValidationError
 from newpat.experiments.analysis_plan import build_analysis_plan
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.tracking import input_stat_snapshot
@@ -81,12 +81,12 @@ class PreparedAnalysis:
                 filename = path.name
                 message = (f"Input unavailable. Check the file {filename}." if self.language == "en"
                            else f"Input non disponibile. Controlla il file {filename}.")
-                raise ValidationError(message) from exc
+                raise InputValidationError("input_unavailable", message, filename=filename) from exc
             if current != expected:
                 filename = path.name
                 message = (f"The file {filename} has changed. Review it before retrying." if self.language == "en"
                            else f"Il file {filename} è cambiato. Controllalo prima di riprovare.")
-                raise ValidationError(message)
+                raise InputValidationError("input_changed", message, filename=filename)
 
 
 def _check_named_reference(entry, inputs, caller, language):
