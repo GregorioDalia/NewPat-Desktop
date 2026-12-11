@@ -116,7 +116,8 @@ def caller_allocations(dnp_step, snp_steps, samples, directory, cancellation):
     grant = _fixed_grant()
     if not grant:
         return None
-    evidence = {"interface": "caller-overlap-admission-v1", "snp_task_estimates_mib": {}}
+    evidence = {"interface": "caller-overlap-admission-v1", "snp_task_estimates_mib": {},
+                "alignment_indexes": {}, "snp_probes": {}}
     try:
         directory.mkdir(parents=True, exist_ok=True)
         runtime = _runtime_budget(dnp_step, directory, cancellation)
@@ -128,10 +129,12 @@ def caller_allocations(dnp_step, snp_steps, samples, directory, cancellation):
         available = allocations["snp-call"]["memory_budget_mib"] - runtime["coordinator_rss_mib"]
         for step in snp_steps:
             alignment = Path(samples[step["inputs"]["sample"]])
-            size, _ = _sample_estimate(step, alignment, directory, probe)
+            size, measured = _sample_estimate(step, alignment, directory, probe, admission_indexes=evidence["alignment_indexes"])
             if cancellation.signum is not None:
                 raise KeyboardInterrupt
             evidence["snp_task_estimates_mib"][step["id"]] = math.ceil(size / 1024**2) if size is not None else None
+            evidence["snp_probes"][step["id"]] = {key: measured[key] for key in ("basis", "probe_status", "index_access")
+                                                 if key in measured}
             if size is None:
                 evidence["reason"] = "snp-estimate-unavailable"
                 return None

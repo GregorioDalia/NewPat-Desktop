@@ -73,6 +73,11 @@ def test_shared_index_oracle_accepts_both_creation_orders_and_rejects_duplicate_
     records = {a: [("dnp", item("generated", "first.bai")), ("snp_a", item("reused", "first.bai"))],
                b: [("dnp", item("reused", "second.bai")), ("snp_b", item("generated", "second.bai"))]}
     benchmark.check_shared_indexes(records, tmp_path)
+    records[a].insert(0, ("admission/snp_a", item("generated", "first.bai")))
+    with pytest.raises(ValueError, match="expected one shared index"):
+        benchmark.check_shared_indexes(records, tmp_path)
+    records[a][1][1]["action"] = "reused"
+    benchmark.check_shared_indexes(records, tmp_path)
     records[b][0][1]["path"] = "other.bai"
     with pytest.raises(ValueError, match="expected one shared index"):
         benchmark.check_shared_indexes(records, tmp_path)

@@ -1,0 +1,26 @@
+Confronto dei caller su BAM propri (sviluppo 1.0)
+-------------------------------------------------
+Questo collaudo facoltativo misura un singolo esperimento con DNPcall e
+SNPcall sull'installazione di sviluppo abbinata al kit. Servono un FASTA
+con il suo .fai, entrambi i pannelli e i BAM degli stessi campioni. Gli
+indici dei BAM possono essere assenti. Dalla cartella del kit, sostituisci
+i percorsi degli esempi con quelli dei tuoi file.
+
+Windows PowerShell
+  .\Avvia-Collaudo-Windows.cmd --bam "D:\Dati\A.bam" --bam "D:\Dati\B.bam" --reference "D:\Dati\ref.fa" --dnp-panel "D:\Dati\dnp.tsv" --snp-panel "D:\Dati\snp.tsv"
+
+Terminale Mac
+  /bin/sh ./Avvia-Collaudo-Mac.command --bam "/Volumes/Dati/A.bam" --bam "/Volumes/Dati/B.bam" --reference "/Volumes/Dati/ref.fa" --dnp-panel "/Volumes/Dati/dnp.tsv" --snp-panel "/Volumes/Dati/snp.tsv"
+
+Il kit misura il primo accesso, riscalda l'altra modalità e ripete tre
+coppie alternando l'ordine. Con --first overlap puoi invertire il primo
+accesso in una nuova sessione. Lo stato iniziale della cache dipende dal
+sistema. La preparazione della VM è fuori dal tempo del job.
+
+Il report.json di questa sessione riporta i tempi del job, la sovrapposizione
+misurata e le verifiche di uguaglianza delle tabelle e dei parametri. Un
+ritorno alla sequenza ordinaria è registrato come fallback. Se le risorse
+assegnate cambiano nel corso delle coppie misurate, lo stato è
+BUDGET_DIFFERENTI e manca la percentuale complessiva. In caso di
+disaccordo scientifico lo stato è FAIL. Il confronto non si avvia quando
+usi NewPat normalmente.

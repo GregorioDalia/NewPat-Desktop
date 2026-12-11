@@ -349,7 +349,14 @@ class SnpParallelTests(unittest.TestCase):
         self.assertEqual(_indexed_observations(source, positions, {"chr1": 10000}, self.root,
                                                "sparse", _ProbeWindow(_Cancellation())), ((22, 4), "measured"))
         with shared_input_indexes(self.root):
-            prepare_alignment_index(source, {"chr1": 10000}, lambda args: subprocess.run(args, check=True).returncode)
+            prepared = {}
+            self.assertEqual(_indexed_observations(source, positions, {"chr1": 10000}, self.root, "admit",
+                                                   _ProbeWindow(_Cancellation()), admission_indexes=prepared),
+                             ((22, 4), "measured"))
+            self.assertEqual(prepared["admit"]["action"], "generated")
+            self.assertFalse((self.root / "coverage-admit-selection.log").exists())
+            reused = prepare_alignment_index(source, {"chr1": 10000}, lambda args: self.fail("duplicate indexing"))
+            self.assertEqual((reused["action"], reused["path"]), ("reused", prepared["admit"]["path"]))
             with existing_alignment_index(source) as private:
                 self.assertIsNotNone(private)
                 self.assertEqual(_indexed_observations(source, positions, {"chr1": 10000}, self.root,
@@ -407,20 +414,41 @@ class SnpParallelTests(unittest.TestCase):
                 else:
                     run("view", "-b", "-o", source, sam)
 
-                def measure(route):
-                    directory = work / route
+                def measure(route, *, admission=None):
+                    directory = work / ("admission" if admission is not None else route)
                     directory.mkdir()
                     with patch("newpat_scientific.snp_parallel._small_bam_records", return_value=None):
-                        estimate, evidence = _sample_estimate(step, source, directory, _ProbeWindow(_Cancellation()))
+                        estimate, evidence = _sample_estimate(step, source, directory, _ProbeWindow(_Cancellation()),
+                                                              admission_indexes=admission)
                     self.assertEqual(evidence["index_access"], route)
                     self.assertEqual((evidence["observations"], evidence["peak_depth_bound"]), (22, 4))
                     self.assertEqual((directory / "coverage-probe-selection.log").exists(), route == "private-target-index")
                     return estimate, (directory / "coverage-probe.tsv").read_bytes()
 
                 scanned = measure("private-target-index")
-                index = prepare_alignment_index(source, lengths, lambda args: run(*args[1:]).returncode)
-                self.assertEqual(index["format"], fmt.upper())
+                indexes = {}
+                self.assertEqual(measure("private-alignment-index", admission=indexes), scanned)
+                self.assertEqual((indexes["probe"]["format"], indexes["probe"]["action"]), (fmt.upper(), "generated"))
                 self.assertEqual(measure("private-alignment-index"), scanned)
+
+    def test_required_indexing_preserves_remaining_probe_time_and_parent_cancellation(self):
+        cancel = _Cancellation()
+        with patch("newpat_scientific.snp_parallel.time.monotonic", side_effect=[10, 12, 72, 74, 76]), \
+                patch("newpat_scientific.snp_parallel.prepare_alignment_index", return_value=None):
+            probe = _ProbeWindow(cancel)
+            probe.prepare_required_index(self.root / "reads.bam", {}, self.root, "sample")
+            self.assertIsNone(probe.signum)
+            self.assertEqual(probe.signum, signal.SIGTERM)
+        with patch("newpat_scientific.snp_parallel.prepare_alignment_index") as build:
+            def cancel_index(src, lengths, run_command, *, cancelled):
+                cancel.receive(signal.SIGTERM, None)
+                self.assertTrue(cancelled())
+                raise KeyboardInterrupt
+            build.side_effect = cancel_index
+            probe = _ProbeWindow(cancel)
+            with self.assertRaises(KeyboardInterrupt):
+                probe.prepare_required_index(self.root / "reads.bam", {}, self.root, "sample")
+            self.assertEqual(probe.signum, signal.SIGTERM)
 
     def test_expiring_optional_probe_reaps_a_stubborn_descendant_and_does_not_cancel_analysis(self):
         source = self.root / "reads.bam"

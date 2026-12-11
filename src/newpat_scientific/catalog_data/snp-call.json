@@ -1087,9 +1087,9 @@
             "path": "src/newpat_scientific/snp_parallel.py",
             "source_lines": [
               48,
-              295
+              318
             ],
-            "sha256": "299965fb026cd35bb7e1de8c9a15de0670679ccf7aee5e531a8ee64e0f9b5825"
+            "sha256": "47cb371f5f7eaa3521cbeb765e598ad8a2747248778c4b2fb3a31ff4803fd912"
           },
           {
             "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
@@ -1143,10 +1143,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/snp_parallel.py",
-        "sha256": "299965fb026cd35bb7e1de8c9a15de0670679ccf7aee5e531a8ee64e0f9b5825",
+        "sha256": "47cb371f5f7eaa3521cbeb765e598ad8a2747248778c4b2fb3a31ff4803fd912",
         "source_lines": [
           1,
-          614
+          637
         ],
         "dependencies": [
           {
@@ -1456,18 +1456,18 @@
       "evidence": {
         "path": "src/newpat_scientific/snp_parallel.py",
         "source_lines": [
-          397,
-          452
+          420,
+          475
         ],
-        "sha256": "299965fb026cd35bb7e1de8c9a15de0670679ccf7aee5e531a8ee64e0f9b5825",
+        "sha256": "47cb371f5f7eaa3521cbeb765e598ad8a2747248778c4b2fb3a31ff4803fd912",
         "dependencies": [
           {
             "path": "src/newpat_scientific/caller_budget.py",
             "source_lines": [
               1,
-              154
+              157
             ],
-            "sha256": "4bdc81c979b75d063a0c8239de57753d4eb3664bdd346ad6a0ffe0cb8a2ac592"
+            "sha256": "478026ea91f0eac07fc4eadb3f73d5290987ff549677200890c50ae0f59bc3eb"
           },
           {
             "path": "src/newpat_scientific/executor.py",

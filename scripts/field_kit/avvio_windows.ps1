@@ -56,7 +56,7 @@ function Find-Installation {
 try {
     $app = Find-Installation
     $python = Join-Path $app '.runtime\python\python.exe'
-    & $python -I -B -X utf8 -u (Join-Path $PSScriptRoot 'avvio.py') --app $app @args
+    & $python -I -B -X utf8 -u (Join-Path $PSScriptRoot 'avvia_kit.py') --app $app @args
     exit $LASTEXITCODE
 } catch {
     Write-Host ("Avvio interrotto. " + $_.Exception.Message)

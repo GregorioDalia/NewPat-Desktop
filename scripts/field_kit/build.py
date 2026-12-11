@@ -9,9 +9,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RUNNER = HERE.parent / "field_benchmark"
-DRIVERS = ("field_benchmark.py", "measurements.py", "synthetic.py", "downstream.py")
+DRIVERS = ("field_benchmark.py", "measurements.py", "synthetic.py", "downstream.py", "caller_comparison.py")
 LAUNCHERS = ("LEGGIMI.txt", "Avvia-Collaudo-Mac.command", "Avvia-Collaudo-Windows.cmd",
-             "avvio.py", "avvio_windows.ps1")
+             "avvio.py", "avvia_kit.py", "avvio_windows.ps1", "Confronto-caller.txt")
 
 
 def member(name):

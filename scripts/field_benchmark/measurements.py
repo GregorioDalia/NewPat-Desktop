@@ -396,3 +396,55 @@ def wave_metrics(runs: list[dict]) -> dict:
                 cpu_traces_observed=len(active),
                 peak_cpu_active_interval_experiments=active_peak if len(active) == len(runs) and active else None,
                 cpu_active_interval_overlap_seconds=active_overlap if len(active) == len(runs) and active else None)
+
+
+def caller_schedule_evidence(run, state, fixed, overlap, *, experimental):
+    """Verify the requested caller schedule against its actual state, allocations and phase logs."""
+    fields = ("worker_ceiling", "cpu_limit", "memory_capacity_mib", "memory_budget_mib")
+    if _num(overlap) is None:
+        raise ValueError("Missing or invalid caller step overlap")
+    group = state.get("caller_overlap")
+    if not experimental and group is not None:
+        raise ValueError("The ordinary control enabled experimental scheduling")
+    if (group is not None) != (overlap > 0):
+        raise ValueError("Caller admission and observed step overlap disagree")
+    grants = {}
+    if group is not None:
+        grants = {kind: {k: group["allocations"][kind][k] for k in fields} for kind in ("dnp-call", "snp-call")}
+        for key in fields:
+            if any(g[key] <= 0 for g in grants.values()) or sum(g[key] for g in grants.values()) > fixed[key]:
+                raise ValueError(f"Child grants exceed the experiment's {key}")
+    phases = {}
+    for step in state["steps"]:
+        limit = grants.get(step["workflow"], fixed)
+        work = run / step["work_dir"]
+        counts = []
+        for log in (work / "parallel").glob("*.jsonl"):
+            for line in log.read_text().splitlines():
+                event = json.loads(line)
+                if event["event"] == "plan":
+                    if (event["workers"] > limit["worker_ceiling"] or event["worker_ceiling"] > limit["worker_ceiling"]
+                            or event["cpu_limit"] > limit["cpu_limit"] or event["memory_budget_mib"] > limit["memory_budget_mib"]):
+                        raise ValueError(f"{step['id']}: R phase exceeds its assigned grant")
+                    counts.append(event["workers"])
+        if not counts:
+            raise ValueError(f"{step['id']}: no R worker budget recorded")
+        kind = step["workflow"]
+        name = "dnp-pileup.json" if kind == "dnp-call" else "snp-acquisition.json"
+        acquisition = json.loads((work / name).read_bytes())["parallel"]
+        observed = acquisition.get("observed_max_processes")
+        if max(acquisition["workers"], observed or 0) > limit["worker_ceiling"]:
+            raise ValueError(f"{step['id']}: acquisition exceeds its assigned worker ceiling")
+        phases[step["id"]] = {"r_workers_planned_max": max(counts), "acquisition_workers": acquisition["workers"],
+                              "acquisition_observed_max": observed}
+    decision = "ordinary" if not experimental else "admitted" if grants else "fallback"
+    evidence = {"decision": decision, "allocations": grants, "phases": phases}
+    record = run / "parallel/caller-admission/decision.json"
+    if record.is_file():
+        admission = json.loads(record.read_bytes())
+        if not experimental or (admission["reason"] == "admitted") != bool(grants):
+            raise ValueError("The admission decision disagrees with the experiment state")
+        evidence["admission"] = admission
+    elif experimental and fixed["worker_ceiling"] > 1:
+        raise ValueError("The integrated trial is missing its admission decision")
+    return evidence

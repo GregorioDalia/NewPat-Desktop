@@ -27,7 +27,7 @@ from newpat_scientific.panels import (read_bam_dictionary, read_snp_positions, r
                                      require_bam_targets, require_reference_windows)
 from newpat_scientific.parallel import THREAD_LIMITS
 from newpat_scientific.settings import normalize_settings
-from newpat_scientific.scratch import existing_alignment_index
+from newpat_scientific.scratch import existing_alignment_index, prepare_alignment_index
 
 _STARTED = time.monotonic()
 _STATE_READ_ATTEMPTS = 20
@@ -89,8 +89,22 @@ class _ProbeWindow:
     def exit_code(self):
         return self.cancellation.exit_code if self.cancellation.signum else 124
 
+    def prepare_required_index(self, source, sequences, directory, identifier):
+        """Charge required input indexing to the job, outside the optional coverage deadline."""
+        from newpat_scientific.executor import _run_process
 
-def _indexed_observations(source, positions, reference, directory, identifier, probe, fasta=None, *, source_index=None):
+        started = time.monotonic()
+        try:
+            log = directory / f"coverage-{identifier}-index.log"
+            return prepare_alignment_index(source, sequences,
+                lambda args: _run_process(args, directory, log, self.cancellation),
+                cancelled=lambda: self.cancellation.signum is not None)
+        finally:
+            self.deadline += time.monotonic() - started
+
+
+def _indexed_observations(source, positions, reference, directory, identifier, probe, fasta=None, *,
+                          source_index=None, admission_indexes=None):
     """Measure each three-base window from the actual BAM; overlapping windows may overcount."""
     from newpat_scientific.dnp_pileup import target_scan_command
     from newpat_scientific.executor import _run_process
@@ -113,11 +127,18 @@ def _indexed_observations(source, positions, reference, directory, identifier, p
     with bed.open("x", encoding="utf-8") as handle:
         for chrom, position in positions:
             handle.write(f"{chrom}\t{position - 2}\t{position + 1}\n")
-    # A readable external sidecar can omit real reads. Only query an index
-    # published by this experiment. On a miss, scan within the probe deadline.
+    # Both callers will need the sorted input's private index. Admission can
+    # build it once here; standalone coverage measurements keep their bounded scan.
     with ExitStack() as stack:
         target, index = source, source_index
         command = ["samtools", "bedcov", "-g", "0x704", "-c", "--max-depth", str(_PROBE_DEPTH)]
+        if index is None and admission_indexes is not None:
+            record = probe.prepare_required_index(source, sequences, directory, identifier)
+            if record:
+                admission_indexes[identifier] = record
+                index = stack.enter_context(existing_alignment_index(source))
+                if index != Path(record["path"]):
+                    raise ValidationError(f"{source.name}: indice privato cambiato prima della misura della copertura.")
         if index is None:
             scratch = stack.enter_context(TemporaryDirectory(prefix=".coverage-targets-", dir=directory))
             target = Path(scratch) / "targets.bam"
@@ -158,7 +179,7 @@ def _indexed_observations(source, positions, reference, directory, identifier, p
     return (total, peak), "measured"
 
 
-def _sample_estimate(step, source, directory, cancellation):
+def _sample_estimate(step, source, directory, cancellation, *, admission_indexes=None):
     parameters = step["parameters"]
     bam = parameters["mode"] == "bam"
     if bam:
@@ -192,11 +213,13 @@ def _sample_estimate(step, source, directory, cancellation):
     if observations is None or observations * _BYTES_PER_OBSERVATION > _SAMPLE_BASE_BYTES:
         with existing_alignment_index(source) as source_index:
             measured, evidence["probe_status"] = _indexed_observations(
-                source, positions, reference, directory, step["id"], cancellation, fasta, source_index=source_index)
+                source, positions, reference, directory, step["id"], cancellation, fasta,
+                source_index=source_index, admission_indexes=admission_indexes)
         if measured is not None:
             observations, peak = measured
             basis = "indexed-window-coverage"
-            evidence["index_access"] = "private-alignment-index" if source_index is not None else "private-target-index"
+            full_index = source_index is not None or step["id"] in (admission_indexes or {})
+            evidence["index_access"] = "private-alignment-index" if full_index else "private-target-index"
     if observations is None:
         return None, {**evidence, "basis": "bam-coverage-unavailable"}
     # The largest referenced chromosome can be resident during acquisition.

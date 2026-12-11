@@ -29,6 +29,9 @@ sys.path.insert(0, str(ROOT / "src"))
 from newpat.experiments.options import ExecutionOptions
 from newpat.resources import fixed_execution_budget
 
+sys.path.insert(0, str(ROOT / "scripts" / "field_benchmark"))
+from measurements import caller_schedule_evidence
+
 
 def digest(path):
     with path.open("rb") as source:
@@ -179,12 +182,14 @@ def schedule(folder, target, strategy, cpus, memory, source=ROOT):
 
 
 def check_shared_indexes(records, inputs):
-    """Each input contributes two calls sharing the same experiment-owned index."""
+    """Verify one actual build per input, including indexes prepared during admission."""
     for i, sample in enumerate(IDS, 1):
         source = inputs / f"sample_{i:04d}.bam"
         indexes = records.get(source, [])
-        if (len(indexes) != 2 or {step for step, _ in indexes} != {"dnp", "snp_" + sample}
-                or sorted(index["action"] for _, index in indexes) != ["generated", "reused"]
+        snp = "snp_" + sample
+        steps = sorted(step for step, _ in indexes)
+        if (steps not in (["dnp", snp], ["admission/" + snp, "dnp", snp])
+                or sorted(index["action"] for _, index in indexes) != ["generated"] + ["reused"] * (len(steps) - 1)
                 or len({index["path"] for _, index in indexes}) != 1):
             raise ValueError(f"{sample}: expected one shared index for DNP and SNP")
 
@@ -201,6 +206,12 @@ def verify_outcomes(runs, folder):
         state = json.loads((run / "workflow-state.json").read_bytes())
         if state["status"] != "succeeded":
             raise ValueError(f"{run}: execution did not succeed")
+        decision = run / "parallel/caller-admission/decision.json"
+        if decision.is_file():
+            for step, index in json.loads(decision.read_bytes()).get("alignment_indexes", {}).items():
+                identity = "admission/" + step
+                indexes_by_input.setdefault(Path(index["source"]), []).append((identity, index))
+                index_actions[identity] = [index["action"]]
         for step in state["steps"]:
             identity = step["id"]
             start, end = (datetime.fromisoformat(step[f"{key}_utc"]).timestamp() for key in ("started", "finished"))
@@ -302,52 +313,7 @@ def integrated_evidence(run, overlap, strategy):
         raise ValueError(f"{run}: expected a single experiment state")
     state = json.loads(states[0].read_bytes())
     fixed = json.loads((run.parent / f"{run.name}-budget.json").read_bytes())
-    fields = ("worker_ceiling", "cpu_limit", "memory_capacity_mib", "memory_budget_mib")
-    group = state.get("caller_overlap")
-    if strategy == "combined" and group is not None:
-        raise ValueError("The ordinary control enabled experimental scheduling")
-    if (group is not None) != (overlap > 0):
-        raise ValueError("Caller admission and observed step overlap disagree")
-    grants = {}
-    if group is not None:
-        grants = {kind: {k: group["allocations"][kind][k] for k in fields} for kind in ("dnp-call", "snp-call")}
-        for key in fields:
-            if any(g[key] <= 0 for g in grants.values()) or sum(g[key] for g in grants.values()) > fixed[key]:
-                raise ValueError(f"Child grants exceed the experiment's {key}")
-    phases = {}
-    for step in state["steps"]:
-        limit = grants.get(step["workflow"], fixed)
-        work = run / step["work_dir"]
-        counts = []
-        for log in (work / "parallel").glob("*.jsonl"):
-            for line in log.read_text().splitlines():
-                event = json.loads(line)
-                if event["event"] == "plan":
-                    if (event["workers"] > limit["worker_ceiling"] or event["worker_ceiling"] > limit["worker_ceiling"]
-                            or event["cpu_limit"] > limit["cpu_limit"] or event["memory_budget_mib"] > limit["memory_budget_mib"]):
-                        raise ValueError(f"{step['id']}: R phase exceeds its assigned grant")
-                    counts.append(event["workers"])
-        if not counts:
-            raise ValueError(f"{step['id']}: no R worker budget recorded")
-        kind = step["workflow"]
-        name = "dnp-pileup.json" if kind == "dnp-call" else "snp-acquisition.json"
-        acquisition = json.loads((work / name).read_bytes())["parallel"]
-        observed = acquisition.get("observed_max_processes")
-        if max(acquisition["workers"], observed or 0) > limit["worker_ceiling"]:
-            raise ValueError(f"{step['id']}: acquisition exceeds its assigned worker ceiling")
-        phases[step["id"]] = {"r_workers_planned_max": max(counts), "acquisition_workers": acquisition["workers"],
-                              "acquisition_observed_max": observed}
-    decision = "ordinary" if strategy == "combined" else "admitted" if grants else "fallback"
-    evidence = {"decision": decision, "allocations": grants, "phases": phases}
-    record = run / "parallel/caller-admission/decision.json"
-    if record.is_file():
-        admission = json.loads(record.read_bytes())
-        if strategy == "combined" or (admission["reason"] == "admitted") != bool(grants):
-            raise ValueError("The admission decision disagrees with the experiment state")
-        evidence["admission"] = admission
-    elif strategy == "integrated" and fixed["worker_ceiling"] > 1:
-        raise ValueError("The integrated trial is missing its admission decision")
-    return evidence
+    return caller_schedule_evidence(run, state, fixed, overlap, experimental=strategy == "integrated")
 
 
 def run_matrix(folder, results, budgets, memory, rounds, candidate=None, baseline=ROOT, *, integrated=False):
