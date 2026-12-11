@@ -11,7 +11,7 @@ from newpat.experiments.tracking import input_stat_snapshot
 from .analysis_report import _cases
 from .igv import LocalIGV
 from .references import reference_files
-from .results import _read_count, _rows, _scoped
+from .results import _open_table, _read_count, _scoped
 
 
 # Report a reproducible example, not a ranking by the strength of the evidence.
@@ -19,7 +19,7 @@ _PREVIEW_ROWS = 256
 _WINDOW_FLANK = 60
 
 
-def _site(store, case, group, entry, run):
+def _site(case, group, entry, run):
     module, marker = case["module"], case["marker"]
     if marker not in {"SNP", "DNP"}:
         return None
@@ -54,9 +54,15 @@ def _site(store, case, group, entry, run):
     digest = sources[0].get("recorded_sha256")
     if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
         return None
-    store.verify_count_table(path, digest)
+    with _open_table(path, digest=digest, mismatch=path.name) as (columns, records):
+        rows = (dict(zip(columns, fields)) for fields in records)
+        selected = _choose_site(rows, module, marker)
+    return selected if stamp == input_stat_snapshot(path.stat()) else None
+
+
+def _choose_site(rows, module, marker):
     selected = None
-    for number, row in enumerate(islice(_rows(path), _PREVIEW_ROWS), 1):
+    for number, row in enumerate(islice(rows, _PREVIEW_ROWS), 1):
         chrom = row.get("chr", "")
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", chrom):
             continue
@@ -96,7 +102,7 @@ def _site(store, case, group, entry, run):
             selected = (chrom, int(start), int(end), number, preferred)
         if preferred:
             break
-    return selected if stamp == input_stat_snapshot(path.stat()) else None
+    return selected
 
 
 def _sample_ids(case, entry, families):
@@ -174,7 +180,7 @@ def report_igv_views(store, run_id, case_ids, register, *, bam_indexes=None):
             continue
         view = views[case["id"]] = {"available": False}
         try:
-            locus = _site(store, case, group, entry, run)
+            locus = _site(case, group, entry, run)
             if not locus:
                 view["reason"] = t("Nessuna coordinata utilizzabile per questa selezione nell’anteprima dei siti archiviati.",
                                    "No usable coordinate for this selection in the archived site preview.")

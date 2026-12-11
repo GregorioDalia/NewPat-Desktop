@@ -19,11 +19,12 @@ import stat
 import tempfile
 import threading
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Iterator
 
+from newpat.errors import ValidationError
 from newpat.experiments.tracking import (
     WORKFLOW_STEPS, read_run_metadata, read_run_status, read_workflow_state, recorded_client_version, workflow_steps,
 )
@@ -473,24 +474,19 @@ def _lines(stream):
         yield line
 
 
-def _rows(path: Path) -> Iterator[dict]:
-    """Stream native cells with bounded individual rows and exact decimal strings."""
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        yield from _stream_rows(stream, path.suffix)
+class _TableChanged(ValueError):
+    """The bytes read for a result no longer match the selected archive."""
 
 
-def _stream_rows(stream, suffix):
-    try:
-        reader = csv.DictReader(_lines(stream), delimiter="," if suffix.lower() == ".csv" else "\t", strict=True)
-        columns = reader.fieldnames or []
-        if not columns or len(columns) != len(set(columns)) or any(not c for c in columns):
-            raise ValueError("La tabella ha colonne mancanti o duplicate.")
-        for number, row in enumerate(reader, 2):
-            if None in row or any(value is None for value in row.values()):
-                raise ValueError(f"La riga {number} della tabella non è completa.")
-            yield row
-    except (UnicodeError, csv.Error) as exc:
-        raise ValueError("Il formato della tabella non è leggibile.") from exc
+def _checked_records(reader, width):
+    number = 1
+    for fields in reader:
+        if not fields:  # csv.DictReader also skips empty logical records.
+            continue
+        number += 1
+        if len(fields) != width:
+            raise ValueError(f"La riga {number} della tabella non è completa.")
+        yield fields
 
 
 class _DigestReader(io.RawIOBase):
@@ -509,66 +505,52 @@ class _DigestReader(io.RawIOBase):
         return count
 
 
+@contextmanager
+def _open_table(path, *, digest, mismatch):
+    """Yield header and cells, verifying the same file even when only a prefix is decoded."""
+    with path.open("rb") as source:
+        hashing = _DigestReader(source) if digest is not None else None
+        raw = io.BufferedReader(hashing) if hashing is not None else source
+        with io.TextIOWrapper(raw, encoding="utf-8-sig", newline="") as stream:
+            try:
+                reader = csv.reader(_lines(stream), delimiter="," if path.suffix.lower() == ".csv" else "\t", strict=True)
+                columns = next(reader, [])
+                if not columns or len(columns) != len(set(columns)) or any(not key for key in columns):
+                    raise ValueError("La tabella ha colonne mancanti o duplicate.")
+                yield columns, _checked_records(reader, len(columns))
+            except (UnicodeError, csv.Error) as exc:
+                raise ValueError("Il formato della tabella non è leggibile.") from exc
+            finally:
+                # The decoder can read ahead. Its bytes already belong to the digest.
+                # Check the tail even when parsing stopped early or rejected a record.
+                if hashing is not None and hashlib.file_digest(source, lambda: hashing.digest).hexdigest() != digest:
+                    raise _TableChanged(mismatch)
+
+
 def _archived_median_log(run, curve, language):
     """Read the recorded median iteration from the same curve bytes that are verified."""
     if not curve or "median_fetal_reads" not in curve or not curve.get("recorded_sha256"):
         return None
     path = _scoped(run, curve["relative_path"], file=True)
-    with path.open("rb") as source:
-        reader = _DigestReader(source)
-        with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", newline="") as stream:
-            selected = next((point for point in _stream_rows(stream, path.suffix)
-                             if _read_count(point.get("Iteration")) == curve["median_fetal_reads"]), {})
-            if hashlib.file_digest(source, lambda: reader.digest).hexdigest() != curve["recorded_sha256"]:
-                raise ValueError(f"{path.name}: " + _translation((
-                    "La curva è cambiata dopo la verifica dell’esperimento.",
-                    "The curve has changed since the experiment was verified."), language))
+    message = f"{path.name}: " + _translation(("La curva è cambiata dopo la verifica dell’esperimento.",
+                                              "The curve has changed since the experiment was verified."), language)
+    with _open_table(path, digest=curve["recorded_sha256"], mismatch=message) as (columns, records):
+        points = (dict(zip(columns, cells)) for cells in records)
+        selected = next((point for point in points
+                         if _read_count(point.get("Iteration")) == curve["median_fetal_reads"]), {})
     return _finite_log(selected.get("log_CPI"))
 
 
-def _verified_call_rows(path, expected_digest, language):
-    if expected_digest is None:
-        yield from _rows(path)
-        return
-    with path.open("rb") as source:
-        reader = _DigestReader(source)
-        with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", newline="") as stream:
-            yield from _stream_rows(stream, path.suffix)
-        if reader.digest.hexdigest() != expected_digest:
-            raise ValueError(f"{path.name}: " + _translation((
-                "La tabella dei genotipi è cambiata dopo la verifica dell’esperimento.",
-                "The genotype table has changed since the experiment was verified."), language))
-
-
 def _summary_rows(path, expected_digest, language):
-    if expected_digest is None:
-        return list(islice(_rows(path), _MAX_SUMMARY + 1))
-    with path.open("rb") as source:
-        reader = _DigestReader(source)
-        with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", newline="") as stream:
-            rows = list(islice(_stream_rows(stream, path.suffix), _MAX_SUMMARY + 1))
-            # The decoder may already have read beyond the last displayed row.
-            # Finish the same hash from the same binary stream, without reopening the path.
-            if hashlib.file_digest(source, lambda: reader.digest).hexdigest() != expected_digest:
-                raise ValueError(_translation(("Il riepilogo è cambiato dopo la verifica dell’esperimento.",
-                                               "The summary has changed since the experiment was verified."), language))
-    return rows
-
-
-def _columns(path: Path) -> list[str]:
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        try:
-            row = next(csv.reader(_lines(stream), delimiter="," if path.suffix.lower() == ".csv" else "\t", strict=True), [])
-        except (csv.Error, UnicodeError) as exc:
-            raise ValueError("Le colonne della tabella non sono leggibili.") from exc
-    if not row or len(row) != len(set(row)) or any(not c for c in row):
-        raise ValueError("La tabella ha colonne mancanti o duplicate.")
-    return row
+    message = _translation(("Il riepilogo è cambiato dopo la verifica dell’esperimento.",
+                            "The summary has changed since the experiment was verified."), language)
+    with _open_table(path, digest=expected_digest, mismatch=message) as (columns, records):
+        return [dict(zip(columns, fields)) for fields in islice(records, _MAX_SUMMARY + 1)]
 
 
 def _signature(path):
     value = path.stat()
-    return value.st_size, value.st_mtime_ns, value.st_ino
+    return value.st_size, value.st_mtime_ns, value.st_ctime_ns, value.st_dev, value.st_ino
 
 
 def _file_kind(path):
@@ -1591,7 +1573,7 @@ class ResultsStore:
             with path.open("rb") as stream:
                 changed = hashlib.file_digest(stream, "sha256").hexdigest() != digest
         if changed:
-            raise ValueError(_translation((
+            raise _TableChanged(_translation((
                 f"La tabella dei conteggi {path.name} è cambiata dopo la verifica dell’esperimento.",
                 f"The count table {path.name} has changed since the experiment was verified."
             ), self.language))
@@ -1617,35 +1599,67 @@ class ResultsStore:
     def file_info(self, run_id, file_id) -> dict:
         return self._file(run_id, file_id)[1]
 
+    def report_table(self, run_id, descriptor, *, limit, require_digest, curve=False):
+        """Read the file and digest selected for this report, including on an early preview."""
+        digest = descriptor.get("recorded_sha256")
+        if require_digest and not digest:
+            raise ValidationError(_translation((
+                f"Manca l’impronta verificata per {descriptor['name']}. Riapri i risultati.",
+                f"The verified digest for {descriptor['name']} is missing. Reopen the results."), self.language))
+        unavailable = _translation((f"Il file verificato {descriptor['name']} non è disponibile. Riapri i risultati.",
+                                    f"The verified file {descriptor['name']} is unavailable. Reopen the results."), self.language)
+        try:
+            path = _scoped(self._run(run_id), descriptor["relative_path"], file=True)
+        except (OSError, ValueError) as exc:
+            if require_digest:
+                raise ValidationError(unavailable) from exc
+            raise
+        try:
+            if curve:
+                return self._curve(path, descriptor, digest=digest)
+            return self._table_page(run_id, path, descriptor, 0, limit, "", {}, digest=digest)
+        except (_TableChanged, OSError) as exc:
+            if require_digest:
+                raise ValidationError(str(exc) if isinstance(exc, _TableChanged) else unavailable) from exc
+            raise
+
     def table(self, run_id, file_id, offset=0, limit=100, query="", filters=None) -> dict:
         self._page(offset, limit)
         path, descriptor = self._file(run_id, file_id)
+        return self._table_page(run_id, path, descriptor, offset, limit, query, filters)
+
+    def _table_page(self, run_id, path, descriptor, offset, limit, query, filters, *, digest=None):
         if descriptor["kind"] != "table":
             raise ValueError("Il risultato selezionato non è una tabella.")
         if not isinstance(query, str) or len(query) > 1000 or not isinstance(filters or {}, dict):
             raise ValueError("Filtri della tabella non validi.")
         filters = filters or {}
-        columns = _columns(path)
-        if any(k not in columns or not isinstance(v, (str, list)) or isinstance(v, list) and
-               (len(v) > 100 or any(not isinstance(x, str) for x in v)) for k, v in filters.items()):
-            raise ValueError("Filtro su una colonna non disponibile.")
         snapshot = _signature(path)
         total = matched = 0
         result = []
         row_numbers = []
         needle = query.casefold()
-        for row in _rows(path):
-            total += 1
-            if needle and not any(needle in value.casefold() for value in row.values()):
-                continue
-            if any(row[key] not in value if isinstance(value, list) else row[key] != value for key, value in filters.items()):
-                continue
-            if offset <= matched < offset + limit:
-                result.append(row)
-                row_numbers.append(total - 1)
-            matched += 1
+        message = _translation((f"La tabella {path.name} è cambiata dopo la verifica dell’esperimento.",
+                                f"The table {path.name} has changed since the experiment was verified."), self.language)
+        with _open_table(path, digest=digest, mismatch=message) as (columns, records):
+            if any(k not in columns or not isinstance(v, (str, list)) or isinstance(v, list) and
+                   (len(v) > 100 or any(not isinstance(x, str) for x in v)) for k, v in filters.items()):
+                raise ValueError("Filtro su una colonna non disponibile.")
+            allowed = [(columns.index(key), {value} if isinstance(value, str) else set(value))
+                       for key, value in filters.items()]
+            for fields in records:
+                total += 1
+                if needle and not any(needle in value.casefold() for value in fields):
+                    continue
+                if allowed and any(fields[i] not in values for i, values in allowed):
+                    continue
+                if offset <= matched < offset + limit:
+                    result.append(dict(zip(columns, fields)))
+                    row_numbers.append(total - 1)
+                matched += 1
         if snapshot != _signature(path):
-            raise ValueError("Il risultato è cambiato durante la lettura. Aggiorna la pagina.")
+            raise _TableChanged(_translation(("Il risultato è cambiato durante la lettura. Aggiorna la pagina.",
+                                              "The result changed while reading. Refresh the page."), self.language))
         context = self._context(run_id)
         sample_labels = {s["id"]: s["label"] for s in context["samples"]}
         artifact_index, _ = self._artifact_index(context)
@@ -1666,6 +1680,9 @@ class ResultsStore:
         page. Larger curves remain available through the table and original PDF.
         """
         path, descriptor = self._file(run_id, file_id)
+        return self._curve(path, descriptor)
+
+    def _curve(self, path, descriptor, *, digest=None):
         module = descriptor.get("module")
         if (descriptor["kind"] != "table" or not descriptor["canonical"] or
                 module not in {"cpi", "cpin"} or
@@ -1677,22 +1694,27 @@ class ResultsStore:
             "The curve exceeds the interactive chart limit. Open the full table or original PDF."), self.language)
         snapshot = _signature(path)
         if snapshot[0] > _MAX_CURVE_BYTES:
+            if digest is not None:
+                self.verify_count_table(path, digest)
             raise ValueError(too_large)
-        columns = _columns(path)
         x_key, y_key, through_key = (("Iteration", "log_CPI", None) if module == "cpi" else
                                      ("Min_child_reads", "Log10_CPI", "Through_min_child_reads"))
-        if not {x_key, y_key, *([through_key] if through_key else [])}.issubset(columns):
-            raise ValueError(_translation(("La tabella non contiene le colonne richieste dalla curva.",
-                                           "The table does not contain the required curve columns."), self.language))
-        rows, size = [], sum(len(column.encode("utf-8")) for column in columns)
-        for row in _rows(path):
-            size += sum(len(value.encode("utf-8")) for value in row.values())
-            if len(rows) >= _MAX_CURVE_ROWS or size > _MAX_CURVE_BYTES:
-                raise ValueError(too_large)
-            rows.append(row)
+        message = _translation((f"La curva {path.name} è cambiata dopo la verifica dell’esperimento.",
+                                f"The curve {path.name} has changed since the experiment was verified."), self.language)
+        rows = []
+        with _open_table(path, digest=digest, mismatch=message) as (columns, records):
+            if not {x_key, y_key, *([through_key] if through_key else [])}.issubset(columns):
+                raise ValueError(_translation(("La tabella non contiene le colonne richieste dalla curva.",
+                                               "The table does not contain the required curve columns."), self.language))
+            size = sum(len(column.encode("utf-8")) for column in columns)
+            for fields in records:
+                size += sum(len(value.encode("utf-8")) for value in fields)
+                if len(rows) >= _MAX_CURVE_ROWS or size > _MAX_CURVE_BYTES:
+                    raise ValueError(too_large)
+                rows.append(dict(zip(columns, fields)))
         if snapshot != _signature(path):
-            raise ValueError(_translation(("La curva è cambiata durante la lettura. Aggiorna la pagina.",
-                                           "The curve changed while reading. Refresh the page."), self.language))
+            raise _TableChanged(_translation(("La curva è cambiata durante la lettura. Aggiorna la pagina.",
+                                              "The curve changed while reading. Refresh the page."), self.language))
         return {"file": descriptor,
                 "columns": [column_description(key, language=self.language, headers=columns) for key in columns],
                 "rows": rows, "row_numbers": list(range(len(rows))), "total": len(rows), "matched": len(rows),
@@ -1761,21 +1783,26 @@ class ResultsStore:
             return dict(cached)
         count = reads = missing_counts = 0
         counts = Counter()
-        recognized = "GT" in _columns(path)
-        for row in _verified_call_rows(path, digest, self.language):
-            count += 1
-            genotype = row.get("GT")
-            if genotype in {"0/0", "0/1", "1/1"}:
-                counts[genotype] += 1
-            elif genotype in MISSING:
-                counts["unassigned"] += 1
-            else:
-                recognized = False
-            n = _read_count(row.get("total_count"))
-            if n is not None:
-                reads += n
-            else:
-                missing_counts += 1
+        message = f"{path.name}: " + _translation(("La tabella dei genotipi è cambiata dopo la verifica dell’esperimento.",
+                                                   "The genotype table has changed since the experiment was verified."), self.language)
+        with _open_table(path, digest=digest, mismatch=message) as (columns, records):
+            recognized = "GT" in columns
+            genotype_column = columns.index("GT") if recognized else None
+            depth_column = columns.index("total_count") if "total_count" in columns else None
+            for fields in records:
+                count += 1
+                genotype = fields[genotype_column] if genotype_column is not None else None
+                if genotype in {"0/0", "0/1", "1/1"}:
+                    counts[genotype] += 1
+                elif genotype in MISSING:
+                    counts["unassigned"] += 1
+                else:
+                    recognized = False
+                n = _read_count(fields[depth_column]) if depth_column is not None else None
+                if n is not None:
+                    reads += n
+                else:
+                    missing_counts += 1
         if signature != _signature(path):
             raise ValueError("La tabella dei genotipi è cambiata durante la lettura.")
         result = {"site_count": count, "assigned": count - counts["unassigned"] if recognized else None,

@@ -2,6 +2,7 @@
 import base64
 import http.client
 import json
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -10,8 +11,9 @@ from newpat.errors import ValidationError
 from newpat.desktop.analysis_report import report_cases
 from newpat.desktop.report_bundle import build_bundle, selected_ids
 from newpat.desktop.results import ResultsStore
+from newpat.experiments.result_receipts import receipt_database, record_receipt
 from test_gui_app import app
-from test_gui_results import make_run, table
+from test_gui_results import artifact, make_run, table, validation, write_json
 
 
 def test_bundle_resolves_selection_once_and_keeps_the_same_case_order_in_both_formats(tmp_path, monkeypatch):
@@ -37,6 +39,80 @@ def test_bundle_resolves_selection_once_and_keeps_the_same_case_order_in_both_fo
 def test_invalid_selection_is_rejected_before_rendering(ids):
     with pytest.raises(ValidationError):
         selected_ids({"case_ids": ids}, english=True)
+
+
+def contamination_archive(tmp_path, *, sealed=True, record_site_digest=True):
+    run = make_run(tmp_path / "runs", marker="SNP")
+    summary = "output/contamination_summary.txt"
+    detail = "output/contamination_A.txt"
+    table(run / summary, ["individuo", "informative_sites", "mean_contamination"], [["A", 600, "0.02"]])
+    table(run / detail, ["chr", "pos", "contamination", "note"],
+          (["chr1", i, "0.02", "two lines\nwith a tab\there"] for i in range(1, 601)))
+    site_file = artifact(run, detail, sample="A", native_name="A")
+    if not record_site_digest:
+        del site_file["sha256"]
+    validation(run, "contamination", {"summary": artifact(run, summary), "tables": [site_file]})
+    if sealed:
+        metadata = json.loads((run / "run.json").read_bytes())
+        metadata.update(result_receipt=1, run_id="sealed-contamination")
+        write_json(run / "run.json", metadata)
+        record_receipt(receipt_database(tmp_path), run, metadata)
+    store = ResultsStore(run.parent, language="en", data_dir=tmp_path)
+    (case,) = report_cases(store, "example")
+    return store, case["id"], run / detail
+
+
+def test_detailed_export_reads_sites_once_after_the_archive_integrity_check(tmp_path, monkeypatch):
+    store, case_id, detail = contamination_archive(tmp_path)
+    reads = []
+    original_open = Path.open
+
+    def observe(path, mode="r", *args, **kwargs):
+        if path == detail:
+            reads.append(mode)
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observe)
+    (report,) = build_bundle(store, "example", [case_id], "detailed")["results"]
+    assert reads == ["rb", "rb"]
+    assert report["table"]["rows"] == [["chr1", str(i), "2 %"] for i in range(1, 9)]
+    assert report["table"]["note"] == "Rows shown: 8 of 600."
+
+
+@pytest.mark.parametrize("change", ["last row", "incomplete last row", "removed"])
+def test_sealed_detail_change_after_case_selection_blocks_export(tmp_path, monkeypatch, change):
+    store, case_id, detail = contamination_archive(tmp_path)
+    read_selected = store.report_table
+
+    def after_selection(*args, **kwargs):
+        if change == "removed":
+            detail.unlink()
+        else:
+            prefix, last = detail.read_bytes().rsplit(b"chr1\t600\t", 1)
+            detail.write_bytes(prefix + b"chr1\t600\t" +
+                               (last.replace(b"0.02", b"0.03") if change == "last row" else b"0.02\r\n"))
+            # A newly written inventory cannot replace the digest selected for this export.
+            run = detail.parents[1]
+            inventory = run / "work/scientific-validation.json"
+            doc = json.loads(inventory.read_bytes())
+            doc["artifacts"]["tables"][0].update(artifact(run, detail.relative_to(run).as_posix()))
+            write_json(inventory, doc)
+        return read_selected(*args, **kwargs)
+
+    monkeypatch.setattr(store, "report_table", after_selection)
+    with pytest.raises(ValidationError, match="unavailable" if change == "removed" else "has changed"):
+        build_bundle(store, "example", [case_id], "detailed")
+
+
+@pytest.mark.parametrize("sealed", [False, True])
+def test_site_digest_requirement_follows_the_archive_receipt(tmp_path, sealed):
+    store, case_id, _ = contamination_archive(tmp_path, sealed=sealed, record_site_digest=False)
+    if sealed:
+        with pytest.raises(ValidationError, match="verified digest"):
+            build_bundle(store, "example", [case_id], "detailed")
+    else:
+        (report,) = build_bundle(store, "example", [case_id], "detailed")["results"]
+        assert report["table"]["rows"][0] == ["chr1", "1", "2 %"]
 
 
 def test_large_combined_pdf_streams_through_one_native_dialog(app, tmp_path):

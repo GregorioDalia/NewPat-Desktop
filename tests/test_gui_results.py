@@ -152,6 +152,27 @@ def test_large_table_pagination_filters_and_original_row_numbers(archive):
         store.table("example", f["id"], filters={"not-a-column": "x"})
 
 
+@pytest.mark.parametrize(("extension", "delimiter"), [("csv", ","), ("tsv", "\t")])
+def test_table_filters_count_logical_records_and_preserve_quoted_cells(archive, extension, delimiter):
+    run = make_run(archive)
+    path = run / f"output/quoted.{extension}"
+    with path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream, delimiter=delimiter)
+        writer.writerows([["note", "value"], ["unrelated", "NA"], [],
+                          ["Straße\r\nquoted" + delimiter + ' "item"', "0"], ["Straße", "NA"]])
+    store = ResultsStore(archive)
+    file_id = file_named(store, path.name)["id"]
+    page = store.table("example", file_id, limit=1, query="STRASSE", filters={"value": ["0", "NA"]})
+    assert page["rows"] == [{"note": "Straße\r\nquoted" + delimiter + ' "item"', "value": "0"}]
+    assert (page["total"], page["matched"], page["row_numbers"], page["has_more"]) == (3, 2, [1], True)
+    assert store.table("example", file_id, offset=1, query="STRASSE")["rows"] == [{"note": "Straße", "value": "NA"}]
+    assert store.table("example", file_id, filters={"value": []})["matched"] == 0
+    with path.open("ab") as stream:
+        stream.write(b"incomplete\r\n")
+    with pytest.raises(ValueError, match="riga 5"):
+        store.table("example", file_id, limit=1)
+
+
 def test_invalid_tables_and_mid_read_mutation_are_rejected(archive, monkeypatch):
     run = make_run(archive)
     target = run / "output/bad.tsv"
@@ -165,11 +186,11 @@ def test_invalid_tables_and_mid_read_mutation_are_rejected(archive, monkeypatch)
         store.table("example", f["id"])
     target.write_text("a\tb\n1\t2\n")
     from newpat.desktop import results
-    original = results._rows
-    def changed(path):
-        yield from original(path)
-        path.write_text("a\tb\n3\t4\nextra\trow\n")
-    monkeypatch.setattr(results, "_rows", changed)
+    original = results._checked_records
+    def changed(reader, width):
+        yield from original(reader, width)
+        target.write_text("a\tb\n3\t4\nextra\trow\n")
+    monkeypatch.setattr(results, "_checked_records", changed)
     with pytest.raises(ValueError, match="cambiato"):
         store.table("example", f["id"])
 
@@ -469,13 +490,13 @@ def test_interactive_curves_reject_partial_or_unbounded_reads_but_keep_original_
     with pytest.raises(ValueError, match="interactive chart limit"):
         store.curve("example", file_id)
     monkeypatch.setattr(results, "_MAX_CURVE_BYTES", 1024)
-    original_rows = results._rows
+    original_rows = results._checked_records
 
-    def changing_rows(selected):
-        yield from original_rows(selected)
-        selected.write_text("Iteration\tlog_CPI\n2\t8\n")
+    def changing_rows(reader, width):
+        yield from original_rows(reader, width)
+        path.write_text("Iteration\tlog_CPI\n2\t8\n")
 
-    monkeypatch.setattr(results, "_rows", changing_rows)
+    monkeypatch.setattr(results, "_checked_records", changing_rows)
     with pytest.raises(ValueError, match="changed while reading"):
         store.curve("example", file_id)
 

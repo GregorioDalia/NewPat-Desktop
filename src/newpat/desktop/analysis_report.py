@@ -9,7 +9,7 @@ import math
 from pathlib import PurePosixPath, PureWindowsPath
 
 from newpat.desktop.report_charts import detail_charts, site_label
-from newpat.desktop.results import FIELDS, MISSING, _read_count, _signature, column_description
+from newpat.desktop.results import FIELDS, MISSING, _read_count, column_description
 
 
 _PREVIEW_ROWS = 8
@@ -349,22 +349,9 @@ def _chart(title, kind, x_label, y_label, data):
             "points": [{"label": str(label), "x": x, "y": y} for label, x, y in data]} if data else None
 
 
-def _detail_table(store, run_id, file_id, *, curve=False):
-    path, descriptor = store._file(run_id, file_id)
-    snapshot = _signature(path)
-    digest = descriptor.get("recorded_sha256")
-    if digest:
-        store.verify_count_table(path, digest)
-    table = store.curve(run_id, file_id) if curve else store.table(run_id, file_id, limit=_PREVIEW_ROWS)
-    if _signature(path) != snapshot:
-        raise ValueError("The archived report source changed while reading.")
-    return table
-
-
-def _prenatal_components(store, run_id, entry, result):
+def _prenatal_components(lang, entry, result, read_table):
     """Read the two recorded contributions at the reported median threshold and its panel-specific site table."""
     row = entry["row"]
-    lang = store.language
     def t(it, en):
         return _text(lang, it, en)
     points = [(category, i, _number(row.get(f"Log10_CPI_{category}_child")))
@@ -385,7 +372,7 @@ def _prenatal_components(store, run_id, entry, result):
         result["notes"].append(t("Tabella dei siti HOM non disponibile per la coppia e il pannello selezionati.",
                                  "HOM site table unavailable for the selected pair and panel."))
         return
-    table = _detail_table(store, run_id, entry["site_file_id"])
+    table = read_table(entry["site_file_id"])
     columns = {col["key"]: col for col in table["columns"]}
     keys = [key for key in ("chr", "pos", "pos1", "pos2", "Paternal_allele", "Paternity_Index") if key in columns]
     if "Paternity_Index" not in keys:
@@ -398,8 +385,7 @@ def _prenatal_components(store, run_id, entry, result):
                   f"Rows shown: {len(table['rows'])} of {table['total']}.")})
 
 
-def _details(store, run_id, case, entry, result):
-    lang = store.language
+def _details(lang, case, entry, result, read_table):
     def t(it, en):
         return _text(lang, it, en)
 
@@ -427,7 +413,7 @@ def _details(store, run_id, case, entry, result):
                 result["notes"].append(t("Tabella dei siti non disponibile", "Site table unavailable") + f" ({name}).")
                 continue
             try:
-                table = _detail_table(store, run_id, file_id)
+                table = read_table(file_id)
                 columns = {col["key"]: col for col in table["columns"]}
                 coordinates = tuple(key for key in ("pos", "pos1", "pos2") if key in columns)
                 marker = {("pos",): "SNP", ("pos1", "pos2"): "DNP"}.get(coordinates)
@@ -455,7 +441,7 @@ def _details(store, run_id, case, entry, result):
             result["chart"] = _chart(title, "bar", "", t("Numero di siti", "Site count"),
                                      [(m["label"], i, _number(m["value"])) for i, m in enumerate(counts)])
     if module == "cpi" and len(entry.get("curve_file_ids", [])) == 1:
-        curve = _detail_table(store, run_id, entry["curve_file_ids"][0], curve=True)
+        curve = read_table(entry["curve_file_ids"][0], curve=True)
         rows = curve["rows"]
         points = [(r.get("Iteration"), _number(r.get("Iteration")), _number(r.get("log_CPI"))) for r in rows]
         # Connecting points across an unavailable threshold would invent a curve segment.
@@ -482,7 +468,7 @@ def _details(store, run_id, case, entry, result):
         file_id = entry.get("site_file_id") if not module.endswith("-call") else entry["file_id"]
         if not file_id:
             return
-        table = _detail_table(store, run_id, file_id)
+        table = read_table(file_id)
         keys = ("chr", "pos1", "pos2", "pos", "GT", "total_count") if module.endswith("-call") else (
             ("chr", "pos1", "pos2", "pos", "contamination") if module == "contamination" else
             ("chr", "pos1", "pos2", "pos", "Status", "Paternity_Index"))
@@ -595,10 +581,16 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
     if group["warnings"] or any(w.get("step_id") in (None, "", step_id) for w in record["warnings"]):
         result["notes"].append(t("L’esperimento contiene avvisi. Consulta i dettagli della fase in NewPat.",
                                  "The experiment contains warnings. Review the step details in NewPat."))
+    files = {item["id"]: item for item in group["files"]}
+
+    def read_table(file_id, *, curve=False):
+        return store.report_table(run_id, files[file_id], limit=_PREVIEW_ROWS, curve=curve,
+                                  require_digest=record["integrity_required"])
+
     try:
-        _details(store, run_id, case, entry, result)
+        _details(lang, case, entry, result, read_table)
         if case["module"] == "cpi" and "Include_homozygous_child" in entry["row"]:
-            _prenatal_components(store, run_id, entry, result)
+            _prenatal_components(lang, entry, result, read_table)
     except (OSError, ValueError):
         result["notes"].append(t("Il dettaglio per sito o per soglia non è disponibile nell’archivio.",
                                  "Site or threshold details are unavailable in the archive."))
