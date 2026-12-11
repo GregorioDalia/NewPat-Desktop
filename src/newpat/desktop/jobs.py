@@ -14,6 +14,7 @@ import time
 import uuid
 
 from newpat.errors import RuntimeInterruptedError, ValidationError, run_error_record
+from newpat.experiments.options import MIN_MEMORY_MIB
 from newpat.experiments.progress import ProgressSnapshot
 from newpat.experiments.recovery import reconcile_run
 from newpat.experiments.tracking import read_run_status
@@ -35,9 +36,8 @@ def _preparation_limit(snapshot: dict) -> int:
     if budget["cpu_limit"] is None or budget["memory_budget_mib"] is None:
         return 1
     # Hashes and runtime probes share storage. Add one simultaneous preparer
-    # per doubling of capacity rather than opening a stream per CPU. Use the
-    # admission policy's 128 MiB minimum share as a planning unit.
-    lanes = min(budget["worker_ceiling"], budget["memory_budget_mib"] // 128)
+    # per doubling of capacity, using the minimum container limit as a unit.
+    lanes = min(budget["worker_ceiling"], budget["memory_budget_mib"] // MIN_MEMORY_MIB)
     return max(1, lanes.bit_length())
 
 

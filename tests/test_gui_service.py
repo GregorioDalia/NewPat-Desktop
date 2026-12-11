@@ -360,6 +360,11 @@ class GuiServiceTests(GuiFixture):
         self.assertEqual(state["container"]["cpus"], 1)
         self.assertEqual(manager.snapshot.call_args.kwargs["container_options"].memory_mb, 4096)
         bootstrap = service.call("bootstrap")
+        self.assertEqual(bootstrap["fetal_classification"], {
+            "markers": {"autosomes": "DNP", "x": "DNP", "y": "SNP"},
+            "thresholds": ["a_threshold", "b_female_max", "b_male_min", "c_female_max", "c_male_min"],
+        })
+        self.assertEqual(bootstrap["execution_minima"]["memory_mb"], 128)
         self.assertIsNone(bootstrap["execution_defaults"]["dnp_r_workers"])
         self.assertEqual(bootstrap["execution_maxima"],
                          {"cpus": 92233.720368547, "memory_mb": 2**43 - 1, "workers": 2**31 - 1})
@@ -741,6 +746,61 @@ class GuiJobTests(GuiRuntimeFixture):
         self.assertEqual(manager._preparation_slots, 4)
         self.assertEqual(runner._record.data["resource_budget"]["worker_ceiling"], 1)
         self.assertEqual(runner.options.memory_mb, 256)
+
+    def test_single_run_applies_only_explicit_limits_within_measured_capacity(self):
+        from newpat.experiments.options import ExecutionOptions
+        prepared = prepare_analysis(self.draft(), self.layout)
+        # A missing capacity keeps the run exclusive. The other limit can still be bounded.
+        cases = [
+            ((2, 2048), (8, 16384), (2, 2048)),
+            ((2, 2048), (0.75, 512), (0.75, 512)),
+            ((2, 2048), (8, None), (2, None)),
+            ((2, 2048), (None, 16384), (None, 2048)),
+            ((2, 2048), (None, None), (None, None)),
+            ((2, None), (8, 16384), (2, 16384)),
+            ((None, 2048), (8, 16384), (8, 2048)),
+            ((None, None), (8, 16384), (8, 16384)),
+        ]
+        for index, ((cpu, memory), (asked_cpu, asked_memory), (limit_cpu, limit_memory)) in enumerate(cases):
+            with self.subTest(capacity=(cpu, memory), request=(asked_cpu, asked_memory)):
+                requested = ExecutionOptions(cpus=asked_cpu, memory_mb=asked_memory, pids_limit=192, max_workers=3)
+                plan = replace(prepared, execution=requested)
+                runner = GuiRunner(plan, Job(plan))
+                run_dir = self.layout.new_run_dir("analysis", f"single-{index}")
+                runner._record = Mock(data={}, run_dir=run_dir)
+                snapshot = {"runtime": {"effective": {"cpus": cpu, "memory_mib": memory}}}
+                with runner._admission.registration(requested), patch(
+                        "newpat.resources.ResourceManager.snapshot", return_value=snapshot):
+                    runner._record_resource_snapshot()
+                    runner._write_engine_compose("sha256:" + "0" * 64)
+                data = runner._record.data
+                self.assertEqual(data["concurrent_execution"]["requested_options"], requested.as_dict())
+                self.assertEqual(data["concurrent_execution"]["participants_at_admission"], 1)
+                self.assertEqual(data["execution_options"], replace(requested, cpus=limit_cpu,
+                                                                      memory_mb=limit_memory).as_dict())
+                self.assertEqual(snapshot["container"], {"cpus": limit_cpu, "memory_mib": limit_memory})
+                service = json.loads((run_dir / "work/engine-compose.json").read_bytes())["services"]["scientific"]
+                env = service["environment"]
+                budget = json.loads(env["NEWPAT_FIXED_RESOURCE_BUDGET"])
+                self.assertEqual(budget, data["resource_budget"])
+                self.assertEqual(budget["cpu_limit"], None if cpu is None else limit_cpu or cpu)
+                self.assertEqual(budget["memory_capacity_mib"], None if memory is None else limit_memory or memory)
+                self.assertEqual(service["pids_limit"], 192)
+                self.assertEqual(env["NEWPAT_MAX_WORKERS"], "3")
+                if limit_cpu is None:
+                    self.assertNotIn("cpus", service)
+                    self.assertNotIn("NEWPAT_CPU_LIMIT", env)
+                else:
+                    self.assertEqual(service["cpus"], limit_cpu)
+                    self.assertEqual(float(env["NEWPAT_CPU_LIMIT"]), limit_cpu)
+                if limit_memory is None:
+                    self.assertNotIn("mem_limit", service)
+                    self.assertNotIn("memswap_limit", service)
+                    self.assertNotIn("NEWPAT_MEMORY_LIMIT_MIB", env)
+                else:
+                    self.assertEqual(service["mem_limit"], limit_memory * 2**20)
+                    self.assertEqual(service["memswap_limit"], service["mem_limit"])
+                    self.assertEqual(int(env["NEWPAT_MEMORY_LIMIT_MIB"]), limit_memory)
 
     def test_jobs_preparing_together_share_only_the_remaining_guest_quota(self):
         from newpat.experiments.options import ExecutionOptions

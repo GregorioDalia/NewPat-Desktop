@@ -561,15 +561,15 @@
               144,
               155
             ],
-            "sha256": "3c06a5a636c8ad9cf1b58a241f936c624308339fe7da86239ea6cb39fad14782"
+            "sha256": "93bda35ba1a1cab4f998b9ac6ec7647a1bd564f3ab54ad101ee4a6e83e8b1a8c"
           },
           {
             "path": "src/newpat/desktop/admission.py",
             "source_lines": [
               1,
-              298
+              312
             ],
-            "sha256": "0264544ea280b13c5944a1c9f826d75d49802be3fee26b53a9c062f4be4dc473"
+            "sha256": "9ceaf9bea21b5a90f50c48b8b5dec5d8c07c47e84af4eef120c4e878024276c5"
           }
         ]
       }

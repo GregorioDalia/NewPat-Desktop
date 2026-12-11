@@ -335,7 +335,9 @@ function normalizeDraft(value){const base=blankDraft(''),draft=clone(value.draft
  return {...base,...draft,branches:{...base.branches,...draft.branches},resources:{DNP:{...base.resources.DNP,...draft.resources?.DNP},SNP:{...base.resources.SNP,...draft.resources?.SNP}},families:{...base.families,...draft.families},scientific_settings:Object.fromEntries(Object.entries(base.scientific_settings).map(([module,values])=>[module,{...values,...draft.scientific_settings?.[module]}])),execution:{...base.execution,...draft.execution}}}
 function applyDraft(value){state.profileChoice='';++draftLoadVersion;state.draft=normalizeDraft(value);state.source=state.draft.caller==='tables'?'tables':state.draft.samples.some(sample=>sample.kind.endsWith('-table'))?'mixed':'bam';state.sampleKind=state.source==='tables'?(state.draft.samples.find(s=>s.kind.endsWith('-table'))?.kind||'dnp-table'):'bam';state.step=0;invalidate()}
 function newExperiment(){applyDraft(blankDraft());state.profileChoice=state.baseline?.default_profile||'';closeModal();return navigate('new')}
-function submittedDraft(){const draft=clone(state.draft),markers=activeMarkers();for(const marker of ['DNP','SNP'])if(!markers.includes(marker))draft.branches[marker]=[];const selected=markers.flatMap(marker=>draft.branches[marker]||[]);if(!draft.samples.some(sample=>sample.kind==='bam')){draft.reference=null;delete draft.reference_id;delete draft.reference_genome}for(const module of ['cpi','cpin'])if(!selected.includes(module))draft.families[module]=[];for(const marker of ['DNP','SNP']){const branch=draft.branches[marker],resources=draft.resources[marker];if(!callerRuns(marker)&&!branch.includes('contamination'))delete resources.panel;if(!branch.some(module=>module==='cpi'||module==='cpin'))delete resources.popfreq;if(!branch.includes('contamination'))delete resources.contamination_panel;if(!branch.includes('cpi'))delete resources.cpi_cutoffs;if(!branch.includes('cpin'))delete resources.cpin_panel;}return draft}
+function submittedDraft(){
+ const draft=clone({...state.draft,scientific_settings:draftSettings()}),markers=activeMarkers();
+ for(const marker of ['DNP','SNP'])if(!markers.includes(marker))draft.branches[marker]=[];const selected=markers.flatMap(marker=>draft.branches[marker]||[]);if(!draft.samples.some(sample=>sample.kind==='bam')){draft.reference=null;delete draft.reference_id;delete draft.reference_genome}for(const module of ['cpi','cpin'])if(!selected.includes(module))draft.families[module]=[];for(const marker of ['DNP','SNP']){const branch=draft.branches[marker],resources=draft.resources[marker];if(!callerRuns(marker)&&!branch.includes('contamination'))delete resources.panel;if(!branch.some(module=>module==='cpi'||module==='cpin'))delete resources.popfreq;if(!branch.includes('contamination'))delete resources.contamination_panel;if(!branch.includes('cpi'))delete resources.cpi_cutoffs;if(!branch.includes('cpin'))delete resources.cpin_panel;}return draft}
 function sexChromosomeTable(row){
  const fetal=state.draft.fetal_sex;
  return Boolean(fetal?.regional&&row.id===fetal.id&&(row.path===fetal.x||row.path===fetal.y));
@@ -541,10 +543,61 @@ function fetalOption(){
   ${fetal?`<div class="fetal-fields">${fetalInputFields()}<p class="help">${t('fetalOutcomeHelp')}</p></div>`:''}
  </div>`;
 }
-function displayMarkers(){
+function fetalRegionMarkers(){
  const fetal=state.draft.fetal_sex;
- const regional=fetal?.panels?[fetal.panels.autosomes,fetal.panels.x.marker,fetal.panels.y.marker]:['DNP','SNP'];
- return [...new Set([...activeMarkers(),...(fetal?regional:[])])];
+ if(!fetal)return {};
+ if(fetal.panels){
+  const {autosomes,x,y}=fetal.panels;
+  return {autosomes,x:x.marker,y:y.marker};
+ }
+ // Historical combined and split inputs have fixed roles.
+ if(!fetal.regional)return {autosomes:'DNP',x:'DNP',y:'SNP'};
+ const markers={};
+ for(const [role] of fetalRoles(fetal)){
+  const row=fetal[role]&&fetalTableRow(role,fetal[role]);
+  if(row)markers[role]=row.kind.slice(0,3).toUpperCase();
+ }
+ return markers;
+}
+function displayMarkers(){
+ return [...new Set([...activeMarkers(),...Object.values(fetalRegionMarkers())])];
+}
+function fetalClassificationAvailable(markers){
+ return Object.entries(state.boot.fetal_classification.markers).every(([role,required])=>markers[role]===required);
+}
+function fetalReview(){
+ const fetal=state.draft.fetal_sex;
+ if(!fetal)return '';
+ const markers=fetalRegionMarkers();
+ const regions=[['autosomes','regionAutosomes'],['x','regionX'],['y','regionY']]
+  .map(([role,label])=>`${t(label)} ${esc(markers[role]||'—')}`).join(' · ');
+ const outcome=fetalClassificationAvailable(markers)?'':'<br>'+t('fetalCountsOnly');
+ return `<p><b>${t('fetalSex')}</b> · ${esc(fetal.id)}<br>${regions}${outcome}</p>`;
+}
+function thresholdInactive(module,key,scope){
+ if(module!=='fetal-sex'||scope!=='draft'||!state.draft.fetal_sex)return false;
+ return state.boot.fetal_classification.thresholds.includes(key)&&!fetalClassificationAvailable(fetalRegionMarkers());
+}
+// Keep edits bound to the active combination. A new draft or profile supplies
+// a new settings object, so it cannot inherit edits from another experiment.
+const originalThresholds=new WeakMap();
+function setParameter(module,key,scope,value){
+ if(thresholdInactive(module,key,scope))return;
+ const dest=scope==='defaults'?(state.preferences.scientific_settings[module]??={}):state.draft.scientific_settings[module];
+ if(scope==='draft'&&module==='fetal-sex'&&state.boot.fetal_classification.thresholds.includes(key)){
+  if(!originalThresholds.has(dest))originalThresholds.set(dest,{});
+  const original=originalThresholds.get(dest);
+  if(!Object.hasOwn(original,key))original[key]=dest[key];
+ }
+ dest[key]=value;
+ invalidate();
+}
+function draftSettings(){
+ const settings=state.draft.scientific_settings;
+ const original=originalThresholds.get(settings?.['fetal-sex']);
+ if(!original||fetalClassificationAvailable(fetalRegionMarkers()))return settings;
+ // Do not validate or save an unfinished edit that the user can no longer change.
+ return {...settings,'fetal-sex':{...settings['fetal-sex'],...original}};
 }
 function draftSampleNames(){
  return [...new Set([...state.draft.samples.filter(row=>!row.fetal_only).map(row=>row.id),state.draft.fetal_sex?.id].filter(Boolean))];
@@ -554,7 +607,7 @@ function renderInputs(){const d=state.draft;const header= `<div class="section-t
 function renderFamilies(module){const rows=state.draft.families[module],roles=module==='cpi'?['mother','father']:['mother','father','child'];const samples=[...new Set(state.draft.samples.filter(s=>!s.fetal_only&&!sexChromosomeTable(s)).map(s=>s.id))];return `<section class="section-gap"><div class="section-title"><h3>${moduleName(module)} · ${t('family')}</h3>${button(t('addFamily'),'add-family',{module},'small','plus')}</div><p class="help">${t('familyHelp')}</p>${rows.map((r,i)=>`<div class="family-row ${module==='cpi'?'pair':''}">${input(t('familyName'),`${module}-family-${i}`,r.id,`data-family="${module}|${i}|id" maxlength="48"`)}${roles.map(role=>select(t(role==='mother'&&module==='cpi'?'maternalCfdna':role),`${module}-${i}-${role}`,[['',t('assign')],...samples.map(s=>[s,s])],r[role]||'',`data-family="${module}|${i}|${role}"`)).join('')}${button(t('remove'),'remove-family',{module,index:i},'quiet small','close')}</div>`).join('')}</section>`}
 function renderAnalyses(){const d=state.draft,markers=activeMarkers(),selected=selectedModules();
  return `<h2>${t('whichAnalyses')}</h2><p class="muted section-gap">${t(d.caller==='tables'?'tableAnalyses':'optionalAnalyses')}</p><div class="grid ${markers.length>1?'two-columns':''} section-gap">${markers.map(m=>`<section class="branch"><div class="branch-header"><b>${m}</b><span class="badge neutral">${t(callerRuns(m)?'genotypes':'existingTables')}</span></div><div class="branch-body">${['contamination','cpi','cpin'].map(mod=>`<label class="check-row"><input type="checkbox" data-branch="${m}|${mod}" ${d.branches[m].includes(mod)?'checked':''}><span><b>${moduleName(mod)}</b><p>${t(mod+'Help')}</p></span></label>`).join('')}</div></section>`).join('')}${fetalOption()}</div>${selected.includes('cpi')?renderFamilies('cpi'):''}${selected.includes('cpin')?renderFamilies('cpin'):''}<div class="form-row">${markers.filter(m=>d.branches[m].some(a=>a==='cpi'||a==='cpin')).map(m=>fileField(t('population')+' '+m,'resource.'+m+'.popfreq',d.resources[m].popfreq,'table')).join('')}</div>${selected.some(mod=>mod==='cpi'||mod==='cpin')?`<p class="help">${esc(t('frequencyTableHelp'))}</p>`:''}<details class="disclosure"><summary>${t('optionalPanels')}</summary><div class="details-body">${markers.map(m=>`<h3 class="section-gap">${m}</h3><div class="form-row">${d.branches[m].includes('contamination')?fileField(t('contaminationPanel'),'resource.'+m+'.contamination_panel',d.resources[m].contamination_panel,'table'):''}${d.branches[m].includes('cpin')?fileField(t('cpinPanel'),'resource.'+m+'.cpin_panel',d.resources[m].cpin_panel,'table'):''}</div>${d.branches[m].includes('cpi')?`<div class="section-title"><h3>${t('cpiPanels')}</h3>${button(t('addPanel'),'add-cutoff',{marker:m},'small','plus')}</div><p class="help">${t('allSitesHelp')}</p>${(d.resources[m].cpi_cutoffs||[]).map((c,i)=>`<div class="form-row">${input(t('name'),`cutoff-${m}-${i}`,c.label,`data-cutoff="${m}|${i}"`)}<div class="actions">${fileField(t('panel'),`cutoff.${m}.${i}`,c.path,'table')}${button(t('remove'),'remove-cutoff',{marker:m,index:i},'quiet small','close')}</div></div>`).join('')}`:''}`).join('')}</div></details>`}
-function phase(key){if(['min_base_quality','min_mapping_quality','max_depth','mapping_quality_adjustment','baq','redo_baq','count_overlaps','include_orphans','excluded_flags'].includes(key))return 'phasePileup';if(['err_const_snp','err_const_dnp','min_fetal_reads','min_fetal_percent','mismatch_probability_snp','mismatch_probability_dnp','min_child_reads','include_zero'].includes(key))return 'phaseEstimate';if(['a_threshold','b_female_max','b_male_min','c_female_max','c_male_min'].includes(key))return 'phaseEstimate';if(key.startsWith('log_cpi_'))return 'phasePlot';return 'phaseSelection'}
+function phase(key){if(['min_base_quality','min_mapping_quality','max_depth','mapping_quality_adjustment','baq','redo_baq','count_overlaps','include_orphans','excluded_flags'].includes(key))return 'phasePileup';if(['err_const_snp','err_const_dnp','min_fetal_reads','min_fetal_percent','mismatch_probability_snp','mismatch_probability_dnp','min_child_reads','include_zero'].includes(key))return 'phaseEstimate';if(state.boot.fetal_classification.thresholds.includes(key))return 'phaseClassification';if(key.startsWith('log_cpi_'))return 'phasePlot';return 'phaseSelection'}
 function parameterVisible(m,key,all=false){if(all)return true;if(phase(key)==='phasePileup'&&!state.draft.samples.some(s=>s.kind==='bam'))return false;if(['err_const_snp','mismatch_probability_snp'].includes(key)&&!activeMarkers().includes('SNP'))return false;if(['err_const_dnp','mismatch_probability_dnp'].includes(key)&&!activeMarkers().includes('DNP'))return false;return true}
 function range(def){
  if(def.choices)return def.choices.map(choiceLabel).join(' / ');
@@ -569,12 +622,38 @@ function parameterUnit(unit){
 }
 function choiceLabel(v){return {all:t('allCompatible'),other_allele:t('heterozygous'),heterozygous:t('heterozygous'),both:t('bothSiteSelections'),all_compatible_sites:t('allCompatible'),heterozygous_child_sites:t('heterozygous')}[v]||v}
 function displayValue(v){if(v==null)return t('unspecified');if(typeof v==='boolean')return t(v?'yes':'no');if(Array.isArray(v))return v.join(', ');if(typeof v==='object')return JSON.stringify(v);return String(v??'')}
-function parameterRows(module,scope='draft',readonly=false,all=false){const w=state.settings[module],values=scope==='defaults'?(state.preferences.scientific_settings?.[module]||{}):state.draft.scientific_settings[module];const entries=Object.entries(w.parameters||{}).filter(([key,def])=>parameterVisible(module,key,all)&&(state.view!=='catalog'||[L.field(key),L.description(key,def),t(phase(key))].join(' ').toLowerCase().includes(state.catalogSearch.toLowerCase())));const groups=[...new Set(entries.map(([k])=>phase(k)))];return groups.map(group=>`<section class="parameter-group"><h3>${t(group)}</h3>${entries.filter(([k])=>phase(k)===group).map(([key,def])=>{const value=values?.[key]??def.default;const attrs=`data-parameter="${module}|${key}|${scope}"`;return `<div class="parameter-row"><div><h3>${esc(L.field(key))}</h3><p>${esc(L.description(key,def))}</p><dl class="parameter-meta">${[[t('defaultValue'),key==='excluded_flags'?archivedFlagNames(def.default):def.choices?choiceLabel(def.default):displayValue(def.default)],[t('allowed'),range(def)],[t('unit'),parameterUnit(def.unit)]].filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div><div class="parameter-value">${readonly?`<b>${esc(key==='excluded_flags'?archivedFlagNames(value):def.choices?choiceLabel(value):displayValue(value))}</b>`:def.type==='boolean'?`<label class="check-row"><input type="checkbox" ${attrs} ${value?'checked':''}><span>${t('enabled')}</span></label>`:def.choices?`<select class="input" ${attrs} aria-label="${esc(L.field(key))}">${def.choices.map(v=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(choiceLabel(v))}</option>`).join('')}</select>`:`<input class="input" type="number" ${attrs} value="${esc(value)}" ${def.minimum!==undefined?`min="${def.minimum}"`:''} ${def.maximum!==undefined?`max="${def.maximum}"`:''} ${def.nullable?`placeholder="${esc(t('unspecified'))}"`:''} step="${def.type==='integer'?'1':'any'}" aria-label="${esc(L.field(key))}">`}${!readonly?button(t('reset'),'reset-param',{module,key,scope},'quiet small'):''}</div></div>${key==='excluded_flags'&&!readonly?flagsEditor(module,value,scope):''}`}).join('')}</section>`).join('')}
+function parameterRows(module,scope='draft',readonly=false,all=false){
+ const w=state.settings[module];
+ const values=scope==='defaults'?(state.preferences.scientific_settings?.[module]||{}):draftSettings()[module];
+ const entries=Object.entries(w.parameters||{}).filter(([key,def])=>parameterVisible(module,key,all)&&
+  (state.view!=='catalog'||[L.field(key),L.description(key,def),t(phase(key))].join(' ').toLowerCase().includes(state.catalogSearch.toLowerCase())));
+ const groups=[...new Set(entries.map(([key])=>phase(key)))];
+ return groups.map(group=>{
+  const rows=entries.filter(([key])=>phase(key)===group);
+  const inactive=!readonly&&rows.some(([key])=>thresholdInactive(module,key,scope));
+  const help=inactive?`<p class="notice" id="fetal-thresholds-help"><b>${t('thresholdsInactive')}</b><br>${t('fetalOutcomeHelp')}</p>`:'';
+  return `<section class="parameter-group"><h3>${t(group)}</h3>${help}${rows.map(([key,def])=>{
+   const value=group==='phaseClassification'&&values?.[key]===null?'':values?.[key]??def.default;
+   const locked=!readonly&&thresholdInactive(module,key,scope);
+   const attrs=`data-parameter="${module}|${key}|${scope}"`+(locked?' disabled aria-describedby="fetal-thresholds-help"':'');
+   const formatValue=v=>key==='excluded_flags'?archivedFlagNames(v):def.choices?choiceLabel(v):displayValue(v);
+   const meta=[[t('defaultValue'),formatValue(def.default)],[t('allowed'),range(def)],[t('unit'),parameterUnit(def.unit)]]
+    .filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
+   const control=readonly?`<b>${esc(formatValue(value))}</b>`:
+    def.type==='boolean'?`<label class="check-row"><input type="checkbox" ${attrs} ${value?'checked':''}><span>${t('enabled')}</span></label>`:
+    def.choices?`<select class="input" ${attrs} aria-label="${esc(L.field(key))}">${def.choices.map(v=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(choiceLabel(v))}</option>`).join('')}</select>`:
+    `<input class="input" type="number" ${attrs} value="${esc(value)}" ${def.minimum!==undefined?`min="${def.minimum}"`:''} ${def.maximum!==undefined?`max="${def.maximum}"`:''} ${def.nullable?`placeholder="${esc(t('unspecified'))}"`:''} step="${def.type==='integer'?'1':'any'}" aria-label="${esc(L.field(key))}">`;
+   const reset=readonly?'':locked?`<span class="badge neutral">${t('thresholdInactive')}</span>`:
+    button(t('reset'),'reset-param',{module,key,scope},'quiet small');
+   return `<div class="parameter-row"><div><h3>${esc(L.field(key))}</h3><p>${esc(L.description(key,def))}</p><dl class="parameter-meta">${meta}</dl></div><div class="parameter-value">${control}${reset}</div></div>${key==='excluded_flags'&&!readonly?flagsEditor(module,value,scope):''}`;
+  }).join('')}</section>`;
+ }).join('');
+}
 function flagsEditor(module,value,scope){const flags=[[4,'Non allineate','Unmapped'],[8,'Compagno non allineato','Unmapped mate'],[256,'Allineamenti secondari','Secondary alignments'],[512,'Controllo qualità non superato','Failed quality control'],[1024,'Duplicati','Duplicates'],[2048,'Allineamenti supplementari','Supplementary alignments']];return `<details class="disclosure"><summary>${L.field('excluded_flags')}</summary><div class="details-body flags">${flags.map(([bit,it,en])=>`<label><input type="checkbox" data-flag="${module}|${bit}|${scope}" ${(Number(value)&bit)?'checked':''}>${esc(L.language==='en'?en:it)}</label>`).join('')}</div></details>`}
 function resourceFields(){
  const max=state.boot.execution_maxima;
  return [
-  ['cpus','cpuLimit',1e-9,max.cpus],['memory_mb','memoryLimit',128,max.memory_mb],['max_workers','maxWorkers',1,max.workers],
+  ['cpus','cpuLimit',1e-9,max.cpus],['memory_mb','memoryLimit',state.boot.execution_minima.memory_mb,max.memory_mb],['max_workers','maxWorkers',1,max.workers],
   ['dnp_pileup_workers','dnpPileupWorkers',1,max.workers],['dnp_r_workers','dnpRWorkers',1,max.workers],
   ['pids_limit','processLimit',16,1048576],['dnp_block_mib','blockSize',1,4096],['dnp_block_loci','blockLoci',1,1000000],
  ];
@@ -714,7 +793,7 @@ async function applyLoci(){
   invalidate();state.preview=preview;closeModal();render();
  }catch(error){if(current())$('locus-review-error').textContent=humanError(error)}
 }
-function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${d.fetal_sex?`<p><b>${t('fetalSex')}</b> · ${esc(d.fetal_sex.id)}</p>`:''}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p></div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>`<li>${esc(moduleName(step.workflow||step.module))}${step.parameters?.marker_type?' · '+esc(step.parameters.marker_type):''}${step.inputs?.sample?' · '+esc(step.inputs.sample):''}</li>`).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
+function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p></div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>`<li>${esc(moduleName(step.workflow||step.module))}${step.parameters?.marker_type?' · '+esc(step.parameters.marker_type):''}${step.inputs?.sample?' · '+esc(step.inputs.sample):''}</li>`).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
 function renderNew(){
  const d=state.draft,outcomes=selectedModules();
  const steps=['samples','analysis','parameters','review'].map((key,i)=>
@@ -1371,7 +1450,7 @@ async function persistProfile(name,remove=false){
   delete profiles[name];
   if(defaultProfile===name)defaultProfile='';
  }else{
-  const snapshot=clone({scientific_settings:state.draft.scientific_settings,execution:state.draft.execution});
+  const snapshot=clone({scientific_settings:draftSettings(),execution:state.draft.execution});
   delete snapshot.execution.performance_diagnostics;
   profiles={...profiles,[name]:snapshot};
  }
@@ -1431,7 +1510,10 @@ async function action(name,data,element){
  if(name==='remove-family'){state.draft.families[data.module].splice(Number(data.index),1);invalidate();render();return}
  if(name==='add-cutoff'){const r=state.draft.resources[data.marker];r.cpi_cutoffs??=[];r.cpi_cutoffs.push({label:'Panel_'+(r.cpi_cutoffs.length+1),path:''});invalidate();render();return}
  if(name==='remove-cutoff'){state.draft.resources[data.marker].cpi_cutoffs.splice(Number(data.index),1);invalidate();render();return}
- if(name==='reset-param'){const target=data.scope==='defaults'?(state.preferences.scientific_settings[data.module]??={}):state.draft.scientific_settings[data.module];target[data.key]=state.settings[data.module].parameters[data.key].default;invalidate();render();return}
+ if(name==='reset-param'){
+  setParameter(data.module,data.key,data.scope,state.settings[data.module].parameters[data.key].default);
+  render();return;
+ }
  if(name==='choose-count-analysis'){
   modal(t('fromPreviousCalls'),['cpi','cpin','contamination','fetal-sex'].map(module=>
    button(moduleName(module),'prepare-module',{module,counts:'true'})).join(''));return;
@@ -1698,7 +1780,11 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
  if(target.dataset.family){const [m,index,key]=target.dataset.family.split('|');state.draft.families[m][Number(index)][key]=value;invalidate();return}
  if(target.dataset.branch){const [marker,module]=target.dataset.branch.split('|'),branch=state.draft.branches[marker];if(value&&!branch.includes(module))branch.push(module);if(!value)state.draft.branches[marker]=branch.filter(m=>m!==module);clearMissingFetalInputs();invalidate();render();return}
  if(target.dataset.cutoff){const [m,index]=target.dataset.cutoff.split('|');state.draft.resources[m].cpi_cutoffs[Number(index)].label=value;invalidate();return}
- if(target.dataset.parameter){const [module,key,scope]=target.dataset.parameter.split('|');const def=state.settings[module].parameters[key];const v=def.type==='boolean'?!!value:def.type==='string'?value:value===''?null:Number(value);const dest=scope==='defaults'?(state.preferences.scientific_settings[module]??={}):state.draft.scientific_settings[module];dest[key]=v;invalidate();return}
+ if(target.dataset.parameter){const [module,key,scope]=target.dataset.parameter.split('|');
+  const def=state.settings[module].parameters[key];
+  const v=def.type==='boolean'?!!value:def.type==='string'?value:value===''?null:Number(value);
+  setParameter(module,key,scope,v);return;
+ }
  if(target.dataset.flag){const [module,bit,scope]=target.dataset.flag.split('|');const dest=scope==='defaults'?(state.preferences.scientific_settings[module]??={}):state.draft.scientific_settings[module];const current=dest.excluded_flags??state.settings[module].parameters.excluded_flags.default;dest.excluded_flags=value?current|Number(bit):current&~Number(bit);invalidate();render();return}
  if(target.dataset.resourceMode){
   const dest=target.dataset.resourceMode==='defaults'?state.preferences.execution:state.draft.execution;

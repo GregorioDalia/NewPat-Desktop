@@ -13,6 +13,9 @@ const run={id:'run-1',name:'Famiglia α <test>',status:'succeeded',workflow:'ana
 const overview={modules:[{module:'snp-call',marker:'SNP',status:'succeeded',files:files.filter(f=>f.module==='snp-call'),entries:[{label:'A',sample_id:'A',file_id:'calling',genotype_counts:{'0/1':1,unassigned:1},metrics:[{key:'assigned',label:'Genotipi assegnati',value:'1',available:true,scale:1}]}]},{module:'cpi',marker:'DNP',status:'succeeded',files:files.filter(f=>f.module==='cpi'),entries:[{family_id:'F',label:'Mother / Father',file_id:'cpi-summary',row_number:0,row:{CPI_medianFF:'0.602'},metrics:[{key:'Median_fetal_fraction_percent',label:'Frazione fetale mediana',value:'6',available:true,scale:1,unit:'%'},{key:'CPI_medianFF',label:'log₁₀(CPI) alla soglia mediana di letture fetali',value:'0.602',available:true,scale:1,unit:'log10'}],curve_file_ids:[]}]},{module:'cpin',marker:'DNP',status:'succeeded',files:files.filter(f=>f.module==='cpin'),entries:[{family_id:'F',label:'Mother / Father / Child',analysis:'all_compatible_sites',file_id:'cpi-summary',site_file_id:'sites',curve_file_ids:['curve'],metrics:[{key:'CPI',label:'CPI',value:'0.00046474155109453',available:true},{key:'N_sites',label:'Siti inclusi',value:'3',available:true}]}]}]};
 const boot={version:'0.9.0',settings,execution_maxima:{cpus:92233.720368547,memory_mb:2**43-1,workers:2**31-1},execution_defaults:{cpus:null,memory_mb:null,max_workers:null,pids_limit:null,dnp_block_mib:32,dnp_block_loci:64,dnp_pileup_workers:null,dnp_r_workers:null},preferences:{data_dir:null,runs_dir:null,workflows:{},update_channel:'stable',check_updates_on_startup:false,execution:{},scientific_settings:{}},layout:{data_dir:'/data',runs_dir:'/runs',project_dir:'/project'},ui:{language:'it',reduce_motion:false},jobs:[]};
 const handlers={bootstrap:()=>boot,'runs.list':p=>({runs:[run],offset:p.offset,total:1,archive_total:1}),'runs.get':()=>run,'runs.overview':()=>overview,'runs.files':()=>files,'runs.table':p=>{const base=tables[p.file_id];assert(base,'Unknown table fixture');const rows=base.rows.map((row,i)=>({row,i})).filter(x=>!p.query||JSON.stringify(x.row).toLowerCase().includes(p.query.toLowerCase()));const offset=p.offset||0,limit=p.limit||100,chosen=rows.slice(offset,offset+limit);return {file:files.find(f=>f.id===p.file_id),columns:base.columns,rows:chosen.map(x=>x.row),row_numbers:chosen.map(x=>x.i),total:base.rows.length,matched:rows.length,offset,limit,has_more:offset+limit<rows.length}},'dialog.open':()=>({paths:dialogPaths}),'plan.preview':p=>({preview_id:'preview-1',steps:[{id:'snp_0001',workflow:'snp-call'}],samples:p.draft.samples,effective_settings:p.draft.scientific_settings}),'analysis.start':()=>{const job={id:'job-1',name:'Analysis',status:'running',run_id:'run-1',progress:{phase:'pileup',workflow:'snp-call',completed:2,total:4,unit:'sites'},logs:[]};jobs.push(job);return job},'jobs.list':()=>jobs,'jobs.cancel':p=>{jobs[0].status='interrupted';return jobs[0]},'ui.save':p=>p.preferences,'preferences.save':p=>p.preferences,'files.url':()=>({url:'http://127.0.0.1:1234/token/result/plot',mime:'application/pdf'}),'files.export':()=>({saved:true}),'runs.export':()=>({saved:true}),'runs.import':()=>({imported:['run-1'],count:1}),'run.reuse':()=>({name:'Copy',caller:'snp',samples:[{id:'A',path:'/a.bam',kind:'bam'}],branches:{DNP:[],SNP:[]},reference:'/ref.fa',resources:{DNP:{},SNP:{panel:'/panel.tsv'}},families:{cpi:[],cpin:[]},scientific_settings:Object.fromEntries(Object.entries(settings.workflows).map(([m,w])=>[m,Object.fromEntries(Object.entries(w.parameters).map(([k,p])=>[k,p.default]))])),execution:{execution_mode:'auto'}}),'resources.get':()=>({automatic_analysis_budget:{cpu_limit:4,memory_capacity_mib:8192,worker_ceiling:4,reason:'assigned-capacity'},host:{memory_mib:16000,cpus:8},runtime:{configured:{memory_mib:8192,cpus:4},effective:{memory_mib:8192,cpus:4}},container:{},backend:'wsl',warnings:[]}),'resources.preview':p=>({preview_id:'resource-1',before:{memory_mib:8192,cpus:4},after:p,affected_running:[],warnings:[]}),'resources.apply':()=>({status:'saved'}),'installation.get':()=>({runtimes:[],cache:[],backups:[],warnings:[],recovery:{recoverable:false}}),'environment.check':()=>({status:'passed',logs:['ready']}),'updates.check':()=>({status:'available',offer_id:'offer-1',message:'0.9.1 available',offer:{version:'0.9.1',channel:'testing'}}),'updates.download':()=>({status:'verified'}),'updates.install':()=>({close_required:true}),'app.close':()=>({closing:true}),'runs.remove':p=>({removed:true,run_id:p.run_id,outputs_preserved:true}),'run.igv':p=>({reference:{fasta:'/ref.fa',index:''},tracks:[{name:'A',path:'/a.bam'}],locus:p.locus||'all'}),'igv.prepare':p=>({chromosomes:[{name:'chr1',length:1000000},{name:'X',length:100000}],sources:{reference:{...p.reference,index:p.reference.index||p.reference.fasta+'.fai'},tracks:p.tracks.map(track=>({...track,index:/\.bam$/i.test(track.path)?'':track.index}))},reference:{fastaURL:'http://127.0.0.1:1234/token/ref',indexURL:'http://127.0.0.1:1234/token/index'},tracks:[],locus:p.locus}),'igv.session.save':()=>({saved:true})};
+boot.execution_minima={memory_mb:128};
+boot.fetal_classification={markers:{autosomes:'DNP',x:'DNP',y:'SNP'},
+ thresholds:['a_threshold','b_female_max','b_male_min','c_female_max','c_male_min']};
 let referenceTestEntries=[],transferTestState={status:'idle'};
 handlers['references.list']=()=>({entries:referenceTestEntries});
 handlers['references.download_status']=()=>transferTestState;
@@ -160,6 +163,84 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  app.onValue({value:'tables',dataset:{fetalSource:'true'}});
  check(fetal().source==='sample-tables'&&app.renderNew().includes('data-fetal-role="y"'),
        'Mixed experiments can explicitly choose registered maternal tables');
+ // Exercise both archived regional tables and BAM panels, including homogeneous sets.
+ const savedReuse=handlers['run.reuse'],savedProfiles=app.state.baseline.parameter_profiles;
+ const thresholds=['a_threshold','b_female_max','b_male_min','c_female_max','c_male_min'];
+ const filters=['max_other_fraction','maternal_hom_threshold','include_zero_coverage_y','min_fetal_reads','min_fetal_percent'];
+ const fetalValue=key=>app.state.draft.scientific_settings['fetal-sex'][key];
+ const setFetalValue=(key,value)=>app.onValue({type:'number',dataset:{parameter:'fetal-sex|'+key+'|draft'},value});
+ const controls=html=>new Map([...html.matchAll(/<input [^>]*data-parameter="fetal-sex\|([^|]+)\|draft"[^>]*>/g)]
+  .map(match=>[match[1],match[0]]));
+ app.state.baseline.parameter_profiles={study:{scientific_settings:{'fetal-sex':{b_female_max:0.07}},execution:{}}};
+ for(const [language,label,explanation] of [['it','Marcatori','Soglie non applicate'],['en','Markers','Thresholds not applied']]){
+  env.NewPatI18n.setLanguage(language);
+  for(const a of ['DNP','SNP'])for(const x of ['DNP','SNP'])for(const y of ['DNP','SNP']){
+   const types={autosomes:a,x,y},id='Mother',qualified=a==='DNP'&&x==='DNP'&&y==='SNP';
+   const paths={autosomes:'/a.tsv',x:'/x.tsv',y:'/y.tsv'};
+   for(const tables of [true,false]){
+    const context=[language,tables?'archive':'bam',a,x,y].join(' ');
+    const rows=Object.entries(types).map(([role,marker])=>({id,path:paths[role],kind:marker.toLowerCase()+'-table',fetal_only:true}));
+    handlers['run.reuse']=()=>({name:'Regional',caller:tables?'tables':a.toLowerCase(),
+     samples:tables?rows.reverse():[{kind:'bam',id,path:'/maternal.bam'}],
+     resources:{[a]:{panel:paths.autosomes}},
+     fetal_sex:tables?{id,source:'sample-tables',regional:true,...paths}:
+      {id,source:'bam',panels:{autosomes:a,x:{marker:x,path:paths.x},y:{marker:y,path:paths.y}}}});
+    await app.action('reuse-run',{id:'regional'});
+    await app.action('step',{index:2});
+    app.state.profileChoice='study';await app.action('apply-profile',{});
+    const html=app.renderNew(),inputs=controls(html);
+    check(app.state.step===2&&inputs.size===10&&fetalValue('b_female_max')===0.07,'All filters and profile values survive reopening '+context);
+    check(thresholds.every(key=>inputs.get(key).includes('disabled')===!qualified),'Only the qualified combination can edit thresholds '+context);
+    check(filters.every(key=>!inputs.get(key).includes('disabled')),'All effective filters stay editable '+context);
+    check(html.includes(explanation)===!qualified,'Localized explanation applies only to inactive thresholds '+context);
+    if(!qualified){
+     setFetalValue('b_female_max','0.06');
+     await app.action('reset-param',{scope:'draft',module:'fetal-sex',key:'b_female_max'});
+     check(fetalValue('b_female_max')===0.07,'Stale input and reset events cannot overwrite a disabled value '+context);
+    }
+    await app.action('step',{index:3});
+    const expected=[...new Set([a,x,y])].join(' / ');
+    const countsOnly=language==='it'?'senza classificazione del sesso fetale':'without classifying fetal sex';
+    check(app.renderNew().includes(countsOnly)===!qualified,'Review describes the available result '+context);
+    check(app.renderNew().split('<dt>'+label+'</dt><dd>'+expected+'</dd>').length===3,
+          'Both summaries list only the actual marker types '+context);
+   }
+  }
+ }
+ // The last BAM is all-SNP. Returning to the classified combination preserves the selected profile.
+ await app.action('step',{index:1});
+ app.onValue({value:'dnp',dataset:{draft:'caller'}});
+ app.onValue({value:'DNP',dataset:{fetalMarker:'x'}});
+ app.state.draft.resources.DNP.panel='/a-dnp.tsv';fetal().panels.x.path='/x-dnp.tsv';
+ await app.action('step',{index:2});
+ check(!controls(app.renderNew()).get('b_female_max').includes('disabled')&&fetalValue('b_female_max')===0.07,
+       'Returning to DNP/DNP/SNP restores the profile threshold');
+ setFetalValue('b_female_max','0.06');
+ check(fetalValue('b_female_max')===0.06&&app.state.baseline.parameter_profiles.study.scientific_settings['fetal-sex'].b_female_max===0.07,
+       'Editing a restored threshold does not change the stored profile');
+ setFetalValue('b_female_max','3');
+ setFetalValue('a_threshold','');
+ setFetalValue('max_other_fraction','0.05');
+ const switchY=async marker=>{
+  await app.action('step',{index:1});
+  app.onValue({value:marker,dataset:{fetalMarker:'y'}});
+  fetal().panels.y.path='/y-'+marker+'.tsv';
+  await app.action('step',{index:2});
+ };
+ await switchY('DNP');
+ const pendingSettings=app.submittedDraft().scientific_settings['fetal-sex'];
+ check(pendingSettings.b_female_max===0.07&&pendingSettings.a_threshold===app.state.settings['fetal-sex'].parameters.a_threshold.default&&
+       pendingSettings.max_other_fraction===0.05&&controls(app.renderNew()).get('b_female_max').includes('value="0.07"'),
+       'The inactive combination submits the displayed profile thresholds and keeps active filter edits');
+ await switchY('SNP');
+ const activeSettings=app.submittedDraft().scientific_settings['fetal-sex'];
+ check(activeSettings.b_female_max===3&&activeSettings.a_threshold===null&&
+       controls(app.renderNew()).get('a_threshold').includes('value=""'),
+       'Unfinished edits return for correction and normal validation when classification is available again');
+ await app.action('apply-profile',{});
+ check(app.submittedDraft().scientific_settings['fetal-sex'].b_female_max===0.07,'Applying the profile clears pending edits');
+ handlers['run.reuse']=savedReuse;app.state.baseline.parameter_profiles=savedProfiles;
+ env.NewPatI18n.setLanguage('it');
  await app.action('new-experiment',{});
  const pickBuild=(scope,value)=>app.onValue({dataset:{referenceBuild:scope},type:'select-one',value});
  const pickEntry=(scope,value)=>app.onValue({dataset:{referenceEntry:scope},type:'select-one',value});

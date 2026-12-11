@@ -56,6 +56,10 @@ For a batch, NewPat first tries to admit independent samples. It estimates worki
 
 ## Limit a single run
 
+Manual CPU and memory limits are ceilings. When a single experiment requests more than the measured capacity, NewPat passes the smaller allocation to the container. A limit set for one resource leaves the other automatic. If a measurement is unavailable, NewPat keeps the requested limit for that resource and runs one experiment at a time.
+
+In `run.json`, `concurrent_execution.requested_options` preserves the original request for reuse. The `execution_options` and `resource_snapshot.container` fields show the limits sent to the container. The fixed budget for worker planning is recorded separately in `resource_budget`.
+
 Global options go **before** the scientific command.
 
 | Option | Effect |

@@ -527,18 +527,29 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         check(page.locator('[data-action="choose-path"][data-key^="fetal."]').count() == 0,
               "Maternal role assignment reuses the files already registered under Inputs")
         page.locator('[role="tab"][data-index="2"]').click()
-        page.locator('[data-parameter="fetal-sex|b_female_max|draft"]').fill("0.05")
+        thresholds = ("a_threshold", "b_female_max", "b_male_min", "c_female_max", "c_male_min")
+        inactive = mode == "regional"  # This example uses SNP / DNP / DNP.
+        check(all(page.locator(f'[data-parameter="fetal-sex|{key}|draft"]').is_disabled() == inactive
+                  for key in thresholds), f"The five decision thresholds reflect the {mode} marker combination")
+        if inactive:
+            help_text = page.locator("#fetal-thresholds-help")
+            check(help_text.is_visible() and "Soglie non applicate" in help_text.inner_text()
+                  and page.locator('[data-parameter="fetal-sex|b_female_max|draft"]').get_attribute(
+                      "aria-describedby") == "fetal-thresholds-help",
+                  "Inactive thresholds explain the classification criteria in the wizard")
+        edited = "max_other_fraction" if inactive else "b_female_max"
+        page.locator(f'[data-parameter="fetal-sex|{edited}|draft"]').fill("0.05")
         page.locator('[role="tab"][data-index="3"]').click()
         page.locator('[data-action="validate-plan"]').click()
         page.locator(".plan-list li").wait_for()
         preview = probe.evaluate("NewPatApp.state.preview")
         check([step["workflow"] for step in preview["steps"]] == ["fetal-sex"]
-              and preview["steps"][0]["parameters"]["scientific_settings"]["b_female_max"] == 0.05
+              and preview["steps"][0]["parameters"]["scientific_settings"][edited] == 0.05
               and {row["biological_id"] for row in preview["samples"]} == {"Maternal"}
               and {row["fetal_sex_role"]: row["original_path"] for row in preview["samples"]}
                   == {role: str(path) for role, path in paths.items()}
               and len(preview["samples"]) == len(paths),
-              f"Registered {mode} tables reach one fetal-sex step with the edited threshold")
+              f"Registered {mode} tables reach one fetal-sex step with the edited {edited} value")
         if mode == "regional":
             check(preview["steps"][0]["parameters"]["region_markers"] == {"autosomes": "SNP", "x": "DNP", "y": "DNP"},
                   "The regional import preserves SNP autosomes and DNP X and Y in the validated plan")

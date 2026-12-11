@@ -24,6 +24,7 @@ SUMMARY = "Fetal_sex_summary.txt"
 SITE_TABLES = {"autosomes": "Autosomal_informative_sites.txt", "x": "X_informative_sites.txt", "y": "Y_sites.txt"}
 COUNTS = ("N_REF", "N_ALT", "N_Other", "total_count")
 QUALIFIED_MARKERS = {"autosomes": "DNP", "x": "DNP", "y": "SNP"}
+CLASSIFICATION_THRESHOLDS = ("a_threshold", "b_female_max", "b_male_min", "c_female_max", "c_male_min")
 NOT_CLASSIFIED = "Not classified"
 
 
@@ -231,7 +232,7 @@ def validate_tables(request: dict, directory: Path) -> None:
     for key, col in settings_columns.items():
         expected = values[key]
         raw = row[col]
-        if expected is None or (not qualified and key in {"a_threshold", "b_female_max", "b_male_min", "c_female_max", "c_male_min"}):
+        if expected is None or (not qualified and key in CLASSIFICATION_THRESHOLDS):
             valid = raw == "NA"
         elif isinstance(expected, bool):
             valid = raw == str(expected).upper()

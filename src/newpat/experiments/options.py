@@ -10,6 +10,7 @@ from newpat.errors import ValidationError
 # multiplies the nanocpu quota by the 100,000 µs period before dividing.
 _INT64_MAX = (1 << 63) - 1
 MAX_CPUS = (_INT64_MAX // 100_000) / 1_000_000_000
+MIN_MEMORY_MIB = 128
 MAX_MEMORY_MIB = _INT64_MAX // (1 << 20)
 MAX_WORKERS = (1 << 31) - 1  # Worker counts cross the R integer interface.
 
@@ -48,9 +49,9 @@ class ExecutionOptions:
         ):
             raise ValidationError(f"Il limite CPU deve essere compreso fra 0.000000001 e {MAX_CPUS}.")
         if self.memory_mb is not None and (
-            type(self.memory_mb) is not int or not 128 <= self.memory_mb <= MAX_MEMORY_MIB
+            type(self.memory_mb) is not int or not MIN_MEMORY_MIB <= self.memory_mb <= MAX_MEMORY_MIB
         ):
-            raise ValidationError(f"Il limite memoria deve essere un intero fra 128 e {MAX_MEMORY_MIB} MiB.")
+            raise ValidationError(f"Il limite memoria deve essere un intero fra {MIN_MEMORY_MIB} e {MAX_MEMORY_MIB} MiB.")
         if self.pids_limit is not None and (
             type(self.pids_limit) is not int or not 16 <= self.pids_limit <= 1_048_576
         ):

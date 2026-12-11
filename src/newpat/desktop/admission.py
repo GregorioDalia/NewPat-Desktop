@@ -13,6 +13,7 @@ import time
 import uuid
 
 from newpat.errors import RuntimeExecutionError, ValidationError
+from newpat.experiments.options import ExecutionOptions, MIN_MEMORY_MIB
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.preferences import settings_file_lock
 from newpat.processes import background_process_options
@@ -24,6 +25,16 @@ class Allocation:
     cpus: float | None
     memory_mib: int | None
     participants: int
+
+    def apply_to(self, requested: ExecutionOptions) -> ExecutionOptions:
+        """Bound manual limits and enforce both shares when jobs run together."""
+        def limit(explicit, assigned):
+            if assigned is None or (self.participants == 1 and explicit is None):
+                return explicit
+            return assigned
+
+        return replace(requested, cpus=limit(requested.cpus, self.cpus),
+                       memory_mb=limit(requested.memory_mb, self.memory_mib))
 
 
 def _share(available, lanes, pending, limits):
@@ -41,14 +52,18 @@ def _share(available, lanes, pending, limits):
 def _allocate(cpus, memory, requested, running, pending, waiting=()):
     """Divide the uncommitted capacity only. CPU quotas use Docker's nanocpu unit."""
     participants = len(running) + pending
-    if cpus is None or memory is None or memory < 128 or any(
+    if memory is not None and memory < MIN_MEMORY_MIB:
+        memory = None
+    if cpus is None or memory is None or any(
         row["cpus"] is None or row["memory_mib"] is None for row in running
     ):
         if running:
             return None
-        # Unknown capacity or less than the minimum configurable container
-        # limit admits one calculation with its original settings.
-        return Allocation(None, None, 1)
+        # Admit one calculation exclusively. A missing measurement must not
+        # discard a known bound on the other explicitly requested resource.
+        cpu_cap = min(requested.cpus, cpus) if requested.cpus is not None and cpus is not None else None
+        mem_cap = min(requested.memory_mb, memory) if requested.memory_mb is not None and memory is not None else None
+        return Allocation(cpu_cap, mem_cap, 1)
     total_cpu = round(cpus * 10**9)
     requested_cpu = round((requested.cpus or cpus) * 10**9)
     if total_cpu < 1 or requested_cpu < 1:
@@ -58,7 +73,7 @@ def _allocate(cpus, memory, requested, running, pending, waiting=()):
     # An automatic concurrent job normally gets at least one CPU and its
     # proportional share of guest RAM. Explicit smaller ceilings are honored.
     cpu_floor = min(total_cpu, 10**9, requested_cpu)
-    mem_per_cpu = max(128, math.floor(memory / max(1, math.floor(cpus))))
+    mem_per_cpu = max(MIN_MEMORY_MIB, math.floor(memory / max(1, math.floor(cpus))))
     mem_floor = min(memory, requested.memory_mb or memory, mem_per_cpu)
     if free_cpu < max(1, cpu_floor) or free_mem < mem_floor:
         return None
@@ -270,8 +285,7 @@ class CoordinatedComposeRunner(DockerComposeRunner):
             self._wait_for_admission(not waiting)
             waiting = True
         self._after_admission()
-        if allocation.participants > 1:
-            self.options = replace(requested, cpus=allocation.cpus, memory_mb=allocation.memory_mib)
+        self.options = allocation.apply_to(requested)
         data["concurrent_execution"] = {"policy": "fixed-at-admission",
                                         "participants_at_admission": allocation.participants,
                                         "requested_options": requested.as_dict(),

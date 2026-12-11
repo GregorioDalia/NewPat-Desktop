@@ -18,7 +18,7 @@ import uuid
 
 from newpat import __version__
 from newpat.errors import DesktopMessageError, ValidationError
-from newpat.experiments.options import ExecutionOptions, MAX_CPUS, MAX_MEMORY_MIB, MAX_WORKERS
+from newpat.experiments.options import ExecutionOptions, MAX_CPUS, MAX_MEMORY_MIB, MAX_WORKERS, MIN_MEMORY_MIB
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.tracking import read_run_metadata
 from newpat.desktop.jobs import JobManager
@@ -28,6 +28,7 @@ from newpat.preferences import Preferences, PreferencesStore
 from newpat.resources import ResourceManager, fixed_execution_budget
 from newpat.scientific_options import effective_config, normalize_config
 from newpat_scientific.catalog import load_catalog
+from newpat_scientific.fetal_sex import CLASSIFICATION_THRESHOLDS, QUALIFIED_MARKERS
 from newpat_scientific.settings import describe_settings
 
 
@@ -107,9 +108,12 @@ class GuiService:
         return {"version": __version__, "settings": {"schema_version": 1, "workflows": describe_settings()},
                 "catalog": load_catalog(), "preferences": preferences,
                 "scientific_settings": effective_config(preferences["scientific_settings"]),
+                "fetal_classification": {"markers": dict(QUALIFIED_MARKERS),
+                                         "thresholds": list(CLASSIFICATION_THRESHOLDS)},
                 "layout": {"data_dir": str(layout.data_dir), "runs_dir": str(layout.runs_dir),
                            "project_dir": str(layout.project_dir)},
                 "execution_defaults": ExecutionOptions().as_dict(),
+                "execution_minima": {"memory_mb": MIN_MEMORY_MIB},
                 "execution_maxima": {"cpus": MAX_CPUS, "memory_mb": MAX_MEMORY_MIB, "workers": MAX_WORKERS},
                 "execution": ExecutionOptions(**preferences["execution"]).as_dict(),
                 "ui": self.ui_get(), "jobs": self.jobs.list(include_logs=False)}
