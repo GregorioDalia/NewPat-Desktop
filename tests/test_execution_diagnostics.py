@@ -120,7 +120,7 @@ class ExecutionDiagnosticsTests(unittest.TestCase):
                     self.runner.run(["python3", "engine"])
             except (RuntimeExecutionError, KeyboardInterrupt) as exc:
                 error = exc
-        record = json.loads((run / "run.json").read_text())
+        record = json.loads((run / "run.json").read_text(encoding="utf-8"))
         return run, record, error, operations
 
     def test_success_preserves_measured_limits_and_removes_only_verified_container(self):

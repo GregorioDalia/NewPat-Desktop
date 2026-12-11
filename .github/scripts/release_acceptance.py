@@ -126,6 +126,16 @@ NEWPAT_BRANDING_FILES = {
 # 0.9.99 mini-suite were recorded in f106f3e. Only these exact bytes qualify.
 MAC_TIMING_BASELINE = "docs/validation/0.9.10-apple-silicon-timing.json"
 MAC_TIMING_SHA256 = "f025a1a735fc0accc4cf02707678c41360d4e553dc205601b9c573c5167d0d29"
+# These measurements accompany the offline guides. They do not qualify a new build.
+PINNED_REPORT_SHA256 = {
+    MAC_TIMING_BASELINE: MAC_TIMING_SHA256,
+    "docs/validation/1.0-caller-overlap-linux.json":
+        "720f94a8f04259eebd5128febf46653255a6ed2ff388ca3bb75f51760bffa640",
+    "docs/validation/1.0-integrated-callers-linux.json":
+        "ff241e34339c29d020bfe811837c79f71f3ed61690ce78fd722b7f810bc0288b",
+    "docs/validation/1.0-multigigabyte-callers-linux.json":
+        "c9aefb6db0a67805a71ee845646ef67ff285f4fdd79800b00f5ebd110f4934c2",
+}
 SYNTHETIC_TRIO_FILES = {"examples/newpat-synthetic-trio.zip", "examples/newpat-synthetic-trio.zip.sha256"}
 INTRECCIO_BRANDING_FILES = {
     "assets/branding/newpat-app-icon.svg", "assets/branding/newpat-app-icon-small.svg",
@@ -340,9 +350,13 @@ def reviewable_path(path, *, reliability=False, multiplatform=False, revised_r=F
     }
     if path in archived_reports:
         return bool(removed and revised_r and version and uses_newpat_layout(version))
-    if path == MAC_TIMING_BASELINE:
-        return bool(revised_r and version and uses_newpat_layout(version) and not removed
-                    and after_sha256 == MAC_TIMING_SHA256)
+    if path in PINNED_REPORT_SHA256:
+        if not (revised_r and version) or removed or after_sha256 != PINNED_REPORT_SHA256[path]:
+            return False
+        # The 1.0 development branch still carries the 0.9.100 client version.
+        if path == MAC_TIMING_BASELINE:
+            return uses_newpat_layout(version)
+        return version == "0.9.100" or is_release_1_0(version)
     if path in {"2_AVVIA.cmd", "2_LAUNCH.cmd"}:
         match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:(?:a|b|rc)\d+)?", version or "")
         english_launcher = match and tuple(map(int, match.groups())) >= (0, 9, 10)

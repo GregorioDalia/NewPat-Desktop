@@ -1,11 +1,13 @@
 """Official four-platform candidates preserve explicit source and byte ownership."""
 
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import textwrap
 import tomllib
@@ -63,7 +65,6 @@ class OfficialDeliveryTests(unittest.TestCase):
                 source.check_reviewable_delta("0.9.10", baseline, missing, repository=repository)
 
     def test_apple_silicon_reference_can_only_be_admitted_with_its_recorded_bytes(self):
-        import hashlib
         contract = source.acceptance
         path = contract.MAC_TIMING_BASELINE
         sha = hashlib.sha256((Path(__file__).resolve().parents[2] / path).read_bytes()).hexdigest()
@@ -73,6 +74,100 @@ class OfficialDeliveryTests(unittest.TestCase):
             with self.subTest(version=version, digest=digest, removed=removed):
                 self.assertFalse(contract.reviewable_path(path, version=version, revised_r=True,
                                                           after_sha256=digest, removed=removed))
+
+    def test_linux_reports_require_the_reviewed_path_version_and_bytes(self):
+        project = Path(__file__).resolve().parents[2]
+        inventory = (project / "distribution-files.txt").read_text(encoding="utf-8").splitlines()
+        reports = [name for name in inventory if name.startswith("docs/validation/1.0-")]
+        self.assertEqual(len(reports), 3)
+        reviewable = source.acceptance.reviewable_path
+        for path in reports:
+            sha = hashlib.sha256((project / path).read_bytes()).hexdigest()
+            with self.subTest(path=path):
+                for version in ("0.9.100", "1.0.0", "1.0.1"):
+                    self.assertTrue(reviewable(path, version=version, revised_r=True, after_sha256=sha))
+                for version in (None, "0.9.99", "1.0.0rc1", "1.1.0"):
+                    self.assertFalse(reviewable(path, version=version, revised_r=True, after_sha256=sha))
+                self.assertFalse(reviewable(path, version="1.0.0", after_sha256=sha))
+                self.assertFalse(reviewable(path, version="1.0.0", revised_r=True))
+                self.assertFalse(reviewable(path, version="1.0.0", revised_r=True, after_sha256=sha, removed=True))
+                self.assertFalse(reviewable("docs/validation/1.0-other-linux.json", version="1.0.0",
+                                            revised_r=True, after_sha256=sha))
+
+    def test_ci_and_acceptance_verify_each_report_from_the_candidate_commit(self):
+        project = Path(__file__).resolve().parents[2]
+        contract = source.acceptance
+        reports = sorted(contract.PINNED_REPORT_SHA256)
+        with tempfile.TemporaryDirectory() as temp:
+            repository = Path(temp)
+
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                                                *args], cwd=repository)
+
+            def commit():
+                git("add", ".")
+                git("commit", "-qm", "Fixture")
+                return git("rev-parse", "HEAD").decode().strip()
+
+            def preflight():
+                return subprocess.run([sys.executable, source.__file__, "--delta-only"], cwd=repository,
+                                      capture_output=True, text=True)
+
+            def read_source(commit_id, path):
+                return git("show", f"{commit_id}:{path}")
+
+            git("init", "--quiet")
+            inputs = {contract.source_path(p, "1.0.0") for p in contract.REQUIRED_OPERATIVE_PATHS}
+            for name in inputs:
+                path = repository / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"fixture")
+            (repository / "pyproject.toml").write_bytes(b'[project]\nversion = "1.0.0"\n')
+            manifest = repository / "distribution-files.txt"
+            manifest.write_bytes("\n".join(sorted(inputs | {manifest.name})).encode())
+            baseline = commit()
+            record_path = Path(".github/release-acceptance/v0.9.100.json")
+            record = json.loads((project / record_path).read_bytes())
+            record["observed_baseline"]["source_commit"] = baseline
+            (repository / record_path).parent.mkdir(parents=True)
+            (repository / record_path).write_bytes(json.dumps(record).encode())
+            for name in reports:
+                (repository / name).parent.mkdir(parents=True, exist_ok=True)
+                (repository / name).write_bytes((project / name).read_bytes())
+            manifest.write_bytes(manifest.read_bytes() + b"\n" + "\n".join(reports).encode())
+            candidate = commit()
+            result = preflight()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"checked {len(reports)} distribution changes from {baseline} to {candidate}", result.stdout)
+            self.assertNotIn("authorized", result.stdout)
+            changes = [{"path": p, "before_sha256": None, "after_sha256": contract.PINNED_REPORT_SHA256[p]}
+                       for p in reports]
+            record.update(version="1.0.0", scope="research-use", source_commit=candidate, reviewed_source_changes=changes)
+            self.assertEqual(contract.verify_baseline(record, read_source)["reviewed_source_changes"], changes)
+
+            # A different valid report at this path must fail even with a clean copy restored locally.
+            target = reports[-1]
+            (repository / target).write_bytes((project / reports[-2]).read_bytes())
+            record["source_commit"] = commit()
+            (repository / target).write_bytes((project / target).read_bytes())
+            rejected = preflight()
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn(target, rejected.stderr)
+            with self.assertRaisesRegex(ValueError, "Protected scientific or runtime source differs"):
+                contract.verify_baseline(record, read_source)
+
+    def test_source_ci_checks_the_delta_without_changing_the_installer_gate(self):
+        workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+        ci = (workflows / "ci.yml").read_text(encoding="utf-8")
+        changes = ci.split("\n  changes:\n", 1)[1].split("\n  acceptance:\n", 1)[0]
+        self.assertIn("fetch-depth: 0", changes)
+        self.assertIn("verify_release_source.py --delta-only", changes)
+        self.assertNotIn("continue-on-error", changes)
+        installer = (workflows / "windows-installer.yml").read_text(encoding="utf-8")
+        self.assertIn("NEWPAT_CHECK_ACCEPTANCE_DELTA: '1'", installer)
+        self.assertIn("run: python .github/scripts/verify_release_source.py\n", installer)
+        self.assertNotIn("--delta-only", installer)
 
     def test_archived_benchmarks_can_only_be_removed_from_the_new_installer(self):
         path = "docs/validation/0.8.14-microbenchmarks.json"

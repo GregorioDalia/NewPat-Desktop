@@ -1,5 +1,6 @@
-"""Allow deliberate candidate builds on main or the matching release branch."""
+"""Check distribution inputs in CI and authorize deliberate installer builds separately."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -78,11 +79,11 @@ def check_reviewable_delta(version, baseline, candidate, *, repository=Path(".")
 
     before, after = inventory_blobs(baseline), inventory_blobs(candidate, layout_version=version)
     changes = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
-    timing_sha256 = None
-    if acceptance.MAC_TIMING_BASELINE in changes and acceptance.MAC_TIMING_BASELINE in after:
-        timing_sha256 = hashlib.sha256(git("show", f"{candidate}:{acceptance.MAC_TIMING_BASELINE}")).hexdigest()
+    # Hash each pinned report from the candidate commit, independent of the working tree.
+    digests = {path: hashlib.sha256(git("cat-file", "blob", after[path])).hexdigest()
+               for path in changes & after.keys() & acceptance.PINNED_REPORT_SHA256.keys()}
     rejected = sorted(path for path in changes if not acceptance.reviewable_path(
-        path, version=version, removed=path not in after, after_sha256=timing_sha256,
+        path, version=version, removed=path not in after, after_sha256=digests.get(path),
         reliability=acceptance.reliability_contract(version),
         multiplatform=acceptance.multiplatform_contract(version), revised_r=acceptance.revised_r_contract(version)))
     if rejected:
@@ -92,12 +93,20 @@ def check_reviewable_delta(version, baseline, candidate, *, repository=Path(".")
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--delta-only", action="store_true",
+                        help="Check HEAD against the recorded baseline without requesting an installer build.")
+    args = parser.parse_args()
     version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    records = Path(".github/release-acceptance")
+    if args.delta_only:
+        candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        check_reviewable_delta(version, historical_baseline(version, records), candidate)
+        return
     profile = json.loads(Path("installer/windows/install-profile.json").read_text(encoding="utf-8"))
     validate_dispatch(os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"], version, profile)
     if os.environ.get("NEWPAT_CHECK_ACCEPTANCE_DELTA") == "1":
-        baseline = os.environ.get("NEWPAT_OBSERVED_BASELINE") or historical_baseline(
-            version, Path(".github/release-acceptance"))
+        baseline = os.environ.get("NEWPAT_OBSERVED_BASELINE") or historical_baseline(version, records)
         check_reviewable_delta(version, baseline, os.environ["GITHUB_SHA"])
     print(f"Candidate build authorized for this checkout: {version}; publication is a separate operation.")
 

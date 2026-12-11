@@ -15,6 +15,10 @@ The repository separates source verification, installer construction and publica
 
 CI checks a development branch when it has an open pull request. Each update evaluates the full difference between the PR base and the proposed merge. A new commit can replace an earlier CI run on the same PR. After integration, each push to `main` gets its own run for the full interval from the previous main revision to the new one. Two consecutive merges can therefore finish independently. The `required` check enforces the jobs selected for each revision.
 
+For source changes, the `changes` job runs `python3.12 .github/scripts/verify_release_source.py --delta-only` before the platform jobs. This compares the checked-out Git commit with the observed baseline from the latest applicable acceptance record, using the same rules as the full installer build. Changes limited to guides, image notices or acceptance records keep their dedicated checks.
+
+The three Linux caller benchmarks linked from the [performance guide](PERFORMANCE.md) and the Apple Silicon timing reference each have a separate SHA-256 digest. Updating a distributed report requires reviewing its exact path and Git contents. The source check grants no build or publication authorization.
+
 | Example change | Checks selected |
 | --- | --- |
 | Desktop stylesheet, web wordmark or translations | Linux client and browser tests, native Windows and macOS client checks |

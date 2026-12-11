@@ -61,6 +61,9 @@ jobs:
         run: >-
           python .github/scripts/ci_changes.py --base "$CI_BASE" --head "$CI_HEAD" --event "$CI_EVENT"
           --package-preview "$CI_PACKAGE_PREVIEW" --output "$GITHUB_OUTPUT"
+      - name: Check distributed files against the observed installer baseline
+        if: steps.ownership.outputs.run_checks == 'true' && steps.select.outputs.acceptance_only == 'false' && steps.select.outputs.documentation_scope == 'none'
+        run: python3.12 .github/scripts/verify_release_source.py --delta-only
 
   acceptance:
     needs: changes
