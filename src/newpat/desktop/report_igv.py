@@ -11,7 +11,8 @@ from newpat.experiments.tracking import input_stat_snapshot
 from .analysis_report import _cases
 from .igv import LocalIGV
 from .references import reference_files
-from .results import _open_table, _read_count, _scoped
+from .result_tables import open_table
+from .results import _read_count, _scoped
 
 
 # Report a reproducible example, not a ranking by the strength of the evidence.
@@ -54,7 +55,7 @@ def _site(case, group, entry, run):
     digest = sources[0].get("recorded_sha256")
     if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
         return None
-    with _open_table(path, digest=digest, mismatch=path.name) as (columns, records):
+    with open_table(path, digest=digest, mismatch=path.name) as (columns, records):
         rows = (dict(zip(columns, fields)) for fields in records)
         selected = _choose_site(rows, module, marker)
     return selected if stamp == input_stat_snapshot(path.stat()) else None

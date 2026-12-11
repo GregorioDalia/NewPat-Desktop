@@ -82,6 +82,8 @@ def test_detailed_export_reads_sites_once_after_the_archive_integrity_check(tmp_
 @pytest.mark.parametrize("change", ["last row", "incomplete last row", "removed"])
 def test_sealed_detail_change_after_case_selection_blocks_export(tmp_path, monkeypatch, change):
     store, case_id, detail = contamination_archive(tmp_path)
+    file_id = next(item["id"] for item in store.files("example") if item["name"] == detail.name)
+    store.table("example", file_id, limit=8)
     read_selected = store.report_table
 
     def after_selection(*args, **kwargs):

@@ -185,12 +185,12 @@ def test_invalid_tables_and_mid_read_mutation_are_rejected(archive, monkeypatch)
     with pytest.raises(ValueError, match="completa"):
         store.table("example", f["id"])
     target.write_text("a\tb\n1\t2\n")
-    from newpat.desktop import results
-    original = results._checked_records
+    from newpat.desktop import result_tables
+    original = result_tables._checked_records
     def changed(reader, width):
         yield from original(reader, width)
         target.write_text("a\tb\n3\t4\nextra\trow\n")
-    monkeypatch.setattr(results, "_checked_records", changed)
+    monkeypatch.setattr(result_tables, "_checked_records", changed)
     with pytest.raises(ValueError, match="cambiato"):
         store.table("example", f["id"])
 
@@ -490,13 +490,14 @@ def test_interactive_curves_reject_partial_or_unbounded_reads_but_keep_original_
     with pytest.raises(ValueError, match="interactive chart limit"):
         store.curve("example", file_id)
     monkeypatch.setattr(results, "_MAX_CURVE_BYTES", 1024)
-    original_rows = results._checked_records
+    from newpat.desktop import result_tables
+    original_rows = result_tables._checked_records
 
     def changing_rows(reader, width):
         yield from original_rows(reader, width)
         path.write_text("Iteration\tlog_CPI\n2\t8\n")
 
-    monkeypatch.setattr(results, "_checked_records", changing_rows)
+    monkeypatch.setattr(result_tables, "_checked_records", changing_rows)
     with pytest.raises(ValueError, match="changed while reading"):
         store.curve("example", file_id)
 
