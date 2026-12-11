@@ -109,6 +109,32 @@ python scripts/benchmark_caller_overlap.py run ../integrated-inputs ../integrate
 python scripts/benchmark_caller_overlap.py run ../integrated-inputs ../integrated-2cpu-6g --integrated --cpus 2 --memory-mib 6144 --rounds 3
 ```
 
+### Single-experiment timings on two multi-gigabyte BAMs
+
+The two synthetic BAMs total 4,459,258,252 bytes and contain 41.16 million reads. Of these, 41 million map outside the panels on one synthetic contig. This fixture exercises full-file indexing and a sparse target panel on large files. The engine analyzed 128 DNP and 128 SNP loci for each of two samples. Each revision ran both schedules on the same warm ext4 filesystem with four CPUs assigned by affinity and a 6,144 MiB planning allowance. One warm-up per mode preceded three alternating pairs.
+
+| Engine | Ordinary median | Experimental median | Change between medians | Measured pairs with both callers active |
+| --- | ---: | ---: | ---: | ---: |
+| Before early index preparation | 49.79 s | 55.94 s | +12.3% | 0 of 3 |
+| With early index preparation | 50.32 s | 37.17 s | −26.1% | 3 of 3 |
+
+Previously, checking whether the SNP workload fit the memory allowance required scanning a BAM before its private index existed. The optional scan timed out in each trial and the job used the ordinary schedule. The revised engine builds the private index when coverage first needs it. DNPcall and SNPcall both reuse that index. The elapsed times include building both indexes, calling, plotting and engine validation. All three measured pairs completed sooner with overlap, by 26.0–27.0%. The eight scientific tables matched byte for byte across all 16 executions, including the warm-ups. Each execution passed 512 independent sample/locus checks. [Individual timings, verification and input fingerprints](validation/1.0-multigigabyte-callers-linux.json)
+
+To reproduce, run the following from the development checkout with the Linux prerequisites above. Use the same input directory for both revisions and distinct output directories.
+
+```sh
+git worktree add --detach ../newpat-before-early-index 0b026f60ed444d7edd15efe5e079f265c3522bd6
+python scripts/benchmark_caller_overlap.py prepare ../large-inputs --background-reads 21000000 20000000
+python scripts/benchmark_caller_overlap.py run ../large-inputs ../large-before --integrated --cpus 4 --memory-mib 6144 --rounds 3 --baseline-revision ../newpat-before-early-index
+python scripts/benchmark_caller_overlap.py run ../large-inputs ../large-after --integrated --cpus 4 --memory-mib 6144 --rounds 3
+```
+
+### Measuring an installed Windows or Apple Silicon job
+
+The development field kit accepts repeated `--bam` arguments, an indexed FASTA, a DNP panel and an SNP panel. Both arms use the installed CLI, the same BAMs and the same scientific settings. The kit checks the actual overlap or fallback, the resource grants and the output tables. It measures the first access before hashing the inputs, warms up the other mode and alternates the order for three timed pairs. A second session started with `--first overlap` reverses the initial order. Prior cache state needs separate evidence for a cold-cache claim. VM preparation and PDF export fall outside the timer. The portable report contains sample aliases, file sizes, digests and timings. The BAMs and full logs stay on the testing machine.
+
+The next decision about automatic overlap needs these comparisons on Windows/WSL2 and Apple Silicon/Lima with representative inputs and panel coverage. The kit is a development tool and adds no setup or calibration step to the desktop workflow. The extracted ZIP includes the commands for both platforms. [Field kit instructions](https://github.com/GregorioDalia/NewPat-Desktop/blob/dev/1.0-integration/scripts/field_kit/Confronto-caller.txt)
+
 <a id="misure-e-significato"></a>
 
 ## Interpreting measurements
