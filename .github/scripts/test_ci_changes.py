@@ -280,6 +280,8 @@ class ScientificSelection(unittest.TestCase):
                 self.base = self.git("rev-parse", "HEAD")
 
     def test_runtime_and_packaging_paths_select_their_real_integration(self):
+        self.assertEqual(changes.layers_for_path(".github/scripts/check_daemon_startup.sh"),
+                         {"runtime", "packaging"})
         for path in ("installer/runtime/Dockerfile", "installer/runtime/newpat-engine",
                      "installer/runtime/component.py"):
             with self.subTest(path=path):

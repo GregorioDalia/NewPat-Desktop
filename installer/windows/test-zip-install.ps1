@@ -113,7 +113,18 @@ try {
         [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
         Copy-Item -LiteralPath (Join-Path $sourceRoot $relative) -Destination $target
     }
-    Set-FixtureFunction (Join-Path $app 'installer/windows/bootstrap-common.ps1') 'Assert-NewPatWindowsUser' 'function Assert-NewPatWindowsUser { }'
+    # This boundary runs after the extracted bundle has passed its source checks.
+    Set-FixtureFunction (Join-Path $app 'installer/windows/bootstrap-common.ps1') 'Assert-NewPatWindowsUser' @'
+function Assert-NewPatWindowsUser {
+    $app = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $icon = Join-Path $app 'assets\branding\newpat-icon.ico'
+    if ($env:NEWPAT_ZIP_FIXTURE_STAGING -ceq 'copy') {
+        $script:lockedIcon = [IO.File]::Open($icon, 'Open', 'Read', 'None')
+    } elseif ($env:NEWPAT_ZIP_FIXTURE_STAGING -ceq 'validation') {
+        [IO.File]::AppendAllText($icon, 'changed after preflight')
+    }
+}
+'@
     Set-FixtureFunction (Join-Path $app 'installer/windows/activity-lock.ps1') 'Get-NewPatActivityRuntime' @'
 function Get-NewPatActivityRuntime([string] $Directory = $PSScriptRoot) {
     return [pscustomobject]@{
@@ -181,6 +192,28 @@ exit 1
     $app = Join-Path $bundle 'app'
     $assets = Join-Path $bundle 'assets'
     Write-FixtureManifest $app $assets '0.9.10' ('b' * 40)
+    $versions = Join-Path $root 'versions'
+    $otherStaging = Join-Path $versions ('.staging-' + ('c' * 32))
+    [IO.Directory]::CreateDirectory($otherStaging) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $otherStaging 'keep.txt'), 'another attempt')
+    $sourceIcon = Join-Path $app 'assets\branding\newpat-icon.ico'
+    $originalIcon = [IO.File]::ReadAllBytes($sourceIcon)
+    foreach ($failure in @('copy', 'validation')) {
+        $env:NEWPAT_ZIP_FIXTURE_STAGING = $failure
+        $messages = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'installer/windows/install-zip.ps1') -BundleDirectory $bundle -InstallRoot $root
+        Assert-Test ($LASTEXITCODE -eq 1 -and ($messages -join ' ') -match 'ERRORE:') "ZIP reports the $failure failure"
+        if ($failure -ceq 'validation') {
+            Assert-Test (($messages -join ' ') -match 'File ZIP mancante o modificato: assets/branding/newpat-icon\.ico') 'staged validation identifies the changed file'
+        }
+        $remaining = @(Get-ChildItem -LiteralPath $versions -Directory -Force -Filter '.staging-*')
+        Assert-Test ($remaining.Count -eq 1 -and $remaining[0].FullName -ceq $otherStaging) "failed $failure removes only its own staging directory"
+        Assert-Test ([IO.File]::ReadAllText((Join-Path $otherStaging 'keep.txt')) -ceq 'another attempt') 'other staging contents preserved'
+        Assert-Test ((Read-NewPatZipPointer $root).version -ceq '0.9.9') "old ZIP remains active after $failure"
+        Assert-Test (-not (Test-Path -LiteralPath (Get-NewPatZipProject $root '0.9.10' ('b' * 40)))) 'no partial version is installed'
+        Assert-Test (-not (Test-Path -LiteralPath (Join-Path $root 'pending.json'))) 'no partial version is scheduled for resume'
+        [IO.File]::WriteAllBytes($sourceIcon, $originalIcon)
+    }
+    Remove-Item Env:NEWPAT_ZIP_FIXTURE_STAGING
     $env:NEWPAT_ZIP_FIXTURE_PHASE = 'failed'
     & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'installer/windows/install-zip.ps1') -BundleDirectory $bundle -InstallRoot $root
     Assert-Test ($LASTEXITCODE -eq 1) 'failed upgrade reported as failure'
@@ -206,5 +239,6 @@ exit 1
 } finally {
     $env:LOCALAPPDATA = $oldLocal
     Remove-Item Env:NEWPAT_ZIP_FIXTURE_PHASE -ErrorAction SilentlyContinue
+    Remove-Item Env:NEWPAT_ZIP_FIXTURE_STAGING -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
 }

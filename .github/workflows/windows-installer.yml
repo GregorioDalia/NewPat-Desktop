@@ -267,11 +267,9 @@ jobs:
       - name: Check daemon startup in isolated Linux container
         # This exercises the helper on Linux; it is not a live Windows/WSL installation test.
         run: |
-          docker run --rm --privileged --cgroupns=host \
+          docker run --rm -i --privileged --cgroupns=host \
             --mount type=volume,target=/var/lib/docker --mount type=volume,target=/var/lib/containerd \
-            --entrypoint /bin/bash \
-            newpat-wsl-rootfs:installer-test -euc \
-            '/usr/local/bin/newpat-engine ensure; /usr/local/bin/newpat-engine ensure; docker info --format "{{.OSType}}"; docker compose version'
+            --entrypoint /bin/bash newpat-wsl-rootfs:installer-test -s < .github/scripts/check_daemon_startup.sh
       - name: Export pinned assets and trusted installer manifest
         run: &export-and-stage |
           python scripts/build_windows_installer_assets.py export \

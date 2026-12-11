@@ -569,11 +569,9 @@ jobs:
       - name: Exercise daemon startup and exact component provenance
         # Isolated Linux runtime integration; this does not claim Windows/WSL acceptance.
         run: |
-          docker run --rm --privileged --cgroupns=host \
+          docker run --rm -i --privileged --cgroupns=host \
             --mount type=volume,target=/var/lib/docker --mount type=volume,target=/var/lib/containerd \
-            --entrypoint /bin/bash \
-            newpat-wsl-rootfs:ci-test -euc \
-            '/usr/local/bin/newpat-engine ensure; /usr/local/bin/newpat-engine ensure; docker info --format "{{.OSType}}"; docker compose version; test -s /etc/newpat-runtime.json'
+            --entrypoint /bin/bash newpat-wsl-rootfs:ci-test -s < .github/scripts/check_daemon_startup.sh
 
   packaging:
     needs: [changes, linux-checks, windows-checks]

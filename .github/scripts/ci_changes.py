@@ -124,6 +124,8 @@ def layers_for_path(path):
         layers.add("packaging")
     if path.startswith("installer/runtime/"):
         layers.update(("scientific", "runtime", "packaging"))
+    if path == ".github/scripts/check_daemon_startup.sh":
+        layers.add("runtime")
     if (path.startswith("installer/") or path.startswith("scripts/build_")
             or path.startswith(".github/scripts/")
             or path in {"distribution-files.txt", "scripts/distribution_support.py", "pyproject.toml"}
