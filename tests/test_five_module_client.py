@@ -162,6 +162,35 @@ class FiveModuleClientTests(unittest.TestCase):
                         self.assertTrue(all(item["read_only"] for item in self.runner.records[-1][1]["mounts"].mappings))
                         self.assertEqual(len(self.runner.calls), len(self.runner.records))
 
+    def test_mixed_callers_keep_branch_specific_family_producers_and_mount_order(self):
+        args = self.arguments("both")
+        pileup = self.file("child.pileup", "chr1\t2\tC\t1\t.\tI\tread1\n")
+        args.update(samples=self.bams[:3], pileups=[("Child", pileup)],
+                    dnp_analyses=["cpi"], snp_analyses=["contamination", "cpin"])
+        plan = self.plan(self.workflows.analyze(**args))
+        steps = {step["id"]: step for step in plan["steps"]}
+        self.assertEqual(list(steps), ["dnp", "dnp_cpi", "snp_0001", "snp_0002", "snp_0003",
+                                       "snp_0004", "snp_contamination", "snp_cpin"])
+        pair, = steps["dnp_cpi"]["inputs"]["pairs"]
+        trio, = steps["snp_cpin"]["inputs"]["trios"]
+        self.assertEqual(pair["father"], {"step": "dnp", "output": "dnp-tables", "sample": "Father"})
+        self.assertEqual(trio["father"], {"step": "snp_0003", "output": "snp-tables", "sample": "Father"})
+        self.assertEqual(steps["snp_contamination"]["inputs"]["samples"],
+                         [trio[role] for role in ("mother", "father", "child")])
+        self.assertEqual(steps["snp_0004"]["parameters"]["mode"], "pileup")
+        self.assertIsNone(steps["snp_0004"]["inputs"]["reference"])
+        self.assertNotIn("panel_region", steps["snp_0001"]["parameters"])
+        for name in ("dnp", "snp_0002", "snp_0003", "snp_0004"):
+            self.assertEqual(steps[name]["parameters"]["panel_region"], "autosomes")
+        record = self.runner.records[-1][1]
+        mounts = record["mounts"].mappings
+        samples = {s["id"]: s["path"] for s in plan["samples"]}
+        self.assertEqual([m["container_path"] for m in mounts[:4]],
+                         [samples[s] for s in ("Plasma", "Mother", "Father", "Child")])
+        self.assertTrue(all(m["read_only"] for m in mounts))
+        self.assertEqual([m["sample_id"] for m in record["parameters"]["sample_mapping"]],
+                         ["Plasma", "Mother", "Father", "Child"])
+
     def test_asymmetric_branches_execute_only_the_selected_analyses(self):
         cases = ((["cpi"], ["contamination"]), (["cpin"], ["cpi"]))
         for number, (dnp_analyses, snp_analyses) in enumerate(cases):

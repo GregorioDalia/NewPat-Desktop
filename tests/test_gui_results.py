@@ -272,6 +272,38 @@ def test_cpi_log_scale_family_and_named_cutoff_curve_mapping(archive):
     assert summary_metrics(entries[0])["CPI_medianFF"] == "0.602"
 
 
+def test_summary_resolves_each_family_and_panel_independently_of_archive_order(archive):
+    run = make_run(archive, "cpi")
+    summary = "output/Summary_FetalFraction_CPI.csv"
+    table(run / summary, ["Pair", "Cutoff", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
+          [["p2", "B", "0.3", 5, 5], ["p1", "A", "0.2", 5, 5], ["p2", "A", "0.1", 5, 5]])
+    families, expected = [], {}
+    for i, native in enumerate(("p1", "p2")):
+        curves = []
+        for j, cutoff in enumerate(("A", "B"), 1):
+            path = f"output/curves/{native}_panel_{j}.tsv"
+            table(run / path, ["Iteration", "log_CPI", "CPI"], [[1, "0.3", "2"]])
+            count = i * 2 + j
+            curves.append(artifact(run, path, cutoff=cutoff, prenatal_support={"paternal_used_at_median": count}))
+            expected[native, cutoff] = (path, str(count))
+        families.append({"pair": f"family{i}", "native_pair": native, "curves": curves})
+    validation(run, "cpi", {"summary": artifact(run, summary), "cpi-pairs": families})
+    store = ResultsStore(archive)
+    group, = store.overview("example")["modules"]
+    paths = {f["id"]: f["relative_path"] for f in group["files"]}
+    assert [entry["family_id"] for entry in group["entries"]] == ["family1", "family0", "family1"]
+    for entry in group["entries"]:
+        curve, = entry["curve_file_ids"]
+        actual = paths[curve], summary_metrics(entry)["paternal_used_at_median"]
+        assert actual == expected[entry["native_family"], entry["cutoff"]]
+
+    # A new read must use the current inventory, including files moved since the previous read.
+    (run / expected["p2", "B"][0]).unlink()
+    first, second, third = store.overview("example")["modules"][0]["entries"]
+    assert first["curve_file_ids"] == [] and "paternal_used_at_median" not in summary_metrics(first)
+    assert second["curve_file_ids"] and third["curve_file_ids"]
+
+
 def test_postnatal_scalar_uses_recorded_log_bounds_and_links_included_and_excluded_sites(archive):
     run = make_run(archive, "cpin", marker="SNP")
     names = ("family_panel_1", "second", "third", "fourth", "fifth", "sixth")
