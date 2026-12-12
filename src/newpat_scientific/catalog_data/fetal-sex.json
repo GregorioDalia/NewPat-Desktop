@@ -527,9 +527,9 @@
             "path": "src/newpat_scientific/settings.R",
             "source_lines": [
               1,
-              195
+              197
             ],
-            "sha256": "6ce23c4c90536acf63379f296ed29f3bb87795cafb59b934a2613379fa0e9b90"
+            "sha256": "e11edd557c56163c654e800f92c3daeaa1dda4f9cd66edbc7f7649f6da950239"
           }
         ]
       }
