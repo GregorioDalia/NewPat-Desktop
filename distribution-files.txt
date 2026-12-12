@@ -302,6 +302,7 @@ src/newpat/experiments/result_receipts.py
 src/newpat/experiments/runner.py
 src/newpat/experiments/tracking.py
 src/newpat/experiments/transport.py
+src/newpat/experiments/workflow_inputs.py
 src/newpat/experiments/workflows.py
 src/newpat/i18n.py
 src/newpat/installation.py

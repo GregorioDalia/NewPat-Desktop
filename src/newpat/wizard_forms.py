@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
-from newpat.adapters.panels import read_dnp_list, read_position_panel, read_snp_positions
+from newpat.adapters.panels import read_dnp_list, read_snp_positions
 from newpat.errors import Cancelled, ValidationError
 from newpat.scientific_options import edit_scientific_settings
 from newpat_scientific.files import require_population_frequencies
@@ -16,7 +16,7 @@ from newpat_scientific.panels import read_position_panel as read_typed_panel
 from newpat.experiments.options import ExecutionOptions
 from newpat.paths import ProjectLayout, _SAFE_RUN_NAME
 from newpat.validation.files import (
-    require_columns, require_contamination_input, require_directory, require_file,
+    require_contamination_input, require_directory, require_file,
     require_sidecar, require_snp_pileup,
 )
 
@@ -598,7 +598,7 @@ class WorkflowForm:
 
     def _show_sample_names(self) -> None:
         """Explain the presentation identity without creating files or running R."""
-        from newpat.experiments.workflows import _select_bams
+        from newpat.experiments.workflow_inputs import select_bams
         from newpat_scientific.cpi import normalize_pairs
 
         arguments = self.arguments()
@@ -611,7 +611,7 @@ class WorkflowForm:
                     if not any(path == other or path.samefile(other) for other in paths):
                         paths.append(path)
         elif any(arguments.get(key) is not None for key in ("bam", "bams", "bamlist")):
-            paths, _ = _select_bams(bam=arguments.get("bam"), bams=arguments.get("bams"),
+            paths, _ = select_bams(bam=arguments.get("bam"), bams=arguments.get("bams"),
                                     bamlist=arguments.get("bamlist"))
         elif arguments.get("pileups"):
             paths = arguments["pileups"]

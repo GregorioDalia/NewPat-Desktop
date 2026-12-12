@@ -929,10 +929,18 @@
           {
             "path": "src/newpat/experiments/workflows.py",
             "source_lines": [
-              230,
-              252
+              113,
+              135
             ],
-            "sha256": "967bb0b0d8b03be456720df25a8ba5275f83e1d268cef8717fb62f957c8564a5"
+            "sha256": "596870a1537ff981cb9c2c13e6fe162a93b31b040a2869a0b44fe9d1839e5f2e"
+          },
+          {
+            "path": "src/newpat/experiments/workflow_inputs.py",
+            "source_lines": [
+              13,
+              90
+            ],
+            "sha256": "f23865bb1b35c5d66762e71db0f3fe597c3a9e695b3d009368404f64c3bc5d27"
           },
           {
             "path": "src/newpat_scientific/files.py",
@@ -996,10 +1004,20 @@
       "evidence": {
         "path": "src/newpat/experiments/workflows.py",
         "source_lines": [
-          230,
-          280
+          113,
+          163
         ],
-        "sha256": "967bb0b0d8b03be456720df25a8ba5275f83e1d268cef8717fb62f957c8564a5"
+        "sha256": "596870a1537ff981cb9c2c13e6fe162a93b31b040a2869a0b44fe9d1839e5f2e",
+        "dependencies": [
+          {
+            "path": "src/newpat/experiments/workflow_inputs.py",
+            "source_lines": [
+              48,
+              53
+            ],
+            "sha256": "f23865bb1b35c5d66762e71db0f3fe597c3a9e695b3d009368404f64c3bc5d27"
+          }
+        ]
       }
     },
     {

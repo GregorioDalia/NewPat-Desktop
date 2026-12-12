@@ -473,10 +473,10 @@
           },
           {
             "path": "src/newpat/experiments/analysis_plan.py",
-            "sha256": "61ec4cb12d0ed0b59090f37f1741736a4738d60d9ef93ec898154a1f2d0942d3",
+            "sha256": "0312bdfce3838e2d8779b7630afcf429a35904f975cf3d7398f0b84b9b7f7d8d",
             "source_lines": [
-              287,
-              315
+              319,
+              353
             ]
           }
         ]
