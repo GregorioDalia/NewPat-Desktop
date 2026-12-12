@@ -79,8 +79,12 @@ def requires_windows_bootstrap(version):
 
 def verify_windows_installer_fixture(evidence, manifest):
     """Compiled fixture results are not execution of the shipped setup or SAC."""
-    require(isinstance(evidence, dict) and evidence.get("schema_version") == 1
-            and type(evidence.get("schema_version")) is int
+    # Schema 2 adds the transition from the stable 0.9.100 payload to 1.0.0.
+    # Development still identifies as 0.9.100. Keep its archived schema 1 evidence readable.
+    version = manifest["version"]
+    schemas = (2,) if is_release_1_0(version) else (1, 2) if uses_newpat_layout(version) else (1,)
+    require(isinstance(evidence, dict) and type(evidence.get("schema_version")) is int
+            and evidence["schema_version"] in schemas
             and evidence.get("scenario") == "compiled-installer-fixture-on-server-2022"
             and evidence.get("source_commit") == manifest["source_commit"]
             and evidence.get("source_definition_sha256") == manifest["source_sha256"][source_path("installer/windows/NewPat.iss", manifest["version"])]
@@ -100,6 +104,8 @@ def verify_windows_installer_fixture(evidence, manifest):
         expected = dict.fromkeys((*generations, "upgrade_backup",
             "reboot_exit_code", "silent_removal_preserves_data", "frozen_setup_reused",
             "bootstrap_marker", "display_version_matches_payload", "resume_archives_cached"), True)
+        if evidence["schema_version"] == 2:
+            expected.update({"installed_1.0.0": True, "backup_0_9_100": True})
     else:
         expected = dict.fromkeys(("installed_0.0.1", "installed_0.0.2",
                                   "upgrade_backup", "silent_removal_preserves_data"), True)

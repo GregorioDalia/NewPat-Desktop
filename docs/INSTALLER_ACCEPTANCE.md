@@ -17,7 +17,7 @@ Use a successful **Installers (review build)** with a passing `installer-require
 | `decision`, `scope`, `review` | Reviewed `accepted-for-research` decision, reviewer, UTC date and HTTPS evidence. The 1.0.x scope is `research-use`. Historical records retain `pre-1.0-research`. |
 | `observed_baseline` | Actual observed commit and evidence, labeled `historical-platform-evidence`. |
 | `observed_baseline.source_comparison_scope`, `reviewed_source_changes` | `reviewed-operative-changes-with-versioned-scientific-models-v1` and ordered path plus before/after hashes, using null for additions/removals. |
-| `qualification_evidence_sha256`, `linux_upgrade_check_sha256` | Permanent candidate evidence and the Ubuntu package report for the applicable release contract. |
+| `qualification_evidence_sha256`, `linux_clean_install_check_sha256` | Permanent candidate evidence and the Ubuntu clean-install report for 0.9.99 onward, including 1.0.x. Earlier records with an Ubuntu upgrade check use `linux_upgrade_check_sha256`. |
 | `macos_validation` | Separate `arm64` and `x86_64` results. Use `passed` with supporting HTTPS evidence or `not-performed` with an empty list. |
 | `scientific_equivalence` | Caller reference commit, report path, report digest and immutable image ID. |
 | `scientific_analysis_qualification` | Upstream NEWPAT commit, path/hash for `five-module-qualification.json` and the same immutable image ID. |
@@ -40,7 +40,9 @@ For each actual test record UTC time, tester, OS/build, CPU architecture, accoun
 | `ubuntu_existing_docker` | With a preconfigured system Docker and unrelated workloads, record before/after endpoint, versions and configuration. Preparation reuses the compatible local daemon and leaves repositories, global context and unrelated containers/images intact. |
 | `ubuntu_reinstall_removal` | Save a run and sentinel file, reinstall the same DEB, repeat launch/diagnostics, and remove `newpat-desktop` with APT. Check that app and shortcut are removed while data, runs, preferences and unrelated Docker resources remain. |
 
-Schema 1 required all six scenarios. Research records under schemas 5–7 explicitly identify deferred scenarios. An individual automated check establishes only the specific behavior it exercised.
+Schema 1 required all six scenarios. Schema 7 explicitly defers all six Windows and Ubuntu scenarios and records domain validation as pending. Keep actual desktop results separately with the matching build and package identities. The two macOS observations have their own fields. An individual automated check establishes only the specific behavior it exercised.
+
+The Windows Server 2022 fixture has its own report, `windows-installer-fixture-check.json`. Version 2 of this report is required for 1.0.x. A single compiled setup processes synthetic payloads in sequence (0.9.99 → 0.9.100 → 1.0.0). Both replaced versions must appear in repair backups. Separate tests check the update handoff, retention of the active ZIP after a failed preparation, resumption and refusal of a downgrade. These checks use test doubles for system prerequisites and runtime preparation. Record production setup, WSL and Smart App Control observations only on the target systems.
 
 ### Windows path, repair and removal cases
 

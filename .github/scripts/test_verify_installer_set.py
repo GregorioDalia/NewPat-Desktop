@@ -434,10 +434,10 @@ class WindowsInstallerFixtureTests(unittest.TestCase):
 
 
 class FrozenInstallerFixtureTests(unittest.TestCase):
-    def test_099_requires_one_frozen_setup_and_explicit_fixture_substitutions(self):
-        manifest = {"version": "0.8.99", "source_commit": "a" * 40,
-                    "source_sha256": {"installer/windows/NewPat.iss": "b" * 64}}
-        evidence = {
+    def setUp(self):
+        self.manifest = {"version": "0.8.99", "source_commit": "a" * 40,
+                         "source_sha256": {"installer/windows/NewPat.iss": "b" * 64}}
+        self.evidence = {
             "schema_version": 1, "scenario": "compiled-installer-fixture-on-server-2022",
             "source_commit": "a" * 40, "source_definition_sha256": "b" * 64,
             "fixture_definition_sha256": "c" * 64, "uninstaller_sha256": "d" * 64,
@@ -449,6 +449,9 @@ class FrozenInstallerFixtureTests(unittest.TestCase):
                 "reboot_exit_code", "silent_removal_preserves_data", "frozen_setup_reused",
                 "bootstrap_marker", "display_version_matches_payload", "resume_archives_cached"), True),
         }
+
+    def test_099_requires_one_frozen_setup_and_explicit_fixture_substitutions(self):
+        evidence, manifest = self.evidence, self.manifest
         VERIFY.verify_windows_installer_fixture(evidence, manifest)
         for key in evidence["checks"]:
             for value in (None, False, 1):
@@ -465,6 +468,30 @@ class FrozenInstallerFixtureTests(unittest.TestCase):
             VERIFY.verify_windows_installer_fixture(changed, manifest)
         with self.assertRaises(ValueError):
             VERIFY.verify_windows_installer_fixture(evidence, dict(manifest, version="0.8.95"))
+
+    def test_1_0_requires_upgrade_from_0_9_100_with_backup(self):
+        original = dict(self.manifest, version="0.9.100")
+        VERIFY.verify_windows_installer_fixture(self.evidence, original)
+        checks = {**self.evidence["checks"], "installed_1.0.0": True, "backup_0_9_100": True}
+        current = dict(self.evidence, schema_version=2, checks=checks)
+        VERIFY.verify_windows_installer_fixture(current, original)
+        with self.assertRaises(ValueError):
+            VERIFY.verify_windows_installer_fixture(current, self.manifest)
+        for version in ("1.0.0", "1.0.1"):
+            manifest = dict(original, version=version)
+            VERIFY.verify_windows_installer_fixture(current, manifest)
+            for bad in (self.evidence, dict(current, schema_version=1), dict(current, schema_version=2.0)):
+                with self.subTest(version=version, schema=bad["schema_version"]), self.assertRaises(ValueError):
+                    VERIFY.verify_windows_installer_fixture(bad, manifest)
+            for key in checks:
+                for value in (None, False, 1):
+                    changed = checks.copy()
+                    if value is None:
+                        del changed[key]
+                    else:
+                        changed[key] = value
+                    with self.subTest(version=version, check=key, value=value), self.assertRaises(ValueError):
+                        VERIFY.verify_windows_installer_fixture(dict(current, checks=changed), manifest)
 
 
 class VersionedInstallerSetTests(unittest.TestCase):

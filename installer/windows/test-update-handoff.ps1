@@ -102,7 +102,7 @@ class RecordingInstaller {
       string app = Path.Combine(root,"app & space");
       string commit = new string('b',40);
       string runtime = "sha256:" + new string('c',64);
-      string state = "{\"schema_version\":1,\"installation_channel\":\"desktop\",\"phase\":\""+behavior[1]+"\",\"version\":\"0.9.100\",\"source_commit\":\""+commit+"\",\"runtime_image\":\""+runtime+"\"}";
+      string state = "{\"schema_version\":1,\"installation_channel\":\"desktop\",\"phase\":\""+behavior[1]+"\",\"version\":\""+behavior[2]+"\",\"source_commit\":\""+commit+"\",\"runtime_image\":\""+runtime+"\"}";
       File.WriteAllText(Path.Combine(app,".runtime","installer","state.json"),state);
       File.WriteAllText(Path.Combine(app,".distribution","installer-manifest.json"),state);
     }
@@ -117,11 +117,13 @@ $limit=[DateTime]::UtcNow.AddMinutes(2)
 while(-not(Test-Path -LiteralPath $Release)){if([DateTime]::UtcNow -gt $limit){exit 1};Start-Sleep -Milliseconds 50}
 exit $Code
 '@)
-    foreach ($case in @('success', 'busy', 'tampered', 'canceled', 'unconfirmed', 'pending', 'reboot', 'failed', 'old-ready', 'bootstrap', 'bootstrap-tampered', 'zip', 'zip-failed')) {
+    foreach ($case in @('success', 'busy', 'tampered', 'canceled', 'unconfirmed', 'pending', 'reboot', 'failed', 'old-ready', 'wrong-version', 'bootstrap', 'bootstrap-tampered', 'zip', 'zip-failed')) {
         $root = Join-Path $temporary $case
         $zipCase = $case.StartsWith('zip')
-        $app = if ($zipCase) { Join-Path $root ('NewPat\versions\0.9.99-' + ('a'*40)) } else { Join-Path $root 'app & space' }
-        $targetVersion = if ($zipCase) { '0.9.100' } else { '0.9.100' }
+        # Retain one historical update. Exercise bootstrap, ZIP and failure paths across the major version.
+        $fromVersion = if ($case -eq 'success') { '0.9.99' } else { '0.9.100' }
+        $targetVersion = if ($case -eq 'success') { '0.9.100' } else { '1.0.0' }
+        $app = if ($zipCase) { Join-Path $root ('NewPat\versions\' + $fromVersion + '-' + ('a'*40)) } else { Join-Path $root 'app & space' }
         $work = Join-Path $root 'outside app worker'
         $data = Join-Path $root 'research data'
         foreach ($dir in @($work,$data,(Join-Path $app 'scripts\windows'),(Join-Path $app 'installer\windows'),
@@ -165,15 +167,16 @@ function Assert-NewPatRuntimeBinding($Manifest,$State,$Configuration) {
 function Resolve-NewPatInstallPath([string]$Path) { return [IO.Path]::GetFullPath($Path) }
 function Assert-NewPatInstallPathWithoutLinks([string]$Path) { Assert-LocalPath $Path | Out-Null }
 '@)
-        $state = [ordered]@{schema_version=1;installation_channel='desktop';phase='ready';version='0.9.99';source_commit=('a'*40);runtime_image=('sha256:'+('c'*64))}
+        $state = [ordered]@{schema_version=1;installation_channel='desktop';phase='ready';version=$fromVersion;source_commit=('a'*40);runtime_image=('sha256:'+('c'*64))}
         Write-TestJson (Join-Path $app '.runtime\installer\state.json') $state
         Write-TestJson (Join-Path $app '.distribution\installer-manifest.json') $state
         Write-TestJson (Join-Path $app '.runtime\backend.json') @{schema_version=1}
         $code = if($case -eq 'reboot'){3010}elseif($case -eq 'failed'){1}else{0}
         $phase = if($case -eq 'pending'){'verifying_installation'}elseif($case -eq 'old-ready'){'keep'}else{'ready'}
-        [IO.File]::WriteAllLines((Join-Path $root 'behavior.txt'),[string[]]@([string]$code,$phase))
+        $reportedVersion = if ($case -eq 'wrong-version') { $fromVersion } else { $targetVersion }
+        [IO.File]::WriteAllLines((Join-Path $root 'behavior.txt'),[string[]]@([string]$code,$phase,$reportedVersion))
         $bootstrapCase = -not $zipCase
-        $packageName = if ($zipCase) { 'NewPat-0.9.100-Windows-complete.zip' } else { 'NewPat-0.9.100-Windows-payload.zip' }
+        $packageName = if ($zipCase) { "NewPat-$targetVersion-Windows-complete.zip" } else { "NewPat-$targetVersion-Windows-payload.zip" }
         $package = Join-Path $root $packageName
         if ($bootstrapCase) {
             # This executable records argv; payload parsing is exercised by the
@@ -194,7 +197,7 @@ function Assert-NewPatInstallPathWithoutLinks([string]$Path) { Assert-LocalPath 
                 schema_version=1;product='newpat-desktop';installation_method='zip'
             }
             Write-TestJson (Join-Path $zipRoot 'current.json') @{
-                schema_version=1;version='0.9.99';source_commit=('a'*40);app_dir=$app
+                schema_version=1;version=$fromVersion;source_commit=('a'*40);app_dir=$app
             }
             Write-TestJson (Join-Path $app '.runtime\zip-install.json') @{
                 schema_version=1;installation_method='zip';root=$zipRoot
@@ -213,7 +216,8 @@ if($InstallRoot -ine (Join-Path $root 'NewPat')) { throw 'ZIP update did not pre
 [IO.File]::WriteAllLines((Join-Path $root 'invoked.txt'),[string[]]@($BundleDirectory,$InstallRoot))
 if((Split-Path -Leaf $root) -ceq 'zip-failed') { exit 1 }
 $previous=Get-Content -LiteralPath (Join-Path $InstallRoot 'current.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$app=Join-Path $InstallRoot ('versions\0.9.100-'+('b'*40))
+$version=[IO.File]::ReadAllLines((Join-Path $root 'behavior.txt'))[2]
+$app=Join-Path $InstallRoot ('versions\'+$version+'-'+('b'*40))
 [IO.Directory]::CreateDirectory($app)|Out-Null
 Copy-Item -LiteralPath (Join-Path $previous.app_dir 'scripts') -Destination $app -Recurse
 Copy-Item -LiteralPath (Join-Path $previous.app_dir 'installer') -Destination $app -Recurse
@@ -221,11 +225,11 @@ Copy-Item -LiteralPath (Join-Path $previous.app_dir 'python-fixture.exe') -Desti
 Copy-Item -LiteralPath (Join-Path $previous.app_dir 'pythonw.exe') -Destination $app
 [IO.Directory]::CreateDirectory((Join-Path $app '.runtime\installer'))|Out-Null
 [IO.Directory]::CreateDirectory((Join-Path $app '.distribution'))|Out-Null
-$state=@{schema_version=1;installation_channel='desktop';phase='ready';version='0.9.100';source_commit=('b'*40);runtime_image=('sha256:'+('c'*64))}|ConvertTo-Json
+$state=@{schema_version=1;installation_channel='desktop';phase='ready';version=$version;source_commit=('b'*40);runtime_image=('sha256:'+('c'*64))}|ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $app '.runtime\installer\state.json'),$state)
 [IO.File]::WriteAllText((Join-Path $app '.distribution\installer-manifest.json'),$state)
 [IO.File]::WriteAllText((Join-Path $app '.runtime\backend.json'),'{"schema_version":1}')
-$pointer=@{schema_version=1;version='0.9.100';source_commit=('b'*40);app_dir=$app}|ConvertTo-Json
+$pointer=@{schema_version=1;version=$version;source_commit=('b'*40);app_dir=$app}|ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $InstallRoot 'current.json'),$pointer)
 exit 0
 } catch {
@@ -292,14 +296,21 @@ exit 0
                     $arguments[1] -ieq $zipRoot) 'ZIP worker receives separate bundle and persistent install roots'
                 Assert-Test (-not (Test-Path -LiteralPath (Join-Path $work 'verified-zip\NewPat'))) 'ZIP update never installs under its temporary extraction directory'
                 $pointer = Get-Content -LiteralPath (Join-Path $zipRoot 'current.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-                $expectedVersion = if ($case -ceq 'zip') { '0.9.100' } else { '0.9.99' }
-                Assert-Test ($pointer.version -ceq $expectedVersion) 'ZIP success selects the new version; a failed preparation keeps the existing version'
+                $expectedVersion = if ($case -ceq 'zip') { $targetVersion } else { $fromVersion }
+                $expectedCommit = if ($case -ceq 'zip') { 'b'*40 } else { 'a'*40 }
+                $expectedApp = Join-Path $zipRoot ('versions\' + $expectedVersion + '-' + $expectedCommit)
+                Assert-Test ($pointer.version -ceq $expectedVersion -and $pointer.source_commit -ceq $expectedCommit -and
+                    $pointer.app_dir -ieq $expectedApp) "$case selects the expected application after $fromVersion -> $targetVersion"
+                $extracted = [IO.File]::ReadAllLines((Join-Path $root 'extracted.txt'))
+                $expectedArgs = @('extract-update', '--package', $package, '--destination', $arguments[0],
+                    '--version', $targetVersion, '--source', $handoffRecord.source_commit, '--sha256', $handoffRecord.sha256)
+                Assert-Test (($extracted[1..($extracted.Length-1)] -join '|') -ceq ($expectedArgs -join '|')) 'ZIP extraction uses the exact accepted package identity'
             } else {
                 Assert-Test ($arguments -ccontains ('/DIR='+$app) -and $arguments -ccontains '/NEWPATUPDATE=1') "$case preserves the application path as one argv value"
             }
             if ($bootstrapCase) {
                 Assert-Test ($arguments -ccontains ('/NEWPATPACKAGE='+$package) -and
-                    $arguments -ccontains '/NEWPATVERSION=0.9.100' -and
+                    $arguments -ccontains ('/NEWPATVERSION='+$targetVersion) -and
                     $arguments -ccontains ('/NEWPATSOURCE='+('b'*40)) -and
                     $arguments -ccontains ('/NEWPATSHA256='+$handoffRecord.sha256) -and
                     $arguments -ccontains ('/NEWPATSIZE='+$handoffRecord.size)) 'bootstrap receives the exact accepted payload identity without latest lookup'
@@ -313,6 +324,9 @@ exit 0
         } else {
             Assert-Test (-not(Test-Path -LiteralPath (Join-Path $root 'reopened.txt'))) "$case does not reopen NewPat"
             Assert-Test ($worker.ExitCode -ne 0) "$case reports an incomplete handoff"
+            if ($case -eq 'wrong-version') {
+                Assert-Test ((Get-Content -LiteralPath (Join-Path $work 'error.txt') -Raw) -match 'Preparazione non conclusa') 'ready state with the right commit but wrong version is rejected'
+            }
         }
         Assert-Test ((Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash -ceq $sentinelHash -and
             (Get-FileHash -LiteralPath $preference -Algorithm SHA256).Hash -ceq $preferenceHash) "$case preserves research data and user preferences"

@@ -11,7 +11,7 @@ param(
 # OS/elevation gates and runtime bootstrap are replaced; installation, validation,
 # repair, backups, locking, shortcuts and silent removal use the production code.
 # The fixture substitutes the runner's Python for the compile-only interpreter;
-# the production downloader processes two distinct payloads with ONE setup EXE.
+# the production downloader processes three distinct payloads with ONE setup EXE.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
@@ -31,7 +31,7 @@ $original = [IO.File]::ReadAllText($definition)
 $fixture = Join-Path $work 'fixture.iss'
 $checks = [ordered]@{}
 $report = [ordered]@{
-    schema_version = 1; scenario = 'compiled-installer-fixture-on-server-2022'
+    schema_version = 2; scenario = 'compiled-installer-fixture-on-server-2022'
     source_commit = (& git -C (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) rev-parse HEAD).Trim()
     production_setup_executed = $false; wsl_execution = $false
     smart_app_control = 'not-performed'; status = 'failed'
@@ -164,8 +164,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Frozen fixture compilation failed.' }
     $setup = Join-Path $output 'NewPat-Setup.exe'
     $frozenHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-    foreach ($version in @('0.9.99', '0.9.100')) {
-        [IO.File]::WriteAllText((Join-Path $app 'fixture-version.txt'), $version)
+    foreach ($version in @('0.9.99', '0.9.100', '1.0.0')) {
+        # Bind the backup sentinel to this execution as well as the payload version.
+        [IO.File]::WriteAllText((Join-Path $app 'fixture-version.txt'), "$fixtureId/$version")
         Write-FixtureManifest $version
         Write-FixtureInventory
         $payload = Join-Path $work ('payload-' + $version + '.zip')
@@ -177,8 +178,8 @@ try {
         $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/SP-', '/NORESTART', "/DIR=`"$installed`"", "/LOG=`"$log`"",
             "/NEWPATPACKAGE=`"$payload`"", "/NEWPATVERSION=$version", ('/NEWPATSOURCE=' + ('0' * 40)),
             "/NEWPATSHA256=$payloadHash", "/NEWPATSIZE=$payloadSize")
-        if ($version -eq '0.9.100') {
-            $arguments += '/NEWPATUPDATE=1'
+        if ($version -ne '0.9.99') { $arguments += '/NEWPATUPDATE=1' }
+        if ($version -eq '1.0.0') {
             $env:NEWPAT_FIXTURE_BOOTSTRAP_REBOOT = '1'
             try {
                 Invoke-FixtureProcess $setup $arguments "Installation $version" 3010
@@ -193,7 +194,7 @@ try {
         if ($marker.installation_method -cne 'bootstrap' -or $marker.setup_sha256 -cne $frozenHash -or
             (Get-FileHash -LiteralPath (Join-Path $installed '.runtime\setup\NewPat-Setup.exe') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $frozenHash -or
             (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne $frozenHash) {
-            throw 'The same frozen installer must be retained for both payload versions.'
+            throw 'The same frozen installer must be retained for every payload version.'
         }
         $checks.frozen_setup_reused = $true
         $checks.bootstrap_marker = $true
@@ -210,7 +211,7 @@ try {
             }
         }
         $checks.resume_archives_cached = $true
-        if ([IO.File]::ReadAllText((Join-Path $installed 'fixture-version.txt')) -cne $version -or
+        if ([IO.File]::ReadAllText((Join-Path $installed 'fixture-version.txt')) -cne "$fixtureId/$version" -or
             [IO.File]::ReadAllText((Join-Path $installed '.runtime\fixture-bootstrap.txt')) -cne 'lease-held-runtime-not-executed') {
             throw 'Installed payload or bootstrap lease differs from the fixture.'
         }
@@ -226,9 +227,12 @@ try {
     }
     $history = Join-Path $env:LOCALAPPDATA 'NewPat-Desktop\installations\backups'
     $oldVersions = @(Get-ChildItem -LiteralPath $history -Filter 'fixture-version.txt' -Recurse -File |
-        Where-Object { [IO.File]::ReadAllText($_.FullName) -ceq '0.9.99' })
-    if ($oldVersions.Count -lt 1) { throw 'Upgrade did not retain the previous managed file in the repair backup.' }
+        ForEach-Object { [IO.File]::ReadAllText($_.FullName) })
+    foreach ($previous in @('0.9.99', '0.9.100')) {
+        if ($oldVersions -cnotcontains "$fixtureId/$previous") { throw "Missing repair backup for $previous." }
+    }
     $checks.upgrade_backup = $true
+    $checks.backup_0_9_100 = $true
     $unknown = Join-Path $installed 'user-note.txt'
     [IO.File]::WriteAllText($unknown, 'unmanaged data')
     $sentinels[$unknown] = (Get-FileHash -LiteralPath $unknown -Algorithm SHA256).Hash
