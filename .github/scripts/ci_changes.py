@@ -67,13 +67,27 @@ SCIENTIFIC_FILES = {
 }
 
 
+SAMTOOLS_COMPARISON_FILES = {
+    "docker/scientific-runtime/Dockerfile", ".github/scripts/qualify_native.sh",
+    ".github/scripts/compare_samtools.py", ".github/scripts/test_compare_samtools.py",
+    ".github/scripts/compare_native_oracles.py", ".github/workflows/native-scientific-parity.yml",
+    "tests/native_r_helpers.py", "tests/test_native_r_caller_inputs.py",
+    "tests/test_native_r_cram.py", "tests/test_native_r_fetal_sex.py",
+}
+
+
+def requires_samtools_comparison(paths):
+    return (paths is None or not SAMTOOLS_COMPARISON_FILES.isdisjoint(paths)
+            or any(path.startswith("examples/synthetic-trio/timing/") for path in paths))
+
+
 # Inputs consumed by the installed scientific image, native oracles and Mac package preview.
-NATIVE_FILES = IMAGE_NOTICES | NATIVE_SUITE_SUPPORT | {
+NATIVE_FILES = IMAGE_NOTICES | NATIVE_SUITE_SUPPORT | SAMTOOLS_COMPARISON_FILES | {
     ".dockerignore", "engine/main.py", "pyproject.toml", "distribution-files.txt",
-    ".github/workflows/ci.yml", ".github/workflows/native-scientific-parity.yml",
+    ".github/workflows/ci.yml",
     ".github/scripts/ci_changes.py", ".github/scripts/test_ci_changes.py",
     ".github/scripts/ci_control.py", ".github/scripts/test_ci_control.py",
-    ".github/scripts/compare_native_oracles.py", ".github/scripts/test_compare_native_oracles.py",
+    ".github/scripts/test_compare_native_oracles.py",
     ".github/scripts/native_evidence.py", ".github/scripts/test_native_evidence.py",
     ".github/scripts/export_arm_science.py", "scripts/build_macos_installer.py",
     "scripts/build_windows_installer_assets.py", "scripts/distribution_support.py",
@@ -83,7 +97,7 @@ NATIVE_FILES = IMAGE_NOTICES | NATIVE_SUITE_SUPPORT | {
 }
 NATIVE_PREFIXES = ("docker/scientific-runtime/", "scientific/", "src/newpat_scientific/",
                    "examples/synthetic-trio/counts/", "examples/synthetic-trio/frequencies/", "examples/synthetic-trio/panels/",
-                   "tests/fixtures/", "tests/test_native_r_", "installer/macos/")
+                   "examples/synthetic-trio/timing/", "tests/fixtures/", "tests/test_native_r_", "installer/macos/")
 
 
 def requires_native_parity(paths, *, package_preview=False):
@@ -208,6 +222,8 @@ def main():
     manual = args.event == "workflow_dispatch"
     decision, reason = select_layers(paths, force=manual)
     parity = manual or requires_native_parity(paths, package_preview=args.package_preview == "true")
+    # Keep a changed runtime under comparison through subsequent updates to the PR.
+    compare_samtools = parity and (manual or requires_samtools_comparison(paths))
     desktop, caller_smoke = desktop_checks(paths, decision)
     metadata = acceptance_only(paths) and args.event != "workflow_dispatch"
     records = []
@@ -221,6 +237,7 @@ def main():
         for name, selected in decision.items():
             handle.write(f"{name}={str(selected).lower()}\n")
         handle.write(f"native_parity={str(parity).lower()}\n")
+        handle.write(f"compare_samtools={str(compare_samtools).lower()}\n")
         handle.write(f"package_preview={args.package_preview}\n")
         handle.write(f"desktop_scope={desktop}\n")
         handle.write(f"caller_smoke={str(caller_smoke).lower()}\n")
@@ -228,7 +245,7 @@ def main():
         handle.write(f"acceptance_only={str(metadata).lower()}\n")
         handle.write(f"documentation_scope={docs}\n")
         handle.write(f"acceptance_paths={json.dumps(records)}\n")
-    print(json.dumps({**decision, "native_parity": parity, "desktop_scope": desktop,
+    print(json.dumps({**decision, "native_parity": parity, "compare_samtools": compare_samtools, "desktop_scope": desktop,
                       "caller_smoke": caller_smoke, "reason": reason}))
 
 

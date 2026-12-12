@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 from native_evidence import NativeEvidenceError, verify_report
+from compare_samtools import compare_samtools
 
 
 def caller_result(evidence):
@@ -27,9 +28,10 @@ def caller_result(evidence):
     return False, f"ordinary plan ({reason})"
 
 
-def compare_reports(directory, commit, *, caller_overlap=False):
+def compare_reports(directory, commit, *, caller_overlap=False, samtools=False):
     reports = []
     caller_results = []
+    comparisons = []
     for arch, machine in (("amd64", "x86_64"), ("arm64", "aarch64")):
         evidence = directory / f"scientific-oracles-{arch}"
         if (evidence / "source-commit").read_text().strip() != commit:
@@ -40,6 +42,8 @@ def compare_reports(directory, commit, *, caller_overlap=False):
         raw = (evidence / "native-r.json").read_bytes()
         verify_report(raw, commit)
         reports.append(json.loads(raw))
+        if samtools:
+            comparisons.append(f"{arch} " + compare_samtools(evidence, commit, reports[-1]))
         if caller_overlap:
             admitted, detail = caller_result(evidence)
             caller_results.append((admitted, f"{arch} {detail}"))
@@ -58,13 +62,14 @@ def compare_reports(directory, commit, *, caller_overlap=False):
         if not any(admitted for admitted, _ in caller_results):
             raise NativeEvidenceError("Neither native runner exercised concurrent callers")
         summary += " Single-experiment callers — " + ", ".join(detail for _, detail in caller_results) + "."
-    return summary
+    return "\n\n".join([summary, *comparisons])
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Directory with both architecture-specific evidence artifacts")
     parser.add_argument("--caller-overlap", action="store_true", help="Require scheduling evidence from both images")
+    parser.add_argument("--samtools", action="store_true", help="Require paired native samtools reports on each runner")
     args = parser.parse_args()
     print(compare_reports(args.directory, subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
-                          caller_overlap=args.caller_overlap))
+                          caller_overlap=args.caller_overlap, samtools=args.samtools))

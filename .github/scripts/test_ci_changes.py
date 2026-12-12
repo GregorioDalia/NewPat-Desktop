@@ -92,6 +92,20 @@ class ScientificSelection(unittest.TestCase):
         self.assertTrue(changes.requires_native_parity([]))
         self.assertTrue(changes.requires_native_parity(None))
 
+    def test_paired_samtools_comparison_requires_both_native_jobs_and_tracks_the_full_pr(self):
+        self.write("engine/main.py", "sample")
+        first = self.selection()
+        self.assertEqual((first["native_parity"], first["compare_samtools"]), ("true", "false"))
+        self.write("docker/scientific-runtime/Dockerfile", "a different acquisition dependency")
+        self.assertEqual(self.selection()["compare_samtools"], "true")
+        self.write("docs/USER_GUIDE.md", "subsequent change")
+        self.assertEqual(self.selection()["compare_samtools"], "true")
+        for path in (*changes.SAMTOOLS_COMPARISON_FILES, "examples/synthetic-trio/timing/timing.bam"):
+            self.assertTrue(changes.requires_native_parity([path]), path)
+            self.assertTrue(changes.requires_samtools_comparison([path]), path)
+        self.assertTrue(changes.requires_samtools_comparison(None))
+        self.assertFalse(changes.requires_samtools_comparison(["docs/USER_GUIDE.md"]))
+
     def test_native_parity_cli_handles_mixed_changes_deleted_inputs_and_manual_runs(self):
         self.write("docs/USER_GUIDE.md", "guide")
         self.assertEqual(self.selection()["native_parity"], "false")

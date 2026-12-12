@@ -23,6 +23,7 @@ jobs:
     outputs:
       source_commit: ${{ steps.source.outputs.source_commit }}
       native_parity: ${{ steps.select.outputs.native_parity }}
+      compare_samtools: ${{ steps.select.outputs.compare_samtools }}
       package_preview: ${{ steps.select.outputs.package_preview }}
       run_checks: ${{ steps.ownership.outputs.run_checks }}
       duplicate_pr: ${{ steps.ownership.outputs.duplicate_pr }}
@@ -604,6 +605,7 @@ jobs:
     uses: ./.github/workflows/native-scientific-parity.yml
     with:
       comparison_only: ${{ needs.changes.outputs.package_preview != 'true' }}
+      compare_samtools: ${{ needs.changes.outputs.compare_samtools != 'false' }}
 
   required:
     # Branch protection requires this stable job name, including documentation-only PRs.

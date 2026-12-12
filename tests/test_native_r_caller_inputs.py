@@ -13,8 +13,8 @@ import zipfile
 from newpat_scientific.settings import describe_settings, normalize_settings
 
 from native_engine_helpers import execute_workflow
-from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
-from test_native_r_edge_cases import HELPERS, PAYLOAD, table
+from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON, comparison_files
+from test_native_r_edge_cases import HELPERS, PAYLOAD, ROOT, table
 
 
 @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
@@ -77,6 +77,8 @@ class NativeCallerInputs(unittest.TestCase):
         snp_panel.write_text("chr\tpos\tref\talt\nchr1\t50\tA\tG\n")
         dnp_panel = self.root / "dnp.tsv"
         dnp_panel.write_text("chr1\t50\t51\tAA\tGG\n")
+        comparison_files("reference-inputs", {p.name: p for p in (bam, plain, archive, packed, snp_panel, dnp_panel)},
+                         share=True)
         baseline = {}
         for flavor, source in (("plain", plain), ("gzip", packed), ("zip", archive)):
             entry = catalog.register("custom", source)
@@ -96,10 +98,39 @@ class NativeCallerInputs(unittest.TestCase):
                     row, = table(run / output)
                     self.assertEqual((row["N_REF"], row["N_ALT"], row["GT"]), ("0", "10", "1/1"))
                     data = (run / output).read_bytes()
+                    comparison_files(f"{flavor}-{caller}", {
+                        "table": run / output, "pileup": run / ("mpileup.txt" if caller == "dnp-call" else "work/pileup.txt")})
                     if flavor == "plain":
                         baseline[caller] = data
                     else:
                         self.assertEqual(data, baseline[caller])
+
+    def test_distributed_timing_bam_has_expected_counts_at_every_locus(self):
+        source = ROOT / "examples/synthetic-trio/timing"
+        files = {name: source / name for name in ("timing.bam", "reference.fa", "reference.fa.fai", "dnp.tsv", "snp.tsv")}
+        # Exercise the installed caller's numbered sample alias without changing the shipped BAM.
+        files["timing.bam"] = Path(shutil.copyfile(files["timing.bam"], self.root / "sample_0001.bam"))
+        comparison_files("timing-inputs", files)
+        expected = {(f"chrTiming{index:02d}", pos) for index in range(1, 5) for pos in range(64, 4096, 128)}
+        for marker, output, pileup, fields in (
+            ("dnp", "individual_outputs/full_output_sample_0001.txt", "mpileup.txt",
+             dict(samples=[{"sample_id": "sample_0001", "path": str(files["timing.bam"])}], parallel=False)),
+            ("snp", "SNPcall_output.txt", "work/pileup.txt",
+             dict(mode="bam", bam=str(files["timing.bam"]), pileup=None)),
+        ):
+            with self.subTest(marker=marker):
+                run = self.root / marker
+                result = self.execute(marker + "-call", run, panel=str(files[marker + ".tsv"]),
+                                      reference=str(files["reference.fa"]), scientific_settings={"baq": False}, **fields)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                path = run / "output" / output
+                rows = table(path)
+                position = "pos1" if marker == "dnp" else "pos"
+                self.assertEqual(len(rows), len(expected))
+                self.assertEqual({(row["chr"], int(row[position])) for row in rows}, expected)
+                self.assertEqual({(r["N_REF"], r["N_ALT"], r["N_Other"], r["GT"]) for r in rows},
+                                 {("600", "400", "0", "0/1")})
+                comparison_files("timing-" + marker, {"table": path, "pileup": run / pileup})
 
     def test_snp_calls_each_textual_contig_with_real_coverage(self):
         contigs = ("01", "1", "NA", "chr@1", "chr|1")

@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 from native_engine_helpers import execute_workflow
-from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
+from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON, comparison_files
 from test_native_r_edge_cases import HELPERS, PAYLOAD, ROOT, table
 
 
@@ -318,6 +318,8 @@ class NativeFetalSex(unittest.TestCase):
                                 "pairs": {}}
         manifest = self.root / "plan.json"
         manifest.write_text(json.dumps(plan))
+        comparison_files("family-inputs", {p.name: p for p in (fasta, bam, bam.with_suffix(".bam.bai"),
+                                                               *self.root.glob("*.tsv"))}, share=True)
         run = self.root / "generated"
         environment = dict(os.environ, NEWPAT_PARALLEL_HELPER=str(HELPERS / "parallel.R"),
                            NEWPAT_PLOTS_HELPER=str(HELPERS / "plots.R"),
@@ -379,6 +381,13 @@ class NativeFetalSex(unittest.TestCase):
             summary, = csv.DictReader(stream, delimiter="\t")
         self.assertEqual([summary[k] for k in ("Fetal_reads_A", "Fetal_reads_X", "Reads_Y", "Fetal_sex")],
                          ["6", "2", "12", "M"])
+        outputs = {"dnp": dnp_counts, "snp": snp_counts, "sex": observed / "Fetal_sex_summary.txt"}
+        for marker in ("dnp", "snp"):
+            for name, file in (("contamination", "contamination_summary.txt"),
+                               ("prenatal", "Summary_FetalFraction_CPI.csv"), ("postnatal", "Summary_Postnatal_CPI.txt")):
+                step = f"{marker}_{name}"
+                outputs[step] = run / "steps" / step / "output" / file
+        comparison_files("family", outputs)
         for source in (FIXTURE / "outputs/Male_fetus").glob("*.txt"):
             self.assertEqual((observed / source.name).read_bytes(), (direct / "output" / source.name).read_bytes(),
                              source.name)

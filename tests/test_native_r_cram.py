@@ -12,7 +12,7 @@ from unittest.mock import patch
 from newpat_scientific.executor import execute_plan
 
 from native_engine_helpers import execute_workflow
-from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
+from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON, comparison_files
 from test_native_r_edge_cases import HELPERS, PAYLOAD, table
 
 
@@ -89,6 +89,8 @@ class NativeCramTests(unittest.TestCase):
         return run, state
 
     def test_multi_sample_lossless_cram_matches_bam_without_source_reference(self):
+        comparison_files("alignment-inputs", {p.name: p for p in (*self.bams, *self.crams, self.reference,
+                                                                  self.dnp, self.snp)}, share=True)
         baseline = {}
         for name, paths, mode in (("bam", self.bams, "serial"), ("cram", self.crams, "serial"),
                                  ("mixed", [self.crams[0], self.bams[1]], "auto")):
@@ -98,6 +100,7 @@ class NativeCramTests(unittest.TestCase):
                 dnp_access = json.loads((run / "steps/dnp/work/dnp-pileup.json").read_text())
                 self.assertFalse(dnp_access["external_indexes_used"])
                 tables = {}
+                files = {}
                 for index, identifier in enumerate(("caseA", "caseB"), 1):
                     snp_access = json.loads((run / f"steps/snp_{identifier}/work/snp-acquisition.json").read_text())
                     records = [dnp_access["samples"][index - 1]["alignment_index"], snp_access["alignment_index"]]
@@ -114,6 +117,9 @@ class NativeCramTests(unittest.TestCase):
                         expected = ("0", "10", "1/1") if index == 1 else ("10", "0", "0/0")
                         self.assertEqual({(r["N_REF"], r["N_ALT"], r["GT"]) for r in rows}, {expected})
                         tables[(step, filename)] = path.read_bytes()
+                        files[f"{step}-{index}"] = path
+                    files[f"snp-pileup-{index}"] = run / f"steps/snp_{identifier}/work/pileup.txt"
+                comparison_files(name, files)
                 if name == "bam":
                     baseline = tables
                 else:

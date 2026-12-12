@@ -3,6 +3,10 @@ name: Native scientific parity
 on:
   workflow_call:
     inputs:
+      compare_samtools:
+        description: Compare both samtools versions on identical native inputs.
+        type: boolean
+        default: false
       comparison_only:
         description: Omit the ARM64 installer export when running source CI without a package preview.
         type: boolean
@@ -12,6 +16,11 @@ on:
         description: Exact checkout whose AMD64 and ARM64 oracle reports passed comparison.
         value: ${{ jobs.compare.outputs.qualified_commit }}
   workflow_dispatch:
+    inputs:
+      compare_samtools:
+        description: Compare samtools 1.21 and 1.25 in each native image.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -77,16 +86,8 @@ jobs:
         env:
           NEWPAT_NATIVE_QUALIFICATION_CPUS: '4'
           NEWPAT_NATIVE_QUALIFICATION_MEMORY_MIB: '8192'
-        run: |
-          set -o pipefail
-          docker run --rm --network=none --cpus="$NEWPAT_NATIVE_QUALIFICATION_CPUS" --memory="${NEWPAT_NATIVE_QUALIFICATION_MEMORY_MIB}m" \
-            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/qualification,readonly" \
-            --workdir /qualification --env PYTHONPATH=/opt/newpat/lib:/qualification/src \
-            --env NEWPAT_NATIVE_QUALIFICATION_CPUS --env NEWPAT_NATIVE_QUALIFICATION_MEMORY_MIB \
-            --env NEWPAT_NATIVE_OVERLAP_REPORT=/evidence/caller-overlap.json \
-            --mount "type=bind,source=$RUNNER_TEMP/evidence,target=/evidence" \
-            --entrypoint python3 "$IMAGE" /qualification/.github/scripts/check_native_r.py \
-            --report /evidence/native-r.json 2>&1 | tee "$RUNNER_TEMP/evidence/native-r.log"
+          COMPARE_SAMTOOLS: ${{ inputs.compare_samtools }}
+        run: bash .github/scripts/qualify_native.sh
       - name: Export the tested ARM64 image for the Apple Silicon installer
         if: matrix.arch == 'arm64' && !inputs.comparison_only
         run: python3 .github/scripts/export_arm_science.py "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/arm-assets"
@@ -135,8 +136,12 @@ jobs:
           path: ${{ runner.temp }}/oracles
       - name: Verify both reports against the tested checkout and compare coverage
         id: comparison
+        env:
+          COMPARE_SAMTOOLS: ${{ inputs.compare_samtools }}
         run: |
-          python3 .github/scripts/compare_native_oracles.py "$RUNNER_TEMP/oracles" --caller-overlap >> "$GITHUB_STEP_SUMMARY"
+          options=(--caller-overlap)
+          if [[ "$COMPARE_SAMTOOLS" == true ]]; then options+=(--samtools); fi
+          python3 .github/scripts/compare_native_oracles.py "$RUNNER_TEMP/oracles" "${options[@]}" >> "$GITHUB_STEP_SUMMARY"
           echo "qualified_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   macos-preview:
