@@ -4,10 +4,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+import zipfile
 
 from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
 from test_native_r_edge_cases import HELPERS, PAYLOAD, ROOT
@@ -90,8 +93,75 @@ class ManualLocusReview(unittest.TestCase):
                         self.assertTrue(tables)
                         self.assertEqual(tables, scientific_tables(reference, name))
                         self.assertNotEqual(tables, scientific_tables(baseline, name))
-                        audit = step["locus_reviews"]["mother"]
-                        self.assertEqual((audit["total"], audit["retained"], audit["loci"]), (3, 2, [key]))
-                        self.assertEqual(audit["source_sha256"], reviews["mother"]["source_sha256"])
-                        self.assertEqual(audit["filtered_sha256"], hashlib.sha256(independent["mother"].read_bytes()).hexdigest())
+                        expected = next(s for s in reviewed["steps"] if s["id"] == name)
+                        self.assertEqual(set(step["locus_reviews"]), set(expected["parameters"]["locus_reviews"]))
+                        for role, audit in step["locus_reviews"].items():
+                            self.assertEqual((audit["total"], audit["retained"], audit["loci"]), (3, 2, [key]))
+                            self.assertEqual(audit["source_sha256"], reviews[role]["source_sha256"])
+                            self.assertEqual(audit["filtered_sha256"], hashlib.sha256(independent[role].read_bytes()).hexdigest())
+                self.check_export(root, actual, reviewed, state)
                 self.assertEqual(before, {name: path.read_bytes() for name, path in paths.items()})
+
+    def check_export(self, root, actual, reviewed, state):
+        """Exercise the desktop ZIP path with the four existing native results."""
+        from newpat.desktop.app import DesktopApplication
+        from newpat.desktop.results import ResultsStore
+        from newpat.experiments.result_receipts import receipt_database, record_receipt
+        from newpat_scientific.plan import validate_plan
+
+        plan = validate_plan(reviewed)["plan"]
+        run = root / "runs" / "example"
+        shutil.copytree(actual, run / "output/workflow")
+        metadata = {
+            "schema_version": 1, "workflow": "analysis", "status": "succeeded",
+            "run_id": "reviewed-run", "result_receipt": 1, "run_name": "Reviewed",
+            "parameters": {
+                "plan": plan,
+                "expected_steps": [{"id": s["id"], "workflow": s["workflow"]} for s in plan["steps"]],
+                "sample_mapping": [{"sample_id": s["id"], "original_path": s["path"],
+                                    "container_path": s["path"]} for s in plan["samples"]],
+            },
+        }
+        (run / "run.json").write_text(json.dumps(metadata), encoding="utf-8")
+        record_receipt(receipt_database(root / "data"), run, metadata)
+        store = ResultsStore(run.parent, data_dir=root / "data")
+        target = root / "reviewed.zip"
+        app = DesktopApplication.__new__(DesktopApplication)
+        app.host = SimpleNamespace(save_file=lambda *_: target)
+        app.service = SimpleNamespace(_results=lambda: store)
+        saved = app.export_run({"run_id": run.name})
+        restored = root / "copy" / run.name
+        with zipfile.ZipFile(target) as archive:
+            self.assertEqual(len(set(archive.namelist())), saved["files"])
+            for name in archive.namelist():
+                self.assertFalse({"work", "inputs", "receipts.sqlite3"} & set(Path(name).parts))
+                self.assertEqual(archive.read(name), (run / name).read_bytes())
+            archive.extractall(restored)
+        expected = {s["id"]: s["locus_reviews"] for s in state["steps"]}
+        for language in ("it", "en"):
+            with self.subTest(language=language):
+                self.check_reopened(run, restored, expected, language, root / "data")
+
+    def check_reopened(self, run, restored, expected, language, data):
+        from newpat.desktop.analysis_report import report_cases
+        from newpat.desktop.report_bundle import build_bundle
+        from newpat.desktop.results import ResultsStore
+        from newpat.errors import ValidationError
+
+        source = ResultsStore(run.parent, language=language, data_dir=data)
+        copy = ResultsStore(restored.parent, language=language, data_dir=data)
+        self.assertEqual(copy.get_run(restored.name)["locus_reviews"], expected)
+        cases = report_cases(source, run.name)
+        self.assertEqual({case["step_id"] for case in cases}, set(expected))
+        ids = [case["id"] for case in cases]
+        self.assertEqual(build_bundle(copy, restored.name, ids, "combined"),
+                         build_bundle(source, run.name, ids, "combined"))
+
+        # A ZIP carries the inventory, never the independent local receipt.
+        unverified = ResultsStore(restored.parent, language=language, data_dir=data.parent / "other")
+        record = unverified.get_run(restored.name)
+        self.assertNotIn("locus_reviews", record)
+        self.assertTrue(any(w["code"] == "archive.integrity" for w in record["warnings"]))
+        self.assertEqual(report_cases(unverified, restored.name), [])
+        with self.assertRaises(ValidationError):
+            build_bundle(unverified, restored.name, ids, "combined")

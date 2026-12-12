@@ -1483,6 +1483,52 @@ class GuiPrepareTests(GuiRuntimeFixture):
         self.assertEqual({row["id"] for row in partial_mapping["samples"]},
                          {row["id"] for row in old["samples"]} - {legacy_entry["sample"]})
 
+    def test_reuse_starts_from_original_counts_without_reapplying_cpi_exclusions(self):
+        def factory(prepared, job):
+            runner = GuiRunner(prepared, job)
+            runner.dry_run = True
+            return runner
+
+        manager = JobManager(runner_factory=factory)
+        service = self.service(jobs=manager)
+        for marker in ("snp", "dnp"):
+            draft = self.draft("tables", **{marker: ["cpin"]})
+            originals = {}
+            for sample in draft["samples"]:
+                path = Path(sample["path"])
+                header, first = path.read_text().splitlines()
+                second = (first.replace("chr1\t2\t3\t", "chr1\t1\t2\t", 1) if marker == "dnp"
+                          else first.replace("chr1\t2\t", "chr1\t1\t", 1))
+                path.write_text(f"{header}\n{second}\n{first}\n")
+                originals[path] = path.read_bytes()
+            initial = service.plan_preview(draft)
+            target = dict(preview_id=initial["preview_id"], step=f"{marker}_cpin", sample=f"{marker}_Father")
+            page = service.plan_loci(**target)
+            selection = service.plan_review_loci(**target, source_sha256=page["source_sha256"],
+                                                  loci=[page["rows"][0]["locus"]])
+            job = service.analysis_start(selection["preview_id"])
+            result = manager.wait(job["id"], 10)
+            self.assertEqual(result["status"], "planned", result)
+            folder = self.layout.runs_dir / result["run_id"]
+            snapshot = folder / "gui.json"
+            original = (folder / "run.json").read_bytes()
+            self.assertTrue(json.loads(snapshot.read_bytes())["draft"]["locus_review_families"])
+            self.assertTrue(json.loads(original)["parameters"]["plan"]["steps"][0]["parameters"]["locus_reviews"])
+            for with_gui in (True, False):
+                with self.subTest(marker=marker, with_gui=with_gui):
+                    if not with_gui:
+                        snapshot.unlink()
+                    fresh = service.run_reuse(result["run_id"])
+                    self.assertNotIn("locus_reviews", fresh)
+                    self.assertNotIn("locus_review_families", fresh)
+                    preview = service.plan_preview(fresh)
+                    self.assertEqual(preview["steps"], initial["steps"])
+                    rows = service.plan_loci(preview["preview_id"], target["step"], target["sample"])
+                    self.assertEqual(rows["rows"], page["rows"])
+                    self.assertEqual(len(rows["rows"]), 2)
+                    self.assertEqual((folder / "run.json").read_bytes(), original)
+                    self.assertEqual({path: path.read_bytes() for path in originals}, originals)
+
     def test_reuse_and_derived_plans_keep_requested_limits_even_without_gui_snapshot(self):
         def factory(prepared, job):
             runner = GuiRunner(prepared, job)
