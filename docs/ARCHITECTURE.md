@@ -7,7 +7,7 @@ NewPat runs on the user's computer. The Python client owns the desktop interface
 | Component | Responsibility |
 | --- | --- |
 | `src/newpat/desktop/` | Desktop windows, local interface, experiments, results and IGV. |
-| `src/newpat/desktop/jobs.py`, `src/newpat/desktop/admission.py`, `src/newpat_scientific/desktop_scheduling.py` | Queue desktop submissions, reserve runtime capacity across sessions and apply revised CPU and memory budgets between scientific steps. |
+| `src/newpat/desktop/jobs.py`, `src/newpat/desktop/admission.py`, `src/newpat_scientific/desktop_scheduling.py` | Queue submissions across desktop sessions and reserve CPU and memory for each admitted experiment until it finishes. |
 | `src/newpat/cli.py`, `wizard.py` | Commands, menu, input selection and confirmation. |
 | `src/newpat/experiments/workflows.py` | Preliminary validation, workflow request and run creation. |
 | `src/newpat/experiments/analysis_plan.py`, `analysis_forms.py` | Plans for SNP and DNP branches, including explicit samples and family roles. |
@@ -19,7 +19,7 @@ NewPat runs on the user's computer. The Python client owns the desktop interface
 | `src/newpat_scientific/` | Shared validation, parameter catalog and input preparation. |
 | `src/newpat_scientific/plan.py`, `executor.py` | Plan contract, dependencies and step execution inside the image. |
 | `src/newpat_scientific/settings_data.json`, `settings.py`, `settings.R` | Parameter registry, Python/R validation, model constants and effective settings. |
-| `src/newpat_scientific/dnp_pileup.py`, `dnp_blocks.R` | BAM acquisition, pileup indexing and scheduling across samples and blocks. |
+| `src/newpat_scientific/dnp_pileup.py`, `dnp_blocks.R` | BAM and CRAM acquisition, pileup indexing and scheduling across samples and blocks. |
 | `src/newpat_scientific/performance.py` | Optional cgroup and process sampling and phase events inside the engine. |
 | `scientific/vendor/` | Bundled R programs and upstream scientific resources. |
 
@@ -43,7 +43,7 @@ For example, the postnatal CPI adapter accepts explicit trios while Contaminatio
 
 The client builds a request, confirms the inputs and starts one container. The engine determines step order, prepares the files and binds downstream inputs to specific upstream outputs. The container requires neither the GUI nor the host CLI. Its contract uses paths assigned by Linux mounts.
 
-`execute` runs one module. `execute-plan` runs an explicit dependency graph. The client command `workflow analyze` supports DNPcall and SNPcall, independently selected downstream analyses, imported SNP pileups and imported count tables. DNP and SNP branches can share BAMs and each can feed Contamination, prenatal CPI and postnatal CPI with marker-compatible panels and frequencies. A SNPcall batch creates one step per sample. In BAM mode samtools prepares the pileup before R.
+`execute` runs one module. `execute-plan` runs an explicit dependency graph. The client command `workflow analyze` supports DNPcall and SNPcall, independently selected downstream analyses, imported SNP pileups and imported count tables. DNP and SNP branches can share BAM and CRAM alignments and each can feed Contamination, prenatal CPI and postnatal CPI with marker-compatible panels and frequencies. A SNPcall batch creates one step per sample. In alignment mode samtools prepares the pileup before R. For fetal sex, a maternal autosomal call can feed several analyses. Separate X and Y steps use the selected panel and caller for each chromosome.
 
 Independent SNP calls can share one bounded pool in mixed plans. Serial mode runs one compute task at a time and nested pools remain serial. Other steps follow plan order and dependencies. Failure stops further scheduling and blocks pending steps. A new run is required to repeat the plan. Interaction, language, preferences, runtime launch, installation and updates belong to the client and platform packages. Protocol identifiers are language-independent. [Workflow contract](WORKFLOW_CONTRACT.md) · [Engine reference](../engine/README.md)
 
@@ -67,7 +67,7 @@ Environment probes mount no user data. During analysis, `work/engine-compose.jso
 
 `--data-dir` and `--runs-dir` select independent roots. Relative CLI paths are resolved against the working directory. Paths inside BAM lists are relative to the list. On Windows, the WSL transport accepts local fixed disks. UNC paths, network drives and removable devices are unsupported. The client translates paths separately from scientific arguments and builds argument lists directly. CLI and menu prevent a results directory from overlapping managed runtime or cache destinations.
 
-DNPcall receives ordered aliases such as `sample_0001.bam`. The run record in `run.json` maps them to original files. Standalone Contamination, prenatal and postnatal CPI preserve individual names in prepared copies and reject collisions, including case-only differences. In plans, Contamination uses aliases such as `table_0001`. Prenatal and postnatal CPI use stable aliases for selected tables. State records link each table to its sample and producer step, and each native R result to its declared pair or trio. A branch calls each sample once and reuses the counts across families and downstream steps. Prenatal CPI takes maternal cfDNA and father. Postnatal CPI takes mother, father and child. The maternal samples used in the two analyses can differ.
+DNPcall receives ordered aliases such as `sample_0001.bam`. The run record in `run.json` maps them to original files. Standalone Contamination, prenatal and postnatal CPI preserve individual names in prepared copies and reject collisions, including case-only differences. In plans, Contamination uses aliases such as `table_0001`. Prenatal and postnatal CPI use stable aliases for selected tables. State records link each table to its sample and producer step, and each native R result to its declared pair or trio. A branch can reuse one sample's counts across families and steps. Manual exclusions create private filtered tables for the selected step and preserve the original counts. [Exclusion records](RUNS.md#manual-exclusions) Prenatal CPI takes maternal cfDNA and father. Postnatal CPI takes mother, father and child. The maternal samples used in the two analyses can differ.
 
 ## Preferences and provenance
 
@@ -77,7 +77,7 @@ The guided menu stores data/results roots, reference and workflow defaults, chec
 
 Each run has its own directory. `run.json` records parameters, inputs, path mappings, state, commands and image identity. `runtime.engine` identifies the verified R files and preparation code in the image separately from the client code. `execution.log` records client and engine messages. In plans, `output/workflow/workflow-state.json` records each step and its artifacts, with scientific messages in `steps/<id>/command.log`.
 
-SNPcall from BAM retains BED and pileup. Both SNP input modes retain the normalized panel. DNPcall retains the panel, BAM list, acquisition and block metrics. Its temporary BED and pileup are removed after completion. Contamination, prenatal and postnatal CPI retain prepared tables, normalized panels and required frequencies. Display copies use original sample names and link back to canonical results. Scientific values and sample associations are preserved.
+SNPcall from BAM or CRAM retains BED and pileup. Both SNP input modes retain the normalized panel. DNPcall retains the panel, BAM list, acquisition and block metrics. Its temporary BED and pileup are removed after completion. Contamination, prenatal and postnatal CPI retain prepared tables, normalized panels and required frequencies. Display copies use original sample names and link back to canonical results. Scientific values and sample associations are preserved.
 
 Cancelling requests termination of the active process and removal of its container. Partial results remain available for investigation. A dry run records the request, inputs and planned command. Image availability and scientific results require an actual execution. Full provenance hashes all inputs before and after the run. Automatic mode hashes small files and records metadata for large ones. Reconciliation compares an incomplete record to observed container identity. Explicit stop requires an identity match and produces a separate report. [Runs and results](RUNS.md)
 
@@ -97,7 +97,7 @@ The Ubuntu package includes the scientific archive and uses the host's Docker da
 
 ## Resource controls and diagnostics
 
-The initial container limits bound each run. For a desktop workflow, the host can revise its share of those resources after a step or batch has finished. Before starting new work, the engine applies the agreed budget and uses the available tasks and estimated memory costs to size the next worker pool. See [Run budget and workers](RESOURCES.md#run-budget-and-workers).
+The desktop starts one preparation after an idle period. Measured CPU and memory determine how many queued experiments it can prepare together. Admission reserves CPU and memory for an experiment until it finishes. Each phase sizes its own worker pool within that allocation using the ready tasks and estimated memory costs. Completing a phase or another experiment does not resize an active reservation. When capacity is unknown, the desktop prepares and runs one experiment at a time. [Run budget and workers](RESOURCES.md#run-budget-and-workers)
 
 A reconfiguration lock coordinates resource changes with analyses. The preview and its configuration hash prevent applying a stale change. WSL changes require confirmation because settings may affect other distributions. Lima is dedicated to NewPat. Native Linux applies container limits.
 

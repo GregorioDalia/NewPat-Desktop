@@ -42,15 +42,21 @@ For a representative case with your own inputs, follow these steps.
 3. Run DNPcall on a known BAM, matching indexed reference and DNP panel. Record settings before launch.
 4. Verify final state, sample count, alias mapping, loci, counts and genotypes.
 5. Use the matching panel and individual count tables for Contamination. Compare the summary and per-site results.
-6. Exercise SNPcall, prenatal CPI and postnatal CPI on cases with the required inputs, roles and independent expectations. [User guide](USER_GUIDE.md)
+6. Exercise SNPcall, prenatal CPI, postnatal CPI and fetal sex on cases with the required inputs, roles and independent expectations. The demo trio covers autosomes only. Use separate [maternal reference cases](../tests/fixtures/fetal_sex/README.md) for fetal sex. [User guide](USER_GUIDE.md)
 
 `--dry-run` exercises request preparation. Record it as a simulation. A scientific comparison requires an executed run and actual outputs.
 
 ### Composite plans
 
-Check both the plan outcome and its individual steps. Compare every DNP or SNP table with the one consumed downstream. Keep marker types distinct. Verify the original BAM-to-table mapping, roles and IDs for pairs or trios, including families sharing a parent. Compare single-module results with the same steps inside a plan at identical settings. For SNPcall compare the BAM and imported-pileup routes from the same case and test same-named files in separate directories. Exercise invalid input and cancellation. Pending dependants should stay blocked and existing evidence should remain available. A repeated experiment gets a new folder.
+Check both the plan outcome and its individual steps. Compare every DNP or SNP table with the one consumed downstream. Keep marker types distinct. Verify the original BAM or CRAM to table mapping, roles and IDs for pairs or trios, including families sharing a parent. Compare single-module results with the same steps inside a plan at identical settings. For SNPcall compare the BAM and imported-pileup routes from the same case and test same-named files in separate directories. Exercise invalid input and cancellation. Pending dependants should stay blocked and existing evidence should remain available. A repeated experiment gets a new folder.
 
 For prenatal CPI, supply appropriate maternal cfDNA and paternal samples and compatible frequencies. For postnatal CPI, supply distinct mother, father and child samples. SNP and DNP calls can each feed Contamination, prenatal and postnatal CPI on their respective branches. A contamination estimate is a separate output and does not drive an automatic CPI filter.
+
+### Reuse and review of calling tables
+
+For each marker type, keep an unfiltered run and the SHA-256 of every source table. Reopen the counts, remove a known coordinate and compare each result with a separate run on independently filtered copies. For CPI, check every participating table containing that locus, including maternal cfDNA. For Contamination and fetal sex, check only the selected input and step. Preserve an untouched calculation as a control.
+
+Check the excluded coordinates, original and retained counts and both digests in [the run record](RUNS.md#manual-exclusions). Verify the results ZIP and reopen with the original receipt. Repeat with the receipt unavailable in a separate data directory. An unverified selection must not be presented as verified. Start a fresh analysis and check that all original loci are available. Record scientific review of the exclusion policy separately.
 
 ## Repeat the scientific correctness suite
 
@@ -71,6 +77,8 @@ A successful run exits with code 0 and writes `"passed": true` in `build/oracle-
 | Does prenatal CPI change by the predicted amount? | Multiply independently specified rational per-site indices and compare both the product and its base-ten logarithm at each fetal-read threshold. Repeat with exchanged alleles, altered settings and two panels. In a separate batch, six pairs share parents. Their six different single-locus indices are known in advance and must stay attached to the right pair when ordering and worker settings change. [Threshold and panel oracle](https://github.com/GregorioDalia/NewPat-Desktop/blob/bdf17ee97265edde3b65a04d26abd61786db5a87/tests/test_native_r_prenatal_oracle.py) · [Family oracle](https://github.com/GregorioDalia/NewPat-Desktop/blob/bdf17ee97265edde3b65a04d26abd61786db5a87/tests/test_native_r_family_oracle.py) |
 | Does the revised prenatal model match the supplied examples? | The [20-marker DNP and SNP cases](../tests/fixtures/prenatal_cpi/README.md) supply summaries, threshold series and HOM audit tables. Compare matching and mismatching counts as well as the indices. Exercise the optional HOM rule separately because both published examples use its default, off. |
 | What contributes to the postnatal scalar? | Exercise the 27 combinations of maternal, paternal and child diploid genotypes, including disabled combinations, maternal incompatibility, paternal mismatch and HET–HET loci. Compare the site PI values, log sum and single trio result with the analytical expectation and the upstream examples. [Upstream expected site tables](https://github.com/lpistacchia/NEWPAT/tree/97c4eb5f7a901d0435b950c3e2a52a8bd7eae9d4/CPI_postnatal/examples/outputs) |
+| How does fetal sex handle regional choices? | Match the four published files for each [reference case](../tests/fixtures/fetal_sex/README.md). Compare combined and separate maternal DNP counts. Check all eight marker combinations, available ratios, zero Y coverage and boundary values. Only DNP/DNP/SNP applies the preliminary rule. |
+| Are the selected settings preserved? | In `tests/test_scientific_settings.py`, check omission, nullability, admissible choices and each effective boundary on both sides. Compare Python validation and the R record before display rounding. Keep missing input parameters separate from a lack of informative sites. |
 
 For example, in the shared-parent case the synthetic maternal sample contains 97 REF and three ALT observations. At an ALT frequency of 0.2, a homozygous ALT father gives a single-site index of 5, a heterozygous father 2.5, and a homozygous REF father 0.1 with the selected mismatch weight of 0.02. The table is checked separately for each pair and fetal-read threshold. These are software checks against the specified model. Accuracy on representative family data requires separate domain validation.
 
@@ -99,16 +107,17 @@ A rerun of the same implementation measures repeatability. Use an independent an
 
 | Area | Cases and observations |
 | --- | --- |
-| DNPcall | One and multiple BAMs, list and repeated arguments, serial and parallel execution, sample aliases, locus counts and genotypes. |
-| SNPcall 2.0 | BAM and matching pileup, REF/ALT/Other, qualities, likelihoods, genotypes at the configured Other threshold (default 10%), central and neighboring indels, overlapping windows, uncovered loci and multiple samples. |
+| DNPcall | Single and multiple alignments, BAM, CRAM and mixed sets, list and repeated arguments, serial and parallel execution, sample aliases, locus counts and genotypes. |
+| SNPcall 2.0 | BAM, CRAM and matching pileup, REF/ALT/Other, qualities, likelihoods, genotypes at the configured Other threshold (default 10%), central and neighboring indels, overlapping windows, uncovered loci and multiple samples. |
 | Contamination | Identical inputs selected by file or directory, optional `ratio_REF_ALT`, no informative sites. |
 | Prenatal CPI | Explicit pairs, compatible frequencies, all loci, one panel or several labeled cutoffs, fetal fraction, CPI curves, count-only and percentage-only thresholds, their intersection and no informative sites. |
 | Postnatal CPI | Explicit trios, SNP and DNP frequencies, the four compatible genotype combinations, mismatches, coverage at the cutoff and no eligible sites. |
-| Composite plans | Both caller branches, all three consumers, explicit families, single and batch SNPcall, standalone parity and blocked steps on failure or interruption. |
+| Fetal sex | One maternal cfDNA sample, regional panels and reimported tables, unclassified combinations, undetermined results, uncovered Y sites and exclusions that would empty a region. |
+| Composite plans | Both caller branches, all four downstream analyses, explicit families, single and batch SNPcall, standalone parity and blocked steps on failure or interruption. |
 | Paths and validation | Spaces, paths outside the project, custom results roots, missing files, invalid encoding, duplicate headers, aliases and case collisions. |
 | User interaction | Saved defaults, a clean new experiment form, per-run overrides, cancellation, results access and reopening after failure. |
 
-Repeat a known case with identical explicit parameters and compare effective values in `run.json`. Test changing, discarding and restoring preferences and a saved reference that becomes unavailable. Direct CLI runs should use their own explicit arguments. Test upper/lowercase SNP alleles and both supported panel representations. Original files must remain intact. Reject negative counts, duplicate loci, zero or nonfinite frequencies. Record warnings separately when supplied values are retained, for example a ratio inconsistent with the counts. [Input and output checks](INPUT_VALIDATION.md)
+Repeat a known case with identical explicit parameters and compare effective values in `run.json`. Test changing, discarding and restoring preferences and a saved reference that becomes unavailable. Direct CLI runs should use their own explicit arguments. Test SNP and DNP panels with and without headers and with mixed allele case. Confirm that identical repeated markers generate a warning and count once, while conflicting alleles stop the call. Original files must remain intact. Reject negative counts, repeated count-table loci, zero or nonfinite frequencies. Record warnings separately when supplied values are retained, for example a ratio inconsistent with the counts. [Input and output checks](INPUT_VALIDATION.md)
 
 For equivalent modes, compare the actual tables using the preselected order and tolerance. Keep CPI cutoff labels separate. For plots check zero, class boundaries, missing values, sample labels and legibility with many loci. An `NA` estimate can be expected without informative sites. For DNP, check the samtools exit and artifact validation. [Scientific references](../scientific/README.md)
 

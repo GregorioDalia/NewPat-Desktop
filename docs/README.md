@@ -22,6 +22,8 @@ Choose your file in the [installer download table](../README.md#installers-by-pl
 | --- | --- |
 | Choose an analysis from the files you have | [NewPat at a glance](../OVERVIEW.md) |
 | Set up experiments, reuse a profile, explore plots or inspect alignments in IGV | [Desktop guide](GUI.md) |
+| Assign maternal cfDNA counts or call markers for autosomes, X and Y | [Fetal sex inputs](GUI.md#select-fetal-sex-inputs) |
+| Reuse calling tables and review exclusions | [Review loci](GUI.md#review-loci-after-calling) · [Saved selections](RUNS.md#manual-exclusions) |
 | Choose input files, assign family roles or run a workflow from the terminal | [Input formats, commands and workflows](USER_GUIDE.md) |
 | Understand a rejected input or an output warning | [Input and output validation](INPUT_VALIDATION.md) |
 | Check a formula, default, constant or allowed parameter range | [Scientific catalog](SCIENTIFIC_CATALOG.md) |

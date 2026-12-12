@@ -4,7 +4,7 @@ The desktop client, terminal menu and CLI use the same Python validation library
 
 ## Original files and working copies
 
-The engine mounts original inputs read-only. Any normalization happens in the run or step's `work` directory and retains the link to the source. For example, an SNP allele supplied as `g` is written as `G`. Invalid alleles and duplicate loci produce errors. The engine preserves the reported counts and frequencies.
+The engine mounts original inputs read-only. Any normalization happens in the run or step's `work` directory and retains the link to the source. For example, an SNP allele supplied as `g` is written as `G`. Conflicting alleles at the same calling-panel coordinates stop the analysis. The engine preserves the reported counts and frequencies.
 
 ## File requirements
 
@@ -12,14 +12,21 @@ Tables must use the documented delimiters and column layout. Text files use UTF-
 
 | Input | Checks |
 | --- | --- |
-| DNPcall panel | Five columns, adjacent positions with the first at least 2 (the preceding base is needed), unique loci and two-base A/C/G/T alleles. The working copy uses uppercase. |
-| SNPcall panel | Tab-separated with a header (`chr,pos,ref,alt` or `pos,ref,alt` with `pos=chr:position`), or four headerless fields (`chr,pos,ref,alt`) for Y sites only. In the headerless format `Y` and `chrY` at the same position count as a duplicate. Unique coordinates, position 2 through 2147483646 inclusive, chromosome without spaces or colon, and distinct single-base A/C/G/T alleles. The working copy has four columns and uppercase alleles. |
+| DNPcall panel | Five space- or tab-separated fields, optional header `chr pos1 pos2 ref alt`. Adjacent positions starting at 2 or above and two distinct two-base A/C/G/T alleles. |
+| SNPcall panel | Four tab-separated fields (`chr,pos,ref,alt`) or three (`pos,ref,alt` with `pos=chr:position`). Both layouts accept an optional header. Use positions 2 through 2147483646 inclusive, chromosome names without spaces or colons and distinct single-base A/C/G/T alleles. |
 | SNPcall pileup | One sample per file with seven samtools fields (chromosome, positive position, reference, nonnegative depth, bases, qualities and QNAME) and optional trailing fields. All rows must use the same width. After the three common fields, a layout divisible into multiple equal sample groups of at least three fields is ambiguous and rejected. For example, 7, 8 and 10 columns are accepted, while 9 and 11 are ambiguous. An empty imported pileup is rejected. |
 | Contamination count tables | Positive ordered coordinates, unique loci, and finite nonnegative integer `N_REF`, `N_ALT` and `N_Other`. Each supplied `REF` or `ALT` must specify one allele (one A/C/G/T base for SNP, two for DNP). When both are present they must differ, ignoring case. Count-only tables remain accepted. |
 | prenatal/postnatal CPI count tables | Count requirements plus one-base REF/ALT for SNP or two-base alleles for DNP. `total_count` must be a nonnegative integer or a supported missing value at an uncovered site. |
 | prenatal/postnatal CPI frequencies | Marker type compatible with the count tables, unique loci, at least one data row, and finite `Ref_f.pop` and `Alt_f.pop` in (0, 1]. |
+| Fetal sex | One maternal cfDNA sample. Each regional table needs `chr`, `pos` for SNP or `pos1,pos2` for DNP, `REF`, `ALT`, `N_REF`, `N_ALT`, `N_Other` and `total_count`. Counts must be nonnegative integers. The total must cover their sum. Each region needs at least one locus. |
 
-The engine checks BAM, FASTA and required indices for existence and readability. Before pileup, each BAM dictionary must contain every target contig with the same length as in the FASTA index. DNPcall with multiple BAMs also requires identical complete ordered dictionaries, whether or not the BAMs have indices. A compatible target with no reads is retained at zero coverage. A missing target or discordant length is an input error. Imported pileup validation checks structure across the file. It cannot reconstruct acquisition settings or validate the full encoded base grammar. Header-only count tables can represent a case with no sites. Empty panels and frequency tables are rejected.
+Calling panels accept either spelling of chromosomes 1–22, X and Y (for example `1` or `chr1`) when the match is unambiguous. NewPat normalizes allele case and keeps the first occurrence of an identical marker, recording `input.duplicate_marker`. Conflicting REF or ALT values at the same coordinates cause an error identifying the rows. Count tables and CPI frequencies still require unique loci.
+
+For BAM and CRAM, the engine checks the local reference FASTA, its indexes and the alignment dictionaries. Each target must be present at the matching length. CRAM requires the original reference for all its contigs. Available `@SQ M5` digests are checked against the local reference. A multi-sample DNP step also requires identical complete ordered alignment dictionaries. A valid target can have zero coverage. A missing target stops the analysis.
+
+The callers use private alignment indexes. For [IGV](GUI.md#inspect-alignments-in-igv), NewPat prepares a separate CRAI for a coordinate-sorted CRAM. Imported pileup validation checks file structure. It cannot reconstruct acquisition settings or validate the full encoded base grammar. An empty panel or frequency table is invalid. A header-only count table can represent a case with no sites in some analyses. Fetal sex requires rows for every region.
+
+For [fetal sex](GUI.md#select-fetal-sex-inputs), choose SNP or DNP for each region. A combined DNP input must include both autosomes and X and is paired with Y SNP counts. A Y locus with zero coverage differs from a missing Y region. When preparing DNP caller output with zero reads and an `NA` total, the workflow writes zero to the working copy and records `fetal_sex.no_retained_reads`. A manual selection that removes the last locus of a required region is rejected.
 
 When choosing a human reference, use the FASTA used for alignment and panels in the same coordinate system. The optional downloads are the UCSC hg19 and hg38 FASTAs. A BAM aligned to another distribution of GRCh37 or GRCh38 can have different contig names or sequences. Selecting an assembly in the catalog leaves the input coordinates unchanged. The synthetic trio includes its own reference. [Reference selection and import](GUI.md#choose-a-reference-genome)
 
@@ -39,6 +46,7 @@ Standalone analyses and plans verify expected files, schemas, sample corresponde
 | Unexpected missing estimate | `output.missing_estimate` warning. |
 | Nonfinite estimates, including with zero sites | `output.nonfinite` warning. |
 | Blank or nonnumeric text in a required numeric field | Output validation error. |
+| Fetal sex | Check one summary row for the maternal sample, the three site tables, the marker-dependent status and the recorded settings. [Result formats](RUNS.md#fetal-sex-records) |
 | SNP log likelihoods | Phred zero can yield `-Inf` from `log(0)`. `NaN` and `+Inf` are rejected in GL columns. |
 
 SNPcall retains textual contig identifiers, so `01` and `1` identify distinct contigs. Counts and coordinates must match the panel. Valid genotype values are `0/0`, `0/1`, `1/1` or `NA`. The DNP genotype summary must agree with the individual tables on samples, loci, alleles and calls. Quality warnings preserve the original values from R. A Contamination estimate does not trigger an extra CPI filter.

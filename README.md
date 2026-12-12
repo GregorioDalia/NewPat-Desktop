@@ -36,18 +36,20 @@ The Windows ZIP contains the application and scientific runtime for 0.9.100. The
 
 ## What you can analyze
 
+This section describes the 1.0 development branch. The installers above deliver the stable 0.9.100 release.
+
 | Analysis | What to supply | What you get |
 | --- | --- | --- |
-| **DNPcall** | One or more BAMs, an indexed reference FASTA, and a double nucleotide polymorphism (DNP) panel | Allele counts and genotypes per sample, summary tables and plots |
-| **SNPcall** | A single nucleotide polymorphism (SNP) panel, plus a BAM with an indexed FASTA or a pileup with base qualities and read names | Allele counts, genotype likelihoods, genotypes, indel statistics and plots |
+| **DNPcall** | One or more BAM or CRAM alignments, an indexed reference FASTA, and a double nucleotide polymorphism (DNP) panel | Allele counts and genotypes per sample, summary tables and plots |
+| **SNPcall** | A single nucleotide polymorphism (SNP) panel, plus a BAM or CRAM with an indexed FASTA or a pileup with base qualities and read names | Allele counts, genotype likelihoods, genotypes, indel statistics and plots |
 | **Contamination** | SNP or DNP count tables and a matching coordinate panel | Per-site contamination estimates and a summary per sample |
 | **Prenatal CPI** | Count tables for maternal cell-free DNA and the alleged father, sample pairings, and population allele frequencies | Fetal fraction and CPI, a curve across read thresholds, and separate contributions from putative heterozygous and optional homozygous fetal sites |
 | **Postnatal CPI** | Mother, alleged father and child count tables, sample trios, and population allele frequencies | One CPI per trio, its base-10 logarithm and a table of included and excluded sites |
-| **Fetal sex** | Maternal DNP counts for autosomes and X (one file or two), plus maternal Y SNP counts | F, M or Undetermined, three ratios and three site tables |
+| **Fetal sex** | Maternal cfDNA from one sample, with SNP or DNP markers chosen separately for autosomes, X and Y | Regional counts, available ratios, three site tables and a classification status |
 
-For fetal sex, NewPat accepts separate autosomal and X DNP tables, a combined autosomal/X table, or input from both callers running directly on the maternal BAM.
+For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), start from a maternal alignment and three panels, or assign existing counts to the three regions. A combined autosomal/X DNP table plus a Y SNP table also works. Only DNP on autosomes and X with SNP on Y uses preliminary thresholds to return F, M or Undetermined. The other seven combinations report **Not classified**.
 
-Run a module on its own or build a workflow. DNPcall and SNPcall can share BAM inputs and feed separate analyses. Each branch uses its own panels and population frequencies. For parentage analyses, assign samples to family roles explicitly.
+DNPcall and SNPcall can share alignments and feed separate analyses. For parentage, assign each family role explicitly and supply the matching population frequencies. To reuse counts, open the completed experiment and select **New analysis from calling tables**. You can [exclude loci for the new calculation](docs/GUI.md#review-loci-after-calling) while preserving the original tables.
 
 ## Run your first experiment
 
@@ -55,7 +57,7 @@ Run a module on its own or build a workflow. DNPcall and SNPcall can share BAM i
 
 Choose **Save example data** to copy the BAMs, reference, panels, expected results and instructions to a local folder. The separate timing dataset lets you compare runs on different computers with the same BAM and panels. [Example ZIP](examples/newpat-synthetic-trio.zip) · [SHA-256 checksum](examples/newpat-synthetic-trio.zip.sha256)
 
-**Use your own files.** Open **New experiment**, select the sample BAMs, the exact reference FASTA used for alignment and the panel for each caller. Review the configuration and start the experiment. You can reopen the results in the desktop window or read `run-report.html` in the run folder. [Choosing a reference genome](docs/GUI.md#choose-a-reference-genome) · [Reading run results](docs/RUNS.md)
+**Use your own files.** Open **New experiment**, select the sample BAM or CRAM files, the exact reference FASTA used for alignment and the panel for each caller. Review the configuration and start the experiment. You can reopen the results in the desktop window or read `run-report.html` in the run folder. [Choosing a reference genome](docs/GUI.md#choose-a-reference-genome) · [Reading run results](docs/RUNS.md)
 
 For a DNP run from PowerShell, open the application directory containing `newpat.cmd` and substitute your file paths.
 

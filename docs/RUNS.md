@@ -50,10 +50,21 @@ The paths below are relative to an individual run or to a workflow's `steps/<id>
 | Contamination | `output/contamination_summary.txt` and sample-level `contamination_<sample>.txt` tables |
 | Prenatal CPI | `output/Summary_FetalFraction_CPI.csv`, curves in `output/curves/` and PDF figures in `output/plots/` |
 | Postnatal CPI | `output/Summary_Postnatal_CPI.txt` with one result per trio, and `output/<Trio>_sites.txt` with site-level details |
+| Fetal sex | `output/Fetal_sex_summary.txt` and three tables in `output/` named `Autosomal_informative_sites.txt`, `X_informative_sites.txt` and `Y_sites.txt` |
 
 Use the *individual count table* as the starting point for another module. Match the file against the sample map. In a workflow, use the plan and `workflow-state.json` to trace labels such as `table_0001` back to the sample. The artifact keys `snp-tables`, `cpi-pairs` and `cpin-trios` connect outputs to samples, pairs and trios. Numbering in `summary_rows` starts at the first data row and excludes the header.
 
-SNP BAM processing keeps `work/snp_regions.bed`, `work/pileup.txt` and the preparation log. Imported pileups are recorded as original inputs. DNP processing uses a temporary pileup. Its acquisition records describe the resource allocation (`work/dnp-acquisition-budget.json`) and the strategy, tasks and observed concurrency (`work/dnp-pileup.json`). For new DNP acquisitions, `index_access` records whether the original BAMs were scanned, or reads selected for the panel were accessed through a private index or scanned sequentially. In a budgeted run, `parallel.planned_workers` records the count before the acquisition checks, `parallel.workers` the count assigned at dispatch and `parallel.reason` the reason.
+SNP processing from BAM or CRAM keeps `work/snp_regions.bed`, `work/pileup.txt` and the preparation log. Imported pileups are recorded as original inputs. DNP processing uses a temporary pileup. Its acquisition records describe the resource allocation (`work/dnp-acquisition-budget.json`) and the strategy, tasks and observed concurrency (`work/dnp-pileup.json`). For new DNP acquisitions, `index_access` records whether the original alignments were scanned, or reads selected for the panel were accessed through a private index or scanned sequentially. In a budgeted run, `parallel.planned_workers` records the count before the acquisition checks, `parallel.workers` the count assigned at dispatch and `parallel.reason` the reason.
+
+### Fetal sex records
+
+Check the marker choices for autosomes, X and Y in the experiment settings. DNP/DNP/SNP keeps the original summary columns and can return F, M or Undetermined in `Fetal_sex`. The other seven combinations add `Marker_autosomes`, `Marker_x`, `Marker_y` and `Classification_status`. The status is `unqualified_marker_combination`, `Fetal_sex` is `Not classified` and the five classification thresholds are `NA`. Read the available ratios alongside the regional site tables. Distinguish Y sites supplied (`N_Y_sites`), covered (`N_Y_covered_sites`) and used (`N_Y_sites_used`).
+
+### Manual exclusions
+
+For each reviewed step, `output/workflow/workflow-state.json` records `locus_reviews` by table ID. Each entry gives the original and retained row counts (`total` and `retained`), excluded coordinates (`loci`), `source_sha256` and `filtered_sha256`. A DNP coordinate includes both positions. Look at all the participating tables for a CPI. The same locus may be absent from one of them.
+
+[Settings used](GUI.md#review-loci-after-calling) shows verified exclusions on reopening. Keep the installation's data directory with the original experiment. A results ZIP contains no copy of the independent receipt. For a run that requires one, a missing or mismatched receipt prevents verified review and PDF generation. [Archive verification](GUI.md#result-integrity-on-reopening-and-export)
 
 ## Reproduce a run
 
