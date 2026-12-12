@@ -1026,6 +1026,9 @@ def run_verification(report_path, executable):
                 page.keyboard.press('ArrowRight')
                 check(probe.evaluate("document.activeElement.dataset.curvePoint") == "1",
                       "Prenatal CPI arrow navigation focuses the next recorded point")
+                check(chart.locator('.curve-point[tabindex="0"]').count() == 1
+                      and chart.locator('.curve-point.selected[tabindex="0"]:focus').count() == 1,
+                      "The highlighted CPI point is the only keyboard tab stop in its plot")
                 check(tooltip.locator('[data-curve-value="log_CPI"]').inner_text() == "0",
                       "Prenatal CPI keyboard detail preserves the next original value")
                 page.keyboard.press('Escape')

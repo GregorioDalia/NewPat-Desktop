@@ -262,6 +262,7 @@ src/newpat/desktop/web/newpat-wordmark.svg
 src/newpat/desktop/web/report-igv.html
 src/newpat/desktop/web/report-igv.js
 src/newpat/desktop/web/reports.js
+src/newpat/desktop/web/result-curves.js
 src/newpat/desktop/web/result-session.js
 src/newpat/desktop/web/style.css
 src/newpat/desktop/web/vendor/README.md

@@ -30,6 +30,56 @@ for (const file of browserScripts) {
   vm.runInContext(fs.readFileSync(path.join(web, file), 'utf8'), env, {filename: file});
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(condition,label)=>{assert(condition,label);checks.push(label)};
+function checkCurveNavigation(markup) {
+  const id = /data-curve-chart="([^"]+)"/.exec(markup)[1];
+  const count = (markup.match(/data-curve-point="/g) || []).length;
+  let scans = 0, writes = 0;
+  const container = {
+    dataset: {curveChart: id},
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-curve-point]');
+      scans++;
+      return points;
+    },
+  };
+  const points = Array.from({length: count}, (_, i) => ({
+    dataset: {curvePoint: String(i)},
+    tab: i === 0 ? '0' : '-1',
+    classList: {toggle() {}},
+    setAttribute(key, value) {
+      assert.equal(key, 'tabindex');
+      this.tab = value;
+      writes++;
+    },
+    closest(selector) {
+      if (selector === '[data-curve-point]') return this;
+      return selector === '[data-curve-chart]' ? container : null;
+    },
+    focus() {
+      document.activeElement = this;
+      events.focusin.forEach(listener => listener({target: this}));
+    },
+  }));
+  const press = key => events.keydown.forEach(listener =>
+    listener({key, target: document.activeElement, preventDefault() {}})
+  );
+  points[0].focus();
+  scans = writes = 0;
+  press('ArrowRight');
+  press('End');
+  press('ArrowLeft');
+  check(count === 1000 && scans === 0 && writes === 6,
+        'Three moves on a full chart update only the old and new tab stops without rescanning the plot');
+  check(document.activeElement === points[998] && points[998].tab === '0' &&
+        points.filter(point => point.tab === '0').length === 1,
+        'A full plot retains exactly one tab stop at the keyboard selection');
+  press('End');
+  press('Escape');
+  press('ArrowRight');
+  check(!element(id + '-tooltip').hidden && document.activeElement === points[999],
+        'At the last point an arrow key restores a dismissed tooltip without moving past the chart');
+}
+
 async function checkResultReads(app) {
   const prior = {...handlers};
   const {state} = app;
@@ -1060,6 +1110,7 @@ async function checkResultReads(app) {
  app.state.run={settings:[]};const fallbackScale=app.combinedCurveScale(postnatal,app.curveDefinition(postnatal));check(!fallbackScale.guidesKnown&&fallbackScale.low===-3.42969850987639&&fallbackScale.high===0.221848749616356&&app.curveChart(postnatal,'combined').includes('Archived guides are unavailable'),'Missing archived guides use observed values and explicitly identified display scaling');app.state.run=previousCurveRun;
  const originalCurves=handlers['runs.curve'],originalCpiCurveIds=overview.modules[1].entries[0].curve_file_ids;
  overview.modules[1].entries[0].curve_file_ids=['prenatal'];const manyCurveRows=Array.from({length:1005},(_,index)=>({...prenatal.rows[0],Iteration:String(index+1),log_CPI:String(index/10)}));
+ checkCurveNavigation(app.curveChart({...prenatal,rows:manyCurveRows.slice(0,1000),total:1000},'combined'));
  handlers['runs.curve']=params=>params.file_id==='prenatal'?{...prenatal,rows:manyCurveRows,total:1005}:originalCurves(params);
  await app.loadRun('run-1');await app.action('result-module',{module:'cpi|DNP'});
  check(requests.some(request=>request.method==='runs.curve'&&request.params.run_id==='run-1'&&request.params.file_id==='prenatal'),'CPI entry loads the scoped complete curve endpoint');

@@ -1,6 +1,7 @@
 /* UI translations never change scientific values, persisted keys or source files. */
 window.NewPatI18n = (() => {
 const strings = {
+ curveTruncated:['Il grafico mostra soltanto le prime {shown} di {total} righe. Consulta la tabella o il PDF originale per tutti i risultati.','The chart shows only the first {shown} of {total} rows. Consult the original table or PDF for all results.'],
  resultSelectionLost:['Il risultato selezionato non è più identificabile con certezza. Selezionalo di nuovo dal riepilogo.','The selected result could no longer be identified reliably. Select it again from the overview.'],
  applyCpiLoci:['Applica a tutte le tabelle di questo CPI','Apply to all tables in this CPI'],
  cpiLocusScope:['Le esclusioni si applicano ai campioni e alle famiglie di questo CPI.','Exclusions apply to the samples and families in this CPI.'],
