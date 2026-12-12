@@ -64,6 +64,8 @@ class NativeCallerInputs(unittest.TestCase):
     def test_imported_reference_archives_preserve_caller_tables_and_reference_bases(self):
         from newpat.desktop.references import ReferenceCatalog
 
+        if self.env.get("NEWPAT_SAMTOOLS_EVIDENCE"):
+            self.env["NEWPAT_DNP_KEEP_PILEUP"] = "1"
         plain = Path(self.fasta(("chr1",)))
         archive = self.root / "genome.zip"
         packed = self.root / "genome.fa.gz"
@@ -106,6 +108,8 @@ class NativeCallerInputs(unittest.TestCase):
                         self.assertEqual(data, baseline[caller])
 
     def test_distributed_timing_bam_has_expected_counts_at_every_locus(self):
+        if self.env.get("NEWPAT_SAMTOOLS_EVIDENCE"):
+            self.env["NEWPAT_DNP_KEEP_PILEUP"] = "1"
         source = ROOT / "examples/synthetic-trio/timing"
         files = {name: source / name for name in ("timing.bam", "reference.fa", "reference.fa.fai", "dnp.tsv", "snp.tsv")}
         # Exercise the installed caller's numbered sample alias without changing the shipped BAM.
