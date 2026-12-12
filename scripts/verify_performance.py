@@ -9,6 +9,7 @@ No researcher data, machine speed threshold or host scientific sources are used.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import hashlib
 import json
 import math
@@ -202,18 +203,31 @@ def verify_caller_profiles(layout: ProjectLayout, timing: Path) -> list:
             if table["sample"] != "sample1" or table["sha256"] != expected[kind]:
                 raise ValueError(f"{mode}: unexpected {kind} timing table")
             settings = document(root / "steps" / step["id"] / "output/scientific-settings.json")
-            signature[kind] = (artifacts[kind + "-summary"]["genotypes"]["sha256"], settings["parameters"])
+            signature[kind] = {"table_sha256": table["sha256"],
+                               "genotypes_sha256": artifacts[kind + "-summary"]["genotypes"]["sha256"],
+                               "parameters": settings["parameters"]}
+            if kind == "snp":
+                pileup, = (item for item in artifacts["preparation"] if item["kind"] == "pileup")
+                signature[kind]["pileup_sha256"] = pileup["sha256"]
         if baseline is not None and signature != baseline:
-            raise ValueError("Caller genotypes or scientific settings changed across profiles")
+            raise ValueError("Caller outputs or scientific settings changed across profiles")
         baseline = signature
         trial = observe(run, experimental)
         check_caller_profile(root, trial, experimental=experimental, memory=memory)
         trials.append({"profile": mode, "requested_memory_mib": memory,
-                       "container_limits": diagnostics["limits"], **trial})
+                       "container_limits": diagnostics["limits"], "verified_outputs": signature, **trial})
         budget = trial["budget"]
         print(f"Caller profile {mode}: {trial['decision']}, {budget['cpu_limit']} CPUs, "
               f"{budget['memory_capacity_mib']} MiB, cgroup peak MiB = {trial['cgroup_peak_mib']}", flush=True)
     return trials
+
+
+def caller_evidence(layout: ProjectLayout, timing: Path) -> list:
+    """Keep verified signatures and metrics in the bounded qualification report."""
+    # Each synthetic SNP pileup exceeds the per-file limit of the evidence archive.
+    # Run the full artifact and cross-profile checks before releasing this workspace.
+    with tempfile.TemporaryDirectory(prefix="caller-runs-", dir=layout.workspace_dir) as runs:
+        return verify_caller_profiles(replace(layout, runs_dir=Path(runs)), timing)
 
 
 def verify(root: Path, identifier: str) -> dict:
@@ -242,7 +256,7 @@ def verify(root: Path, identifier: str) -> dict:
         measured = {"engine": check_engine_evidence(runs[1]), "external": check_external_evidence(runs[1])}
         print("PASS: one synthetic BAM, independent DNP counts, unchanged canonical tables, "
               "opt-in cgroup/process/phase evidence and owned-container cleanup.", flush=True)
-        profiles = verify_caller_profiles(layout, timing)
+        profiles = caller_evidence(layout, timing)
 
         # Separate from the scientific equivalence check. The observer runs on
         # the host, while only this disposable container is allowed 128 MiB.

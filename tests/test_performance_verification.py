@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -22,6 +23,27 @@ class PerformanceVerificationTests(unittest.TestCase):
     def write(self, path, value):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(value) + "\n", encoding="utf-8")
+
+    def test_only_verified_caller_summaries_outlive_the_large_synthetic_runs(self):
+        layout = verification.ProjectLayout(self.root / "client", self.root, self.root / "data",
+                                            self.root / "runs", self.root / "compose.yaml")
+        previous = layout.runs_dir / "baseline/run.json"
+        self.write(previous, {"status": "succeeded"})
+        summary = [{"profile": "ordinary", "decision": "ordinary"}]
+
+        def verify(trial_layout, timing):
+            self.assertNotEqual(trial_layout.runs_dir, layout.runs_dir)
+            path = trial_layout.runs_dir / "callers-ordinary/work/pileup.txt"
+            path.parent.mkdir(parents=True)
+            with path.open("wb") as stream:
+                stream.truncate(9_117_876)  # Actual SNP intermediate from the bundled timing BAM.
+            self.assertTrue(path.is_file())
+            return summary
+
+        with patch.object(verification, "verify_caller_profiles", side_effect=verify):
+            self.assertEqual(verification.caller_evidence(layout, self.root / "timing"), summary)
+        self.assertEqual(list(self.root.rglob("pileup.txt")), [])
+        self.assertEqual(verification.document(previous), {"status": "succeeded"})
 
     def test_caller_container_limits_match_the_real_docker_inspection(self):
         memory = 3072 * 2**20
