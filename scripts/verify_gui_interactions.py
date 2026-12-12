@@ -1058,6 +1058,23 @@ def run_verification(report_path, executable):
                 page.keyboard.press('ArrowRight')
                 check(combined_tooltip.locator('[data-curve-value="log_CPI"]').inner_text() == "0",
                       "Prenatal CPI combined keyboard navigation retains exact values")
+                # The pointer is still over the first point. Scroll the chart away and
+                # back without moving the mouse, allowing the browser to deliver its
+                # boundary events before checking the selected row and its detail.
+                scrolled = page.evaluate("""async () => {
+                    const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    const start = scrollY;
+                    window.scrollBy({top: start >= 52 ? -52 : 52, behavior: 'instant'});
+                    await paint();
+                    const moved = scrollY !== start;
+                    window.scrollTo({top: start, behavior: 'instant'});
+                    await paint();
+                    return moved && scrollY === start;
+                }""")
+                check(scrolled and combined_tooltip.is_visible()
+                      and combined_chart.locator('.selected:focus[data-curve-point="1"][tabindex="0"]').count() == 1
+                      and combined_tooltip.locator('[data-curve-value="log_CPI"]').inner_text() == "0",
+                      "Scrolling under a stationary pointer preserves the focused CPI point and its original value")
                 combined_image = report_path.parent / "cpi-combined-curve.png"
                 page.screenshot(path=str(combined_image), full_page=True)
                 evidence["screenshots"].append(combined_image.name)

@@ -1133,13 +1133,25 @@ function curvePointDetails(table,row,definition){
 function showCurvePoint(target,event){
  const point=target?.closest?.('[data-curve-point]'),container=point?.closest?.('[data-curve-chart]'),view=container&&curveViews.get(container.dataset.curveChart);
  if(!view)return false;const index=Number(point.dataset.curvePoint),row=view.rows[index];if(!row)return false;
- const tooltip=$(container.dataset.curveChart+'-tooltip');tooltip.innerHTML=curvePointDetails(view.table,row,view.definition);tooltip.hidden=false;
+ const tooltip=$(container.dataset.curveChart+'-tooltip');
+ // Scrolling and resizing can send mouseover/out without the mouse moving.
+ // Only motion should take over a keyboard selection. Render once per point.
+ if(event?.type==='mousemove'){
+  if(tooltip.dataset.hoverPoint===point.dataset.curvePoint)return true;
+  tooltip.dataset.hoverPoint=point.dataset.curvePoint;
+ }else delete tooltip.dataset.hoverPoint;
+ tooltip.innerHTML=curvePointDetails(view.table,row,view.definition);tooltip.hidden=false;
  container.querySelectorAll('[data-curve-point]').forEach(mark=>{mark.setAttribute('tabindex',mark===point?'0':'-1');mark.classList.toggle('selected',mark===point)});
  const bounds=container.getBoundingClientRect?.(),mark=point.getBoundingClientRect?.();
  if(bounds){const x=Number.isFinite(event?.clientX)?event.clientX:(mark?.left??bounds.left)+10,y=Number.isFinite(event?.clientY)?event.clientY:(mark?.bottom??bounds.top);tooltip.style.left=Math.max(8,Math.min(x-bounds.left+12,Math.max(8,bounds.width-340)))+'px';const height=tooltip.getBoundingClientRect?.().height||0,below=y-bounds.top+14;tooltip.style.top=Math.max(30,bounds.height&&below+height>bounds.height?y-bounds.top-height-14:below)+'px'}
  return true;
 }
-function hideCurvePoint(target){const container=target?.closest?.('[data-curve-chart]');if(container)$(container.dataset.curveChart+'-tooltip').hidden=true}
+function hideCurvePoint(target,hoverOnly=false){
+ const container=target?.closest?.('[data-curve-chart]');if(!container)return;
+ const tooltip=$(container.dataset.curveChart+'-tooltip');
+ if(hoverOnly&&tooltip.dataset.hoverPoint!==target.dataset.curvePoint)return;
+ delete tooltip.dataset.hoverPoint;tooltip.hidden=true;
+}
 function curveKey(event){
  const point=event.target?.closest?.('[data-curve-point]'),container=point?.closest?.('[data-curve-chart]');if(!container)return false;
  if(event.key==='Escape'){hideCurvePoint(point);event.preventDefault();return true}
@@ -1881,9 +1893,9 @@ async function changeLanguage(language){
  }
 }
 function bind(){
- document.addEventListener('mouseover',event=>showCurvePoint(event.target,event));
+ document.addEventListener('mousemove',event=>showCurvePoint(event.target,event));
  document.addEventListener('focusin',event=>showCurvePoint(event.target));
- document.addEventListener('mouseout',event=>{const point=event.target.closest?.('[data-curve-point]');if(point&&!point.contains?.(event.relatedTarget))hideCurvePoint(point)});
+ document.addEventListener('mouseout',event=>{const point=event.target.closest?.('[data-curve-point]');if(point&&!point.contains?.(event.relatedTarget))hideCurvePoint(point,true)});
  document.addEventListener('focusout',event=>hideCurvePoint(event.target));
  document.addEventListener('click',async event=>{if(showCurvePoint(event.target,event))event.target.closest('[data-curve-point]').focus();const element=event.target.closest('[data-action]');if(!element||element.disabled)return;if(element.dataset.action==='modal-backdrop'){if(event.target===element)closeModal();return}event.preventDefault();const actionName=element.dataset.action;const longAction=['open-demo','confirm-open-demo','validate-plan','start-analysis','import-run','reuse-run','run-igv','confirm-remove-run','prepare-module','check-environment','check-updates','download-update','igv-load','export-diagnostics','reference-register','save-report'].includes(actionName);try{element.disabled=true;if(longAction){$('operation-indicator').textContent=t('loading');element.setAttribute?.('aria-busy','true');}await action(actionName,element.dataset,element)}catch(error){showError(error)}finally{element.disabled=false;if(longAction){$('operation-indicator').textContent='';element.removeAttribute?.('aria-busy');}}});
  document.addEventListener('change',event=>{if(event.target.name==='language'&&event.target.checked){changeLanguage(event.target.value).catch(showError);return}onValue(event.target)});

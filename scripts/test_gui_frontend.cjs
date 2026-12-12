@@ -870,14 +870,25 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  const chartId=/data-curve-chart="([^"]+)"/.exec(prenatalMarkup)[1],focusPoints=[];
  const curveContainer={dataset:{curveChart:chartId},querySelectorAll:()=>focusPoints,getBoundingClientRect:()=>({left:0,top:0,width:740}),closest:()=>curveContainer};
  for(let index=0;index<2;index++)focusPoints.push({dataset:{curvePoint:String(index)},attributes:{},classList:{toggle(){}},setAttribute(key,value){this.attributes[key]=value},getBoundingClientRect:()=>({left:100+index*20,bottom:100}),closest(selector){return selector==='[data-curve-point]'?this:selector==='[data-curve-chart]'?curveContainer:null},focus(){document.activeElement=this;events.focusin.forEach(callback=>callback({target:this}))},contains:()=>false});
- events.mouseover.forEach(callback=>callback({target:focusPoints[0],clientX:110,clientY:95}));
+ const curveMouse=(type,index)=>(events[type]||[]).forEach(callback=>callback({type,target:focusPoints[index],clientX:110,clientY:95}));
+ curveMouse('mouseover',0);curveMouse('mousemove',0);
  check(element(chartId+'-tooltip').hidden===false&&element(chartId+'-tooltip').innerHTML.includes('-3.123456789012345'),'Mouse hover opens an actual HTML tooltip with exact prenatal values');
  let keyPrevented=false;events.keydown.forEach(callback=>callback({target:focusPoints[0],key:'ArrowRight',preventDefault(){keyPrevented=true}}));
  check(keyPrevented&&document.activeElement===focusPoints[1]&&element(chartId+'-tooltip').innerHTML.includes('Minimum fetal reads: 3'),'Arrow navigation focuses the next recorded threshold and updates details');
  check(focusPoints[0].attributes.tabindex==='-1'&&focusPoints[1].attributes.tabindex==='0','Chart has one tab stop while all recorded points remain keyboard-accessible');
+ // Scrolling can move the chart under a stationary mouse without a mousemove.
+ curveMouse('mouseout',0);curveMouse('mouseover',0);
+ const curveTip=element(chartId+'-tooltip');
+ check(!curveTip.hidden&&curveTip.innerHTML.includes('Minimum fetal reads: 3')&&focusPoints[1].attributes.tabindex==='0','Stationary pointer cannot replace the keyboard selection after scrolling');
+ curveMouse('mousemove',0);
+ check(curveTip.innerHTML.includes('Minimum fetal reads: 2')&&focusPoints[0].attributes.tabindex==='0','Moving the mouse intentionally returns control to the hovered point');
+ curveMouse('mouseout',0);
+ check(curveTip.hidden,'Leaving a pointer-selected point closes its detail');
  events.keydown.forEach(callback=>callback({target:focusPoints[1],key:'Home',preventDefault(){}}));check(document.activeElement===focusPoints[0],'Home returns to the first recorded point');
  events.keydown.forEach(callback=>callback({target:focusPoints[0],key:'End',preventDefault(){}}));check(document.activeElement===focusPoints[1],'End reaches the last recorded point');
  events.keydown.forEach(callback=>callback({target:focusPoints[1],key:'Escape',preventDefault(){}}));check(element(chartId+'-tooltip').hidden===true,'Escape closes the chart tooltip');
+ curveMouse('mouseover',1);
+ check(curveTip.hidden,'A layout change cannot reopen a dismissed tooltip without mouse movement');
  const postnatal={...tables.curve,file:{id:'postnatal',name:'family_curve.tsv'},columns:[...tables.curve.columns,{key:'Matching_sites',label:'Matching sites'},{key:'Mismatching_sites',label:'Mismatching sites'}],rows:tables.curve.rows.map(row=>({...row,Matching_sites:'2',Mismatching_sites:'1'})),total:3,has_more:false};
  const postnatalMarkup=app.curveChart(postnatal);check((postnatalMarkup.match(/class="curve-line"/g)||[]).length===3&&postnatalMarkup.includes('Interval endpoints are inclusive.'),'Postnatal CPI renders each exact inclusive plateau without connecting gaps');
  check((postnatalMarkup.match(/class="site-curve-line"/g)||[]).length===9&&postnatalMarkup.includes('Minimum child reads'),'Postnatal site counts preserve matching, mismatching and total-site series');
