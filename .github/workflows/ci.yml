@@ -40,7 +40,7 @@ jobs:
       reason: ${{ steps.select.outputs.reason }}
     steps:
       - name: Checkout comparison history
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -73,12 +73,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout acceptance and source history
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Verify accepted build identity and scientific evidence
@@ -99,7 +99,7 @@ jobs:
       PYTHONPATH: src
     steps:
       - name: Checkout documentation and validation tools
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Validate links, examples and packaged documentation
@@ -117,11 +117,11 @@ jobs:
       PYTHONPATH: src
     steps:
       - name: Checkout source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Prepare the native GTK test desktop
@@ -169,7 +169,7 @@ jobs:
               --scope source-native-application
       - name: Retain source native GTK diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-linux-source-native-gui
           path: build/source-native-gui/
@@ -184,7 +184,7 @@ jobs:
           python scripts/verify_gui_interactions.py --report build/gui-interactions/report.json
       - name: Retain GUI interaction screenshots and diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-gui-interactions
           path: build/gui-interactions/
@@ -206,7 +206,7 @@ jobs:
           python -m coverage report > build/quality/coverage.txt
       - name: Retain quality baseline and missing branches
         if: ${{ !cancelled() && steps.coverage_reports.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-python-quality
           path: build/quality/
@@ -236,11 +236,11 @@ jobs:
           git config --global core.autocrlf false
           git config --global core.eol lf
       - name: Checkout exact source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Verify source native WebView2 dependency signatures
@@ -261,7 +261,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Source native WebView2 application smoke failed.' }
       - name: Retain source native WebView2 diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-windows-source-native-gui
           path: build/source-native-gui/
@@ -278,7 +278,7 @@ jobs:
           ${{ !cancelled() && needs.changes.outputs.desktop_scope != 'focused' &&
           (steps.windows_checks.outcome == 'success' ||
           (steps.windows_checks.outcome == 'failure' && hashFiles('build/windows-installer-fixture/**') != '')) }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-windows-installer-fixture
           path: build/windows-installer-fixture/
@@ -303,11 +303,11 @@ jobs:
       PYTHONPATH: src
     steps:
       - name: Checkout source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up native Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Exercise the source application in native WKWebView
@@ -320,7 +320,7 @@ jobs:
             --scope source-native-application
       - name: Retain source native WKWebView diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-macos-source-native-gui-${{ matrix.architecture }}
           path: build/source-native-gui/
@@ -336,7 +336,7 @@ jobs:
           python .github/scripts/check_macos.py --output build/macos-client-check.json "${options[@]}"
       - name: Retain bounded client evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-macos-client-${{ matrix.architecture }}
           path: build/macos-client-check.json
@@ -353,11 +353,11 @@ jobs:
       NEWPAT_RUNTIME_IMAGE: newpat-scientific-runtime:ci-test
     steps:
       - name: Checkout source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Prepare scientific presentation tools
@@ -375,7 +375,7 @@ jobs:
             --runner-temp "$RUNNER_TEMP" --output "$GITHUB_OUTPUT"
       - name: Set up Buildx
         if: steps.scientific_reuse.outputs.reused != 'true'
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build scientific runtime using the dependency cache
         if: steps.scientific_reuse.outputs.reused != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -479,7 +479,7 @@ jobs:
         if: steps.scientific_reuse.outputs.reused != 'true' && github.repository_id == '1307623649' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         # A failed/cancelled check never produces reusable evidence. Attempts
         # have separate immutable artifacts; ordinary diagnostics remain below.
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-scientific-qualification-${{ github.run_attempt }}-${{ steps.scientific_qualification.outputs.source_tree }}
           path: build/scientific-qualification/
@@ -488,7 +488,7 @@ jobs:
       - name: Retain qualified scientific Docker image
         if: steps.scientific_qualification.outcome == 'success' && steps.scientific_image_export.outcome == 'success'
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-scientific-image-${{ github.run_attempt }}-${{ steps.scientific_qualification.outputs.source_tree }}
           path: ${{ runner.temp }}/scientific-runtime.tar
@@ -497,7 +497,7 @@ jobs:
           if-no-files-found: error
       - name: Retain scientific diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newpat-ci-scientific-logs
           path: |
@@ -523,15 +523,15 @@ jobs:
       NEWPAT_RUNTIME_IMAGE: newpat-scientific-runtime:ci-test
     steps:
       - name: Checkout desktop and synthetic inputs
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Load the scientific runtime for the two callers
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -553,11 +553,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout runtime source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the changed dedicated runtime
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -586,11 +586,11 @@ jobs:
       PYTHONPATH: src
     steps:
       - name: Checkout package contracts
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.10'
       - name: Exercise package contents, manifest and actual DEB fixture construction
@@ -617,7 +617,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout gate implementation
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Require all applicable checks
