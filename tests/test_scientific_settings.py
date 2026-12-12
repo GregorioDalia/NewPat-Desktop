@@ -14,7 +14,7 @@ from unittest.mock import patch
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.settings import (
     REGISTRY, defaults, describe_settings, normalize_settings, samtools_options,
-    settings_context, settings_from_environment,
+    settings_context, settings_from_environment, validate_settings_document,
 )
 from newpat_scientific.snp import prepare_snp
 
@@ -35,7 +35,121 @@ def r_jsonlite_available():
 R_JSONLITE_AVAILABLE = r_jsonlite_available()
 
 
+def parameter_cases(workflow, name, spec):
+    """Vary one field while holding every other setting at its default."""
+    yield "omitted", {}, True
+    yield "null", {name: None}, name in {"min_fetal_reads", "min_fetal_percent", "min_coverage"}
+    if spec["type"] == "boolean":
+        for value in (True, False, 0, 1, "false"):
+            yield repr(value), {name: value}, type(value) is bool
+        return
+    yield "numeric text", {name: "1"}, False
+    yield "boolean", {name: False}, False
+
+    # Pin the effective bounds independently of the schema, including the
+    # tighter constraints from the other genotype, plot and ratio settings.
+    # Each tuple is (lower, upper, included endpoints).
+    intervals = {
+        "other_fraction_max": (0, 1, "[]"),
+        "max_other_fraction": (0, 1, "[]"),
+        "min_base_quality": (0, 255, "[]"),
+        "min_mapping_quality": (0, 255, "[]"),
+        "max_depth": (0, 2147483647, "[]"),
+        "mapping_quality_adjustment": (0, 2147483647, "[]"),
+        "excluded_flags": (0, 65535, "[]"),
+        "min_fetal_reads": (1, 2147483647, "[]"),
+        "min_fetal_percent": (0, 100, "(]"),
+        "min_coverage": (1, 2147483646 if workflow == "cpin" else 2147483647, "[]"),
+        "homozygous_alt_max": (0, .9 if workflow == "contamination" else .4, "[)"),
+        "heterozygous_min": (.1, .6, "(]"),
+        "heterozygous_max": (.4, .9, "[)"),
+        "homozygous_ref_min": (.1 if workflow == "contamination" else .6, 1, "(]"),
+        "err_const_snp": (0, 1, "(]"),
+        "err_const_dnp": (0, 1, "(]"),
+        "mismatch_probability_snp": (0, 1, "(]"),
+        "mismatch_probability_dnp": (0, 1, "(]"),
+        "log_cpi_lower": (None, 4, "()"),
+        "log_cpi_upper": (-4, None, "()"),
+        "maternal_hom_threshold": (.5, 1, "(]"),
+        "a_threshold": (0, None, "()"),
+        "b_female_max": (0, 1, "[)"),
+        "b_male_min": (.1, None, "()"),
+        "c_female_max": (0, 2, "[)"),
+        "c_male_min": (.1, None, "()"),
+    }
+    low, high, ends = intervals[name]
+    for side, bound, direction, closed in (("lower", low, 1, ends[0] == "["),
+                                            ("upper", high, -1, ends[1] == "]")):
+        if bound is None:
+            continue
+        yield side, {name: bound}, closed
+        for label, delta, valid in (("inside", direction, True), ("outside", -direction, False)):
+            value = (bound + delta if spec["type"] == "integer"
+                     else math.nextafter(bound, delta * math.inf))
+            yield f"{side}-{label}", {name: value}, valid
+
+
+def settings_cases():
+    for workflow, schema in describe_settings().items():
+        for name, spec in schema["parameters"].items():
+            for label, supplied, valid in parameter_cases(workflow, name, spec):
+                values = defaults(workflow) | supplied
+                if workflow in {"cpi", "fetal-sex"} and values["min_fetal_percent"] is None:
+                    if values["min_fetal_reads"] is None:
+                        values["min_fetal_reads"] = 2
+                yield workflow, name, label, supplied, valid, values
+
+
 class ScientificSettingsTests(unittest.TestCase):
+    def test_each_parameter_at_its_effective_limits_and_when_missing(self):
+        for workflow, name, case, supplied, valid, values in settings_cases():
+            with self.subTest(workflow=workflow, parameter=name, case=case):
+                if not valid:
+                    with self.assertRaises(ValidationError):
+                        normalize_settings(workflow, supplied)
+                    continue
+                self.assertEqual(normalize_settings(workflow, supplied), values)
+                if case == "omitted":
+                    # A partial request uses defaults. A saved record must be complete.
+                    del values[name]
+                    document = {"workflow": workflow, "parameters": values, "schema_version": 1,
+                                "constants": describe_settings(workflow)["constants"]}
+                    with self.assertRaises(ValidationError):
+                        validate_settings_document(document, workflow)
+
+    @unittest.skipUnless(R_JSONLITE_AVAILABLE, "R runtime with jsonlite not available on this host")
+    def test_r_settings_matrix_rejects_invalid_values_and_round_trips_valid_ones(self):
+        # A single R process checks the native settings helper for every field.
+        expression = """
+            args <- commandArgs(TRUE)
+            source(args[[1]])
+            cases <- jsonlite::fromJSON(args[[2]], simplifyVector=FALSE)
+            for (i in seq_along(cases)) {
+              item <- cases[[i]]
+              cfg <- try(newpat_validate_settings(item$workflow, item$values), silent=TRUE)
+              if (!inherits(cfg, "try-error")) {
+                path <- file.path(args[[3]], as.character(i))
+                newpat_write_settings(item$workflow, cfg, path)
+                newpat_write_settings(item$workflow, cfg, path)
+              }
+            }
+        """
+        cases = list(settings_cases())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "cases.json"
+            source.write_text(json.dumps([{"workflow": w, "values": v}
+                                          for w, _, _, _, _, v in cases]), encoding="utf-8")
+            subprocess.run(["Rscript", "-e", expression, str(REGISTRY.with_name("settings.R")),
+                            str(source), str(root)], text=True, check=True, timeout=90)
+            for i, (workflow, name, case, _, valid, values) in enumerate(cases, 1):
+                with self.subTest(workflow=workflow, parameter=name, case=case):
+                    target = root / str(i) / "scientific-settings.json"
+                    self.assertEqual(target.exists(), valid)
+                    if valid:
+                        actual = validate_settings_document(json.loads(target.read_bytes()), workflow)
+                        self.assertEqual(actual, values)
+
     def test_registry_has_all_modules_and_readable_definitions(self):
         modules = describe_settings()
         self.assertEqual(set(modules), {"dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex"})
@@ -209,6 +323,26 @@ class ScientificSettingsTests(unittest.TestCase):
                     result = subprocess.run(["Rscript", "-e", expression, str(helper), workflow],
                                             capture_output=True, text=True, check=True)
                     self.assertEqual(json.loads(result.stdout), normalize_settings(workflow, override))
+
+    @unittest.skipUnless(R_JSONLITE_AVAILABLE, "R runtime with jsonlite not available on this host")
+    def test_r_rejects_reuse_after_a_one_unit_change_in_the_last_place(self):
+        expression = """
+            args <- commandArgs(TRUE)
+            source(args[[1]])
+            cfg <- newpat_settings("snp-call")
+            path <- newpat_write_settings("snp-call", cfg, args[[2]])
+            cfg$other_fraction_max <- 1
+            attempt <- try(newpat_write_settings("snp-call", cfg, args[[2]]), silent=TRUE)
+            stopifnot(inherits(attempt, "try-error"), grepl("Different scientific settings", attempt))
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            supplied = {"other_fraction_max": math.nextafter(1.0, 0.0)}
+            with settings_context("snp-call", supplied, root / "work"):
+                subprocess.run(["Rscript", "-e", expression, str(REGISTRY.with_name("settings.R")),
+                                str(root / "output")], check=True, timeout=30)
+            saved = json.loads((root / "output/scientific-settings.json").read_bytes())
+            self.assertEqual(saved["parameters"]["other_fraction_max"], supplied["other_fraction_max"])
 
     @unittest.skipUnless(R_JSONLITE_AVAILABLE, "R runtime with jsonlite not available on this host")
     def test_r_native_sidecar_records_final_overrides_without_replacing_prior_values(self):

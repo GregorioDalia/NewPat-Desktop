@@ -162,6 +162,25 @@ class NativeCallerInputs(unittest.TestCase):
                 self.assertEqual({row["chr"]: (row["N_REF"], row["N_ALT"], row["GT"]) for row in actual},
                                  expected)
 
+    def test_snp_preserves_a_high_precision_setting_through_output_validation(self):
+        panel = self.root / "panel.tsv"
+        panel.write_text("chr\tpos\tref\talt\nchr1\t50\tA\tG\n")
+        pileup = self.root / "pileup.tsv"
+        pileup.write_text("chr1\t49\tA\t1\t.\tI\tread1\n"
+                          "chr1\t50\tA\t1\tG\tI\tread1\n"
+                          "chr1\t51\tA\t1\t.\tI\tread1\n")
+        run = self.root / "run"
+        threshold = 0.9999999999999999
+        result = self.execute("snp-call", run, mode="pileup", panel=str(panel),
+                              pileup=str(pileup), bam=None, reference=None,
+                              scientific_settings={"other_fraction_max": threshold})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        row, = table(run / "output/SNPcall_output.txt")
+        self.assertEqual((row["N_REF"], row["N_ALT"], row["GT"]), ("0", "1", "1/1"))
+        for path in ("work/effective-scientific-settings.json", "output/scientific-settings.json"):
+            self.assertEqual(json.loads((run / path).read_bytes())["parameters"]["other_fraction_max"],
+                             threshold)
+
     def test_bam_depth_default_and_saved_limit_reach_both_scientific_tables(self):
         reference = self.fasta(("chr1",))
         bam = self.bam("sample_0001", [("chr1", 100)], [("chr1", f"read{i}", "AAAA") for i in range(9001)])

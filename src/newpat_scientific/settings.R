@@ -91,14 +91,16 @@ newpat_write_settings <- function(workflow, values, out_dir) {
   if (file.exists(target) || linked) {
     if (linked) stop("Scientific settings output cannot be a symbolic link")
     existing <- jsonlite::fromJSON(target, simplifyVector=FALSE)
-    if (!isTRUE(all.equal(existing, document)))
+    if (!isTRUE(all.equal(existing, document, tolerance=0)))
       stop("Different scientific settings already exist in output directory")
     return(invisible(target))
   }
   temporary <- tempfile(".scientific-settings-", tmpdir=out_dir)
   on.exit(unlink(temporary), add=TRUE)
+  # The engine checks these settings exactly. Round-trip binary64 values
+  # even when neighboring thresholds differ only in the last digit.
   jsonlite::write_json(document, temporary, auto_unbox=TRUE, pretty=TRUE,
-                      digits=NA, null="null", na="null")
+                      digits=17, null="null", na="null")
   if (!file.link(temporary, target)) stop("Cannot claim scientific settings output file")
   invisible(target)
 }
