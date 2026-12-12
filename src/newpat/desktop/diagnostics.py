@@ -24,7 +24,7 @@ from newpat import __version__
 from newpat.branding import PRODUCT_NAME
 from newpat.distribution import UNIX_DIRECTORY
 from newpat.errors import ValidationError
-from .results import _is_link, _scoped
+from .result_files import is_link, scoped_path
 
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -164,7 +164,7 @@ def _snapshot_json(path: Path, limit: int) -> bytes:
 def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | None = None) -> dict:
     """Write one atomic ZIP, using only allowlisted metadata and log paths."""
     destination = Path(destination).expanduser()
-    if _is_link(destination):
+    if is_link(destination):
         raise ValidationError("L’archivio diagnostico non può sostituire un collegamento.")
     destination = destination.resolve()
     if destination.suffix.lower() != ".zip":
@@ -184,9 +184,9 @@ def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | 
         entry = {"path": prefix + "/" + relative}
         try:
             root = Path(root).absolute()
-            if _is_link(root) or root.resolve() != root:
+            if is_link(root) or root.resolve() != root:
                 raise ValueError("linked diagnostic root")
-            path = _scoped(root, relative)
+            path = scoped_path(root, relative)
             if not path.exists():
                 return
             if not stat.S_ISREG(path.stat().st_mode):
@@ -210,7 +210,7 @@ def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | 
                     stream.seek(start)
                     raw = stream.read(limit)
                 entry["truncated"] = start > 0
-            if _is_link(path) or path.resolve() != path:
+            if is_link(path) or path.resolve() != path:
                 raise ValueError("diagnostic path changed to a link")
             files.append((entry["path"], raw))
             total += len(raw)
@@ -238,7 +238,7 @@ def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | 
         for relative in RUN_FILES:
             collect(run_dir, relative, "experiment")
         try:
-            steps = _scoped(run_dir, "output/workflow/steps")
+            steps = scoped_path(run_dir, "output/workflow/steps")
             if steps.is_dir():
                 with os.scandir(steps) as stream:
                     candidates = list(islice(stream, MAX_STEPS + 1))
@@ -289,7 +289,7 @@ def open_directory(path: Path) -> None:
     import subprocess
 
     path = Path(path)
-    if not path.is_dir() or _is_link(path) or path.resolve() != path:
+    if not path.is_dir() or is_link(path) or path.resolve() != path:
         raise ValidationError("La cartella dell’esperimento non è disponibile.")
     try:
         if sys.platform == "win32":

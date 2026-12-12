@@ -1,7 +1,6 @@
 """Desktop result contracts: native identity, units, paging and scoped access."""
 import csv
 import hashlib
-import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -239,6 +238,13 @@ def test_native_dnp_aliases_map_to_recorded_samples_not_list_position(archive):
     plots = [f for f in store.files("example") if f["kind"] == "pdf"]
     assert [p["sample_id"] for p in plots] == ["maternal", "paternal"]
     assert first["plot_file_ids"] == [plots[0]["id"]]
+    # Shared plots must retain their position and may not bring in another sample's plot.
+    for shared in ("all.pdf", "totals.pdf"):
+        (run / "output" / shared).write_bytes(b"%PDF-test")
+    group, = store.overview("example")["modules"]
+    shared_files = {f["name"]: f["id"] for f in group["files"] if f["name"] in ("all.pdf", "totals.pdf")}
+    for entry, plot in zip(group["entries"], plots, strict=True):
+        assert entry["plot_file_ids"] == [shared_files["all.pdf"], plot["id"], shared_files["totals.pdf"]]
     matrix = file_named(store, "output_AllGenotypes.txt")
     columns = store.table("example", matrix["id"])["columns"]
     assert columns[3]["label"] == "Genotipo · Mother.bam"
@@ -433,7 +439,7 @@ def test_prenatal_guides_require_valid_recorded_parameters_and_completed_step(ar
     assert entry["summary"]["guide_band"] is None and entry["summary"]["step_status"] == status
 
 
-def test_prenatal_workflow_steps_do_not_share_guides(archive):
+def test_prenatal_workflow_steps_do_not_share_guides_or_family_files(archive):
     from test_workflow_five_modules import plan_for
     from newpat_scientific.plan import validate_plan
     run = make_run(archive, "analysis")
@@ -461,13 +467,32 @@ def test_prenatal_workflow_steps_do_not_share_guides(archive):
               [["family", "3", "2", "1"]])
         artifacts = {} if step["id"] == "legacy" else {"scientific-settings": artifact(workflow_root, relative)}
         artifacts["summary"] = artifact(workflow_root, summary.relative_to(workflow_root).as_posix())
+        # Deliberately reuse both the native name and family ID in different steps.
+        if step["id"] != "legacy":
+            curve = output / "family_curve.tsv"
+            table(curve, ["Iteration", "log_CPI", "CPI"], [[1, "3", "1000"]])
+            artifacts["cpi-pairs"] = [{
+                "pair": "same_id", "native_pair": "family", "father": {"sample": step["id"]},
+                "curves": [artifact(workflow_root, curve.relative_to(workflow_root).as_posix())],
+            }]
         observed.append({**step, "status": "succeeded", "artifacts": artifacts})
     write_json(workflow_root / "workflow-state.json", {"schema_version": 1, "interface": "workflow-plan-execution-v2",
                "status": "succeeded", "steps": observed})
-    entries = ResultsStore(archive).overview("example")["modules"][0]["entries"]
+    group, = ResultsStore(archive).overview("example")["modules"]
+    entries = group["entries"]
     bands = {entry["step_id"]: entry["summary"]["guide_band"] for entry in entries}
     assert bands["first"]["position"] == "above" and bands["second"]["position"] == "between"
     assert bands["legacy"] is None
+    files = {f["id"]: f for f in group["files"]}
+    assert [entry["step_id"] for entry in entries] == [step["id"] for step in expected]
+    by_step = {entry["step_id"]: entry for entry in entries}
+    for entry in (by_step["first"], by_step["second"]):
+        curve_id, = entry["curve_file_ids"]
+        assert entry["family_id"] == "same_id"
+        assert entry["family_label"] == files[curve_id]["family_label"] == entry["step_id"]
+        assert files[curve_id]["step_id"] == entry["step_id"]
+    assert by_step["legacy"]["family_id"] == "family"
+    assert not by_step["legacy"]["curve_file_ids"]
 
 
 def test_summaries_with_insufficient_sites_keep_original_cells(archive):

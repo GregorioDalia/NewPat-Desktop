@@ -9,7 +9,7 @@ import math
 from pathlib import PurePosixPath, PureWindowsPath
 
 from newpat.desktop.report_charts import detail_charts, site_label
-from newpat.desktop.results import FIELDS, MISSING, _read_count, column_description
+from newpat.desktop.result_fields import FIELDS, MISSING, column_description, read_count
 
 
 _PREVIEW_ROWS = 8
@@ -125,7 +125,7 @@ def _result_basis(case, entry, language):
                         " Recorded thresholds apply to autosomal DNPs, X DNPs and Y SNPs.")
         return method
     if module == "contamination":
-        count = _read_count(measures.get("informative_sites"))
+        count = read_count(measures.get("informative_sites"))
         if count is None:
             return t("La tabella del campione non riporta un conteggio utilizzabile dei siti informativi per la stima.",
                      "The sample table has no usable count of informative sites for the estimate.")
@@ -142,9 +142,9 @@ def _result_basis(case, entry, language):
                  "At each site, the denominator counts reads carrying either the reference or the alternative allele.")
 
     if module == "cpi":
-        maternal = _read_count(measures.get("N_sites_mother"))
-        used = _read_count(measures.get("paternal_used_at_median"))
-        candidates = _read_count(measures.get("N_sites_father"))
+        maternal = read_count(measures.get("N_sites_mother"))
+        used = read_count(measures.get("paternal_used_at_median"))
+        candidates = read_count(measures.get("N_sites_father"))
         pair = (t("Per la coppia e il pannello selezionati", "For the selected pair and panel")
                 if entry.get("cutoff") not in (None, *MISSING) else t("Per la coppia selezionata", "For the selected pair"))
         maternal_sites = quantity(maternal, t("sito informativo", "informative site"), t("siti informativi", "informative sites"))
@@ -156,8 +156,8 @@ def _result_basis(case, entry, language):
             if used is None:
                 return t("La coppia non ha una stima utilizzabile alla soglia mediana di letture fetali.",
                          "The pair has no usable estimate at the median fetal read threshold.")
-            het = _read_count(entry["row"].get("N_sites_HET_child"))
-            hom = _read_count(entry["row"].get("N_sites_HOM_child"))
+            het = read_count(entry["row"].get("N_sites_HET_child"))
+            hom = read_count(entry["row"].get("N_sites_HOM_child"))
             return t(f"Il confronto alla soglia mediana di letture fetali si basa su {sites(used)}. "
                      f"Di questi, {het} rientrano nel gruppo con feto presunto eterozigote (HET) e {hom} "
                      "nel gruppo con feto presunto omozigote (HOM). Ogni sito conteggiato ha un indice di paternità valido.",
@@ -178,7 +178,7 @@ def _result_basis(case, entry, language):
                                "The number of paternal sites used at the median fetal read threshold is unrecorded.")
         return f"{pair}, {maternal_basis} {paternal_basis}"
 
-    count = _read_count(measures.get("N_sites"))
+    count = read_count(measures.get("N_sites"))
     if count is None:
         return t("Il riepilogo del trio non riporta un conteggio utilizzabile dei siti che contribuiscono al confronto.",
                  "The trio summary has no usable count of the sites contributing to the comparison.")

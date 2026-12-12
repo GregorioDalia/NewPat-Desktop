@@ -7,10 +7,11 @@ NewPat runs on the user's computer. The Python client owns the desktop interface
 | Component | Responsibility |
 | --- | --- |
 | `src/newpat/desktop/` | Desktop windows, local interface, experiments, results and IGV. |
+| `src/newpat/desktop/results.py`, `result_files.py`, `result_fields.py`, `result_summaries.py` | Open an archive, scope file access to the run, describe columns and assemble summaries. The overview resolves family IDs and sample aliases within each step and checks recorded digests on each request. |
 | `src/newpat/desktop/jobs.py`, `src/newpat/desktop/admission.py`, `src/newpat_scientific/desktop_scheduling.py` | Queue submissions across desktop sessions and reserve CPU and memory for each admitted experiment until it finishes. |
 | `src/newpat/cli.py`, `wizard.py` | Commands, menu, input selection and confirmation. |
-| `src/newpat/experiments/workflows.py` | Preliminary validation, workflow request and run creation. |
-| `src/newpat/experiments/analysis_plan.py`, `analysis_forms.py` | Plans for SNP and DNP branches, including explicit samples and family roles. |
+| `src/newpat/experiments/workflow_inputs.py`, `workflows.py` | Select alignment and reference files, bind read-only inputs, create runs and submit requests. |
+| `src/newpat/experiments/analysis_plan.py`, `analysis_forms.py` | Validate selections and build separate SNP and DNP branches. Each family role points to an explicit imported sample or the caller step that produces its counts. |
 | `src/newpat/experiments/runner.py` | Engine identity, isolation, execution, cancellation and diagnostics. |
 | `src/newpat/experiments/transport.py` | Access to a local Linux Docker Engine or the engine inside WSL2 or Lima. |
 | `src/newpat/experiments/performance.py` | Optional client-side observation of container resources. |

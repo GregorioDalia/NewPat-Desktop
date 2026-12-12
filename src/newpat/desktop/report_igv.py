@@ -12,7 +12,8 @@ from .analysis_report import _cases
 from .igv import LocalIGV
 from .references import reference_files
 from .result_tables import open_table
-from .results import _read_count, _scoped
+from .result_fields import read_count
+from .result_files import scoped_path
 
 
 # Report a reproducible example, not a ranking by the strength of the evidence.
@@ -31,7 +32,7 @@ def _site(case, group, entry, run):
         file_id = case["file_id"]
     else:
         count = {"cpin": "N_sites", "cpi": "N_sites_HOM_child"}.get(module, "informative_sites")
-        if not _read_count(entry.get("row", {}).get(count)):
+        if not read_count(entry.get("row", {}).get(count)):
             return None
         file_id = entry.get("site_file_id")
     sources = [f for f in group["files"] if f.get("canonical") and f.get("step_id") == case["step_id"]
@@ -49,7 +50,7 @@ def _site(case, group, entry, run):
         sources = [f for f in sources if f["id"] == file_id]
     if len(sources) != 1 or sources[0]["id"] != file_id:
         return None
-    path = _scoped(run, sources[0]["relative_path"], file=True)
+    path = scoped_path(run, sources[0]["relative_path"], file=True)
     stamp = input_stat_snapshot(path.stat())
     # Do not attach a location from a changed or unauthenticated native table.
     digest = sources[0].get("recorded_sha256")
@@ -68,7 +69,7 @@ def _choose_site(rows, module, marker):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", chrom):
             continue
         if module.endswith("-call") and (row.get("GT") not in {"0/0", "0/1", "1/1"}
-                                        or ("total_count" in row and not _read_count(row["total_count"]))):
+                                        or ("total_count" in row and not read_count(row["total_count"]))):
             continue
         if module == "cpin" and row.get("Status") != "eligible":
             continue
