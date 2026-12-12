@@ -59,6 +59,8 @@ NewPat checks the reference sequence against every row of its FAI and, for BGZF 
 
 In **Experiments and results**, search by experiment name, status or marker type. Open a result to see its summary, module tables, plots and original files. A paged table is a preview; export the original file to work with the complete rows and stored values. You can export a single file or a ZIP of the results.
 
+As new results arrive, NewPat keeps the selected sample or family in view, even if the list changes order. Changing language keeps the same selection. If the selection is missing or matches several results, NewPat shows a message and returns to the summary. Select the result again there. A search stays with its original table.
+
 ### Review loci after calling
 
 Open the completed experiment and select **New analysis from calling tables**. Choose prenatal CPI, postnatal CPI, Contamination or Fetal Sex. Assign the required samples and family roles. In **Review**, select **Choose a table and analysis**, then tick the SNPs or DNPs to exclude. You can also start a new experiment with existing count tables.

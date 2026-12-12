@@ -5,7 +5,15 @@ const settings=JSON.parse(fs.readFileSync(path.join(root,'src/newpat_scientific/
 let clockMs=0;
 const testClock={now:()=>clockMs};
 const events={},elements=new Map(),requests=[],checks=[];let dialogPaths=[],jobs=[],navigationCallback=null;
-function element(id){if(!elements.has(id))elements.set(id,{id,innerHTML:'',textContent:'',value:'',checked:false,style:{},dataset:{},classList:{add(){},remove(){}},focus(){document.activeElement=this},querySelector(){return element('modal-button')},querySelectorAll(){return[]},setSelectionRange(){},replaceWith(){},appendChild(){},remove(){}});return elements.get(id)}
+function element(id){
+ if(!elements.has(id))elements.set(id,{
+  id,innerHTML:'',textContent:'',value:'',checked:false,style:{},dataset:{},classList:{add(){},remove(){}},
+  attributes:{},setAttribute(key,value){this.attributes[key]=value},removeAttribute(key){delete this.attributes[key]},
+  focus(){document.activeElement=this},querySelector(){return element('modal-button')},querySelectorAll(){return[]},
+  setSelectionRange(){},replaceWith(){},appendChild(){},remove(){},
+ });
+ return elements.get(id);
+}
 const document={getElementById:element,documentElement:{lang:'it',dataset:{}},activeElement:null,querySelectorAll(){return[]},addEventListener(type,cb){(events[type]??=[]).push(cb)}};
 const files=[{id:'calling',name:'SNPcall_output.txt',kind:'table',label:'Conteggi e genotipi',module:'snp-call',marker:'SNP',sample_id:'A',sample_label:'A',canonical:true,size_bytes:300,relative_path:'output/SNPcall_output.txt'},{id:'cpi-summary',name:'Summary_FetalFraction_CPI.csv',kind:'table',label:'CPI prenatale',module:'cpi',marker:'DNP',canonical:true,size_bytes:200,relative_path:'output/Summary_FetalFraction_CPI.csv'},{id:'curve',name:'curve.tsv',kind:'table',label:'Curva',module:'cpin',marker:'DNP',canonical:true,size_bytes:100,relative_path:'output/curve.tsv'},{id:'sites',name:'sites.tsv',kind:'table',label:'Siti',module:'cpin',marker:'DNP',canonical:true,size_bytes:200,relative_path:'output/sites.tsv'},{id:'plot',name:'plot.pdf',kind:'pdf',label:'Grafico',module:'cpin',marker:'DNP',canonical:true,size_bytes:400,relative_path:'output/plot.pdf'}];
 const tables={calling:{columns:[{key:'chr',label:'Cromosoma'},{key:'pos',label:'Posizione'},{key:'GT',label:'Genotipo'},{key:'total_count',label:'Letture'}],rows:[{chr:'chr1',pos:'50',GT:'NA',total_count:'0'},{chr:'chr1',pos:'100',GT:'0/1',total_count:'12'}]},curve:{columns:[{key:'Min_child_reads',label:'Letture minime'},{key:'Through_min_child_reads',label:'Fino a'},{key:'Log10_CPI',label:'log₁₀(CPI)'},{key:'N_sites',label:'Siti'}],rows:[{Min_child_reads:'2',Through_min_child_reads:'5',Log10_CPI:'-3.33278849686833',N_sites:'3'},{Min_child_reads:'6',Through_min_child_reads:'6',Log10_CPI:'-3.42969850987639',N_sites:'2'},{Min_child_reads:'7',Through_min_child_reads:'10',Log10_CPI:'0.221848749616356',N_sites:'1'}]},sites:{columns:[{key:'chr',label:'Cromosoma'},{key:'pos1',label:'Posizione'},{key:'Status',label:'Ammissibilità',values:{eligible:'Ammissibile',father_unassigned:'Genotipo paterno non assegnato'}},{key:'GT_child',label:'Genotipo figlio'},{key:'Paternity_Index',label:'Indice del sito'}],rows:[{chr:'chr1',pos1:'100',Status:'eligible',GT_child:'0/1',Paternity_Index:'1.25'},{chr:'chr1',pos1:'200',Status:'father_unassigned',GT_child:'0/1',Paternity_Index:'NA'}]},'cpi-summary':{columns:[{key:'CPI_medianFF',label:'log₁₀(CPI) alla soglia mediana di letture fetali',unit:'log10'}],rows:[{CPI_medianFF:'0.602'}]}};
@@ -23,13 +31,62 @@ handlers['references.resolve']=({id})=>({entry:referenceTestEntries.find(e=>e.id
 handlers['runs.curve']=p=>handlers['runs.table']({...p,offset:0,limit:20000});
 const env={console,document,performance:testClock,Intl,URL,AbortController,location:{href:'http://127.0.0.1:1234/token/web/index.html',origin:'http://127.0.0.1:1234'},setTimeout:()=>1,clearTimeout(){},fetch:async(url,options)=>{assert.equal(url,'../api');const body=JSON.parse(options.body);requests.push(body);const fn=handlers[body.method];assert(fn,'Unexpected RPC '+body.method);return{ok:true,json:async()=>({id:body.id,result:fn(body.params)})}},NewPatIGV:{dispose(){navigationCallback=null},getNavigation(){return {locus:env.locus||'all',chromosome:env.locus&&env.locus!=='all'?env.locus.split(':')[0]:'all',chromosomes:[{name:'chr1',length:1000000},{name:'X',length:100000}],canBack:!!env.locus,canZoom:!!env.locus&&env.locus!=='all',wholeGenome:!env.locus||env.locus==='all'}},onNavigation(callback){navigationCallback=callback;callback(this.getNavigation());return()=>{navigationCallback=null}},async wholeGenome(){await this.search('all')},async back(){await this.search('chr1:100-200')},async zoomIn(){await this.search('chr1:125-175')},async zoomOut(){await this.search('chr1:50-250')},setLanguage(){},resize(){},async mount(node,config){env.viewer={node,config}},async search(locus){env.locus=locus;navigationCallback?.(this.getNavigation())},async exportSession(){return {locus:'chr1:100-200',tracks:[]}}}};env.window=env;
 vm.createContext(env);
-const browserScripts = [...fs.readFileSync(path.join(web,'index.html'),'utf8').matchAll(/<script src="([^"]+)"/g)]
-  .map(match => match[1]).filter(file => !file.startsWith('vendor/') && !['igv-view.js','report-igv.js','reports.js'].includes(file));
-for (const file of browserScripts) {
+const htmlSource = fs.readFileSync(path.join(web,'index.html'),'utf8');
+const localScripts = [...htmlSource.matchAll(/<script src="([^"]+)"/g)]
+  .map(match => match[1]).filter(file => !file.startsWith('vendor/'));
+const mockedScripts = ['igv-view.js','report-igv.js','reports.js'];
+for (const file of localScripts) {
   assert.match(file, /^[a-z0-9-]+\.js$/);
+  if (mockedScripts.includes(file)) continue;
   vm.runInContext(fs.readFileSync(path.join(web, file), 'utf8'), env, {filename: file});
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(condition,label)=>{assert(condition,label);checks.push(label)};
+function checkTranslations(app) {
+  const {strings, fields} = env.NewPatI18n;
+  const placeholders = text => (text.match(/\{\w+\}/g) || []).sort();
+  for (const [name, entries] of Object.entries({strings, fields})) {
+    for (const [key, pair] of Object.entries(entries)) {
+      check(Array.isArray(pair) && pair.length === 2 && pair.every(s => typeof s === 'string' && s.trim()),
+            'Nonempty Italian and English labels for ' + name + '.' + key);
+      assert.deepEqual(placeholders(pair[0]), placeholders(pair[1]), 'Placeholders for ' + name + '.' + key);
+    }
+  }
+  for (const [,key] of htmlSource.matchAll(/data-text="([^"]+)"/g)) {
+    assert(Object.hasOwn(strings, key), 'Missing translation for the interface element ' + key);
+  }
+  for (const script of localScripts) {
+    const source = fs.readFileSync(path.join(web, script), 'utf8');
+    check(!source.includes('window.open('), 'Stays in the desktop window: ' + script);
+    for (const [,key] of source.matchAll(/\bt\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+      assert(Object.hasOwn(strings, key), 'Missing translation in ' + script + ': ' + key);
+    }
+  }
+  for (const bit of [1,2,4,8,16,32,64,128,256,512,1024,2048]) {
+    assert(Object.hasOwn(strings, 'readFlag.' + bit), 'Read flag label ' + bit);
+  }
+  const i18n = env.NewPatI18n, original = i18n.language;
+  for (const [language, points, percent, small, eligible] of [
+    ['it', '1,25 punti %', '1,25 %', '1,20000e-7', 'Ammissibile'],
+    ['en', '1.25 percentage points', '1.25 %', '1.20000e-7', 'Eligible'],
+  ]) {
+    i18n.setLanguage(language);
+    for (const unit of ['percentage_points','punti %','percentage points','%']) {
+      const field = {key: 'estimate', value: '0.0125', scale: 100, unit};
+      const expected = unit === '%' ? percent : points;
+      const cell = app.resultCell(field.value, field);
+      check(app.metricValue(field) === expected && cell.includes('>' + expected + '</span>') &&
+            cell.includes('0.0125'), 'Summary and table preserve the original and display unit ' + language + ' ' + unit);
+    }
+    check(app.metricValue({value:'0.00000012'}) === small &&
+          app.resultCell('0.00000012',{key:'estimate'}).includes(small), 'Matching exponential display in ' + language);
+    check(app.resultCell('eligible', {key:'Status'}) === eligible &&
+          app.resultCell('eligible', {key:'Status', values:{eligible:'Recorded'}}) === 'Recorded' &&
+          app.resultCell('raw <code>', {key:'Status'}) === 'raw &lt;code&gt;',
+          'Prefer supplied status descriptions and preserve unknown values in ' + language);
+  }
+  i18n.setLanguage(original);
+}
+
 function checkCurveNavigation(markup) {
   const id = /data-curve-chart="([^"]+)"/.exec(markup)[1];
   const count = (markup.match(/data-curve-point="/g) || []).length;
@@ -978,7 +1035,7 @@ async function checkResultReads(app) {
  app.state.igv.tracks[0].path='/sample.cram';app.render();
  check(!element('main').innerHTML.includes('data-key="igv-track.0.index"'),'A CRAM track uses a private CRAI without asking for a sidecar');
  app.state.igv.tracks[0].path=viewedAlignment;app.render();
- const html=fs.readFileSync(path.join(web,'index.html'),'utf8');check(!/(?:src|href)=["']https?:/.test(html),'All frontend scripts/styles packaged offline');check(!fs.readFileSync(path.join(web,'app.js'),'utf8').includes('window.open('),'No external-browser launch in frontend');
+ check(!/(?:src|href)=["']https?:/.test(htmlSource),'All frontend scripts/styles packaged offline');
 
  // A new experiment starts from saved defaults after any previous job outcome.
  const savedPreferences=JSON.parse(JSON.stringify(app.state.preferences)),savedBaseline=JSON.parse(JSON.stringify(app.state.baseline));
@@ -1058,7 +1115,7 @@ async function checkResultReads(app) {
  app.state.igv.tracks=[{path:'/new.bam'}];check(app.renderIgvNavigation().includes('The reference is open'),'Unapplied BAM selection cannot masquerade as loaded reads');
  await app.action('igv-load',{});app.state.igv.navigation={wholeGenome:true};check(app.renderIgvNavigation().includes('under 100,000 bases'),'Loaded alignment at whole-genome scale shows zoom instructions');app.state.igv.navigation={start:1,end:100,wholeGenome:false};check(app.renderIgvNavigation().includes('If no reads appear'),'Narrow region guidance does not invent absent coverage');
  app.state.igv.loadedSources.tracks=[{path:'/sample.CRAM'}];check(!app.renderIgvNavigation().includes('The reference is open'),'CRAM is recognised as an alignment');
- check(html.includes('<title>NewPat</title>')&&element('breadcrumb').textContent.startsWith('NewPat / '),'Visible shell and breadcrumb use the NewPat name');
+ check(htmlSource.includes('<title>NewPat</title>')&&element('breadcrumb').textContent.startsWith('NewPat / '),'Visible shell and breadcrumb use the NewPat name');
  check(Object.values(env.NewPatI18n.strings).every(pair=>pair.every(value=>!value.includes('NIPAT'))),'All UI translations use the new product name');
  app.state.run={...run,version:'0.8.99'};app.state.runTab='provenance';check(app.renderRun().includes('Application version</dt><dd>0.8.99'),'Historical provenance keeps its recorded version without assigning a new historical brand');
  // Interactive scientific curves use original rows, offline, with mouse and keyboard details.
@@ -1143,7 +1200,7 @@ async function checkResultReads(app) {
  check(app.state.draft===wizard&&app.state.step===2&&!app.renderNew().includes('data-execution="dnp_block_mib|draft"'),'Returning to the wizard preserves its SNP draft and omits inapplicable DNP-only execution settings');
  await app.action('page-back',{});check(app.state.step===1&&app.state.draft.name==='Draft to keep','Back within the wizard keeps sample inputs intact');
  await checkResultReads(app);
- for(const [key,pair] of Object.entries(env.NewPatI18n.strings))check(pair.length===2&&pair.every(x=>typeof x==='string'&&x.length),'Translation pair '+key);
+ checkTranslations(app);
  const listBeforeFailure=handlers['runs.list'];handlers['runs.list']=()=>{throw new Error('Archive unavailable')};await app.boot();check(!document.documentElement.dataset.newpatReady&&element('main').innerHTML.includes('Impossibile caricare'),'Failed initial archive load cannot report native app readiness');handlers['runs.list']=listBeforeFailure;await app.boot();check(document.documentElement.dataset.newpatReady==='true','Retry bootstrap restores readiness only after successful render');
  await app.navigate('environment');
  for(const lang of ['it','en']){

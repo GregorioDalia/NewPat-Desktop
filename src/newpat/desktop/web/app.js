@@ -653,7 +653,17 @@ function parameterRows(module,scope='draft',readonly=false,all=false){
   }).join('')}</section>`;
  }).join('');
 }
-function flagsEditor(module,value,scope){const flags=[[4,'Non allineate','Unmapped'],[8,'Compagno non allineato','Unmapped mate'],[256,'Allineamenti secondari','Secondary alignments'],[512,'Controllo qualità non superato','Failed quality control'],[1024,'Duplicati','Duplicates'],[2048,'Allineamenti supplementari','Supplementary alignments']];return `<details class="disclosure"><summary>${L.field('excluded_flags')}</summary><div class="details-body flags">${flags.map(([bit,it,en])=>`<label><input type="checkbox" data-flag="${module}|${bit}|${scope}" ${(Number(value)&bit)?'checked':''}>${esc(L.language==='en'?en:it)}</label>`).join('')}</div></details>`}
+const readFlags=[1,2,4,8,16,32,64,128,256,512,1024,2048];
+function flagLabel(bit){return t('readFlag.'+bit)}
+function flagsEditor(module,value,scope){
+ const editable=[4,8,256,512,1024,2048];
+ const options=editable.map(bit=>{
+  const checked=(Number(value)&bit)?'checked':'';
+  return `<label><input type="checkbox" data-flag="${module}|${bit}|${scope}" ${checked}>${esc(flagLabel(bit))}</label>`;
+ });
+ return `<details class="disclosure"><summary>${L.field('excluded_flags')}</summary>`+
+  `<div class="details-body flags">${options.join('')}</div></details>`;
+}
 function resourceFields(){
  const max=state.boot.execution_maxima;
  return [
@@ -1035,13 +1045,41 @@ function updateActivity(){
  return true;
 }
 function entryLabel(entry){return (entry.label||entry.sample_label||entry.family_id||t('summary'))+(entry.analysis?' · '+choiceLabel(entry.analysis):'')+(entry.cutoff?' · '+entry.cutoff:'')}
-function metricValue(metric){if(metric.available===false||absent(metric.value))return t('notAvailable');const n=number(metric.value);if(n===null)return esc(metric.value);const v=n*(metric.scale??1);const value=v!==0&&(Math.abs(v)<.00001||Math.abs(v)>=1e7)?v.toExponential(5).replace('.',L.language==='it'?',':'.'):format(v,6);return value+(metric.unit==='%'?' %':['percentage_points','punti %','percentage points'].includes(metric.unit)?(L.language==='it'?' punti %':' percentage points'):'')}
+function displayMeasurement(n,{scale,unit}){
+ const value=n*(scale??1);
+ const exponential=value!==0&&(Math.abs(value)<.00001||Math.abs(value)>=1e7);
+ const text=exponential?value.toExponential(5).replace('.',L.language==='it'?',':'.'):format(value,6);
+ if(unit==='%')return text+' %';
+ if(['percentage_points','punti %','percentage points'].includes(unit))return text+' '+t('percentagePoints');
+ return text;
+}
+function metricValue(metric){
+ if(metric.available===false||absent(metric.value))return t('notAvailable');
+ const n=number(metric.value);
+ return n===null?esc(metric.value):displayMeasurement(n,metric);
+}
 const genotypeLabels={'0/0':'homozygousReference','0/1':'heterozygousCall','1/1':'homozygousAlternate'};
 function genotypeCell(value,expanded){
  const label=t(genotypeLabels[value]);
  return `<span class="locus-genotype" title="${esc(label)}">${esc(value)}</span>${expanded?' '+esc(label):''}`;
 }
-function resultCell(value,column,expanded=false){if(value==='NA'&&column.values?.NA)return esc(column.values.NA);if(absent(value))return `<span class="muted">${t('notAvailable')}</span>`;const key=column.key;if((key==='GT'||key.startsWith('GT_'))&&Object.hasOwn(genotypeLabels,value))return genotypeCell(value,expanded);if(/^(chr|chrom|chromosome|pos|pos1|pos2|start|end|id|sample_id|family_id)$/i.test(key))return esc(value);if(column.values&&column.values[value])return esc(column.values[value]);if(value==='TRUE'||value==='FALSE')return t(value==='TRUE'?'yes':'no');if(key==='Analysis')return esc(choiceLabel(value));if(key==='Status'){const names={eligible:['Ammissibile','Eligible'],mother_child_incompatible:['Incompatibilità madre–figlio','Mother–child incompatibility'],mother_not_homozygous:['Madre non omozigote','Mother not homozygous'],insufficient_child_support:['Letture del figlio insufficienti','Insufficient child reads'],quality_filter:['Filtro di qualità non superato','Quality filter not passed'],father_unassigned:['Genotipo paterno non assegnato','Father genotype unassigned']};return esc(names[value]?.[L.language==='en'?1:0]||value)}if(number(value)!==null){const n=Number(value)*(column.scale??1);const display=n!==0&&(Math.abs(n)<.00001||Math.abs(n)>=1e7)?n.toExponential(5).replace('.',L.language==='it'?',':'.'):format(n,6);return `<span title="${esc(t('originalValue')+': '+value)}">${esc(display)}${column.unit==='%'?' %':['percentage_points','punti %','percentage points'].includes(column.unit)?(L.language==='it'?' punti %':' percentage points'):''}</span>`}return esc(value)}
+function resultCell(value,column,expanded=false){
+ if(value==='NA'&&column.values?.NA)return esc(column.values.NA);
+ if(absent(value))return `<span class="muted">${t('notAvailable')}</span>`;
+ const key=column.key;
+ if((key==='GT'||key.startsWith('GT_'))&&Object.hasOwn(genotypeLabels,value))return genotypeCell(value,expanded);
+ if(/^(chr|chrom|chromosome|pos|pos1|pos2|start|end|id|sample_id|family_id)$/i.test(key))return esc(value);
+ if(column.values&&Object.hasOwn(column.values,value)&&column.values[value])return esc(column.values[value]);
+ if(value==='TRUE'||value==='FALSE')return t(value==='TRUE'?'yes':'no');
+ if(key==='Analysis')return esc(choiceLabel(value));
+ if(key==='Status'){
+  const label='siteStatus.'+value;
+  return esc(Object.hasOwn(L.strings,label)?t(label):value);
+ }
+ const n=number(value);
+ if(n===null)return esc(value);
+ return `<span title="${esc(t('originalValue')+': '+value)}">${esc(displayMeasurement(n,column))}</span>`;
+}
 function metrics(entries){return `<div class="metrics">${entries.map(m=>{const v=metricValue(m);return `<div class="metric"><span>${esc(m.label)}</span><strong class="${v.length>18?'long':''}" title="${esc(absent(m.raw_value)?m.value??'':m.raw_value)}">${v}</strong>${m.description?`<small>${esc(m.description)}</small>`:''}</div>`}).join('')}</div>`}
 function genotypeBars(entry){const counts=entry.genotype_counts;if(!counts)return '';const max=Math.max(1,...Object.values(counts));return `<section class="section-gap"><h3>${t('genotypeDistribution')}</h3><div class="genotype-bars">${['0/0','0/1','1/1','unassigned'].map(key=>`<div><span>${key==='unassigned'?t('unassigned'):key}</span><div class="bar-track"><span style="width:${(counts[key]||0)/max*100}%"></span></div><b>${format(counts[key]||0,0)}</b></div>`).join('')}</div></section>`}
 function resultHelp(){return `<details class="disclosure"><summary>${t('resultHelpTitle')}</summary><div class="details-body"><p>${t('resultHelp')}</p></div></details>`}
@@ -1102,7 +1140,7 @@ function renderResultsSummary(){
   const entries=group.entries||[],warnings=group.warnings||[];
   const available=entries.length||(!warnings.length&&(group.files||[]).some(file=>['table','pdf'].includes(file.kind)));
   const title=moduleName(group.module)+(group.module.endsWith('-call')?'':' · '+group.marker);
-  const status=group.status==='pending'?(L.language==='it'?'In attesa':'Pending'):t(group.status||'planned');
+  const status=t(group.status||'planned');
   const previews=entries.slice(0,3).map(entry=>outcomePanel(entry,true)).join('');
   const more=previews&&(entries.length>3||group.summary_truncated)?`<small>${t('moreResultsInModule')}</small>`:'';
   const notices=warnings.map(w=>notice(typeof w==='string'?w:w.message,'warning')).join('');
@@ -1125,16 +1163,22 @@ function tableView(table,{compact=false,all=state.allColumns}={}){if(!table)retu
 function renderCurve(table){
  return resultCurves.renderCurve(table,state.curveModes,state.curvePages);
 }
-function renderFiles(files=state.files,includeCopies=false){const shown=files.filter(file=>includeCopies||file.canonical!==false),copies=includeCopies?[]:files.filter(file=>file.canonical===false);return `<div class="file-list">${shown.map(f=>`<article class="file-row"><span class="file-icon">${esc(f.kind==='table'?f.name.split('.').pop().toUpperCase():f.kind.toUpperCase())}</span><div><b>${esc(f.label||f.name)}</b><small>${esc([moduleName(f.module),f.marker,f.sample_label,f.family_label,f.analysis?choiceLabel(f.analysis):''].filter(Boolean).join(' · '))} · ${format(f.size_bytes/1024,1)} KB</small><details class="file-name"><summary>${t('fileName')}</summary>${esc(f.relative_path||f.name)}</details></div><div class="actions">${['table','pdf'].includes(f.kind)?button(t('open'),'open-file',{id:f.id},'small','file'):''}${button(t('download'),'export-file',{id:f.id},'small quiet','download')}</div></article>`).join('')||(copies.length?'':empty(t('noResults')))}</div>${copies.length?`<details class="disclosure"><summary>${L.language==='it'?'Copie di presentazione con i nomi dei campioni':'Presentation copies with sample names'} · ${copies.length}</summary><div class="details-body">${renderFiles(copies,true)}</div></details>`:''}`}
+function renderFiles(files=state.files,includeCopies=false){const shown=files.filter(file=>includeCopies||file.canonical!==false),copies=includeCopies?[]:files.filter(file=>file.canonical===false);return `<div class="file-list">${shown.map(f=>`<article class="file-row"><span class="file-icon">${esc(f.kind==='table'?f.name.split('.').pop().toUpperCase():f.kind.toUpperCase())}</span><div><b>${esc(f.label||f.name)}</b><small>${esc([moduleName(f.module),f.marker,f.sample_label,f.family_label,f.analysis?choiceLabel(f.analysis):''].filter(Boolean).join(' · '))} · ${format(f.size_bytes/1024,1)} KB</small><details class="file-name"><summary>${t('fileName')}</summary>${esc(f.relative_path||f.name)}</details></div><div class="actions">${['table','pdf'].includes(f.kind)?button(t('open'),'open-file',{id:f.id},'small','file'):''}${button(t('download'),'export-file',{id:f.id},'small quiet','download')}</div></article>`).join('')||(copies.length?'':empty(t('noResults')))}</div>${copies.length?`<details class="disclosure"><summary>${t('presentationCopies')} · ${copies.length}</summary><div class="details-body">${renderFiles(copies,true)}</div></details>`:''}`}
 function resultRowDetails(row,columns){const groups=[['',columns.filter(c=>!/_mother$|_father$|_child$/.test(c.key))],...[['mother','mother'],['father','father'],['child','child']].map(([key,label])=>[t(key==='child'&&Object.hasOwn(row,'Include_homozygous_child')?'presumedFetus':label),columns.filter(c=>c.key.endsWith('_'+key))])];return groups.filter(([,cols])=>cols.length).map(([name,cols])=>`${name?`<h3 class="section-gap">${name}</h3>`:''}<dl class="detail-values">${cols.map(c=>`<div><dt>${esc(c.label)}</dt><dd>${resultCell(row[c.key],c,true)}${number(row[c.key])!==null?`<small>${t('originalValue')}: ${esc(row[c.key])}</small>`:''}${c.description?`<small>${esc(c.description)}</small>`:''}</dd></div>`).join('')}</dl>`).join('')}
-function renderModule(){const group=currentGroup();if(!group)return empty(t('noResults'));const entry=currentEntry();return `<div class="toolbar">${select(t('markers'),'result-marker',(state.overview.modules||[]).filter(g=>g.module===group.module).map(g=>[g.module+'|'+g.marker,g.marker]),state.module,'data-result="module"')}${group.entries.length?select(group.module==='contamination'||group.module==='fetal-sex'||group.module.endsWith('-call')?t('sample'):t('family'),'result-entry',group.entries.map((e,i)=>[String(i),entryLabel(e)]),String(state.entry),'data-result="entry"'):''}${entry?reportButton():''}</div>${group.warnings?.map(w=>notice(typeof w==='string'?w:w.message,'warning')).join('')||''}${entry?`${outcomePanel(entry)||metrics(entry.metrics||[])}${genotypeBars(entry)}${entry.row?`<details class="disclosure"><summary>${t('summary')}</summary><div class="details-body">${resultRowDetails(entry.row,Object.keys(entry.row).map(key=>group.summary_columns?.[key]||{key,label:resultFieldLabel(key)}))}</div></details>`:''}${state.curves.map(renderCurve).join('')}${state.table?`<div class="section-title"><h3>${t('siteDetails')}</h3>${button(t('download'),'export-file',{id:state.table.file.id},'small','download')}</div><div class="toolbar"><input id="site-search" class="input stretch" aria-label="${t('search')}" placeholder="${t('siteSearch')}" data-search="table" value="${esc(state.tableSearch)}"><label class="check-row"><input type="checkbox" data-field="allColumns" ${state.allColumns?'checked':''}><span>${t('allColumns')}</span></label></div>${tableView(state.table)}`:''}${group.matrix_file_ids?.length?`<details class="disclosure"><summary>${L.language==='it'?'Confronta i genotipi dei campioni':'Compare sample genotypes'}</summary><div class="details-body">${group.matrix_file_ids.map(id=>button(t('open'),'open-file',{id},'small','file')).join('')}</div></details>`:''}`:empty(t('noResults'))}<details class="disclosure"><summary>${t('originals')}</summary><div class="details-body">${renderFiles(group.files||[])}</div></details>${resultHelp()}`}
-function resultFieldLabel(key){const fieldMap={Pair:['Coppia','Pair'],Trio:['Trio','Trio'],Marker_type:[t('markers'),t('markers')],Analysis:[t('phaseSelection'),t('phaseSelection')],CPI:['Indice di paternità combinato','Combined Paternity Index'],Log10_CPI:['log₁₀(CPI)','log₁₀(CPI)'],Log10_CPI_medianFF:['log₁₀(CPI) alla soglia mediana, prima dell’arrotondamento','log₁₀(CPI) at the median threshold, before rounding'],CPI_medianFF:['log₁₀(CPI) alla soglia mediana di letture fetali','log₁₀(CPI) at the median fetal read threshold'],Median_fetal_fraction_percent:['Frazione fetale mediana (%)','Median fetal fraction (%)'],Median_fetal_fraction_raw:['Frazione fetale mediana (proporzione)','Median fetal fraction (proportion)'],N_sites_mother:['Siti informativi materni','Maternal informative sites'],N_sites_father:['Siti paterni candidati','Paternal candidate sites'],paternal_used_at_median:['Siti paterni usati per il CPI alla soglia mediana','Paternal sites used for CPI at the median threshold'],Min_logCPI:['Minimo log₁₀(CPI)','Minimum log₁₀(CPI)'],Max_logCPI:['Massimo log₁₀(CPI)','Maximum log₁₀(CPI)'],Mean_logCPI:['Media log₁₀(CPI)','Mean log₁₀(CPI)'],Median_logCPI:['Mediana log₁₀(CPI)','Median log₁₀(CPI)'],Error_constant:['Probabilità di errore','Error probability'],Min_fetal_reads:[L.field('min_fetal_reads'),L.field('min_fetal_reads')],Min_child_reads:[L.field('min_child_reads'),L.field('min_child_reads')],N_sites:['Siti inclusi','Included sites'],N_heterozygous_child_sites:['Siti con figlio eterozigote','Heterozygous child sites'],N_homozygous_child:['Siti con figlio omozigote','Homozygous child sites'],Matching_sites:['Siti compatibili con il padre','Sites matching the father'],Mismatching_sites:['Siti incompatibili con il padre','Sites mismatching the father'],individuo:[t('sample'),t('sample')],informative_sites:['Siti informativi','Informative sites'],mean_contamination:['Contaminazione media (proporzione)','Mean contamination (proportion)'],sd_contamination:['Deviazione standard (proporzione)','Standard deviation (proportion)'],Cutoff:['Pannello di selezione','Selection panel']};return fieldMap[key]?.[L.language==='en'?1:0]||L.field(key)}
+function renderModule(){const group=currentGroup();if(!group)return empty(t('noResults'));const entry=currentEntry();return `<div class="toolbar">${select(t('markers'),'result-marker',(state.overview.modules||[]).filter(g=>g.module===group.module).map(g=>[g.module+'|'+g.marker,g.marker]),state.module,'data-result="module"')}${group.entries.length?select(group.module==='contamination'||group.module==='fetal-sex'||group.module.endsWith('-call')?t('sample'):t('family'),'result-entry',group.entries.map((e,i)=>[String(i),entryLabel(e)]),String(state.entry),'data-result="entry"'):''}${entry?reportButton():''}</div>${group.warnings?.map(w=>notice(typeof w==='string'?w:w.message,'warning')).join('')||''}${entry?`${outcomePanel(entry)||metrics(entry.metrics||[])}${genotypeBars(entry)}${entry.row?`<details class="disclosure"><summary>${t('summary')}</summary><div class="details-body">${resultRowDetails(entry.row,Object.keys(entry.row).map(key=>group.summary_columns?.[key]||{key,label:resultFieldLabel(key)}))}</div></details>`:''}${state.curves.map(renderCurve).join('')}${state.table?`<div class="section-title"><h3>${t('siteDetails')}</h3>${button(t('download'),'export-file',{id:state.table.file.id},'small','download')}</div><div class="toolbar"><input id="site-search" class="input stretch" aria-label="${t('search')}" placeholder="${t('siteSearch')}" data-search="table" value="${esc(state.tableSearch)}"><label class="check-row"><input type="checkbox" data-field="allColumns" ${state.allColumns?'checked':''}><span>${t('allColumns')}</span></label></div>${tableView(state.table)}`:''}${group.matrix_file_ids?.length?`<details class="disclosure"><summary>${t('compareGenotypes')}</summary><div class="details-body">${group.matrix_file_ids.map(id=>button(t('open'),'open-file',{id},'small','file')).join('')}</div></details>`:''}`:empty(t('noResults'))}<details class="disclosure"><summary>${t('originals')}</summary><div class="details-body">${renderFiles(group.files||[])}</div></details>${resultHelp()}`}
+function resultFieldLabel(key){
+ if(key==='Marker_type')return t('markers');
+ if(key==='Analysis')return t('phaseSelection');
+ if(key==='individuo')return t('sample');
+ if(key==='Min_fetal_reads'||key==='Min_child_reads')return L.field(key.toLowerCase());
+ const label='resultField.'+key;
+ return Object.hasOwn(L.strings,label)?t(label):L.field(key);
+}
 function renderRun(){const run=state.run,groups=state.overview?.modules||[];let content='';if(state.runTab==='results'){content=`<div class="module-tabs" role="tablist"><button role="tab" aria-selected="${!state.module}" class="${!state.module?'active':''}" data-action="result-module" data-module="">${t('summary')}</button>${[...new Set(groups.map(g=>g.module))].map(module=>`<button role="tab" aria-selected="${currentGroup()?.module===module}" class="${currentGroup()?.module===module?'active':''}" data-action="result-module" data-module="${esc(groups.find(g=>g.module===module).module+'|'+groups.find(g=>g.module===module).marker)}">${module.endsWith('-call')?module.startsWith('dnp')?'DNP':'SNP':moduleName(module)}</button>`).join('')}<button role="tab" aria-selected="${state.module==='files'}" class="${state.module==='files'?'active':''}" data-action="result-module" data-module="files">${t('files')}</button></div><div class="results-body">${state.module==='files'?`<div class="section-title"><h2>${t('files')}</h2>${button(t('downloadAll'),'export-run',{},'','download')}</div>`+renderFiles():state.module?renderModule():renderResultsSummary()}</div>`}else if(state.runTab==='samples'){content=`<div class="table-scroll"><table class="table"><thead><tr><th>${t('sampleName')}</th><th>${t('sampleFile')}</th></tr></thead><tbody>${run.samples.map(s=>`<tr><td>${esc(s.label||s.id)}</td><td>${esc(s.filename)}<details class="file-name"><summary>${t('details')}</summary>${esc(s.path||'')}</details></td></tr>`).join('')}</tbody></table></div>`}else if(state.runTab==='parameters'){content=renderArchivedSettings(run)}else{content=`<div class="panel-body"><dl class="review-list"><dt>${t('status')}</dt><dd>${runBadge(run)}</dd><dt>${t('date')}</dt><dd>${date(run.started_at)} → ${date(run.finished_at)}</dd><dt>${t('applicationVersion')}</dt><dd>${esc(run.version||'—')}</dd></dl>${experimentErrorMarkup(run)}${(run.warnings||[]).filter(w=>w.code!=='archive.integrity').map(w=>notice(w.message||w.reason||JSON.stringify(w),'warning')).join('')}<details class="disclosure"><summary>${t('files')}</summary><div class="details-body">${renderFiles(state.files.filter(f=>!f.module))}</div></details></div>`}return heading(run.name||run.id,'',button(t('rerun'),'reuse-run',{},'','play')+button(t('openRunDirectory'),'open-run-directory',{id:run.id},'','archive')+button(t('exportDiagnostics'),'export-diagnostics',{id:run.id},'','download')+(run.has_igv_inputs?button(t('viewInIgv'),'run-igv',{},'','igv'):'')+(run.can_remove===true?button(t('removeFromList'),'remove-run',{id:run.id},'quiet','close'):''),t('archive'))+`<div class="meta-row"><span>${date(run.started_at)}</span><span>${esc(run.markers.join(' / '))}</span><span>${runSampleCount(run)} ${t(runSampleCount(run)===1?'sample':'samples').toLowerCase()}</span>${badge(run.status)}</div>${run.status!=='succeeded'?notice(t('partialResults'),'warning'):''}${run.status_note?notice(run.status_note,'warning'):''}${(run.warnings||[]).filter(w=>w.code==='archive.integrity').map(w=>notice(w.message,w.pending?'info':'error')).join('')}${dnpAcquisitionMarkup(run.dnp_acquisitions,true,run.dnp_worker_reductions)}<section class="panel section-gap"><div class="tabs" role="tablist">${[['results','results'],['samples','samples'],['parameters','usedSettings'],['provenance','provenance']].map(([value,key])=>`<button class="tab ${state.runTab===value?'active':''}" role="tab" aria-selected="${state.runTab===value}" data-action="run-tab" data-tab="${value}">${t(key)}</button>`).join('')}</div>${content}</section><div class="section-title"><div><h3>${t('newFromSettings')}</h3><p class="help">${t('rerunHelp')}</p></div>${button(t('rerun'),'reuse-run',{},'','play')}</div>`}
 function archivedFlagNames(value){
  if(!Number.isSafeInteger(Number(value))||Number(value)<0)return displayValue(value);
- const flags=[[1,'Letture appaiate','Paired reads'],[2,'Coppie corrette','Proper pairs'],[4,'Non allineate','Unmapped'],[8,'Compagno non allineato','Unmapped mate'],[16,'Filamento inverso','Reverse strand'],[32,'Compagno sul filamento inverso','Mate on reverse strand'],[64,'Prima lettura della coppia','First read in pair'],[128,'Seconda lettura della coppia','Second read in pair'],[256,'Allineamenti secondari','Secondary alignments'],[512,'Controllo qualità non superato','Failed quality control'],[1024,'Duplicati','Duplicates'],[2048,'Allineamenti supplementari','Supplementary alignments']];
- const selected=flags.filter(([bit])=>(Number(value)&bit)!==0).map(([,it,en])=>L.language==='en'?en:it);
- if(Number(value)>4095)selected.push((L.language==='it'?'Altre categorie':'Additional categories')+': '+value);
+ const selected=readFlags.filter(bit=>(Number(value)&bit)!==0).map(flagLabel);
+ if(Number(value)>4095)selected.push(t('additionalCategories')+': '+value);
  return selected.join(' · ')||t('emptyValue')
 }
 function renderArchivedSettings(run){
@@ -1156,7 +1200,7 @@ function renderArchivedSettings(run){
   const label=executionLabels[key]?t(executionLabels[key]):L.field(key),rendered=value===null?t('automatic'):value==='auto'?t('automatic'):value==='serial'?t('serial'):key==='input_hashes'&&value==='full'?t('fullHashes'):displayValue(value);
   return `<div><dt>${esc(label)}</dt><dd>${esc(rendered)}</dd></div>`
  }).join('');
- const provenance=L.language==='it'?'Valori registrati per questo esperimento, conservati in sola lettura.':'Recorded values for this experiment, preserved as read only.';
+ const provenance=t('recordedSettings');
  const reviewTargets=Object.entries(run.locus_reviews||{}).flatMap(([step,reviews])=>Object.keys(reviews).map(sample=>{
   const analysis=run.steps.find(s=>s.id===step),row=run.samples.find(s=>s.id===sample);
   return {step,sample,module:analysis?.module||step,marker:analysis?.marker,biological_id:row?.biological_id||sample,
@@ -1252,7 +1296,38 @@ function renderIGV(){
  const header=`<div class="page-heading"><div><div class="igv-title"><h1>${esc(t('igv'))}</h1><button type="button" class="button igv-info" data-action="igv-about" title="${infoLabel}" aria-label="${infoLabel}">${icon('info')}</button></div><p>${esc(t('igvHelp'))}</p></div></div>`;
  return header+(v.reference?.historical_identity_incomplete?notice(t('historicalReferenceUnverified'),'warning'):'')+`<details class="panel igv-sources" ${v.loaded?'':'open'}><summary>${t('igvFiles')}${v.loaded?` · ${esc(basename(loaded?.reference?.fasta))} · ${loaded?.tracks?.length||0} ${t('tracks').toLowerCase()}`:''}</summary><div class="panel-body"><h2>${t('igvReferenceStep')}</h2><p class="help section-gap">${t('igvReferenceHelp')}</p>${renderReferencePicker('igv')}<div class="section-title"><h2>${t('igvTracksStep')}</h2>${button(t('addTrack'),'igv-add-track',{},'small','plus')}</div><p class="help">${t('igvTrackHelp')}</p>${v.tracks.map((track,i)=>`<div class="igv-track">${input(t('name'),'track-name-'+i,track.name,`data-track-name="${i}"`)}${fileField(t('alignment'),`igv-track.${i}.path`,track.path,'alignment')}${/\.(?:bam|cram)$/i.test(track.path||'')?'':fileField(t('annotationIndex'),`igv-track.${i}.index`,track.index,'tabix')}${button(t('removeTrack'),'igv-remove-track',{index:i},'quiet small','close')}</div>`).join('')}<div class="actions section-gap">${openViewer}<span class="help">${t('igvMissing')}</span></div></div></details>${dirty?notice(t('igvUnapplied'),'warning'):''}<section id="igv-navigation" class="panel igv-navigation section-gap" aria-label="${t('igvNavigation')}">${renderIgvNavigation()}</section><div id="igv-container" class="igv-container section-gap">${empty(t('igvNotLoaded'))}</div>`;
 }
-function render(){if(!state.boot)return;resultCurves.reset();const existingIgv=state.view==='igv'&&state.igv.loaded?$('igv-container'):null;renderGeneration++;$('navigation').innerHTML=nav.map((key,i)=>`${i===5?'<div class="nav-divider"></div>':''}<button class="nav-button ${state.view===key?'active':''}" data-action="navigate" data-view="${key}" ${state.view===key?'aria-current="page"':''}>${icon(key)}<span>${t(key)}</span></button>`).join('');$('breadcrumb').textContent='NewPat / '+t(state.view);$('page-back').hidden=state.view==='home';$('version').textContent=state.boot.version;$('language-'+L.language).checked=true;document.querySelectorAll('[data-text]').forEach(el=>el.textContent=t(el.dataset.text));$('job-indicator').textContent=activityIndicator(state.jobs);$('main').innerHTML=({home:renderHome,new:renderNew,archive:renderArchive,activity:renderActivity,catalog:renderCatalog,settings:renderPreferences,environment:renderEnvironment,igv:renderIGV}[state.view]||renderHome)();if(existingIgv){$('igv-container').replaceWith(existingIgv);window.NewPatIGV?.resize?.()}}
+function renderNavigation(){
+ const navigation=$('navigation');
+ navigation.setAttribute('aria-label',t('mainNavigation'));
+ navigation.innerHTML=nav.map((key,i)=>{
+  const current=state.view===key;
+  const divider=i===5?'<div class="nav-divider"></div>':'';
+  return divider+`<button class="nav-button ${current?'active':''}" data-action="navigate" data-view="${key}" `+
+   `${current?'aria-current="page"':''}>${icon(key)}<span>${t(key)}</span></button>`;
+ }).join('');
+ $('breadcrumb').textContent='NewPat / '+t(state.view);
+ $('page-back').hidden=state.view==='home';
+ $('version').textContent=state.boot.version;
+ $('language-'+L.language).checked=true;
+ document.querySelectorAll('[data-text]').forEach(el=>el.textContent=t(el.dataset.text));
+ $('job-indicator').textContent=activityIndicator(state.jobs);
+}
+function render(){
+ if(!state.boot)return;
+ resultCurves.reset();
+ const existingIgv=state.view==='igv'&&state.igv.loaded?$('igv-container'):null;
+ renderGeneration++;
+ renderNavigation();
+ const views={
+  home:renderHome,new:renderNew,archive:renderArchive,activity:renderActivity,
+  catalog:renderCatalog,settings:renderPreferences,environment:renderEnvironment,igv:renderIGV,
+ };
+ $('main').innerHTML=(views[state.view]||renderHome)();
+ if(existingIgv){
+  $('igv-container').replaceWith(existingIgv);
+  window.NewPatIGV?.resize?.();
+ }
+}
 function refreshPreservingInput(id){const inputElement=$(id),start=inputElement?.selectionStart,value=inputElement?.value;render();const next=$(id);if(next){next.focus();if(typeof start==='number'&&next.setSelectionRange)next.setSelectionRange(start,start)}}
 function humanError(error){if(error?.localized)return error.message;let message=String(error?.message||error||t('operationError'));message=message.replace(/(Ref_f\.pop|Alt_f\.pop) deve essere finita tra 0 e 1\./g,(_,column)=>column+' '+t('frequencyError'));message=message.replace(/--(dnp|snp)-(contamination-panel|cpi-cutoffs|cpin-panel|popfreq|panel)/g,(_,marker,kind)=>({panel:t('panel'),popfreq:t('population'),'contamination-panel':t('contaminationPanel'),'cpi-cutoffs':t('cpiPanels'),'cpin-panel':t('cpinPanel')}[kind]+' '+marker.toUpperCase()));for(const key of Object.keys(L.fields).sort((a,b)=>b.length-a.length))message=message.replaceAll(key,L.field(key));message=message.replace(/\b(dnp-call|snp-call|contamination|cpin|cpi)\b/g,module=>moduleName(module));return message}
 function showError(error){const message=humanError(error);if(state.view==='new'){state.error=message;render()}else toast(message)}

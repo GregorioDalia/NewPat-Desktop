@@ -7,6 +7,8 @@ NewPat runs on the user's computer. The Python client owns the desktop interface
 | Component | Responsibility |
 | --- | --- |
 | `src/newpat/desktop/` | Desktop windows, local interface, experiments, results and IGV. |
+| `src/newpat/desktop/web/result-session.js` | Track the selected result within one window and discard stale reads. A refresh matches the recorded identifiers within the module and marker group. An ambiguous or missing match returns the user to the overview. |
+| `src/newpat/desktop/web/result-curves.js` | Draw the recorded CPI points locally. A combined plot uses one scale across pages. Each rendered plot has one keyboard tab stop and releases its point references on the next render. |
 | `src/newpat/desktop/results.py`, `result_files.py`, `result_fields.py`, `result_summaries.py` | Open an archive, scope file access to the run, describe columns and assemble summaries. The overview resolves family IDs and sample aliases within each step and checks recorded digests on each request. |
 | `src/newpat/desktop/jobs.py`, `src/newpat/desktop/admission.py`, `src/newpat_scientific/desktop_scheduling.py` | Queue submissions across desktop sessions and reserve CPU and memory for each admitted experiment until it finishes. |
 | `src/newpat/cli.py`, `wizard.py` | Commands, menu, input selection and confirmation. |

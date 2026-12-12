@@ -223,9 +223,15 @@ class BrowserProbe:
 
 
 def verify_language_controls(page, probe, service, check):
+    def check_navigation(label, shortcut):
+        check(page.get_by_role("navigation", name=label, exact=True).count() == 1
+              and page.get_by_role("link", name=shortcut, exact=True).get_attribute("href") == "#main",
+              f"Navigation landmark and skip link match the active language ({label})")
+
     italian = page.get_by_role("radio", name="Italiano", exact=True)
     english = page.get_by_role("radio", name="English", exact=True)
     check(italian.is_checked() and not english.is_checked(), "The active Italian flag has an accessible language name")
+    check_navigation("Navigazione principale", "Vai al contenuto")
     flags = page.locator(".language-picker svg")
     check(flags.count() == 2 and all(flag.is_visible() for flag in flags.all()),
           "Both language flags render as graphics")
@@ -236,15 +242,18 @@ def verify_language_controls(page, probe, service, check):
     probe.wait("document.documentElement.lang==='en'")
     check(english.is_checked() and service.ui_get()["language"] == "en",
           "Keyboard language selection persists the English preference in the real service")
+    check_navigation("Main navigation", "Skip to content")
     page.reload()
     probe.wait("document.documentElement.dataset.newpatReady==='true'")
     check(english.is_checked() and page.locator('html').get_attribute("lang") == "en",
           "Restarting the interface restores the saved English flag")
+    check_navigation("Main navigation", "Skip to content")
     english.focus()
     with page.expect_response(lambda r: r.request.method == "POST" and
                               r.request.post_data_json.get("method") == "ui.save"):
         english.press("ArrowLeft")
     probe.wait("document.documentElement.lang==='it'")
+    check_navigation("Navigazione principale", "Vai al contenuto")
 
 
 def verify_single_start(page, probe, service, methods, check):

@@ -12,6 +12,18 @@ Start with one experiment. A researcher selects samples in a desktop window. New
 | 4. Find the calculation | `scientific/vendor/` | Open the R program for the selected analysis. Shared code for preparing inputs, distributing work and collecting outputs lives in `src/newpat_scientific/`. |
 | 5. Read or export the result | [desktop/results.py](../src/newpat/desktop/results.py), [result_summaries.py](../src/newpat/desktop/result_summaries.py) and [analysis_report.py](../src/newpat/desktop/analysis_report.py) | The desktop links each summary row to the files for its step and family. [result_files.py](../src/newpat/desktop/result_files.py) reads archive identities and [result_fields.py](../src/newpat/desktop/result_fields.py) describes values and units. For PDF export, [reports.js](../src/newpat/desktop/web/reports.js) lays out the report. |
 
+### Trace an interaction in the archive
+
+[app.js](../src/newpat/desktop/web/app.js) routes actions and opens file previews. Follow
+[result-session.js](../src/newpat/desktop/web/result-session.js) to see how a window keeps the selected
+sample or family when results arrive out of order. Table filters belong to the selected file.
+[result-curves.js](../src/newpat/desktop/web/result-curves.js) handles plots, paging and keyboard navigation.
+[i18n.js](../src/newpat/desktop/web/i18n.js) supplies the Italian and English labels.
+
+From a source checkout, run `node scripts/test_gui_frontend.cjs` to check navigation, delayed responses and translations.
+The script `scripts/verify_gui_interactions.py` exercises the interface in Chromium
+with the local service and synthetic inputs. The installed desktop client has its own acceptance checks.
+
 ## Where do I look for the science?
 
 The two folders under `scientific/vendor/` record where the programs came from. **DNPcall** came from the DNPcall project. **SNPcall, Contamination, Prenatal CPI, Postnatal CPI and Fetal sex** came from Letizia's NEWPAT project. All six use the same NewPat engine. The files here are the operational copies adapted for NewPat. The [scientific guide](../scientific/README.md) links directly to each R file and identifies its reference implementation.
