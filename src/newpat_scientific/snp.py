@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -331,6 +332,33 @@ def prepare_snp(request: object) -> SnpPreparation:
         "--pileup", str(pileup), "--snplist", str(normalized_panel),
         "--out", str(out_dir / "SNPcall_output.txt"),
     ], generated_pileup if mode == "bam" else None, bam, target_lengths, lengths, reference)
+
+
+def observe_direct_scan(command: list[str], work_dir: Path):
+    """Time the existing mpileup child without starting an extra supervisor."""
+    if command[:2] != ["samtools", "mpileup"]:
+        return None
+    metadata = work_dir / "snp-acquisition.json"
+    started_at, started = time.time(), time.monotonic()
+
+    def finish(process, *, cancelled: bool):
+        finished_at, elapsed = time.time(), time.monotonic() - started
+        outcome = "cancelled" if cancelled else "succeeded" if process.returncode == 0 else "failed"
+        try:
+            document = json.loads(metadata.read_bytes())
+            document["parallel"].update(observed_max_processes=1, measurement="direct-samtools")
+            document["processes"].append({
+                "stage": "mpileup-sequential", "pid": process.pid, "returncode": process.returncode,
+                "started_at_unix": started_at, "finished_at_unix": finished_at,
+                "elapsed_seconds": elapsed, "outcome": outcome,
+            })
+            document["status"] = "completed" if outcome == "succeeded" else outcome
+            pileup_pool._write_json(metadata, document)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            # Optional evidence must never hide cancellation or the command's exit code.
+            print(f"SNP acquisition metrics unavailable: {exc}", file=sys.stderr)
+
+    return finish
 
 
 if __name__ == "__main__":

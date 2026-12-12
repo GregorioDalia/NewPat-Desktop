@@ -1701,10 +1701,10 @@
           {
             "path": "engine/main.py",
             "source_lines": [
-              492,
-              499
+              495,
+              502
             ],
-            "sha256": "1cc03e2b394e5d5dd0d1d2e4c1f35f4de44574af587b806739a782afb9869cd7"
+            "sha256": "6b3764fed66c793d2120accc231811a19b462bf0708f5fcac8ba0d00afedd8d1"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
@@ -2004,7 +2004,7 @@
           420,
           475
         ],
-        "sha256": "47cb371f5f7eaa3521cbeb765e598ad8a2747248778c4b2fb3a31ff4803fd912",
+        "sha256": "49308839c3068be67942cb04560f4de1e119251158754783e908f4159c1a0466",
         "dependencies": [
           {
             "path": "src/newpat_scientific/caller_budget.py",
@@ -2017,10 +2017,10 @@
           {
             "path": "src/newpat_scientific/executor.py",
             "source_lines": [
-              517,
-              674
+              521,
+              678
             ],
-            "sha256": "bc1b2533071149f3c0c840d527f43b8c585f9bf5cc203dbc2e1003c17c898c3d"
+            "sha256": "0c2db35f4b3bd966c53876ddfa17501cdfee90c13d102c4a85b55d247e8db75d"
           },
           {
             "path": "src/newpat/experiments/runner.py",

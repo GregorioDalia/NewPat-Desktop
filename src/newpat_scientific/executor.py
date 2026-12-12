@@ -37,7 +37,7 @@ from newpat_scientific.panels import read_dnp_list, read_position_panel, read_re
 from newpat_scientific.outputs import _artifact, _collect_outputs, _cpi_bindings, _cpin_bindings
 from newpat_scientific.plan import validate_plan
 from newpat_scientific.locus_review import cpi_loci, filter_counts, required_regions
-from newpat_scientific.snp import prepare_snp
+from newpat_scientific.snp import observe_direct_scan, prepare_snp
 from newpat_scientific import progress
 from newpat_scientific.progress import observed_phase as phase
 from newpat_scientific.scratch import dnp_environment, shared_input_indexes
@@ -242,6 +242,7 @@ def _signal_group(process: subprocess.Popen, signum: int) -> None:
 def _run_process(command: list[str], cwd: Path, log_path: Path | None, cancellation: _Cancellation) -> int:
     """Keep R/samtools in one cancellable process group and retain their output."""
     with (log_path.open("xb") if log_path is not None else nullcontext(None)) as output:
+        finish_scan = observe_direct_scan(command, cwd)
         process = subprocess.Popen(
             command, cwd=cwd, stdout=output, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, start_new_session=os.name == "posix",
@@ -270,6 +271,9 @@ def _run_process(command: list[str], cwd: Path, log_path: Path | None, cancellat
             _signal_group(process, signal.SIGKILL if os.name == "posix" else signal.SIGTERM)
             process.wait()
             raise
+        finally:
+            if finish_scan is not None and process.returncode is not None:
+                finish_scan(process, cancelled=cancellation.signum is not None)
 
 
 def _resolve_table(reference: dict, samples: dict, outputs: dict) -> Path:

@@ -214,7 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def run_preparation(command: list[str]) -> int:
+def run_preparation(command: list[str], *, finish_scan=None) -> int:
     """Run samtools with inherited output and forward container stop signals.
 
     Python is PID 1 until it replaces itself with R. Explicit handlers ensure
@@ -242,6 +242,8 @@ def run_preparation(command: list[str]) -> int:
         if received_signal is not None:
             forward(received_signal, None)
         returncode = child.wait()
+        if finish_scan is not None:
+            finish_scan(child, cancelled=received_signal is not None)
         if received_signal is not None:
             return 128 + received_signal
         return returncode if returncode >= 0 else 128 - returncode
@@ -448,7 +450,7 @@ def main(argv: list[str] | None = None) -> int:
                             os.chdir(prepared.working_dir)
                         else:
                             from newpat_scientific.files import require_snp_pileup
-                            from newpat_scientific.snp import prepare_snp
+                            from newpat_scientific.snp import observe_direct_scan, prepare_snp
                             prepared = prepare_snp(request)
                             if prepared.preparation_command is not None:
                                 stack.enter_context(shared_input_indexes(Path(request["work_dir"])))
@@ -470,7 +472,8 @@ def main(argv: list[str] | None = None) -> int:
                                     preparation_state["outcome"] = "failed"
                                     return returncode
                                 with phase("pileup", workflow=arguments.workflow) as pileup_state:
-                                    returncode = run_preparation(acquisition)
+                                    returncode = run_preparation(
+                                        acquisition, finish_scan=observe_direct_scan(acquisition, Path(request["work_dir"])))
                                     if returncode:
                                         pileup_state["outcome"] = "failed"
                                         preparation_state["outcome"] = "failed"

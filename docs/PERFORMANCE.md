@@ -168,6 +168,8 @@ At 6,144 MiB both arms used the later engine. The comparison is between ordinary
 
 Across all 28 runs, eight table digests matched and 14,336 sample/locus checks passed. Median overlap of the caller steps was 17.739 s warm and 15.432 s cold. Recorded samtools and R work overlapped for medians of 0.812 s and 1.291 s. In these ordinary 6,144 MiB runs direct SNP scans lacked process intervals. PSS was sampled every 200 ms nominally and could miss short processes. Container and VM peaks require separate evidence. These measurements leave the default schedule unchanged.
 
+Direct SNP scans now record the launched samtools PID, start and finish times, elapsed time and exit status in `work/snp-acquisition.json`. This includes scans in independent sample workers. The interval covers launch through the wait for process exit. A plan alone supplies no observed peak. Older runs without these events retain their original evidence.
+
 ### Container checks for caller comparisons
 
 The scientific CI job runs `scripts/verify_performance.py` against the built image. It uses three separate containers with the bundled synthetic timing BAM. The ordinary and experimental plans request two CPUs and 6,144 MiB each. The third requests overlap with two CPUs and 3,072 MiB. The checks use the effective grants. When the lower grant cannot fit both callers, admission should skip optional SNP coverage probes and index creation. The analysis can still build its required index later.

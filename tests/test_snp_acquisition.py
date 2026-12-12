@@ -116,6 +116,63 @@ class SnpAcquisitionTests(unittest.TestCase):
         self.assertEqual(code, 0)
         return command
 
+    def test_direct_scan_records_the_real_child_on_success_and_failure(self):
+        from newpat_scientific.executor import _Cancellation, _run_process
+        from newpat_scientific.snp_parallel import _worker_process
+
+        self.executable("samtools", FAKE_SAMTOOLS)
+        spawn = subprocess.Popen
+
+        def direct_child(argv, **kwargs):
+            self.assertEqual(argv, self.command)
+            return spawn([sys.executable, str(self.bin / "samtools"), *argv[1:]], **kwargs)
+
+        with patch.dict(os.environ, {"NEWPAT_PARALLEL_CHILD": "1"}), patch.object(subprocess, "Popen", direct_child):
+            for launch, result in ((_run_process, 0), (_run_process, 3), (_worker_process, 0), (_worker_process, 3)):
+                outcome = "succeeded" if result == 0 else "failed"
+                with self.subTest(launcher=launch.__name__, result=result):
+                    os.environ["SNP_SERIAL_FAIL"] = "1" if result else ""
+                    command = self.planned()
+                    log = self.root / f"{launch.__name__}-{result}.log"
+                    self.assertEqual(launch(command, self.root, log, _Cancellation()), result)
+                    report = json.loads(self.metadata.read_text())
+                    self.assertEqual(report["parallel"]["reason"], "shared-worker-limit")
+                    self.assertEqual(report["parallel"]["observed_max_processes"], 1)
+                    scan, = report["processes"]
+                    self.assertEqual(scan["pid"], self.commands()[-1]["pid"])
+                    self.assertEqual((scan["stage"], scan["returncode"], scan["outcome"]),
+                                     ("mpileup-sequential", result, outcome))
+                    self.assertLess(scan["started_at_unix"], scan["finished_at_unix"])
+                    self.assertGreater(scan["elapsed_seconds"], 0)
+
+    def test_direct_scan_distinguishes_a_missing_process_from_a_cancelled_process(self):
+        from newpat_scientific.executor import _Cancellation, _run_process
+
+        with patch.dict(os.environ, {"NEWPAT_EXECUTION_MODE": "serial"}):
+            command = self.planned()
+        cancellation = _Cancellation()
+        with patch.object(subprocess, "Popen", side_effect=FileNotFoundError), self.assertRaises(FileNotFoundError):
+            _run_process(command, self.root, self.root / "missing.log", cancellation)
+        report = json.loads(self.metadata.read_text())
+        self.assertIsNone(report["parallel"]["observed_max_processes"])
+        self.assertEqual(report["processes"], [])
+
+        spawn = subprocess.Popen
+
+        def cancel_on_start(argv, **kwargs):
+            child = spawn([sys.executable, "-c", "import time; time.sleep(10)"], **kwargs)
+            cancellation.receive(signal.SIGTERM, None)
+            return child
+
+        with patch.object(subprocess, "Popen", cancel_on_start):
+            self.assertEqual(_run_process(command, self.root, self.root / "cancel.log", cancellation),
+                             128 + signal.SIGTERM)
+        report = json.loads(self.metadata.read_text())
+        self.assertEqual(report["status"], "cancelled")
+        scan, = report["processes"]
+        self.assertEqual(scan["outcome"], "cancelled")
+        self.assertGreater(scan["pid"], 0)
+
     def test_dictionary_order_and_fallbacks(self):
         self.assertEqual(self.planned()[0], sys.executable)
         self.assertEqual(json.loads(self.metadata.read_text())["contigs"], list(self.contigs))

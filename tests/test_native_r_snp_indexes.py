@@ -83,6 +83,12 @@ class NativeSnpIndexes(unittest.TestCase):
         result = execute_workflow("snp-call", baseline, **fields)
         self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:])
         self.assertEqual((baseline / "work/pileup.txt").read_bytes(), expected_pileup)
+        direct = json.loads((baseline / "work/snp-acquisition.json").read_bytes())
+        self.assertEqual(direct["parallel"]["observed_max_processes"], 1)
+        scan, = direct["processes"]
+        self.assertEqual((scan["stage"], scan["outcome"]), ("mpileup-sequential", "succeeded"))
+        self.assertGreater(scan["pid"], 0)
+        self.assertLess(scan["started_at_unix"], scan["finished_at_unix"])
         output = Path("output/SNPcall_output.txt")
         expected_table = (baseline / output).read_bytes()
         rows = table(baseline / output)
