@@ -581,6 +581,18 @@ class _ArchiveEntry:
     workflow_stamp: tuple | None = None
 
 
+def _import_metadata_missing(path: Path) -> bool:
+    """Only offer to forget a missing record when its absence can be confirmed."""
+    try:
+        (path / "run.json").lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        # A temporarily inaccessible drive must not break the rest of the archive.
+        return False
+    return False
+
+
 def _file_stamp(path):
     try:
         info = path.lstat()
@@ -882,7 +894,7 @@ class ResultsStore:
         with settings_file_lock(self.registry_path):
             registry = self._registry()
             registered = registry["imports"].get(run_id)
-            if registered is None or (Path(registered) / "run.json").is_file():
+            if registered is None or not _import_metadata_missing(Path(registered)):
                 return False
             del registry["imports"][run_id]
             self._write_registry(registry)
@@ -1025,7 +1037,7 @@ class ResultsStore:
                "started_at": None, "finished_at": None, "version": None, "samples": [],
                "modules": [], "markers": [], "warning": str(exc)}
         if imported:
-            row["can_remove"] = not (path / "run.json").is_file()
+            row["can_remove"] = _import_metadata_missing(path)
         return row
 
     def list_runs(self, query="", status=None, offset=0, limit=100, marker=None, run_id=None) -> dict:

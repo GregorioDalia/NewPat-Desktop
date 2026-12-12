@@ -819,6 +819,52 @@ def test_archive_reads_only_selected_cards_and_searches_all_runs(archive, monkey
     details.assert_not_called()
 
 
+def test_unavailable_import_does_not_hide_other_runs_or_allow_forgetting_on_access_error(
+        archive, tmp_path, monkeypatch):
+    make_run(archive, name="local")
+    imported = make_run(tmp_path / "external").resolve()
+    store = ResultsStore(archive)
+    identifier, = store.register_run(imported)["imported"]
+    stat = Path.stat
+
+    def deny_metadata(path, *args, **kwargs):
+        if path == imported / "run.json":
+            raise PermissionError("temporarily inaccessible")
+        return stat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", deny_metadata)
+        runs = {run["id"]: run for run in store.list_runs()["runs"]}
+        assert runs["local"]["status"] == "succeeded"
+        assert runs[identifier]["status"] == "unreadable"
+        assert not runs[identifier]["can_remove"]
+        assert not store.forget_missing_import(identifier)
+    restored, = store.list_runs(run_id=identifier)["runs"]
+    assert restored["status"] == "succeeded"
+
+
+def test_import_moved_between_index_and_card_can_be_reopened(archive, tmp_path, monkeypatch):
+    imported = make_run(tmp_path / "external").resolve()
+    store = ResultsStore(archive)
+    identifier, = store.register_run(imported)["imported"]
+    moved = imported.with_name("moved")
+    context = store._context
+
+    def move_before_read(*args, **kwargs):
+        imported.rename(moved)
+        return context(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_context", move_before_read)
+        row, = store.list_runs()["runs"]
+        assert row["id"] == identifier and row["status"] == "unreadable"
+        assert row["can_remove"]
+    moved.rename(imported)
+    assert not store.forget_missing_import(identifier)
+    restored, = store.list_runs()["runs"]
+    assert restored["id"] == identifier and restored["status"] == "succeeded"
+
+
 def test_archive_imports_use_one_registry_snapshot_and_reflect_external_changes(archive, tmp_path, monkeypatch):
     from unittest.mock import Mock
     external = tmp_path / "elsewhere"
