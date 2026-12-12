@@ -23,6 +23,60 @@ class PerformanceVerificationTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
+    def test_caller_container_limits_match_the_real_docker_inspection(self):
+        memory = 3072 * 2**20
+        for nano, period, quota, size, valid in (
+                (2_000_000_000, 0, 0, memory, True), (0, 100000, 200000, memory, True),
+                (0, 0, 0, memory, False), (1_000_000_000, 0, 0, memory, False),
+                (0, 100000, 150000, memory, False), (2_000_000_000, 0, 0, memory * 2, False)):
+            limits = {"nano_cpus": nano, "cpu_period": period, "cpu_quota": quota, "memory_bytes": size}
+            with self.subTest(limits=limits):
+                if valid:
+                    verification.check_container_limits(limits, cpus=2, memory=3072)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Inspected Docker"):
+                        verification.check_container_limits(limits, cpus=2, memory=3072)
+
+    def test_each_caller_profile_preserves_the_kernel_peak_or_an_explicit_absence(self):
+        trial = {"budget": {"worker_ceiling": 2, "cpu_limit": 2, "memory_capacity_mib": 6144},
+                 "decision": "ordinary", "cgroup_peak_mib": None}
+        metric = self.root / "parallel/caller-metrics.json"
+        for peak, measured, valid in ((None, None, True), (2**19, 0.5, True), (2**19, None, False),
+                                      (0, 0, False), (True, 1, False), (None, 0, False)):
+            with self.subTest(peak=peak, measured=measured):
+                self.write(metric, {"scope": "engine-cgroup-at-plan-completion", "memory_peak_bytes": peak})
+                trial["cgroup_peak_mib"] = measured
+                if valid:
+                    verification.check_caller_profile(self.root, trial, experimental=False, memory=6144)
+                else:
+                    with self.assertRaisesRegex(ValueError, "cgroup peak"):
+                        verification.check_caller_profile(self.root, trial, experimental=False, memory=6144)
+
+    def test_limited_profile_rejects_probes_or_indexes_even_if_it_eventually_falls_back(self):
+        trial = {"budget": {"worker_ceiling": 2, "cpu_limit": 2, "memory_capacity_mib": 3072},
+                 "decision": "fallback", "cgroup_peak_mib": None}
+        self.write(self.root / "parallel/caller-metrics.json",
+                   {"scope": "engine-cgroup-at-plan-completion", "memory_peak_bytes": None})
+        path = self.root / "parallel/caller-admission/decision.json"
+        decision = {"reason": "caller-minimum-exceeds-share", "snp_task_estimates_mib": {},
+                    "snp_probes": {}, "alignment_indexes": {}}
+        self.write(path, decision)
+        verification.check_caller_profile(self.root, trial, experimental=True, memory=3072)
+        for key in ("snp_task_estimates_mib", "snp_probes", "alignment_indexes"):
+            self.write(path, {**decision, key: {"sample": 1}})
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "optional SNP probes"):
+                verification.check_caller_profile(self.root, trial, experimental=True, memory=3072)
+        trial["budget"]["memory_capacity_mib"] = 6144
+        with self.assertRaisesRegex(ValueError, "requested limits"):
+            verification.check_caller_profile(self.root, trial, experimental=True, memory=3072)
+        with self.assertRaisesRegex(ValueError, "full caller profile"):
+            verification.check_caller_profile(self.root, trial, experimental=True, memory=6144)
+        trial["decision"] = "admitted"
+        verification.check_caller_profile(self.root, trial, experimental=True, memory=6144)
+        trial["budget"]["worker_ceiling"] = 1
+        with self.assertRaisesRegex(ValueError, "single worker"):
+            verification.check_caller_profile(self.root, trial, experimental=True, memory=6144)
+
     def engine(self, *, cgroup=None, status="complete"):
         directory = self.root / "performance/engine"
         sample = {"cgroup": cgroup or {"version": 2, "memory_current_bytes": 4096,

@@ -41,7 +41,7 @@ Check overlapping worker events in `work/parallel/*.jsonl` for actual concurrenc
 
 The desktop indexes an input table on its first review for each marker and search. It keeps up to eight views in memory, each with at most 1,024 byte offsets at complete record boundaries. Subsequent requests reuse counts and the initial SHA-256 while the file identity and change indicators match. Applying exclusions still reads and hashes the entire original. The index contains no table rows and is never written to disk.
 
-On Linux AMD64 a 100,000-row synthetic SNP table (2,488,944 bytes, warm cache) took 369 ms for the first 100-row page, including indexing. Ten further pages at different offsets took a median 0.91 ms, compared with 409 ms at `acfc6da` when each request scanned the whole table. The two readers ran in alternating order and returned identical pages, counts and file digests. These are reader timings only. Plan preparation and rendering add separate costs.
+On Linux AMD64 a 100,000-row synthetic SNP table (2,488,944 bytes, warm cache) took 369 ms for the first 100-row page, including indexing. Ten further pages at different offsets took a median 0.91 ms, compared with 409 ms at `06966c8` when each request scanned the whole table. The two readers ran in alternating order and returned identical pages, counts and file digests. These are reader timings only. Plan preparation and rendering add separate costs.
 
 ### Multi-sample DNP acquisition check
 
@@ -151,6 +151,28 @@ At 3,072 MiB the SNP estimate exceeded its share. At 6,144 MiB the experimental 
 Within each input set all eight table digests matched across both modes, including warm-ups. Across 32 executions the benchmark checked 13,312 sample/locus results against the expected alleles, counts and genotypes. These small synthetic panels do not establish the optimal VM reserve or the default desktop schedule.
 
 To vary the panel sizes, add `--panel-sites 32 128` or `--panel-sites 128 32` to the preparation command above, using a fresh input directory for each. Repeat the four-CPU integrated command with the corresponding input directory and a new output directory. Both panels default to 128 sites.
+
+### Caller admission and input cache state
+
+The same two synthetic BAMs and 128 loci per panel were measured on Linux AMD64 with four CPUs by affinity, ext4, R 4.4.2 and samtools 1.25. Memory was a planning allowance. Four warm-ups were followed by four pairs per profile with the order reversed on alternate pairs. Before each launch, `mincore` reported all 38,481 input pages resident for warm trials and zero for cold trials. Only the eight fixture files were evicted. The rest of the machine and the storage device could still have cached data.
+
+At 3,072 MiB both arms requested overlap. The comparison is between `d8300db` and the engine tree at `092f476`. Both ran the ordinary schedule. The later engine ruled out overlap before probing SNP coverage. Median admission time fell from 2.064 to 0.512 seconds. The whole job finished sooner in three of four pairs.
+
+At 6,144 MiB both arms used the later engine. The comparison is between ordinary and admitted schedules with two workers per caller when admitted. Each change below is computed within a pair from launch to engine exit. The last column gives the medians of the sampled maxima of proportional set size (PSS) across the engine process tree.
+
+| MiB and input cache | Control median | Candidate median | Four changes in elapsed time | Median change | Control / candidate PSS (MiB) |
+|---|---:|---:|---|---:|---:|
+| 3,072 warm | 33.502 s | 33.252 s | −1.6%, −4.4%, −3.8%, +2.3% | −2.7% | 618 / 606 |
+| 6,144 warm | 27.681 s | 23.494 s | +10.8%, −17.6%, −11.9%, −17.0% | −14.5% | 819 / 709 |
+| 6,144 cold | 28.463 s | 21.942 s | −23.4%, −21.2%, −17.9%, −25.6% | −22.3% | 816 / 738 |
+
+Across all 28 runs, eight table digests matched and 14,336 sample/locus checks passed. Median overlap of the caller steps was 17.739 s warm and 15.432 s cold. Recorded samtools and R work overlapped for medians of 0.812 s and 1.291 s. In these ordinary 6,144 MiB runs direct SNP scans lacked process intervals. PSS was sampled every 200 ms nominally and could miss short processes. Container and VM peaks require separate evidence. These measurements leave the default schedule unchanged.
+
+### Container checks for caller comparisons
+
+The scientific CI job runs `scripts/verify_performance.py` against the built image. It uses three separate containers with the bundled synthetic timing BAM. The ordinary and experimental plans request two CPUs and 6,144 MiB each. The third requests overlap with two CPUs and 3,072 MiB. The checks use the effective grants. When the lower grant cannot fit both callers, admission should skip optional SNP coverage probes and index creation. The analysis can still build its required index later.
+
+The verifier compares the CPU and memory limits reported by Docker inspection with the requested limits. It checks retained outputs against their digests, the two count tables against the timing fixture reference, and the genotypes and applied settings across runs. The field reader verifies the schedule and worker grants. The `caller_profiles` entries in `newpat-performance-check/artifacts/verification.json` retain the inspected limits, decision and engine cgroup peak at plan completion. A missing kernel counter remains null. CI uses no speed threshold.
 
 ### Measuring an installed Windows or Apple Silicon job
 

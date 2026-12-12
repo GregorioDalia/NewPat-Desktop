@@ -1,8 +1,8 @@
 """Verify opt-in telemetry against real containers and synthetic scientific data.
 
-This is a correctness integration check, not a speed benchmark. It compares
-single-BAM DNPcall results with diagnostics disabled/enabled and deliberately
-exceeds a small container memory limit to verify retained failure evidence.
+This correctness check compares single-BAM DNPcall results with diagnostics
+disabled/enabled, qualifies the caller comparison in separate containers and
+deliberately exceeds a small container memory limit to verify failure evidence.
 No researcher data, machine speed threshold or host scientific sources are used.
 """
 
@@ -130,14 +130,101 @@ def check_cleanup(run: Path, *, status: str) -> dict:
     return record
 
 
+def check_container_limits(limits: dict, *, cpus: int, memory: int) -> None:
+    """Compare Docker's inspected container configuration with the test request."""
+    nano, period, quota = (limits[key] for key in ("nano_cpus", "cpu_period", "cpu_quota"))
+    if nano > 0:
+        matches = nano == cpus * 10**9
+    else:
+        matches = period > 0 and quota == cpus * period
+    if not matches or limits["memory_bytes"] != memory * 2**20:
+        raise ValueError("Inspected Docker CPU or memory limit differs from the caller profile")
+
+
+def check_caller_profile(root: Path, trial: dict, *, experimental: bool, memory: int) -> None:
+    """A missing kernel counter is valid. An absent or inconsistent report is not."""
+    record = document(root / "parallel/caller-metrics.json")
+    peak = record["memory_peak_bytes"]
+    if (record.get("scope") != "engine-cgroup-at-plan-completion"
+            or (peak is not None and (type(peak) is not int or peak <= 0))
+            or trial["cgroup_peak_mib"] != (peak / 2**20 if peak is not None else None)):
+        raise ValueError("Invalid caller cgroup peak evidence")
+    budget = trial["budget"]
+    if (budget["worker_ceiling"] > 2 or (budget["cpu_limit"] or 0) > 2
+            or (budget["memory_capacity_mib"] or 0) > memory):
+        raise ValueError("The caller profile exceeds its requested limits")
+    if not experimental:
+        if trial["decision"] != "ordinary":
+            raise ValueError("The ordinary caller control changed its schedule")
+        return
+    if budget["worker_ceiling"] < 2:
+        if trial["decision"] != "fallback":
+            raise ValueError("A single worker cannot admit both callers")
+        return
+    if memory == 3072:
+        decision = document(root / "parallel/caller-admission/decision.json")
+        if (trial["decision"] != "fallback" or decision["reason"] != "caller-minimum-exceeds-share"
+                or decision["snp_task_estimates_mib"] or decision["snp_probes"] or decision["alignment_indexes"]):
+            raise ValueError("An impossible caller allocation should skip optional SNP probes")
+    elif budget["memory_capacity_mib"] == memory and trial["decision"] != "admitted":
+        raise ValueError("The timing fixture should fit the full caller profile")
+
+
+def verify_caller_profiles(layout: ProjectLayout, timing: Path) -> list:
+    """Run the actual field reader against each freshly created engine container."""
+    from acceptance.installed_workflows import check_plan
+
+    with patch.object(sys, "path", [str(PROJECT / "scripts/field_benchmark"), *sys.path]):
+        from caller_comparison import observe
+    expected = document(PROJECT / "docs/validation/0.9.10-apple-silicon-timing.json")["table_sha256"]
+    trials, containers = [], set()
+    baseline = None
+    for mode, memory, experimental in (("ordinary", 6144, False), ("overlap", 6144, True), ("limited", 3072, True)):
+        with patch.dict(os.environ, {"NEWPAT_CALLER_BENCHMARK": "1",
+                                     "NEWPAT_EXPERIMENTAL_CALLER_OVERLAP": "1" if experimental else "0"}):
+            runner = DockerComposeRunner(layout, options=ExecutionOptions(cpus=2, memory_mb=memory))
+            run = Workflows(layout, runner).analyze(
+                caller="both", analyses=[], run_name="callers-" + mode, samples=[("sample1", timing / "timing.bam")],
+                reference=timing / "reference.fa", dnp_panel=timing / "dnp.tsv", snp_panel=timing / "snp.tsv")
+        record = check_cleanup(run, status="succeeded")
+        root, _, state = check_plan(run, ["dnp-call", "snp-call"])
+        diagnostics = record["commands"][0]["container_diagnostics"]
+        check_container_limits(diagnostics["limits"], cpus=2, memory=memory)
+        container = diagnostics["container_id"]
+        if container in containers:
+            raise ValueError("Caller profiles must use separate containers")
+        containers.add(container)
+        signature = {}
+        for step in state["steps"]:
+            kind = step["workflow"].split("-")[0]
+            artifacts = step["artifacts"]
+            table, = artifacts[kind + "-tables"]
+            if table["sample"] != "sample1" or table["sha256"] != expected[kind]:
+                raise ValueError(f"{mode}: unexpected {kind} timing table")
+            settings = document(root / "steps" / step["id"] / "output/scientific-settings.json")
+            signature[kind] = (artifacts[kind + "-summary"]["genotypes"]["sha256"], settings["parameters"])
+        if baseline is not None and signature != baseline:
+            raise ValueError("Caller genotypes or scientific settings changed across profiles")
+        baseline = signature
+        trial = observe(run, experimental)
+        check_caller_profile(root, trial, experimental=experimental, memory=memory)
+        trials.append({"profile": mode, "requested_memory_mib": memory,
+                       "container_limits": diagnostics["limits"], **trial})
+        budget = trial["budget"]
+        print(f"Caller profile {mode}: {trial['decision']}, {budget['cpu_limit']} CPUs, "
+              f"{budget['memory_capacity_mib']} MiB, cgroup peak MiB = {trial['cgroup_peak_mib']}", flush=True)
+    return trials
+
+
 def verify(root: Path, identifier: str) -> dict:
     project = root / "client"
     project.mkdir()
     shutil.copyfile(PROJECT / "compose.yaml", project / "compose.yaml")
     layout = ProjectLayout(project, root, root / "data", root / "runs", project / "compose.yaml")
     inputs = fixtures(identifier, root)
+    timing = shutil.copytree(PROJECT / "examples/synthetic-trio/timing", root / "caller-fixture")
     original = {path: hashlib.sha256(path.read_bytes()).hexdigest()
-                for path in inputs.rglob("*") if path.is_file()}
+                for folder in (inputs, timing) for path in folder.rglob("*") if path.is_file()}
     runs = []
     with patch.dict(os.environ, {"NEWPAT_RUNTIME_IMAGE": identifier, "NEWPAT_BACKEND": "native"}):
         for enabled in (False, True):
@@ -155,6 +242,7 @@ def verify(root: Path, identifier: str) -> dict:
         measured = {"engine": check_engine_evidence(runs[1]), "external": check_external_evidence(runs[1])}
         print("PASS: one synthetic BAM, independent DNP counts, unchanged canonical tables, "
               "opt-in cgroup/process/phase evidence and owned-container cleanup.", flush=True)
+        profiles = verify_caller_profiles(layout, timing)
 
         # Separate from the scientific equivalence check. The observer runs on
         # the host, while only this disposable container is allowed 128 MiB.
@@ -207,7 +295,7 @@ def verify(root: Path, identifier: str) -> dict:
         raise ValueError("Host scientific files were unexpectedly required")
     return {"schema_version": 1, "image_id": identifier, "status": "passed",
             "scope": "Synthetic single-BAM correctness and bounded failure evidence; not a speed benchmark",
-            "dnp": measured, "intentional_oom": oom}
+            "dnp": measured, "caller_profiles": profiles, "intentional_oom": oom}
 
 
 def main(argv: list[str] | None = None) -> int:
