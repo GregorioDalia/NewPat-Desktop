@@ -190,6 +190,38 @@ def summarize(trials):
                                              if comparable and observed and isolated else None)}
 
 
+def measurement_coverage(trials):
+    """Count all trials, including first access and warmup, independently of timing eligibility."""
+    total = len(trials)
+
+    def counts(complete, lower_bounds=0):
+        missing = total - complete - lower_bounds
+        status = ("unavailable" if missing == total else "complete" if complete == total else "partial")
+        return {"status": status, "complete": complete, "missing": missing}
+
+    peaks = sum(row["cgroup_peak_mib"] is not None for row in trials)
+    exact = lower_bounds = 0
+    for row in trials:
+        seconds = row["worker_overlap_seconds"]
+        if seconds is not None:
+            if row["worker_records_complete"]:
+                exact += 1
+            elif seconds > 0:
+                lower_bounds += 1
+    return {"trials": total, "memory_peak": counts(peaks),
+            "worker_overlap": {**counts(exact, lower_bounds), "lower_bounds": lower_bounds}}
+
+
+def print_coverage(coverage):
+    total = coverage["trials"]
+    memory = coverage["memory_peak"]
+    workers = coverage["worker_overlap"]
+    print(f"Picco di memoria del motore · misure complete {memory['complete']}/{total}"
+          f" · assenti {memory['missing']}")
+    print(f"Simultaneità dei processi · misure complete {workers['complete']}/{total}"
+          f" · solo limite inferiore {workers['lower_bounds']} · assenti {workers['missing']}")
+
+
 def run(options, app, output):
     bench.require(options.rounds >= 2, "Servono almeno due coppie per alternare l’ordine delle modalità.")
     bench.require(options.reference and options.dnp_panel and options.snp_panel,
@@ -255,8 +287,9 @@ def run(options, app, output):
         report["status"] = ("BUDGET_DIFFERENTI" if not comparison["comparable"]
                             else "CONFRONTO_INCOMPLETO" if comparison["median_paired_change_percent"] is None
                             else "PASS")
-        report["memory_peak_status"] = ("complete" if all(row["cgroup_peak_mib"] is not None
-                                                        for row in report["trials"]) else "incomplete")
+        coverage = report["measurement_coverage"] = measurement_coverage(report["trials"])
+        report["memory_peak_status"] = ("complete" if coverage["memory_peak"]["status"] == "complete"
+                                        else "incomplete")
     except KeyboardInterrupt:
         report["status"] = "INTERROTTO"
     except Exception as exc:
@@ -267,5 +300,8 @@ def run(options, app, output):
         if report["trials"] and report["trials"][-1]["status"] == "IN_CORSO":
             report["trials"][-1]["status"] = report["status"]
         bench.save(session, report)
+        if "measurement_coverage" in report:
+            print(f"Esito del confronto · {report['status']}")
+            print_coverage(report["measurement_coverage"])
         print(f"{report['status']} · {session / 'report.json'}", flush=True)
     return 0 if report["status"] == "PASS" else 1

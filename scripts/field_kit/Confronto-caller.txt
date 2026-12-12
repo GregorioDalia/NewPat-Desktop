@@ -31,6 +31,19 @@ BUDGET_DIFFERENTI e manca la percentuale complessiva. In caso di
 disaccordo scientifico lo stato è FAIL. Il confronto non si avvia quando
 usi NewPat normalmente.
 
+PASS indica che le tabelle e i parametri coincidono e che i tempi delle
+coppie sono confrontabili. Può comparire anche se mancano misure di
+memoria o di simultaneità dei processi. La mediana può indicare anche
+un rallentamento.
+
+Al termine del confronto il terminale e la sezione measurement_coverage
+di report.json riepilogano tutte le prove, compresi il primo accesso e
+il riscaldamento. Per memory_peak e worker_overlap trovi il numero di
+misure complete (complete) e assenti (missing). Per worker_overlap trovi
+anche quante prove forniscono solo un limite inferiore (lower_bounds).
+Lo stato di ciascuna misura è complete se il dato è completo in tutte
+le prove, unavailable se manca sempre e partial negli altri casi.
+
 Il campo preparation_seconds misura a parte i controlli dell'installazione
 e la preparazione del runtime. Per ogni prova puoi confrontare le risorse
 dell'host con quelle suggerite, configurate e rilevate nella VM. Il campo

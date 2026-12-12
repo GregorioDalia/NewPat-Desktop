@@ -45,7 +45,7 @@ def installed_command(argv):
             events.append({"event": "plan", **worker})
             events.extend({"event": action, "observed_at_unix": start + offset + delay,
                            "task_index": 1, **worker} for action, delay in (("task-start", 0), ("task-end", 1)))
-        if marker == b"incomplete-workers":
+        if marker == b"incomplete-workers" or (marker == b"partial-workers" and admitted and kind == "snp"):
             events.pop()
         log.parent.mkdir(parents=True)
         log.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
@@ -70,8 +70,9 @@ def installed_command(argv):
     state["plan_sha256"] = bench.digest(root / "plan.json")
     write(root / "workflow-state.json", state)
     env = {"NEWPAT_FIXED_RESOURCE_BUDGET": json.dumps(fixed), "NEWPAT_CALLER_BENCHMARK": "1"}
+    peak_available = admitted or marker == b"partial-workers"
     write(root / "parallel/caller-metrics.json", {"scope": "engine-cgroup-at-plan-completion",
-                                                  "memory_peak_bytes": 1750 * 2**20 if admitted else None})
+                                                  "memory_peak_bytes": 1750 * 2**20 if peak_available else None})
     if requested:
         env["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
     write(run / "work/engine-compose.json", {"services": {"scientific": {"environment": env}}})
@@ -100,9 +101,10 @@ import pytest
     (b"example", "PASS"), (b"different-budget", "BUDGET_DIFFERENTI"), (b"wrong-merged", "FAIL"),
     (b"fallback", "CONFRONTO_INCOMPLETO"), (b"waited", "CONFRONTO_INCOMPLETO"),
     (b"shared", "CONFRONTO_INCOMPLETO"), (b"missing-queue", "CONFRONTO_INCOMPLETO"),
-    (b"incomplete-workers", "PASS"),
+    (b"incomplete-workers", "PASS"), (b"partial-workers", "PASS"),
 ])
-def test_installed_comparison_validates_real_command_records_and_output_bytes(tmp_path, monkeypatch, marker, status):
+def test_installed_comparison_validates_real_command_records_and_output_bytes(
+        tmp_path, monkeypatch, capsys, marker, status):
     app = tmp_path / "install"
     app.mkdir()
     (app / "pyproject.toml").write_text(f'version = "{__version__}"', encoding="utf-8")
@@ -121,35 +123,59 @@ def test_installed_comparison_validates_real_command_records_and_output_bytes(tm
         first="overlap", rounds=2)
     output = tmp_path / "sessions"
     code = compare.run(options, app, output)
+    console = capsys.readouterr().out
     session, = output.iterdir()
     report = bench.read(session / "report.json")
     assert str(tmp_path) not in json.dumps(report) and "first private" not in json.dumps(report)
     assert (code == 0) == (status == "PASS")
     assert report["status"] == status
+    assert console.splitlines()[-1] == f"{status} · {session / 'report.json'}"
     if status == "FAIL":
         assert "comparison" not in report and len(report["trials"]) == 2
+        assert "measurement_coverage" not in report and "misure complete" not in console
         assert "tabelle scientifiche" in (session / "errore-locale.log").read_text(encoding="utf-8")
         return
     assert len(report["signatures"]["tables"]) == 8
     assert report["inputs_unchanged"] is True
     assert report["version"] == __version__ and report["commit"] == commit
-    assert report["memory_peak_status"] == "incomplete"
+    coverage = report["measurement_coverage"]
+    assert coverage["trials"] == 6
+    assert f"Esito del confronto · {status}" in console
+    if marker == b"partial-workers":
+        peak_status, peaks = "complete", 6
+    elif marker in (b"fallback", b"different-budget"):
+        peak_status, peaks = "unavailable", 0
+    else:
+        peak_status, peaks = "partial", 3
+    assert report["memory_peak_status"] == ("complete" if peaks == 6 else "incomplete")
+    assert coverage["memory_peak"] == {"status": peak_status, "complete": peaks, "missing": 6 - peaks}
+    assert f"Picco di memoria del motore · misure complete {peaks}/6 · assenti {6 - peaks}" in console
+    if marker == b"incomplete-workers":
+        worker_status, exact, lower, missing = "unavailable", 0, 0, 6
+    elif marker == b"partial-workers":
+        worker_status, exact, lower, missing = "partial", 3, 3, 0
+    else:
+        worker_status, exact, lower, missing = "complete", 6, 0, 0
+    assert coverage["worker_overlap"] == {"status": worker_status, "complete": exact,
+                                          "lower_bounds": lower, "missing": missing}
+    assert (f"Simultaneità dei processi · misure complete {exact}/6"
+            f" · solo limite inferiore {lower} · assenti {missing}") in console
     assert report["preparation_seconds"] >= 0
     for trial in report["trials"]:
         assert trial["host_limits"]["effective_memory_mib"] == 12288
         assert trial["vm_configured"]["memory_mib"] == 6400
         assert trial["vm_suggested"]["memory_mib"] == trial["vm"]["memory_mib"] == 6144
-        complete = marker != b"incomplete-workers"
+        admitted = trial["decision"] == "admitted"
+        complete = marker != b"incomplete-workers" and not (marker == b"partial-workers" and admitted)
         assert trial["worker_records_complete"] == complete
         assert trial["phases"]["0"]["r_tasks_observed_max"] == 1
-        assert trial["phases"]["0"]["r_task_records_complete"] == complete
-        assert trial["worker_overlap_seconds"] == ((1 if trial["decision"] == "admitted" else 0)
-                                                   if complete else None)
-        if trial["decision"] == "admitted":
+        assert trial["phases"]["0"]["r_task_records_complete"] == (marker != b"incomplete-workers")
+        assert trial["worker_overlap_seconds"] == (None if marker == b"incomplete-workers" else int(admitted))
+        assert trial["cgroup_peak_mib"] == (1750 if admitted or marker == b"partial-workers" else None)
+        if admitted:
             assert trial["workload"]["largest_snp_task_mib"] == 910
             assert trial["workload"]["site_samples"]["dnp-call"] == 256
             assert trial["admission_seconds"] == .2
-    assert all(t["cgroup_peak_mib"] == (1750 if t["decision"] == "admitted" else None) for t in report["trials"])
     assert [(t["stage"], t["pair"], t["mode"]) for t in report["trials"]] == [
         ("first-access", 0, "overlap"), ("warmup", 0, "ordinary"), ("paired", 1, "overlap"),
         ("paired", 1, "ordinary"), ("paired", 2, "ordinary"), ("paired", 2, "overlap")]
@@ -166,6 +192,13 @@ def test_installed_comparison_validates_real_command_records_and_output_bytes(tm
                    for t in report["trials"] if t["mode"] == "overlap")
         assert all(not t["overlap_seconds"] for t in report["trials"] if t["mode"] == "ordinary")
         assert isinstance(report["comparison"]["median_paired_change_percent"], float)
+
+
+def test_positive_lower_bound_is_partial_evidence_even_without_complete_measurements():
+    rows = [{"worker_records_complete": False, "worker_overlap_seconds": seconds, "cgroup_peak_mib": None}
+            for seconds in (.25, None)]
+    assert compare.measurement_coverage(rows)["worker_overlap"] == {
+        "status": "partial", "complete": 0, "lower_bounds": 1, "missing": 1}
 
 
 def test_pairs_compare_elapsed_time_and_never_combine_unequal_grants():
