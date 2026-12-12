@@ -106,6 +106,32 @@ def test_impossible_first_sample_skips_remaining_index_probes(tmp_path):
     assert evidence["snp_task_estimates_mib"] == {"snp-0": 3000}
 
 
+@pytest.mark.parametrize(("fixed_mib", "runtime_mib"), [(3072, 6144), (6144, 3072), (3679, 6144)])
+def test_minimum_snp_cost_prevents_probe_before_any_index(tmp_path, fixed_mib, runtime_mib):
+    fixed = grant(mib=fixed_mib)
+    step = {"id": "snp", "inputs": {"sample": "a"}}
+    with patch.dict("os.environ", {"NEWPAT_FIXED_RESOURCE_BUDGET": json.dumps(fixed)}), \
+            patch.object(caller_budget, "_runtime_budget", return_value=runtime(memory_capacity_mib=runtime_mib)), \
+            patch("newpat_scientific.snp_parallel._sample_estimate") as measure:
+        measure.return_value = (1000 * 1024**2, {"panel_sites": 100})
+        assert caller_budget.caller_allocations({}, [step], {"a": "alignment"}, tmp_path, _Cancellation()) is None
+    measure.assert_not_called()
+    evidence = json.loads((tmp_path / "decision.json").read_bytes())
+    assert evidence["reason"] == "caller-minimum-exceeds-share"
+    assert evidence["minimum_capacity_mib"] == {"dnp-call": 2640, "snp-call": 1040}
+    assert evidence["snp_task_estimates_mib"] == evidence["snp_probes"] == evidence["alignment_indexes"] == {}
+
+
+def test_minimum_capacity_is_not_used_as_a_measured_snp_cost(tmp_path):
+    # At exactly 2640 + 1040 MiB there is still room for the lower bound.
+    # A larger measured task must fall back, while a fitting task may run.
+    for size, accepted in ((768, True), (769, False)):
+        children, evidence, _ = decide(tmp_path / str(size), grant(mib=3680), runtime(), [size])
+        assert (children is not None) is accepted
+        assert evidence["snp_task_estimates_mib"] == {"snp-0": size}
+        assert evidence["reason"] == ("admitted" if accepted else "snp-estimate-exceeds-share")
+
+
 def test_optional_probe_io_failure_retains_the_ordinary_plan(tmp_path):
     with patch.dict("os.environ", {"NEWPAT_FIXED_RESOURCE_BUDGET": json.dumps(grant())}), \
             patch.object(caller_budget, "_runtime_budget", side_effect=OSError('unreadable')):

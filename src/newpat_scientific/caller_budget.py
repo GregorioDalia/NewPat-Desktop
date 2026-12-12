@@ -80,8 +80,14 @@ def _runtime_budget(step, directory, cancellation):
     return runtime
 
 
+def _minimum_capacity(rss, task_mib, usable):
+    return math.ceil((rss + max(2 * rss, task_mib)) / usable)
+
+
 def _capacity(grant, runtime, evidence):
     """Reject impossible pairs before probing coverage or building an index."""
+    from newpat_scientific.snp_parallel import _SAMPLE_BASE_BYTES
+
     evidence["reason"] = "runtime-capacity-or-dnp-estimate-unavailable"
     if (not isinstance(runtime, dict) or type(runtime.get("workers")) is not int or runtime["workers"] < 2
             or type(runtime.get("worker_ceiling")) is not int or runtime["worker_ceiling"] < 2
@@ -97,9 +103,12 @@ def _capacity(grant, runtime, evidence):
     evidence["coordinator_rss_mib"] = rss
     evidence["dnp_task_estimate_mib"] = runtime["dnp_estimate_mib"]
     usable = 1 - grant["memory_reserve_fraction"]
-    dnp_min = math.ceil((rss + max(2 * rss, runtime["dnp_estimate_mib"])) / usable)
-    snp_min = math.ceil(3 * rss / usable)
+    dnp_min = _minimum_capacity(rss, runtime["dnp_estimate_mib"], usable)
+    # Every SNP estimate includes the sample base even at zero depth. Use it
+    # only to rule out overlap, never to grant it without measuring the sample.
+    snp_min = _minimum_capacity(rss, math.ceil(_SAMPLE_BASE_BYTES / 1024**2), usable)
     if dnp_min + snp_min > memory:
+        evidence["minimum_capacity_mib"] = {"dnp-call": dnp_min, "snp-call": snp_min}
         evidence["reason"] = "caller-minimum-exceeds-share"
         return None
     return slots, memory, dnp_min
@@ -119,7 +128,7 @@ def _split(grant, runtime, capacity, snp_work, evidence):
     rss = runtime["coordinator_rss_mib"]
     # SNP samples run successively. Bound the largest, not the sum of all samples.
     largest = max(evidence["snp_task_estimates_mib"].values())
-    snp_min = math.ceil((rss + max(2 * rss, largest)) / usable)
+    snp_min = _minimum_capacity(rss, largest, usable)
     evidence["site_samples"] = {"dnp-call": dnp_work, "snp-call": snp_work}
     evidence["minimum_capacity_mib"] = {"dnp-call": dnp_min, "snp-call": snp_min}
     if dnp_min + snp_min > memory:

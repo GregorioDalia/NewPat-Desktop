@@ -35,6 +35,8 @@ NewPat clients under the same Windows account share one queue across WSL2 distri
 
 In the [experimental paired comparison](PERFORMANCE.md#measuring-an-installed-windows-or-apple-silicon-job), the engine estimates relative work by counting target sites across samples. Each caller gets at least one worker when both can run. Memory follows the worker split within limits that allow for each coordinator and its largest estimated task. The engine keeps the ordinary schedule if either estimate is missing or the two minimum allocations cannot fit together. Counts of sites alone cannot predict the cost of coverage, index creation or storage access.
 
+Before probing any BAM for overlap, the engine checks whether the DNP minimum and the base cost already required by the SNP memory model can fit together. If they cannot, the admission record contains the minimum allocations and leaves sample estimates empty. The ordinary callers still perform their own input checks and build the indexes they need. If the minima fit, admission still requires a workload estimate for each SNP sample.
+
 Each phase plans its workers once its inputs are available. It reserves 20% of the assigned memory and accounts separately for the coordinator's resident memory. The general estimate considers twice the coordinator's resident memory and any module-specific estimate. A phase with unknown workload may run serially. Other experiments finishing do not expand an active experiment's allocation. This can leave spare capacity during long runs. Workload-specific memory checks and recovery still protect individual operations.
 
 ### Concurrency strategies
