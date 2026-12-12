@@ -130,30 +130,37 @@ window.NewPatResultSession = function createResultSession({
   }
 
   async function loadEntry(previous = null, refreshing = false) {
-    const oldTable = refreshing && state.table;
-    clearEntry();
-    const version = entryVersion;
-    const tableRequest = tableVersion;
     const entry = currentEntry();
     const group = currentGroup();
     if (!entry) {
+      clearEntry();
       renderResults();
       return true;
     }
 
     const file = entry.site_file_id || (group.module.endsWith('-call') ? entry.file_id : null);
+    const curveIds = entry.curve_file_ids || [];
     const sameTable = file && previous?.tableFile === file;
     const offset = sameTable ? previous.offset : 0;
     const query = sameTable ? previous.search : '';
-    // Keep an active search editable only on a verified refresh of the same file.
-    // Otherwise clear the old sample's rows before the first asynchronous read.
-    Object.assign(state, {
-      table: sameTable && oldTable ? oldTable : null,
-      tableFile: file, tableOffset: offset, tableSearch: query,
-    });
-    if (!state.table) renderResults();
-    if (!file && !entry.curve_file_ids?.length) return true;
-    const curves = (entry.curve_file_ids || []).map(id =>
+    // Keep the previous display intact only for a verified refresh of the same
+    // selection and files. Swap the translated summary and curves together.
+    const keep = refreshing && file === state.tableFile && curveIds.length === state.curves.length &&
+      curveIds.every((id, i) => id === state.curves[i].file.id);
+    if (keep) {
+      cancelEntry();
+    } else {
+      clearEntry();
+      Object.assign(state, {tableFile: file, tableOffset: offset, tableSearch: query});
+      renderResults();
+    }
+    if (!file && !curveIds.length) {
+      if (keep) renderResults();
+      return true;
+    }
+    const version = entryVersion;
+    const tableRequest = tableVersion;
+    const curves = curveIds.map(id =>
       rpc('runs.curve', {run_id: state.runId, file_id: id})
         .catch(error => ({file: {id}, error: humanError(error)}))
     );
@@ -165,9 +172,11 @@ window.NewPatResultSession = function createResultSession({
     const [table, charts] = result;
     if (tableRequest === tableVersion) state.table = table;
     state.curves = charts;
-    for (const {file: chart} of charts) {
-      if (previous?.curveModes[chart.id]) state.curveModes[chart.id] = previous.curveModes[chart.id];
-      if (previous?.curvePages[chart.id]) state.curvePages[chart.id] = previous.curvePages[chart.id];
+    if (previous && !keep) {
+      for (const {file: chart} of charts) {
+        if (previous.curveModes[chart.id]) state.curveModes[chart.id] = previous.curveModes[chart.id];
+        if (previous.curvePages[chart.id]) state.curvePages[chart.id] = previous.curvePages[chart.id];
+      }
     }
     renderResults();
     return true;

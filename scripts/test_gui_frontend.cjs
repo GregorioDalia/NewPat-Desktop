@@ -97,6 +97,14 @@ async function checkResultReads(app) {
   handlers['runs.overview'] = () => familySnapshot([family]);
   await app.loadRun('run-1');
   await app.action('result-module', {module: 'cpin|DNP'});
+  const delayedCurve = pause('runs.curve');
+  const previousCurve = state.curves[0];
+  const translate = app.changeLanguage('en');
+  await tick();
+  check(previousCurve && state.curves[0] === previousCurve && element('main').innerHTML.includes('interactive-curve'),
+        'The current chart remains available until the translated result and curves can appear together');
+  delayedCurve.finish();
+  await translate;
   state.curveModes.curve = 'combined';
   const updated = {...family, row_number: 1, site_file_id: 'calling', curve_file_ids: []};
   handlers['runs.overview'] = () => familySnapshot([another, updated]);
