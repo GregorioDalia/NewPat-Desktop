@@ -23,6 +23,7 @@ from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.tracking import read_run_metadata
 from newpat.desktop.jobs import JobManager
 from newpat.desktop.plan import prepare_analysis
+from newpat.desktop.result_tables import PageIndexCache
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore
 from newpat.resources import ResourceManager, fixed_execution_budget
@@ -43,6 +44,7 @@ class GuiService:
         self.resource_factory = resource_factory or ResourceManager.from_environment
         self.results_factory = results_factory
         self._plans = OrderedDict()
+        self._locus_indexes = PageIndexCache()
         self._resource_previews = OrderedDict()
         self._update_offers = {}
         self._downloads = {}
@@ -215,8 +217,9 @@ class GuiService:
 
     def plan_loci(self, preview_id: str, step: str, sample: str, offset=0, limit=100, query=""):
         from newpat_scientific.locus_review import review_page
-        _, target, paths = self._review_target(preview_id, step, sample)
-        return review_page(paths[sample], target["marker"], offset=offset, limit=limit, query=query)
+        prepared, target, paths = self._review_target(preview_id, step, sample)
+        return review_page(paths[sample], target["marker"], offset=offset, limit=limit, query=query,
+                           indexes=self._locus_indexes, language=prepared.language)
 
     def plan_review_loci(self, preview_id: str, step: str, sample: str, source_sha256: str, loci: list):
         from newpat_scientific.chromosomes import prefix_alias

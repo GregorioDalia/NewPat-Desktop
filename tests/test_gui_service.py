@@ -106,6 +106,15 @@ class GuiPlanTests(GuiFixture):
         source = {"preview_id": preview["preview_id"], "step": "dnp_cpi", "sample": "dnp_Father"}
         page = service.call("plan.loci", {**source, "limit": 1})
         original = {r["path"]: Path(r["path"]).read_bytes() for r in draft["samples"]}
+        with patch("newpat_scientific.locus_review.hashlib", wraps=hashlib) as hashing:
+            second = service.call("plan.loci", {**source, "offset": 1, "limit": 1})
+            self.assertEqual(second["rows"][0]["locus"], ["chr1", 3, 4])
+            self.assertEqual(second["source_sha256"], page["source_sha256"])
+            stamp = Path(next(r["path"] for r in draft["samples"] if r["id"] == "Father")).stat()
+            if stamp.st_ino and stamp.st_ctime_ns:
+                hashing.sha256.assert_not_called()
+        with self.assertRaisesRegex(ValidationError, "corrisponde"):
+            service.plan_review_loci(**source, source_sha256="0" * 64, loci=[page["rows"][0]["locus"]])
         selected = service.call("plan.review_loci", {**source, "source_sha256": page["source_sha256"],
                                                       "loci": [page["rows"][0]["locus"]]})
         rows = selected["locus_reviews"]["dnp_cpi"]

@@ -37,6 +37,12 @@ In the terminal menu, change parallelism and block size in the run summary. Save
 
 Check overlapping worker events in `work/parallel/*.jsonl` for actual concurrency. For DNP acquisition inspect the observed processes in `work/dnp-pileup.json`. For SNP BAM acquisition, inspect the strategy, fallback reason and observed process count in the sample’s `work/snp-acquisition.json`. For a multi-sample workflow, follow the work directory recorded for each step and inspect the outer sample events separately.
 
+### Paging through input loci before analysis
+
+The desktop indexes an input table on its first review for each marker and search. It keeps up to eight views in memory, each with at most 1,024 byte offsets at complete record boundaries. Subsequent requests reuse counts and the initial SHA-256 while the file identity and change indicators match. Applying exclusions still reads and hashes the entire original. The index contains no table rows and is never written to disk.
+
+On Linux AMD64 a 100,000-row synthetic SNP table (2,488,944 bytes, warm cache) took 369 ms for the first 100-row page, including indexing. Ten further pages at different offsets took a median 0.91 ms, compared with 409 ms at `acfc6da` when each request scanned the whole table. The two readers ran in alternating order and returned identical pages, counts and file digests. These are reader timings only. Plan preparation and rendering add separate costs.
+
 ### Multi-sample DNP acquisition check
 
 The Linux native engine was run on the same three synthetic BAMs before and after the change from one joint pileup to one pileup per sample. The reference had two 1,024-base contigs. Two BAMs supplied 30 reads each on different contigs; the third BAM had no reads. The panel contained adjacent positions 41–42 and 61–62 on each contig. Each 80-base read started at position 20 and matched the reference. The fixture used the BAM writer in `tests/test_native_r_dnp_indexes.py`.

@@ -1,7 +1,11 @@
 import hashlib
+import os
+from unittest.mock import patch
 
 import pytest
 
+from newpat.desktop.result_tables import PageIndexCache
+from newpat_scientific import locus_review
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.locus_review import filter_counts, review_page, validate_review
 
@@ -60,3 +64,67 @@ def test_review_preserves_whole_quoted_tsv_records_and_rejects_malformed_text(tm
 def test_invalid_selections_are_rejected(loci):
     with pytest.raises(ValidationError):
         validate_review({"source_sha256": "a" * 64, "loci": loci}, "SNP")
+
+
+@pytest.mark.parametrize("whitespace", [False, True])
+def test_indexed_pages_match_whole_file_scans_across_records_and_filtered_gaps(tmp_path, monkeypatch, whitespace):
+    source = tmp_path / "source.txt"
+    sep = " " if whitespace else "\t"
+    comment = '"one line"' if whitespace else '"first\r\nsecond"'
+    header = sep.join(("chr", "pos", "REF", "ALT", "N_REF", "N_ALT", "N_Other", "comment"))
+    records = [sep.join(("chr1", str(i), "A", "G" if i % 17 == 0 else "T", "2", "0", "0", comment))
+               for i in range(1, 2001)]
+    source.write_bytes(("\ufeff\r\n" + header + "\r\n" + "\r\n\r\n".join(records)).encode())
+    # Force multiple stride changes without storing a large test fixture.
+    monkeypatch.setattr(locus_review, "_INITIAL_STRIDE", 8)
+    monkeypatch.setattr(locus_review, "_MAX_CHECKPOINTS", 12)
+    cache = PageIndexCache()
+    for query in ("", "g", "CHR1:19", "missing"):
+        first = review_page(source, "SNP", query=query, indexes=cache)
+        assert first["source_sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+        assert first["total"] == first["retained"] == 2000
+        for offset in (max(0, first["matched"] - 4), 12, 0, first["matched"] + 1):
+            expected = review_page(source, "SNP", query=query, offset=offset, limit=19)
+            assert review_page(source, "SNP", query=query.upper(), offset=offset, limit=19, indexes=cache) == expected
+
+
+def test_seek_skips_prefix_and_apply_rechecks_the_whole_original(tmp_path):
+    source = tmp_path / "source.tsv"
+    source.write_bytes(b"chr\tpos\tN_REF\tN_ALT\tN_Other\n" + b"".join(
+        f"1\t{i}\t2\t0\t0\n".encode() for i in range(1, 2049)))
+    cache = PageIndexCache()
+    initial = review_page(source, "SNP", indexes=cache)
+    with patch.object(locus_review, "locus_key", wraps=locus_review.locus_key) as visited:
+        page = review_page(source, "SNP", indexes=cache, offset=1792, limit=3)
+        assert [row["locus"] for row in page["rows"]] == [["1", 1793], ["1", 1794], ["1", 1795]]
+        if source.stat().st_ino and source.stat().st_ctime_ns:
+            assert visited.call_count == 3
+    before = source.stat()
+    replacement = tmp_path / "other.tsv"
+    replacement.write_bytes(source.read_bytes().replace(b"1\t1\t2", b"1\t1\t9", 1))
+    os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+    replacement.replace(source)
+    current = review_page(source, "SNP", indexes=cache)
+    assert current["rows"][0]["N_REF"] == "9"
+    assert current["source_sha256"] != initial["source_sha256"]
+    with pytest.raises(ValidationError, match="has changed"):
+        filter_counts(source, "SNP", {"source_sha256": page["source_sha256"], "loci": [["1", 1793]]})
+
+
+def test_index_is_not_published_if_the_source_changes_during_the_read(tmp_path, monkeypatch):
+    source = tmp_path / "source.tsv"
+    source.write_bytes(b"chr\tpos\tN_REF\tN_ALT\tN_Other\n1\t1\t2\t0\t0\n")
+    cache = PageIndexCache()
+    original = locus_review.locus_key
+
+    def append_once(*args):
+        monkeypatch.setattr(locus_review, "locus_key", original)
+        with source.open("ab") as stream:
+            stream.write(b"1\t2\t3\t0\t0\n")
+        return original(*args)
+
+    monkeypatch.setattr(locus_review, "locus_key", append_once)
+    with patch.object(cache, "put") as put, pytest.raises(ValidationError, match="cambiata"):
+        review_page(source, "SNP", indexes=cache, language="it")
+    put.assert_not_called()
+    assert review_page(source, "SNP", indexes=cache)["total"] == 2
