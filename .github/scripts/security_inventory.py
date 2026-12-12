@@ -120,6 +120,60 @@ def scientific_scan_tar(archive, directory, *, maximum=MAX_SCAN_TAR_BYTES,
         yield target
 
 
+def _association_key(match):
+    """Keep distinct package URLs and advisory namespaces separate within a report."""
+    if not isinstance(match, dict):
+        return None
+    artifact, advisory = match.get("artifact"), match.get("vulnerability")
+    if not isinstance(artifact, dict) or not isinstance(advisory, dict):
+        return None
+    fields = (artifact.get("type"), artifact.get("name"), artifact.get("version"),
+              advisory.get("namespace"), advisory.get("id"))
+    if not all(isinstance(field, str) and field.strip() for field in fields):
+        return None
+    purl = artifact.get("purl")
+    if purl is not None and not isinstance(purl, str):
+        return None
+    return (*fields, (purl or "").strip())
+
+
+def _reported_versions(fix):
+    """An empty set is an explicit negative. None means incomplete evidence."""
+    if not isinstance(fix, dict) or not isinstance(fix.get("versions"), list):
+        return None
+    versions = fix["versions"]
+    if fix.get("state") in ("not-fixed", "wont-fix") and not versions:
+        return frozenset()
+    if (fix.get("state") == "fixed" and versions
+            and all(isinstance(v, str) and v.strip() for v in versions)):
+        return frozenset(versions)
+    return None
+
+
+def association_summary(matches):
+    """Group occurrences for review without dropping raw matches or crossing reports."""
+    groups = {}
+    ungrouped = 0
+    for match in matches:
+        key = _association_key(match)
+        if key is None:
+            ungrouped += 1
+            continue
+        versions = _reported_versions(match["vulnerability"].get("fix"))
+        if key in groups and groups[key] != versions:
+            versions = None  # Disagreement requires review, regardless of record order.
+        groups[key] = versions
+    return {
+        "groups": len(groups),
+        "additional_occurrences": len(matches) - ungrouped - len(groups),
+        "ungrouped_occurrences": ungrouped,
+        "groups_without_purl": sum(not key[-1] for key in groups),
+        "groups_with_fix_version": sum(bool(versions) for versions in groups.values()),
+        "groups_without_reported_fix": sum(versions == frozenset() for versions in groups.values()),
+        "groups_unknown_fix": sum(versions is None for versions in groups.values()),
+    }
+
+
 class ReleaseScan:
     def __init__(self, output, summary, syft, grype):
         self.output, self.summary = output, summary
@@ -137,6 +191,7 @@ class ReleaseScan:
             "sbom_sha256": hashlib.sha256(sbom.read_bytes()).hexdigest(),
             "vulnerability_report_sha256": hashlib.sha256(vulnerabilities.read_bytes()).hexdigest(),
             "candidate_associations": len(report["matches"]),
+            "association_summary": association_summary(report["matches"]),
             "database": database,
         }
         if embedded is not None:

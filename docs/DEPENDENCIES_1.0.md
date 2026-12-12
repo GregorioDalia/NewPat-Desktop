@@ -30,6 +30,25 @@ The local Linux scan used the published v0.9.100 assets at `9bdfcc6fa65c890a4d26
 
 These are scanner entries. They can include multiple instances of a package. The R package registry uses a different counting method. Nine Syft inventories and four supplementary CycloneDX inventories were checked independently with Grype. Candidate associations need triage, particularly for Go modules where the shipped binaries lack function symbols. See [monitoring scope](CI_CD.md#published-component-monitoring).
 
+### Reviewing repeated associations
+
+The [monitoring script](../.github/scripts/security_inventory.py) keeps the complete Grype reports and the raw match count in `candidate_associations`. Each archive in `security-summary.json` also has an `association_summary`. Within one report, a group shares the artifact type, name, version and package URL plus the advisory namespace and ID. Check file locations in the original report when a group covers several binaries. Missing package URLs have a separate count (`groups_without_purl`). Missing or malformed required fields leave a row in `ungrouped_occurrences`. The group count, additional occurrences and ungrouped rows add up to the raw count.
+
+The following counts come from the v0.9.100 baseline with the Grype database built at `2026-12-12T06:22:59Z`. Every row could be grouped. Keep each report separate because architectures and sources can overlap.
+
+| Report | Raw matches | Groups | With fix version | No fix reported | Unknown |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AMD64 scientific image | 1,397 | 1,397 | 795 | 601 | 1 |
+| ARM64 scientific image | 1,391 | 1,391 | 795 | 595 | 1 |
+| WSL filesystem | 732 | 637 | 113 | 523 | 1 |
+| Windows client | 285 | 84 | 83 | 0 | 1 |
+| Lima on Apple Silicon | 92 | 35 | 35 | 0 | 0 |
+| Lima on Intel | 58 | 35 | 35 | 0 | 0 |
+| macOS client, each architecture | 14 | 14 | 14 | 0 | 0 |
+| Ubuntu client and four supplementary reports, each | 0 | 0 | 0 | 0 | 0 |
+
+“With fix version” requires `fix.state` set to `fixed` and a consistent nonempty set of version strings. “No fix reported” covers `not-fixed` and `wont-fix` with an empty list. Missing, inconsistent or ambiguous evidence counts as unknown. Confirm the affected component, relevant platform and availability of a compatible build before acting. For example, all 84 Windows groups lack a package URL, and the 67 Python groups appear across four files. The scientific images associate CRAN `clipr` with a CPE for WordPress, which calls for an identity check. These counts guide review without suppressing matches or changing release criteria.
+
 ## Evidence reuse
 
 In [CI 493](https://github.com/GregorioDalia/NewPat-Desktop/actions/runs/48911824417), the AMD64 scientific job and native parity job used checkout `03c68f92abea7c84975c371c7aaa9407722a0c52` and image `sha256:532fb4f275da2c6d49ff83c003d1782ebb43c06313937704ba4690ab8813f0f9`. Both reports covered 92 methods and 3,438 subcases with matching test sources. Their native suite steps took 629 and 585 seconds respectively, in parallel jobs. The ARM64 step took 365 seconds.

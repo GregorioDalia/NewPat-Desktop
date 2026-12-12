@@ -26,6 +26,67 @@ def docker_tar():
     return content.getvalue()
 
 
+class AssociationSummaryTests(unittest.TestCase):
+    artifact = {"type": "binary", "name": "tool", "version": "1.2", "purl": "pkg:generic/tool@1.2"}
+    advisory = {"namespace": "vendor", "id": "test-1",
+                "fix": {"state": "fixed", "versions": ["1.3", "2.0"]}}
+
+    def test_group_only_matching_identities_and_keep_all_report_bytes(self):
+        match = {"artifact": self.artifact, "vulnerability": self.advisory}
+        matches = [match, {"artifact": dict(self.artifact, locations=[{"path": "/second"}]),
+                           "vulnerability": dict(self.advisory, fix={"state": "fixed", "versions": ["2.0", "1.3"]})}]
+        for field in ("name", "version", "type", "purl"):
+            matches.append(dict(match, artifact=dict(self.artifact, **{field: "different"})))
+        for field in ("namespace", "id"):
+            matches.append(dict(match, vulnerability=dict(self.advisory, **{field: "different"})))
+        matches.extend([dict(match, artifact=dict(self.artifact, purl=purl)) for purl in ("", None)])
+        report = json.dumps({"matches": matches, "descriptor": {"db": {"status": {"valid": True}}}}).encode()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sbom = root / "example.syft.json"
+            sbom.write_bytes(b"{}")
+            summary = {"archives": {}}
+            scan = security.ReleaseScan(root, summary, "syft", "grype")
+            with patch.object(security, "run_to_file", side_effect=lambda command, path: path.write_bytes(report)):
+                for name in ("first", "second"):
+                    scan.check(name, sbom, 10, [name])
+                    record = summary["archives"][name]
+                    self.assertEqual((root / (name + ".grype.json")).read_bytes(), report)
+                    self.assertEqual(record["vulnerability_report_sha256"], hashlib.sha256(report).hexdigest())
+                    self.assertEqual(record["candidate_associations"], 10)
+                    self.assertEqual(record["association_summary"], {
+                        "groups": 8, "additional_occurrences": 2, "ungrouped_occurrences": 0,
+                        "groups_without_purl": 1, "groups_with_fix_version": 8,
+                        "groups_without_reported_fix": 0, "groups_unknown_fix": 0,
+                    })
+
+    def test_incomplete_identity_is_not_an_empty_report(self):
+        malformed = [None, {}, {"artifact": [], "vulnerability": self.advisory},
+                     {"artifact": self.artifact, "vulnerability": dict(self.advisory, namespace=" ")}]
+        for field in ("name", "version", "type", "purl"):
+            malformed.append({"artifact": dict(self.artifact, **{field: []}), "vulnerability": self.advisory})
+        result = security.association_summary(malformed)
+        self.assertEqual(result["ungrouped_occurrences"], len(malformed))
+        self.assertEqual((result["groups"], result["additional_occurrences"]), (0, 0))
+        self.assertEqual(security.association_summary([])["ungrouped_occurrences"], 0)
+
+    def test_unknown_fix_and_conflicting_duplicates_are_distinct_from_explicit_negatives(self):
+        fixes = [{"state": "not-fixed", "versions": []}, {"state": "wont-fix", "versions": []},
+                 None, {}, {"state": "", "versions": []}, {"state": "fixed", "versions": []},
+                 {"state": "fixed", "versions": [" "]}, {"state": "fixed", "versions": "1.4"},
+                 {"state": "not-fixed", "versions": ["1.5"]}]
+        matches = [{"artifact": self.artifact, "vulnerability": dict(self.advisory, id=str(i), fix=fix)}
+                   for i, fix in enumerate(fixes)]
+        valid = {"artifact": self.artifact, "vulnerability": self.advisory}
+        conflicting = dict(valid, vulnerability=dict(self.advisory, fix={"state": "fixed", "versions": ["1.4"]}))
+        for duplicate in ([valid, conflicting, valid], [conflicting, valid, valid]):
+            result = security.association_summary(matches + duplicate)
+            self.assertEqual(result["groups"], 10)
+            self.assertEqual(result["groups_with_fix_version"], 0)
+            self.assertEqual(result["groups_without_reported_fix"], 2)
+            self.assertEqual(result["groups_unknown_fix"], 8)
+
+
 class ScientificScanInputTests(unittest.TestCase):
     def test_incomplete_scan_fails_the_monitoring_job_and_retains_diagnostics(self):
         workflow = (Path(__file__).resolve().parents[1] / "workflows/security-monitoring.yml").read_text()
@@ -209,6 +270,8 @@ class ScientificScanInputTests(unittest.TestCase):
                 self.assertTrue((output / "scientific.grype.json").is_file())
                 for archive in summary["archives"].values():
                     self.assertEqual(archive["candidate_associations"], 1 if outcome == "findings" else 0)
+                    self.assertEqual(archive["association_summary"]["ungrouped_occurrences"],
+                                     1 if outcome == "findings" else 0)
                 self.assertEqual((output / "inputs/scientific.tar.gz").read_bytes(), compressed)
                 self.assertEqual(len(scanned), 1)
                 self.assertFalse(scanned[0].exists())
