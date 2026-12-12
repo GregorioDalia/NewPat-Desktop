@@ -220,7 +220,8 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
                 mounts.bind_file(path, target=target)
                 input_files.append(path)
             else:
-                require_count_input(path, branch, cpi=bool(set(branch_analyses[branch]) & {"cpi", "cpin"}))
+                require_count_input(path, branch, cpi=bool(set(branch_analyses[branch]) & {"cpi", "cpin"}),
+                                    language=language)
                 if shared:
                     target = shared["container_path"]
                 else:

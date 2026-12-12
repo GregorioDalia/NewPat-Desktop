@@ -79,6 +79,8 @@ Give `--input` once per individual count table or `--input-dir` for recursive di
 
 Count tables need nonnegative integer `N_REF`, `N_ALT` and `N_Other` and unique coordinates (`chr,pos` for SNP or `chr,pos1,pos2` for DNP). Supply a matching coordinate panel. The other-base filter uses `N_Other / (N_REF + N_ALT + N_Other)`. The per-site estimate uses unexpected counts divided by `N_REF + N_ALT`. Check the number of informative sites alongside the mean and standard deviation. A fraction of `0.025` represents 2.5%.
 
+If the table includes `REF` or `ALT`, enter one allele per field, using one base for SNP and two bases for DNP. Identical alleles or multiple alternatives stop the import at the indicated row. NewPat leaves the source file unchanged. Counts alone cannot establish whether the original site was biallelic.
+
 ```powershell
 & $newpat contamination --input ".\sample-counts.txt" --panel ".\dnp-panel.txt"
 ```

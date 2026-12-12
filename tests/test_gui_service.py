@@ -82,6 +82,16 @@ class GuiFixture(unittest.TestCase):
 
 
 class GuiPlanTests(GuiFixture):
+    def test_imported_contamination_allele_error_identifies_file_and_row_in_both_languages(self):
+        draft = self.draft("tables", snp=["contamination"])
+        table = Path(draft["samples"][1]["path"])
+        table.write_bytes(table.read_bytes() + b"chr1\t3\tC\tA,G\t1\t0\t0\t1\n")
+        for lang, location in (("en", "row 3"), ("it", "riga 3")):
+            with self.subTest(lang=lang), self.assertRaisesRegex(
+                    ValidationError, rf"{table.name}: {location}, .*ALT.*SNP"):
+                prepare_analysis(draft, self.layout, Preferences(), language=lang)
+        self.assertFalse(self.layout.runs_dir.exists())
+
     def test_review_from_father_explicitly_filters_all_cpi_tables_and_leaves_other_modules_intact(self):
         service = self.service()
         draft = self.draft("tables", dnp=["cpi", "cpin", "contamination"])

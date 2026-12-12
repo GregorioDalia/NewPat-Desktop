@@ -96,6 +96,28 @@ class FiveModuleClientTests(unittest.TestCase):
     def plan(self, run):
         return json.loads((run / "work" / "engine-plan.json").read_text())
 
+    def test_explicit_invalid_alleles_stop_direct_and_guided_contamination_before_launch(self):
+        form = AnalysisForm("1", Mock(), self.layout, 0.001)
+        form.values.update(source="tables", marker="both", analyses="1")
+        checks = {field.key: field.check for field in form.fields()}
+        for marker, tables, panel, bad_row in (
+                ("snp", self.snp_tables, self.snp_panel, "chr1\t3\tT\tt"),
+                ("snp", self.snp_tables, self.snp_panel, "chr1\t3\tT\tA,G"),
+                ("dnp", self.dnp_tables, self.dnp_panel, "chr1\t3\t4\tTA\tta"),
+                ("dnp", self.dnp_tables, self.dnp_panel, "chr1\t3\t4\tTA\tC")):
+            path = tables[-1][1]
+            with self.subTest(row=bad_row):
+                path.write_bytes(tables[0][1].read_bytes() + (bad_row + "\t0\t0\t0\t0\n").encode())
+                original = path.read_bytes()
+                for launch in (lambda: self.workflows.contamination(inputs=[path], panel=panel),
+                               lambda: checks[marker + "_tables"](path),
+                               lambda: self.workflows.analyze(**self.arguments("tables", ["contamination"]))):
+                    with self.assertRaisesRegex(ValidationError, rf"{path.name}: riga 3, .*ALT"):
+                        launch()
+                self.assertEqual(path.read_bytes(), original)
+                path.write_bytes(tables[0][1].read_bytes())
+        self.assertFalse(self.runner.records or self.runner.calls or self.layout.runs_dir.exists())
+
     def test_only_callers_feeding_cpi_families_require_autosomal_markers(self):
         for marker, sex_row in (("dnp", "chrX\t2\t3\tAC\tGT"), ("snp", "Y\t2\tA\tT")):
             panel = getattr(self, marker + "_panel")

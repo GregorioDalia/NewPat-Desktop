@@ -149,17 +149,19 @@ def detect_marker_type(path: Path) -> str:
 
 
 def require_count_input(path: Path, marker_type: str | None = None, *, cpi: bool = True,
-                        contigs: set[str] | None = None) -> list[dict]:
-    return _counts(path, cpi=cpi, marker_type=marker_type, contigs=contigs)
+                        contigs: set[str] | None = None, language: str = "it") -> list[dict]:
+    return _counts(path, cpi=cpi, marker_type=marker_type, contigs=contigs, language=language)
 
 
-def _counts(path: Path, *, cpi: bool, marker_type: str | None = None, contigs: set[str] | None = None) -> list[dict]:
+def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
+            contigs: set[str] | None = None, language: str = "it") -> list[dict]:
     seen = set()
     warnings = []
     detected = detect_marker_type(path)
     if marker_type is not None and marker_type != detected:
         raise ValidationError(f"{path.name}: atteso {marker_type}, trovato {detected}.")
     marker_type = detected
+    allele_length = 1 if marker_type == "SNP" else 2
     coordinates = {"chr", "pos"} if marker_type == "SNP" else {"chr", "pos1", "pos2"}
     required = coordinates | {"N_REF", "N_ALT", "N_Other"} | ({"REF", "ALT", "total_count"} if cpi else set())
     for number, row in table_rows(path, required, "Input CPI non compatibile" if cpi else
@@ -185,13 +187,21 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None, contigs: s
                     raise ValidationError(f"{path.name}: riga {number}, total_count diverso da N_REF + N_ALT + N_Other.")
                 warnings.append(_warning(path, number, "input.total_count_mismatch",
                     "total_count differs from N_REF + N_ALT + N_Other; supplied values are preserved."))
-        if cpi:
-            for name in ("REF", "ALT"):
+        # Contamination also accepts count-only tables. Validate any declared
+        # allele without inferring an absent one from the counts or the panel.
+        for name in ("REF", "ALT"):
+            if name in row:
                 allele = row[name]
-                if len(allele) != (1 if marker_type == "SNP" else 2) or set(allele.upper()) - set("ACGT"):
-                    raise ValidationError(f"{path.name}: riga {number}, {name} non valido per marcatori {marker_type} (A/C/G/T).")
-        if cpi and row["REF"].upper() == row["ALT"].upper():
-            raise ValidationError(f"{path.name}: riga {number}, REF e ALT devono essere distinti.")
+                if len(allele) != allele_length or any(base not in "ACGTacgt" for base in allele):
+                    size_it, size_en = ("una base", "one base") if allele_length == 1 else ("due basi", "two bases")
+                    raise ValidationError(
+                        f"{path.name}: row {number}, invalid {name} for {marker_type}. "
+                        f"Enter one allele with {size_en} (A/C/G/T)." if language == "en" else
+                        f"{path.name}: riga {number}, {name} non valido per marcatori {marker_type}. "
+                        f"Indicare un solo allele di {size_it} (A/C/G/T).")
+        if "REF" in row and "ALT" in row and row["REF"].upper() == row["ALT"].upper():
+            raise ValidationError(f"{path.name}: row {number}, REF and ALT must be distinct." if language == "en" else
+                                  f"{path.name}: riga {number}, REF e ALT devono essere distinti.")
         if "ratio_REF_ALT" in row:
             raw = row["ratio_REF_ALT"].strip()
             if raw in {"NA", "NaN", ""}:
