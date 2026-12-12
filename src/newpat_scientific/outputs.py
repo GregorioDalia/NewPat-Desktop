@@ -15,7 +15,7 @@ from newpat_scientific.files import (
     DNP_OUTPUT_COLUMNS, locus_key, nonnegative_integer, require_columns,
     require_dnp_input, table_rows, tabular_header,
 )
-from newpat_scientific.panels import read_dnp_list, read_snp_list
+from newpat_scientific.panels import read_dnp_list, read_snp_list, reference_lengths
 from newpat_scientific.settings import GENOTYPE_COMBINATIONS, normalize_settings, validate_settings_document
 
 
@@ -253,7 +253,11 @@ def _collect_cpin_outputs(step: dict, request: dict, root: Path, output_dir: Pat
         artifact = _artifact(path, root, output_dir)
         _verify_postnatal_sites(path, *rows[name])
         trios.append({**binding, "sites": artifact})
-    return {"summary": summary_artifact, "cpin-trios": trios, "quality_warnings": warnings}
+    artifacts = {"summary": summary_artifact, "cpin-trios": trios, "quality_warnings": warnings}
+    numeric_limits = output_dir / "CPI_frequency_numeric_limits.tsv"
+    if numeric_limits.is_file():
+        artifacts["frequency_numeric_limits"] = _artifact(numeric_limits, root, output_dir)
+    return artifacts
 
 
 def _pdf_artifact(path: Path, root: Path, output_dir: Path) -> dict:
@@ -343,13 +347,26 @@ def _prenatal_hom_sites(path: Path, summary: dict) -> tuple[int, int, float]:
             except ValueError as exc:
                 raise PlanExecutionError("execution.output", f"{path.name}: invalid PI at row {line}.") from exc
             mismatch = row["Father_genotype"] not in {"HET", row["Paternal_allele"]}
-            if (not math.isfinite(pi) or pi <= 0 or row["Paternal_allele"] not in {"REF", "ALT"}
+            if (math.isnan(pi) or pi <= 0 or row["Paternal_allele"] not in {"REF", "ALT"}
                     or row["Father_genotype"] not in {"REF", "HET", "ALT"}
                     or row["Mismatch"] != str(mismatch).upper()):
                 raise PlanExecutionError("execution.output", f"{path.name}: invalid HOM site at row {line}.")
             sites += 1
             mismatches += int(mismatch)
-            yield math.log10(pi)
+            if math.isfinite(pi):
+                yield math.log10(pi)
+                continue
+            try:
+                frequency = float(row["Allele_frequency"])
+                weight = float(summary["Error_constant"]) if mismatch else (0.5 if row["Father_genotype"] == "HET" else 1)
+                if not 0 < frequency <= 1 or not 0 < weight <= 1:
+                    raise ValueError
+                log_pi = math.log10(weight) - math.log10(frequency)
+                if log_pi < math.log10(sys.float_info.max) - 1e-12:
+                    raise ValueError
+                yield log_pi
+            except (KeyError, ValueError) as exc:
+                raise PlanExecutionError("execution.output", f"{path.name}: inconsistent overflowing HOM PI at row {line}.") from exc
 
     log_hom = math.fsum(site_logs())
     for key, value in (("N_sites_HOM_child", sites), ("Mismatching_HOM_child", mismatches),
@@ -390,16 +407,19 @@ def _prenatal_curve_support(curve: Path, iterations: Path, hom_path: Path, summa
         threshold, mother, father = (counts[key] for key in ("Iteration", "InfSites_mother", "InfSites_father"))
         het, matching, mismatch = (counts[key] for key in ("N_sites_HET_child", "Matching_HET_child", "Mismatching_HET_child"))
         with_frequency = counts["HET_with_frequency"]
+        limit = nonnegative_integer(row.get("HET_numeric_limit", "0"), curve, number, "HET_numeric_limit")
         if previous is None:
             # The native curve counts both maternal classes, but its threshold median uses HET only.
             maternal_hom = mother - maternal
             support.update(paternal_used=father, missing_frequency=candidates - with_frequency,
-                           unassigned_father=with_frequency - het)
+                           unassigned_father=with_frequency - het - limit)
+            if limit:
+                support["numeric_limit"] = limit
         remaining = mother - maternal_hom
-        monotone = (mother, father, matching, mismatch, with_frequency)
+        monotone = (mother, father, matching, mismatch, with_frequency, limit)
         if (threshold != minimum + offset or row["Cutoff"] != cutoff or remaining <= 0
                 or hom > maternal_hom or (maternal_hom and summary["Include_homozygous_child"] != "TRUE")
-                or not het <= with_frequency <= min(remaining, candidates) or het != mismatch + matching
+                or not het + limit <= with_frequency <= min(remaining, candidates) or het != mismatch + matching
                 or father != het + hom or counts["N_sites_HOM_child"] != hom or counts["Mismatching_HOM_child"] != hom_mismatch
                 or counts["Matching_HOM_child"] != hom - hom_mismatch or counts["Mismatch"] != mismatch + hom_mismatch
                 or counts["NotMismatch"] != father - counts["Mismatch"]
@@ -436,6 +456,15 @@ def _prenatal_curve_support(curve: Path, iterations: Path, hom_path: Path, summa
     for key, value in (("N_sites_HET_child", het), ("Matching_HET_child", matching), ("Mismatching_HET_child", mismatch)):
         if nonnegative_integer(summary[key], curve, 1, key) != value:
             raise PlanExecutionError("execution.output", f"{curve.name}: HET count differs from summary: {key}.")
+    if "Log10_CPI_medianFF" in summary:
+        exact = summary["Log10_CPI_medianFF"]
+        try:
+            agrees = exact == "NA" if median_log is None else math.isclose(
+                float(exact), median_log, rel_tol=5e-15, abs_tol=0)
+        except (ValueError, TypeError):
+            agrees = False
+        if not agrees:
+            raise PlanExecutionError("execution.output", f"{curve.name}: full-precision median log CPI differs from the curve.")
     if (not _summary_agrees(summary["CPI_medianFF"], median_log)
             or not _summary_agrees(summary["Log10_CPI_HET_child"], het_log)):
         raise PlanExecutionError("execution.output", f"{curve.name}: median-threshold log CPI differs from the summary.")
@@ -495,12 +524,20 @@ def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path
             hom_sites = output_dir / f"{stem}_HOM_child_sites.txt"
             audits = {"iterations": _artifact(iterations, root, output_dir), "hom_sites": _artifact(hom_sites, root, output_dir)}
             expected_audits.update((iterations.name, hom_sites.name))
+            het_sites = output_dir / f"{stem}_HET_child_sites.txt"
+            if het_sites.is_file():
+                audits["het_sites"] = _artifact(het_sites, root, output_dir)
+                expected_audits.add(het_sites.name)
+            numeric_sites = output_dir / f"{stem}_numeric_exclusions.tsv"
+            if numeric_sites.is_file():
+                audits["numeric_exclusions"] = _artifact(numeric_sites, root, output_dir)
             support = _prenatal_curve_support(curve, iterations, hom_sites, row, cutoff if cutoff is not None else "ALL")
             curves_for_pair.append({"cutoff": cutoff, "prenatal_support": support, **curve_artifact, **audits})
             context = {"Pair": pair["native_pair"], "Cutoff": cutoff or "ALL"}
             for field, reason in (("missing_frequency", "no population frequency"),
-                                  ("unassigned_father", "unassigned paternal genotype")):
-                if support[field]:
+                                  ("unassigned_father", "unassigned paternal genotype"),
+                                  ("numeric_limit", "required allele frequency below the numeric range")):
+                if support.get(field):
                     warnings.append({"code": f"output.cpi_{field}", "file": curve.name, "row": 2,
                                      "column": "InfSites_father", "value": str(support[field]), "context": context,
                                      "message": f"{support[field]} paternal candidate site(s) excluded at the minimum fetal read threshold: {reason}."})
@@ -516,13 +553,20 @@ def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path
             "plot": _pdf_artifact(plots / f"{pair['native_pair']}_CPIplot.pdf", root, output_dir),
             "curves": curves_for_pair,
         })
-    audits_found = {path.name for suffix in ("*_CPI_iterations.csv", "*_HOM_child_sites.txt") for path in output_dir.glob(suffix)}
+    audits_found = {path.name for suffix in ("*_CPI_iterations.csv", "*_HOM_child_sites.txt", "*_HET_child_sites.txt") for path in output_dir.glob(suffix)}
     if audits_found != expected_audits:
         raise PlanExecutionError("execution.output", "CPI audit tables do not match the declared pairs and cutoffs.")
     if {path.name for path in curves.glob("*.tsv")} != expected_curves:
         raise PlanExecutionError("execution.output", "CPI curves do not match the declared pairs and cutoffs.")
-    return {"summary": artifact, "cpi-pairs": pairs, "quality_warnings": warnings,
-            "combined-plot": _pdf_artifact(plots / "All_CPIplots.pdf", root, output_dir)}
+    artifacts = {"summary": artifact, "cpi-pairs": pairs, "quality_warnings": warnings,
+                 "combined-plot": _pdf_artifact(plots / "All_CPIplots.pdf", root, output_dir)}
+    for key, name in (("frequency_numeric_limits", "CPI_frequency_numeric_limits.tsv"),
+                      ("excluded_chromosome_x", "CPI_excluded_X.tsv"),
+                      ("excluded_non_autosomal", "CPI_excluded_non_autosomal.tsv")):
+        excluded = output_dir / name
+        if excluded.is_file():
+            artifacts[key] = _artifact(excluded, root, output_dir)
+    return artifacts
 
 
 def _numeric_warnings(row: dict, columns: set[str], path: Path, number: int, *, allow_missing: bool) -> list[dict]:
@@ -562,8 +606,15 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
     if step["workflow"] == "snp-call":
         path = output_dir / "SNPcall_output.txt"
         artifact = _artifact(path, root, output_dir)
+        contigs = None
+        if request.get("reference"):
+            contigs = reference_lengths(Path(str(request["reference"]) + ".fai"))
+        elif (normalized := Path(request["work_dir"]) / "SNPpanel.tsv").is_file():
+            # A pileup has no sequence dictionary. The preparer recorded its exact
+            # spelling in the normalized panel; alleles and sites come from the original.
+            contigs = {row.chromosome for row in read_snp_list(normalized)}
         expected = {(record.chromosome, record.position): record for record in
-                    read_snp_list(Path(request["panel"]))}
+                    read_snp_list(Path(request["panel"]), contigs=contigs)}
         with path.open(encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle, delimiter="\t", strict=True)
             columns = reader.fieldnames or []
@@ -627,15 +678,16 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
                 "preparation": preparation, "quality_warnings": warnings}
     if step["workflow"] == "dnp-call":
         directory = output_dir / "individual_outputs"
-        expected = {f"full_output_sample_{number:04d}.txt" for number in range(1, len(request["samples"]) + 1)}
+        sample_names = [item["sample_id"] for item in request["samples"]]
+        expected = {f"full_output_{name}.txt" for name in sample_names}
         actual = {path.name for path in directory.glob("full_output_*.txt")}
         if expected != actual:
             raise PlanExecutionError("execution.output", f"{step['id']}: DNP tables do not match the declared sample identities.")
         tables = []
         all_warnings = []
+        contigs = reference_lengths(Path(str(request["reference"]) + ".fai")) if request.get("reference") else None
         expected_loci = {(row.chromosome, row.pos1, row.pos2): (row.reference, row.alternative)
-                         for row in read_dnp_list(Path(request["panel"]))}
-        sample_names = [item["sample_id"] for item in request["samples"]]
+                         for row in read_dnp_list(Path(request["panel"]), contigs=contigs)}
         summary, genotypes = _dnp_genotypes(output_dir, root, sample_names, expected_loci)
         columns = DNP_OUTPUT_COLUMNS | {"GT"}
         for index, (identifier, name) in enumerate(zip(step["inputs"]["samples"], sample_names, strict=True)):
@@ -655,7 +707,9 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
             all_warnings.extend({**warning, "code": warning["code"].replace("input.", "output.", 1)}
                                 for warning in warnings)
             tables.append({"sample": identifier, "native_name": name, **artifact})
+        native_plots = sorted((output_dir / "plots").glob("*/*.pdf")) + sorted((output_dir / "summary").glob("*.pdf"))
         return {"dnp-tables": tables, "dnp-summary": {"genotypes": summary},
+                "plots": [_pdf_artifact(path, root, output_dir) for path in native_plots],
                 "quality_warnings": all_warnings}
 
     summary = output_dir / "contamination_summary.txt"

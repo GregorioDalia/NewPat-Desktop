@@ -14,13 +14,13 @@ option_list <- list(
   # Required inputs
 
   make_option("--autosomes", type = "character",
-              help = "Autosomal DNPcall output from maternal cfDNA"),
+              help = "Autosomal calling table from maternal cfDNA"),
 
   make_option("--X", type = "character",
-              help = "X chromosome DNPcall output from maternal cfDNA"),
+              help = "X chromosome calling table from maternal cfDNA"),
 
   make_option("--Y", type = "character",
-              help = "Y chromosome SNPcall output from maternal cfDNA"),
+              help = "Y chromosome calling table from maternal cfDNA"),
 
   make_option("--out", type = "character",
               help = "Output directory"),
@@ -152,7 +152,15 @@ if (file.exists(opt$out)) {
 # 2. FUNCTIONS FOR READING INPUT FILES
 # ============================================================
 
-marker_key <- c("chr", "pos1", "pos2", "REF", "ALT")
+# Locate the shared chromosome dictionary in the runtime image or a source checkout.
+settings_helper <- Sys.getenv("NEWPAT_SETTINGS_HELPER", unset = "/opt/newpat/lib/newpat_scientific/settings.R")
+if (!file.exists(settings_helper) && !nzchar(Sys.getenv("NEWPAT_SETTINGS_HELPER"))) {
+  script <- sub("^--file=", "", grep("^--file=", commandArgs(), value = TRUE)[1])
+  root <- file.path(dirname(normalizePath(script)), "../../../..")
+  settings_helper <- file.path(root, if (dir.exists(file.path(root, "lib"))) "lib" else "src",
+                               "newpat_scientific/settings.R")
+}
+source(settings_helper)
 
 read_table <- function(path, required_columns) {
 
@@ -163,6 +171,7 @@ read_table <- function(path, required_columns) {
   x <- read.delim(
     path,
     header = TRUE,
+    colClasses = "character",
     stringsAsFactors = FALSE,
     check.names = FALSE
   )
@@ -182,22 +191,17 @@ read_table <- function(path, required_columns) {
   return(x)
 }
 
-read_calling <- function(path, marker_type, region) {
+read_calling <- function(path, region) {
 
-  if (marker_type == "DNP") {
-    key <- marker_key
-  } else {
-    key <- c("chr", "pos", "REF", "ALT")
-  }
-
-  count_columns <- c(
-    "N_REF", "N_ALT", "N_Other", "total_count"
-  )
-
-  x <- read_table(
-    path,
-    c(key, count_columns)
-  )
+  count_columns <- c("N_REF", "N_ALT", "N_Other", "total_count")
+  x <- read_table(path, c("chr", "REF", "ALT", count_columns))
+  snp <- "pos" %in% names(x)
+  dnp <- all(c("pos1", "pos2") %in% names(x))
+  if (snp == dnp) stop("Expected either SNP or DNP coordinates in: ", path)
+  marker_type <- if (snp) "SNP" else "DNP"
+  positions <- if (snp) "pos" else c("pos1", "pos2")
+  key <- c("chr", positions, "REF", "ALT")
+  attr(x, "marker_type") <- marker_type
 
   if (nrow(x) == 0) {
     stop("Empty calling file: ", path)
@@ -207,13 +211,9 @@ read_calling <- function(path, marker_type, region) {
     stop("Missing marker identifiers in: ", path)
   }
 
-  if (anyDuplicated(x[, key, drop = FALSE])) {
-    stop("Duplicated markers in: ", path)
-  }
-
   for (column in count_columns) {
 
-    values <- x[[column]]
+    values <- type.convert(x[[column]], as.is = TRUE)
 
     if (!is.numeric(values) ||
         any(!is.finite(values)) ||
@@ -222,6 +222,7 @@ read_calling <- function(path, marker_type, region) {
 
       stop("Invalid read counts in: ", path)
     }
+    x[[column]] <- values
   }
 
   if (any(x$total_count <
@@ -229,10 +230,8 @@ read_calling <- function(path, marker_type, region) {
     stop("Inconsistent total_count in: ", path)
   }
 
-  chr <- sub(
-    "^chr", "", as.character(x$chr),
-    ignore.case = TRUE
-  )
+  chr <- newpat_primary_chromosome(x$chr)
+  if (anyNA(chr)) stop("Non-primary chromosome in: ", path)
 
   if (region == "autosomes" &&
       any(!chr %in% as.character(1:22))) {
@@ -245,6 +244,33 @@ read_calling <- function(path, marker_type, region) {
 
   if (region == "Y" && any(chr != "Y")) {
     stop("Non-Y markers in: ", path)
+  }
+
+  coordinates <- lapply(x[positions], function(position) {
+    value <- suppressWarnings(as.numeric(position))
+    if (any(!is.finite(value) | value < 1 | value != floor(value))) {
+      stop("Invalid marker position in: ", path)
+    }
+    value
+  })
+  if (marker_type == "DNP" && any(coordinates$pos2 <= coordinates$pos1)) {
+    stop("Expected pos2 greater than pos1 in: ", path)
+  }
+  loci <- do.call(paste, c(list(chr), coordinates, sep = ":"))
+  duplicate <- anyDuplicated(loci)
+  if (duplicate) {
+    stop("Duplicate marker in ", path, " at data rows ", match(loci[duplicate], loci),
+         " and ", duplicate, " (excluding the header).")
+  }
+  if (marker_type == "SNP") {
+    ref <- toupper(x$REF)
+    alt <- toupper(x$ALT)
+    bases <- c("A", "C", "G", "T")
+    invalid <- which(!ref %in% bases | !alt %in% bases | ref == alt)
+    if (length(invalid)) {
+      stop("REF and ALT must be distinct single SNP bases in ", path,
+           " at data row ", invalid[1], " (excluding the header).")
+    }
   }
 
   return(x)
@@ -267,15 +293,15 @@ write_output <- function(x, filename) {
 # ============================================================
 
 autosomes <- read_calling(
-  opt$autosomes, "DNP", "autosomes"
+  opt$autosomes, "autosomes"
 )
 
 X <- read_calling(
-  opt$X, "DNP", "X"
+  opt$X, "X"
 )
 
 Y <- read_calling(
-  opt$Y, "SNP", "Y"
+  opt$Y, "Y"
 )
 
 # X marker specificity must be validated upstream.
@@ -434,7 +460,10 @@ classify_sex <- function(A, B, C) {
   return("Undetermined")
 }
 
-fetal_sex <- classify_sex(A, B, C)
+region_markers <- vapply(list(autosomes = autosomes, x = X, y = Y),
+                         attr, character(1), which = "marker_type")
+qualified <- identical(unname(region_markers), c("DNP", "DNP", "SNP"))
+fetal_sex <- if (qualified) classify_sex(A, B, C) else "Not classified"
 
 # ============================================================
 # 9. SUMMARY
@@ -509,6 +538,16 @@ summary_result <- data.frame(
 )
 
 # ============================================================
+# Unqualified combinations still report observed counts, means and ratios.
+# Record which combination was measured and leave unapplied decision thresholds empty.
+if (!qualified) {
+  summary_result[c("A_threshold", "B_female_max", "B_male_min", "C_female_max", "C_male_min")] <- NA_real_
+  for (region in names(region_markers)) {
+    summary_result[[paste0("Marker_", region)]] <- region_markers[[region]]
+  }
+  summary_result$Classification_status <- "unqualified_marker_combination"
+}
+
 # 10. SAVE OUTPUT FILES
 # ============================================================
 

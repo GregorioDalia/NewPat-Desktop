@@ -11,7 +11,8 @@ from newpat.experiments.tracking import input_stat_snapshot
 from .analysis_report import _cases
 from .igv import LocalIGV
 from .references import reference_files
-from .results import _read_count, _rows, _scoped
+from .result_tables import open_table
+from .results import _read_count, _scoped
 
 
 # Report a reproducible example, not a ranking by the strength of the evidence.
@@ -19,7 +20,7 @@ _PREVIEW_ROWS = 256
 _WINDOW_FLANK = 60
 
 
-def _site(store, case, group, entry, run):
+def _site(case, group, entry, run):
     module, marker = case["module"], case["marker"]
     if marker not in {"SNP", "DNP"}:
         return None
@@ -54,9 +55,15 @@ def _site(store, case, group, entry, run):
     digest = sources[0].get("recorded_sha256")
     if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
         return None
-    store.verify_count_table(path, digest)
+    with open_table(path, digest=digest, mismatch=path.name) as (columns, records):
+        rows = (dict(zip(columns, fields)) for fields in records)
+        selected = _choose_site(rows, module, marker)
+    return selected if stamp == input_stat_snapshot(path.stat()) else None
+
+
+def _choose_site(rows, module, marker):
     selected = None
-    for number, row in enumerate(islice(_rows(path), _PREVIEW_ROWS), 1):
+    for number, row in enumerate(islice(rows, _PREVIEW_ROWS), 1):
         chrom = row.get("chr", "")
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", chrom):
             continue
@@ -96,7 +103,7 @@ def _site(store, case, group, entry, run):
             selected = (chrom, int(start), int(end), number, preferred)
         if preferred:
             break
-    return selected if stamp == input_stat_snapshot(path.stat()) else None
+    return selected
 
 
 def _sample_ids(case, entry, families):
@@ -144,23 +151,17 @@ def _tracks(sample_ids, mapping, tracks, evidence):
         if len(options) != 1 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", name):
             return [], {}
         path = Path(options[0]["path"])
-        if path.suffix.lower() != ".bam" or path in identities:
+        if path.suffix.lower() not in {".bam", ".cram"} or path in identities:
             return [], {}
-        indices = [i for suffix in (".bai", ".csi") for i in (Path(str(path) + suffix), path.with_suffix(suffix))
-                   if str(i) in evidence]
-        if not indices:
+        stamp = _recorded_identity(path, evidence)
+        if not stamp:
             return [], {}
-        index = indices[0]
-        for source in (path, index):
-            stamp = _recorded_identity(source, evidence)
-            if not stamp:
-                return [], {}
-            identities[source] = stamp
-        selected.append({"name": name, "path": str(path), "index": str(index)})
+        identities[path] = stamp
+        selected.append({"name": name, "path": str(path)})
     return selected, identities
 
 
-def report_igv_views(store, run_id, case_ids, register):
+def report_igv_views(store, run_id, case_ids, register, *, bam_indexes=None):
     """Return only loopback resource URLs, never paths from the archived run."""
     def t(it, en):
         return en if store.language == "en" else it
@@ -173,14 +174,14 @@ def report_igv_views(store, run_id, case_ids, register):
     reference, tracks = store.igv_sources(run_id)
     run = store._run(run_id)
     reference_cache = {}
-    no_files = t("FASTA, BAM o indici originali non disponibili o non verificabili per questi campioni.",
-                 "The original FASTA, BAMs or indexes are unavailable or cannot be verified for these samples.")
-    for case, group, entry, _ in _cases(store, run_id):
+    no_files = t("Riferimento o allineamenti BAM/CRAM non disponibili o non verificabili per questi campioni.",
+                 "The reference or the BAM/CRAM alignments are unavailable or cannot be verified for these samples.")
+    for case, group, entry, _ in _cases(store, run_id, record=record):
         if case["id"] not in views:
             continue
         view = views[case["id"]] = {"available": False}
         try:
-            locus = _site(store, case, group, entry, run)
+            locus = _site(case, group, entry, run)
             if not locus:
                 view["reason"] = t("Nessuna coordinata utilizzabile per questa selezione nell’anteprima dei siti archiviati.",
                                    "No usable coordinate for this selection in the archived site preview.")
@@ -205,11 +206,13 @@ def report_igv_views(store, run_id, case_ids, register):
             if not selected:
                 continue
 
-            def register_track(path):
-                # Pin each HTTP range response to the same recorded BAM and index.
-                return register(path, expected_identity=identities[path])
+            def register_verified(path, *, expected_identity):
+                if path in identities and identities[path] != expected_identity:
+                    raise ValidationError(no_files)
+                return register(path, expected_identity=expected_identity)
 
-            igv = LocalIGV(register_track, language=store.language, register_reference=register)
+            igv = LocalIGV(register, language=store.language, register_reference=register_verified,
+                           bam_indexes=bam_indexes)
             prepared = igv.prepare({"reference": reference, "tracks": selected, "locus": site},
                                    reference_cache=reference_cache, require_locus=True)
             name = prepared["locus"].rsplit(":", 1)[0]

@@ -163,18 +163,20 @@ def check_metadata(identifier: str) -> dict:
         raise ValueError("Bundled scientific manifest differs from this checkout.")
     if description.get("workflow_interfaces", {}).get("contamination") != "contamination-v2":
         raise ValueError("The engine lacks the complete Contamination interface.")
-    if description.get("workflow_interfaces", {}).get("snp-call") != "snp-call-v2":
+    if description.get("workflow_interfaces", {}).get("snp-call") != "snp-call-v3":
         raise ValueError("The engine lacks the complete SNPcall interface.")
-    if description.get("workflow_interfaces", {}).get("dnp-call") != "dnp-call-v1":
+    if description.get("workflow_interfaces", {}).get("dnp-call") != "dnp-call-v2":
         raise ValueError("The engine lacks the complete DNPcall interface.")
-    if description.get("workflow_interfaces", {}).get("cpi") != "cpi-v4":
+    if description.get("workflow_interfaces", {}).get("cpi") != "cpi-v5":
         raise ValueError("The engine lacks the complete CPI interface.")
-    if description.get("workflow_interfaces", {}).get("cpin") != "cpin-v2":
+    if description.get("workflow_interfaces", {}).get("cpin") != "cpin-v3":
         raise ValueError("The engine lacks the complete CPIN interface.")
-    if description.get("workflow_interfaces", {}).get("fetal-sex") != "fetal-sex-v3":
+    if description.get("workflow_interfaces", {}).get("fetal-sex") != "fetal-sex-v4":
         raise ValueError("The engine lacks the fetal sex interface.")
     if description.get("desktop_scheduling") != "step-budget-v1":
         raise ValueError("The image lacks the desktop step-budget interface.")
+    if description.get("experimental_caller_overlap") != "fixed-grant-caller-overlap-v1":
+        raise ValueError("The image lacks the experimental fixed-grant caller overlap interface.")
     if description.get("plan_execution") != {
         "interface": "workflow-plan-execution-v2", "schema_version": 1,
         "workflows": ["dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex"], "scheduling": "dependency-order-with-bounded-independent-snp", "resume": False,
@@ -187,7 +189,8 @@ def check_metadata(identifier: str) -> dict:
         "snp_alleles": "uppercase-working-copy",
         "snp_model": "SNPcall-2.0",
         "snp_output_columns": 17,
-        "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt"],
+        "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt", "headerless-Y-chr-pos-ref-alt",
+                                  "headerless-chr-pos-ref-alt", "headerless-chr:pos-ref-alt"],
     }:
         raise ValueError("The image lacks the current semantic input/output contract.")
     preparation = description.get("preparation", {})
@@ -195,7 +198,7 @@ def check_metadata(identifier: str) -> dict:
         raise ValueError("Unexpected preparation metadata interface.")
     source_files = {"engine/main.py": PROJECT / "engine/main.py"}
     for name in (
-        "__init__.py", "errors.py", "panels.py", "files.py", "contamination.py", "snp.py", "snp_summary.py", "snp_parallel.py",
+        "__init__.py", "errors.py", "chromosomes.py", "locus_review.py", "panels.py", "files.py", "contamination.py", "snp.py", "snp_summary.py", "snp_parallel.py", "caller_budget.py",
         "dnp.py", "cpi.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "settings_data.json", "catalog.py", "plan.py", "executor.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "plots.R", "performance.py",
         "scratch.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R", "parallel.py", "parallel.R", "catalog_data/dnp-call.json",
         "catalog_data/snp-call.json", "catalog_data/contamination.json", "catalog_data/cpi.json", "catalog_data/cpin.json", "catalog_data/fetal-sex.json",
@@ -573,7 +576,7 @@ def check_cpi_fixture(identifier: str, root: Path) -> None:
         "run", "cpi", "--", "--pileup_dir", "/inputs/samples",
         "--out_dir", "/results/output", "--pairs", "Informative:Informative,NoSites:NoSites",
         "--mother_prefix", "Mother", "--father_prefix", "Father",
-        "--popfreq", "/inputs/pop_allFreq.txt", "--err_const", "0.0000892303778101497",
+        "--popfreq", "/inputs/pop_allFreq.txt", "--err_const", "0.00008923",
         "--cutoff_map", "/inputs/panel.txt",
     ], inputs=inputs, results=results)
     check_cpi(results, "/inputs/panel.txt")
@@ -717,7 +720,7 @@ def main() -> int:
                         check_snp_intermediates=check_snp_intermediates)
         check_workflow_execution(identifier, root, dnp_inputs, run_image=run_image,
                                  write_request=write_request)
-        check_cpi_chains(identifier, root, dnp_inputs, run_image=run_image,
+        check_cpi_chains(identifier, root, run_image=run_image,
                          run_container=run_container, write_request=write_request)
         check_imported_cpi_plans(identifier, root, run_image=run_image, write_request=write_request)
         check_contamination_fixture(identifier, root)
@@ -729,7 +732,7 @@ def main() -> int:
         check_cpin_workflow(identifier, root)
         fetal_sex = qualify_fetal_sex(identifier, root)
         composed = qualify_image(identifier, root / "five-module BAM workflow", run_container=run_container)
-        report = {"status": "passed", "schema_version": 1, "runtime_image": identifier,
+        report = {"status": "passed", "schema_version": 2, "runtime_image": identifier,
                   "acquisitions": acquisitions, "five_module_workflow": composed,
                   "fetal_sex_examples": fetal_sex, "prenatal_examples": prenatal}
         evidence = root.parent / "caller-parallel-qualification.json"

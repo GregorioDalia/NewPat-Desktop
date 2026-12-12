@@ -89,6 +89,26 @@ class RunTrackingTests(unittest.TestCase):
         self.assertIsNotNone(record["finished_at"])
         self.assertFalse((run / "run.json.tmp").exists())
 
+    def test_final_storage_error_preserves_execution_failure_and_informs_callback(self):
+        from newpat.experiments.tracking import RunRecord
+        original_save = RunRecord.save
+        def disk_full(record):
+            if record.data.get("finished_at"):
+                raise OSError(28, "No space left on device")
+            original_save(record)
+        callbacks = []
+        self.runner._run_finished_callback = callbacks.append
+        run = self.layout.new_run_dir("test", "storage-failure")
+        with patch.object(RunRecord, "save", disk_full), redirect_stdout(None):
+            with self.assertRaisesRegex(RuntimeExecutionError, "caller failed.*run.json") as error:
+                with self.runner.record_run(run, workflow="test", inputs=[], parameters={}):
+                    raise ValidationError("caller failed")
+        self.assertIsInstance(error.exception.__cause__, ValidationError)
+        self.assertEqual(len(callbacks), 1)
+        self.assertEqual(callbacks[0].status, "failed")
+        self.assertIn("No space", callbacks[0].persistence_error)
+        self.assertNotEqual(self.record(run.name)["status"], "succeeded")
+
     def test_final_callback_reports_input_change_after_successful_command(self):
         run = self.layout.new_run_dir("test", "changed-after-command")
         callbacks = []

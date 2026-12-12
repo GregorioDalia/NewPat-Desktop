@@ -1,0 +1,66 @@
+"""Keep the digest of the engine's artifact inventory outside the result archive."""
+from __future__ import annotations
+
+import hashlib
+import json
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+
+from newpat.experiments.tracking import WORKFLOW_STEPS, run_owned_path
+
+
+def receipt_database(data_dir: Path) -> Path:
+    return data_dir / "result-integrity" / "receipts.sqlite3"
+
+
+def _identity(metadata: dict) -> str:
+    fields = ("run_id", "workflow", "started_at", "parameters", "source", "inputs")
+    content = json.dumps({key: metadata.get(key) for key in fields}, ensure_ascii=False,
+                         sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(content).hexdigest()
+
+
+def _inventory_path(metadata: dict) -> str:
+    return ("output/workflow/workflow-state.json" if metadata["workflow"] in WORKFLOW_STEPS
+            else "work/scientific-validation.json")
+
+
+def _digest(run: Path, relative: str) -> str:
+    with run_owned_path(run, relative).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def record_receipt(db: Path, run: Path, metadata: dict) -> None:
+    relative = _inventory_path(metadata)
+    digest = _digest(run, relative)
+    db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with closing(sqlite3.connect(db)) as connection, connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS receipts "
+                           "(id TEXT PRIMARY KEY, location TEXT NOT NULL, identity TEXT NOT NULL, digest TEXT NOT NULL)")
+        connection.execute("CREATE INDEX IF NOT EXISTS receipt_location ON receipts(location)")
+        connection.execute("INSERT INTO receipts VALUES (?, ?, ?, ?)",
+                           (metadata["run_id"], str(run.resolve()), _identity(metadata), digest))
+
+
+def check_receipt(db: Path | None, run: Path, metadata: dict) -> tuple[bool, str | None]:
+    """Return whether a receipt is expected and the unverified component, if any."""
+    expected = metadata.get("result_receipt") == 1
+    try:
+        if db is None or not db.is_file():
+            return expected, "receipt" if expected else None
+        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+            row = connection.execute("SELECT identity, digest FROM receipts WHERE id = ?",
+                                     (metadata.get("run_id"),)).fetchone()
+            if row is None:
+                # A changed or removed id must not turn a known local archive into a legacy run.
+                known = connection.execute("SELECT 1 FROM receipts WHERE location = ? LIMIT 1",
+                                           (str(run.resolve()),)).fetchone()
+                expected = expected or bool(known)
+                return expected, "receipt" if expected else None
+        if _identity(metadata) != row[0] or not expected:
+            return True, "run.json"
+        relative = _inventory_path(metadata)
+        return True, None if _digest(run, relative) == row[1] else relative
+    except (OSError, sqlite3.Error, ValueError):
+        return True, "receipt"

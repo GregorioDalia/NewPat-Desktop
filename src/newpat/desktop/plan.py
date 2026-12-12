@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from newpat.errors import ValidationError
+from newpat.errors import InputValidationError, ValidationError
 from newpat.experiments.analysis_plan import build_analysis_plan
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.tracking import input_stat_snapshot
@@ -19,11 +19,13 @@ from newpat.desktop.references import indexed_reference_identity, reference_file
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences
 from newpat.scientific_options import effective_config, normalize_config
+from newpat_scientific.files import detect_marker_type
+from newpat_scientific.locus_review import cpi_loci, filter_counts, imported_table_ids, required_regions
 from newpat_scientific.panels import read_dnp_list, read_snp_positions
 from newpat_scientific.plan import validate_plan
 
 _DRAFT_FIELDS = {"name", "caller", "samples", "branches", "reference", "resources",
-                 "families", "fetal_sex", "scientific_settings", "execution", "reference_id", "reference_genome"}
+                 "families", "fetal_sex", "locus_reviews", "locus_review_families", "scientific_settings", "execution", "reference_id", "reference_genome"}
 _RESOURCE_FIELDS = {"panel", "popfreq", "contamination_panel", "cpi_cutoffs", "cpin_panel"}
 _KINDS = {"bam": "samples", "snp-pileup": "pileups", "dnp-table": "dnp_tables",
           "snp-table": "snp_tables"}
@@ -79,12 +81,12 @@ class PreparedAnalysis:
                 filename = path.name
                 message = (f"Input unavailable. Check the file {filename}." if self.language == "en"
                            else f"Input non disponibile. Controlla il file {filename}.")
-                raise ValidationError(message) from exc
+                raise InputValidationError("input_unavailable", message, filename=filename) from exc
             if current != expected:
                 filename = path.name
                 message = (f"The file {filename} has changed. Review it before retrying." if self.language == "en"
                            else f"Il file {filename} è cambiato. Controllalo prima di riprovare.")
-                raise ValidationError(message)
+                raise InputValidationError("input_changed", message, filename=filename)
 
 
 def _check_named_reference(entry, inputs, caller, language):
@@ -92,35 +94,55 @@ def _check_named_reference(entry, inputs, caller, language):
     fasta, fai = Path(entry["fasta"]), Path(entry["index"])
     chromosomes = checker.fasta_index(fasta, fai, expected_sha256=entry["index_sha256"])
     lengths = {item["name"]: item["length"] for item in chromosomes}
-    targets = set()
+    def panel_targets(marker, path):
+        if marker == "DNP":
+            windows = ((r.chromosome, r.pos1 - 1, r.pos2 + 1) for r in read_dnp_list(path, contigs=lengths))
+        else:
+            windows = ((chrom, pos - 1, pos + 1) for chrom, pos in read_snp_positions(path, contigs=lengths))
+        targets = set()
+        for chromosome, first, last in windows:
+            if first < 1 or last > lengths.get(chromosome, 0):
+                region = f"{chromosome}:{first}-{last}"
+                checker.fail(f"La finestra {region} del pannello non rientra nel FASTA {fasta.name}.",
+                             f"Panel window {region} is outside FASTA {fasta.name}.")
+            targets.add(chromosome)
+        return targets
 
-    def check_window(chromosome, first, last):
-        if first < 1 or last > lengths.get(chromosome, 0):
-            region = f"{chromosome}:{first}-{last}"
-            checker.fail(f"La finestra {region} del pannello non rientra nel FASTA {fasta.name}.",
-                         f"Panel window {region} is outside FASTA {fasta.name}.")
-        targets.add(chromosome)
-
-    if caller in ("dnp", "both"):
-        for site in read_dnp_list(inputs["dnp_panel"]):
-            check_window(site.chromosome, site.pos1 - 1, site.pos2 + 1)
-    if caller in ("snp", "both"):
-        for chromosome, position in read_snp_positions(inputs["snp_panel"], for_bed=True):
-            check_window(chromosome, position - 1, position + 1)
-    for _, path in inputs["samples"]:
-        checker.check_bam_reference(path, fasta, fai, lengths, exact_names=True, targets=targets)
+    targets, maternal_targets = set(), set()
+    for marker in ("DNP", "SNP"):
+        if caller in (marker.lower(), "both"):
+            targets.update(panel_targets(marker, inputs[marker.lower() + "_panel"]))
+    if regional := inputs.get("fetal_panels"):
+        for role in ("x", "y"):
+            choice = regional[role]
+            maternal_targets.update(panel_targets(choice["marker"], choice["path"]))
+    for sample, path in inputs["samples"]:
+        # The host BAM reader cannot decode a CRAM dictionary. The engine
+        # validates it with samtools and the selected local FASTA before calling.
+        if path.suffix.lower() != ".cram":
+            required = targets | maternal_targets if regional and sample == inputs["fetal_sex"][0] else targets
+            checker.check_bam_reference(path, fasta, fai, lengths, exact_names=True, targets=required)
 
 
 def _fetal_inputs(fetal, language, inputs, registered):
-    fetal = _object(fetal, "Fetal sex", {"id", "source", "dnp", "autosomes", "x", "y", "downstream_dnp"})
+    fetal = _object(fetal, "Fetal sex", {"id", "source", "dnp", "autosomes", "x", "y", "downstream_dnp", "panels", "regional"})
     sample_id = _text(fetal.get("id"), "Maternal cfDNA sample ID" if language == "en" else
                       "ID del campione di cfDNA materno", maximum=48)
     use_registered = fetal.get("source") == "sample-tables"
     if "source" in fetal and not use_registered:
-        if fetal["source"] != "bam" or set(fetal) != {"id", "source"}:
+        if fetal["source"] != "bam" or set(fetal) - {"id", "source", "panels"}:
             raise ValidationError("Choose a maternal BAM or count tables." if language == "en" else
                                   "Seleziona un BAM materno oppure le tabelle di conteggi.")
+        if "panels" in fetal:
+            panels = _object(fetal["panels"], "Fetal Sex", {"autosomes", "x", "y"})
+            choices = {"autosomes": panels.get("autosomes")}
+            for role in ("x", "y"):
+                row = _object(panels.get(role), f"Fetal Sex {role.upper()}", {"marker", "path"})
+                choices[role] = {"marker": row.get("marker"), "path": _path(row.get("path"), role)}
+            inputs["fetal_panels"] = choices
         return (sample_id,)
+    if "panels" in fetal or ("regional" in fetal and (fetal["regional"] is not True or "dnp" in fetal)):
+        raise ValidationError("Invalid regional Fetal Sex input.")
     if "downstream_dnp" in fetal and (not use_registered or "dnp" in fetal):
         raise ValidationError("Choose a downstream DNP table only for separate registered DNP tables."
                               if language == "en" else "La scelta della tabella DNP per le altre analisi richiede due tabelle DNP separate.")
@@ -135,23 +157,32 @@ def _fetal_inputs(fetal, language, inputs, registered):
             raise ValidationError("Choose the combined autosomal and X DNP table and the Y SNP table."
                                   if language == "en" else
                                   "Seleziona la tabella DNP di autosomi e X e la tabella SNP del cromosoma Y.")
+        if fetal.get("regional"):
+            raise ValidationError("Choose a count table each for autosomes, X and Y." if language == "en" else
+                                  "Seleziona una tabella di conteggi per gli autosomi, una per X e una per Y.")
         raise ValidationError("Choose the autosomal DNP, X DNP and Y SNP count tables."
                               if language == "en" else
                               "Seleziona le tre tabelle di conteggi: DNP autosomici, DNP X e SNP Y.")
     if use_registered:
         fetal_only_roles = []
         for role, path in zip(roles, paths, strict=True):
-            kind = "snp-table" if role == "y" else "dnp-table"
             rows = registered.get(path, [])
+            kind = ("snp-table" if role == "y" else "dnp-table")
+            if fetal.get("regional"):
+                kind = detect_marker_type(path).lower() + "-table"
             if len(rows) != 1 or rows[0][:2] != (sample_id, kind):
                 raise ValidationError(
                     f"Select a {kind} registered once for the maternal sample {sample_id}: {path.name}."
                     if language == "en" else
                     f"Seleziona una tabella {kind[:3].upper()} caricata una sola volta per il campione materno {sample_id}: {path.name}.")
+            if fetal.get("regional") and role != "autosomes" and not rows[0][2]:
+                inputs[kind[:3] + "_tables"].remove((sample_id, path))
             if rows[0][2]:
                 fetal_only_roles.append(role)
         options = {"fetal_only_roles": fetal_only_roles}
-        if "x" in roles:
+        if fetal.get("regional"):
+            options["regional"] = True
+        if "x" in roles and not fetal.get("regional"):
             eligible = {"autosomes", "x"} - set(fetal_only_roles)
             choice = fetal.get("downstream_dnp")
             if choice is not None and (not isinstance(choice, str) or choice not in eligible):
@@ -168,6 +199,36 @@ def _fetal_inputs(fetal, language, inputs, registered):
                 options["downstream_dnp"] = choice
         inputs["fetal_table_selection"] = options
     return (sample_id, *paths)
+
+
+def _review_targets(plan, mapping, language):
+    origins = {row["sample_id"]: row for row in mapping}
+    sample_kinds = {row["id"]: row["kind"] for row in plan["samples"]}
+    targets = []
+    for step in plan["steps"]:
+        workflow, fields = step["workflow"], step["inputs"]
+        families = fields.get("pairs", fields.get("trios", []))
+        if any("step" in ref for family in families for role, ref in family.items() if role != "id"):
+            # Reviewing a whole CPI requires the counts of all participating individuals.
+            continue
+        families_by_sample = {}
+        for family in families:
+            for role, ref in family.items():
+                if role != "id":
+                    families_by_sample.setdefault(ref["sample"], []).append(family["id"])
+        family_loci = cpi_loci(step)
+        for sid in sorted(imported_table_ids(workflow, fields)):
+            origin = origins[sid]
+            path = Path(origin["original_path"])
+            marker = sample_kinds[sid][:3].upper()
+            review = step["parameters"].get("locus_reviews", {}).get(sid)
+            if review:
+                filter_counts(path, marker, review, required_regions=required_regions(step, sid),
+                              family_loci=family_loci, language=language)
+            targets.append({"step": step["id"], "module": workflow, "sample": sid, "marker": marker,
+                            "name": path.name, "biological_id": origin.get("biological_id", sid),
+                            "families": families_by_sample.get(sid, []), "regions": required_regions(step, sid)})
+    return targets
 
 
 def prepare_analysis(draft: dict, layout: ProjectLayout,
@@ -258,8 +319,10 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
                         **_object(draft.get("execution", {}), "Risorse dell’analisi",
                                   set(ExecutionOptions.__dataclass_fields__))}
     execution = ExecutionOptions(**execution_values)
+    if "locus_reviews" in draft:
+        inputs["locus_reviews"] = _object(draft["locus_reviews"], "Loci")
     plan, _mounts, files, mapping, analyses = build_analysis_plan(
-        layout=layout, caller=caller, analyses=[], **inputs)
+        layout=layout, caller=caller, analyses=[], language=language, **inputs)
     if inputs["samples"] and inputs["reference"] and not reference_id:
         fasta = inputs["reference"]
         fai = Path(str(fasta) + ".fai")
@@ -284,6 +347,14 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
                "samples": mapping, "analyses_by_marker": analyses,
                "effective_settings": effective_config(settings), "execution": execution.as_dict(),
                "input_count": len(files), "results_dir": str(layout.runs_dir)}
+    preview["reviewable_tables"] = _review_targets(plan, mapping, language)
+    reviewed_families = _object(draft.get("locus_review_families", {}), "CPI")
+    for step in plan["steps"]:
+        if step["workflow"] in {"cpi", "cpin"} and step["parameters"].get("locus_reviews"):
+            families = step["inputs"].get("pairs", step["inputs"].get("trios"))
+            if reviewed_families.get(step["id"]) != families:
+                raise ValidationError("Le famiglie del CPI sono cambiate. Rimuovi le esclusioni e rivedi i loci."
+                                      if language == "it" else "The CPI families have changed. Clear the exclusions and review the loci again.")
     if "reference_genome" in draft:
         preview["reference_genome"] = deepcopy(draft["reference_genome"])
     return PreparedAnalysis(normalized_draft, inputs, layout, settings, execution, preview, evidence, language)

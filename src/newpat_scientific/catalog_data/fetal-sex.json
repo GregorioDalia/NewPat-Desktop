@@ -3,8 +3,8 @@
   "workflow": "fetal-sex",
   "source": {
     "path": "scientific/vendor/NEWPAT/Fetal_sex/Fetal_sex.R",
-    "sha256": "cc4ad06d8d5df9feb021b37264a8b13459e30ec11aad7d77ee9dd0735ba3fd46",
-    "line_count": 577
+    "sha256": "3607dde4756fb0b07b573d4834b64625d58a5b89180c0213b3cd3dcb686c38e7",
+    "line_count": 616
   },
   "public_parameters": [
     {
@@ -29,8 +29,8 @@
         "mapping": "adapted"
       },
       "description": {
-        "it": "Conteggi DNP materni sui cromosomi da 1 a 22. Possono essere forniti insieme ai siti X nella tabella DNP combinata.",
-        "en": "Maternal DNP counts on chromosomes 1 through 22. They may share a combined DNP table with the X sites."
+        "it": "Conteggi materni SNP o DNP sui cromosomi 1–22. I DNP possono essere forniti insieme ai siti X nella tabella DNP combinata.",
+        "en": "Maternal SNP or DNP counts on chromosomes 1–22. DNPs may share a combined DNP table with X sites."
       },
       "source_lines": [
         16,
@@ -59,8 +59,8 @@
         "mapping": "adapted"
       },
       "description": {
-        "it": "Conteggi DNP del cromosoma X dello stesso campione materno, in una tabella dedicata o nella tabella DNP combinata.",
-        "en": "X chromosome DNP counts from the same maternal sample, in a dedicated or combined DNP table."
+        "it": "Conteggi SNP o DNP del cromosoma X dello stesso campione materno.",
+        "en": "Chromosome X SNP or DNP counts from the same maternal sample."
       },
       "source_lines": [
         19,
@@ -87,8 +87,8 @@
         "mapping": "direct"
       },
       "description": {
-        "it": "Tabella distinta dei conteggi SNP sul cromosoma Y dello stesso campione di cfDNA materno.",
-        "en": "Separate Y chromosome SNP count table from the same maternal cfDNA sample."
+        "it": "Conteggi SNP o DNP del cromosoma Y dello stesso campione materno.",
+        "en": "Chromosome Y SNP or DNP counts from the same maternal sample."
       },
       "source_lines": [
         22,
@@ -415,8 +415,8 @@
         "en": "Mean non-maternal reads at informative autosomal or X sites. An empty set has a missing mean."
       },
       "source_lines": [
-        355,
-        371
+        381,
+        397
       ]
     },
     {
@@ -428,8 +428,8 @@
         "en": "Mean REF + ALT reads across included Y sites. With no included sites the value is zero."
       },
       "source_lines": [
-        373,
-        377
+        399,
+        403
       ]
     },
     {
@@ -445,21 +445,21 @@
         "en": "Ratios A, B and C compare the three means. Missing inputs or 0/0 yield NA. A positive numerator divided by zero yields Inf."
       },
       "source_lines": [
-        383,
-        407
+        409,
+        433
       ]
     },
     {
       "id": "classification_rule",
       "kind": "filter",
-      "value": "F | M | Undetermined",
+      "value": "F | M | Undetermined | Not classified",
       "description": {
-        "it": "Tutti i criteri di una classe devono essere soddisfatti. In caso di rapporti mancanti o discordanti il risultato è indeterminato. Le soglie sono preliminari.",
-        "en": "All three criteria for one class must hold. Missing or discordant ratios produce an undetermined result. The thresholds are preliminary."
+        "it": "Le soglie preliminari classificano la combinazione DNP autosomici, DNP X e SNP Y. Rapporti mancanti o discordanti danno un risultato indeterminato. Nelle altre sette combinazioni sono disponibili conteggi e rapporti, con classificazione sospesa in attesa di validazione.",
+        "en": "Preliminary thresholds classify autosomal DNPs, X DNPs and Y SNPs. Missing or discordant ratios give an undetermined result. The other seven combinations report observed counts and ratios with classification pending validation."
       },
       "source_lines": [
-        413,
-        437
+        439,
+        466
       ]
     }
   ],
@@ -480,28 +480,28 @@
         ]
       ],
       "description": {
-        "it": "Il motore seleziona i conteggi DNP autosomici e di X e i conteggi SNP di Y dello stesso campione di cfDNA materno. Il desktop può usare il BAM oppure le tabelle di calling già caricate. I DNP autosomici e di X possono essere in una stessa tabella o in due tabelle regionali. Lo script R riceve i tre gruppi di siti.",
-        "en": "The engine selects autosomal and X DNP counts and Y SNP counts from the same maternal cfDNA sample. The desktop accepts a BAM or previously loaded calling tables. Autosomal and X DNPs can share a table or occupy separate regional tables. The R script receives the three groups of sites."
+        "it": "Il motore elabora tre tabelle regionali SNP o DNP dello stesso campione di cfDNA materno. Nel percorso combinato storico divide i DNP autosomici e X e riceve i conteggi SNP Y in una tabella distinta.",
+        "en": "The engine processes three regional SNP or DNP tables from one maternal cfDNA sample. The historical combined path splits autosomal and X DNPs and receives Y SNPs in a separate table."
       },
       "evidence": {
         "path": "src/newpat_scientific/fetal_sex.py",
-        "sha256": "8732832280ce4b6b35c4696bf213b63f37618511f0caea5216382657e1fe7f1c",
+        "sha256": "b30334c3af92c00da637cf8e7057b5f18fea847cb8c8690b538a0888bceb0582",
         "source_lines": [
           1,
-          262
+          284
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/settings.py",
-            "sha256": "becfd9167cbc3baaa2f72d53f5db837bbea69248805f8b76192b4d584367183d",
+            "sha256": "2e25033f6ec5d5b00f0440cbab4e6006d47335e582483e8b8958eb78499058ad",
             "source_lines": [
               1,
-              206
+              217
             ]
           },
           {
             "path": "src/newpat_scientific/settings_data.json",
-            "sha256": "e210031cfe557a1da9c65ffba63c4072984852d26bf9f988646264c7d889eeef",
+            "sha256": "e0e3dae6e10ddd3d4bc13406afe1a63dca49c93c16541fef4cbbb0c31fe62c18",
             "source_lines": [
               1,
               764
@@ -509,11 +509,27 @@
           },
           {
             "path": "src/newpat_scientific/executor.py",
-            "sha256": "aef287c549ded718593627a04b62dc004c2b59c5832c9982a62921561bf65b15",
+            "sha256": "0c2db35f4b3bd966c53876ddfa17501cdfee90c13d102c4a85b55d247e8db75d",
             "source_lines": [
-              355,
-              371
+              396,
+              416
             ]
+          },
+          {
+            "path": "src/newpat_scientific/chromosomes.py",
+            "source_lines": [
+              1,
+              32
+            ],
+            "sha256": "1f463d3d07e3908e63e2affe1007429a6cb919d3a3f0ab39fe44908040ce0855"
+          },
+          {
+            "path": "src/newpat_scientific/settings.R",
+            "source_lines": [
+              1,
+              195
+            ],
+            "sha256": "6ce23c4c90536acf63379f296ed29f3bb87795cafb59b934a2613379fa0e9b90"
           }
         ]
       }
@@ -538,79 +554,79 @@
     },
     {
       "start": 151,
-      "end": 264,
+      "end": 290,
       "summary": {
         "it": "Controllo di intestazioni, cromosomi, duplicati e conteggi interi. Scrittura delle tabelle con valori mancanti NA.",
         "en": "Check headers, chromosomes, duplicates and integer read counts. Write tables with NA for missing values."
       }
     },
     {
-      "start": 265,
-      "end": 282,
+      "start": 291,
+      "end": 308,
       "summary": {
         "it": "Lettura delle tre tabelle cfDNA.",
         "en": "Read the three cfDNA count tables."
       }
     },
     {
-      "start": 283,
-      "end": 339,
+      "start": 309,
+      "end": 365,
       "summary": {
         "it": "Selezione dei siti informativi autosomici e X.",
         "en": "Select informative autosomal and X sites."
       }
     },
     {
-      "start": 340,
-      "end": 350,
+      "start": 366,
+      "end": 376,
       "summary": {
         "it": "Conteggio delle letture e selezione dei siti Y.",
         "en": "Count reads and select Y sites."
       }
     },
     {
-      "start": 351,
-      "end": 378,
+      "start": 377,
+      "end": 404,
       "summary": {
         "it": "Media delle letture per ciascuna regione.",
         "en": "Calculate mean read counts in each region."
       }
     },
     {
-      "start": 379,
-      "end": 408,
+      "start": 405,
+      "end": 434,
       "summary": {
         "it": "Rapporti A, B e C, inclusi denominatori nulli e dati mancanti.",
         "en": "Calculate ratios A, B and C, including zero denominators and missing values."
       }
     },
     {
-      "start": 409,
-      "end": 438,
+      "start": 435,
+      "end": 467,
       "summary": {
-        "it": "Classificazione mediante tre criteri concordanti.",
-        "en": "Classify using three concordant criteria."
+        "it": "Applicazione dei tre criteri concordanti per DNP autosomici, DNP X e SNP Y. Le altre combinazioni producono un esito non classificato.",
+        "en": "Apply three concordant criteria to autosomal DNPs, X DNPs and Y SNPs. Other combinations are reported as not classified."
       }
     },
     {
-      "start": 439,
-      "end": 510,
+      "start": 468,
+      "end": 550,
       "summary": {
-        "it": "Costruzione del riepilogo con conteggi, medie, rapporti, esito e soglie.",
-        "en": "Assemble counts, means, ratios, outcome and thresholds in the summary."
+        "it": "Costruzione del riepilogo con conteggi, medie, rapporti ed esito. Le combinazioni da validare registrano i tre tipi di marcatori e lasciano vuote le soglie di classificazione.",
+        "en": "Assemble counts, means, ratios and outcome. Combinations pending validation identify the three marker types and leave classification thresholds empty."
       }
     },
     {
-      "start": 511,
-      "end": 544,
+      "start": 551,
+      "end": 583,
       "summary": {
         "it": "Scrittura del riepilogo e delle tre tabelle dei siti.",
         "en": "Write the summary and three site tables."
       }
     },
     {
-      "start": 545,
-      "end": 577,
+      "start": 584,
+      "end": 616,
       "summary": {
         "it": "Presentazione dei risultati a terminale.",
         "en": "Print the results to the terminal."

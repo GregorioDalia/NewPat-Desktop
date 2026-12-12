@@ -17,12 +17,13 @@ from newpat.paths import ProjectLayout
 from newpat.preferences import PreferencesStore
 from newpat.i18n import translate
 from newpat.recovery_ui import recovery_lines
-from newpat.validation.self_test import run_self_tests
+from newpat.validation.self_test import SELF_TEST_OPTIONS, run_self_tests
 from newpat.wizard import run_wizard
+from newpat_scientific.settings import defaults
 from newpat.scientific_options import (WORKFLOWS, load_scientific_config, effective_config, settings_lines)
 
 
-DEFAULT_ERR_CONST = 0.0000892303778101497
+DEFAULT_ERR_CONST = defaults("cpi")["err_const_dnp"]
 
 
 def _path(value: str) -> Path:
@@ -58,6 +59,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="auto distribuisce preparazione pileup DNP/SNP e calcolo R entro le risorse disponibili; serial usa un processo di calcolo alla volta")
     parser.add_argument("--max-workers", type=int,
                         help="massimo di processi di calcolo condiviso dalle fasi di preparazione DNP/SNP e calcolo R, esclusi i coordinatori; rispetta anche CPU, RAM e lavoro disponibile")
+    parser.add_argument("--dnp-pileup-workers", type=int,
+                        help="massimo per la sola acquisizione pileup DNP, entro il budget del run")
+    parser.add_argument("--dnp-r-workers", type=int,
+                        help="massimo per il solo calcolo dei blocchi DNP in R, entro il budget del run")
     parser.add_argument("--dnp-block-mib", type=int,
                         help="dimensione obiettivo dei blocchi DNP in MiB di input grezzo (default 32), non un limite RAM")
     parser.add_argument("--dnp-block-loci", type=int,
@@ -141,14 +146,14 @@ def build_parser() -> argparse.ArgumentParser:
     analyze = workflow_presets.add_parser("analyze", help="Conteggi DNP/SNP, contaminazione, CPI prenatale, CPI postnatale e sesso fetale")
     analyze.add_argument("--caller", choices=("dnp", "snp", "both", "tables"), required=True)
     analyze.add_argument("--analyses", default="", help="moduli separati da virgole: contamination,cpi,cpin; vuoto per solo calling")
-    for option, description in (("sample", "campione BAM"), ("pileup", "pileup SNP"),
+    for option, description in (("sample", "campione BAM o CRAM"), ("pileup", "pileup SNP"),
                                 ("dnp-table", "tabella DNP esistente"), ("snp-table", "tabella SNP esistente")):
         analyze.add_argument("--" + option, nargs=2, action="append", metavar=("ID", "PATH"), help=description + "; ripetibile")
     analyze.add_argument("--pair", nargs=3, action="append", metavar=("ID", "CFDNA_ID", "FATHER_ID"),
                          help="CPI prenatale: riferimenti agli ID campione; ripetibile")
     analyze.add_argument("--trio", nargs=4, action="append", metavar=("ID", "MOTHER_ID", "FATHER_ID", "CHILD_ID"),
                          help="CPI postnatale: riferimenti agli ID campione; ripetibile")
-    analyze.add_argument("--reference", type=_path, help="FASTA indicizzato per input BAM")
+    analyze.add_argument("--reference", type=_path, help="FASTA indicizzato per input BAM o CRAM")
     for marker in ("dnp", "snp"):
         analyze.add_argument(f"--{marker}-analyses", help="sovrascrive --analyses solo per questo ramo; stringa vuota per solo calling")
         analyze.add_argument(f"--{marker}-panel", type=_path, help=f"pannello di calling {marker.upper()}")
@@ -159,16 +164,20 @@ def build_parser() -> argparse.ArgumentParser:
                              help="cutoff CPI etichettato; ripetibile; se omesso usa ALL")
         analyze.add_argument(f"--{marker}-cpin-panel", type=_path, help="pannello CPI postnatale con coordinate e alleli REF/ALT; se omesso usa tutti i siti")
     analyze.add_argument("--fetal-sex", nargs="+", metavar="ARG",
-                         help="ID del BAM cfDNA materno (--caller both), oppure ID seguito da DNP Y (autosomi e X insieme) "
+                         help="ID del BAM o CRAM cfDNA materno, oppure ID seguito da DNP Y (autosomi e X insieme) "
                               "oppure AUTOSOMES X Y (tre tabelle)")
+    analyze.add_argument("--fetal-autosomes", choices=("DNP", "SNP"), help="ramo del pannello autosomico per Fetal Sex")
+    for chromosome in ("x", "y"):
+        analyze.add_argument("--fetal-" + chromosome, nargs=2, metavar=("TIPO", "PANNELLO"),
+                             help="tipo SNP o DNP e lista del cromosoma " + chromosome.upper())
     analyze.add_argument("--run-name")
     dnp_contamination = workflow_presets.add_parser(
         "dnp-contamination",
         help="esegue DNPcall e passa le tabelle individuali a Contamination",
     )
     workflow_input = dnp_contamination.add_mutually_exclusive_group(required=True)
-    workflow_input.add_argument("--bam", type=_path, action="append", help="ripetibile per piu' BAM")
-    workflow_input.add_argument("--bamlist", type=_path, help="file con un percorso BAM per riga")
+    workflow_input.add_argument("--bam", type=_path, action="append", help="ripetibile per piu' file BAM o CRAM")
+    workflow_input.add_argument("--bamlist", type=_path, help="file con un percorso BAM o CRAM per riga")
     dnp_contamination.add_argument("--reference", type=_path, required=True)
     dnp_contamination.add_argument("--panel", type=_path, required=True, help="pannello DNPcall")
     dnp_contamination.add_argument(
@@ -191,7 +200,7 @@ def build_parser() -> argparse.ArgumentParser:
         composed_cpi.add_argument(
             "--pair", nargs=3, action="append", required=True,
             metavar=("ID", "MATERNAL_BAM", "PATERNAL_BAM"),
-            help="ID della coppia, BAM cfDNA materno e BAM paterno; ripetibile",
+            help="ID della coppia e allineamenti BAM o CRAM del cfDNA materno e del padre; ripetibile",
         )
         composed_cpi.add_argument("--reference", type=_path, required=True)
         composed_cpi.add_argument("--panel", type=_path, required=True, help="pannello DNPcall")
@@ -216,8 +225,8 @@ def build_parser() -> argparse.ArgumentParser:
         "snp-batch", help="esegue SNPcall 2.0 su piu' BAM o pileup, con risultati individuali e genotipi aggregati",
     )
     snp_batch_input = snp_batch.add_mutually_exclusive_group(required=True)
-    snp_batch_input.add_argument("--bam", type=_path, action="append", help="ripetibile per piu' BAM")
-    snp_batch_input.add_argument("--bamlist", type=_path, help="file con un percorso BAM per riga")
+    snp_batch_input.add_argument("--bam", type=_path, action="append", help="ripetibile per piu' file BAM o CRAM")
+    snp_batch_input.add_argument("--bamlist", type=_path, help="file con un percorso BAM o CRAM per riga")
     snp_batch_input.add_argument("--pileup", type=_path, action="append", help="ripetibile per piu' pileup SNP")
     snp_batch.add_argument("--reference", type=_path, help="FASTA obbligatorio soltanto per input BAM")
     snp_batch.add_argument("--panel", type=_path, required=True, help="pannello SNP comune: chr, pos, ref, alt (accetta anche pos=chr:coordinata)")
@@ -225,8 +234,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     dnp = subparsers.add_parser("dnp-call", help="esegue DNPcall da BAM")
     dnp_input = dnp.add_mutually_exclusive_group(required=True)
-    dnp_input.add_argument("--bam", type=_path, action="append", help="ripetibile per piu' BAM")
-    dnp_input.add_argument("--bamlist", type=_path, help="file con un percorso BAM per riga")
+    dnp_input.add_argument("--bam", type=_path, action="append", help="ripetibile per piu' file BAM o CRAM")
+    dnp_input.add_argument("--bamlist", type=_path, help="file con un percorso BAM o CRAM per riga")
     dnp.add_argument("--reference", type=_path, required=True)
     dnp.add_argument("--panel", type=_path, required=True)
     dnp.add_argument("--parallel", action="store_true",
@@ -235,7 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     snp = subparsers.add_parser("snp-call", help="esegue SNPcall da BAM o pileup esistente")
     snp_input = snp.add_mutually_exclusive_group(required=True)
-    snp_input.add_argument("--bam", type=_path)
+    snp_input.add_argument("--bam", type=_path, help="allineamento BAM o CRAM")
     snp_input.add_argument("--pileup", type=_path)
     snp.add_argument("--reference", type=_path, help="FASTA obbligatorio con --bam")
     snp.add_argument("--panel", type=_path, required=True)
@@ -282,9 +291,9 @@ def build_parser() -> argparse.ArgumentParser:
     sex = subparsers.add_parser("fetal-sex", help="stima del sesso fetale da due o tre tabelle dello stesso cfDNA materno")
     dnp_layout = sex.add_mutually_exclusive_group(required=True)
     dnp_layout.add_argument("--dnp", type=_path, help="unica tabella DNP con autosomi e cromosoma X")
-    dnp_layout.add_argument("--autosomes", type=_path, help="conteggi DNP autosomici, da usare con --x")
-    sex.add_argument("--x", "--X", type=_path, help="conteggi DNP del cromosoma X, da usare con --autosomes")
-    sex.add_argument("--y", "--Y", type=_path, required=True, help="conteggi SNP del cromosoma Y")
+    dnp_layout.add_argument("--autosomes", type=_path, help="conteggi autosomici SNP o DNP, da usare con --x")
+    sex.add_argument("--x", "--X", type=_path, help="conteggi SNP o DNP del cromosoma X, da usare con --autosomes")
+    sex.add_argument("--y", "--Y", type=_path, required=True, help="conteggi SNP o DNP del cromosoma Y (SNP con --dnp)")
     sex.add_argument("--run-name")
     return parser
 
@@ -306,15 +315,18 @@ def main(argv: list[str] | None = None) -> int:
     execution_overrides = {
         name: getattr(args, name) for name in (
             "input_hashes", "cpus", "memory_mb", "pids_limit", "performance_diagnostics",
-            "execution_mode", "max_workers", "dnp_block_mib", "dnp_block_loci",
+            "execution_mode", "max_workers", "dnp_pileup_workers", "dnp_r_workers", "dnp_block_mib", "dnp_block_loci",
         )
         if getattr(args, name) is not None
     }
-    if execution_overrides and args.command not in {
+    if args.command == "self-test":
+        if execution_overrides.keys() - SELF_TEST_OPTIONS:
+            parser.error("L’autotest accetta solo limiti generali di esecuzione e diagnostica delle prestazioni.")
+    elif execution_overrides and args.command not in {
         "wizard", "workflow", "dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex",
     }:
         parser.error("Le opzioni di provenienza, risorse e prestazioni si applicano alle analisi e al wizard; "
-                     "rimuoverle per diagnostica, autotest e manutenzione.")
+                     "rimuoverle per diagnostica e manutenzione.")
     completion_label = "Esecuzione pianificata" if args.dry_run else "Esecuzione completata"
 
     activity = ExitStack()
@@ -469,14 +481,24 @@ def main(argv: list[str] | None = None) -> int:
                     ui.message(f"Passaggio alla manutenzione confermato. Esito finale: {report}")
                 return HANDOFF_EXIT_CODE
         elif args.command == "self-test":
-            run_self_tests(layout)
+            run_self_tests(layout, execution=execution_overrides)
         elif args.command == "workflow":
             if args.preset == "analyze":
+                fetal_options = {}
+                if args.fetal_sex:
+                    fetal_options["fetal_sex"] = args.fetal_sex
+                if args.fetal_autosomes or args.fetal_x or args.fetal_y:
+                    panels = {"autosomes": args.fetal_autosomes}
+                    for role, choice in (("x", args.fetal_x), ("y", args.fetal_y)):
+                        if choice:
+                            marker, path = choice
+                            panels[role] = {"marker": marker.upper(), "path": path}
+                    fetal_options["fetal_panels"] = panels
                 run_dir = workflows.analyze(
                     caller=args.caller, analyses=[part.strip().lower() for part in args.analyses.split(",") if part.strip()],
                     samples=args.sample, pileups=args.pileup, dnp_tables=args.dnp_table, snp_tables=args.snp_table,
                     pairs=args.pair, trios=args.trio, reference=args.reference,
-                    **({"fetal_sex": args.fetal_sex} if args.fetal_sex else {}),
+                    **fetal_options,
                     **{key: getattr(args, key) for key in (
                         "dnp_panel", "snp_panel", "dnp_popfreq", "snp_popfreq",
                         "dnp_contamination_panel", "snp_contamination_panel", "dnp_cpin_panel", "snp_cpin_panel")},

@@ -10,6 +10,7 @@ import json
 import math
 import os
 from pathlib import Path, PureWindowsPath
+import stat
 from urllib.parse import quote
 
 from newpat.experiments.tracking import WORKFLOW_STEPS, read_run_metadata, read_run_status, recorded_client_version, workflow_steps
@@ -37,7 +38,7 @@ _PARAMETERS = {"reference": "Genoma di riferimento", "panel": "Pannello", "snp_p
 
 
 def _read_json(path: Path, *, max_bytes: int = _MAX_JSON) -> dict:
-    if path.is_symlink() or not path.is_file():
+    if path.is_symlink() or not stat.S_ISREG(path.stat().st_mode):
         raise ValueError(f"Metadati non disponibili: {path.name}")
     with path.open("rb") as stream:
         content = stream.read(max_bytes + 1)
@@ -176,17 +177,110 @@ def _positive_integer(value: object) -> bool:
     return type(value) is int and value > 0
 
 
-def _parallel_section(run_dir: Path, metadata: dict) -> str:
+def _dnp_access(acquisition: dict) -> dict | None:
+    method = acquisition.get("index_access")
+    if method not in ("sequential-scan", "private-target-index", "private-target-scan"):
+        return None
+    parallel = acquisition.get("parallel")
+    if not isinstance(parallel, dict):
+        return {"method": method}
+    planned, applied = parallel.get("planned_workers"), parallel.get("workers")
+    if not (_positive_integer(planned) and _positive_integer(applied) and applied <= planned):
+        return None
+    reason = parallel.get("reason")
+    return {"method": method, "planned_workers": planned, "workers": applied,
+            "reason": reason if isinstance(reason, str) and len(reason) <= 80 else None}
+
+
+def read_dnp_access(run_dir: Path, step_id: str | None) -> dict | None:
+    """Read the recorded DNP dispatch for a validated workflow step or a standalone run."""
+    work = f"output/workflow/steps/{step_id}/work" if step_id is not None else "work"
+    try:
+        acquisition = read_run_metadata(run_dir, work + "/dnp-pileup.json", max_bytes=4 * 1024 * 1024)
+    except (OSError, ValueError):
+        return None
+    decision = _dnp_access(acquisition)
+    if decision is not None and step_id is not None:
+        decision["step_id"] = step_id
+    return decision
+
+
+def _caller_admission_note(run_dir: Path) -> str:
+    path = "output/workflow/parallel/caller-admission/decision.json"
+    try:
+        decision = _read_json(_performance_file(run_dir, path), max_bytes=1024 * 1024)
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError, RecursionError):
+        return "Decisione sulla concorrenza dei caller non consultabile."
+    if decision.get("interface") != "caller-overlap-admission-v1":
+        return ""
+    reason = decision.get("reason")
+    if reason == "admitted":
+        return "Il motore ha ammesso DNPcall e SNPcall in parallelo."
+    if reason in ("caller-minimum-exceeds-share", "snp-estimate-exceeds-share"):
+        return "DNPcall e SNPcall seguono il piano ordinario perché la memoria stimata supera la quota assegnata a un caller."
+    if reason == "runtime-worker-ceiling":
+        return "DNPcall e SNPcall seguono il piano ordinario perché la capacità effettiva consente un solo worker."
+    if reason in ("runtime-capacity-or-dnp-estimate-unavailable", "snp-estimate-unavailable",
+                  "admission-input-unavailable"):
+        return "DNPcall e SNPcall seguono il piano ordinario perché il motore non ha potuto confermare risorse sufficienti per entrambi."
+    return "Decisione sulla concorrenza dei caller non consultabile."
+
+
+def _record_phase_plan(group, event):
+    """Combine blocks of one phase without attributing the last block's limits to all of them."""
+    tasks, reason = event.get("tasks"), event.get("reason")
+    if reason == "fixed-capacity-task-budget" and _positive_integer(tasks) and tasks == event.get("workers"):
+        reason = "task-count"
+    values = {key: event.get(key) for key in ("worker_ceiling", "memory_budget_mib", "cpu_limit")}
+    values["reason"] = reason
+    for key, value in values.items():
+        group[key] = value if key not in group or group[key] == value else None
+    previous = group.get("task_count", 0)
+    group["task_count"] = previous + tasks if previous is not None and _positive_integer(tasks) else None
+
+
+def _phase_peak(group):
+    """Each worker writes its own ordered stream. Task indices restart in each R block."""
+    events = []
+    partial = False
+    for trace in group["tasks"].values():
+        start = last_end = None
+        for action, timestamp in trace:
+            if action == "task-start":
+                if start is not None or (last_end is not None and timestamp < last_end):
+                    partial = True
+                start = timestamp if last_end is None or timestamp >= last_end else None
+            else:
+                if start is None or timestamp <= start:
+                    partial = True
+                else:
+                    events.extend(((start, 1), (timestamp, -1)))
+                    last_end = timestamp
+                start = None
+        if start is not None:
+            partial = True
+    expected = group.get("task_count")
+    if expected is not None and len(events) != 2 * expected:
+        partial = True
+    active = maximum = 0
+    for _, delta in sorted(events):
+        active += delta
+        maximum = max(maximum, active)
+    return maximum if events else None, partial
+
+
+def _parallel_records(run_dir: Path) -> tuple:
     """Show bounded, run-owned execution evidence, including without telemetry.
 
     Worker limits are plans, not observations. Complete task intervals can prove
     concurrent work; missing or truncated events only provide a lower bound.
     No RSS counters are added together and no input files are read.
     """
-    options = metadata.get("execution_options")
-    requested = isinstance(options, dict) and "execution_mode" in options
     work_dirs = [("Analisi", "work", "work/parallel"),
-                 ("Campioni SNP", "output/workflow", "output/workflow/parallel/snp")]
+                 ("Campioni SNP", "output/workflow", "output/workflow/parallel/snp"),
+                 ("DNPcall e SNPcall", None, "output/workflow/parallel/callers")]
     incomplete = False
     try:
         steps = _performance_file(run_dir, "output/workflow/steps")
@@ -204,20 +298,39 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
     file_count = 0
     groups = {}
     acquisition_rows = []
+    unreadable_acquisitions = []
+    acquisitions = (("DNPcall", "dnp-pileup.json"), ("SNPcall", "snp-acquisition.json"))
     for step, relative, parallel_directory in work_dirs:
-        try:
-            acquisition = _read_json(_performance_file(run_dir, relative + "/dnp-pileup.json"),
-                                     max_bytes=1024 * 1024)
+        for module, filename in (acquisitions if relative is not None else ()):
+            try:
+                acquisition = _read_json(_performance_file(run_dir, relative + "/" + filename),
+                                         max_bytes=1024 * 1024)
+            except FileNotFoundError:
+                continue  # Acquisition records are optional, including in older runs.
+            except (OSError, ValueError, RecursionError):
+                unreadable_acquisitions.append(f"{step} ({module})")
+                continue
             parallel = acquisition.get("parallel")
-            if isinstance(parallel, dict):
-                planned = parallel.get("workers")
-                observed = parallel.get("observed_max_processes")
-                acquisition_rows.append([step, acquisition.get("strategy"),
-                    planned if _positive_integer(planned) else None,
-                    observed if type(observed) is int and observed >= 0 else None,
-                    acquisition.get("status"), parallel.get("reason")])
-        except (OSError, ValueError, RecursionError):
-            pass  # Older runs do not include acquisition scheduling evidence.
+            method = acquisition.get("index_access")
+            if not isinstance(parallel, dict) and method is None and not isinstance(acquisition.get("strategy"), str):
+                unreadable_acquisitions.append(f"{step} ({module})")
+                continue
+            parallel = parallel if isinstance(parallel, dict) else {}
+            applied = parallel.get("workers")
+            planned = parallel.get("planned_workers")
+            observed = parallel.get("observed_max_processes")
+            budget = parallel.get("budget")
+            if not isinstance(budget, dict) or budget.get("interface") != "newpat-parallel-v1":
+                budget = {}
+            acquisition_rows.append({
+                "step": step, "phase": module, "kind": "samtools",
+                "workers": applied if _positive_integer(applied) else None,
+                "observed": observed if type(observed) is int and observed >= 0 else None,
+                "planned": planned if _positive_integer(planned) else None,
+                "reason": parallel.get("reason"), "ceiling": budget.get("worker_ceiling"),
+                "cpu": budget.get("cpu_limit"), "memory_mib": budget.get("memory_budget_mib"),
+                "status": acquisition.get("status"), "strategy": acquisition.get("strategy"),
+                "access": method if method in ("sequential-scan", "private-target-index", "private-target-scan") else None})
         try:
             directory = _performance_file(run_dir, parallel_directory)
             if not directory.is_dir():
@@ -255,6 +368,8 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
                         continue
                     group = groups.setdefault((step, label, coordinator),
                                               {"workers": None, "tasks": {}})
+                    if event.get("event") == "plan":
+                        _record_phase_plan(group, event)
                     workers = event.get("workers")
                     if _positive_integer(workers):
                         group["workers"] = max(group["workers"] or 0, workers)
@@ -262,55 +377,88 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
                         continue
                     timestamp, pid, index = (event.get("observed_at_unix"),
                                              event.get("pid"), event.get("task_index"))
-                    if (type(timestamp) not in (int, float) or not math.isfinite(timestamp)
-                            or timestamp < 0 or not _positive_integer(pid) or not _positive_integer(index)):
+                    if (type(timestamp) not in (int, float) or not 0 <= timestamp < 2**53
+                            or not _positive_integer(pid) or not _positive_integer(index)):
                         incomplete = True
                         continue
-                    task = group["tasks"].setdefault((pid, index), {})
-                    key = event["event"]
-                    if key in task:
-                        incomplete = True
-                    task[key] = timestamp
+                    group["tasks"].setdefault((pid, index), []).append((event["event"], timestamp))
         except (OSError, ValueError, RecursionError):
             incomplete = True
 
     rows = []
+    missing = False
     for (step, label, _), group in sorted(groups.items()):
-        events = []
-        partial = incomplete
-        for task in group["tasks"].values():
-            start, finish = task.get("task-start"), task.get("task-end")
-            if start is None or finish is None or finish < start:
-                partial = True
-                continue
-            if finish == start:
-                partial = True  # Insufficient timestamp resolution for overlap.
-                continue
-            events.extend(((start, 1), (finish, -1)))
-        active = maximum = 0
-        for _, delta in sorted(events):
-            active += delta
-            maximum = max(maximum, active)
-        observed = (f"Almeno {maximum} (eventi incompleti)" if partial else maximum) if events else None
-        rows.append([step, label, group["workers"], observed])
-    if not requested and not rows and not acquisition_rows:
+        peak, partial = _phase_peak(group)
+        # A one-worker SNP sample plan delegates directly to the ordinary
+        # workflow. There is no outer task pool to observe in that case.
+        if partial and peak is None and not (
+                label == "snp-samples" and group["workers"] == 1 and not group["tasks"]):
+            missing = True
+        rows.append({"step": step, "phase": label, "workers": group["workers"],
+                     "observed": peak, "lower_bound": (incomplete or partial) and peak is not None,
+                     "ceiling": group.get("worker_ceiling"), "memory_mib": group.get("memory_budget_mib"),
+                     "cpu": group.get("cpu_limit"), "reason": group.get("reason"), "kind": "tasks"})
+    return rows, acquisition_rows, unreadable_acquisitions, incomplete or missing or any(row["lower_bound"] for row in rows)
+
+
+def phase_resource_summary(run_dir: Path, metadata: dict) -> dict:
+    """Return bounded measurements on request, without loading inputs or full traces into the UI."""
+    rows, acquisitions, unreadable, incomplete = _parallel_records(run_dir)
+    fields = ("step", "phase", "workers", "observed", "planned", "reason", "kind", "ceiling", "cpu", "memory_mib")
+    phases = [{key: row[key] for key in fields} for row in acquisitions]
+    phases.extend(rows)
+    if len(phases) > _MAX_PARALLEL_FILES:
+        incomplete = True
+        phases = phases[:_MAX_PARALLEL_FILES]
+
+    def number(value):
+        return value if type(value) in (float, int) and 0 <= value < 2**53 else None
+
+    for row in phases:
+        for field in ("step", "phase", "reason"):
+            value = row.get(field)
+            row[field] = value[:120] if isinstance(value, str) else None
+        for field in ("workers", "planned", "observed", "ceiling", "cpu", "memory_mib"):
+            row[field] = number(row.get(field))
+    budget = metadata.get("resource_budget")
+    keys = ("cpu_limit", "worker_ceiling", "memory_capacity_mib", "memory_budget_mib")
+    return {"phases": phases, "incomplete": bool(unreadable) or incomplete,
+            "budget": {key: number(budget.get(key)) for key in keys} if isinstance(budget, dict) else {}}
+
+
+def _parallel_section(run_dir: Path, metadata: dict) -> str:
+    options = metadata.get("execution_options")
+    requested = isinstance(options, dict) and "execution_mode" in options
+    records, acquisition_rows, unreadable_acquisitions, incomplete = _parallel_records(run_dir)
+    rows = [[row["step"], row["phase"], row["workers"],
+             f"Almeno {row['observed']} (eventi incompleti)" if row["lower_bound"] else row["observed"]]
+            for row in records]
+    caller_note = _caller_admission_note(run_dir)
+    if not requested and not rows and not acquisition_rows and not unreadable_acquisitions and not caller_note:
         return ""
     body = ["<h2>Parallelismo effettivamente registrato</h2>"]
+    if caller_note:
+        body.append(f"<p>{caller_note}</p>")
     if rows:
         body.append(_table(["Passaggio", "Fase", "Processi pianificati", "Task simultanei osservati"], rows))
     if acquisition_rows:
-        body.append(_table(["Passaggio", "Preparazione pileup", "Processi pianificati",
-                            "Massimo di processi samtools osservati", "Stato", "Motivo"], acquisition_rows))
+        fields = ("step", "phase", "strategy", "workers", "observed", "status", "reason", "access", "planned")
+        body.append(_table(["Passaggio", "Modulo", "Preparazione pileup", "Processi assegnati",
+                            "Massimo di processi samtools osservati", "Stato", "Motivo", "Accesso ai BAM",
+                            "Processi previsti prima della verifica"],
+                           [[row[key] for key in fields] for row in acquisition_rows]))
     if not rows and not acquisition_rows:
         body.append("<p>Decisioni e attività dei processi non disponibili per questa esecuzione.</p>")
+    if unreadable_acquisitions:
+        body.append("<p>Diagnostica di acquisizione non consultabile per " +
+                    html.escape(", ".join(unreadable_acquisitions)) + ".</p>")
     if incomplete:
         body.append("<p>Parte della diagnostica è assente, non leggibile o supera i limiti del resoconto; "
                     "le osservazioni mostrate possono essere incomplete.</p>")
-    body.append("<p>Il limite richiesto e i processi pianificati non dimostrano da soli il parallelismo. "
-                "I task simultanei derivano dagli intervalli di attività registrati; "
-                "non misurano il numero di core occupati. I batch SNP possono eseguire campioni indipendenti "
-                "in parallelo; gli altri passaggi del workflow mantengono il proprio ordine. "
-                "I valori di fasi diverse non vanno sommati.</p>")
+    body.append("<p>Il picco di attività simultanee deriva dagli intervalli registrati. "
+                "Questi intervalli non misurano il numero di core occupati. I batch SNP possono eseguire "
+                "campioni indipendenti in parallelo. Ogni analisi che usa una tabella di calling "
+                "attende che sia disponibile. I valori di fasi diverse non vanno sommati.</p>")
     return "\n".join(body)
 
 
@@ -515,6 +663,10 @@ def write_run_report(run_dir: Path) -> dict:
                 ["Massimo di processi di calcolo", options.get("max_workers") or "Scelta automatica entro le risorse disponibili"],
             ]
             if has_dnp:
+                for key, label in (("dnp_pileup_workers", "Massimo processi per il pileup DNP"),
+                                   ("dnp_r_workers", "Massimo processi per il calcolo R dei DNP")):
+                    if key in options:
+                        limits.append([label, options[key] if options[key] is not None else "Scelta automatica"])
                 limits.extend([
                     ["Dimensione obiettivo dei blocchi DNP (MiB)", options.get("dnp_block_mib")],
                     ["Massimo di loci per blocco DNP", options.get("dnp_block_loci")],

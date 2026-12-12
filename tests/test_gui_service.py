@@ -18,7 +18,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from newpat.errors import RuntimeExecutionError, RuntimeInterruptedError, ValidationError
+from newpat.errors import DesktopMessageError, RuntimeExecutionError, RuntimeInterruptedError, ValidationError
 from newpat.experiments.progress import ProgressSnapshot
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
@@ -82,6 +82,81 @@ class GuiFixture(unittest.TestCase):
 
 
 class GuiPlanTests(GuiFixture):
+    def test_imported_contamination_allele_error_identifies_file_and_row_in_both_languages(self):
+        draft = self.draft("tables", snp=["contamination"])
+        table = Path(draft["samples"][1]["path"])
+        table.write_bytes(table.read_bytes() + b"chr1\t3\tC\tA,G\t1\t0\t0\t1\n")
+        for lang, location in (("en", "row 3"), ("it", "riga 3")):
+            with self.subTest(lang=lang), self.assertRaisesRegex(
+                    ValidationError, rf"{table.name}: {location}, .*ALT.*SNP"):
+                prepare_analysis(draft, self.layout, Preferences(), language=lang)
+        self.assertFalse(self.layout.runs_dir.exists())
+
+    def test_review_from_father_explicitly_filters_all_cpi_tables_and_leaves_other_modules_intact(self):
+        service = self.service()
+        draft = self.draft("tables", dnp=["cpi", "cpin", "contamination"])
+        for row in draft["samples"]:
+            path = Path(row["path"])
+            original = path.read_text()
+            next_row = original.splitlines()[1].replace("2\t3", "3\t4")
+            if row["id"] == "Plasma":
+                original = original.replace("chr1\t", "1\t")
+            path.write_text(original + next_row + "\n")
+        preview = service.plan_preview(draft)
+        source = {"preview_id": preview["preview_id"], "step": "dnp_cpi", "sample": "dnp_Father"}
+        page = service.call("plan.loci", {**source, "limit": 1})
+        original = {r["path"]: Path(r["path"]).read_bytes() for r in draft["samples"]}
+        with patch("newpat_scientific.locus_review.hashlib", wraps=hashlib) as hashing:
+            second = service.call("plan.loci", {**source, "offset": 1, "limit": 1})
+            self.assertEqual(second["rows"][0]["locus"], ["chr1", 3, 4])
+            self.assertEqual(second["source_sha256"], page["source_sha256"])
+            stamp = Path(next(r["path"] for r in draft["samples"] if r["id"] == "Father")).stat()
+            if stamp.st_ino and stamp.st_ctime_ns:
+                hashing.sha256.assert_not_called()
+        with self.assertRaisesRegex(ValidationError, "corrisponde"):
+            service.plan_review_loci(**source, source_sha256="0" * 64, loci=[page["rows"][0]["locus"]])
+        selected = service.call("plan.review_loci", {**source, "source_sha256": page["source_sha256"],
+                                                      "loci": [page["rows"][0]["locus"]]})
+        rows = selected["locus_reviews"]["dnp_cpi"]
+        self.assertEqual(rows["dnp_Father"]["loci"], [["chr1", 2, 3]])
+        self.assertEqual(rows["dnp_Plasma"]["loci"], [["1", 2, 3]])
+        self.assertEqual([s["id"] for s in selected["steps"] if "locus_reviews" in s["parameters"]], ["dnp_cpi"])
+        self.assertNotIn("locus_reviews", draft)
+        self.assertEqual(original, {path: Path(path).read_bytes() for path in original})
+        with self.assertRaises(ValidationError):
+            service.plan_loci(preview["preview_id"], "dnp_cpi", "dnp_Child")
+        ready = {**draft, **{k: selected[k] for k in ("locus_reviews", "locus_review_families")}}
+        ready["families"]["cpi"][0]["id"] = "Another"
+        with self.assertRaisesRegex(ValidationError, "famiglie"):
+            service.plan_preview(ready)
+        undone = service.call("plan.review_loci", {**source, "preview_id": selected["preview_id"],
+                                                   "source_sha256": page["source_sha256"], "loci": []})
+        self.assertFalse(undone["locus_reviews"])
+        self.assertFalse(undone["locus_review_families"])
+
+    def test_cpi_review_pins_a_relative_table_even_when_the_selected_site_is_absent(self):
+        service = self.service()
+        draft = self.draft("tables", snp=["cpin"])
+        child = next(Path(r["path"]) for r in draft["samples"] if r["id"] == "Child")
+        child.write_text(child.read_text().replace("chr1\t2", "chr1\t3"))
+        preview = service.plan_preview(draft)
+        params = dict(preview_id=preview["preview_id"], step="snp_cpin", sample="snp_Father")
+        page = service.plan_loci(**params)
+        selected = service.plan_review_loci(**params, source_sha256=page["source_sha256"], loci=[["chr1", 2]])
+        self.assertEqual(selected["locus_reviews"]["snp_cpin"]["snp_Child"], {
+            "source_sha256": hashlib.sha256(child.read_bytes()).hexdigest(), "loci": []})
+        child.write_text(child.read_text().replace("chr1\t3", "chr1\t2"))
+        with self.assertRaisesRegex(ValidationError, "cambiata"):
+            service.plan_preview({**draft, **{k: selected[k] for k in ("locus_reviews", "locus_review_families")}})
+
+    def test_preview_identifies_the_caller_with_incompatible_acquisition_settings(self):
+        for workflow in ("snp-call", "dnp-call"):
+            draft = self.draft("both")
+            draft["scientific_settings"] = {workflow: {"min_base_quality": 0}}
+            with self.subTest(workflow=workflow), self.assertRaises(ValidationError) as error:
+                prepare_analysis(draft, self.layout)
+            self.assertEqual(error.exception.code, f"plan.{workflow}.overlapping_reads")
+
     def test_cli_experiment_offers_igv_for_recorded_bams_only(self):
         from newpat.experiments.workflows import Workflows
 
@@ -224,6 +299,22 @@ class GuiPlanTests(GuiFixture):
 
 
 class GuiServiceTests(GuiFixture):
+    def test_install_update_reports_actionable_codes_before_handoff(self):
+        service = self.service()
+        with patch("newpat.update_handoff.begin_update") as handoff:
+            for confirmed, code in ((False, "update_confirmation"), (True, "update_download_first")):
+                with self.assertRaises(DesktopMessageError) as error:
+                    service.call("updates.install", {"offer_id": "missing", "confirmed": confirmed})
+                self.assertEqual(error.exception.code, code)
+            offer = Mock()
+            offer.asset.platform = "windows-x86_64"
+            with patch.object(service, "_downloaded_update", return_value=(offer, self.root / "update.exe")), \
+                    patch.object(service.jobs, "active", return_value={"active": True}):
+                with self.assertRaises(DesktopMessageError) as error:
+                    service.call("updates.install", {"offer_id": "verified", "confirmed": True})
+                self.assertEqual(error.exception.code, "update_after_run")
+            handoff.assert_not_called()
+
     def test_verified_macos_update_can_be_revealed_without_starting_an_installer(self):
         from newpat.updates import UpdateAsset, UpdateCheck, UpdateOffer
         for platform in ("darwin-arm64", "darwin-x86_64"):
@@ -273,6 +364,29 @@ class GuiServiceTests(GuiFixture):
         self.assertIsNone(value["settings"]["workflows"]["cpi"]["parameters"]["min_fetal_percent"]["default"])
         self.assertEqual(value["jobs"], [])
         self.assertEqual(value["ui"], {"language": "it", "reduce_motion": False})
+
+    def test_resource_profile_uses_effective_guest_capacity_and_keeps_saved_limits_separate(self):
+        manager = Mock()
+        manager.snapshot.return_value = {"host": {"cpus": 8, "memory_mib": 16384},
+            "runtime": {"configured": {"cpus": 6, "memory_mib": 12288},
+                        "effective": {"cpus": 4, "memory_mib": 8192}},
+            "container": {"cpus": 1, "memory_mib": 4096}}
+        self.store.save(Preferences(execution={"cpus": 1, "memory_mb": 4096}))
+        service = self.service(resource_factory=lambda layout: manager)
+        state = service.call("resources.get")
+        budget = state["automatic_analysis_budget"]
+        self.assertEqual((budget["cpu_limit"], budget["worker_ceiling"], budget["memory_capacity_mib"]), (4, 4, 8192))
+        self.assertEqual(state["container"]["cpus"], 1)
+        self.assertEqual(manager.snapshot.call_args.kwargs["container_options"].memory_mb, 4096)
+        bootstrap = service.call("bootstrap")
+        self.assertEqual(bootstrap["fetal_classification"], {
+            "markers": {"autosomes": "DNP", "x": "DNP", "y": "SNP"},
+            "thresholds": ["a_threshold", "b_female_max", "b_male_min", "c_female_max", "c_male_min"],
+        })
+        self.assertEqual(bootstrap["execution_minima"]["memory_mb"], 128)
+        self.assertIsNone(bootstrap["execution_defaults"]["dnp_r_workers"])
+        self.assertEqual(bootstrap["execution_maxima"],
+                         {"cpus": 92233.720368547, "memory_mb": 2**43 - 1, "workers": 2**31 - 1})
 
     def test_preferences_merge_preserves_concurrent_unrelated_edit(self):
         service = self.service()
@@ -409,9 +523,15 @@ class GuiJobTests(GuiRuntimeFixture):
         finished = manager.wait(submitted["id"], 5)
         self.assertEqual(finished["status"], "failed", finished)
         self.assertIn(source.name, finished["error"])
+        self.assertEqual(finished["error_code"], "input_changed")
+        self.assertEqual(finished["error_filename"], source.name)
         record = json.loads((self.layout.runs_dir / finished["run_id"] / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(record["status"], "failed")
         self.assertEqual(record["commands"], [])
+        reopened = service.call("runs.get", {"run_id": finished["run_id"]})
+        self.assertEqual(reopened["error"]["code"], "input_changed")
+        self.assertEqual(reopened["error"]["filename"], source.name)
+        self.assertEqual(reopened["error"]["message"], finished["error"])
 
     def test_preparation_reports_unknown_runtime_progress_and_measured_input_bytes(self):
         prepared = prepare_analysis(self.draft(), self.layout)
@@ -477,6 +597,29 @@ class GuiJobTests(GuiRuntimeFixture):
         self.assertEqual([r["name"] for r in service.call("runs.list")["runs"]], ["Copy"])
         self.assertTrue(all((p / "run.json").is_file() for p in (job.run_dir, copied)))
 
+    def test_dnp_dispatch_is_visible_in_activity_after_preparation(self):
+        job = Job(prepare_analysis(self.draft(), self.layout))
+        job.run_dir = self.root / "example"
+        step = next(s["id"] for s in job.prepared.preview["steps"] if s["workflow"] == "dnp-call")
+        metadata = job.run_dir / "output/workflow/steps" / step / "work/dnp-pileup.json"
+        metadata.parent.mkdir(parents=True)
+        for phase in ("dnp-target-selection", "dnp-pileup", "dnp-processing"):
+            if phase == "dnp-target-selection":
+                metadata.write_text(json.dumps({"schema_version": 1, "strategy": "planning"}))
+            elif phase == "dnp-pileup":
+                metadata.write_text(json.dumps({"schema_version": 1, "index_access": "sequential-scan",
+                    "parallel": {"workers": 1, "planned_workers": 3, "reason": "target-index-unavailable"}}))
+            else:
+                metadata.unlink()
+            job.progressed(ProgressSnapshot(status="running", elapsed_seconds=1, phase=phase,
+                                          sample_ids=(), workflow="dnp-call", step_id=step))
+            decisions = job.snapshot(include_logs=False)["dnp_acquisitions"]
+            if phase == "dnp-target-selection":
+                self.assertEqual(decisions, [])
+            else:
+                self.assertEqual(decisions, [{"step_id": step, "method": "sequential-scan",
+                    "workers": 1, "planned_workers": 3, "reason": "target-index-unavailable"}])
+
     def test_activity_summary_and_on_demand_log_cursor(self):
         manager = JobManager()
         job = Job(prepare_analysis(self.draft(), self.layout))
@@ -527,8 +670,14 @@ class GuiJobTests(GuiRuntimeFixture):
             self.assertTrue(manager.active()["active"])
             second = manager.start(prepared)
             self.assertNotEqual(job["id"], second["id"])
+            self.assertEqual(second["status"], "queued")
+            service = self.service(jobs=manager)
+            with patch("newpat.installation.start_maintenance") as handoff:
+                with self.assertRaisesRegex(ValidationError, "manutenzione"):
+                    service.call("installation.maintain", {"operation": "repair", "target": "runtime", "confirmed": True})
+                handoff.assert_not_called()
             with self.assertRaises(ValidationError):
-                self.service(jobs=manager).call("jobs.remove", {"job_id": job["id"]})
+                service.call("jobs.remove", {"job_id": job["id"]})
         finally:
             release.set()
         self.assertEqual(manager.wait(job["id"], 5)["status"], "failed")
@@ -541,7 +690,7 @@ class GuiJobTests(GuiRuntimeFixture):
         class PausedRunner(GuiRunner):
             # Exercise the real client and archive with a controlled engine boundary.
             def _prepare_runtime(self): pass
-            def _record_resource_snapshot(self): pass
+            def _record_resource_snapshot(self): self.job.admission_ready()
             def _describe_bundled_engine(self): self._image_id = "sha256:" + "1" * 64
 
             def _run_command(self, command, *, working_dir=None):
@@ -602,6 +751,76 @@ class GuiJobTests(GuiRuntimeFixture):
         self.assertEqual(manager.list(), [])
         self.assertEqual(service.call("runs.list")["total"], 0)
 
+    def test_real_admission_reuses_one_snapshot_for_preparation_and_preserves_job_limit(self):
+        from newpat.experiments.options import ExecutionOptions
+        prepared = replace(prepare_analysis(self.draft(), self.layout), execution=ExecutionOptions(cpus=1, memory_mb=256))
+        manager = JobManager()
+        job = Job(prepared, manager)
+        runner = GuiRunner(prepared, job)
+        runner._record = Mock(data={})
+        snapshot = {"runtime": {"effective": {"cpus": 16, "memory_mib": 16384}}, "host": {"cpus": 8}}
+        with runner._admission.registration(), patch("newpat.resources.ResourceManager.snapshot", return_value=snapshot) as probe:
+            runner._record_resource_snapshot()
+        probe.assert_called_once()
+        self.assertEqual(manager._preparation_slots, 4)
+        self.assertEqual(runner._record.data["resource_budget"]["worker_ceiling"], 1)
+        self.assertEqual(runner.options.memory_mb, 256)
+
+    def test_single_run_applies_only_explicit_limits_within_measured_capacity(self):
+        from newpat.experiments.options import ExecutionOptions
+        prepared = prepare_analysis(self.draft(), self.layout)
+        # A missing capacity keeps the run exclusive. The other limit can still be bounded.
+        cases = [
+            ((2, 2048), (8, 16384), (2, 2048)),
+            ((2, 2048), (0.75, 512), (0.75, 512)),
+            ((2, 2048), (8, None), (2, None)),
+            ((2, 2048), (None, 16384), (None, 2048)),
+            ((2, 2048), (None, None), (None, None)),
+            ((2, None), (8, 16384), (2, 16384)),
+            ((None, 2048), (8, 16384), (8, 2048)),
+            ((None, None), (8, 16384), (8, 16384)),
+        ]
+        for index, ((cpu, memory), (asked_cpu, asked_memory), (limit_cpu, limit_memory)) in enumerate(cases):
+            with self.subTest(capacity=(cpu, memory), request=(asked_cpu, asked_memory)):
+                requested = ExecutionOptions(cpus=asked_cpu, memory_mb=asked_memory, pids_limit=192, max_workers=3)
+                plan = replace(prepared, execution=requested)
+                runner = GuiRunner(plan, Job(plan))
+                run_dir = self.layout.new_run_dir("analysis", f"single-{index}")
+                runner._record = Mock(data={}, run_dir=run_dir)
+                snapshot = {"runtime": {"effective": {"cpus": cpu, "memory_mib": memory}}}
+                with runner._admission.registration(requested), patch(
+                        "newpat.resources.ResourceManager.snapshot", return_value=snapshot):
+                    runner._record_resource_snapshot()
+                    runner._write_engine_compose("sha256:" + "0" * 64)
+                data = runner._record.data
+                self.assertEqual(data["concurrent_execution"]["requested_options"], requested.as_dict())
+                self.assertEqual(data["concurrent_execution"]["participants_at_admission"], 1)
+                self.assertEqual(data["execution_options"], replace(requested, cpus=limit_cpu,
+                                                                      memory_mb=limit_memory).as_dict())
+                self.assertEqual(snapshot["container"], {"cpus": limit_cpu, "memory_mib": limit_memory})
+                service = json.loads((run_dir / "work/engine-compose.json").read_bytes())["services"]["scientific"]
+                env = service["environment"]
+                budget = json.loads(env["NEWPAT_FIXED_RESOURCE_BUDGET"])
+                self.assertEqual(budget, data["resource_budget"])
+                self.assertEqual(budget["cpu_limit"], None if cpu is None else limit_cpu or cpu)
+                self.assertEqual(budget["memory_capacity_mib"], None if memory is None else limit_memory or memory)
+                self.assertEqual(service["pids_limit"], 192)
+                self.assertEqual(env["NEWPAT_MAX_WORKERS"], "3")
+                if limit_cpu is None:
+                    self.assertNotIn("cpus", service)
+                    self.assertNotIn("NEWPAT_CPU_LIMIT", env)
+                else:
+                    self.assertEqual(service["cpus"], limit_cpu)
+                    self.assertEqual(float(env["NEWPAT_CPU_LIMIT"]), limit_cpu)
+                if limit_memory is None:
+                    self.assertNotIn("mem_limit", service)
+                    self.assertNotIn("memswap_limit", service)
+                    self.assertNotIn("NEWPAT_MEMORY_LIMIT_MIB", env)
+                else:
+                    self.assertEqual(service["mem_limit"], limit_memory * 2**20)
+                    self.assertEqual(service["memswap_limit"], service["mem_limit"])
+                    self.assertEqual(int(env["NEWPAT_MEMORY_LIMIT_MIB"]), limit_memory)
+
     def test_jobs_preparing_together_share_only_the_remaining_guest_quota(self):
         from newpat.experiments.options import ExecutionOptions
         prepared = prepare_analysis(self.draft(), self.layout)
@@ -632,75 +851,25 @@ class GuiJobTests(GuiRuntimeFixture):
                 self.assertEqual(budget["memory_capacity_mib"], instance.options.memory_mb)
                 self.assertEqual(instance.options.compose_limits()["mem_limit"], instance.options.memory_mb * 2**20)
 
-    def test_desktop_step_grant_requires_matching_ack_and_never_resizes_compose(self):
-        from newpat.experiments.options import ExecutionOptions
+    def test_capable_engine_still_receives_a_single_fixed_budget(self):
         prepared = prepare_analysis(self.draft(), self.layout)
         runner = GuiRunner(prepared, Job(prepared))
-        run_dir = self.layout.new_run_dir("analysis", "step-grants")
+        run_dir = self.layout.new_run_dir("analysis", "fixed-grant")
         runner._record = Mock(data={}, run_dir=run_dir)
         runner._bundled_workflow = "workflow-plan-all"
         snapshot = {"runtime": {"effective": {"cpus": 4, "memory_mib": 3905}}}
-        contender = DesktopAdmission(runner._transport.metadata, "late", home=self.root)
         with runner._admission.registration(), patch("newpat.resources.ResourceManager.snapshot", return_value=snapshot):
             runner._record_resource_snapshot()
-            with patch.object(DockerComposeRunner, "_describe_bundled_engine", return_value={}):
-                runner._describe_bundled_engine()
-            self.assertIsNone(runner._step_scheduler)
             with patch.object(DockerComposeRunner, "_describe_bundled_engine",
                               return_value={"desktop_scheduling": "step-budget-v1"}):
                 runner._describe_bundled_engine()
-            scheduler = runner._step_scheduler
             runner._write_engine_compose("sha256:" + "0" * 64)
-            compose_path = run_dir / "work/engine-compose.json"
-            before = compose_path.read_bytes()
-            service = json.loads(before)["services"]["scientific"]
-            self.assertEqual(service["environment"]["NEWPAT_DESKTOP_SCHEDULER"],
-                             str(self.layout.container_path(scheduler.directory)))
-            self.assertNotIn("mem_limit", service)
-            # The registry timestamp may be identical across two ticket changes.
-            # Advance the observer clock to the periodic rescan on each change.
-            clock = self.enterContext(patch("newpat.desktop.admission.time", wraps=time))
-            clock.monotonic.return_value = 0.0
-            scheduler.poll()
-            self.assertFalse((scheduler.directory / "request.json").exists())
-            with contender.registration():
-                self.assertIsNone(contender.try_admit(4, 3905, ExecutionOptions(), Mock()))
-                clock.monotonic.return_value = 2.0
-                scheduler.poll()
-                request = json.loads((scheduler.directory / "request.json").read_text())
-                runner._admission._write(scheduler.directory / "ack.json", {**request, "token": "f" * 32})
-                scheduler.poll()
-                self.assertFalse((scheduler.directory / "grant.json").exists())
-                self.assertIsNone(contender.try_admit(4, 3905, ExecutionOptions(), Mock()))
-                runner._admission._write(scheduler.directory / "ack.json", request)
-                replace_file = Path.replace
-                attempts = []
-                def transient_sharing_violation(path, target):
-                    if target.name == "grant.json":
-                        attempts.append(target)
-                        if len(attempts) == 1:
-                            raise PermissionError(errno.EACCES, "Sharing violation")
-                    return replace_file(path, target)
-                with patch.object(Path, "replace", transient_sharing_violation):
-                    scheduler.poll()
-                self.assertEqual(len(attempts), 2)
-                grant = json.loads((scheduler.directory / "grant.json").read_text())
-                self.assertEqual(grant["token"], request["token"])
-                self.assertEqual((grant["budget"]["cpu_limit"], grant["budget"]["memory_capacity_mib"]),
-                                 (2, 1952))
-                admitted = contender.try_admit(4, 3905, ExecutionOptions(), Mock())
-                self.assertEqual((admitted.cpus, admitted.memory_mib), (2, 1953))
-            clock.monotonic.return_value = 4.0
-            scheduler.poll()
-            resume = json.loads((scheduler.directory / "request.json").read_text())
-            self.assertNotEqual(request["token"], resume["token"])
-            scheduler.poll()  # Delayed acknowledgement for the initial request.
-            self.assertEqual(json.loads((scheduler.directory / "grant.json").read_text()), grant)
-            runner._admission._write(scheduler.directory / "ack.json", resume)
-            scheduler.poll()
-            journal = [json.loads(row) for row in (scheduler.directory / "grants.jsonl").read_text().splitlines()]
-            self.assertEqual([row["budget"]["memory_capacity_mib"] for row in journal], [1952, 3905])
-            self.assertEqual(compose_path.read_bytes(), before)
+            service = json.loads((run_dir / "work/engine-compose.json").read_text())["services"]["scientific"]
+            budget = json.loads(service["environment"]["NEWPAT_FIXED_RESOURCE_BUDGET"])
+            self.assertEqual((budget["cpu_limit"], budget["memory_capacity_mib"]), (4, 3905))
+            self.assertEqual(runner._record.data["concurrent_execution"]["policy"], "fixed-at-admission")
+            self.assertNotIn("NEWPAT_DESKTOP_SCHEDULER", service["environment"])
+            self.assertFalse((run_dir / "work/desktop-scheduling").exists())
 
     def test_default_run_keeps_full_capacity_and_later_run_waits_or_cancels(self):
         prepared = prepare_analysis(self.draft(), self.layout)
@@ -850,12 +1019,19 @@ with ticket.registration():
             with self.subTest(code=code), patch("newpat.experiments.runner.subprocess.run", return_value=
                     subprocess.CompletedProcess(["runtime"], code, "runtime output\n", "runtime detail\n")):
                 if code:
-                    with self.assertRaises(RuntimeExecutionError):
+                    with self.assertRaises(RuntimeExecutionError) as error:
                         runner._capture_process(["runtime"])
+                    self.assertEqual(error.exception.code, "runtime_check_failed")
                 else:
                     self.assertEqual(runner._capture_process(["runtime"]), "runtime output")
         self.assertIn("runtime output", runner._log.getvalue())
         self.assertIn("runtime detail", job.snapshot()["logs"])
+        for failure, expected in ((FileNotFoundError(), "runtime_unavailable"),
+                                  (subprocess.TimeoutExpired("runtime", 90), "runtime_timeout")):
+            with self.subTest(expected=expected), patch("newpat.experiments.runner.subprocess.run", side_effect=failure):
+                with self.assertRaises(RuntimeExecutionError) as error:
+                    runner._capture_process(["runtime"])
+                self.assertEqual(error.exception.code, expected)
 
     def test_environment_capture_log_contract_handles_success_and_runtime_failure(self):
         def doctor(runner, check_runtime):
@@ -991,6 +1167,36 @@ with ticket.registration():
         self.assertEqual(result["status"], "interrupted", result)
         metadata = json.loads((self.layout.runs_dir / result["run_id"] / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(metadata["status"], "interrupted")
+        self.assertEqual(result["error_code"], "interrupted")
+        self.assertEqual(metadata["error"]["code"], result["error_code"])
+
+    def test_final_write_failure_keeps_the_original_cause_in_activity(self):
+        from newpat.experiments.tracking import RunRecord
+
+        save = RunRecord.save
+
+        def disk_full(record):
+            if record.data.get("finished_at"):
+                raise OSError(28, "No space left on device")
+            save(record)
+
+        class InterruptedRunner(GuiRunner):
+            def _prepare_runtime(self):
+                raise cause
+
+        for cause, status, code in (
+                (KeyboardInterrupt("Analisi annullata."), "interrupted", "interrupted"),
+                (DesktopMessageError("runtime_unavailable", "Runtime unavailable"), "failed", "runtime_unavailable")):
+            with self.subTest(status=status), patch.object(RunRecord, "save", disk_full):
+                manager = JobManager(runner_factory=InterruptedRunner)
+                job = manager.start(prepare_analysis(self.draft(), self.layout))
+                result = manager.wait(job["id"], 5)
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["error"], str(cause))
+                self.assertEqual(result["error_code"], code)
+                self.assertIn("run.json", result["persistence_error"])
+                self.assertIn("No space left", manager.list(include_logs=False)[0]["persistence_error"])
+                self.assertFalse(manager.active()["active"])
 
     def test_cancel_only_stops_a_positively_owned_container(self):
         running = threading.Event()
@@ -1276,6 +1482,52 @@ class GuiPrepareTests(GuiRuntimeFixture):
         partial_mapping = service.call("run.prepare", {"run_id": "previous", "module": "contamination"})
         self.assertEqual({row["id"] for row in partial_mapping["samples"]},
                          {row["id"] for row in old["samples"]} - {legacy_entry["sample"]})
+
+    def test_reuse_starts_from_original_counts_without_reapplying_cpi_exclusions(self):
+        def factory(prepared, job):
+            runner = GuiRunner(prepared, job)
+            runner.dry_run = True
+            return runner
+
+        manager = JobManager(runner_factory=factory)
+        service = self.service(jobs=manager)
+        for marker in ("snp", "dnp"):
+            draft = self.draft("tables", **{marker: ["cpin"]})
+            originals = {}
+            for sample in draft["samples"]:
+                path = Path(sample["path"])
+                header, first = path.read_text().splitlines()
+                second = (first.replace("chr1\t2\t3\t", "chr1\t1\t2\t", 1) if marker == "dnp"
+                          else first.replace("chr1\t2\t", "chr1\t1\t", 1))
+                path.write_text(f"{header}\n{second}\n{first}\n")
+                originals[path] = path.read_bytes()
+            initial = service.plan_preview(draft)
+            target = dict(preview_id=initial["preview_id"], step=f"{marker}_cpin", sample=f"{marker}_Father")
+            page = service.plan_loci(**target)
+            selection = service.plan_review_loci(**target, source_sha256=page["source_sha256"],
+                                                  loci=[page["rows"][0]["locus"]])
+            job = service.analysis_start(selection["preview_id"])
+            result = manager.wait(job["id"], 10)
+            self.assertEqual(result["status"], "planned", result)
+            folder = self.layout.runs_dir / result["run_id"]
+            snapshot = folder / "gui.json"
+            original = (folder / "run.json").read_bytes()
+            self.assertTrue(json.loads(snapshot.read_bytes())["draft"]["locus_review_families"])
+            self.assertTrue(json.loads(original)["parameters"]["plan"]["steps"][0]["parameters"]["locus_reviews"])
+            for with_gui in (True, False):
+                with self.subTest(marker=marker, with_gui=with_gui):
+                    if not with_gui:
+                        snapshot.unlink()
+                    fresh = service.run_reuse(result["run_id"])
+                    self.assertNotIn("locus_reviews", fresh)
+                    self.assertNotIn("locus_review_families", fresh)
+                    preview = service.plan_preview(fresh)
+                    self.assertEqual(preview["steps"], initial["steps"])
+                    rows = service.plan_loci(preview["preview_id"], target["step"], target["sample"])
+                    self.assertEqual(rows["rows"], page["rows"])
+                    self.assertEqual(len(rows["rows"]), 2)
+                    self.assertEqual((folder / "run.json").read_bytes(), original)
+                    self.assertEqual({path: path.read_bytes() for path in originals}, originals)
 
     def test_reuse_and_derived_plans_keep_requested_limits_even_without_gui_snapshot(self):
         def factory(prepared, job):

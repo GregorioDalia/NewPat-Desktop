@@ -2,8 +2,8 @@
   "schema_version": 1,
   "files": {
     "installed_suite.py": "990826812c31ed96fcd8e76b1258240c0dfd817b683a30191f3a77b8a37faac9",
-    "installed_models.py": "d1b5b79e0704af9712a8a8b28a36013c5c534b9b24544637e40ee2faa9870067",
-    "installed_workflows.py": "025ea39815fd54069da0a609275cac072dfa2487c80d18a13c2a85533e63ff2a",
+    "installed_models.py": "2492851d41b9cd3d74fc60f1fc84108e13c21a5c89c5ad3472d9b2588345ba68",
+    "installed_workflows.py": "4aefc1fc026d60690647aa674f5da41fd77d5fef2a90894f0241e2709603ce7e",
     "fixtures.json": "d594e3884c760630aa19151c4d645c8596d26d0fe9ab4407f3d01a5926d69270"
   }
 }

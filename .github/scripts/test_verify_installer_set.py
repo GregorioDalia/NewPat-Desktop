@@ -73,6 +73,19 @@ class InstallationEvidenceTests(unittest.TestCase):
         self.assertTrue(VERIFY.requires_windows_bootstrap("0.8.99"))
         self.assertFalse(VERIFY.requires_windows_bootstrap("0.8.98"))
 
+    def test_numeric_10_retains_full_installation_and_reliability_checks(self):
+        for version in ("1.0.0", "1.0.1"):
+            with self.subTest(version=version):
+                self.manifest["version"] = version
+                checks = dict.fromkeys(VERIFY.installation_checks(version), True)
+                self.assertEqual(set(checks), VERIFY.installation_checks("0.9.100"))
+                self.assertTrue(VERIFY.requires_reliability_evidence(version))
+                self.assertTrue(VERIFY.requires_windows_audit(version))
+                self.verify(dict(self.evidence, checks=checks))
+                del checks["fetal_sex_example"]
+                with self.assertRaisesRegex(ValueError, "required Linux installation check"):
+                    self.verify(dict(self.evidence, checks=checks))
+
     def test_07_requires_workflow_and_preference_evidence(self):
         for version in ("0.7.0a1", "0.7.0b1", "0.7.0rc1", "0.7.0", "0.7.5"):
             self.manifest["version"] = version
@@ -97,7 +110,7 @@ class InstallationEvidenceTests(unittest.TestCase):
         extra["checks"].update(dict.fromkeys(VERIFY.WORKFLOW_INSTALLATION_CHECKS, True))
         with self.assertRaises(ValueError):
             self.verify(extra)
-        for version in (None, [], "0.5.0a1", "0.8.0", "1.0.0", "0.7.0+local", "0.7.0\n"):
+        for version in (None, [], "0.5.0a1", "0.8.0", "1.0.0rc1", "1.1.0", "0.7.0+local", "0.7.0\n"):
             self.manifest["version"] = version
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "review contract"):
                 self.verify(self.evidence)
@@ -159,19 +172,20 @@ class DependencyEvidenceTests(unittest.TestCase):
     def test_accepts_bound_clean_container_dependency_check(self):
         self.verify(self.evidence)
 
-    def test_090_requires_installed_gtk_and_webkit_packages(self):
-        self.manifest["version"] = "0.9.0"
-        with self.assertRaises(ValueError):
-            self.verify(self.evidence)
-        complete = copy.deepcopy(self.evidence)
+    def test_gui_versions_require_installed_gtk_and_webkit_packages(self):
         gui_packages = ("python3-gi", "gir1.2-gtk-3.0", "gir1.2-webkit2-4.1")
-        complete["dependency_packages"].update(dict.fromkeys(gui_packages, "1.2.3"))
-        self.verify(complete)
-        for package in gui_packages:
-            missing = copy.deepcopy(complete)
-            del missing["dependency_packages"][package]
-            with self.subTest(package=package), self.assertRaises(ValueError):
-                self.verify(missing)
+        for version in ("0.9.0", "1.0.0", "1.0.1"):
+            self.manifest["version"] = version
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                self.verify(self.evidence)
+            complete = copy.deepcopy(self.evidence)
+            complete["dependency_packages"].update(dict.fromkeys(gui_packages, "1.2.3"))
+            self.verify(complete)
+            for package in gui_packages:
+                missing = copy.deepcopy(complete)
+                del missing["dependency_packages"][package]
+                with self.subTest(version=version, package=package), self.assertRaises(ValueError):
+                    self.verify(missing)
 
     def test_rejects_unbound_or_misrepresented_scenarios(self):
         for key, value in (
@@ -461,7 +475,7 @@ class VersionedInstallerSetTests(unittest.TestCase):
             for folder in (assets, linux):
                 folder.mkdir()
                 (folder / "installer-manifest.json").write_text("{}")
-            publisher = SimpleNamespace(prepare_assets=lambda *_: {"version": "0.9.10"})
+            publisher = SimpleNamespace(verify_assets=lambda *_: ({"version": "0.9.10"}, {}, {}))
             with patch.object(VERIFY, "load_module", return_value=publisher), self.assertRaisesRegex(
                     ValueError, "requires a clean NewPat release"):
                 VERIFY.verify_set(root / "windows", linux, assets, root / "result", "a" * 40)

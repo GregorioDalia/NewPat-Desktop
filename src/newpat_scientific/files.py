@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shlex
 
 from newpat_scientific.errors import ValidationError
@@ -26,6 +27,46 @@ DNP_OUTPUT_COLUMNS = {
 
 CONTAMINATION_COLUMNS = {"chr", "pos1", "pos2", "N_REF", "N_ALT", "N_Other"}
 POPFREQ_COLUMNS = {"chr", "pos1", "pos2", "Ref_f.pop", "Alt_f.pop"}
+
+
+def alignment_suffix(path: Path) -> str:
+    """Preserve CRAM in mounted paths and keep legacy BAM aliases for other input names."""
+    return ".cram" if path.suffix.lower() == ".cram" else ".bam"
+
+
+def alignment_index_suffixes(path: Path) -> tuple[str, ...]:
+    return (".crai",) if alignment_suffix(path) == ".cram" else (".bai", ".csi")
+
+
+def cram_reference_options(alignment: Path, reference: Path | None) -> list[str]:
+    """The samtools view reader must decode CRAM against the experiment's local FASTA."""
+    if alignment_suffix(alignment) != ".cram":
+        return []
+    if reference is None:
+        raise ValidationError("CRAM richiede il riferimento FASTA locale.")
+    return ["-T", str(reference)]
+
+class FileIdentities:
+    def __init__(self):
+        self._fallback_paths: list[Path] = []
+        self._sample_names = {}
+
+    def key(self, path: Path) -> tuple[int, int] | int:
+        """Follow links, like samefile. Keep its comparison on less capable filesystems."""
+        info = path.stat()
+        if (info.st_dev or 0) > 0 and (info.st_ino or 0) > 0:
+            return info.st_dev, info.st_ino
+        for number, previous in enumerate(self._fallback_paths):
+            if path.samefile(previous):
+                return number
+        self._fallback_paths.append(path)
+        return len(self._fallback_paths) - 1
+
+    def claim_sample(self, path: Path, name: str, workflow: str) -> None:
+        key = self.key(path)
+        if key in self._sample_names:
+            raise ValidationError(f"I campioni {workflow} {self._sample_names[key]} e {name} usano la stessa tabella.")
+        self._sample_names[key] = name
 
 
 @contextmanager
@@ -107,22 +148,27 @@ def detect_marker_type(path: Path) -> str:
     return "SNP" if snp else "DNP"
 
 
-def require_count_input(path: Path, marker_type: str | None = None, *, cpi: bool = True) -> list[dict]:
-    return _counts(path, cpi=cpi, marker_type=marker_type)
+def require_count_input(path: Path, marker_type: str | None = None, *, cpi: bool = True,
+                        contigs: set[str] | None = None, language: str = "it") -> list[dict]:
+    return _counts(path, cpi=cpi, marker_type=marker_type, contigs=contigs, language=language)
 
 
-def _counts(path: Path, *, cpi: bool, marker_type: str | None = None) -> list[dict]:
+def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
+            contigs: set[str] | None = None, language: str = "it") -> list[dict]:
     seen = set()
     warnings = []
     detected = detect_marker_type(path)
     if marker_type is not None and marker_type != detected:
         raise ValidationError(f"{path.name}: atteso {marker_type}, trovato {detected}.")
     marker_type = detected
+    allele_length = 1 if marker_type == "SNP" else 2
     coordinates = {"chr", "pos"} if marker_type == "SNP" else {"chr", "pos1", "pos2"}
     required = coordinates | {"N_REF", "N_ALT", "N_Other"} | ({"REF", "ALT", "total_count"} if cpi else set())
     for number, row in table_rows(path, required, "Input CPI non compatibile" if cpi else
                                   "Input contamination non compatibile", whitespace=cpi):
         key = locus_key(row, path, number)
+        if contigs is not None:
+            contigs.add(key[0])
         if key in seen:
             raise ValidationError(f"{path.name}: riga {number}, coordinate duplicate: {key}.")
         seen.add(key)
@@ -141,13 +187,21 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None) -> list[di
                     raise ValidationError(f"{path.name}: riga {number}, total_count diverso da N_REF + N_ALT + N_Other.")
                 warnings.append(_warning(path, number, "input.total_count_mismatch",
                     "total_count differs from N_REF + N_ALT + N_Other; supplied values are preserved."))
-        if cpi:
-            for name in ("REF", "ALT"):
+        # Contamination also accepts count-only tables. Validate any declared
+        # allele without inferring an absent one from the counts or the panel.
+        for name in ("REF", "ALT"):
+            if name in row:
                 allele = row[name]
-                if len(allele) != (1 if marker_type == "SNP" else 2) or set(allele.upper()) - set("ACGT"):
-                    raise ValidationError(f"{path.name}: riga {number}, {name} non valido per marcatori {marker_type} (A/C/G/T).")
-        if cpi and row["REF"].upper() == row["ALT"].upper():
-            raise ValidationError(f"{path.name}: riga {number}, REF e ALT devono essere distinti.")
+                if len(allele) != allele_length or any(base not in "ACGTacgt" for base in allele):
+                    size_it, size_en = ("una base", "one base") if allele_length == 1 else ("due basi", "two bases")
+                    raise ValidationError(
+                        f"{path.name}: row {number}, invalid {name} for {marker_type}. "
+                        f"Enter one allele with {size_en} (A/C/G/T)." if language == "en" else
+                        f"{path.name}: riga {number}, {name} non valido per marcatori {marker_type}. "
+                        f"Indicare un solo allele di {size_it} (A/C/G/T).")
+        if "REF" in row and "ALT" in row and row["REF"].upper() == row["ALT"].upper():
+            raise ValidationError(f"{path.name}: row {number}, REF and ALT must be distinct." if language == "en" else
+                                  f"{path.name}: riga {number}, REF e ALT devono essere distinti.")
         if "ratio_REF_ALT" in row:
             raw = row["ratio_REF_ALT"].strip()
             if raw in {"NA", "NaN", ""}:
@@ -189,10 +243,16 @@ def require_population_frequencies(path: Path, marker_type: str | None = None) -
         for column in ("Ref_f.pop", "Alt_f.pop"):
             try:
                 # This decimal-comma mode is part of the native CPI interface.
-                value = float(row[column].replace(",", "."))
-                if not math.isfinite(value) or not 0 < value <= 1:
+                token = row[column].replace(",", ".")
+                value = float(token)
+                if value == 0 and Decimal(token) > 0:
+                    warning = _warning(path, number, "input.frequency_below_numeric_range",
+                                       f"{key}: {column}={row[column]} is a positive frequency below the numeric range. "
+                                       "CPI contributions requiring this frequency are excluded.")
+                    warnings.append({**warning, "column": column, "value": row[column]})
+                elif not math.isfinite(value) or not 0 < value <= 1:
                     raise ValueError
-            except ValueError as exc:
+            except (ValueError, InvalidOperation) as exc:
                 raise ValidationError(f"{path.name}: riga {number}, {column} deve essere finita tra 0 e 1.") from exc
             values.append(value)
         if not math.isclose(sum(values), 1.0, rel_tol=0, abs_tol=1e-6):
@@ -274,28 +334,80 @@ def require_contamination_input(path: Path) -> list[dict]:
     return _counts(path, cpi=False)
 
 
-def require_snp_pileup(path: Path, *, allow_empty: bool = False) -> None:
-    """Check the quality-bearing seven-column single-sample pileup contract.
+_SAM_QNAME = re.compile(r"[!-?A-~]{1,254}")
 
-    A successful samtools call can produce no rows when the entire panel has
-    zero coverage; callers must opt in for that generated intermediate.
+
+def _require_pileup_qnames(path: Path, number: int, field: str, depth: int) -> None:
+    if depth == 0:
+        if field in {"", "*"}:
+            return
+        reason = "QNAME presenti con profondità zero"
+    else:
+        names = field.split(",")
+        if len(names) != depth:
+            reason = f"attesi {depth} QNAME, trovati {len(names)}"
+        elif any(name == "*" or not _SAM_QNAME.fullmatch(name) for name in names):
+            reason = "QNAME mancante o non valido"
+        elif len(set(names)) != depth:
+            reason = "QNAME ripetuto alla stessa coordinata"
+        else:
+            return
+    raise ValidationError(
+        f"{path.name}: riga {number}, {reason}. SNPcall richiede un identificativo per ogni "
+        "osservazione. Fornire un pileup distinto per ciascun campione, generato con --output-QNAME."
+    )
+
+
+def require_snp_pileup(path: Path, *, allow_empty: bool = False, generated: bool = False,
+                       contigs: set[str] | None = None) -> None:
+    """Check a QNAME pileup whose field layout identifies a single sample.
+
+    NewPat controls the column layout of its generated intermediates and allows
+    them to be empty when the entire panel has zero coverage. Imported data
+    also need template identifiers consistent with the number of observations.
     """
-    found = False
+    expected_width = None
     with input_text(path) as handle:
         for number, line in enumerate(handle, 1):
             if not line.strip():
                 continue
             fields = line.rstrip("\r\n").split("\t")
-            if len(fields) < 7:
+            width = len(fields)
+            if expected_width is None:
+                # samtools repeats the same fields (at least depth, bases and
+                # qualities) for every BAM after three shared site columns.
+                sample_fields = width - 3
+                ambiguous = sample_fields >= 6 and any(
+                    sample_fields % divisor == 0 for divisor in range(2, math.isqrt(sample_fields) + 1)
+                )
+                if width < 7 or ambiguous:
+                    raise ValidationError(
+                        f"{path.name}: riga {number}, trovate {width} colonne. "
+                        "Il formato deve identificare un solo campione e avere almeno 7 colonne, con QNAME nella settima. "
+                        "Fornire un file distinto per ciascun campione, generato da un solo BAM "
+                        "con --output-QNAME senza campi extra."
+                    )
+                expected_width = width
+            elif width != expected_width:
                 raise ValidationError(
-                    "SNPcall richiede un pileup con almeno 7 colonne, con QNAME nella settima "
-                    "(--output-QNAME), senza intestazione."
+                    f"{path.name}: riga {number}, trovate {width} colonne invece di {expected_width}. "
+                    "Usare lo stesso formato per tutte le righe e un file distinto per ciascun campione, "
+                    "generato da un solo BAM con --output-QNAME senza campi extra."
                 )
             try:
-                if not fields[0] or int(fields[1]) < 1 or int(fields[3]) < 0:
+                depth = int(fields[3])
+                if not fields[0] or int(fields[1]) < 1 or depth < 0:
                     raise ValueError
             except ValueError as exc:
                 raise ValidationError(f"Pileup SNP: riga {number} non valida o intestazione presente.") from exc
-            found = True
-    if not found and not allow_empty:
+            if contigs is not None:
+                contigs.add(fields[0])
+            if not generated:
+                _require_pileup_qnames(path, number, fields[6], depth)
+                if depth and len(fields[5]) != depth:
+                    raise ValidationError(
+                        f"{path.name}: riga {number}, attese {depth} qualità per le basi "
+                        f"ma trovate {len(fields[5])}. Verificare il formato del pileup."
+                    )
+    if expected_width is None and not (allow_empty or generated):
         raise ValidationError(f"Pileup SNP vuoto: {path}")

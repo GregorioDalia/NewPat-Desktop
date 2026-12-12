@@ -247,7 +247,7 @@ class DnpEngineTests(unittest.TestCase):
                     self.assert_rejected_without_writes(case)
 
     def test_preexisting_staging_and_native_temporary_files_are_protected(self):
-        for name in ("work/bamlist.txt", "work/DNP_list.txt", "mpileup.txt",
+        for name in ("work/bamlist.txt", "work/DNP_list.txt", "mpileup.txt", "pileups",
                      "bedfile_for_mpileup.bed", "output/previous.txt"):
             target = self.run / name
             target.parent.mkdir(parents=True, exist_ok=True)

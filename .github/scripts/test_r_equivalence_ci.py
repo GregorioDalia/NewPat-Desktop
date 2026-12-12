@@ -4,6 +4,7 @@ import ast
 import io
 from pathlib import Path
 import re
+import tomllib
 import unittest
 
 import check_native_r
@@ -25,7 +26,7 @@ def job_text(workflow, identifier):
 
 class REquivalenceCI(unittest.TestCase):
     def test_evidence_preflight_is_required_before_runtime_export_and_installers(self):
-        workflow = (ROOT / ".github/workflows/windows-installer.yml").read_text()
+        workflow = (ROOT / ".github/workflows/windows-installer.yml").read_text(encoding="utf-8")
         runtime = job_text(workflow, "linux-runtime")
         name = "Preflight scientific evidence before building installers"
         self.assertLess(runtime.index(CHECK_NAME), runtime.index(name))
@@ -45,7 +46,7 @@ class REquivalenceCI(unittest.TestCase):
     def test_new_analysis_models_are_required_in_the_packaged_image(self):
         for name, identifier in (("ci.yml", "scientific"),
                                  ("windows-installer.yml", "linux-runtime")):
-            job = job_text((ROOT / ".github/workflows" / name).read_text(), identifier)
+            job = job_text((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), identifier)
             self.assertIn('scripts/verify_five_modules.py --image "$NEWPAT_RUNTIME_IMAGE"', job)
             self.assertIn('--output "$TMPDIR/artifacts" --full', job)
             self.assertIn('${{ runner.temp }}/newpat-five-modules-check/', job)
@@ -54,7 +55,7 @@ class REquivalenceCI(unittest.TestCase):
 
     def test_native_edge_and_settings_regressions_cannot_skip_in_image(self):
         for name, identifier in (("ci.yml", "scientific"), ("windows-installer.yml", "linux-runtime")):
-            job = job_text((ROOT / ".github/workflows" / name).read_text(), identifier)
+            job = job_text((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), identifier)
             self.assertIn("/qualification/.github/scripts/check_native_r.py", job)
             self.assertIn("--env PYTHONPATH=/opt/newpat/lib:/qualification/src", job)
             self.assertIn("--network=none", job)
@@ -109,7 +110,7 @@ class REquivalenceCI(unittest.TestCase):
         required = {"jsonlite"}
         for relative in ("CPI_postnatal/Postnatal_CPI.R", "CPI_from_cffDNA/cfDNA_CPI_estimator.R",
                          "contamination/detect_contamination.R", "Fetal_sex/Fetal_sex.R"):
-            source = (ROOT / "scientific/vendor/NEWPAT" / relative).read_text()
+            source = (ROOT / "scientific/vendor/NEWPAT" / relative).read_text(encoding="utf-8")
             required.update(re.findall(r"library\(([A-Za-z][A-Za-z0-9.]*)\)", source))
         required.discard("tools")  # Included with base R, not a CRAN dependency.
         self.assertEqual(set(packages), required)
@@ -120,12 +121,25 @@ class REquivalenceCI(unittest.TestCase):
 
     def test_python_collection_includes_pytest_functions_and_unittest_classes(self):
         for name in ("ci.yml", "windows-installer.yml"):
-            workflow = (ROOT / ".github/workflows" / name).read_text()
+            workflow = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
             self.assertIn("python -m coverage run -m pytest tests", workflow)
         self.assertIn("'pytest', 'tests'", (ROOT / ".github/scripts/check_windows.ps1").read_text())
         self.assertIn('"-m", "pytest", "tests"', (ROOT / ".github/scripts/check_macos.py").read_text())
         self.assertIn('"-r", ".github/quality-requirements.txt"', (ROOT / ".github/scripts/check_macos.py").read_text())
         self.assertIn("pytest==", (ROOT / ".github/quality-requirements.txt").read_text())
+
+    def test_quality_version_updates_cover_both_python_manifests(self):
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+        extras = project["project"]["optional-dependencies"]["dev"]
+        pins = set((ROOT / ".github/quality-requirements.txt").read_text().splitlines())
+        # Exact local pins and their CI versions must move in the same change.
+        self.assertTrue({requirement for requirement in extras if "==" in requirement} <= pins)
+        config = (ROOT / ".github/dependabot.yml").read_text().split("package-ecosystem: pip", 1)[1]
+        self.assertRegex(config, r"(?m)^    directories:\s*\n      - /\s*\n      - /\.github$")
+        self.assertRegex(config, r"(?m)^        group-by: dependency-name$")
+        patterns = ast.literal_eval(re.search(r"(?m)^        patterns: (\[.*\])$", config)[1])
+        shared = {re.match(r"[\w.-]+", dep)[0] for dep in extras} & {pin.split("==")[0] for pin in pins}
+        self.assertTrue(shared <= set(patterns))
 
     def test_ci_and_installer_build_require_equivalence_in_the_tested_image(self):
         for name, identifier in (("ci.yml", "scientific"),
@@ -170,7 +184,7 @@ class REquivalenceCI(unittest.TestCase):
                 triggers = re.search(r"(?ms)^on:\n(.*?)(?=^[^ #\n])", workflow)[1]
                 self.assertIn("workflow_dispatch:", triggers)
                 self.assertNotRegex(triggers, r"(?m)^  (push|pull_request|workflow_run|release):")
-        publisher = (ROOT / ".github/workflows/publish-windows-release.yml").read_text()
+        publisher = (ROOT / ".github/workflows/publish-windows-release.yml").read_text(encoding="utf-8")
         self.assertIn("github.ref == 'refs/heads/main'", publisher)
         self.assertIn("default: testing", publisher)
 

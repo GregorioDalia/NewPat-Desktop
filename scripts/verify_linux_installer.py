@@ -215,10 +215,10 @@ def check_automatic_plan(run_directory: Path, fixture: Path, manifest: dict,
         require(len(tables) == 1 and tables[0]["sample"] == identifier, "Installed SNP output mapping differs.")
         rows = read_table(checked_artifact(root, tables[0]))
         found = {(row["chr"], int(row["pos"])): row for row in rows}
-        require(len(rows) == 3 and set(found) == {("chrDnpSynthetic", position) for position in (50, 140, 230)},
+        require(len(rows) == 3 and set(found) == {("chr1", position) for position in (50, 140, 230)},
                 "Installed SNP loci differ from the synthetic design.")
         for position, alleles, counts in zip((50, 140, 230), (("A", "G"), ("T", "C"), ("G", "A")), expected_counts, strict=True):
-            row = found[("chrDnpSynthetic", position)]
+            row = found[("chr1", position)]
             require(tuple(row[name] for name in allele_columns) == alleles
                     and tuple(int(row[name]) for name in count_columns)
                     == (*counts, 0, 21) and abs(float(row["ratio"]) - counts[0] / 21) < 1e-12,
@@ -250,20 +250,18 @@ def check_automatic_plan(run_directory: Path, fixture: Path, manifest: dict,
             checked_artifact(root, artifact)
     contamination = steps["contamination"]["artifacts"]
     rows = read_table(checked_artifact(root, contamination["summary"]))
-    require(len(rows) == 2 and {row["individuo"] for row in rows} == {"table_0001", "table_0002"}
+    require(len(rows) == 1 and rows[0]["individuo"] == "table_0001"
             and all(int(row["informative_sites"]) == 2 and float(row["mean_contamination"]) == 0
                     and float(row["sd_contamination"]) == 0 for row in rows),
-            "Installed Contamination differs from the two homozygous loci per sample.")
+            "Installed Contamination differs from the two paternal homozygous loci.")
     tables = contamination["contamination-tables"]
-    require(len(tables) == 2 and {item.get("sample") for item in tables} == {"sample_0001", "sample_0002"},
-            "Installed Contamination tables must identify both expected samples.")
-    paths = [checked_artifact(root, item).resolve() for item in tables]
-    require(len(set(paths)) == len(paths), "Installed Contamination table paths must be distinct.")
-    for path in paths:
-        rows = read_table(path)
-        require(len(rows) == 2 and {int(row["pos1"]) for row in rows} == {50, 230}
-                and all(float(row["contamination"]) == 0 for row in rows),
-                "Installed per-site contamination differs from its oracle.")
+    require(len(tables) == 1 and tables[0].get("sample") == "sample_0002"
+            and tables[0].get("native_name") == rows[0]["individuo"],
+            "Installed Contamination table must identify the alleged father.")
+    rows = read_table(checked_artifact(root, tables[0]))
+    require(len(rows) == 2 and {int(row["pos1"]) for row in rows} == {50, 230}
+            and all(float(row["contamination"]) == 0 for row in rows),
+            "Installed per-site contamination differs from its oracle.")
     cpi_artifacts = steps["cpi"]["artifacts"]
     rows = read_table(checked_artifact(root, cpi_artifacts["summary"]), delimiter=",")
     require(len(rows) == 1, "Installed CPI summary does not contain the declared pair.")
@@ -381,11 +379,14 @@ def verify(package: Path, manifest_path: Path, work: Path, output: Path) -> None
                 "Repeated launch overwrote results or unnecessarily prepared the runtime.")
         evidence["checks"]["repeated_launch"] = True
 
+        from acceptance.installed_workflows import cpi_caller_oracles, cpi_fixture_text
+
         fixture = APP / "tests/fixtures/dnp_engine"
+        oracle = cpi_caller_oracles(fixture.parent, work / "caller-oracles") / "dnp_engine"
         inputs = work / "private original inputs è"
         inputs.mkdir(mode=0o700)
         for name in ("reads_A.sam", "reads_B.sam", "reference.fa", "DNP_list.txt"):
-            shutil.copyfile(fixture / name, inputs / name)
+            (inputs / name).write_text(cpi_fixture_text(fixture / name), encoding="utf-8")
             (inputs / name).chmod(0o600)
         bam = inputs / "sample A è.bam"
         paternal = inputs / "sample B è.bam"
@@ -403,18 +404,18 @@ def verify(package: Path, manifest_path: Path, work: Path, output: Path) -> None
         (inputs / "reference.fa.fai").chmod(0o600)
         population = inputs / "population.tsv"
         population.write_text("chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\n" + "".join(
-            f"chrDnpSynthetic\t{position}\t{position + 1}\t0.75\t0.25\n" for position in (50, 140, 230)
+            f"chr1\t{position}\t{position + 1}\t0.75\t0.25\n" for position in (50, 140, 230)
         ), encoding="utf-8")
         snp_panel = inputs / "first-base SNPs.tsv"
-        snp_panel.write_text("pos\tref\talt\nchrDnpSynthetic:50\tA\tG\n"
-                             "chrDnpSynthetic:140\tT\tC\nchrDnpSynthetic:230\tG\tA\n", encoding="utf-8")
+        snp_panel.write_text("pos\tref\talt\nchr1:50\tA\tG\n"
+                             "chr1:140\tT\tC\nchr1:230\tG\tA\n", encoding="utf-8")
         population.chmod(0o600)
         snp_panel.chmod(0o600)
         originals = snapshot(inputs)
         run([COMMAND, "dnp-call", "--bam", str(bam), "--reference", str(inputs / "reference.fa"),
              "--panel", str(inputs / "DNP_list.txt"), "--run-name", "installed-dnp-private-inputs"],
             environment=environment, cwd=work)
-        check_dnp_results(data / "runs/installed-dnp-private-inputs", fixture)
+        check_dnp_results(data / "runs/installed-dnp-private-inputs", oracle)
         configuration = Path(environment["XDG_CONFIG_HOME"])
         preferences = configuration / PACKAGE / "preferences.json"
         preferences.parent.mkdir(parents=True, mode=0o700)
@@ -430,7 +431,7 @@ def verify(package: Path, manifest_path: Path, work: Path, output: Path) -> None
              "--reference", str(inputs / "reference.fa"), "--panel", str(inputs / "DNP_list.txt"),
              "--popfreq", str(population), "--snp-panel", str(snp_panel), "--run-name", "installed-automatic-plan"],
             environment=environment, cwd=work)
-        check_automatic_plan(data / "runs/installed-automatic-plan", fixture, manifest, image, [bam, paternal])
+        check_automatic_plan(data / "runs/installed-automatic-plan", oracle, manifest, image, [bam, paternal])
         evidence["checks"]["automatic_workflow_plan"] = True
         fixture_root = APP / "tests/fixtures/fetal_sex"
         for case in ("Female_fetus", "Male_fetus"):

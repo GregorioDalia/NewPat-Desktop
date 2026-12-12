@@ -73,14 +73,8 @@ newpat_dnp_index <- function(path, empty_samples = NULL) {
        elapsed_seconds = unname(proc.time()[["elapsed"]] - started))
 }
 
-# Two R workers outperformed four on translated AMD64 in a 3,905 MiB
-# guest. Apply that ceiling to similar run allocations, including tighter
-# container or cgroup limits. Acquisition has a separate workload model.
 newpat_dnp_r_workers <- function() {
-  if (!identical(Sys.getenv("NEWPAT_DNP_LIMA_ARM64"), "1") ||
-      nzchar(Sys.getenv("NEWPAT_MAX_WORKERS"))) return(NULL)
-  capacity <- newpat_parallel_capacity()$memory_capacity_mib
-  if (!is.null(capacity) && capacity <= 4096) 2L else NULL
+  newpat_parallel_positive(Sys.getenv("NEWPAT_DNP_R_WORKERS"), "NEWPAT_DNP_R_WORKERS")
 }
 
 newpat_dnp_target_bytes <- function(requested, tasks = .Machine$integer.max, share_samples = 1L) {
@@ -95,22 +89,6 @@ newpat_dnp_target_bytes <- function(requested, tasks = .Machine$integer.max, sha
   if (!length(remaining) || !is.finite(remaining)) return(requested)
   full_block <- newpat_dnp_estimate_mib(requested)
   workers <- min(budget$workers, max(1, ceiling(remaining / full_block)))
-  # The optimized reader can share a block across samples. Size its lanes for
-  # useful blocks (at least half the requested grain when it fits). Estimating
-  # lanes at one byte could split every locus into a separate read and fork.
-  if (remaining < 2 * full_block && !identical(Sys.getenv("NEWPAT_DNP_OPTIMIZED_IO"), "1")) {
-    # When memory is tight, smaller blocks can keep more cores busy.
-    # Use this division only if the job has enough independent tasks.
-    # A short job can still use the coarser plan when it has too few tasks
-    # at the requested size to keep the finer-grained pool busy.
-    fine <- newpat_parallel_budget(.Machine$integer.max, memory_mib = newpat_dnp_estimate_mib(1),
-                                  workers = newpat_dnp_r_workers())
-    if (tasks >= fine$workers) {
-      workers <- fine$workers
-      remaining <- fine$memory_budget_mib - fine$coordinator_rss_mib
-      if (!length(remaining) || !is.finite(remaining)) return(requested)
-    }
-  }
   allocation <- floor(remaining / workers)
   # A single worker can still require smaller blocks to fit the fixed budget.
   # At or below the base footprint, use one indivisible locus group per block.
@@ -121,9 +99,11 @@ newpat_dnp_target_bytes <- function(requested, tasks = .Machine$integer.max, sha
   max(1, min(requested, floor((allocation - 512) / expansion * 1024^2)))
 }
 
+newpat_dnp_requested_bytes <- function() newpat_dnp_number("NEWPAT_DNP_BLOCK_BYTES", 32 * 1024^2)
+
 newpat_dnp_plan <- function(index, labels, ref_alt,
                            max_loci = newpat_dnp_number("NEWPAT_DNP_BLOCK_LOCI", 64),
-                           max_bytes = newpat_dnp_number("NEWPAT_DNP_BLOCK_BYTES", 32 * 1024^2)) {
+                           max_bytes = newpat_dnp_requested_bytes()) {
   requested_max_bytes <- max_bytes
   # Approximate the number of tasks before reducing any blocks. Independent
   # samples share the pool. The final partition enforces complete locus groups.
@@ -137,8 +117,7 @@ newpat_dnp_plan <- function(index, labels, ref_alt,
   if (!is.null(index$repeated_qname_rows) && index$repeated_qname_rows > 0L) {
     reasons <- c(reasons, "legacy-repeated-qname-within-position")
   }
-  share_samples <- if (!length(reasons) && identical(Sys.getenv("NEWPAT_DNP_OPTIMIZED_IO"), "1"))
-    samples else 1L
+  share_samples <- if (length(reasons)) 1L else samples
   max_bytes <- newpat_dnp_target_bytes(requested_max_bytes, coarse_blocks * samples, share_samples)
   if (length(reasons)) {
     return(list(blocks = list(list(locus_ids = seq_len(nrow(ref_alt)),
@@ -314,8 +293,7 @@ newpat_dnp_read <- function(index, rows, connection, columns = NULL) {
   }
   # Indivisible compatibility windows may exceed the ordinary 32 MiB grain.
   # Keep their existing parser and memory behavior.
-  if (identical(Sys.getenv("NEWPAT_DNP_OPTIMIZED_IO"), "1") &&
-      length(index$classes) > 7L && sum(index$lengths[rows]) <= 32 * 1024^2) {
+  if (length(index$classes) > 7L && sum(index$lengths[rows]) <= 32 * 1024^2) {
     parsed <- newpat_dnp_parse_tabs(lines, length(rows), classes, column_names)
     if (!is.null(parsed)) return(parsed)
   }
@@ -405,22 +383,28 @@ newpat_dnp_process_blocks <- function(index, plan, labels, ref_alt, compute,
 # including when the sample count is smaller or larger than the shared budget.
 newpat_dnp_process_samples <- function(index, plan, labels, ref_alt, computations,
                                       progress = function(...) invisible(NULL),
-                                      workers = newpat_dnp_r_workers(), columns = NULL) {
+                                      workers = newpat_dnp_r_workers(), columns = NULL,
+                                      per_sample = FALSE) {
   started <- proc.time()[["elapsed"]]
   sample_count <- length(computations)
-  block_count <- length(plan$blocks)
-  if (!sample_count || !block_count ||
+  if (per_sample && (length(index) != sample_count || length(plan) != sample_count)) {
+    stop("Each DNP sample requires its own pileup index and block plan")
+  }
+  block_counts <- if (per_sample) vapply(plan, function(p) length(p$blocks), integer(1)) else
+    rep.int(length(plan$blocks), sample_count)
+  block_count <- max(c(0L, block_counts))
+  if (!sample_count || any(block_counts == 0L) ||
       !all(vapply(computations, is.function, logical(1)))) {
     stop("DNP processing requires samples, blocks and compute functions")
   }
   if (!is.null(columns) && length(columns) != sample_count) {
     stop("DNP column selections must match the sample count")
   }
-  sample_block_count <- sample_count * block_count
+  sample_block_count <- sum(block_counts)
   group_sizes <- rep(1L, block_count)
-  memory_mib <- newpat_dnp_worker_memory_mib(plan)
-  if (sample_count > 1L && !length(plan$compatibility_reasons) &&
-      identical(Sys.getenv("NEWPAT_DNP_OPTIMIZED_IO"), "1") && !is.null(columns) &&
+  memory_mib <- if (per_sample) max(vapply(plan, newpat_dnp_worker_memory_mib, numeric(1))) else
+    newpat_dnp_worker_memory_mib(plan)
+  if (!per_sample && sample_count > 1L && !length(plan$compatibility_reasons) && !is.null(columns) &&
       all(vapply(columns, function(ids) is.numeric(ids) && length(ids) > 0L &&
           all(is.finite(ids)) && all(ids == trunc(ids) & ids >= 1L & ids <= length(index$classes)) &&
           !anyDuplicated(ids), logical(1)))) {
@@ -448,7 +432,13 @@ newpat_dnp_process_samples <- function(index, plan, labels, ref_alt, computation
   }
   shared <- any(group_sizes > 1L)
   task_count <- sample_block_count
-  if (shared) {
+  if (per_sample) {
+    sample_ids <- rep.int(seq_len(sample_count), block_counts)
+    block_ids <- sequence(block_counts)
+    order_by_block <- order(block_ids, sample_ids)
+    sample_ids <- sample_ids[order_by_block]
+    block_ids <- block_ids[order_by_block]
+  } else if (shared) {
     groups_per_block <- ceiling(sample_count / group_sizes)
     group_offsets <- c(0, cumsum(groups_per_block))
     block_numbers <- rep.int(seq_len(block_count), groups_per_block)
@@ -456,6 +446,12 @@ newpat_dnp_process_samples <- function(index, plan, labels, ref_alt, computation
   }
   completed <- integer(sample_count)
   run_task <- function(number) {
+    if (per_sample) {
+      sample <- sample_ids[[number]]
+      block <- block_ids[[number]]
+      return(newpat_dnp_run_sample_group(index[[sample]], plan[[sample]]$blocks[[block]],
+        labels, ref_alt, computations, NULL, sample, block))
+    }
     if (shared) {
       block_number <- block_numbers[[number]]
       size <- group_sizes[[block_number]]
@@ -525,7 +521,7 @@ newpat_dnp_process_samples <- function(index, plan, labels, ref_alt, computation
     selected <- selected[order(vapply(selected, function(value) value$block_number, integer(1)))]
     list(results = lapply(selected, function(value) value$result),
          metrics = lapply(selected, function(value) value$metric),
-         workers = as.integer(min(block_count, pool_workers)),
+         workers = as.integer(min(block_counts[[sample_number]], pool_workers)),
          observed_workers = as.integer(peaks[[sample_number]]),
          elapsed_seconds = max(vapply(selected, function(value) value$finished_at, numeric(1))) -
                            min(vapply(selected, function(value) value$started_at, numeric(1))))
@@ -576,9 +572,11 @@ newpat_dnp_write_metrics <- function(path, value) {
 # fixed at run start, independent of free RAM.
 newpat_dnp_acquisition_budget <- function(chromosomes, samples, settings, reference) {
   chromosomes <- unique(chromosomes)
-  plan <- newpat_parallel_budget(length(chromosomes), workload_observed = FALSE)
+  requested <- newpat_parallel_positive(Sys.getenv("NEWPAT_DNP_PILEUP_WORKERS"), "NEWPAT_DNP_PILEUP_WORKERS")
+  tasks <- if (samples > 1L) samples else length(chromosomes)
+  plan <- newpat_parallel_budget(tasks, workers = requested, workload_observed = FALSE)
   if (!identical(plan$reason, "workload-not-observed") || samples < 1L ||
-      length(chromosomes) < 2L ||
+      tasks < 2L || !length(chromosomes) ||
       !settings$baq || settings$redo_baq || settings$mapping_quality_adjustment > 0L ||
       settings$count_overlaps || settings$include_orphans || settings$min_base_quality < 13L ||
       bitwAnd(settings$excluded_flags, 1796L) != 1796L ||
@@ -595,18 +593,14 @@ newpat_dnp_acquisition_budget <- function(chromosomes, samples, settings, refere
 
   # Allow for non-reference RSS and double the estimate for depth/allocator variability.
   measured_rss_mib <- 288
-  per_input <- 2 * max(measured_rss_mib, ceiling(max(lengths) / 1024^2) + 48)
-  # Each chromosome worker reads every BAM. Charge the full reference and
-  # allocator allowance again for each input even though the reference is shared.
-  estimate <- samples * per_input
+  # A chromosome or sample task now reads exactly one alignment file.
+  estimate <- 2 * max(measured_rss_mib, ceiling(max(lengths) / 1024^2) + 48)
   remaining <- max(0, plan$memory_budget_mib - plan$coordinator_rss_mib)
   if (samples == 1L) {
     available <- remaining / 4
-    # Admit at most one extra pair using the padded reference-specific cost.
-    # Other backends retain their qualified GRCh37-sized envelope.
+    # Allow a second worker when both reference-specific estimates fit.
     pair <- 2 * estimate
-    qualified <- identical(Sys.getenv("NEWPAT_DNP_OPTIMIZED_IO"), "1") || estimate == 2 * measured_rss_mib
-    if (qualified && plan$worker_ceiling >= 2L && pair <= 0.4 * remaining) {
+    if (plan$worker_ceiling >= 2L && pair <= 0.4 * remaining) {
       available <- max(available, pair)
     }
     plan$workload_model <- "single-bam-bounded-depth-reference-and-rss"
@@ -614,7 +608,7 @@ newpat_dnp_acquisition_budget <- function(chromosomes, samples, settings, refere
     # Acquisition finishes before the R block workers start. Keep half of the
     # remaining work budget available for I/O buffers and unmodelled costs.
     available <- remaining / 2
-    plan$workload_model <- "joint-bam-bounded-depth-reference-and-rss"
+    plan$workload_model <- "per-sample-bounded-depth-reference-and-rss"
   }
   # Above the measured depth envelope the helper must bound the actual
   # workers' memory, or verify the input depth before using this allocation.
@@ -624,9 +618,9 @@ newpat_dnp_acquisition_budget <- function(chromosomes, samples, settings, refere
   plan$acquisition_pool_budget_mib <- available
   plan$memory_worker_limit <- max(1L, floor(available / estimate))
   plan$workload_fits_memory_budget <- estimate <= available
-  # Five concurrent chromosome tasks were qualified on the real BAM.
-  plan$workers <- as.integer(min(5L, length(chromosomes), plan$worker_ceiling, plan$memory_worker_limit))
-  plan$reason <- if (plan$memory_worker_limit < min(5L, length(chromosomes), plan$worker_ceiling))
+  eligible <- min(tasks, plan$worker_ceiling)
+  plan$workers <- as.integer(min(eligible, plan$memory_worker_limit))
+  plan$reason <- if (plan$memory_worker_limit < eligible)
     "acquisition-memory-budget" else "acquisition-capacity-task-budget"
   plan
 }

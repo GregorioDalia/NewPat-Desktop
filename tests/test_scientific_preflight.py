@@ -113,6 +113,16 @@ class ScientificPreflightTests(unittest.TestCase):
         self.assertEqual([warning["code"] for warning in require_population_frequencies(self.table)],
                          ["input.frequency_sum"])
 
+    def test_positive_frequency_below_machine_range_names_the_locus(self):
+        for columns, site in (("chr\tpos", "chr1\t10"), ("chr\tpos1\tpos2", "chr1\t10\t11")):
+            with self.subTest(columns=columns):
+                self.table.write_text(columns + "\tRef_f.pop\tAlt_f.pop\n" + site + "\t1\t1e-400\n")
+                warning, = require_population_frequencies(self.table)
+                self.assertEqual((warning["code"], warning["path"], warning["row"], warning["column"], warning["value"]),
+                                 ("input.frequency_below_numeric_range", str(self.table), 2, "Alt_f.pop", "1e-400"))
+                for coordinate in site.split("\t"):
+                    self.assertIn(coordinate, warning["message"])
+
     def test_invalid_text_header_and_rows_raise_shared_validation_error(self):
         cases = [b"\xff\xfeinvalid", b"chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\tN_REF\n",
                  b"chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\nchr1\t10\t11\t1\n"]

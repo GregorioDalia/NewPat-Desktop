@@ -16,7 +16,7 @@ from newpat.errors import RuntimeExecutionError, ValidationError
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.transport import DockerTransport, WslDockerTransport
 from newpat.resources import (
-    ResourceManager, _decode_output, _lima_configuration, _memory_mib, _resource_lock,
+    ResourceManager, _decode_output, _lima_configuration, _linux_limits, _mac_available_mib, _memory_mib, _resource_lock, _windows_resources,
     analysis_session, host_resources, suggested_resources, wsl_configuration,
 )
 
@@ -68,9 +68,109 @@ class ResourceConfigurationTests(unittest.TestCase):
         self.assertIsNone(_memory_mib("9" * 400 + "TB"))
 
     def test_suggestions_leave_memory_for_host_and_do_not_predict_run(self):
-        self.assertEqual(suggested_resources(HOST), {"memory_mib": 8192, "cpus": 4})
+        self.assertEqual(suggested_resources(HOST), {"memory_mib": 16384, "cpus": 11})
         self.assertEqual(suggested_resources({"memory_mib": 4096, "cpus": 2}), {"memory_mib": 2048, "cpus": 1})
         self.assertEqual(suggested_resources({}), {"memory_mib": None, "cpus": None})
+
+    def test_suggestions_use_current_headroom_on_creation_and_keep_occupied_guest_memory(self):
+        host = {"memory_mib": 32768, "cpus": 12, "effective_cpus": 5,
+                "effective_memory_mib": 16384, "available_memory_mib": 6144}
+        self.assertEqual(suggested_resources(host), {"memory_mib": 3072, "cpus": 5})
+        self.assertEqual(suggested_resources(host, vm_running=True), {"memory_mib": 8192, "cpus": 5})
+        for available in (0, 1, 255):
+            self.assertIsNone(suggested_resources({**host, "available_memory_mib": available})["memory_mib"])
+        self.assertEqual(suggested_resources({"memory_mib": 256, "cpus": 1}),
+                         {"memory_mib": 128, "cpus": 1})
+
+    def test_suggested_vcpus_are_integral_for_fractional_process_quotas(self):
+        for quota, expected in ((0.75, 1), (2, 2), (2.5, 2), (8.5, 8), (11.5, 11), (12, 11)):
+            with self.subTest(quota=quota):
+                host = {**HOST, "effective_cpus": quota}
+                suggestion = suggested_resources(host)
+                self.assertEqual(suggestion["cpus"], expected)
+                ResourceManager._validate(suggestion["memory_mib"], suggestion["cpus"], host)
+        large = {"cpus": 2048, "memory_mib": 4 * 1024 ** 2}
+        suggestion = suggested_resources(large)
+        ResourceManager._validate(suggestion["memory_mib"], suggestion["cpus"], large)
+
+    def test_linux_quota_and_memory_headroom_include_parent_cgroups(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "controllers"
+            parent = root / "user"
+            leaf = parent / "desktop"
+            leaf.mkdir(parents=True)
+            mib = 1024 ** 2
+            (leaf / "cpu.max").write_text("max 100000")
+            (parent / "cpu.max").write_text("250000 100000")
+            (leaf / "memory.max").write_text(str(12000 * mib))
+            (leaf / "memory.current").write_text(str(2000 * mib))
+            (parent / "memory.max").write_text(str(16000 * mib))
+            (parent / "memory.current").write_text(str(13000 * mib))
+            proc = Path(directory) / "proc"
+            (proc / "self").mkdir(parents=True)
+            (proc / "self/cgroup").write_text("0::/user/desktop\n")
+            (proc / "self/mountinfo").write_text("30 29 0:27 / /sys/fs/cgroup rw - cgroup2 cgroup rw\n")
+            self.assertEqual(_linux_limits(root, proc), (2.5, 12000, 3000))
+            (leaf / "memory.current").write_text(str(12100 * mib))
+            self.assertEqual(_linux_limits(root, proc)[2], 0)
+
+    def test_linux_hybrid_hierarchies_resolve_each_resource_controller(self):
+        for v1 in ({"cpu", "memory"}, {"cpu"}, {"memory"}):
+            with self.subTest(v1=v1), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / "controllers"
+                proc = Path(directory) / "proc"
+                (proc / "self").mkdir(parents=True)
+                memberships = ["0::/group/desktop"]
+                mounts = ["30 29 0:27 / /sys/fs/cgroup/unified rw - cgroup2 cgroup rw"]
+                unified = root / "unified" / "group"
+                (unified / "desktop").mkdir(parents=True)
+                for index, controller in enumerate(sorted(v1), 1):
+                    memberships.append(f"{index}:{controller}:/group/desktop")
+                    mounts.append(f"{30 + index} 29 0:{27 + index} / /sys/fs/cgroup/{controller} rw"
+                                  f" - cgroup cgroup rw,{controller}")
+                    (root / controller / "group" / "desktop").mkdir(parents=True)
+                (proc / "self/cgroup").write_text("\n".join(memberships))
+                (proc / "self/mountinfo").write_text("\n".join(mounts))
+                if "cpu" in v1:
+                    cpu = root / "cpu" / "group"
+                    (cpu / "cpu.cfs_quota_us").write_text("250000")
+                    (cpu / "cpu.cfs_period_us").write_text("100000")
+                else:
+                    (unified / "cpu.max").write_text("250000 100000")
+                if "memory" in v1:
+                    memory = root / "memory" / "group"
+                    (memory / "memory.limit_in_bytes").write_text(str(4096 * 1024**2))
+                    (memory / "memory.usage_in_bytes").write_text(str(1024 * 1024**2))
+                else:
+                    (unified / "memory.max").write_text(str(4096 * 1024**2))
+                    (unified / "memory.current").write_text(str(1024 * 1024**2))
+                self.assertEqual(_linux_limits(root, proc), (2.5, 4096, 3072))
+
+    def test_windows_probe_preserves_physical_and_available_memory_and_affinity(self):
+        import ctypes
+        def memory(record):
+            record._obj.total = 32 * 1024 ** 3
+            record._obj.available = 12 * 1024 ** 3
+            return 1
+        def affinity(process, active, system):
+            active._obj.value = 0b1100
+            return 1
+        kernel = Mock()
+        kernel.GlobalMemoryStatusEx.side_effect = memory
+        kernel.GetProcessAffinityMask.side_effect = affinity
+        with patch.object(ctypes, "WinDLL", return_value=kernel, create=True):
+            self.assertEqual(_windows_resources(8), (32768, 12288, 2))
+            self.assertEqual(_windows_resources(128), (32768, 12288, None))
+        kernel.GetProcessAffinityMask.assert_called_once()
+
+    def test_mac_available_memory_uses_reported_page_size_and_excludes_wired_pages(self):
+        lines = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+                 "Pages free:                   1024.\nPages inactive:  2048.\nPages wired down: 500.\n")
+        with patch("newpat.resources._run", return_value=lines) as command:
+            self.assertEqual(_mac_available_mib(), 48)
+            command.assert_called_once()
+        with patch("newpat.resources._run", return_value="unknown"):
+            self.assertIsNone(_mac_available_mib())
 
     def test_host_probe_reports_positive_physical_values_when_available(self):
         result = host_resources()
@@ -228,6 +328,14 @@ class WslResourcesTests(unittest.TestCase):
         effective.assert_not_called()
         self.assertFalse(snapshot["runtime"]["running"])
         self.assertIsNone(snapshot["runtime"]["effective"]["memory_mib"])
+
+    def test_other_running_wsl_distribution_is_an_active_guest_for_suggestions(self):
+        self.running.return_value = ("Ubuntu",)
+        with patch("newpat.resources.host_resources", return_value={**HOST, "available_memory_mib": 2048}):
+            snapshot = self.manager.snapshot()
+        self.assertFalse(snapshot["runtime"]["running"])
+        self.assertEqual(snapshot["suggested"]["memory_mib"], 16384)
+        self.assertEqual(self.config.read_bytes(), self.original)
 
     def test_invalid_requests_do_not_touch_file(self):
         for memory, cpus in ((True, 2), (1000, 0), (32768, 4), (1024, 13), (-1, 2)):

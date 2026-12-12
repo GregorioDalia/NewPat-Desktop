@@ -4,10 +4,12 @@ from collections.abc import Collection
 import csv
 import re
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.files import input_text, nonnegative_integer, table_rows
+from newpat_scientific.chromosomes import chromosome_region, prefix_alias
+from newpat_scientific.files import alignment_suffix, input_text, nonnegative_integer
 
 
 @dataclass(frozen=True)
@@ -48,7 +50,7 @@ def require_reference_windows(lengths: dict[str, int], windows) -> dict[str, int
     return targets
 
 
-def read_bam_dictionary(header: Path, bam: Path) -> tuple[dict[str, int], bool]:
+def read_bam_dictionary(header: Path, bam: Path, *, md5s: dict[str, str] | None = None) -> tuple[dict[str, int], bool]:
     """Read the sequence dictionary in BAM target order from samtools view -H."""
     sequences: dict[str, int] = {}
     coordinate_sorted = False
@@ -63,6 +65,11 @@ def read_bam_dictionary(header: Path, bam: Path) -> tuple[dict[str, int], bool]:
             name, length = tags.get("SN"), tags.get("LN", "")
             if not name or name in sequences or not length.isdecimal() or int(length) <= 0:
                 raise ValidationError(f"{bam.name}: voce @SQ non valida o duplicata.")
+            if md5s is not None and "M5" in tags:
+                digest = tags["M5"].lower()
+                if not re.fullmatch(r"[a-f0-9]{32}", digest):
+                    raise ValidationError(f"{bam.name}: MD5 (M5) non valido per {name}.")
+                md5s[name] = digest
             sequences[name] = int(length)
     return sequences, coordinate_sorted
 
@@ -70,6 +77,18 @@ def read_bam_dictionary(header: Path, bam: Path) -> tuple[dict[str, int], bool]:
 def require_bam_targets(bam: Path, sequences: dict[str, int], targets: Collection[str],
                         reference: dict[str, int]) -> None:
     """Require exact panel names and reject conflicting lengths anywhere both dictionaries overlap."""
+    if alignment_suffix(bam) == ".cram":
+        for name in sequences:
+            if name not in reference:
+                raise ValidationError(f"{bam.name}: contig CRAM assente dal riferimento FASTA locale: {name}.")
+    target_aliases = {prefix_alias(name) for name in targets}
+    observed = {}
+    for name in sequences:
+        key = prefix_alias(name)
+        if key in target_aliases and key in observed:
+            raise ValidationError(f"{bam.name}: contig distinti {observed[key]} e {name} "
+                                  "corrispondono allo stesso cromosoma del pannello.")
+        observed[key] = name
     for name in targets:
         if name not in sequences:
             raise ValidationError(f"{bam.name}: contig del pannello assente dal dizionario BAM: {name}.")
@@ -81,9 +100,53 @@ def require_bam_targets(bam: Path, sequences: dict[str, int], targets: Collectio
             )
 
 
-def read_dnp_list(path: Path) -> list[DnpRecord]:
-    records: list[DnpRecord] = []
-    seen: set[tuple[str, int, int]] = set()
+class _PanelSites:
+    """Resolve names against the selected data before comparing biological loci."""
+    def __init__(self, path, contigs, region, warnings):
+        self.path = path
+        self.region = region
+        self.warnings = warnings
+        self.names = {}
+        self.seen = {}
+        self.records = []
+        for name in contigs or ():
+            key = prefix_alias(name)
+            if key in self.names and self.names[key] != name:
+                self.names[key] = None
+            else:
+                self.names[key] = name
+
+    def add(self, chromosome, positions, alleles, number):
+        key = prefix_alias(chromosome)
+        name = self.names.setdefault(key, chromosome)
+        if name is None:
+            raise ValidationError(f"{self.path.name}: riga {number}, più contig distinti corrispondono "
+                                  f"al cromosoma {chromosome}. Verificare la nomenclatura dei dati.")
+        locus = (name, *positions)
+        label = f"{chromosome}:" + "-".join(map(str, positions))
+        if self.region and chromosome_region(name) != self.region:
+            raise ValidationError(f"{self.path.name}: riga {number}, il marcatore {label} "
+                                  f"non appartiene alla regione {self.region}.")
+        previous = self.seen.get(locus)
+        if previous is not None:
+            previous_alleles, previous_line = previous
+            if previous_alleles != alleles:
+                raise ValidationError(f"{self.path.name}: posizione duplicata {label}, alleli discordanti "
+                                      f"alle righe {previous_line} ({'/'.join(previous_alleles)}) "
+                                      f"e {number} ({'/'.join(alleles)}).")
+            if self.warnings is not None:
+                self.warnings.append({"code": "input.duplicate_marker", "path": str(self.path), "row": number,
+                                      "message": f"Marcatore identico {label}: mantenuta la riga {previous_line}."})
+            return
+        self.seen[locus] = alleles, number
+        record_class = SnpRecord if len(positions) == 1 else DnpRecord
+        self.records.append(record_class(name, *positions, *alleles))
+
+
+def read_dnp_list(path: Path, *, contigs=None, region=None, warnings=None) -> list[DnpRecord]:
+    sites = _PanelSites(path, contigs, region, warnings)
+    columns = ("chr", "pos1", "pos2", "ref", "alt")
+    order = None
     with input_text(path) as handle:
         for line_number, line in enumerate(handle, start=1):
             # DNPcall uses read.table() with its whitespace separator.
@@ -94,9 +157,13 @@ def read_dnp_list(path: Path) -> list[DnpRecord]:
                 raise ValidationError(
                     f"DNP_list: riga {line_number} con {len(row)} colonne, attese 5."
                 )
-            chromosome, pos1_text, pos2_text, reference, alternative = (
-                value.strip() for value in row
-            )
+            if order is None:
+                header = tuple(value.lower() for value in row)
+                if set(header) == set(columns):
+                    order = [header.index(name) for name in columns]
+                    continue
+                order = range(len(columns))
+            chromosome, pos1_text, pos2_text, reference, alternative = (row[i] for i in order)
             # The caller builds locus keys as chr:pos1|chr:pos2 and splits
             # them using these delimiters. Reject ambiguous names up front.
             if any(char in chromosome for char in (":", "|", "\0")):
@@ -131,14 +198,10 @@ def read_dnp_list(path: Path) -> list[DnpRecord]:
                 )
             if reference == alternative:
                 raise ValidationError(f"DNP_list: REF e ALT devono essere distinti alla riga {line_number}.")
-            key = (chromosome, pos1, pos2)
-            if key in seen:
-                raise ValidationError(f"DNP_list: posizione duplicata alla riga {line_number}.")
-            seen.add(key)
-            records.append(DnpRecord(chromosome, pos1, pos2, reference, alternative))
-    if not records:
+            sites.add(chromosome, (pos1, pos2), (reference, alternative), line_number)
+    if not sites.records:
         raise ValidationError(f"DNP_list vuoto: {path}")
-    return records
+    return sites.records
 
 
 def write_dnp_list(records: list[DnpRecord], destination: Path) -> None:
@@ -167,24 +230,48 @@ def write_position_panel(records: list[DnpRecord | SnpRecord], destination: Path
             writer.writerow(values + ([record.reference, record.alternative] if alleles else []))
 
 
-def read_snp_list(path: Path, *, for_bed: bool = True) -> list[SnpRecord]:
+def _snp_panel_rows(path: Path):
+    columns = ("chr", "pos", "ref", "alt")
+    with input_text(path) as handle:
+        reader = csv.reader(handle, delimiter="\t", strict=True)
+        rows = ((reader.line_num, row) for row in reader if row)
+        first = next(rows, None)
+        if first is None:
+            raise ValidationError(f"Lista SNP vuota: {path}")
+        names = tuple(field.strip().lower() for field in first[1])
+        headerless = len(names) != len(set(names)) or set(names) not in (set(columns), set(columns[1:]))
+        if headerless:
+            if len(names) == 4:
+                names = columns
+            elif len(names) == 3:
+                names = columns[1:]
+            else:
+                raise ValidationError(f"Lista SNP {path.name}: attese le colonne chr, pos, ref, alt oppure "
+                                      "pos, ref, alt, con o senza intestazione.")
+            rows = chain((first,), rows)
+        for number, fields in rows:
+            if len(fields) != len(names):
+                raise ValidationError(f"{path.name}: riga {number}, attese {len(names)} colonne, trovate {len(fields)}.")
+            yield number, dict(zip(names, fields, strict=True)), headerless
+
+
+def read_snp_list(path: Path, *, for_bed: bool = True, contigs=None, region=None, warnings=None) -> list[SnpRecord]:
     """Accept SNPcall 2.0 panels and normalize the legacy chr:position format.
 
     Both interfaces use a three-base window. Coordinates must therefore leave
     room for both neighbours in R's signed 32-bit coordinate representation.
     ``for_bed`` remains a compatibility argument for existing callers.
     """
-    records = []
-    seen = set()
-    for line_number, row in table_rows(path, {"pos", "ref", "alt"}, "Lista SNP"):
-        if set(row) not in ({"pos", "ref", "alt"}, {"chr", "pos", "ref", "alt"}):
-            raise ValidationError("Lista SNP: attese le colonne chr, pos, ref, alt oppure pos, ref, alt.")
+    sites = _PanelSites(path, contigs, region, warnings)
+    for line_number, row, headerless in _snp_panel_rows(path):
         coordinate = row["pos"].strip()
         try:
             if "chr" in row:
                 chromosome, position_text = row["chr"].strip(), coordinate
             else:
                 chromosome, position_text = coordinate.rsplit(":", 1)
+            if headerless and not re.fullmatch(r"[0-9]+", position_text):
+                raise ValueError
             position = int(position_text)
         except ValueError as exc:
             raise ValidationError(
@@ -198,18 +285,21 @@ def read_snp_list(path: Path, *, for_bed: bool = True) -> list[SnpRecord]:
         alleles = [row[name].strip().upper() for name in ("ref", "alt")]
         if any(len(allele) != 1 or allele not in "ACGT" for allele in alleles) or alleles[0] == alleles[1]:
             raise ValidationError(f"{path.name}: riga {line_number}, ref e alt devono essere basi distinte A/C/G/T.")
-        key = (chromosome, position)
-        if key in seen:
-            raise ValidationError(f"{path.name}: riga {line_number}, posizione SNP duplicata: {coordinate}.")
-        seen.add(key)
-        records.append(SnpRecord(chromosome, position, *alleles))
-    if not records:
+        sites.add(chromosome, (position,), tuple(alleles), line_number)
+    if not sites.records:
         raise ValidationError(f"Lista SNP vuota: {path}")
-    return records
+    return sites.records
 
 
-def read_snp_positions(path: Path, *, for_bed: bool = True) -> list[tuple[str, int]]:
-    return [(row.chromosome, row.position) for row in read_snp_list(path, for_bed=for_bed)]
+def read_snp_positions(path: Path, *, for_bed: bool = True, contigs=None, region=None) -> list[tuple[str, int]]:
+    return [(row.chromosome, row.position) for row in read_snp_list(path, for_bed=for_bed, contigs=contigs, region=region)]
+
+
+def read_regional_panel(path: Path, marker_type: str, region: str) -> list[SnpRecord | DnpRecord]:
+    if region not in {"autosomes", "x", "y"} or marker_type not in {"SNP", "DNP"}:
+        raise ValidationError("Tipo di marcatore o regione del pannello non validi.")
+    reader = read_snp_list if marker_type == "SNP" else read_dnp_list
+    return reader(path, region=region)
 
 
 def write_snp_list(records: list[SnpRecord], destination: Path) -> None:
@@ -220,7 +310,7 @@ def write_snp_list(records: list[SnpRecord], destination: Path) -> None:
             writer.writerow([row.chromosome, row.position, row.reference, row.alternative])
 
 
-def read_position_panel(path: Path, marker_type: str = "DNP") -> list[DnpRecord | SnpRecord]:
+def read_position_panel(path: Path, marker_type: str = "DNP", *, contigs=None, region=None, warnings=None) -> list[DnpRecord | SnpRecord]:
     """Read typed coordinates, preserving optional alleles for downstream CPI."""
     if marker_type not in {"SNP", "DNP"}:
         raise ValidationError("Tipo marcatore non valido: usare SNP oppure DNP.")
@@ -232,8 +322,9 @@ def read_position_panel(path: Path, marker_type: str = "DNP") -> list[DnpRecord 
     if len(rows[0][1]) == 1:
         rows = [(number, row[0].split()) for number, row in rows]
     names = [re.sub(r"[^a-z0-9]", "", name.lower()) for name in rows[0][1]]
-    if marker_type == "SNP" and set(names) == {"pos", "ref", "alt"}:
-        return read_snp_list(path, for_bed=False)
+    if marker_type == "SNP" and (set(names) == {"pos", "ref", "alt"} or
+                                 (len(names) == 3 and ":" in rows[0][1][0])):
+        return read_snp_list(path, for_bed=False, contigs=contigs, region=region, warnings=warnings)
     coordinates = ["chr", "pos"] if marker_type == "SNP" else ["chr", "pos1", "pos2"]
     if all(name in names for name in coordinates):
         if any(names.count(name) != 1 for name in coordinates + [x for x in ("ref", "alt") if x in names]):
@@ -246,7 +337,7 @@ def read_position_panel(path: Path, marker_type: str = "DNP") -> list[DnpRecord 
     else:
         columns = list(range(len(coordinates)))
         allele_columns = [len(coordinates), len(coordinates) + 1] if len(rows[0][1]) == len(coordinates) + 2 else []
-    records, seen = [], set()
+    sites = _PanelSites(path, contigs, region, warnings)
     for number, row in rows:
         if len(row) <= max(columns + allele_columns):
             raise ValidationError(f"Pannello: mancano campi alla riga {number}.")
@@ -258,19 +349,14 @@ def read_position_panel(path: Path, marker_type: str = "DNP") -> list[DnpRecord 
         if (not chromosome or any(char.isspace() for char in chromosome) or min(positions) < 1
                 or (marker_type == "DNP" and positions[1] <= positions[0])):
             raise ValidationError(f"Pannello: coordinate non valide alla riga {number}.")
-        key = (chromosome, *positions)
-        if key in seen:
-            raise ValidationError(f"Pannello: coordinate duplicate alla riga {number}.")
-        seen.add(key)
         alleles = [row[index].strip().upper() for index in allele_columns] if allele_columns else ["", ""]
         length = 1 if marker_type == "SNP" else 2
         if allele_columns and (any(len(value) != length or set(value) - set("ACGT") for value in alleles) or alleles[0] == alleles[1]):
             raise ValidationError(f"Pannello: REF/ALT devono essere alleli {marker_type} distinti alla riga {number}.")
-        record_class = SnpRecord if marker_type == "SNP" else DnpRecord
-        records.append(record_class(chromosome, *positions, *alleles))
-    if not records:
+        sites.add(chromosome, positions, tuple(alleles), number)
+    if not sites.records:
         raise ValidationError(f"Pannello senza siti: {path}")
-    return records
+    return sites.records
 
 
 def write_snp_bed(positions: list[tuple[str, int]], destination: Path) -> None:

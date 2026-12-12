@@ -81,7 +81,7 @@ def qualify_acquisitions(identifier: str, root: Path, *, run_container, write_re
     }
     report = {}
     for workflow, request in requests.items():
-        tables, pileups = {}, {}
+        tables, pileups, index_access = {}, {}, {}
         for mode in ("serial", "auto"):
             run = root / f"indexed {workflow} {mode}"
             configuration = {**request, "workflow": workflow}
@@ -93,27 +93,43 @@ def qualify_acquisitions(identifier: str, root: Path, *, run_container, write_re
                 workflow, "--request", "/results/work/request.json"], inputs=inputs, results=run)
             check_called_loci(run / "output", workflow)
             tables[mode] = table_digests(run / "output")
-            pileup = (run / ("mpileup.txt" if workflow == "dnp-call" else "work/pileup.txt")).read_bytes()
-            order = list(dict.fromkeys(line.split(b"\t", 1)[0].decode() for line in pileup.splitlines()))
-            if order != list(CONTIGS):
-                raise ValueError(f"{workflow} {mode} pileup lost BAM dictionary order")
-            pileups[mode] = hashlib.sha256(pileup).hexdigest()
+            paths = ([run / "pileups" / (s["sample_id"] + ".pileup") for s in request["samples"]]
+                     if workflow == "dnp-call" else [run / "work/pileup.txt"])
+            pileups[mode] = {}
+            for path in paths:
+                raw = path.read_bytes()
+                rows = [line.split(b"\t") for line in raw.splitlines()]
+                if list(dict.fromkeys(row[0].decode() for row in rows)) != list(CONTIGS):
+                    raise ValueError(f"{path.name} lost BAM dictionary order")
+                if workflow == "dnp-call" and any(len(row) != 7 for row in rows):
+                    raise ValueError(f"{path.name} mixes data from multiple samples")
+                pileups[mode][path.name] = hashlib.sha256(raw).hexdigest()
+            name = "dnp-pileup.json" if workflow == "dnp-call" else "snp-acquisition.json"
+            evidence = json.loads((run / "work" / name).read_text(encoding="utf-8"))
+            access = "sequential-scan" if mode == "serial" or workflow == "dnp-call" else "private-target-index"
+            if evidence.get("index_access") != access or evidence.get("external_indexes_used") is not False:
+                raise ValueError(f"{workflow} {mode} did not qualify the expected BAM access: {evidence}")
+            index_access[mode] = access
         if not tables["serial"] or tables["serial"] != tables["auto"] or pileups["serial"] != pileups["auto"]:
             raise ValueError(f"Chromosome scheduling changed the {workflow} pileup or scientific tables.")
-        name = "dnp-pileup.json" if workflow == "dnp-call" else "snp-acquisition.json"
-        evidence = json.loads((run / "work" / name).read_text(encoding="utf-8"))
-        tasks = sorted((item for item in evidence["processes"] if item["stage"] == "mpileup-chromosome"),
+        by_sample = workflow == "dnp-call"
+        task_stage = "mpileup-sample" if by_sample else "mpileup-chromosome"
+        task_key = "sample_id" if by_sample else "contig"
+        expected = [s["sample_id"] for s in request["samples"]] if by_sample else list(CONTIGS)
+        tasks = sorted((item for item in evidence["processes"] if item["stage"] == task_stage),
                        key=lambda item: item["task_index"])
         observed = evidence["parallel"]["observed_max_processes"]
-        if (evidence["strategy"] != "indexed-chromosomes" or evidence["parallel"]["workers"] != 2
-                or not 0 <= observed <= 2 or [item["contig"] for item in tasks] != list(CONTIGS)
-                or len({item["pid"] for item in tasks}) != len(CONTIGS)
+        if (evidence["strategy"] != ("per-sample" if by_sample else "indexed-chromosomes")
+                or evidence["parallel"]["workers"] != 2 or not 0 <= observed <= 2
+                or [item[task_key] for item in tasks] != expected
+                or len({item["pid"] for item in tasks}) != len(expected)
                 or any(type(item["pid"]) is not int or item["pid"] <= 0 or item["returncode"] != 0
                        or item["outcome"] != "succeeded" for item in tasks)):
-            raise ValueError(f"Expected two successful indexed chromosome tasks in {workflow}: {evidence}")
+            raise ValueError(f"Expected two successful {task_stage} tasks in {workflow}: {evidence}")
         report[workflow] = {"bam_count": len(request["samples"]) if workflow == "dnp-call" else 1,
                             "contigs": list(CONTIGS), "strategy": evidence["strategy"],
                             "workers": evidence["parallel"]["workers"], "observed_max_processes": observed,
                             "child_pids": [item["pid"] for item in tasks],
-                            "pileup_sha256": pileups, "scientific_tables_sha256": tables}
+                            "pileup_sha256": pileups, "scientific_tables_sha256": tables,
+                            "index_access": index_access}
     return report

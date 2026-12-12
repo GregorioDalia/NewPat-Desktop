@@ -47,7 +47,7 @@ def check_summary(run: Path, expected: dict[tuple[str, str | None], dict]) -> No
                        "Min_fetal_percent", "Marker_type", "Include_homozygous_child", "Min_coverage",
                        "Max_other_fraction", "N_sites_HET_child", "N_sites_HOM_child", "Matching_HET_child",
                        "Mismatching_HET_child", "Matching_HOM_child", "Mismatching_HOM_child",
-                       "Log10_CPI_HET_child", "Log10_CPI_HOM_child"}
+                       "Log10_CPI_HET_child", "Log10_CPI_HOM_child", "Log10_CPI_medianFF"}
     if with_cutoff:
         expected_fields.add("Cutoff")
     keys = [(row.get("Pair"), row.get("Cutoff")) for row in rows]

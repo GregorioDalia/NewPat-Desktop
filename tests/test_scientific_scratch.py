@@ -1,11 +1,20 @@
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import os
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.scratch import dnp_environment
+from newpat_scientific.scratch import (
+    dnp_environment, existing_alignment_index, prepare_alignment_index, shared_input_indexes, verify_reference_md5,
+)
+
+
+SAMTOOLS = shutil.which("samtools")
 
 
 class ScientificScratchTests(unittest.TestCase):
@@ -14,6 +23,91 @@ class ScientificScratchTests(unittest.TestCase):
         self.work = self.root / "work"
         self.work.mkdir()
         self.enterContext(patch.dict(os.environ, {}, clear=True))
+
+    @unittest.skipUnless(os.name == "posix", "Shared reference dictionaries serve the Linux runtime")
+    def test_reference_dictionary_is_built_once_and_invalidated_on_sequence_change(self):
+        ref = self.work / "genome.fa"
+        ref.write_bytes(b">chr1\nAAAA\n")
+        expected = {"chr1": hashlib.md5(b"AAAA", usedforsecurity=False).hexdigest()}
+        builds = []
+
+        def write_dict(command):
+            self.assertEqual(command[:3], ["samtools", "dict", "-o"])
+            seq = ref.read_bytes().splitlines()[1].upper()
+            digest = hashlib.md5(seq, usedforsecurity=False).hexdigest()
+            Path(command[3]).write_text(f"@SQ\tSN:chr1\tLN:4\tM5:{digest}\n")
+            builds.append(digest)
+            return 0
+
+        def verify(number):
+            verify_reference_md5(Path(f"sample{number}.bam"), expected, ref, self.work, write_dict)
+
+        with shared_input_indexes():
+            directory = Path(os.environ["NEWPAT_INPUT_INDEX_DIR"])
+            verify_reference_md5(Path("untagged.bam"), {}, ref, self.work, write_dict)
+            self.assertFalse(builds)
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(verify, range(4)))
+            self.assertEqual(builds, [expected["chr1"]])
+            ref.write_bytes(b">chr1\nTTTT\n")
+            with self.assertRaisesRegex(ValidationError, r"sample1.bam.*MD5.*chr1"):
+                verify(1)
+            self.assertEqual(len(builds), 2)
+        self.assertFalse(directory.exists())
+        self.assertNotIn("NEWPAT_INPUT_INDEX_DIR", os.environ)
+
+    @unittest.skipUnless(os.name == "posix" and SAMTOOLS, "native samtools unavailable")
+    def test_full_alignment_index_handles_long_contigs_and_rejects_unsorted_records(self):
+        def command(*args):
+            return subprocess.run([SAMTOOLS, *map(str, args)], capture_output=True, check=True)
+
+        def runner(args):
+            return subprocess.run([SAMTOOLS, *args[1:]], capture_output=True).returncode
+
+        length = 2 ** 29 + 10
+        source = self.root / "sample.sam"
+        bam = self.root / "sample.bam"
+        header = f"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:{length}\n"
+        records = [f"r{i}\t0\tchr1\t{i}\t60\t1M\t*\t0\t0\tA\tI\n" for i in (3, length)]
+        source.write_text(header + "".join(records))
+        command("view", "-b", "-o", bam, source)
+        with shared_input_indexes(self.work):
+            index = prepare_alignment_index(bam, {"chr1": length}, runner)
+            self.assertEqual(index["format"], "CSI")
+            self.assertEqual(command("view", "-c", "-X", bam, index["path"],
+                                     f"chr1:{length}-{length}").stdout.strip(), b"1")
+            source.write_text(header + "".join(reversed(records)))
+            command("view", "-b", "-o", bam, source)
+            with self.assertRaisesRegex(ValidationError, r"sample.bam.*ordinamento"):
+                prepare_alignment_index(bam, {"chr1": length}, runner)
+            self.assertFalse(any(self.root.glob("sample.bam.*")))
+            self.assertEqual(len(list(Path(index["path"]).parent.glob("*.csi"))), 1)
+
+    def test_optional_index_ignores_external_indexes_and_changed_input(self):
+        source = self.root / "reads.bam"
+        source.write_bytes(b"one")
+        Path(str(source) + ".bai").write_bytes(b"external")
+        with shared_input_indexes(self.work):
+            directory = Path(os.environ["NEWPAT_INPUT_INDEX_DIR"])
+            with existing_alignment_index(source) as index:
+                self.assertIsNone(index)
+            self.assertEqual(list(directory.iterdir()), [])
+
+            def build(args):
+                Path(args[args.index("-o") + 1]).write_bytes(b"private")
+                return 0
+
+            published = prepare_alignment_index(source, {"chr1": 100}, build)
+            with self.assertRaisesRegex(ValidationError, "modificato"):
+                with existing_alignment_index(source) as index:
+                    self.assertEqual(index, Path(published["path"]))
+                    replacement = self.root / "replacement.bam"
+                    replacement.write_bytes(b"two")
+                    stamp = source.stat()
+                    os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                    replacement.replace(source)
+            with existing_alignment_index(source) as index:
+                self.assertIsNone(index)
 
     def test_native_execution_uses_unique_run_disk_directories_and_restores_environment(self):
         os.environ["NEWPAT_DNP_SCRATCH"] = "original"

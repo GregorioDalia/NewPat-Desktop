@@ -1,4 +1,4 @@
-# Mini-suite NewPat 0.9.100 per Mac Apple Silicon
+# Mini-suite NewPat per Mac Apple Silicon
 
 1. Estrai lo ZIP scaricato. Se al suo interno trovi **NewPat-Mac-Final-Trial.zip**, estrai anche questo secondo archivio. Apri la cartella che contiene **Mini-Test-NewPat.command**.
 2. Nel kit completo, chiudi NewPat e installa il file che termina in **-macos-arm64.pkg** presente nella stessa cartella. È l’installer associato a questa prova. Se hai ricevuto soltanto lo ZIP della mini-suite, usa la candidata 0.9.100 già installata sul Mac.

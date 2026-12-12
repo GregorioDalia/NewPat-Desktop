@@ -20,16 +20,18 @@ def selected_ids(params, english):
 def build_bundle(store, run_id, ids, kind):
     wanted = set(ids)
     matches = {}
-    for row in _cases(store, run_id):
+    notes = []
+    record = store.get_run(run_id)
+    for row in _cases(store, run_id, notes=notes, record=record):
         identifier = row[0]["id"]
         if identifier in wanted:
             matches[identifier] = row
             if len(matches) == len(wanted):
                 break
     if len(matches) != len(ids):
-        raise ValidationError("The selection changed. Reopen the list of results." if store.language == "en" else
-                              "La selezione è cambiata. Riapri l’elenco dei risultati.")
-    record = store.get_run(run_id)
+        message = ("The selection changed. Reopen the list of results." if store.language == "en" else
+                   "La selezione è cambiata. Riapri l’elenco dei risultati.")
+        raise ValidationError(" ".join([message, *notes]))
 
     def models(detailed):
         return [_build_selected_report(store, run_id, matches[identifier], record, detailed=detailed)

@@ -23,7 +23,9 @@ from verify_dnp_engine import check_dnp_outputs
 
 
 PROJECT = Path(__file__).resolve().parents[1]
-ERR = 0.0000892303778101497
+ERR = 0.00008923
+CPI_EXCLUDED_X = "CPI_excluded_X.tsv"
+CPI_EXCLUDED_NON_AUTOSOMAL = "CPI_excluded_non_autosomal.tsv"
 
 
 def digest(path: Path) -> str:
@@ -56,7 +58,13 @@ def check_readable(run: Path, *, artifact_root: Path | None = None) -> dict:
             raise ValueError(f"Readable artifact checksum mismatch: {artifact}")
     directory = run / "output/presentation"
     for source, export in config["tables"].items():
-        expected = read_table(run / "output" / source)
+        native = run / "output" / source
+        readable = directory / export["target"]
+        if config["workflow"] == "cpi" and source in {CPI_EXCLUDED_X, CPI_EXCLUDED_NON_AUTOSOMAL} and not native.exists():
+            if export.get("optional") is not True or readable.exists():
+                raise ValueError("Unexpected excluded chromosome export without a canonical audit table")
+            continue
+        expected = read_table(native)
         headers = expected[0][:]
         expected[0] = [config["replacements"].get(value, value) if value.startswith("GT_") else value
                        for value in headers]
@@ -68,7 +76,7 @@ def check_readable(run: Path, *, artifact_root: Path | None = None) -> dict:
             expected[0].insert(0, "Sample")
             for row in expected[1:]:
                 row.insert(0, config["samples"][export["sample"]])
-        if read_table(directory / export["target"]) != expected:
+        if read_table(readable) != expected:
             raise ValueError(f"Readable table changed a scientific field: {source}")
     extracted = {}
     for source, export in config["plots"].items():
@@ -144,20 +152,28 @@ def execute(identifier: str, root: Path, inputs: Path, request: dict, labels: di
     return runs[1]
 
 
-def fixtures(identifier: str, root: Path) -> Path:
-    generated = root / "generated"
-    inputs = generated / "work"
-    (inputs / "bams").mkdir(parents=True)
-    source = PROJECT / "tests/fixtures/dnp_engine"
-    for name in ("reference.fa", "DNP_list.txt"):
-        shutil.copyfile(source / name, inputs / name)
-    for number, sample in enumerate(("A", "B"), 1):
-        run_container(identifier, ["samtools", "view", "-b", "-o", f"/results/work/bams/sample_{number:04d}.bam",
-                                  f"/inputs/reads_{sample}.sam"], inputs=source, results=generated)
-    run_container(identifier, ["samtools", "faidx", "/results/work/reference.fa"], results=generated)
+def fixtures(identifier: str, root: Path, *, autosomal=False) -> Path:
+    from verify_dnp_engine import autosomal_dnp_fixture
+
+    generated = root / ("generated autosomal" if autosomal else "generated")
+    if autosomal:
+        inputs = autosomal_dnp_fixture(identifier, generated, run_container=run_container)
+    else:
+        inputs = generated / "work"
+        (inputs / "bams").mkdir(parents=True)
+        source = PROJECT / "tests/fixtures/dnp_engine"
+        for name in ("reference.fa", "DNP_list.txt"):
+            shutil.copyfile(source / name, inputs / name)
+        for number, sample in enumerate(("A", "B"), 1):
+            run_container(identifier, ["samtools", "view", "-b", "-o", f"/results/work/bams/sample_{number:04d}.bam",
+                                      f"/inputs/reads_{sample}.sam"], inputs=source, results=generated)
+        run_container(identifier, ["samtools", "faidx", "/results/work/reference.fa"], results=generated)
+    contig = "chr1" if autosomal else "chrDnpSynthetic"
     (inputs / "population.tsv").write_text("chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\n" + "".join(
-        f"chrDnpSynthetic\t{position}\t{position + 1}\t0.5\t0.5\n" for position in (50, 140, 230)))
-    (inputs / "SNPlist.tsv").write_text("pos\tref\talt\nchrDnpSynthetic:50\tA\tG\nchrDnpSynthetic:140\tT\tC\nchrDnpSynthetic:230\tG\tA\n")
+        f"{contig}\t{position}\t{position + 1}\t0.5\t0.5\n" for position in (50, 140, 230)), encoding="utf-8")
+    (inputs / "SNPlist.tsv").write_text("pos\tref\talt\n" +
+        "".join(f"{contig}:{pos}\t{ref}\t{alt}\n" for pos, ref, alt in ((50, "A", "G"), (140, "T", "C"), (230, "G", "A"))),
+        encoding="utf-8")
     return inputs
 
 
@@ -198,6 +214,9 @@ def check_plan(identifier: str, root: Path, inputs: Path) -> None:
         relative = Path("steps") / step["id"]
         check_canonical(roots[0] / relative / "output", roots[1] / relative / "output")
         check_readable(roots[1] / relative, artifact_root=roots[1])
+        if step["id"] == "cpi" and any((roots[1] / relative / "output" / name).exists()
+                                       for name in (CPI_EXCLUDED_X, CPI_EXCLUDED_NON_AUTOSOMAL)):
+            raise ValueError("The autosomal-only plan reported non-autosomal loci")
     # The consumer deliberately receives reversed registry order.
     config = json.loads((roots[1] / "steps/contamination/work/presentation-config.json").read_text())
     if config["samples"] != {"table_0001": "Padre β.bam", "table_0002": 'Madre à "A".bam'}:
@@ -248,13 +267,23 @@ def main() -> int:
     execute(identifier, root, contamination, {"workflow": "contamination", "panel": "/inputs/DNP_list.txt",
             "samples": [{"path": f"/inputs/samples/{name}", "name": Path(name).stem + ".txt"} for name in names]},
             {Path(name).stem: name for name in names}, "contamination")
-    cpi = PROJECT / "tests/fixtures/cpi"
+    cpi = root / "cpi-inputs"
+    shutil.copytree(PROJECT / "tests/fixtures/cpi", cpi)
+    with (cpi / "samples/MotherInformative.txt").open("a", encoding="utf-8") as sample:
+        sample.write("chrX\t1200\t1201\tAA\tCC\t98\t2\t0\t100\nchrY\t2200\t2201\tAA\tCC\t98\t2\t0\t100\n")
     names = ("MotherInformative", "FatherInformative", "MotherNoSites", "FatherNoSites")
-    execute(identifier, root, cpi, {"workflow": "cpi", "samples": [{"path": f"/inputs/samples/{name}.txt", "name": name + ".txt"} for name in names],
-            "pairs": "Informative:Informative,NoSites:NoSites", "mother_prefix": "Mother", "father_prefix": "Father",
-            "popfreq": "/inputs/pop_allFreq.txt", "err_const": ERR, "cutoff_mode": "all", "cutoffs": []},
-            {name: f'{"Madre" if name.startswith("Mother") else "Padre"} à {index}_' + "IonXpress_008_" * 13 + ".txt"
-             for index, name in enumerate(names)}, "cpi")
+    cpi_run = execute(identifier, root, cpi, {
+        "workflow": "cpi",
+        "samples": [{"path": f"/inputs/samples/{name}.txt", "name": name + ".txt"} for name in names],
+        "pairs": "Informative:Informative,NoSites:NoSites", "mother_prefix": "Mother", "father_prefix": "Father",
+        "popfreq": "/inputs/pop_allFreq.txt", "err_const": ERR, "cutoff_mode": "all", "cutoffs": [],
+    }, {name: f'{"Madre" if name.startswith("Mother") else "Padre"} à {index}_' + "IonXpress_008_" * 13 + ".txt"
+        for index, name in enumerate(names)}, "cpi")
+    for output in (cpi_run / "output", cpi_run / "output/presentation"):
+        if read_table(output / CPI_EXCLUDED_X) != [["chr", "pos1", "pos2"], ["chrX", "1200", "1201"]]:
+            raise ValueError("The canonical and readable CPI audits must identify the excluded DNP")
+        if read_table(output / CPI_EXCLUDED_NON_AUTOSOMAL) != [["chr", "pos1", "pos2"], ["chrX", "1200", "1201"], ["chrY", "2200", "2201"]]:
+            raise ValueError("The complete CPI audit must identify all non-autosomal DNPs")
     for marker in ("SNP", "DNP"):
         cpin = PROJECT / "tests/fixtures/cpin" / marker
         names = ("MotherM1", "FatherF1", "ChildC1")
@@ -265,7 +294,7 @@ def main() -> int:
             "child_prefix": "Child", "popfreq": "/inputs/population.txt",
         }, {"MotherM1": 'Madre à "M".txt', "FatherF1": "Padre β.txt", "ChildC1": "Figlio è.txt"},
            "cpin-" + marker.lower())
-    check_plan(identifier, root, inputs)
+    check_plan(identifier, root, fixtures(identifier, root, autosomal=True))
     if any(digest(path) != expected for path, expected in original.items()):
         raise ValueError("Presentation regression modified an original input")
     print("PASS: readable exports, extracted PDF labels, immutable scientific tables and input files.", flush=True)

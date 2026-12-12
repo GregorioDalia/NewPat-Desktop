@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from newpat.errors import NewPatError, ValidationError
-from newpat.experiments.runner import DockerComposeRunner
+from newpat.validation.self_test import self_test_runner
 from newpat.experiments.workflows import Workflows
 from newpat.paths import ProjectLayout
 
@@ -113,8 +113,8 @@ def check_bundled_run(run_dir: Path, layout: ProjectLayout, *, workflow: str = "
             raise ValidationError("Permessi dei mount non coerenti con input/output.")
     runtime = record["runtime"]
     engine = runtime.get("engine", {})
-    interfaces = {"dnp-call": "dnp-call-v1", "snp-call": "snp-call-v2",
-                  "contamination": "contamination-v2", "cpi": "cpi-v4", "cpin": "cpin-v2", "fetal-sex": "fetal-sex-v3"}
+    interfaces = {"dnp-call": "dnp-call-v2", "snp-call": "snp-call-v3",
+                  "contamination": "contamination-v2", "cpi": "cpi-v5", "cpin": "cpin-v3", "fetal-sex": "fetal-sex-v4"}
     if (record["status"] != "succeeded" or record["source"].get("role") != "client"
             or record.get("workflow") != workflow
             or engine.get("workflow_interfaces", {}) != interfaces
@@ -132,8 +132,14 @@ def check_bundled_run(run_dir: Path, layout: ProjectLayout, *, workflow: str = "
         *(f"lib/newpat_scientific/catalog_data/{name}.json" for name in (
         "dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex",
     ))}
+    if "headerless-chr-pos-ref-alt" in engine.get("scientific_validation", {}).get("snp_panel_formats", []):
+        required.add("lib/newpat_scientific/chromosomes.py")
+    if engine.get("manual_locus_review") == "table-step-v1":
+        required.add("lib/newpat_scientific/locus_review.py")
     if engine.get("desktop_scheduling") == "step-budget-v1":
         required.add("lib/newpat_scientific/desktop_scheduling.py")
+    if engine.get("experimental_caller_overlap") == "fixed-grant-caller-overlap-v1":
+        required.add("lib/newpat_scientific/caller_budget.py")
     if set(hashes) != required or any(not re.fullmatch(r"[0-9a-f]{64}", digest) for digest in hashes.values()):
         raise ValidationError("Hash del codice di preparazione incompleti o non validi.")
     commands = record["commands"]
@@ -164,7 +170,7 @@ def main() -> int:
             for name in ("NoRatio.tsv", "WithRatio.TXT", "NoSites.txt")
         ]
         originals = {path: path.read_bytes() for path in inputs}
-        run_dir = Workflows(layout, DockerComposeRunner(layout)).contamination(
+        run_dir = Workflows(layout, self_test_runner(layout)).contamination(
             inputs=inputs, panel=fixture / "DNP_list.txt", run_name=args.run_name
         )
         print(f"Risultati del test: {run_dir}", flush=True)

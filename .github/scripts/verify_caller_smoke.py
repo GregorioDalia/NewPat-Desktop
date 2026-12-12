@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 TRIO = ROOT / "examples/synthetic-trio"
-ORACLE = ROOT / "tests/fixtures/synthetic-trio-v1"
+ORACLE = ROOT / "tests/fixtures/synthetic-trio-v2"
 SAMPLES = ("mother", "father", "child")
 MARKERS = ("dnp", "snp")
 VALUE_FIELDS = ("REF", "ALT", "N_REF", "N_ALT", "N_Other", "total_count", "GT")

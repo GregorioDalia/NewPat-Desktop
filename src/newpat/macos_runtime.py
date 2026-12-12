@@ -703,13 +703,16 @@ class LimaRuntime:
     def template(self, manifest: dict, owner: dict) -> dict:
         from newpat.resources import host_resources, suggested_resources
         suggested = suggested_resources(host_resources())
-        memory_mib = suggested["memory_mib"] or 4096
+        if suggested["cpus"] is None or suggested["memory_mib"] is None:
+            raise ValidationError("Impossibile dimensionare la nuova VM NewPat: verificare le risorse del Mac "
+                                  "e liberare memoria se necessario. Occorrono CPU rilevabili e almeno 128 MiB "
+                                  "assegnabile alla VM. Riprovare la preparazione.")
         return {
             "minimumLimaVersion": LIMA_VERSION, "vmType": "vz",
             "arch": _BASE_IMAGES[manifest["architecture"]]["arch"],
             "images": [_BASE_IMAGES[manifest["architecture"]]],
-            "cpus": suggested["cpus"] or min(4, os.cpu_count() or 2),
-            "memory": f"{memory_mib}MiB", "disk": "40GiB",
+            "cpus": suggested["cpus"],
+            "memory": f"{suggested['memory_mib']}MiB", "disk": "40GiB",
             "mountType": "virtiofs", "mounts": owner["mounts"],
             "containerd": {"system": False, "user": False},
             "ssh": {"loadDotSSHPubKeys": False, "forwardAgent": False, "forwardX11": False},

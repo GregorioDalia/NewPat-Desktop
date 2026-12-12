@@ -27,7 +27,7 @@ def example_plan() -> dict:
                 "pairs": [{"id": "pair_a", "mother": table("mother_a"),
                            "father": table("father_a")}],
                 "popfreq": "/inputs/popfreq.tsv", "cutoffs": [],
-            }, "parameters": {"err_const": 0.0000892303778101497, "cutoff_mode": "all"}},
+            }, "parameters": {"err_const": 0.00008923, "cutoff_mode": "all"}},
             {"id": "dnp", "workflow": "dnp-call", "inputs": {
                 "samples": ["mother_a", "father_a"], "reference": "/inputs/reference.fa",
                 "panel": "/inputs/dnp.tsv",
@@ -112,6 +112,25 @@ class WorkflowPlanTests(unittest.TestCase):
         plan["steps"][0]["inputs"]["reference"] = None
         plan["steps"][0]["parameters"]["mode"] = "bam"
         self.assert_invalid(plan, "plan.sample_kind")
+
+    def test_overlap_settings_block_only_callers_that_generate_a_pileup(self):
+        for index in (1, 3):
+            step = example_plan()["steps"][index]
+            for overrides in ({"count_overlaps": True}, {"min_base_quality": 0}):
+                with self.subTest(workflow=step["workflow"], overrides=overrides):
+                    plan = example_plan()
+                    plan["steps"][index]["parameters"]["scientific_settings"] = overrides
+                    self.assert_invalid(plan, f"plan.{step['workflow']}.overlapping_reads")
+            plan = example_plan()
+            plan["steps"][index]["parameters"]["scientific_settings"] = {"min_base_quality": 1}
+            validate_plan(plan)
+        plan = example_plan()
+        plan["steps"] = [plan["steps"][3]]
+        plan["samples"][0]["kind"] = "snp-pileup"
+        plan["steps"][0]["inputs"]["reference"] = None
+        plan["steps"][0]["parameters"] = {"mode": "pileup", "scientific_settings": {
+            "count_overlaps": True, "min_base_quality": 0}}
+        validate_plan(plan)
 
     def test_schema_and_unknown_fields_are_rejected_at_each_level(self):
         for version in (True, 0, 2, "1", 1.0):

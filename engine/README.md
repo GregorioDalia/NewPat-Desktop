@@ -35,12 +35,13 @@ Before running any workflow, the engine checks all six R sources against the bun
 | --- | --- |
 | `schema_version` | `1` |
 | `interface` | `native-r-v1` |
-| `workflow_interfaces` | `dnp-call-v1`, `snp-call-v2`, `contamination-v2`, `cpi-v4`, `cpin-v2` and `fetal-sex-v3` for their respective workflows |
+| `workflow_interfaces` | `dnp-call-v2`, `snp-call-v3`, `contamination-v2`, `cpi-v5`, `cpin-v3` and `fetal-sex-v4` for their respective workflows |
 | `preparation.interface` | `workflow-preparation-v1` |
 | `plan_execution.interface` | `workflow-plan-execution-v2` |
 | `plan_execution.workflows` | `dnp-call`, `snp-call`, `contamination`, `cpi`, `cpin`, `fetal-sex` |
 | `scientific_settings.interface` | `scientific-settings-v1`, with a shared registry and effective values per step |
 | `plan_execution.scheduling` | `dependency-order-with-bounded-independent-snp` |
+| `experimental_caller_overlap` | `fixed-grant-caller-overlap-v1` for the opt-in single-experiment comparison described in the [workflow contract](../docs/WORKFLOW_CONTRACT.md) |
 | `plan_execution.resume` | `false` |
 | Scientific identity | Manifest hash and path/hash of each of the six R scripts |
 | `preparation.file_sha256` | Hashes of the engine entry point, shared preparation modules, R presentation adapter and JSON catalog records |
@@ -57,7 +58,7 @@ Both callers produce typed count tables for contamination, prenatal CPI and post
 
 Each step keeps its request, prepared files, results and log. The engine maintains the overall state in `workflow-state.json`, coordinates the sequence, and forwards interruptions to the scientific process group. Errors and interruptions prevent later steps from starting. A retry uses a new destination.
 
-DNPcall requires read-only BAM aliases `sample_0001.bam`, `sample_0002.bam` and so on, in the order specified by the step, on internal paths supported by the R interface. The client exposes these aliases without copying the BAMs. The engine resolves references to produced tables from the plan. The client does not need to predict intermediate filenames.
+A multi-input DNPcall step uses consecutive, read-only alignment aliases in sample order, preserving the `.bam` or `.cram` suffix. A step processing a single sample accepts its original numbered alias, such as `sample_0002.cram`. The client mounts the files without copying the alignments. The engine resolves references to produced tables from the plan. The client does not need to predict intermediate filenames.
 
 Each SNPcall step selects one sample and a SNP panel. BAM mode keeps the BED and pileup in `work` and records samtools messages in `preparation.log`. A preparation error or an invalid pileup prevents R from starting. Pileup mode reads the supplied file directly. Both write `output/SNPcall_output.txt`. The entry in `artifacts.snp-tables` associates it with the sample ID.
 
@@ -104,11 +105,11 @@ The engine validates the panel and tables, copies the tables byte for byte into 
 }
 ```
 
-With `mode: "pileup"`, both `bam` and `reference` must be `null`. The file specified by `pileup` must include QNAME in column seven. Additional columns are allowed. This mode runs without samtools and does not create BAM preparation files.
+With `mode: "pileup"`, both `bam` and `reference` must be `null`. The file specified by `pileup` must represent one sample, with QNAME in column seven and equal width on every row. Additional columns are allowed when the layout identifies a single sample, including `--output-extra FLAG,POS,MAPQ` (10 columns). After the three shared site columns, samtools emits equal groups of at least three fields per BAM. NewPat rejects widths compatible with multiple such groups, including 9 and 11 columns. Regenerate ambiguous files from one BAM with `--output-QNAME` and no extra fields. This mode runs without samtools and does not create BAM preparation files.
 
-With `mode: "bam"`, `pileup` must be `null` and the FASTA reference requires an adjacent `.fai` index. BGZF-compressed references also require `.gzi`. A BAM index is optional because samtools uses the `-l` position list. The engine preserves the chromosome names from the panel, creates three-base BED windows in `work/snp_regions.bed` and runs samtools to generate `work/pileup.txt`. The default maximum depth is 2147483647 reads per position in each BAM, expressed as `-d 0` in samtools 1.21.
+With `mode: "bam"`, `pileup` must be `null` and the FASTA reference requires an adjacent `.fai` index. BGZF-compressed references also require `.gzi`. BAM indexes are optional. A direct scan uses the original BAM. At first access a caller indexes the entire alignment in experiment scratch. Regional selection reuses this private BAI, CSI or CRAI to prepare target BAMs and CSI indexes. The optional multi-sample coverage probe can perform its own bounded scan before caller preparation. The engine resolves panel chromosome names against the reference sequence dictionary, creates three-base BED windows in `work/snp_regions.bed` and runs samtools to generate `work/pileup.txt`. The default maximum depth is 2147483647 reads per position in each BAM, expressed as `-d 0` in samtools.
 
-Both modes produce the 17-column `output/SNPcall_output.txt`, four sample plots and a `summary` directory with genotypes and resources. The normalized panel columns are `chr`, `pos`, `ref` and `alt`. The earlier three-column form (`pos=chr:position`, `ref`, `alt`) is also supported. The position must be between 2 and 2147483646 inclusive in both modes. The `snp-call-v2` interface identifies the scientific table schema. Requests use `schema_version: 1`.
+Both modes produce the 17-column `output/SNPcall_output.txt`, four sample plots and a `summary` directory with genotypes and resources. The normalized panel columns are `chr`, `pos`, `ref` and `alt`. The earlier three-column form (`pos=chr:position`, `ref`, `alt`) is also supported. SNP panels accept both forms with or without a header. DNP calling panels accept five columns with or without a header. For primary chromosomes, NewPat resolves the chr prefix against the selected reference or imported pileup, records identical duplicates and rejects conflicting alleles. The position must be between 2 and 2147483646 inclusive in both modes. The `snp-call-v3` interface identifies the scientific table schema. Requests use `schema_version: 1`.
 
 ## DNPcall
 
@@ -127,13 +128,13 @@ Both modes produce the 17-column `output/SNPcall_output.txt`, four sample plots 
 }
 ```
 
-The client accepts one BAM, multiple BAMs or a list. Relative entries in the list resolve against its directory. The client assigns consecutive aliases beginning with `sample_0001.bam` and records the original paths in `run.json`. It mounts the BAMs and reference read-only. The reference requires `.fai` and, for BGZF, `.gzi`. BAM indexes are optional.
+The client accepts one or more BAM or CRAM alignments, or a list. Relative entries in the list resolve against its directory. The client assigns consecutive aliases beginning with `sample_0001`, preserves each alignment’s suffix and records the original paths in `run.json`. It mounts the alignments and reference read-only. The reference requires `.fai` and, for BGZF, `.gzi`. BAM indexes are optional.
 
 The engine checks the aliases and panel and writes `work/DNP_list.txt` and `work/bamlist.txt`. Work and output directories must be siblings named `work` and `output`. Execution starts in their parent directory with the relative arguments `--bamlist=work/bamlist.txt`, `--DNPs=work/DNP_list.txt` and `--out=output`. ASCII aliases provide paths compatible with the R interface even when the original names include spaces or Unicode. Boolean `parallel` controls the R `--parallel` option. Actual concurrency is subject to the shared resource policy.
 
-Existing staging files, a nonempty output directory or existing `mpileup.txt` and `bedfile_for_mpileup.bed` in the run root prevent preparation. In ordinary execution the R script creates the latter two files and removes them when it finishes. The request, normalized panel and BAM list remain available.
+Existing staging files, a nonempty output directory or pre-existing `mpileup.txt` and `bedfile_for_mpileup.bed` in the run root prevent preparation. The run uses a private scratch directory for pileups. With several alignment files, the engine creates one seven-column pileup per input, publishes the set after all samtools tasks succeed and processes each sample separately. The acquisition report records sample order, intermediate filenames and sizes. The normalized panel, request and alignment list remain available after the working BED and scratch files are removed.
 
-DNPcall passes its effective process budget to the pileup acquisition helper. If the helper fails, R stops the analysis. `work/dnp-pileup.json` records the strategy and processes. The engine checks the required result tables before recording success. See the [DNPcall acquisition paths](../scientific/README.md#dnpcall).
+DNPcall passes its effective process budget to the pileup acquisition helper. Preparing each new alignment costs a full read to generate its private BAI, CSI or CRAI. Callers share that index across steps in the experiment. Each multi-input DNP step then scans the original alignments separately to produce its pileups. With one input, serial acquisition scans the original file, while chromosome workers can share a target BAM and CSI built by querying the private full-file index. `work/dnp-pileup.json` records the access method, workers and processes. The engine checks the required result tables before recording success. See the [DNPcall acquisition paths](../scientific/README.md#dnpcall).
 
 <a id="cpi"></a>
 
@@ -153,7 +154,7 @@ DNPcall passes its effective process budget to the pileup acquisition helper. If
   "popfreq": "/inputs/population.tsv",
   "cutoff_mode": "named",
   "cutoffs": [{"label": "Full", "path": "/inputs/panel.tsv"}],
-  "err_const": 0.0000892303778101497,
+  "err_const": 0.00008923,
   "work_dir": "/run/work",
   "out_dir": "/run/output"
 }
@@ -187,7 +188,7 @@ The engine exports a single combined index per trio in `Summary_Postnatal_CPI.tx
 
 ## Fetal sex
 
-An `execute fetal-sex` request uses `schema_version: 1`, `workflow: "fetal-sex"` and absolute paths for `work_dir`, `out_dir` and the input tables. Supply `dnp` (autosomes and X) and `y` (Y SNPs), or supply `autosomes`, `x` and `y` separately. All tables come from the same maternal cfDNA sample. The summary takes its sample label from the combined or autosomal DNP filename. The optional `scientific_settings` object overrides the source defaults. Each completed run exports `Fetal_sex_summary.txt`, `Autosomal_informative_sites.txt`, `X_informative_sites.txt` and `Y_sites.txt`. [Reference inputs and expected outputs](../tests/fixtures/fetal_sex/README.md)
+An `execute fetal-sex` request uses `schema_version: 1`, `workflow: "fetal-sex"` and absolute paths for `work_dir`, `out_dir` and the input tables. Supply `dnp` (autosomes and X) and `y` (Y SNPs), or supply `autosomes`, `x` and `y` separately. Each separate regional table supports SNP or DNP coordinates. The optional `region_markers` object records and checks each region's expected type. All tables come from the same maternal cfDNA sample. The summary takes its sample label from the combined or autosomal input filename. For combinations other than DNP/DNP/SNP the engine exports regional observations, ratios, marker types and `Not classified`, pending scientific qualification of the decision criteria. The optional `scientific_settings` object overrides the source defaults. Each completed run exports `Fetal_sex_summary.txt`, `Autosomal_informative_sites.txt`, `X_informative_sites.txt` and `Y_sites.txt`. [Reference inputs and expected outputs](../tests/fixtures/fetal_sex/README.md)
 
 ## Readable labels
 

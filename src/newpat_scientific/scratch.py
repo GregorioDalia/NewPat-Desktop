@@ -8,12 +8,15 @@ large intermediates never use Python's default temporary directory or /tmp.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
 import tempfile
+import time
 from typing import Iterator
 
 from newpat_scientific.errors import ValidationError
+from newpat_scientific.files import alignment_index_suffixes
 
 
 @contextmanager
@@ -49,3 +52,120 @@ def dnp_environment(workflow: str, work_dir: Path) -> Iterator[Path | None]:
                     os.environ.pop(name, None)
                 else:
                     os.environ[name] = value
+
+
+@contextmanager
+def shared_input_indexes(parent=None):
+    """Private, invocation-scoped storage shared by the engine's caller processes."""
+    key = "NEWPAT_INPUT_INDEX_DIR"
+    previous = os.environ.get(key)
+    disk = os.environ.get("NEWPAT_SCRATCH_ROOT") or parent
+    with tempfile.TemporaryDirectory(prefix="newpat-input-indexes-", dir=disk) as directory:
+        os.environ[key] = directory
+        try:
+            yield
+        finally:
+            if previous is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = previous
+
+
+def _identity(path):
+    stat = path.stat()
+    key = (stat.st_dev, stat.st_ino) if stat.st_ino else str(path.resolve())
+    return (key, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+def _cache_path(directory, stamp, suffix):
+    name = hashlib.sha256(repr(stamp).encode()).hexdigest()
+    return directory / (name + suffix)
+
+
+@contextmanager
+def existing_alignment_index(source):
+    """Borrow a published index of the current input without waiting for or building one."""
+    directory = os.getenv("NEWPAT_INPUT_INDEX_DIR")
+    if not directory:
+        yield None
+        return
+    stamp = _identity(source)
+    for suffix in alignment_index_suffixes(source):
+        index = _cache_path(Path(directory), stamp, suffix)
+        if index.is_file():
+            yield index
+            if _identity(source) != stamp:
+                raise ValidationError(f"{source.name}: file modificato durante la misura della copertura.")
+            return
+    yield None
+
+
+def _cached_index(source, directory, suffix, build, cancelled):
+    stamp = _identity(source)
+    cached = _cache_path(directory, stamp, suffix)
+    with cached.with_suffix(suffix + ".lock").open("a+b") as lock:
+        if os.name == "posix":
+            import fcntl
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if cancelled and cancelled():
+                        raise KeyboardInterrupt
+                    time.sleep(0.05)
+        reused = cached.exists()
+        if not reused:
+            with tempfile.TemporaryDirectory(dir=directory) as temporary:
+                generated = Path(temporary) / ("generated" + suffix)
+                build(generated)
+                if not generated.is_file() or not generated.stat().st_size:
+                    raise ValidationError(f"{source.name}: indice {suffix} assente o vuoto.")
+                if _identity(source) != stamp:
+                    raise ValidationError(f"{source.name}: file modificato durante la preparazione di {suffix}.")
+                generated.replace(cached)
+        if _identity(source) != stamp:
+            raise ValidationError(f"{source.name}: file modificato durante la verifica di {suffix}.")
+    return cached, reused
+
+
+def verify_reference_md5(bam, expected, reference, staging, run_command, *, samtools="samtools", cancelled=None):
+    """Compare available M5 tags with samtools' sequence digests of the selected FASTA."""
+    if not expected:
+        return
+    from newpat_scientific.panels import read_bam_dictionary
+
+    def build(destination):
+        if run_command([samtools, "dict", "-o", str(destination), str(reference)]):
+            raise ValidationError(f"{reference.name}: impossibile verificare gli MD5 del riferimento.")
+
+    directory = Path(os.environ.get("NEWPAT_INPUT_INDEX_DIR", staging)) if os.name == "posix" else staging
+    cached, _ = _cached_index(reference, directory, ".dict", build, cancelled)
+    actual = {}
+    read_bam_dictionary(cached, reference, md5s=actual)
+    for chrom, md5 in expected.items():
+        if actual.get(chrom) != md5:
+            raise ValidationError(f"{bam.name}: MD5 (M5) di {chrom} incompatibile con {reference.name}.")
+
+
+def prepare_alignment_index(bam, lengths, run_command, *, samtools="samtools", cancelled=None):
+    """Bind the full-file index to current input bytes in a fresh managed experiment."""
+    directory = os.getenv("NEWPAT_INPUT_INDEX_DIR")
+    if not directory:
+        # Standalone low-level helpers retain their index-independent sequential input path.
+        return None
+    if bam.suffix.lower() == ".cram":
+        suffix, options = ".crai", []
+    elif any(length > 2**29 for length in lengths.values()):
+        suffix, options = ".csi", ["-c"]
+    else:
+        suffix, options = ".bai", ["-b"]
+
+    def build(destination):
+        if run_command([samtools, "index", *options, "-o", str(destination), str(bam)]):
+            raise ValidationError(f"{bam.name}: impossibile creare l'indice {suffix}. "
+                                  "Verificare integrità e ordinamento per coordinate.")
+
+    path, reused = _cached_index(bam, Path(directory), suffix, build, cancelled)
+    return {"format": suffix[1:].upper(), "action": "reused" if reused else "generated",
+            "source": str(bam), "path": str(path), "bytes": path.stat().st_size}

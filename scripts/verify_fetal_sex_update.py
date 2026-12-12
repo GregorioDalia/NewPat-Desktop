@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from acceptance.installed_models import (FETAL_SEX_EXAMPLES, check_fetal_sex,
                                         combined_fetal_dnp, copy_fetal_sex_fixtures, fetal_sex_inputs, tree_hashes)
 from newpat.errors import NewPatError
-from newpat.experiments.runner import DockerComposeRunner
+from newpat.validation.self_test import self_test_runner
 from newpat.experiments.workflows import Workflows
 from newpat.paths import ProjectLayout
 from verify_contamination_update import check_bundled_run
@@ -26,7 +26,7 @@ def main():
         if layout.project_dir != Path(__file__).resolve().parents[1]:
             raise ValueError("Choose the installed project that contains this verification script.")
         layout.ensure_storage_dirs()
-        client = Workflows(layout, DockerComposeRunner(layout))
+        client = Workflows(layout, self_test_runner(layout))
         with tempfile.TemporaryDirectory(prefix="fetal-sex-self-test-", dir=layout.data_dir) as directory:
             fixture = Path(directory) / "reference"
             combined_dir = Path(directory) / "combined"

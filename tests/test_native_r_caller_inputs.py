@@ -1,5 +1,6 @@
 """Synthetic caller regressions exercised against the installed R payload."""
 
+import gzip
 import json
 import os
 from pathlib import Path
@@ -7,12 +8,13 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 from newpat_scientific.settings import describe_settings, normalize_settings
 
 from native_engine_helpers import execute_workflow
-from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
-from test_native_r_edge_cases import HELPERS, PAYLOAD, table
+from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON, comparison_files
+from test_native_r_edge_cases import HELPERS, PAYLOAD, ROOT, table
 
 
 @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
@@ -53,6 +55,87 @@ class NativeCallerInputs(unittest.TestCase):
         subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True, capture_output=True)
         return bam
 
+    def test_dnp_reports_missing_native_arguments_as_a_failure(self):
+        result = self.run_r("DNPcall/DNPcall.R", [])
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("bamlist, DNPs, reference, out", result.stderr)
+        self.assertFalse((self.root / "individual_outputs").exists())
+
+    def test_imported_reference_archives_preserve_caller_tables_and_reference_bases(self):
+        from newpat.desktop.references import ReferenceCatalog
+
+        if self.env.get("NEWPAT_SAMTOOLS_EVIDENCE"):
+            self.env["NEWPAT_DNP_KEEP_PILEUP"] = "1"
+        plain = Path(self.fasta(("chr1",)))
+        archive = self.root / "genome.zip"
+        packed = self.root / "genome.fa.gz"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as out:
+            out.write(plain, "nested/reference.fa")
+        packed.write_bytes(gzip.compress(plain.read_bytes()))
+        catalog = ReferenceCatalog(self.root / "settings" / "references.json")
+        bam = self.bam("sample_0001", [("chr1", 100)],
+                       [("chr1", f"alt{n}", "AGGA") for n in range(10)])
+        snp_panel = self.root / "snp.tsv"
+        snp_panel.write_text("chr\tpos\tref\talt\nchr1\t50\tA\tG\n")
+        dnp_panel = self.root / "dnp.tsv"
+        dnp_panel.write_text("chr1\t50\t51\tAA\tGG\n")
+        comparison_files("reference-inputs", {p.name: p for p in (bam, plain, archive, packed, snp_panel, dnp_panel)},
+                         share=True)
+        baseline = {}
+        for flavor, source in (("plain", plain), ("gzip", packed), ("zip", archive)):
+            entry = catalog.register("custom", source)
+            self.assertEqual(subprocess.check_output(["samtools", "faidx", entry["fasta"], "chr1:49-52"]),
+                             b">chr1:49-52\nAAAA\n")
+            for caller, panel, output, fields in (
+                ("snp-call", snp_panel, "output/SNPcall_output.txt",
+                 dict(mode="bam", bam=str(bam), pileup=None)),
+                ("dnp-call", dnp_panel, "output/individual_outputs/full_output_sample_0001.txt",
+                 dict(samples=[{"sample_id": "sample_0001", "path": str(bam)}], parallel=False)),
+            ):
+                with self.subTest(reference_input=flavor, caller=caller):
+                    run = self.root / f"{flavor}-{caller}"
+                    result = self.execute(caller, run, panel=str(panel), reference=entry["fasta"],
+                                          scientific_settings={"baq": False}, **fields)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    row, = table(run / output)
+                    self.assertEqual((row["N_REF"], row["N_ALT"], row["GT"]), ("0", "10", "1/1"))
+                    data = (run / output).read_bytes()
+                    comparison_files(f"{flavor}-{caller}", {
+                        "table": run / output, "pileup": run / ("mpileup.txt" if caller == "dnp-call" else "work/pileup.txt")})
+                    if flavor == "plain":
+                        baseline[caller] = data
+                    else:
+                        self.assertEqual(data, baseline[caller])
+
+    def test_distributed_timing_bam_has_expected_counts_at_every_locus(self):
+        if self.env.get("NEWPAT_SAMTOOLS_EVIDENCE"):
+            self.env["NEWPAT_DNP_KEEP_PILEUP"] = "1"
+        source = ROOT / "examples/synthetic-trio/timing"
+        files = {name: source / name for name in ("timing.bam", "reference.fa", "reference.fa.fai", "dnp.tsv", "snp.tsv")}
+        # Exercise the installed caller's numbered sample alias without changing the shipped BAM.
+        files["timing.bam"] = Path(shutil.copyfile(files["timing.bam"], self.root / "sample_0001.bam"))
+        comparison_files("timing-inputs", files)
+        expected = {(f"chrTiming{index:02d}", pos) for index in range(1, 5) for pos in range(64, 4096, 128)}
+        for marker, output, pileup, fields in (
+            ("dnp", "individual_outputs/full_output_sample_0001.txt", "mpileup.txt",
+             dict(samples=[{"sample_id": "sample_0001", "path": str(files["timing.bam"])}], parallel=False)),
+            ("snp", "SNPcall_output.txt", "work/pileup.txt",
+             dict(mode="bam", bam=str(files["timing.bam"]), pileup=None)),
+        ):
+            with self.subTest(marker=marker):
+                run = self.root / marker
+                result = self.execute(marker + "-call", run, panel=str(files[marker + ".tsv"]),
+                                      reference=str(files["reference.fa"]), scientific_settings={"baq": False}, **fields)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                path = run / "output" / output
+                rows = table(path)
+                position = "pos1" if marker == "dnp" else "pos"
+                self.assertEqual(len(rows), len(expected))
+                self.assertEqual({(row["chr"], int(row[position])) for row in rows}, expected)
+                self.assertEqual({(r["N_REF"], r["N_ALT"], r["N_Other"], r["GT"]) for r in rows},
+                                 {("600", "400", "0", "0/1")})
+                comparison_files("timing-" + marker, {"table": path, "pileup": run / pileup})
+
     def test_snp_calls_each_textual_contig_with_real_coverage(self):
         contigs = ("01", "1", "NA", "chr@1", "chr|1")
         rows = [("01", "001", "A"), ("1", "01", "G"), ("NA", "1", "A"),
@@ -78,6 +161,25 @@ class NativeCallerInputs(unittest.TestCase):
                 actual = table(output / "output/SNPcall_output.txt")
                 self.assertEqual({row["chr"]: (row["N_REF"], row["N_ALT"], row["GT"]) for row in actual},
                                  expected)
+
+    def test_snp_preserves_a_high_precision_setting_through_output_validation(self):
+        panel = self.root / "panel.tsv"
+        panel.write_text("chr\tpos\tref\talt\nchr1\t50\tA\tG\n")
+        pileup = self.root / "pileup.tsv"
+        pileup.write_text("chr1\t49\tA\t1\t.\tI\tread1\n"
+                          "chr1\t50\tA\t1\tG\tI\tread1\n"
+                          "chr1\t51\tA\t1\t.\tI\tread1\n")
+        run = self.root / "run"
+        threshold = 0.9999999999999999
+        result = self.execute("snp-call", run, mode="pileup", panel=str(panel),
+                              pileup=str(pileup), bam=None, reference=None,
+                              scientific_settings={"other_fraction_max": threshold})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        row, = table(run / "output/SNPcall_output.txt")
+        self.assertEqual((row["N_REF"], row["N_ALT"], row["GT"]), ("0", "1", "1/1"))
+        for path in ("work/effective-scientific-settings.json", "output/scientific-settings.json"):
+            self.assertEqual(json.loads((run / path).read_bytes())["parameters"]["other_fraction_max"],
+                             threshold)
 
     def test_bam_depth_default_and_saved_limit_reach_both_scientific_tables(self):
         reference = self.fasta(("chr1",))
@@ -168,6 +270,42 @@ class NativeCallerInputs(unittest.TestCase):
                 self.assertEqual([item["stage"] for item in evidence["processes"]], ["header", "header"])
                 self.assertFalse((output / "work/scientific-validation.json").exists())
 
+    def test_snp_reads_chr_y_site_lists_with_or_without_a_header(self):
+        pileup = self.root / "reads.pileup"
+        pileup.write_text("".join(
+            f"chrY\t{pos}\tA\t4\t{bases}\tI?5I\tshared,ref,alt,other\n"
+            for pos, bases in ((49, "...."), (50, ".GG."), (51, "T.T."), (52, "...."))))
+        panel = self.root / "sites.tsv"
+        output = self.root / "calls.tsv"
+        args = ["--pileup", str(pileup), "--snplist", str(panel), "--out", str(output)]
+        records = "chrY\t50\tA\tG\nchrY\t51\tA\tT\n"
+        calls = []
+        for content in (records, "chr\tpos\tref\talt\n" + records,
+                        "pos\tref\talt\nchrY:50\tA\tG\nchrY:51\tA\tT\n"):
+            with self.subTest(content=content):
+                output.unlink(missing_ok=True)
+                panel.write_text(content)
+                result = self.run_r("NEWPAT/SNPcall/SNPcall.R", args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                rows = [(r["pos"], r["ALT"], r["N_REF"], r["N_ALT"], r["GT"]) for r in table(output)]
+                self.assertEqual(rows, [("50", "G", "2", "2", "0/1"), ("51", "T", "2", "2", "0/1")])
+                calls.append(output.read_bytes())
+        self.assertEqual(len(set(calls)), 1)
+        panel.write_text("Y:50\tA\tG\nchrY:50\tA\tG\nY:51\tA\tT\n")
+        result = self.run_r("NEWPAT/SNPcall/SNPcall.R", args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Collapsed identical", result.stderr)
+        self.assertEqual(output.read_bytes(), calls[0])
+        for extra, message in (("Y\t050\tA\tC", "Conflicting alleles"),
+                               ("chrY\t52\tA\tC\textra", "malformed tab-separated SNP list")):
+            with self.subTest(extra=extra):
+                output.unlink(missing_ok=True)
+                panel.write_text(records + extra + "\n")
+                result = self.run_r("NEWPAT/SNPcall/SNPcall.R", args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(output.exists())
+
     def test_snp_preserves_names_and_rejects_wrong_ref_or_repeated_names(self):
         snp = self.root / "panel.tsv"
         pileup = self.root / "pileup.tsv"
@@ -227,7 +365,9 @@ class NativeCallerInputs(unittest.TestCase):
                 subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)],
                                check=True, capture_output=True)
                 (directory / "bamlist.txt").write_text(str(bam) + "\n")
-                (directory / "panel.txt").write_text(f"01\t50\t51\t{allele}\t{'GG' if allele == 'AA' else 'AA'}\n")
+                panel_row = f"01\t50\t51\t{allele}\t{'GG' if allele == 'AA' else 'AA'}\n"
+                panel = "chr\tpos1\tpos2\tREF\tALT\n" + panel_row * 2 if case == "covered" else panel_row
+                (directory / "panel.txt").write_text(panel)
                 result = self.run_r("DNPcall/DNPcall.R", ["--bamlist=bamlist.txt", "--DNPs=panel.txt",
                     "--out=output", f"--reference={reference}"], root=directory)
                 if case == "wrong-ref":

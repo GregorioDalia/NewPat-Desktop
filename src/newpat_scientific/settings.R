@@ -91,14 +91,16 @@ newpat_write_settings <- function(workflow, values, out_dir) {
   if (file.exists(target) || linked) {
     if (linked) stop("Scientific settings output cannot be a symbolic link")
     existing <- jsonlite::fromJSON(target, simplifyVector=FALSE)
-    if (!isTRUE(all.equal(existing, document)))
+    if (!isTRUE(all.equal(existing, document, tolerance=0)))
       stop("Different scientific settings already exist in output directory")
     return(invisible(target))
   }
   temporary <- tempfile(".scientific-settings-", tmpdir=out_dir)
   on.exit(unlink(temporary), add=TRUE)
+  # The engine checks these settings exactly. Round-trip binary64 values
+  # even when neighboring thresholds differ only in the last digit.
   jsonlite::write_json(document, temporary, auto_unbox=TRUE, pretty=TRUE,
-                      digits=NA, null="null", na="null")
+                      digits=17, null="null", na="null")
   if (!file.link(temporary, target)) stop("Cannot claim scientific settings output file")
   invisible(target)
 }
@@ -115,4 +117,81 @@ newpat_read_marker_table <- function(..., chromosome_column="chr") {
     x[[chromosome_column]] <- chromosome
   }
   x
+}
+
+# Retain the source token when a positive decimal rounds to zero. NaN marks
+# that allele in memory; ordinary missing coordinates enter via the joins as NA.
+newpat_cpi_frequencies <- function(population, site_columns, out_dir) {
+  limits <- list()
+  for (column in c("Ref_f.pop", "Alt_f.pop")) {
+    original <- population[[column]]
+    raw <- trimws(gsub(",", ".", original, fixed=TRUE))
+    values <- suppressWarnings(as.numeric(raw))
+    zero <- which(values == 0 & !startsWith(raw, "-"))
+    tiny <- zero[grepl("[1-9]", sub("[eE].*", "", raw[zero]))]
+    invalid <- !is.finite(values) | values <= 0 | values > 1
+    invalid[tiny] <- FALSE
+    if (any(invalid)) stop("Population frequencies must be finite and in (0, 1]")
+    if (length(tiny)) {
+      limits[[column]] <- cbind(population[tiny, site_columns, drop=FALSE], Column=column,
+                                Value=original[tiny], Reason="frequency_below_numeric_range")
+      values[tiny] <- NaN
+    }
+    population[[column]] <- values
+  }
+  if (length(limits)) {
+    audit <- do.call(rbind, limits)
+    write.table(audit, file.path(out_dir, "CPI_frequency_numeric_limits.tsv"), sep="\t",
+                row.names=FALSE, quote=FALSE)
+    message(nrow(audit), " population frequency value(s) below the numeric range; see CPI_frequency_numeric_limits.tsv")
+  }
+  population
+}
+
+# Normalize native calling lists to the chromosome spelling in their data.
+# Keep versioned accessions and non-primary contig names distinct.
+newpat_panel_sites <- function(panel, positions, alleles, contigs=character()) {
+  alias <- function(names) {
+    code <- toupper(sub("^chr", "", names, ignore.case=TRUE))
+    ordinary <- code %in% c(as.character(1:22), "X", "Y")
+    names[ordinary] <- code[ordinary]
+    names
+  }
+  input_key <- alias(panel$chr)
+  contigs <- unique(contigs)
+  keys <- alias(contigs)
+  ambiguous <- intersect(input_key, keys[duplicated(keys)])
+  if (length(ambiguous)) stop("Ambiguous contig names for chromosome ", ambiguous[[1L]])
+  fallback <- match(input_key, input_key)
+  target <- match(input_key, keys)
+  panel$chr <- ifelse(is.na(target), panel$chr[fallback], contigs[target])
+  sites <- do.call(paste, c(unname(as.list(panel[c("chr", positions)])), sep=":"))
+  same <- match(sites, sites)
+  for (name in alleles) {
+    conflicts <- which(panel[[name]] != panel[[name]][same])
+    if (length(conflicts)) stop("Conflicting alleles at ", sites[conflicts[[1L]]])
+  }
+  repeated <- duplicated(sites)
+  if (any(repeated)) message("Collapsed identical panel markers: ", paste(unique(sites[repeated]), collapse=", "))
+  panel[!repeated, , drop=FALSE]
+}
+
+# Exact primary chromosome aliases in the UCSC hg19/hg38 chromAlias tables.
+# A versioned accession from another build or an alternate scaffold is not a primary.
+.newpat_primary_aliases <- local({
+  chromosomes <- c(as.character(1:22), "X", "Y")
+  hg19_refseq_versions <- c(10,11,11,11,9,11,13,10,11,10,9,11,10,8,9,9,10,9,9,10,8,10,10,9)
+  refseq <- sprintf("NC_%06d.", seq_along(chromosomes))
+  genbank <- sprintf("CM%06d.", 662L + seq_along(chromosomes))
+  names <- c(chromosomes, paste0("CHR", chromosomes), paste0(refseq, hg19_refseq_versions),
+             paste0(refseq, hg19_refseq_versions + 1L), paste0(genbank, 1L), paste0(genbank, 2L))
+  setNames(rep(chromosomes, 6L), names)
+})
+
+newpat_primary_chromosome <- function(chromosome) {
+  unname(.newpat_primary_aliases[toupper(chromosome)])
+}
+
+newpat_cpi_is_autosome <- function(chromosome) {
+  newpat_primary_chromosome(chromosome) %in% as.character(1:22)
 }

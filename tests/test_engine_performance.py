@@ -131,6 +131,49 @@ class EnginePerformanceTests(unittest.TestCase):
         self.metric("memory/analysis/memory.oom_control", "oom_kill_disable 0\nunder_oom 1\n")
         self.assertIsNone(performance.oom_kill_counter(self.cgroup, self.proc))
 
+    def test_hybrid_v1_memory_oom_and_io_with_unified_cpu(self):
+        self.membership(value="0::/analysis\n7:memory:/worker\n8:blkio:/worker\n", mounts=
+            "31 22 0:27 / /sys/fs/cgroup/unified ro - cgroup2 cgroup rw\n"
+            "32 22 0:28 / /sys/fs/cgroup/memory ro - cgroup cgroup rw,memory\n"
+            "33 22 0:29 / /sys/fs/cgroup/blkio ro - cgroup cgroup rw,blkio\n")
+        self.metric("memory/worker/memory.usage_in_bytes", "100")
+        self.metric("memory/worker/memory.oom_control", "oom_kill 4")
+        self.metric("unified/analysis/cpu.stat", "usage_usec 125")
+        self.metric("unified/analysis/memory.events", "oom_kill 75")
+        self.metric("unified/analysis/io.stat", "8:0 rbytes=20")
+        sample = performance.cgroup_sample(self.cgroup, self.proc)
+        self.assertEqual(sample["version"], 2)
+        self.assertEqual(sample["cpu"]["usage_usec"], 125)
+        self.assertEqual(sample["memory_current_bytes"], 100)
+        self.assertIsNone(sample["io_devices"])
+        self.assertEqual(performance.oom_kill_counter(self.cgroup, self.proc)[1], 4)
+        (self.cgroup / "memory/worker/memory.oom_control").unlink()
+        self.assertIsNone(performance.oom_kill_counter(self.cgroup, self.proc))
+
+    def test_hybrid_cpu_and_cpuacct_select_their_own_counters_and_units(self):
+        for legacy in (("cpu",), ("cpuacct",), ("cpu", "cpuacct")):
+            with self.subTest(legacy=legacy):
+                group = ",".join(legacy)
+                self.membership(value=f"0::/analysis\n6:{group}:/worker\n", mounts=
+                    "31 22 0:27 / /sys/fs/cgroup/unified ro - cgroup2 cgroup rw\n"
+                    f"32 22 0:28 / /sys/fs/cgroup/{group} ro - cgroup cgroup rw,{group}\n")
+                self.metric("unified/analysis/memory.current", "100")
+                self.metric("unified/analysis/memory.events", "oom_kill 5")
+                self.metric("unified/analysis/io.stat", "8:1 rbytes=10")
+                self.metric("unified/analysis/cpu.stat", "usage_usec 125\nnr_throttled 2\nthrottled_usec 30")
+                self.metric(f"{group}/worker/cpu.stat", "nr_throttled 3\nthrottled_time 70")
+                self.metric(f"{group}/worker/cpuacct.usage", "450000")
+                sample = performance.cgroup_sample(self.cgroup, self.proc)
+                self.assertEqual(sample["version"], 2)
+                self.assertEqual(sample["memory_current_bytes"], 100)
+                self.assertEqual(performance.oom_kill_counter(self.cgroup, self.proc)[1], 5)
+                self.assertEqual(sample["io_devices"], [{"device": "8:1", "rbytes": 10}])
+                usage = {} if "cpuacct" in legacy else {"usage_usec": 125}
+                throttling = ({"nr_throttled": 3, "throttled_time": 70} if "cpu" in legacy else
+                              {"nr_throttled": 2, "throttled_usec": 30})
+                self.assertEqual(sample["cpu"], usage | throttling)
+                self.assertEqual(sample.get("cpu_usage_ns"), 450000 if "cpuacct" in legacy else None)
+
     def test_proc_records_only_allowed_names_and_no_arguments(self):
         for pid, name in ((11, "R"), (12, "samtools"), (13, "private-patient")):
             directory = self.proc / str(pid)

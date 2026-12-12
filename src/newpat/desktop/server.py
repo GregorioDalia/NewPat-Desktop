@@ -23,7 +23,7 @@ import tempfile
 import threading
 from urllib.parse import unquote, urlsplit
 
-from newpat.errors import NewPatError
+from newpat.errors import DesktopMessageError, InputValidationError, NewPatError
 from newpat.experiments.tracking import input_stat_snapshot
 
 MAX_RPC_BYTES = 2 * 1024 * 1024
@@ -48,6 +48,13 @@ class LocalResource:
 
 def _reject_nonfinite_json(value):
     raise ValueError("Non-finite JSON number: " + value)
+
+
+def _error_payload(exc):
+    payload = {"code": getattr(exc, "code", type(exc).__name__), "message": str(exc)}
+    if isinstance(exc, InputValidationError):
+        payload["filename"] = exc.filename
+    return payload
 
 
 def _validate_json_depth(value, maximum=64):
@@ -87,6 +94,8 @@ class DesktopServer:
         self.dispatcher = dispatcher
         self.assets = (assets or Path(__file__).with_name("web")).resolve()
         self.token = secrets.token_urlsafe(32)
+        from .bam_tracks import BamTrackIndexes
+        self.bam_indexes = BamTrackIndexes()
         self.resources: dict[str, LocalResource] = {}
         self._resource_lock = threading.Lock()
         self._logged_resource_change = False
@@ -216,31 +225,34 @@ class DesktopServer:
             def _receive_pdf(self):
                 self.close_connection = True
                 if self.headers.get_content_type() != "application/pdf":
-                    self._json(415, {"error": {"message": "PDF required."}})
+                    self._json(415, {"error": {"code": "pdf_required", "message": "PDF required."}})
                     return
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                     if not 0 < length <= MAX_PDF_BYTES:
-                        self._json(413, {"error": {"message": "PDF exceeds 512 MiB."}})
+                        self._json(413, {"error": {"code": "pdf_size", "message": "PDF exceeds 512 MiB."}})
                         return
                     header = self.headers.get("X-NewPat-Report", "")
                     if len(header) > 8192:
-                        raise ValueError("Invalid report metadata.")
-                    params = json.loads(base64.b64decode(header, validate=True))
+                        raise DesktopMessageError("pdf_metadata", "Invalid report metadata.")
+                    try:
+                        params = json.loads(base64.b64decode(header, validate=True))
+                    except (ValueError, UnicodeError) as exc:
+                        raise DesktopMessageError("pdf_metadata", "Invalid report metadata.") from exc
                     if (not isinstance(params, dict) or set(params) != {"language", "run_id", "kind", "selection"}
                             or not all(isinstance(v, str) for v in params.values())):
-                        raise ValueError("Invalid report metadata.")
+                        raise DesktopMessageError("pdf_metadata", "Invalid report metadata.")
                     with tempfile.TemporaryFile() as stream:
                         while length:
                             chunk = self.rfile.read(min(length, 256 * 1024))
                             if not chunk:
-                                raise ValueError("Incomplete PDF.")
+                                raise DesktopMessageError("pdf_incomplete", "Incomplete PDF.")
                             stream.write(chunk)
                             length -= len(chunk)
                         result = pdf_export(params, stream)
                     self._json(200, {"result": result})
                 except (NewPatError, ValueError, KeyError, OSError) as exc:
-                    self._json(400, {"error": {"message": str(exc)}})
+                    self._json(400, {"error": _error_payload(exc)})
 
             def do_POST(self):
                 route = self._path()
@@ -283,7 +295,7 @@ class DesktopServer:
                     result = owner.dispatcher(payload["method"], params)
                     self._json(200, {"id": identifier, "result": result})
                 except (NewPatError, ValueError, KeyError, OSError, RuntimeError) as exc:
-                    self._json(200, {"id": identifier, "error": {"code": type(exc).__name__, "message": str(exc)}})
+                    self._json(200, {"id": identifier, "error": _error_payload(exc)})
                 except Exception:
                     logging.getLogger(__name__).exception("Desktop operation failed: %s", payload["method"])
                     self._json(200, {"id": identifier, "error": {"code": "internal_error", "message": "Operazione non riuscita. Consulta il registro dell’applicazione."}})
@@ -336,6 +348,7 @@ class DesktopServer:
         self.httpd.server_close()
         with self._resource_lock:
             self.resources.clear()
+        self.bam_indexes.close()
 
     def __enter__(self):
         return self.start()

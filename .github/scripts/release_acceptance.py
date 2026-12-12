@@ -14,7 +14,7 @@ import zipfile
 from urllib.parse import urlsplit
 
 import native_evidence
-from release_layout import source_path, uses_newpat_layout
+from release_layout import gui_contract, is_release_1_0, source_path, uses_newpat_layout
 
 SCENARIOS = {
     "windows_clean_wsl", "windows_stable_coexistence", "windows_reinstall_removal",
@@ -126,6 +126,16 @@ NEWPAT_BRANDING_FILES = {
 # 0.9.99 mini-suite were recorded in f106f3e. Only these exact bytes qualify.
 MAC_TIMING_BASELINE = "docs/validation/0.9.10-apple-silicon-timing.json"
 MAC_TIMING_SHA256 = "f025a1a735fc0accc4cf02707678c41360d4e553dc205601b9c573c5167d0d29"
+# These measurements accompany the offline guides. They do not qualify a new build.
+PINNED_REPORT_SHA256 = {
+    MAC_TIMING_BASELINE: MAC_TIMING_SHA256,
+    "docs/validation/1.0-caller-overlap-linux.json":
+        "720f94a8f04259eebd5128febf46653255a6ed2ff388ca3bb75f51760bffa640",
+    "docs/validation/1.0-integrated-callers-linux.json":
+        "ff241e34339c29d020bfe811837c79f71f3ed61690ce78fd722b7f810bc0288b",
+    "docs/validation/1.0-multigigabyte-callers-linux.json":
+        "c9aefb6db0a67805a71ee845646ef67ff285f4fdd79800b00f5ebd110f4934c2",
+}
 SYNTHETIC_TRIO_FILES = {"examples/newpat-synthetic-trio.zip", "examples/newpat-synthetic-trio.zip.sha256"}
 INTRECCIO_BRANDING_FILES = {
     "assets/branding/newpat-app-icon.svg", "assets/branding/newpat-app-icon-small.svg",
@@ -150,12 +160,6 @@ REQUIRED_OPERATIVE_PATHS = {
 def require(condition, message):
     if not condition:
         raise ValueError(message)
-
-
-def gui_contract(version):
-    """The reviewed 0.9 desktop line retains the complete 0.8.99 release gates."""
-    return bool(isinstance(version, str)
-                and re.fullmatch(r"0\.9\.[0-9]+(?:(?:a|b|rc)[0-9]+)?", version))
 
 
 def gui_prerelease_contract(version):
@@ -272,6 +276,37 @@ def verify_presentation_variants(case):
                     "Serial scientific presentation has conflicting execution settings")
 
 
+def verify_individual_dnp_references(case, version):
+    name = case["case"]
+    if name in R_MULTIBAM_PDFS:
+        count = int(name.rsplit("-", 1)[1])
+        samples = {"Boundary", *(f"Boundary{n}" for n in range(2, count + 1))}
+    elif name in {"dnp-multi", "dnp-parallel"}:
+        samples = {"A", "B"}
+    else:
+        return
+    references = case.get("individual_reference_sha256")
+    if references is None and version.startswith("0."):
+        return
+    require(isinstance(references, dict) and set(references) == samples and all(valid_digest(h) for h in references.values()),
+            "Missing or invalid single-BAM scientific oracle")
+    tables = {"summary/output_AllGenotypes.txt", *(f"individual_outputs/full_output_{s}.txt" for s in samples)}
+    require(tables.issubset(case["table_sha256"]), "Missing single-BAM table or joint genotype matrix")
+    variants = case.get("execution_variants")
+    require(isinstance(variants, dict) and variants and
+            all(isinstance(v, dict) and v.get("individual_reference_sha256") == references for v in variants.values()),
+            "Single-BAM oracle identities differ between execution variants")
+    if name in R_MULTIBAM_PDFS:
+        pileup = case.get("pileup")
+        expected = {s + ".pileup" for s in samples}
+        require(isinstance(pileup, dict) and pileup.get("comparison") == "exact-sample-columns"
+                and isinstance(pileup.get("samples"), dict) and set(pileup["samples"]) == expected
+                and all(isinstance(v, dict) and valid_digest(v.get("sha256")) and type(v.get("rows")) is int
+                        and v["rows"] > 0 for v in pileup["samples"].values())
+                and all(v.get("pileup") == pileup for v in variants.values()),
+                "Missing or inconsistent retained pileups for the single-BAM oracles")
+
+
 def verify_multibam_variants(case):
     variants = case.get("execution_variants")
     expected = {"candidate": ("serial", None), "auto": ("auto", None),
@@ -315,9 +350,13 @@ def reviewable_path(path, *, reliability=False, multiplatform=False, revised_r=F
     }
     if path in archived_reports:
         return bool(removed and revised_r and version and uses_newpat_layout(version))
-    if path == MAC_TIMING_BASELINE:
-        return bool(revised_r and version and uses_newpat_layout(version) and not removed
-                    and after_sha256 == MAC_TIMING_SHA256)
+    if path in PINNED_REPORT_SHA256:
+        if not (revised_r and version) or removed or after_sha256 != PINNED_REPORT_SHA256[path]:
+            return False
+        # The 1.0 development branch still carries the 0.9.100 client version.
+        if path == MAC_TIMING_BASELINE:
+            return uses_newpat_layout(version)
+        return version == "0.9.100" or is_release_1_0(version)
     if path in {"2_AVVIA.cmd", "2_LAUNCH.cmd"}:
         match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:(?:a|b|rc)\d+)?", version or "")
         english_launcher = match and tuple(map(int, match.groups())) >= (0, 9, 10)
@@ -368,7 +407,7 @@ def reviewable_path(path, *, reliability=False, multiplatform=False, revised_r=F
 def acceptance_path(version):
     require(isinstance(version, str) and (re.fullmatch(r"0\.[567]\.[0-9]+(?:(?:a|b|rc)[0-9]+)?", version)
                                          or multiplatform_contract(version)),
-            "Joint publication supports the 0.5–0.7, 0.8.2+ and 0.9 GUI desktop contracts")
+            "Joint publication supports the 0.5–0.7, 0.8.2+, 0.9 GUI and numeric 1.0.x desktop contracts")
     return f".github/release-acceptance/v{version}.json"
 
 
@@ -404,6 +443,10 @@ def linux_evidence_key(version):
     return "linux_clean_install_check" if uses_newpat_layout(version) else "linux_upgrade_check"
 
 
+def research_scope(version):
+    return "research-use" if is_release_1_0(version) else "pre-1.0-research"
+
+
 def template(installer_set, run_id):
     require(type(run_id) is int and run_id > 0, "Invalid build run ID")
     fields = identity(installer_set)
@@ -416,7 +459,7 @@ def template(installer_set, run_id):
     if multiplatform_contract(fields["version"]):
         record = {
             "schema_version": 5, **fields, "build_run_id": run_id, "decision": "pending",
-            "scope": "pre-1.0-research", "review": {"reviewer": "", "reviewed_at": "", "evidence": []},
+            "scope": research_scope(fields["version"]), "review": {"reviewer": "", "reviewed_at": "", "evidence": []},
             "observed_baseline": {"source_commit": "", "observations": [], "evidence": [],
                                   "role": "historical-platform-evidence",
                                   "source_comparison_scope": MULTIPLATFORM_SOURCE_SCOPE},
@@ -560,7 +603,7 @@ def validate_research(record, version, commit, run_id, installer_set=None):
     for field in DIGESTS | (reliability_digests if reliability else set()) | (MACOS_DIGESTS if multiplatform else set()) | zip_fields(version) | payload_fields(version) | testing_entrypoint_fields(version):
         require(isinstance(record[field], str) and re.fullmatch(r"[0-9a-f]{64}", record[field]),
                 f"Invalid acceptance digest: {field}")
-    require(record["decision"] == "accepted-for-research" and record["scope"] == "pre-1.0-research",
+    require(record["decision"] == "accepted-for-research" and record["scope"] == research_scope(version),
             "Research acceptance is pending, rejected or outside its stated scope")
     if explicit_publication_contract(version):
         channel = record["publication_channel"]
@@ -1059,29 +1102,43 @@ def verify_caller_parallel_qualification(archive, image, *, version, source):
         require(len(matches) == 1 and 0 < matches[0].file_size <= 8 * 1024 * 1024,
                 "Missing, duplicate or oversized caller parallel qualification")
         report = json.loads(handle.read(matches[0]))
-    require(isinstance(report, dict) and type(report.get("schema_version")) is int
-            and report["schema_version"] == 1 and report.get("status") == "passed"
+    schema = report.get("schema_version") if isinstance(report, dict) else None
+    require(type(schema) is int and schema in {1, 2} and report.get("status") == "passed"
             and report.get("runtime_image") == image, "Caller parallel qualification has a different image or status")
+    require(schema == 2 or version.startswith("0."), "This release requires individual DNP pileup evidence")
     acquisitions = report.get("acquisitions")
     require(isinstance(acquisitions, dict) and set(acquisitions) == {"dnp-call", "snp-call"},
             "Both DNP and SNP acquisition evidence are required")
     for name, count in (("dnp-call", 2), ("snp-call", 1)):
         run = acquisitions[name]
+        separate = schema == 2 and name == "dnp-call"
+        strategy = "per-sample" if separate else "indexed-chromosomes"
         require(isinstance(run, dict) and type(run.get("bam_count")) is int and run["bam_count"] == count
-                and run.get("contigs") == ["chr2", "chr10"] and run.get("strategy") == "indexed-chromosomes"
+                and run.get("contigs") == ["chr2", "chr10"] and run.get("strategy") == strategy
                 and type(run.get("workers")) is int and run["workers"] == 2
                 and type(run.get("observed_max_processes")) is int and 0 <= run["observed_max_processes"] <= 2,
-                "Missing multi-contig indexed caller qualification")
+                "Missing multi-contig caller qualification or incorrect acquisition strategy")
         children = run.get("child_pids")
         require(isinstance(children, list) and all(type(pid) is int and pid > 0 for pid in children)
                 and len(children) == len(set(children)) == 2, "Caller acquisition did not use distinct samtools processes")
         pileup, tables = run.get("pileup_sha256"), run.get("scientific_tables_sha256")
-        require(isinstance(pileup, dict) and valid_digest(pileup.get("serial"))
-                and pileup.get("auto") == pileup["serial"]
-                and isinstance(tables, dict) and isinstance(tables.get("serial"), dict) and tables["serial"]
-                and all(isinstance(path, str) and path and valid_digest(value) for path, value in tables["serial"].items())
-                and tables.get("auto") == tables["serial"],
+        require(isinstance(pileup, dict) and set(pileup) == {"serial", "auto"} and pileup["auto"] == pileup["serial"]
+                and isinstance(tables, dict) and set(tables) == {"serial", "auto"}
+                and isinstance(tables["serial"], dict) and tables["serial"] and tables["auto"] == tables["serial"]
+                and all(isinstance(path, str) and path and valid_digest(value) for path, value in tables["serial"].items()),
                 "Serial and parallel acquisition pileup or scientific tables are missing or differ")
+        if schema == 1:
+            require(valid_digest(pileup["serial"]), "Missing historical joint pileup digest")
+        else:
+            samples = ("sample_0001", "sample_0002")
+            expected_files = {sample + ".pileup" for sample in samples} if separate else {"pileup.txt"}
+            outputs = ({f"individual_outputs/full_output_{sample}.txt" for sample in samples}
+                       if separate else {"SNPcall_output.txt"})
+            access = {"serial": "sequential-scan", "auto": "sequential-scan" if separate else "private-target-index"}
+            require(run.get("index_access") == access and isinstance(pileup["serial"], dict)
+                    and set(pileup["serial"]) == expected_files and all(valid_digest(h) for h in pileup["serial"].values())
+                    and outputs.issubset(tables["serial"]),
+                    "Caller qualification lacks the expected sample identities, hashes or index access")
     workflow = report.get("five_module_workflow")
     require(isinstance(workflow, dict) and workflow.get("status") == "passed" and workflow.get("image") == image
             and workflow.get("bam_count") == 3 and type(workflow.get("identical_scientific_tables")) is int
@@ -1292,6 +1349,7 @@ def verify_scientific_equivalence(record, evidence_directory, manifest, read_sou
             plots_verified += 1
         if snp2:
             verify_presentation_variants(case)
+        verify_individual_dnp_references(case, record["version"])
         if audited and case["case"] in R_MULTIBAM_PDFS:
             require(len(plots) >= R_MULTIBAM_PDFS[case["case"]],
                     "Multi-BAM PDF comparisons are incomplete")

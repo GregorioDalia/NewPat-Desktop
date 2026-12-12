@@ -47,6 +47,15 @@ class InputModeTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path
 
+    def test_direct_call_rejects_unsafe_acquisition_before_the_runtime(self):
+        workflows = Workflows(self.layout, self.runner, scientific_settings={
+            "dnp-call": {"min_base_quality": 0}, "snp-call": {"count_overlaps": True}})
+        for launch in (workflows.dnp_call, workflows.snp_call):
+            with self.subTest(launch=launch.__name__), self.assertRaisesRegex(ValidationError, "QNAME"):
+                launch(bam=self.external / "sample.cram", reference=self.external / "ref.fa",
+                       panel=self.external / "panel.tsv")
+        self.assertEqual(self.runner.calls, [])
+
     def cpi_args(self):
         source = FIXTURES / "cpi"
         folder = self.external / "campioni CPI"
@@ -101,6 +110,14 @@ class InputModeTests(unittest.TestCase):
         pileup = self.write("extra.txt", "chr1\t100\tA\t1\t.\tI\tread1\toptional\n")
         self.workflows.snp_call(pileup=pileup, panel=panel)
         self.assertEqual(len(self.runner.calls), 1)
+
+    def test_snp_rejects_an_import_with_two_sample_groups_before_creating_a_run(self):
+        panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:100\tA\tC\n")
+        pileup = self.write("both.pileup", "chr1\t100\tA\t2\t..\tII\ta1,a2\t2\tCC\tII\tb1,b2\n")
+        with self.assertRaisesRegex(ValidationError, r"both\.pileup: riga 1, trovate 11 colonne"):
+            self.workflows.snp_call(pileup=pileup, panel=panel)
+        self.assertEqual(self.runner.calls, [])
+        self.assertFalse(self.layout.runs_dir.exists())
 
     def test_snp_bam_without_optional_bam_index_delegates_preparation_to_engine(self):
         panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:100\tA\tC\n")

@@ -6,7 +6,7 @@ root <- normalizePath(commandArgs(trailingOnly = TRUE)[[1L]], mustWork = TRUE)
 
 main <- function() {
   variables <- c("NEWPAT_EXECUTION_MODE", "NEWPAT_MAX_WORKERS", "NEWPAT_PARALLEL_CHILD",
-                 "NEWPAT_TEST_FAIL_ACQUISITION", "NEWPAT_DNP_OPTIMIZED_IO")
+                 "NEWPAT_TEST_FAIL_ACQUISITION", "NEWPAT_DNP_PILEUP_WORKERS")
   previous <- Sys.getenv(variables, unset = NA_character_)
   on.exit(for (name in names(previous)) {
     if (is.na(previous[[name]])) Sys.unsetenv(name) else
@@ -25,10 +25,11 @@ main <- function() {
     "parser = argparse.ArgumentParser()",
     "for name in ('bamlist', 'bed', 'reference', 'output', 'scratch-dir', 'metadata', 'budget'):",
     "    parser.add_argument('--' + name, required=True)",
+    "parser.add_argument('--per-sample', action='store_true')",
     "args = parser.parse_args()",
     "budget = json.loads(pathlib.Path(args.budget).read_text())",
     "assert budget['schema_version'] == 1 and budget['interface'] == 'newpat-parallel-v1'",
-    "assert type(budget['workers']) is int and 1 <= budget['workers'] <= 5",
+    "assert type(budget['workers']) is int and 1 <= budget['workers'] <= budget['worker_ceiling']",
     "assert budget['workers'] <= budget['tasks']",
     "assert budget['workers'] <= budget['cpu_limit']",
     "assert budget['workers'] <= budget['memory_worker_limit']",
@@ -36,6 +37,7 @@ main <- function() {
     "if budget['mode'] == 'serial': assert budget['workers'] == 1",
     "if budget['max_workers'] is not None: assert budget['workers'] <= budget['max_workers']",
     "bams = pathlib.Path(args.bamlist).read_text().splitlines()",
+    "assert args.per_sample == (len(bams) > 1)",
     "assert bams and bams == [f'mounted-sample-{i+1}.bam' for i in range(len(bams))]",
     "if 'input_bams' in budget: assert budget['input_bams'] == len(bams)",
     "assert pathlib.Path(args.reference).read_text() == '>chr1\\nACGT\\n'",
@@ -61,12 +63,15 @@ main <- function() {
     list(name = "maximum-one", mode = "auto", maximum = "1"),
     list(name = "maximum-two", mode = "auto", maximum = "2"),
     list(name = "capable", mode = "auto", maximum = "12"),
+    list(name = "eight-contigs", mode = "auto", maximum = "", cpus = 12L, memory = 65536L),
+    list(name = "six-cpus", mode = "auto", maximum = "", cpus = 6L, memory = 65536L),
+    list(name = "manual-phase", mode = "auto", maximum = "12", cpus = 12L, memory = 65536L, phase = "3"),
     list(name = "limited", mode = "auto", maximum = ""),
     list(name = "pair-at-budget", mode = "auto", maximum = "4"),
     list(name = "pair-over-budget", mode = "auto", maximum = "4"),
     list(name = "larger-worker", mode = "auto", maximum = "4"),
-    list(name = "larger-pair-at-budget", mode = "auto", maximum = "4", optimized = TRUE),
-    list(name = "larger-pair-over-budget", mode = "auto", maximum = "4", optimized = TRUE),
+    list(name = "larger-pair-at-budget", mode = "auto", maximum = "4"),
+    list(name = "larger-pair-over-budget", mode = "auto", maximum = "4"),
     list(name = "pair-only", mode = "auto", maximum = "4"),
     list(name = "one-cpu", mode = "auto", maximum = "4"),
     list(name = "unknown-reference", mode = "auto", maximum = "4"),
@@ -90,9 +95,9 @@ main <- function() {
     work <- file.path(directory, configuration$name)
     dir.create(work)
     setwd(work)
-    Sys.setenv(NEWPAT_DNP_OPTIMIZED_IO = if (isTRUE(configuration$optimized)) "1" else "0",
-               NEWPAT_EXECUTION_MODE = configuration$mode,
-               NEWPAT_MAX_WORKERS = configuration$maximum)
+    Sys.setenv(NEWPAT_EXECUTION_MODE = configuration$mode,
+               NEWPAT_MAX_WORKERS = configuration$maximum,
+               NEWPAT_DNP_PILEUP_WORKERS = if (is.null(configuration$phase)) "" else configuration$phase)
     if (configuration$name == "failure") Sys.setenv(NEWPAT_TEST_FAIL_ACQUISITION = "1")
     Sys.unsetenv("NEWPAT_PARALLEL_CHILD")
     if (configuration$name == "nested") Sys.setenv(NEWPAT_PARALLEL_CHILD = "1")
@@ -106,6 +111,8 @@ main <- function() {
                                          "pair-only", "one-cpu", "unknown-reference")
     cpus <- if (configuration$name == "one-cpu") 1L else if (limited) 4L else 32L
     memory <- if (configuration$name == "pair-only") 6200L else if (limited) 3905L else 15858L
+    if (!is.null(configuration$cpus)) cpus <- configuration$cpus
+    if (!is.null(configuration$memory)) memory <- configuration$memory
     environment$newpat_parallel_capacity <- function() list(
       cpu_limit = cpus, worker_ceiling = cpus, memory_budget_mib = floor(0.8 * memory),
       memory_capacity_mib = memory, memory_reserve_fraction = 0.20,
@@ -113,7 +120,7 @@ main <- function() {
     environment$newpat_parallel_rss_mib <- function() switch(configuration$name,
       "pair-at-budget" = 244, "pair-over-budget" = 245,
       "larger-pair-at-budget" = 234, "larger-pair-over-budget" = 235, 125)
-    chromosomes <- if (configuration$name == "one-chromosome") "chr1" else paste0("chr", 1:6)
+    chromosomes <- if (configuration$name == "one-chromosome") "chr1" else paste0("chr", 1:8)
     environment$r_DNPlist <- data.frame(chr = rep(chromosomes, 2L))
     samples <- if (is.null(configuration$samples)) 1L else configuration$samples
     bam_names <- sprintf("mounted-sample-%d.bam", seq_len(samples))
@@ -151,9 +158,10 @@ main <- function() {
     } else {
       if (!is.null(error)) stop(error)
       evidence <- jsonlite::fromJSON("work/dnp-pileup.json")
-      if (nzchar(configuration$maximum)) {
-        stopifnot(evidence$budget$max_workers == as.integer(configuration$maximum),
-                  evidence$budget$workers <= as.integer(configuration$maximum))
+      maximum <- if (is.null(configuration$phase)) configuration$maximum else configuration$phase
+      if (nzchar(maximum)) {
+        stopifnot(evidence$budget$max_workers == as.integer(maximum),
+                  evidence$budget$workers <= as.integer(maximum))
       } else stopifnot(is.null(evidence$budget$max_workers))
       stopifnot(identical(evidence$budget$mode, configuration$mode),
                 is.finite(environment$acquisition_seconds),
@@ -163,15 +171,18 @@ main <- function() {
       }
       if (.Platform$OS.type != "windows") {
         expected <- switch(configuration$name, "capable" = 5L, "maximum-two" = 2L,
+                           "eight-contigs" = 8L, "six-cpus" = 6L, "manual-phase" = 3L,
                            "limited" = 2L, "pair-at-budget" = 2L, "pair-only" = 2L, "larger-pair-at-budget" = 2L,
-                           "multi-bam" = 5L, "multi-capped" = 2L, "three-bams" = 3L,
-                           "unlimited-depth" = 5L, "high-depth" = 5L, "multi-high-depth" = 5L, 1L)
+                           "larger-worker" = 2L, "multi-bam" = 2L, "multi-capped" = 2L, "multi-limited" = 2L,
+                           "three-bams" = 3L, "eight-bams" = 8L,
+                           "unlimited-depth" = 5L, "high-depth" = 5L, "multi-high-depth" = 2L, 1L)
         stopifnot(evidence$budget$workers == expected)
         if (configuration$name %in% c("unlimited-depth", "high-depth", "multi-high-depth"))
           stopifnot(identical(evidence$budget$verify_depth_limit, 8000L))
         if (configuration$name %in% c("multi-bam", "multi-limited", "three-bams", "eight-bams")) {
           stopifnot(evidence$budget$input_bams == samples,
-                    evidence$budget$memory_per_worker_mib == 576 * samples,
+                    evidence$budget$memory_per_worker_mib == 576,
+                    evidence$budget$tasks == samples,
                     evidence$budget$acquisition_pool_budget_mib ==
                       (evidence$budget$memory_budget_mib - evidence$budget$coordinator_rss_mib) / 2)
         }

@@ -7,6 +7,7 @@ accept versioned requests prepared with the bundled shared adapters.
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -28,15 +29,15 @@ SCRIPT_PATHS = {
     "fetal-sex": "vendor/NEWPAT/Fetal_sex/Fetal_sex.R",
 }
 PREPARATION_FILES = (
-    "__init__.py", "errors.py", "panels.py", "files.py", "contamination.py", "snp.py", "dnp.py", "cpi.py",
+    "__init__.py", "errors.py", "chromosomes.py", "locus_review.py", "panels.py", "files.py", "contamination.py", "snp.py", "dnp.py", "cpi.py",
     "catalog.py", "plan.py", "executor.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "performance.py",
     "scratch.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R",
-    "parallel.py", "parallel.R", "plots.R", "snp_summary.py", "snp_parallel.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "settings_data.json",
+    "parallel.py", "parallel.R", "plots.R", "snp_summary.py", "snp_parallel.py", "caller_budget.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "settings_data.json",
 )
 CATALOG_FILES = tuple(f"catalog_data/{workflow}.json" for workflow in SCRIPT_PATHS)
 WORKFLOW_INTERFACES = {
-    "contamination": "contamination-v2", "snp-call": "snp-call-v2", "dnp-call": "dnp-call-v1",
-    "cpi": "cpi-v4", "cpin": "cpin-v2", "fetal-sex": "fetal-sex-v3",
+    "contamination": "contamination-v2", "snp-call": "snp-call-v3", "dnp-call": "dnp-call-v2",
+    "cpi": "cpi-v5", "cpin": "cpin-v3", "fetal-sex": "fetal-sex-v4",
 }
 
 
@@ -135,7 +136,9 @@ def verify_bundle(bundle_root: Path) -> dict:
         },
         "workflows": workflows,
         "workflow_interfaces": WORKFLOW_INTERFACES.copy(),
+        "manual_locus_review": "table-step-v1",
         "desktop_scheduling": "step-budget-v1",
+        "experimental_caller_overlap": "fixed-grant-caller-overlap-v1",
         "scientific_validation": {
             "interface": "scientific-validation-v1",
             "input_workflows": list(SCRIPT_PATHS),
@@ -143,7 +146,8 @@ def verify_bundle(bundle_root: Path) -> dict:
             "snp_alleles": "uppercase-working-copy",
             "snp_model": "SNPcall-2.0",
             "snp_output_columns": 17,
-            "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt"],
+            "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt", "headerless-Y-chr-pos-ref-alt",
+                                  "headerless-chr-pos-ref-alt", "headerless-chr:pos-ref-alt"],
         },
         "plan_execution": {
             "interface": "workflow-plan-execution-v2",
@@ -162,7 +166,7 @@ def verify_bundle(bundle_root: Path) -> dict:
         "parallel_execution": {
             "interface": "newpat-parallel-v1", "schema_version": 1,
             "workflows": [name for name in SCRIPT_PATHS if name != "fetal-sex"], "default_mode": "auto",
-            "modes": ["auto", "serial"], "max_workers": True,
+            "modes": ["auto", "serial"], "max_workers": True, "dnp_phase_worker_limits": True,
             "budget_scope": "one scientific analysis; nested pools disabled",
             "memory_budget": "conservative estimate; not a hard memory guarantee",
             "diagnostics": "work/parallel/*.jsonl",
@@ -210,7 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def run_preparation(command: list[str]) -> int:
+def run_preparation(command: list[str], *, finish_scan=None) -> int:
     """Run samtools with inherited output and forward container stop signals.
 
     Python is PID 1 until it replaces itself with R. Explicit handlers ensure
@@ -238,6 +242,8 @@ def run_preparation(command: list[str]) -> int:
         if received_signal is not None:
             forward(received_signal, None)
         returncode = child.wait()
+        if finish_scan is not None:
+            finish_scan(child, cancelled=received_signal is not None)
         if received_signal is not None:
             return 128 + received_signal
         return returncode if returncode >= 0 else 128 - returncode
@@ -420,7 +426,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise BundleError(str(exc)) from exc
             from newpat_scientific.settings import normalize_settings, settings_context
             request = normalize_request_settings(request, arguments.workflow)
-            with progress.context(arguments.workflow, sample_ids=progress.request_sample_ids(request)):
+            from newpat_scientific.scratch import shared_input_indexes
+            with progress.context(arguments.workflow, sample_ids=progress.request_sample_ids(request)), ExitStack() as stack:
                 try:
                     with phase("preparation", workflow=arguments.workflow) as preparation_state:
                         if arguments.workflow == "contamination":
@@ -439,24 +446,39 @@ def main(argv: list[str] | None = None) -> int:
                             from newpat_scientific.dnp import prepare_dnp
                             prepared = prepare_dnp(request)
                             native_arguments = prepared.native_arguments
+                            stack.enter_context(shared_input_indexes(prepared.working_dir))
                             os.chdir(prepared.working_dir)
                         else:
                             from newpat_scientific.files import require_snp_pileup
-                            from newpat_scientific.snp import prepare_snp
+                            from newpat_scientific.snp import observe_direct_scan, prepare_snp
                             prepared = prepare_snp(request)
                             if prepared.preparation_command is not None:
-                                returncode, acquisition = prepared.plan_acquisition(
-                                    run_preparation, Path(request["work_dir"]))
+                                stack.enter_context(shared_input_indexes(Path(request["work_dir"])))
+                                def run_samtools_check(command):
+                                    code = run_preparation(command)
+                                    if code:
+                                        raise subprocess.CalledProcessError(code, command)
+                                    return code
+
+                                try:
+                                    returncode, acquisition = prepared.plan_acquisition(
+                                        run_samtools_check, Path(request["work_dir"]))
+                                except subprocess.CalledProcessError as exc:
+                                    print(f"samtools {exc.cmd[1]} exited with code {exc.returncode}: "
+                                          f"{exc.cmd[-1]}", file=sys.stderr)
+                                    preparation_state["outcome"] = "failed"
+                                    return exc.returncode
                                 if returncode:
                                     preparation_state["outcome"] = "failed"
                                     return returncode
                                 with phase("pileup", workflow=arguments.workflow) as pileup_state:
-                                    returncode = run_preparation(acquisition)
+                                    returncode = run_preparation(
+                                        acquisition, finish_scan=observe_direct_scan(acquisition, Path(request["work_dir"])))
                                     if returncode:
                                         pileup_state["outcome"] = "failed"
                                         preparation_state["outcome"] = "failed"
                                         return returncode
-                                require_snp_pileup(prepared.generated_pileup, allow_empty=True)
+                                require_snp_pileup(prepared.generated_pileup, generated=True)
                             native_arguments = prepared.native_arguments
                 except (ValidationError, ValueError) as exc:
                     raise BundleError(str(exc)) from exc

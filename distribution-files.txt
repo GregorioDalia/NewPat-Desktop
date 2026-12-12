@@ -52,6 +52,9 @@ docs/WINDOWS_INSTALLATION_TEST.md
 docs/WINDOWS_INSTALLER.md
 docs/WORKFLOW_CONTRACT.md
 docs/validation/0.9.10-apple-silicon-timing.json
+docs/validation/1.0-caller-overlap-linux.json
+docs/validation/1.0-integrated-callers-linux.json
+docs/validation/1.0-multigigabyte-callers-linux.json
 engine/README.md
 engine/main.py
 examples/newpat-synthetic-trio.zip
@@ -223,6 +226,7 @@ src/newpat/desktop/__init__.py
 src/newpat/desktop/admission.py
 src/newpat/desktop/analysis_report.py
 src/newpat/desktop/app.py
+src/newpat/desktop/bam_tracks.py
 src/newpat/desktop/diagnostics.py
 src/newpat/desktop/examples.py
 src/newpat/desktop/host.py
@@ -237,10 +241,12 @@ src/newpat/desktop/native/windows/x64/MicrosoftEdgeWebview2Setup.exe
 src/newpat/desktop/native/windows/x64/WebView2Loader.dll
 src/newpat/desktop/plan.py
 src/newpat/desktop/reference_downloads.py
+src/newpat/desktop/reference_imports.py
 src/newpat/desktop/references.py
 src/newpat/desktop/report_bundle.py
 src/newpat/desktop/report_charts.py
 src/newpat/desktop/report_igv.py
+src/newpat/desktop/result_tables.py
 src/newpat/desktop/results.py
 src/newpat/desktop/server.py
 src/newpat/desktop/service.py
@@ -292,6 +298,7 @@ src/newpat/experiments/options.py
 src/newpat/experiments/performance.py
 src/newpat/experiments/progress.py
 src/newpat/experiments/recovery.py
+src/newpat/experiments/result_receipts.py
 src/newpat/experiments/runner.py
 src/newpat/experiments/tracking.py
 src/newpat/experiments/transport.py
@@ -327,6 +334,7 @@ src/newpat/wizard_forms.py
 src/newpat/wizard_settings.py
 src/newpat/workflow_forms.py
 src/newpat_scientific/__init__.py
+src/newpat_scientific/caller_budget.py
 src/newpat_scientific/catalog.py
 src/newpat_scientific/catalog_data/contamination.json
 src/newpat_scientific/catalog_data/cpi.json
@@ -345,7 +353,9 @@ src/newpat_scientific/errors.py
 src/newpat_scientific/executor.py
 src/newpat_scientific/fetal_sex.py
 src/newpat_scientific/files.py
+src/newpat_scientific/locus_review.py
 src/newpat_scientific/outputs.py
+src/newpat_scientific/chromosomes.py
 src/newpat_scientific/panels.py
 src/newpat_scientific/parallel.R
 src/newpat_scientific/parallel.py
@@ -432,4 +442,6 @@ tests/fixtures/snp_engine/SNPlist.tsv
 tests/fixtures/snp_engine/expected.tsv
 tests/fixtures/snp_engine/reads.sam
 tests/fixtures/snp_engine/reference.fa
+tests/fixtures/synthetic-trio-v2/expected.tsv
+tests/fixtures/synthetic-trio-v2/inputs.sha256
 tests/fixtures/workflow_cpi/README.md

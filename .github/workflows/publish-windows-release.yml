@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Prepare a private draft, publish it, or prepare-and-publish in one verified run
+        description: Prepare or publish a verified draft, or verify an existing public release
         required: true
         default: prepare
         type: choice
@@ -12,6 +12,7 @@ on:
           - prepare
           - publish
           - prepare-and-publish
+          - verify-public
       run_id:
         description: Successful installer build run ID (Windows, Ubuntu, and both macOS architectures for 0.8.2+)
         required: true
@@ -21,11 +22,11 @@ on:
         required: true
         type: string
       draft_release_id:
-        description: Exact draft ID (required for publish; optional resume when preparing)
+        description: Exact release ID (draft for publish or resume; public for verify-public)
         required: false
         type: string
       preparation_commit:
-        description: Exact preparation commit from the prepare summary (required for publish; empty when preparing)
+        description: Original preparation SHA from the Actions summary (publish and verify-public)
         required: false
         type: string
       channel:
@@ -46,13 +47,13 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository_id == '1307623649' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1307623649' && github.ref == 'refs/heads/main' && inputs.operation != 'verify-public'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       actions: read
       contents: write
-    steps:
+    steps: &release-steps
       - name: Checkout publication procedure
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -79,3 +80,12 @@ jobs:
             --run-id "$BUILD_RUN_ID" --source-commit "$BUILD_SOURCE_COMMIT" \
             --draft-release-id "$DRAFT_RELEASE_ID" --channel "$RELEASE_CHANNEL" \
             --preparation-commit "$PREPARATION_COMMIT"
+
+  verify-public:
+    if: github.repository_id == '1307623649' && github.ref == 'refs/heads/main' && inputs.operation == 'verify-public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    steps: *release-steps

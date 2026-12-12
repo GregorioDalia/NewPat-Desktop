@@ -7,9 +7,10 @@ restricted to regular, non-linked files within the selected experiment.
 """
 from __future__ import annotations
 
-import csv
 import hashlib
+from itertools import islice
 import json
+import math
 import os
 import re
 import stat
@@ -19,13 +20,15 @@ from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Iterator
 
+from newpat.desktop.result_tables import PageIndexCache, _TableChanged, open_table, read_table_page, stat_signature
+from newpat.errors import ValidationError
 from newpat.experiments.tracking import (
     WORKFLOW_STEPS, read_run_metadata, read_run_status, read_workflow_state, recorded_client_version, workflow_steps,
 )
 from newpat.preferences import settings_file_lock
-from newpat.run_report import original_basename, sample_rows
+from newpat.experiments.result_receipts import check_receipt, receipt_database
+from newpat.run_report import original_basename, phase_resource_summary, read_dnp_access, sample_rows
 
 MODULE_LABELS = {
     "dnp-call": ("Genotipi DNP", "DNP genotypes"),
@@ -64,6 +67,10 @@ FIELDS = {
     "sd_contamination": ("Deviazione standard", "Standard deviation"),
     "contamination": ("Contaminazione del sito", "Site contamination"),
     "Fetal_sex": ("Sesso fetale stimato", "Estimated fetal sex"),
+    "Marker_autosomes": ("Marcatori autosomici", "Autosomal markers"),
+    "Marker_x": ("Marcatori del cromosoma X", "Chromosome X markers"),
+    "Marker_y": ("Marcatori del cromosoma Y", "Chromosome Y markers"),
+    "Classification_status": ("Stato della classificazione", "Classification status"),
     "N_A_original": ("Siti autosomici in ingresso", "Input autosomal sites"),
     "N_A_sites": ("Siti autosomici informativi", "Informative autosomal sites"),
     "N_X_original": ("Siti X in ingresso", "Input X sites"),
@@ -108,6 +115,7 @@ FIELDS = {
     "Median_logCPI": ("Mediana log₁₀(CPI)", "Median log₁₀(CPI)"),
     "Mean_logCPI": ("Media log₁₀(CPI)", "Mean log₁₀(CPI)"),
     "CPI_medianFF": ("log₁₀(CPI) alla soglia mediana di letture fetali", "log₁₀(CPI) at the median fetal read threshold"),
+    "Log10_CPI_medianFF": ("log₁₀(CPI) alla soglia mediana, prima dell’arrotondamento", "log₁₀(CPI) at the median threshold, before rounding"),
     "Error_constant": ("Probabilità di errore utilizzata", "Error probability used"),
     "Min_fetal_reads": ("Letture fetali minime", "Minimum fetal reads"),
     "Min_fetal_percent": ("Percentuale minima di letture fetali", "Minimum fetal read percentage"),
@@ -154,8 +162,11 @@ FIELDS = {
 }
 SITE_REASONS = {
     "eligible": ("Ammissibile", "Eligible"),
+    "excluded_non_autosomal": ("Marcatore fuori dai cromosomi 1–22", "Marker outside chromosomes 1–22"),
+    "excluded_chromosome_X": ("Cromosoma X escluso dal CPI", "Chromosome X excluded from CPI"),
     "missing_call": ("Sito assente in almeno un campione", "Site missing from at least one sample"),
     "missing_population_frequency": ("Frequenza di popolazione assente", "Missing population frequency"),
+    "frequency_below_numeric_range": ("Frequenza allelica sotto il limite numerico", "Allele frequency below the numeric range"),
     "combination_not_selected": ("Combinazione madre–figlio esclusa", "Mother–child combination excluded"),
     "child_unassigned": ("Genotipo del figlio non assegnato", "Child genotype unassigned"),
     "mother_unassigned": ("Genotipo materno non assegnato", "Mother genotype unassigned"),
@@ -187,7 +198,6 @@ _MAX_PAGE = 1000
 _CPI_CURVE_NAME = re.compile(r"(?:_curve|_panel_[1-9][0-9]*)\.tsv\Z")
 _MAX_SUMMARY = 10000
 _MAX_JSON = 32 * 1024 * 1024
-_MAX_LINE = 8 * 1024 * 1024
 _MAX_CURVE_ROWS = 20000
 _MAX_CURVE_BYTES = 16 * 1024 * 1024
 
@@ -237,7 +247,7 @@ def column_description(key: str, *, language="it", samples: dict | None = None, 
         result.update(unit="ln", description=_translation((
             "Somma di logaritmi naturali, non una probabilità normalizzata.",
             "Sum of natural logarithms, not a normalized probability."), language))
-    elif key in {"CPI_medianFF", "Log10_CPI", "Log10_CPI_HET_child", "Log10_CPI_HOM_child", "log_CPI", "Max_logCPI", "Min_logCPI", "Median_logCPI", "Mean_logCPI"}:
+    elif key in {"CPI_medianFF", "Log10_CPI_medianFF", "Log10_CPI", "Log10_CPI_HET_child", "Log10_CPI_HOM_child", "log_CPI", "Max_logCPI", "Min_logCPI", "Median_logCPI", "Mean_logCPI"}:
         result["unit"] = "log10"
         if key == "CPI_medianFF":
             result["description"] = _translation((
@@ -253,8 +263,14 @@ def column_description(key: str, *, language="it", samples: dict | None = None, 
         result["values"] = {k: _translation(v, language) for k, v in {
             "F": ("Femminile", "Female"), "M": ("Maschile", "Male"),
             "Undetermined": ("Indeterminato", "Undetermined"),
+            "Not classified": ("Non classificato: combinazione di marcatori da validare",
+                               "Not classified: marker combination awaiting validation"),
         }.items()}
-    if key == "Status":
+    if key == "Classification_status":
+        result["values"] = {"unqualified_marker_combination": _translation((
+            "Criteri da validare per la combinazione di marcatori", "Criteria awaiting validation for this marker combination"
+        ), language)}
+    if key in {"Status", "Reason"}:
         result["values"] = {k: _translation(v, language) for k, v in SITE_REASONS.items()}
     if key == "Genotype_combination":
         result["values"] = {k: _translation(v, language) for k, v in GENOTYPE_COMBINATIONS.items()}
@@ -275,25 +291,35 @@ def column_description(key: str, *, language="it", samples: dict | None = None, 
     return result
 
 
-def _cpi_guides(run, descriptor, workflow):
-    """Read the two guides emitted by R for this step, including older models."""
+def _cpi_guides(run, descriptor, workflow, language):
+    """Return verified step-specific guides or a reportable reason for their absence."""
+    if descriptor is None:
+        return None, _translation((
+            "scientific-settings.json manca. Le soglie per interpretare il CPI non sono disponibili.",
+            "scientific-settings.json is missing. The thresholds for interpreting the CPI are unavailable."
+        ), language)
+    if descriptor.get("recorded_sha256") is None:
+        return None, _translation((
+            "Manca l’impronta SHA-256 di scientific-settings.json. Le soglie per interpretare il CPI non sono verificabili.",
+            "The archive has no SHA-256 digest for scientific-settings.json. The thresholds for interpreting the CPI cannot be verified."
+        ), language)
     try:
         path = _scoped(run, descriptor["relative_path"], file=True)
         settings = _json(path, max_bytes=4 * 1024 * 1024, parse_float=Decimal,
-                         expected_sha256=descriptor.get("recorded_sha256"))
-        if (type(settings.get("schema_version")) is not int or settings["schema_version"] != 1
-                or settings.get("workflow") != workflow):
-            return None
-        parameters = settings["parameters"]
-        values = [parameters[name] for name in ("log_cpi_lower", "log_cpi_upper")]
-        if any(type(v) not in (int, Decimal) for v in values):
-            return None
-        lower, upper = map(Decimal, values)
-        if lower.is_finite() and upper.is_finite() and lower < upper:
-            return lower, upper
+                         expected_sha256=descriptor["recorded_sha256"])
+        if (type(settings.get("schema_version")) is int and settings["schema_version"] == 1
+                and settings.get("workflow") == workflow):
+            values = [settings["parameters"][name] for name in ("log_cpi_lower", "log_cpi_upper")]
+            if all(type(value) in (int, Decimal) for value in values):
+                lower, upper = map(Decimal, values)
+                if lower.is_finite() and upper.is_finite() and lower < upper:
+                    return (lower, upper), None
     except (OSError, ValueError, KeyError, TypeError, InvalidOperation):
         pass
-    return None
+    return None, _translation((
+        "Le soglie in scientific-settings.json non hanno superato la verifica. Il CPI non può essere classificato.",
+        "The thresholds in scientific-settings.json failed verification. The CPI cannot be classified."
+    ), language)
 
 
 def _prenatal_support_fields(row):
@@ -301,31 +327,87 @@ def _prenatal_support_fields(row):
     return ("N_sites_mother", "paternal_used_at_median" if "Include_homozygous_child" in row else "N_sites_father")
 
 
-def _reported_cpi_band(row, guides, marker, workflow):
-    """Compare the published, rounded estimate, never an inferred unrounded CPI."""
-    if guides is None or row.get("Marker_type", marker) != marker:
-        return None
-    support = _prenatal_support_fields(row) if workflow == "cpi" else ("N_sites",)
-    if not all(_read_count(row.get(key)) for key in support):
-        return None
+def _finite_log(value):
+    # The estimators compute binary64 values. The shortest round-trip decimal
+    # also compares equal to a user-entered bound such as 0.1.
     try:
-        estimate = Decimal(row["CPI_medianFF" if workflow == "cpi" else "Log10_CPI"])
-    except (KeyError, TypeError, InvalidOperation):
+        number = float(value)
+        return Decimal(str(number)) if math.isfinite(number) else None
+    except (ValueError, TypeError, OverflowError):
         return None
-    if not estimate.is_finite():
-        return None
+
+
+def _cpi_result(row, workflow, marker, guides, guide_note, language, *, summary_note=None, run=None, curve=None):
+    """Provide one classification and explanation to both the desktop and PDF."""
+    def t(it, en):
+        return _translation((it, en), language)
+
+    def result(category, title, explanation, *, band=None, note=None):
+        data = {"guide_band": band, "conclusion": {"category": category, "title": title, "explanation": explanation}}
+        if note:
+            data["guide_note"] = note
+        return data
+
+    unavailable = t("Conclusione sulla paternità non disponibile", "Paternity conclusion unavailable")
+    if summary_note:
+        return result("nonassessable", unavailable, summary_note, note=summary_note)
+    prenatal = workflow == "cpi"
+    support = _prenatal_support_fields(row) if prenatal else ("N_sites",)
+    log_key = ("Log10_CPI_medianFF" if "Log10_CPI_medianFF" in row else "CPI_medianFF") if prenatal else "Log10_CPI"
+    estimate = _finite_log(row.get(log_key))
+    counts = [_read_count(row.get(key)) for key in support]
+    if row.get("Marker_type", marker) != marker:
+        return result("nonassessable", unavailable, t("Il tipo di marcatore nel riepilogo è discordante.",
+                                                      "The marker type in the summary is inconsistent."))
+    if not prenatal and estimate is None and _finite_log(row.get("CPI")) is not None:
+        return result("nonassessable", unavailable, t("Manca il logaritmo necessario per interpretare l’indice archiviato.",
+                                                      "The archived index lacks the log value required for interpretation."))
+    if estimate is None or 0 in counts:
+        if prenatal and counts[0] == 0:
+            reason = t("Nessun sito materno informativo permette di determinare la soglia mediana di letture fetali.",
+                       "No informative maternal site establishes the median fetal read threshold.")
+        elif prenatal and counts[-1] == 0:
+            reason = t("Nessun sito paterno utilizzabile contribuisce all’indice alla soglia mediana.",
+                       "No usable paternal site contributes to the index at the median threshold.")
+        elif not prenatal and counts[0] == 0:
+            reason = t("Nessun sito del trio ha superato i filtri per il calcolo del CPI.",
+                       "No sites from the trio passed the filters for the CPI calculation.")
+        else:
+            reason = t("Il riepilogo non contiene un log₁₀(CPI) finito per questo confronto.",
+                       "The summary contains no finite log₁₀(CPI) for this comparison.")
+        return result("nonassessable", t("CPI NON CALCOLABILE", "CPI NOT CALCULABLE"), reason)
+    if guide_note:
+        return result("nonassessable", unavailable, guide_note, note=guide_note)
+    if guides is None or None in counts:
+        return result("nonassessable", unavailable, t("L’archivio non fornisce le soglie o il numero di siti necessari alla classificazione.",
+                                                      "The archive lacks the thresholds or site counts required for classification."))
     lower, upper = guides
-    if estimate < lower:
-        position = "below"
-    elif estimate == lower:
-        position = "at_lower"
-    elif estimate < upper:
-        position = "between"
-    elif estimate == upper:
-        position = "at_upper"
-    else:
-        position = "above"
-    return {"position": position, "lower": str(lower), "upper": str(upper)}
+    if prenatal and log_key == "CPI_medianFF" and any(abs(estimate - limit) <= Decimal("0.0005") for limit in guides):
+        # A previous release published only three decimal places in the summary.
+        exact = _archived_median_log(run, curve, language)
+        # Legacy write.table() serialized curve doubles to 15 significant digits.
+        # A printed value on a bound is not evidence that the underlying double was equal.
+        if (exact is None or abs(exact - estimate) > Decimal("0.0005")
+                or any(abs(exact - limit) <= Decimal(5).scaleb(exact.adjusted() - 15) for limit in guides)):
+            reason = t("Il valore archiviato è arrotondato a tre decimali. I dati conservati non distinguono con sufficiente precisione il risultato dal limite. Per classificarlo occorre rieseguire l’analisi.",
+                       "The archived value is rounded to three decimal places. The available precision cannot resolve the result at the threshold. Rerun the analysis to classify it.")
+            return result("nonassessable", unavailable, reason, note=reason)
+        estimate = exact
+    position = ("below" if estimate < lower else "at_lower" if estimate == lower else
+                "between" if estimate < upper else "at_upper" if estimate == upper else "above")
+    band = {"position": position, "lower": str(lower), "upper": str(upper), "log_value": str(estimate)}
+    # Custom bounds on the same side of zero must never reverse the direction of the likelihood ratio.
+    if position == "above" and estimate > 0:
+        return result("favorable", t("ATTRIBUZIONE DI PATERNITÀ", "PATERNITY ATTRIBUTION"),
+                      t("Il confronto genetico favorisce l’ipotesi che il presunto padre sia il padre biologico.",
+                        "The genetic comparison favors the hypothesis that the alleged father is the biological father."), band=band)
+    if position == "below" and estimate < 0:
+        return result("unfavorable", t("ESCLUSIONE DI PATERNITÀ", "PATERNITY EXCLUSION"),
+                      t("Il confronto genetico sfavorisce l’ipotesi che il presunto padre sia il padre biologico.",
+                        "The genetic comparison weighs against the hypothesis that the alleged father is the biological father."), band=band)
+    return result("inconclusive", t("INCONCLUSIVO", "INCONCLUSIVE"),
+                  t("Il confronto genetico non permette di confermare o escludere la paternità con le soglie adottate.",
+                    "The genetic comparison neither establishes nor excludes paternity under the selected thresholds."), band=band)
 
 
 def _read_count(value):
@@ -382,43 +464,29 @@ def _json(path: Path, max_bytes=_MAX_JSON, *, parse_float=float, expected_sha256
     return value
 
 
-def _lines(stream):
-    while line := stream.readline(_MAX_LINE + 1):
-        if len(line) > _MAX_LINE:
-            raise ValueError("Una riga del risultato supera il limite di lettura.")
-        yield line
+def _archived_median_log(run, curve, language):
+    """Read the recorded median iteration from the same curve bytes that are verified."""
+    if not curve or "median_fetal_reads" not in curve or not curve.get("recorded_sha256"):
+        return None
+    path = _scoped(run, curve["relative_path"], file=True)
+    message = f"{path.name}: " + _translation(("La curva è cambiata dopo la verifica dell’esperimento.",
+                                              "The curve has changed since the experiment was verified."), language)
+    with open_table(path, digest=curve["recorded_sha256"], mismatch=message) as (columns, records):
+        points = (dict(zip(columns, cells)) for cells in records)
+        selected = next((point for point in points
+                         if _read_count(point.get("Iteration")) == curve["median_fetal_reads"]), {})
+    return _finite_log(selected.get("log_CPI"))
 
 
-def _rows(path: Path) -> Iterator[dict]:
-    """Stream native cells with bounded individual rows and exact decimal strings."""
-    try:
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            reader = csv.DictReader(_lines(stream), delimiter="," if path.suffix.lower() == ".csv" else "\t", strict=True)
-            columns = reader.fieldnames or []
-            if not columns or len(columns) != len(set(columns)) or any(not c for c in columns):
-                raise ValueError("La tabella ha colonne mancanti o duplicate.")
-            for number, row in enumerate(reader, 2):
-                if None in row or any(value is None for value in row.values()):
-                    raise ValueError(f"La riga {number} della tabella non è completa.")
-                yield row
-    except (UnicodeError, csv.Error) as exc:
-        raise ValueError("Il formato della tabella non è leggibile.") from exc
-
-
-def _columns(path: Path) -> list[str]:
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        try:
-            row = next(csv.reader(_lines(stream), delimiter="," if path.suffix.lower() == ".csv" else "\t", strict=True), [])
-        except (csv.Error, UnicodeError) as exc:
-            raise ValueError("Le colonne della tabella non sono leggibili.") from exc
-    if not row or len(row) != len(set(row)) or any(not c for c in row):
-        raise ValueError("La tabella ha colonne mancanti o duplicate.")
-    return row
+def _summary_rows(path, expected_digest, language):
+    message = _translation(("Il riepilogo è cambiato dopo la verifica dell’esperimento.",
+                            "The summary has changed since the experiment was verified."), language)
+    with open_table(path, digest=expected_digest, mismatch=message) as (columns, records):
+        return [dict(zip(columns, fields)) for fields in islice(records, _MAX_SUMMARY + 1)]
 
 
 def _signature(path):
-    value = path.stat()
-    return value.st_size, value.st_mtime_ns, value.st_ino
+    return stat_signature(path.stat())
 
 
 def _file_kind(path):
@@ -432,6 +500,7 @@ def _file_label_it(name):
     if name in {"output_AllGenotypes.txt", "SNPcall_AllGenotypes.txt", "merged_genotypes.tsv"}:
         return "Matrice dei genotipi"
     fixed = {"Fetal_sex_summary.txt": "Riepilogo del sesso fetale",
+             "CPI_frequency_numeric_limits.tsv": "Frequenze sotto il limite numerico",
              "Autosomal_informative_sites.txt": "Siti autosomici informativi",
              "X_informative_sites.txt": "Siti X informativi", "Y_sites.txt": "Siti del cromosoma Y",
              "contamination_summary.txt": "Riepilogo della contaminazione", "Summary_FetalFraction_CPI.csv": "Frazione fetale e CPI",
@@ -450,6 +519,14 @@ def _file_label_it(name):
             return label
     if name.startswith("contamination_"):
         return "Contaminazione per sito"
+    if name == "CPI_excluded_non_autosomal.tsv":
+        return "Siti non autosomici esclusi dal CPI"
+    if name == "CPI_excluded_X.tsv":
+        return "Siti del cromosoma X esclusi dal CPI"
+    if name.endswith("_numeric_exclusions.tsv"):
+        return "Contributi al CPI esclusi per limite numerico"
+    if name.endswith("_HET_child_sites.txt"):
+        return "Siti con feto presunto eterozigote"
     if name.endswith("_HOM_child_sites.txt"):
         return "Siti con feto presunto omozigote"
     if name.endswith("_CPI_iterations.csv"):
@@ -472,6 +549,9 @@ def _file_label(name, language="it"):
         "Riepilogo della contaminazione": "Contamination summary", "Frazione fetale e CPI": "Fetal fraction and CPI",
         "Riepilogo CPI postnatale": "Postnatal CPI summary", "Impostazioni scientifiche": "Scientific settings",
         "Tempo e memoria": "Time and memory", "Genotipi non assegnati": "Unassigned genotypes",
+        "Siti non autosomici esclusi dal CPI": "Non-autosomal sites excluded from CPI",
+        "Siti del cromosoma X esclusi dal CPI": "Chromosome X sites excluded from CPI",
+        "Siti con feto presunto eterozigote": "Presumed heterozygous fetal sites",
         "Siti con feto presunto omozigote": "Presumed homozygous fetal sites",
         "Contributi al CPI per soglia": "CPI contributions by threshold",
         "Tutti i grafici di paternità": "All paternity plots", "Provenienza dell’esperimento": "Experiment provenance",
@@ -482,6 +562,8 @@ def _file_label(name, language="it"):
         "Distribuzione delle letture REF": "REF read distribution", "Distribuzione delle altre letture": "Other-read distribution",
         "Loci con genotipo assegnato in comune fra campioni": "Shared loci with assigned genotypes", "Contaminazione per sito": "Per-site contamination",
         "Siti inclusi ed esclusi": "Included and excluded sites", "Valori della curva": "Curve values",
+        "Frequenze sotto il limite numerico": "Frequencies below the numeric range",
+        "Contributi al CPI esclusi per limite numerico": "CPI contributions excluded due to a numeric limit",
         "Grafico di paternità": "Paternity plot",
     }
     return english.get(label, label) if language == "en" else label
@@ -512,6 +594,31 @@ def _run_name(gui, metadata, run_id):
     return name if isinstance(name, str) else run_id
 
 
+def _archived_error(metadata):
+    """Recover a missing message key only from the matching terminal command of older runs."""
+    error = metadata.get("error")
+    if not isinstance(error, dict) or "code" in error:
+        return error
+    status = metadata.get("status")
+    if status == "interrupted" and error.get("type") == "KeyboardInterrupt":
+        return {**error, "code": "interrupted"}
+    commands = metadata.get("commands")
+    if not isinstance(commands, list) or not commands or not isinstance(commands[-1], dict):
+        return error
+    last = commands[-1]
+    diagnostics = last.get("container_diagnostics")
+    diagnosis = diagnostics.get("diagnosis") if isinstance(diagnostics, dict) else None
+    if (not isinstance(diagnosis, dict) or last.get("status") != status
+            or type(last.get("returncode")) is not int or not last["returncode"]):
+        return error
+    kind = diagnosis.get("kind")
+    if (status == "interrupted" and error.get("type") == "RuntimeInterruptedError" and kind == "lima_vm_stopped"
+            or status == "failed" and error.get("type") == "RuntimeExecutionError"
+            and kind in ("oom_confirmed", "cgroup_oom_kill", "sigkill_unconfirmed", "lima_execution_unverified", "failed")):
+        return {**error, "code": kind}
+    return error
+
+
 def _gui_metadata(run):
     try:
         path = _scoped(run, "gui.json")
@@ -522,6 +629,15 @@ def _gui_metadata(run):
     except (OSError, ValueError):
         pass
     return {}
+
+
+def _fetal_marker_label(regions):
+    if regions is None:
+        return "DNP+SNP"  # Historical runs used autosomal/X DNPs and Y SNPs.
+    if (not isinstance(regions, dict) or set(regions) != {"autosomes", "x", "y"}
+            or any(marker not in ("DNP", "SNP") for marker in regions.values())):
+        raise ValueError("Tipi di marcatori regionali del sesso fetale non validi")
+    return "+".join(sorted(set(regions.values())))
 
 
 def _observed_steps(run, metadata):
@@ -535,7 +651,7 @@ def _observed_steps(run, metadata):
         if step["workflow"] in {"dnp-call", "snp-call"}:
             marker = "DNP" if step["workflow"] == "dnp-call" else "SNP"
         if step["workflow"] == "fetal-sex":
-            marker = "DNP+SNP"
+            marker = _fetal_marker_label(step.get("region_markers"))
         elif marker not in {"DNP", "SNP"}:
             marker = "DNP"  # Legacy preset workflows only consume DNP tables.
         steps.append({"id": step["id"], "module": step["workflow"], "marker": marker,
@@ -548,26 +664,148 @@ def _marker_types(marker):
     return ("DNP", "SNP") if marker == "DNP+SNP" else (marker,)
 
 
+def _contamination_families(context, step, families):
+    """Use the declared family even if its CPI step failed or has not yet run."""
+    parameters = context["parameters"]
+    if context["metadata"].get("workflow") == "analysis":
+        # _observed_steps already checked this plan against the recorded samples.
+        inputs = next(s["inputs"] for s in parameters["plan"]["steps"] if s["id"] == step["id"])
+        key = "pairs" if step["module"] == "cpi" else "trios"
+        return [{"id": f["id"], **{role: ref["sample"] for role, ref in f.items() if role != "id"}}
+                for f in inputs[key]]
+    pairs = parameters.get("pair_mapping")
+    if step["module"] == "cpi" and isinstance(pairs, list):
+        return [{"id": pair.get("pair_id"), "father": pair.get("father_sample_id")}
+                for pair in pairs if isinstance(pair, dict)]
+    # Older preset archives can retain the family mapping only in the CPI outputs.
+    return [family for family in families if family["step_id"] == step["id"]]
+
+
+def _scope_contamination(group, context, families, native_samples, language):
+    family_steps = [step for step in context["steps"] if step["module"] in {"cpi", "cpin"}
+                    and step["marker"] == group["marker"]]
+    if not family_steps:
+        return
+
+    # A native row label is local to the contamination step. Only the recorded
+    # table-to-sample mapping can link it to a relative in another step.
+    by_sample = {}
+    incomplete = False
+    for entry in group["entries"]:
+        sample = native_samples.get((entry["step_id"], entry["row"].get("individuo")))
+        if sample is None:
+            incomplete = True
+            continue
+        by_sample.setdefault(sample, {}).setdefault(entry["step_id"], []).append(entry)
+
+    selected = []
+    role_labels = {"mother": ("Madre", "Mother"), "father": ("Padre", "Father"), "child": ("Figlio/a", "Child")}
+    for step in sorted(family_steps, key=lambda step: step["module"]):
+        module = step["module"]
+        assignments = _contamination_families(context, step, families)
+        if not assignments:
+            incomplete = True
+        roles = ("father",) if module == "cpi" else ("mother", "father", "child")
+        for family in assignments:
+            family_id = family.get("id")
+            for role in roles:
+                sample = family.get(role)
+                if (not isinstance(family_id, str) or not family_id or not isinstance(sample, str)
+                        or sample not in by_sample):
+                    incomplete = True
+                    continue
+                scope = {"module": module, "step_id": step["id"], "id": family_id, "role": role}
+                label = " · ".join((_translation(MODULE_LABELS[module], language), family_id,
+                                    _translation(role_labels[role], language)))
+                for matches in by_sample[sample].values():
+                    if len(matches) != 1:
+                        incomplete = True
+                        continue
+                    entry = matches[0]
+                    selected.append({**entry, "family_context": scope, "family_context_label": label,
+                                     "label": f"{label} · {entry['sample_label']}"})
+    if incomplete:
+        group["warnings"].append(_translation((
+            "Per alcuni campioni non è disponibile un risultato di contaminazione associabile con certezza "
+            "al ruolo familiare. Controllare le tabelle originali.",
+            "Some contamination results or family assignments are unavailable or ambiguous. "
+            "Check the original tables."), language))
+    group["entries"] = selected
+
+
 def _standalone_marker(metadata):
-    if metadata.get("workflow") == "fetal-sex":
-        return "DNP+SNP"
     parameters = metadata.get("parameters")
+    if metadata.get("workflow") == "fetal-sex":
+        fetal = parameters.get("fetal_sex") if isinstance(parameters, dict) else None
+        return _fetal_marker_label(fetal.get("region_markers") if isinstance(fetal, dict) else None)
     default = "SNP" if metadata.get("workflow") == "snp-call" else "DNP"
     return parameters.get("marker_type", default) if isinstance(parameters, dict) else default
+
+
+def _dnp_worker_reductions(run, step_id, requested, acquisition):
+    """Compare explicit phase overrides with recorded assignments for this step."""
+    if not isinstance(requested, dict):
+        return []
+    work = f"output/workflow/steps/{step_id}/work" if step_id else "work"
+    reductions = []
+    for phase, option in (("pileup", "dnp_pileup_workers"), ("r", "dnp_r_workers")):
+        limit = requested.get(option)
+        if type(limit) is not int or limit < 2:
+            continue
+        if phase == "pileup":
+            if not acquisition or "workers" not in acquisition:
+                continue
+            assigned = acquisition["workers"]
+            if assigned >= limit:
+                continue
+            planned = acquisition["planned_workers"]
+            fallback = assigned < planned
+            reason = acquisition.get("reason") if fallback else None
+            try:
+                budget = read_run_metadata(run, work + "/dnp-acquisition-budget.json", max_bytes=65536)
+            except (OSError, ValueError):
+                budget = {}
+            if not fallback and budget.get("interface") == "newpat-parallel-v1" and budget.get("workers") == assigned:
+                reason = "task-count" if budget.get("tasks") == assigned else budget.get("reason")
+            entry = {"phase": phase, "requested": limit, "assigned": assigned, "planned": planned}
+        else:
+            try:
+                blocks = read_run_metadata(run, work + "/dnp-blocks.json")
+            except (OSError, ValueError):
+                continue
+            assigned, tasks = blocks.get("workers"), blocks.get("task_count")
+            if (blocks.get("schema_version") != 1 or blocks.get("status") != "succeeded"
+                    or blocks.get("scheduling_strategy") != "global-sample-blocks"
+                    or type(assigned) is not int or not 1 <= assigned < limit
+                    or type(tasks) is not int or assigned > tasks):
+                continue
+            reason = "task-count" if assigned == tasks else None
+            entry = {"phase": phase, "requested": limit, "assigned": assigned}
+        if not reason and requested.get("execution_mode") == "serial" and assigned == 1:
+            reason = "requested-serial"
+        if not reason and requested.get("max_workers") == assigned:
+            reason = "global-cap"
+        entry["reason"] = reason if isinstance(reason, str) and len(reason) <= 80 else None
+        if step_id:
+            entry["step_id"] = step_id
+        reductions.append(entry)
+    return reductions
 
 
 class ResultsStore:
     """Scope every read to a configured local archive, never a frontend path."""
 
     def __init__(self, results_root: Path | str, *, language="it", registry_path: Path | str | None = None,
-                 status_observer=None):
+                 status_observer=None, data_dir: Path | None = None):
         self.root = Path(results_root).expanduser().resolve()
         self.language = "en" if language == "en" else "it"
         self.registry_path = Path(registry_path).expanduser().absolute() if registry_path else self.root / "gui-imports.json"
         self._stats_cache: dict[tuple, dict] = {}
+        self._table_indexes = PageIndexCache()
         self._archive_cache: dict[str, _ArchiveEntry] = {}
         self._archive_lock = threading.Lock()
         self.status_observer = status_observer
+        self.receipts = receipt_database(data_dir) if data_dir is not None else None
         self._lock = threading.RLock()
 
     def _run(self, run_id: str, imports=None) -> Path:
@@ -586,12 +824,15 @@ class ResultsStore:
         _scoped(path, "run.json", file=True)
         return path
 
+    # Existing indented archives may exceed the writer limit but fit compactly.
+    _REGISTRY_BYTES = 4 * 1024 * 1024
+
     def _registry(self) -> dict:
         if not self.registry_path.is_file():
             return {"schema_version": 1, "imports": {}, "hidden": []}
         if _is_link(self.registry_path):
             raise ValueError("Il registro degli esperimenti non può essere un collegamento.")
-        value = _json(self.registry_path, max_bytes=4 * 1024 * 1024)
+        value = _json(self.registry_path, max_bytes=2 * self._REGISTRY_BYTES)
         entries = value.get("imports")
         if value.get("schema_version") != 1 or not isinstance(entries, dict) or any(
             not isinstance(k, str) or not re.fullmatch(r"imported-[a-f0-9]{32}", k) or not isinstance(v, str)
@@ -613,8 +854,11 @@ class ResultsStore:
         fd, temporary = tempfile.mkstemp(prefix=".gui-imports-", suffix=".json", dir=self.registry_path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump(value, stream, ensure_ascii=False, indent=2)
+                json.dump(value, stream, ensure_ascii=False, separators=(",", ":"))
                 stream.write("\n")
+            if Path(temporary).stat().st_size > self._REGISTRY_BYTES:
+                raise ValueError("Il registro degli esperimenti supera la dimensione consentita. "
+                                 "La versione precedente è stata conservata.")
             os.replace(temporary, self.registry_path)
         finally:
             Path(temporary).unlink(missing_ok=True)
@@ -1054,11 +1298,15 @@ class ResultsStore:
                         record = {k: v for k, v in info.items() if k in {"module", "marker", "step_id", "sample_id", "family_id", "native_family", "native_name", "analysis", "cutoff"}}
                         support = value.get("prenatal_support")
                         if isinstance(support, dict):
+                            threshold = support.get("median_fetal_reads")
+                            if type(threshold) is int and threshold >= 0:
+                                record["median_fetal_reads"] = threshold
                             used = support.get("paternal_used_at_median")
                             if type(used) is int and used >= 0:
                                 record["paternal_used_at_median"] = used
-                        if isinstance(value.get("sha256"), str):
-                            record["recorded_sha256"] = value["sha256"]
+                        if "sha256" in value:
+                            # A malformed fingerprint is distinct from an old record without one.
+                            record["recorded_sha256"] = value["sha256"] if isinstance(value["sha256"], str) else ""
                         index[relative] = {**index.get(relative, {}), **record}
             for key, item in value.items():
                 if key not in {"source", "request", "command", "script_sha256"}:
@@ -1068,29 +1316,114 @@ class ResultsStore:
             visit(document, prefix, inherited)
         return index, families
 
+    def _integrity_warnings(self, context, status):
+        run = context["run"]
+        sealed, failure = check_receipt(self.receipts, run, context["metadata"])
+        if not sealed:
+            return []
+        if failure == "receipt" and status in {"preparing", "running"}:
+            message = _translation((
+                "Analisi in corso. Il referto sarà disponibile dopo la verifica finale dei risultati.",
+                "Analysis in progress. Reports become available after the final result verification.",
+            ), self.language)
+            return [{"code": "archive.integrity", "pending": True, "message": message}]
+
+        def error(name, step_id=None):
+            message = _translation((
+                f"Integrità non verificata ({name}). Referto bloccato. Riaprire l’originale verificato o rieseguire l’analisi.",
+                f"Integrity verification failed ({name}). Report blocked. Reopen the verified original or rerun the analysis.",
+            ), self.language)
+            return {"code": "archive.integrity", "step_id": step_id, "message": message}
+
+        if failure or not context["documents"]:
+            return [error(failure or "inventory")]
+        warnings = []
+        observed = set()
+
+        def verify(value, prefix, step_id):
+            if isinstance(value, list):
+                for item in value:
+                    verify(item, prefix, step_id)
+            elif isinstance(value, dict):
+                if "workflow" in value and isinstance(value.get("id"), str):
+                    step_id = value["id"]
+                path = value.get("path")
+                if isinstance(path, str) and "sha256" in value:
+                    relative = prefix + path
+                    if relative.startswith("output/") and not PurePosixPath(path).is_absolute():
+                        digest = value["sha256"]
+                        key = (relative, str(digest))
+                        if key not in observed:
+                            observed.add(key)
+                            try:
+                                source = _scoped(run, relative, file=True)
+                                with source.open("rb") as stream:
+                                    matches = hashlib.file_digest(stream, "sha256").hexdigest() == digest
+                            except (OSError, ValueError):
+                                matches = False
+                            if not matches:
+                                warnings.append(error(relative, step_id))
+                for item in value.values():
+                    if isinstance(item, (list, dict)):
+                        verify(item, prefix, step_id)
+
+        for document, prefix, standalone in context["documents"]:
+            if standalone:
+                verify(document.get("artifacts", {}), prefix, standalone["id"])
+            else:
+                for step in document.get("steps", []):
+                    verify(step.get("artifacts", {}), prefix, step["id"])
+                verify(document.get("snp_summary", []), prefix, None)
+                verify(document.get("presentation", {}), prefix, None)
+        if not observed:
+            warnings.append(error("inventory"))
+        return warnings
+
     def metadata(self, run_id) -> dict:
         """Validated original metadata for rebuilding a plan; never frontend paths."""
         return self._metadata(run_id)[1]
 
+    def phase_resources(self, run_id) -> dict:
+        return phase_resource_summary(*self._metadata(run_id))
+
     def get_run(self, run_id) -> dict:
         context = self._context(run_id)
         record = self._run_record(run_id, context)
+        record["integrity_required"] = context["metadata"].get("result_receipt") == 1
+        record["warnings"].extend(self._integrity_warnings(context, record["status"]))
+        # Read applied selections from the engine inventory covered by the local receipt.
+        if record["integrity_required"] and not any(w.get("code") == "archive.integrity" for w in record["warnings"]):
+            reviews = {step["id"]: step["locus_reviews"] for document, _, _ in context["documents"]
+                       for step in document.get("steps", []) if step.get("status") == "succeeded" and step.get("locus_reviews")}
+            if reviews:
+                record["locus_reviews"] = reviews
         _, families = self._artifact_index(context)
         settings = []
+        dnp_acquisitions = []
+        dnp_worker_reductions = []
+        execution = context["gui"].get("execution", context["metadata"].get("execution_options"))
+        admission = context["metadata"].get("concurrent_execution")
+        if isinstance(admission, dict) and admission:
+            execution = context["metadata"].get("execution_options", execution)
+        requested = admission.get("requested_options", execution) if isinstance(admission, dict) else execution
         for step in context["steps"]:
+            if step["module"] == "dnp-call":
+                step_id = None if step["output_prefix"] == "output/" else step["id"]
+                decision = read_dnp_access(context["run"], step_id)
+                if decision is not None:
+                    dnp_acquisitions.append(decision)
+                dnp_worker_reductions.extend(_dnp_worker_reductions(context["run"], step_id, requested, decision))
             try:
                 path = _scoped(context["run"], step["output_prefix"] + "scientific-settings.json")
                 if path.is_file():
                     settings.append({"step_id": step["id"], "module": step["module"], "marker": step["marker"], "document": _json(path)})
             except (OSError, ValueError) as exc:
                 record["warnings"].append({"code": "archive.settings", "message": str(exc)})
-        execution = context["gui"].get("execution", context["metadata"].get("execution_options"))
-        if context["metadata"].get("concurrent_execution"):
-            execution = context["metadata"].get("execution_options", execution)
         record.update(steps=context["steps"], families=families, settings=settings,
+                      dnp_acquisitions=dnp_acquisitions, dnp_worker_reductions=dnp_worker_reductions,
                       draft=context["gui"].get("draft"), execution=execution,
                       configuration_source="gui" if context["gui"].get("draft") else "run",
-                      recorded_parameters=context["parameters"], error=context["metadata"].get("error"))
+                      recorded_parameters=context["parameters"], error=_archived_error(context["metadata"]))
         return record
 
     def _file_descriptors(self, run_id, context=None, *, artifact_index=None):
@@ -1107,7 +1440,7 @@ class ResultsStore:
                                         and name not in {"work", "inputs", "parallel", "__pycache__"})
                 for name in sorted(files):
                     path = current / name
-                    if _is_link(path) or not stat.S_ISREG(path.stat().st_mode):
+                    if _is_link(path) or not path.is_file():
                         continue
                     paths.append(path)
         # Standalone runs keep artifact identities and quality warnings here;
@@ -1144,7 +1477,10 @@ class ResultsStore:
             sample = info.get("sample_id")
             family = next((f for f in families if f["id"] == info.get("family_id") and f.get("step_id") == info.get("step_id")), None)
             display = samples.get(sample, {}).get("label", sample)
-            size = path.stat().st_size
+            try:
+                size = path.stat().st_size
+            except FileNotFoundError:
+                continue
             descriptors.append({"id": hashlib.sha256(relative.encode("utf-8")).hexdigest()[:32],
                                 "relative_path": relative, "name": path.name, "kind": _file_kind(path),
                                 "label": _file_label(path.name, self.language), "size_bytes": size,
@@ -1186,7 +1522,7 @@ class ResultsStore:
             if entry["canonical"] and eligible(entry, entry["name"]):
                 path = _scoped(context["run"], entry["relative_path"], file=True)
                 self.verify_count_table(path, entry.get("recorded_sha256"))
-                yield entry["marker"], entry["sample_id"], path
+                yield entry, path
 
     def require_count_table(self, path):
         if not path.is_file():
@@ -1202,7 +1538,7 @@ class ResultsStore:
             with path.open("rb") as stream:
                 changed = hashlib.file_digest(stream, "sha256").hexdigest() != digest
         if changed:
-            raise ValueError(_translation((
+            raise _TableChanged(_translation((
                 f"La tabella dei conteggi {path.name} è cambiata dopo la verifica dell’esperimento.",
                 f"The count table {path.name} has changed since the experiment was verified."
             ), self.language))
@@ -1228,35 +1564,47 @@ class ResultsStore:
     def file_info(self, run_id, file_id) -> dict:
         return self._file(run_id, file_id)[1]
 
+    def report_table(self, run_id, descriptor, *, limit, require_digest, curve=False):
+        """Read the file and digest selected for this report, including on an early preview."""
+        digest = descriptor.get("recorded_sha256")
+        if require_digest and not digest:
+            raise ValidationError(_translation((
+                f"Manca l’impronta verificata per {descriptor['name']}. Riapri i risultati.",
+                f"The verified digest for {descriptor['name']} is missing. Reopen the results."), self.language))
+        unavailable = _translation((f"Il file verificato {descriptor['name']} non è disponibile. Riapri i risultati.",
+                                    f"The verified file {descriptor['name']} is unavailable. Reopen the results."), self.language)
+        try:
+            path = _scoped(self._run(run_id), descriptor["relative_path"], file=True)
+        except (OSError, ValueError) as exc:
+            if require_digest:
+                raise ValidationError(unavailable) from exc
+            raise
+        try:
+            if curve:
+                return self._curve(path, descriptor, digest=digest)
+            return self._table_page(run_id, path, descriptor, 0, limit, "", {}, verify=True)
+        except (_TableChanged, OSError) as exc:
+            if require_digest:
+                raise ValidationError(str(exc) if isinstance(exc, _TableChanged) else unavailable) from exc
+            raise
+
     def table(self, run_id, file_id, offset=0, limit=100, query="", filters=None) -> dict:
         self._page(offset, limit)
         path, descriptor = self._file(run_id, file_id)
+        return self._table_page(run_id, path, descriptor, offset, limit, query, filters)
+
+    def _table_page(self, run_id, path, descriptor, offset, limit, query, filters, *, verify=False):
         if descriptor["kind"] != "table":
             raise ValueError("Il risultato selezionato non è una tabella.")
         if not isinstance(query, str) or len(query) > 1000 or not isinstance(filters or {}, dict):
             raise ValueError("Filtri della tabella non validi.")
-        filters = filters or {}
-        columns = _columns(path)
-        if any(k not in columns or not isinstance(v, (str, list)) or isinstance(v, list) and
-               (len(v) > 100 or any(not isinstance(x, str) for x in v)) for k, v in filters.items()):
-            raise ValueError("Filtro su una colonna non disponibile.")
-        snapshot = _signature(path)
-        total = matched = 0
-        result = []
-        row_numbers = []
-        needle = query.casefold()
-        for row in _rows(path):
-            total += 1
-            if needle and not any(needle in value.casefold() for value in row.values()):
-                continue
-            if any(row[key] not in value if isinstance(value, list) else row[key] != value for key, value in filters.items()):
-                continue
-            if offset <= matched < offset + limit:
-                result.append(row)
-                row_numbers.append(total - 1)
-            matched += 1
-        if snapshot != _signature(path):
-            raise ValueError("Il risultato è cambiato durante la lettura. Aggiorna la pagina.")
+        mismatch = _translation((f"La tabella {path.name} è cambiata dopo la verifica dell’esperimento.",
+                                 f"The table {path.name} has changed since the experiment was verified."), self.language)
+        changed = _translation(("Il risultato è cambiato durante la lettura. Aggiorna la pagina.",
+                                "The result changed while reading. Refresh the page."), self.language)
+        columns, result, row_numbers, total, matched = read_table_page(
+            path, offset, limit, query, filters or {}, indexes=self._table_indexes, verify=verify,
+            recorded_digest=descriptor.get("recorded_sha256"), mismatch=mismatch, changed=changed)
         context = self._context(run_id)
         sample_labels = {s["id"]: s["label"] for s in context["samples"]}
         artifact_index, _ = self._artifact_index(context)
@@ -1277,6 +1625,9 @@ class ResultsStore:
         page. Larger curves remain available through the table and original PDF.
         """
         path, descriptor = self._file(run_id, file_id)
+        return self._curve(path, descriptor)
+
+    def _curve(self, path, descriptor, *, digest=None):
         module = descriptor.get("module")
         if (descriptor["kind"] != "table" or not descriptor["canonical"] or
                 module not in {"cpi", "cpin"} or
@@ -1288,22 +1639,27 @@ class ResultsStore:
             "The curve exceeds the interactive chart limit. Open the full table or original PDF."), self.language)
         snapshot = _signature(path)
         if snapshot[0] > _MAX_CURVE_BYTES:
+            if digest is not None:
+                self.verify_count_table(path, digest)
             raise ValueError(too_large)
-        columns = _columns(path)
         x_key, y_key, through_key = (("Iteration", "log_CPI", None) if module == "cpi" else
                                      ("Min_child_reads", "Log10_CPI", "Through_min_child_reads"))
-        if not {x_key, y_key, *([through_key] if through_key else [])}.issubset(columns):
-            raise ValueError(_translation(("La tabella non contiene le colonne richieste dalla curva.",
-                                           "The table does not contain the required curve columns."), self.language))
-        rows, size = [], sum(len(column.encode("utf-8")) for column in columns)
-        for row in _rows(path):
-            size += sum(len(value.encode("utf-8")) for value in row.values())
-            if len(rows) >= _MAX_CURVE_ROWS or size > _MAX_CURVE_BYTES:
-                raise ValueError(too_large)
-            rows.append(row)
+        message = _translation((f"La curva {path.name} è cambiata dopo la verifica dell’esperimento.",
+                                f"The curve {path.name} has changed since the experiment was verified."), self.language)
+        rows = []
+        with open_table(path, digest=digest, mismatch=message) as (columns, records):
+            if not {x_key, y_key, *([through_key] if through_key else [])}.issubset(columns):
+                raise ValueError(_translation(("La tabella non contiene le colonne richieste dalla curva.",
+                                               "The table does not contain the required curve columns."), self.language))
+            size = sum(len(column.encode("utf-8")) for column in columns)
+            for fields in records:
+                size += sum(len(value.encode("utf-8")) for value in fields)
+                if len(rows) >= _MAX_CURVE_ROWS or size > _MAX_CURVE_BYTES:
+                    raise ValueError(too_large)
+                rows.append(dict(zip(columns, fields)))
         if snapshot != _signature(path):
-            raise ValueError(_translation(("La curva è cambiata durante la lettura. Aggiorna la pagina.",
-                                           "The curve changed while reading. Refresh the page."), self.language))
+            raise _TableChanged(_translation(("La curva è cambiata durante la lettura. Aggiorna la pagina.",
+                                              "The curve changed while reading. Refresh the page."), self.language))
         return {"file": descriptor,
                 "columns": [column_description(key, language=self.language, headers=columns) for key in columns],
                 "rows": rows, "row_numbers": list(range(len(rows))), "total": len(rows), "matched": len(rows),
@@ -1324,6 +1680,10 @@ class ResultsStore:
         value = row.get(key)
         metric = self._metric(key, value, headers=row)
         if not metric["available"]:
+            return metric
+        if key in {"Marker_autosomes", "Marker_x", "Marker_y"}:
+            if value not in {"SNP", "DNP"}:
+                metric.update(value=None, available=False)
             return metric
         if key == "Fetal_sex":
             if value not in metric["values"]:
@@ -1357,29 +1717,37 @@ class ResultsStore:
             metric.update(value=None, available=False)
         return metric
 
-    def _calling_stats(self, path):
+    def _calling_stats(self, path, digest=None):
         signature = _signature(path)
-        key = (str(path), signature)
+        key = (str(path), signature, digest)
         with self._lock:
-            if key in self._stats_cache:
-                return dict(self._stats_cache[key])
+            cached = self._stats_cache.get(key)
+        if cached is not None:
+            if digest is not None:
+                self.verify_count_table(path, digest)
+            return dict(cached)
         count = reads = missing_counts = 0
         counts = Counter()
-        recognized = "GT" in _columns(path)
-        for row in _rows(path):
-            count += 1
-            genotype = row.get("GT")
-            if genotype in {"0/0", "0/1", "1/1"}:
-                counts[genotype] += 1
-            elif genotype in MISSING:
-                counts["unassigned"] += 1
-            else:
-                recognized = False
-            n = _read_count(row.get("total_count"))
-            if n is not None:
-                reads += n
-            else:
-                missing_counts += 1
+        message = f"{path.name}: " + _translation(("La tabella dei genotipi è cambiata dopo la verifica dell’esperimento.",
+                                                   "The genotype table has changed since the experiment was verified."), self.language)
+        with open_table(path, digest=digest, mismatch=message) as (columns, records):
+            recognized = "GT" in columns
+            genotype_column = columns.index("GT") if recognized else None
+            depth_column = columns.index("total_count") if "total_count" in columns else None
+            for fields in records:
+                count += 1
+                genotype = fields[genotype_column] if genotype_column is not None else None
+                if genotype in {"0/0", "0/1", "1/1"}:
+                    counts[genotype] += 1
+                elif genotype in MISSING:
+                    counts["unassigned"] += 1
+                else:
+                    recognized = False
+                n = _read_count(fields[depth_column]) if depth_column is not None else None
+                if n is not None:
+                    reads += n
+                else:
+                    missing_counts += 1
         if signature != _signature(path):
             raise ValueError("La tabella dei genotipi è cambiata durante la lettura.")
         result = {"site_count": count, "assigned": count - counts["unassigned"] if recognized else None,
@@ -1399,8 +1767,9 @@ class ResultsStore:
         if marker is not None and marker not in {"DNP", "SNP"}:
             raise ValueError("Marcatore dei risultati non riconosciuto.")
         context = self._context(run_id)
-        files = self._file_descriptors(run_id, context)
-        _, families = self._artifact_index(context)
+        artifact_index = self._artifact_index(context)
+        files = self._file_descriptors(run_id, context, artifact_index=artifact_index)
+        indexed, families = artifact_index
         samples = {s["id"]: s for s in context["samples"]}
         groups = {}
         step_status = {step["id"]: step["status"] for step in context["steps"]}
@@ -1421,7 +1790,8 @@ class ResultsStore:
                     if not (f["name"].startswith("full_output_") or f["name"] == "SNPcall_output.txt"):
                         continue
                     try:
-                        stats = self._calling_stats(_scoped(context["run"], f["relative_path"], file=True))
+                        stats = self._calling_stats(_scoped(context["run"], f["relative_path"], file=True),
+                                                    f.get("recorded_sha256"))
                         metrics = [self._metric(k, None if stats[k] is None else str(stats[k]))
                                    for k in ("site_count", "assigned", "unassigned", "read_observations")]
                         genotype_counts = stats["genotype_counts"]
@@ -1439,20 +1809,51 @@ class ResultsStore:
                 continue
             name = {"fetal-sex": "Fetal_sex_summary.txt", "contamination": "contamination_summary.txt", "cpi": "Summary_FetalFraction_CPI.csv", "cpin": "Summary_Postnatal_CPI.txt"}[key[0]]
             prefixes = {step["id"]: step["output_prefix"] for step in group["steps"]}
-            guides = {f["step_id"]: _cpi_guides(context["run"], f, key[0]) for f in relevant
-                      if key[0] in {"cpi", "cpin"} and f.get("step_id") in prefixes and step_status[f["step_id"]] == "succeeded"
-                      and f["relative_path"] == prefixes[f["step_id"]] + "scientific-settings.json"}
-            for summary in (f for f in relevant if f.get("step_id") in prefixes
-                            and f["relative_path"] == prefixes[f["step_id"]] + name):
+            settings_files = {f["step_id"]: f for f in relevant if f.get("step_id") in prefixes
+                              and f["relative_path"] == prefixes[f["step_id"]] + "scientific-settings.json"}
+            summaries = {f["step_id"]: f for f in relevant if f.get("step_id") in prefixes
+                         and f["relative_path"] == prefixes[f["step_id"]] + name}
+            if key[0] == "contamination":
+                native_samples = {}
+                for relative, info in indexed.items():
+                    native, sample = info.get("native_name"), info.get("sample_id")
+                    owner = info.get("step_id")
+                    if (owner in prefixes and isinstance(native, str) and isinstance(sample, str)
+                            and relative == f"{prefixes[owner]}contamination_{native}.txt"):
+                        native_samples[(owner, native)] = sample
+                site_tables = {(f["step_id"], f["native_name"]): f for f in relevant
+                               if f.get("step_id") in prefixes and isinstance(f.get("native_name"), str)
+                               and f["relative_path"] == f"{prefixes[f['step_id']]}contamination_{f['native_name']}.txt"}
+            for step_id in prefixes:
+                summary = summaries.get(step_id)
+                if summary is None:
+                    if step_status[step_id] == "succeeded":
+                        group["warnings"].append(f"{prefixes[step_id]}{name}: " + _translation((
+                            "Il riepilogo non è disponibile.", "The summary is unavailable."), self.language))
+                    continue
                 try:
                     path = _scoped(context["run"], summary["relative_path"], file=True)
-                    if key[0] == "fetal-sex" and summary.get("recorded_sha256"):
-                        self.verify_count_table(path, summary["recorded_sha256"])
-                    count = 0
-                    for count, row in enumerate(_rows(path), 1):
-                        if count > _MAX_SUMMARY:
-                            group["warnings"].append("Riepilogo limitato a 10000 righe; tutte le righe restano consultabili nella tabella originale.")
-                            break
+                    digest = summary.get("recorded_sha256")
+                    rows = _summary_rows(path, digest, self.language)
+                    group.setdefault("summary_truncated", False)
+                    if len(rows) > _MAX_SUMMARY:
+                        group["summary_truncated"] = True
+                        group["warnings"].append(_translation((
+                            "L’elenco mostra fino a 10.000 righe per tabella. Le altre righe sono consultabili nella tabella originale.",
+                            "The list shows up to 10,000 rows per table. Additional rows are available in the original table."
+                        ), self.language))
+                    if digest is None:
+                        summary["verification_note"] = _translation((
+                            "L’archivio non contiene l’impronta SHA-256 per verificare questo riepilogo.",
+                            "The archive contains no SHA-256 digest to verify this summary."
+                        ), self.language)
+                        group["warnings"].append(f"{summary['relative_path']}: {summary['verification_note']}")
+                    guides, guide_note = None, None
+                    if key[0] in {"cpi", "cpin"} and step_status[step_id] == "succeeded":
+                        guides, guide_note = _cpi_guides(context["run"], settings_files.get(step_id), key[0], self.language)
+                        if guide_note:
+                            group["warnings"].append(f"{step_id} — {guide_note}")
+                    for count, row in enumerate(islice(rows, _MAX_SUMMARY), 1):
                         entry = {"file_id": summary["id"], "row": row, "row_number": count - 1, "metrics": [],
                                  "step_id": summary.get("step_id"), "curve_file_ids": [], "plot_file_ids": []}
                         if key[0] == "fetal-sex":
@@ -1465,10 +1866,11 @@ class ResultsStore:
                                 and f["name"] in {"Autosomal_informative_sites.txt", "X_informative_sites.txt", "Y_sites.txt"}}
                             metric_keys = ["Fetal_sex", "Ratio_A", "Ratio_B", "Ratio_C",
                                            "N_A_sites", "N_X_sites", "N_Y_sites_used", "MFF_A", "MFF_X", "MFF_Y"]
+                            metric_keys.extend(k for k in ("Marker_autosomes", "Marker_x", "Marker_y") if k in row)
                         elif key[0] == "contamination":
-                            table = next((f for f in relevant if f.get("step_id") == summary.get("step_id") and
-                                          f.get("native_name") == row.get("individuo") and f["name"].startswith("contamination_") and f["name"] != name), None)
-                            sample_id = table.get("sample_id") if table else row.get("individuo")
+                            native = row.get("individuo")
+                            table = site_tables.get((step_id, native))
+                            sample_id = native_samples.get((step_id, native), native)
                             entry.update(sample_id=sample_id, sample_label=samples.get(sample_id, {}).get("label", sample_id),
                                          label=samples.get(sample_id, {}).get("label", sample_id), site_file_id=table["id"] if table else None)
                             metric_keys = ["mean_contamination", "sd_contamination", "informative_sites"]
@@ -1481,10 +1883,10 @@ class ResultsStore:
                                          label=self._family_label(family, samples) or family_id, analysis=analysis,
                                          native_family=native, cutoff=row.get("Cutoff"))
                             related = [f for f in relevant if f.get("step_id") == summary.get("step_id") and f.get("family_id") == family_id]
-                            entry["curve_file_ids"] = [f["id"] for f in related if f["kind"] == "table" and
-                                                        _CPI_CURVE_NAME.search(f["name"]) and
-                                                        (not analysis or f.get("analysis") == analysis) and
-                                                        (key[0] != "cpi" or f.get("cutoff") == row.get("Cutoff"))]
+                            curves = [f for f in related if f["kind"] == "table" and _CPI_CURVE_NAME.search(f["name"])
+                                      and (not analysis or f.get("analysis") == analysis)
+                                      and (key[0] != "cpi" or f.get("cutoff") == row.get("Cutoff"))]
+                            entry["curve_file_ids"] = [f["id"] for f in curves]
                             entry["plot_file_ids"] = [f["id"] for f in related if f["kind"] == "pdf" and
                                                        (not analysis or f.get("analysis") == analysis)]
                             sites = [f for f in related if f["name"].endswith(("_sites.tsv", "_sites.txt")) and
@@ -1519,12 +1921,26 @@ class ResultsStore:
                             "metrics": [self._summary_metric(field, row) for field in summary_keys],
                         }
                         if key[0] == "cpi" or key[0] == "cpin" and "Mismatch_probability" in row:
-                            entry["summary"]["guide_band"] = _reported_cpi_band(
-                                row, guides.get(summary.get("step_id")), key[1], key[0])
+                            if step_status[step_id] != "succeeded":
+                                entry["summary"]["guide_band"] = None
+                            else:
+                                entry["summary"].update(_cpi_result(
+                                    row, key[0], key[1], guides, guide_note, self.language, summary_note=summary.get("verification_note"),
+                                    run=context["run"], curve=curves[0] if len(curves) == 1 else None))
+                                if key[0] == "cpi":
+                                    metric = entry["summary"]["metrics"][0]
+                                    value = _finite_log(row.get("Log10_CPI_medianFF"))
+                                    band = entry["summary"]["guide_band"]
+                                    if value is None and band and _finite_log(row.get("CPI_medianFF")) != Decimal(band["log_value"]):
+                                        value = Decimal(band["log_value"])
+                                    if value is not None and metric["available"]:
+                                        metric.update(value=str(value), description=_translation(FIELDS["Log10_CPI_medianFF"], self.language))
+
                         group["entries"].append(entry)
-                    group["summary_truncated"] = group.get("summary_truncated", False) or count > _MAX_SUMMARY
                 except (OSError, ValueError) as exc:
-                    group["warnings"].append(str(exc))
+                    group["warnings"].append(f"{summary['relative_path']}: {exc}")
+            if key[0] == "contamination":
+                _scope_contamination(group, context, families, native_samples, self.language)
         return {"run_id": run_id, "modules": list(groups.values()), "warnings": context["warnings"],
                 "not_run": [m for m in MODULE_LABELS if m not in {s["module"] for s in context["steps"]}],
                 "interpretation": {k: _translation(text, self.language) for k, text in {

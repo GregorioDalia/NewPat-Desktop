@@ -4,7 +4,7 @@ Use the trio to check DNP and SNP calling, prenatal CPI, postnatal CPI and Conta
 
 ## Run from BAMs
 
-This dataset is `synthetic-trio-v1`. The ZIP has a companion `.sha256` file and the extracted folder contains `SHA256SUMS` for all its inputs. In NewPat 0.9.10, select **Environment and help → Save example data** and choose a local folder. Alternatively, download and extract the complete example ZIP from GitHub. Keep each `.bam.bai` beside its `.bam` and `synthetic.fa.fai` beside `synthetic.fa`. All paths below are relative to this folder. The BAM workflow is available in desktop versions 0.9.9 and 0.9.10.
+This dataset is `synthetic-trio-v2`. Both calling panels use `chr1` on a 300-base artificial sequence so all three loci are eligible for autosomal CPI. Their positions, alleles and read counts follow the v1 design. The independent timing dataset is still `synthetic-timing-v1`. The ZIP has a companion `.sha256` file and the extracted folder contains `SHA256SUMS` for all its inputs. In NewPat Desktop, select **Environment and help → Save example data** and choose a local folder. Alternatively, download and extract the complete example ZIP from GitHub. Keep each `.bam.bai` beside its `.bam` and `synthetic.fa.fai` beside `synthetic.fa`. All paths below are relative to this folder.
 
 1. Open **New experiment**. Under **Samples**, select **BAM or SNP pileup**, **DNP and SNP**, and the **BAM** file type. Add the following files and check their sample IDs.
 

@@ -32,7 +32,7 @@ class CpiEngineTests(unittest.TestCase):
             "schema_version": 1, "workflow": "cpi", "samples": samples,
             "pairs": " A : B , A:C ", "mother_prefix": "Mother", "father_prefix": "Father",
             "popfreq": str(self.popfreq), "cutoff_mode": "all", "cutoffs": [],
-            "err_const": 0.0000892303778101497, "work_dir": str(self.run / "work"),
+            "err_const": 0.00008923, "work_dir": str(self.run / "work"),
             "out_dir": str(self.run / "output"),
         }
 
@@ -135,7 +135,12 @@ class CpiEngineTests(unittest.TestCase):
         for path in (source, linked):
             request = deepcopy(self.request)
             request["samples"][1]["path"] = str(path)
-            self.reject(request)
+            before = self.snapshot()
+            with self.assertRaises(ValidationError) as failure:
+                prepare_cpi(request)
+            for sample in request["samples"][:2]:
+                self.assertIn(sample["name"], str(failure.exception))
+            self.assertEqual(self.snapshot(), before)
 
     def test_schema_types_and_error_constant_reject_before_writes(self):
         cases = [None, [], "request", {}, {**self.request, "extra": 1}]

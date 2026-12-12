@@ -28,13 +28,14 @@
         region.end - region.start >= maxWindow || !ref || !capability(ref.fastaURL) || !capability(ref.indexURL) ||
         (ref.compressedIndexURL && !capability(ref.compressedIndexURL))) return null;
     if (!Array.isArray(tracks) || !tracks.length || tracks.length > 3 ||
-        tracks.some(track => track?.format !== 'bam' || !capability(track.url) || !capability(track.indexURL))) return null;
+        tracks.some(track => !['bam', 'cram'].includes(track?.format) || !capability(track.url) ||
+          (track.indexed === false ? (track.format !== 'bam' || !!track.indexURL) : !capability(track.indexURL)))) return null;
     const names = tracks.map(track => String(track.name || '').trim());
     if (names.some(name => !name || /[\\/\u0000-\u001f]/.test(name)) || new Set(names).size !== names.length) return null;
     return {site, region, options: {
-      reference: ref, locus: prepared.locus, tracks: tracks.map((track, i) => ({
-        id: 'report-' + i, name: names[i], format: 'bam', url: track.url, indexURL: track.indexURL,
-        indexed: true, height: 116, visibilityWindow: maxWindow, showCoverage: true, showAlignments: true,
+      reference: ref, chromosomes: prepared.chromosomes, locus: prepared.locus, tracks: tracks.map((track, i) => ({
+        id: 'report-' + i, name: names[i], format: track.format, url: track.url, indexURL: track.indexURL,
+        indexed: track.indexed !== false, height: 116, visibilityWindow: maxWindow, showCoverage: true, showAlignments: true,
         showSoftClips: false, viewAsPairs: false,
       })),
     }};

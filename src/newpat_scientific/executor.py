@@ -26,19 +26,21 @@ from newpat_scientific.cpi import prepare_cpi
 from newpat_scientific.cpin import prepare_cpin
 from newpat_scientific.fetal_sex import prepare_fetal_sex, publish_outputs as publish_fetal_sex_outputs, stage_calling_tables
 from newpat_scientific.settings import normalize_settings, settings_context
-from newpat_scientific.dnp import prepare_dnp
+from newpat_scientific.dnp import prepare_dnp, valid_sample_alias
 from newpat_scientific.errors import PlanExecutionError, ValidationError
 from newpat_scientific.files import (
+    alignment_index_suffixes,
     require_contamination_input,
     require_dnp_input, require_count_input, require_file, require_population_frequencies, require_sidecar, require_snp_pileup,
 )
-from newpat_scientific.panels import read_dnp_list, read_position_panel, read_snp_positions
+from newpat_scientific.panels import read_dnp_list, read_position_panel, read_regional_panel, read_snp_positions
 from newpat_scientific.outputs import _artifact, _collect_outputs, _cpi_bindings, _cpin_bindings
 from newpat_scientific.plan import validate_plan
-from newpat_scientific.snp import prepare_snp
+from newpat_scientific.locus_review import cpi_loci, filter_counts, required_regions
+from newpat_scientific.snp import observe_direct_scan, prepare_snp
 from newpat_scientific import progress
 from newpat_scientific.progress import observed_phase as phase
-from newpat_scientific.scratch import dnp_environment
+from newpat_scientific.scratch import dnp_environment, shared_input_indexes
 from newpat_scientific.parallel import execution_environment
 from newpat_scientific.presentation import (
     step_presentation, prepare_presentation, finish_presentation, finish_plan_presentation,
@@ -110,8 +112,10 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
     samples = {}
     for item in plan["samples"]:
         path = require_file(Path(item["path"]), "Plan sample")
-        if any(path.samefile(other) for other in samples.values()):
-            raise PlanExecutionError("execution.sample_identity", "The same input file cannot represent two sample identities.")
+        for previous_id, other in samples.items():
+            if path.samefile(other):
+                raise PlanExecutionError("execution.sample_identity",
+                                         f"The same input file represents samples {previous_id} and {item['id']}.")
         samples[item["id"]] = path
         sources.append(path)
     scripts = {}
@@ -134,7 +138,17 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
     for step in plan["steps"]:
         inputs = step["inputs"]
         if step["workflow"] == "fetal-sex":
-            # Imported files are checked above and their region-specific contents during preparation.
+            markers = step["parameters"].get("region_markers")
+            if markers:
+                if isinstance(inputs["autosomes"], dict):
+                    producers = {s["id"]: s for s in plan["steps"]}
+                    for role, reference in inputs.items():
+                        panel = require_file(Path(producers[reference["step"]]["inputs"]["panel"]), "Fetal Sex panel")
+                        read_regional_panel(panel, markers[role], role)
+                else:
+                    from newpat_scientific.fetal_sex import validate_inputs
+                    validate_inputs(**{role: samples[sid] for role, sid in inputs.items()},
+                                    region_markers=markers, project_regions=step["parameters"].get("project_regions", False))
             continue
         if step["workflow"] in {"cpi", "cpin"}:
             marker = step["parameters"]["marker_type"]
@@ -147,7 +161,7 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
                 raise PlanExecutionError("execution.alias", "CPI cutoff staging requires a run path without comma or equals characters.")
             for path in panels:
                 panel = require_file(Path(path), "CPI marker panel")
-                read_position_panel(panel, marker_type=marker)
+                read_position_panel(panel, marker_type=marker, region=step["parameters"].get("panel_region"))
                 sources.append(panel)
             family_key, roles = (("pairs", ("mother", "father")) if step["workflow"] == "cpi"
                                  else ("trios", ("mother", "father", "child")))
@@ -159,7 +173,7 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
         sources.append(panel)
         if step["workflow"] == "snp-call":
             mode = step["parameters"]["mode"]
-            read_snp_positions(panel, for_bed=mode == "bam")
+            read_snp_positions(panel, for_bed=mode == "bam", region=step["parameters"].get("panel_region"))
             sample = samples[inputs["sample"]]
             if mode == "pileup":
                 require_snp_pileup(sample)
@@ -168,12 +182,12 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
                 sources.extend((reference, require_sidecar(reference, ".fai", "FASTA index").resolve()))
                 if reference.suffix.lower() in {".gz", ".bgz", ".bgzf"}:
                     sources.append(require_sidecar(reference, ".gzi", "FASTA BGZF index").resolve())
-                for suffix in (".bai", ".csi"):
+                for suffix in alignment_index_suffixes(sample):
                     for sidecar in (Path(str(sample) + suffix), sample.with_suffix(suffix)):
                         if sidecar.is_file():
                             sources.append(sidecar.resolve())
         elif step["workflow"] == "dnp-call":
-            read_dnp_list(panel)
+            read_dnp_list(panel, region=step["parameters"].get("panel_region"))
             reference = require_file(Path(inputs["reference"]), "FASTA")
             if not _NATIVE_PATH.fullmatch(reference.as_posix()):
                 raise PlanExecutionError("execution.alias", "DNPcall requires a safe container alias for the reference.")
@@ -182,12 +196,13 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
                 sources.append(require_sidecar(reference, ".gzi", "FASTA BGZF index").resolve())
             for number, identifier in enumerate(inputs["samples"], 1):
                 path = samples[identifier]
-                if path.name != f"sample_{number:04d}.bam" or not _NATIVE_PATH.fullmatch(path.as_posix()):
+                if (not valid_sample_alias(path, number, len(inputs["samples"])) or path.suffix not in {".bam", ".cram"}
+                        or not _NATIVE_PATH.fullmatch(path.as_posix())):
                     raise PlanExecutionError(
                         "execution.alias", f"{step['id']}: sample {identifier} requires a safe mounted alias "
-                        f"sample_{number:04d}.bam matching its position in this DNPcall step.",
+                        "with the expected sample number and the .bam or .cram extension.",
                     )
-                for suffix in (".bai", ".csi"):
+                for suffix in alignment_index_suffixes(path):
                     for sidecar in (Path(str(path) + suffix), path.with_suffix(suffix)):
                         if sidecar.is_file():
                             sources.append(sidecar.resolve())
@@ -227,6 +242,7 @@ def _signal_group(process: subprocess.Popen, signum: int) -> None:
 def _run_process(command: list[str], cwd: Path, log_path: Path | None, cancellation: _Cancellation) -> int:
     """Keep R/samtools in one cancellable process group and retain their output."""
     with (log_path.open("xb") if log_path is not None else nullcontext(None)) as output:
+        finish_scan = observe_direct_scan(command, cwd)
         process = subprocess.Popen(
             command, cwd=cwd, stdout=output, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, start_new_session=os.name == "posix",
@@ -255,6 +271,9 @@ def _run_process(command: list[str], cwd: Path, log_path: Path | None, cancellat
             _signal_group(process, signal.SIGKILL if os.name == "posix" else signal.SIGTERM)
             process.wait()
             raise
+        finally:
+            if finish_scan is not None and process.returncode is not None:
+                finish_scan(process, cancelled=cancellation.signum is not None)
 
 
 def _resolve_table(reference: dict, samples: dict, outputs: dict) -> Path:
@@ -265,7 +284,7 @@ def _resolve_table(reference: dict, samples: dict, outputs: dict) -> Path:
 def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellation, run_process, persist):
     """Execute one isolated step; only the coordinator owns the global state file."""
     sample_ids = progress.step_sample_ids(step)
-    aliases = ({f"sample_{index:04d}": value for index, value in enumerate(sample_ids, 1)}
+    aliases = ({Path(samples[identity]["path"]).stem: identity for identity in sample_ids}
                if step["workflow"] == "dnp-call" else {})
     with progress.context(step["workflow"], step_id=step["id"],
                           sample_ids=sample_ids, sample_map=aliases), ExitStack() as settings_stack:
@@ -292,10 +311,29 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
             _atomic_json(directory / "request.json", request)
 
         with phase("preparation", workflow=step["workflow"], step=step["id"]):
+            if reviews := step["parameters"].get("locus_reviews"):
+                # The same registered sample can be used unfiltered by another step.
+                samples = samples.copy()
+                inputs_dir = directory / "inputs" / "locus-review"
+                inputs_dir.mkdir(parents=True)
+                evidence = {}
+                family_loci = cpi_loci(step)
+                for sid, review in reviews.items():
+                    source = Path(samples[sid]["path"])
+                    sample_dir = inputs_dir / sid
+                    sample_dir.mkdir()
+                    target = sample_dir / source.name  # Fetal Sex derives its sample label from the basename.
+                    evidence[sid] = filter_counts(source, samples[sid]["kind"][:3].upper(), review,
+                                                  destination=target, required_regions=required_regions(step, sid),
+                                                  family_loci=family_loci)
+                    samples[sid] = {**samples[sid], "path": str(target)}
+                record["locus_reviews"] = evidence
+                persist()
             if step["workflow"] == "dnp-call":
                 request.update({"panel": step["inputs"]["panel"],
-                                "samples": [{"path": samples[identifier]["path"], "sample_id": f"sample_{number:04d}"}
-                                            for number, identifier in enumerate(step["inputs"]["samples"], 1)],
+                                "samples": [{"path": samples[identifier]["path"],
+                                             "sample_id": Path(samples[identifier]["path"]).stem}
+                                            for identifier in step["inputs"]["samples"]],
                                 "reference": step["inputs"]["reference"], "parallel": step["parameters"]["parallel"]})
                 record_request()
                 prepared = prepare_dnp(request)
@@ -340,13 +378,16 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                         return code
 
                     _, acquisition = prepared.plan_acquisition(
-                        lambda command: run_snp_preparation(command, "bam-header.log"), work)
+                        lambda command: run_snp_preparation(command, {
+                            "view": "bam-header.log", "dict": "reference-md5.log", "index": "alignment-index.log",
+                        }[command[1]]), work,
+                        cancelled=lambda: cancellation.signum is not None)
                     with phase("pileup", workflow=step["workflow"], step=step["id"]):
                         run_snp_preparation(acquisition, "preparation.log")
                     # A zero exit from samtools does not guarantee usable data.
                     # Empty generated pileups represent zero coverage in
                     # SNPcall 2.0; malformed or missing files still fail.
-                    require_snp_pileup(prepared.generated_pileup, allow_empty=True)
+                    require_snp_pileup(prepared.generated_pileup, generated=True)
                     record["preparation_artifacts"] = [
                         {"kind": kind, **_artifact(work / name, root, work)}
                         for kind, name in (("regions-bed", "snp_regions.bed"), ("pileup", "pileup.txt"))
@@ -355,12 +396,16 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
             elif step["workflow"] == "fetal-sex":
                 region = step["inputs"]
                 warnings, normalizations = [], []
-                generated = isinstance(region.get("dnp"), dict)
+                markers = step["parameters"].get("region_markers")
+                if markers is not None:
+                    request["region_markers"] = markers
+                first = next(iter(region.values()))
+                generated = isinstance(first, dict)
                 if generated or step["parameters"].get("project_regions"):
                     table_refs = region if generated else {role: {"sample": sid} for role, sid in region.items()}
                     tables, warnings, normalizations = stage_calling_tables(
                         {role: _resolve_table(ref, samples, outputs) for role, ref in table_refs.items()},
-                        directory / "calling-tables", sample=region["dnp"]["sample"] if generated else None)
+                        directory / "calling-tables", sample=first["sample"] if generated else None, region_markers=markers)
                     request.update({role: str(path) for role, path in tables.items()})
                 else:
                     request.update({role: samples[identifier]["path"] for role, identifier in region.items()})
@@ -469,6 +514,11 @@ def execute_plan(document: object, *, run_dir: Path, script_paths: dict[str, Pat
     """
     with phase("plan-preflight"):
         validated, root, scripts = _preflight(document, run_dir, script_paths)
+    with shared_input_indexes(root.parent):
+        return _run_validated_plan(validated, root, scripts, run_process)
+
+
+def _run_validated_plan(validated, root, scripts, run_process):
     plan = validated["plan"]
     samples = {sample["id"]: sample for sample in plan["samples"]}
     state = {
@@ -506,6 +556,13 @@ def execute_plan(document: object, *, run_dir: Path, script_paths: dict[str, Pat
                 state.setdefault("desktop_resource_grants", []).append({"next_phase": label, **grant})
                 _atomic_json(root / "workflow-state.json", state)
 
+    def register_tables(records):
+        for finished in records:
+            kind = {"snp-call": "snp-tables", "dnp-call": "dnp-tables"}.get(finished["workflow"])
+            if kind is not None and finished["status"] == "succeeded":
+                for artifact in finished["artifacts"][kind]:
+                    outputs[(finished["id"], artifact["sample"])] = root / artifact["path"]
+
     def record_cancellation():
         state.update(status="cancelled", exit_code=cancellation.exit_code,
                      error={"code": "execution.cancelled", "message": "Workflow execution was cancelled."})
@@ -518,7 +575,9 @@ def execute_plan(document: object, *, run_dir: Path, script_paths: dict[str, Pat
         for signum in (signal.SIGINT, signal.SIGTERM):
             previous[signum] = signal.getsignal(signum)
             signal.signal(signum, cancellation.receive)
-        from newpat_scientific.snp_parallel import execute_independent_snp_steps
+        from newpat_scientific.snp_parallel import execute_ready_callers, execute_independent_snp_steps
+        if run_process is None and execute_ready_callers(plan, state, root, scripts, cancellation, atomic_json=_atomic_json):
+            register_tables(state["steps"])
         parallel_attempted = False
         for step, record in zip(plan["steps"], state["steps"], strict=True):
             if record["status"] == "succeeded":
@@ -527,10 +586,7 @@ def execute_plan(document: object, *, run_dir: Path, script_paths: dict[str, Pat
                 step_boundary("snp-batch")
                 parallel_attempted = True
                 execute_independent_snp_steps(plan, state, root, scripts, cancellation, atomic_json=_atomic_json)
-                for finished in state["steps"]:
-                    if finished["workflow"] == "snp-call" and finished["status"] == "succeeded":
-                        for artifact in finished["artifacts"]["snp-tables"]:
-                            outputs[(finished["id"], artifact["sample"])] = root / artifact["path"]
+                register_tables(state["steps"])
             if record["status"] == "succeeded":
                 continue
             step_boundary(step["id"])
@@ -596,8 +652,27 @@ def execute_plan(document: object, *, run_dir: Path, script_paths: dict[str, Pat
             # The HTML and JSON use the same final status. Keep signal handlers
             # installed while publishing both so a late stop cannot split them.
             state["finished_utc"] = _utc()
+            if os.environ.get("NEWPAT_CALLER_BENCHMARK") == "1":
+                _record_caller_peak(root)
             _atomic_json(root / "workflow-state.json", state)
         finally:
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
     return state
+
+
+def _record_caller_peak(root: Path) -> None:
+    """Read the cgroup high-water mark once, without starting the phase sampler."""
+    from newpat_scientific.performance import cgroup_sample
+
+    try:
+        peak = cgroup_sample().get("memory_peak_bytes")
+        directory = root / "parallel"
+        directory.mkdir(exist_ok=True)
+        _atomic_json(directory / "caller-metrics.json", {
+            "scope": "engine-cgroup-at-plan-completion",
+            "memory_peak_bytes": peak if type(peak) is int and peak > 0 else None,
+        })
+    except (OSError, ValueError):
+        # Optional performance evidence must not change the scientific outcome.
+        pass

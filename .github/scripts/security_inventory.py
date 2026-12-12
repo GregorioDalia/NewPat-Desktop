@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import uuid
 
 _SPEC = importlib.util.spec_from_file_location("newpat_security_release", Path(__file__).with_name("release_inputs.py"))
 release = importlib.util.module_from_spec(_SPEC)
@@ -55,6 +54,50 @@ def run_to_file(command, output):
 
 
 @contextmanager
+def wsl_scan_layout(archive, directory, expected, *, maximum=MAX_SCAN_TAR_BYTES):
+    """Expose the exact compressed WSL export to Syft as one OCI layer without a Docker import."""
+    with tempfile.TemporaryDirectory(prefix="scan-wsl-", dir=directory) as temporary:
+        layout = Path(temporary)
+        blobs = layout / "blobs/sha256"
+        blobs.mkdir(parents=True)
+
+        def descriptor(kind, length, digest):
+            return {"mediaType": "application/vnd.oci.image." + kind, "size": length, "digest": "sha256:" + digest}
+
+        def document(kind, value):
+            content = json.dumps(value, sort_keys=True).encode()
+            digest = hashlib.sha256(content).hexdigest()
+            (blobs / digest).write_bytes(content)
+            return descriptor(kind, len(content), digest)
+
+        with archive.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        release.require(digest == expected, "WSL layer differs from the release digest")
+        # The layer descriptor hashes the gzip. Its OCI diff ID hashes the original tar.
+        uncompressed = hashlib.sha256()
+        total = 0
+        with gzip.open(archive, "rb") as stream:
+            while block := stream.read(1024 * 1024):
+                total += len(block)
+                release.require(total <= maximum, "WSL scan tar exceeds its expanded-size bound")
+                uncompressed.update(block)
+        release.require(total, "Empty WSL archive")
+        (blobs / digest).hardlink_to(archive)
+        layer = descriptor("layer.v1.tar+gzip", archive.stat().st_size, digest)
+        config = document("config.v1+json", {
+            "architecture": "amd64", "os": "linux",
+            "rootfs": {"type": "layers", "diff_ids": ["sha256:" + uncompressed.hexdigest()]},
+        })
+        manifest = document("manifest.v1+json", {
+            "schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": config, "layers": [layer],
+        })
+        (layout / "oci-layout").write_text('{"imageLayoutVersion":"1.0.0"}', encoding="utf-8")
+        (layout / "index.json").write_text(json.dumps({"schemaVersion": 2, "manifests": [manifest]}), encoding="utf-8")
+        yield layout
+
+
+@contextmanager
 def scientific_scan_tar(archive, directory, *, maximum=MAX_SCAN_TAR_BYTES,
                         minimum_free=MIN_FREE_BYTES):
     """Unwrap verified gzip bytes for Syft's plain Docker-tar reader, never extract members."""
@@ -77,47 +120,96 @@ def scientific_scan_tar(archive, directory, *, maximum=MAX_SCAN_TAR_BYTES,
         yield target
 
 
+class ReleaseScan:
+    def __init__(self, output, summary, syft, grype):
+        self.output, self.summary = output, summary
+        self.syft, self.grype = syft, grype
+
+    def check(self, name, sbom, count, inputs, embedded=None):
+        vulnerabilities = self.output / (name + ".grype.json")
+        run_to_file([str(self.grype), "sbom:" + str(sbom), "-o", "json"], vulnerabilities)
+        report = json.loads(vulnerabilities.read_bytes())
+        release.require(isinstance(report.get("matches"), list), "Grype returned no match inventory")
+        database = report.get("descriptor", {}).get("db", {})
+        release.require(database.get("status", {}).get("valid") is True, "Missing or invalid Grype database status")
+        entry = {
+            "release_inputs": inputs, "components": count, "sbom": sbom.name,
+            "sbom_sha256": hashlib.sha256(sbom.read_bytes()).hexdigest(),
+            "vulnerability_report_sha256": hashlib.sha256(vulnerabilities.read_bytes()).hexdigest(),
+            "candidate_associations": len(report["matches"]),
+            "database": database,
+        }
+        if embedded is not None:
+            entry["embedded_image"] = embedded
+        self.summary["archives"][name] = entry
+
+    def scan(self, name, source, inputs, embedded=None):
+        sbom = self.output / (name + ".syft.json")
+        run_to_file([str(self.syft), source, "--source-name", "newpat-" + name,
+                     "--source-version", self.summary["release"]["tag"].removeprefix("v"), "-o", "syft-json"], sbom)
+        artifacts = json.loads(sbom.read_bytes()).get("artifacts")
+        release.require(isinstance(artifacts, list), "Syft returned no component inventory")
+        if name.startswith(("scientific", "lima_", "wsl")):
+            release.require(bool(artifacts), "Empty runtime inventory for " + name)
+        self.check(name, sbom, len(artifacts), inputs, embedded)
+
+    def image(self, name, archive, inputs, embedded=None):
+        with scientific_scan_tar(archive, self.output) as scientific_tar:
+            self.scan(name, "docker-archive:" + str(scientific_tar), inputs, embedded)
+
+    def declared(self, name, components):
+        # Preserve these explicit identities separately from automatic discovery.
+        # Multiple reports may reference the same component or association.
+        source = self.summary["release"]["files"][name]
+        document = {
+            "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+            "metadata": {"component": {"type": "application", "name": source["file"],
+                         "version": self.summary["release"]["tag"].removeprefix("v"),
+                         "hashes": [{"alg": "SHA-256", "content": source["sha256"]}]}},
+            "components": components,
+        }
+        sbom = self.output / (name + ".cdx.json")
+        sbom.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        self.check(name + "_declared", sbom, len(components), [name])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", default="latest")
+    parser.add_argument("--include-desktop", action="store_true",
+                        help="Also verify desktop, Lima and the embedded ARM64 image of a complete release.")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False)
     tools_dir = output / "tools"
     tools_dir.mkdir()
-    summary = {"schema_version": 1, "checked_utc": datetime.now(timezone.utc).isoformat(),
+    summary = {"schema_version": 2, "checked_utc": datetime.now(timezone.utc).isoformat(),
+               "requested_tag": args.tag, "include_desktop": args.include_desktop,
                "status": "failed", "report_only": True, "tools": TOOLS, "archives": {},
-               "scope": "Component-vulnerability associations, not exploitability or scientific validation; unsupported ecosystems may be absent."}
-    imported = None
+               "scope": "Candidate associations may overlap across reports. Host frameworks, provisioned guests "
+                        "and unrecognized components can be absent. Review each finding independently."}
     try:
-        downloads = release.release_inputs(args.tag, ["rootfs", "scientific_image"], output / "inputs")
+        kinds = ["rootfs", "scientific_image"]
+        if args.include_desktop:
+            kinds.extend(["deb", *release.DESKTOP_FILES])
+        downloads = release.release_inputs(args.tag, kinds, output / "inputs")
         summary["release"] = json.loads((output / "inputs/release-inputs.json").read_text())
         syft = install_tool("syft", tools_dir)
         grype = install_tool("grype", tools_dir)
-        imported = "newpat-security-rootfs:" + uuid.uuid4().hex
-        subprocess.run(["docker", "image", "import", str(downloads["rootfs"]), imported], check=True)
-        with scientific_scan_tar(downloads["scientific_image"], output) as scientific_tar:
-            for name, source in (("scientific", "docker-archive:" + str(scientific_tar)),
-                                 ("wsl", "docker:" + imported)):
-                sbom = output / (name + ".syft.json")
-                vulnerabilities = output / (name + ".grype.json")
-                run_to_file([str(syft), source, "-o", "syft-json"], sbom)
-                run_to_file([str(grype), "sbom:" + str(sbom), "-o", "json"], vulnerabilities)
-                report = json.loads(vulnerabilities.read_text())
-                summary["archives"][name] = {
-                    "sbom_sha256": hashlib.sha256(sbom.read_bytes()).hexdigest(),
-                    "vulnerability_report_sha256": hashlib.sha256(vulnerabilities.read_bytes()).hexdigest(),
-                    "candidate_associations": len(report.get("matches", [])),
-                    "database": report.get("descriptor", {}).get("db", {}),
-                }
+        scanner = ReleaseScan(output, summary, syft, grype)
+        scanner.image("scientific", downloads["scientific_image"], ["scientific_image"])
+        with wsl_scan_layout(downloads["rootfs"], output, summary["release"]["files"]["rootfs"]["sha256"]) as layout:
+            scanner.scan("wsl", "oci-dir:" + str(layout), ["rootfs"])
+        if args.include_desktop:
+            from desktop_inventory import desktop_scans
+            manifest = json.loads((output / "inputs/installer-manifest.json").read_bytes())
+            desktop_scans(output, downloads, manifest, scanner.scan, scanner.image, scanner.declared)
         summary["status"] = "completed"
     except Exception as exc:
         summary["error"] = {"type": type(exc).__name__, "message": str(exc)}
         raise
     finally:
-        if imported:
-            subprocess.run(["docker", "image", "rm", imported], check=False)
         (output / "security-summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
 

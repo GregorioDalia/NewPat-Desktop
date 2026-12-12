@@ -248,6 +248,7 @@ class InstalledSuiteTests(unittest.TestCase):
             self.assertEqual(merged.read_bytes(), autosomes.read_bytes() + x.read_bytes().partition(b"\n")[2])
             self.assertEqual(case["validate"](self.driver.runs / sample), original["validate"](self.driver.runs / sample))
         metadata = {"combined": self.root, "positive": self.root,
+                    "caller_oracles": self.driver.generated / "caller oracles",
                     "bams": [self.root / f"sample{i}.bam" for i in range(3)],
                     "pileups": [self.root / f"sample{i}.pileup" for i in range(3)]}
         combined = workflows.build_cases(self.driver.fixtures, self.driver.generated, metadata, fetal_sex=fixture)

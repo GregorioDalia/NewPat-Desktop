@@ -276,6 +276,8 @@ class WizardSettingsTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(self.store.path.read_text(), "{broken")
         self.assertIn("Impostazioni da correggere", output)
+        self.assertIn("preferenze condivise fra interfaccia desktop e terminale guidato", output)
+        self.assertIn("profili salvati", output)
         self.assert_no_analyses()
         self.invoke(["5", "7", "1", "0", "0"])
         self.assertFalse(self.store.path.exists())

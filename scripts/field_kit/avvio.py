@@ -1,17 +1,16 @@
 """Avvio interattivo del collaudo con il Python incluso in NewPat."""
 
 import argparse
-import json
 import os
-import platform
-import re
 import subprocess
 import sys
 from pathlib import Path
 
 
 KIT = Path(__file__).resolve().parent
-VERSION = "0.9.100"
+sys.path.insert(0, str((KIT.parent if (KIT / "build.py").is_file() else KIT) / "field_benchmark"))
+import kit_identity
+
 DIALOG_MAC = """on run argv
     set origin to POSIX file (item 2 of argv) as alias
     set selected to choose file with prompt (item 1 of argv) default location origin
@@ -63,17 +62,7 @@ def required_input(supplied, directory, default_name, title, filter_spec):
 
 
 def read_identity(app):
-    name = "macos-manifest.json" if sys.platform == "darwin" else "installer-manifest.json"
-    manifest = json.loads((app / ".distribution" / name).read_text(encoding="utf-8-sig"))
-    commit = manifest.get("source_commit", "")
-    if manifest.get("version") != VERSION or not re.fullmatch("[a-f0-9]{40}", commit):
-        raise ValueError(f"Installa prima la candidata NewPat {VERSION}.")
-    if sys.platform == "darwin" and (platform.machine() != "arm64" or manifest.get("architecture") != "arm64"):
-        raise ValueError("Su Mac questo kit richiede la versione nativa Apple Silicon.")
-    stamp = KIT / "source-commit.txt"
-    if stamp.is_file() and stamp.read_text(encoding="ascii").strip() != commit:
-        raise ValueError("Il commit di NewPat installato differisce dalla build associata al kit.")
-    return commit
+    return kit_identity.read_identity(KIT, app)
 
 
 def arguments(argv=None):
@@ -90,8 +79,8 @@ def run(options):
     if sys.platform not in {"win32", "darwin"}:
         raise ValueError("Questo kit utilizza NewPat installato su Windows 11 o macOS Apple Silicon.")
     app = options.app.expanduser().resolve(strict=True)
-    commit = read_identity(app)
-    print(f"NewPat {VERSION} | {commit}\nInstallazione: {app}", flush=True)
+    manifest = read_identity(app)
+    print(f"NewPat {manifest['version']} | {manifest['source_commit']}\nInstallazione: {app}", flush=True)
     base = Path.home() / "Downloads" / "FileSapienzaTest"
     id16 = required_input(options.id16, base, "ID16_11.bam", "Seleziona ID16_11.bam", "ID16_11.bam|ID16_11.bam")
     if id16.name.casefold() != "id16_11.bam":

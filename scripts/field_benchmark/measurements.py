@@ -71,7 +71,8 @@ def _overlap(spans):
 
 
 def _cgroup_seconds(cg):
-    cpu_us = _num((cg.get("cpu") or {}).get("usage_usec"))
+    cpu = cg.get("cpu")
+    cpu_us = _num(cpu.get("usage_usec")) if isinstance(cpu, dict) else None
     if cpu_us is not None:
         return cpu_us / 1e6
     ns = _num(cg.get("cpu_usage_ns"))
@@ -85,15 +86,21 @@ def _update_peak(peak, counts):
 
 def _processes(proc):
     counters = {}
-    for row in proc.get("processes", []):
+    rows = proc.get("processes")
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
         name = row.get("name")
         if name not in {"R", "Rscript", "samtools"}:
             continue
         key = (row.get("pid"), row.get("start_time_ticks"), "samtools" if name == "samtools" else "R")
         user = _num(row.get("user_cpu_ticks"))
         system = _num(row.get("system_cpu_ticks"))
-        if _num(key[0]) is not None and _num(key[1]) is not None and user is not None and system is not None:
-            counters[key] = user + system
+        if type(key[0]) is not int or type(key[1]) is not int or user is None or system is None:
+            return None
+        counters[key] = user + system
     return counters
 
 
@@ -113,6 +120,8 @@ def _sample_metrics(folder, summary, out):
     cpu_peak = None
     cpu_sum, seconds_sum = 0.0, 0.0
     samples = proc_samples = usable = missing = 0
+    first_epoch = last_epoch = None
+    cpu_samples = 0
     partial = bool(summary.get("truncated") or summary.get("errors"))
     first_io = last_io = None
     first_oom = last_oom = None
@@ -127,6 +136,8 @@ def _sample_metrics(folder, summary, out):
                     epoch = _epoch(sample["observed_utc"])
                     proc = sample.get("proc") or {}
                     cg = sample.get("cgroup") or {}
+                    if not isinstance(proc, dict) or not isinstance(cg, dict):
+                        raise ValueError("Invalid sample counters")
                 except (ValueError, KeyError, AttributeError, TypeError):
                     elapsed = epoch = None
                 if elapsed is None or epoch is None:
@@ -134,9 +145,14 @@ def _sample_metrics(folder, summary, out):
                     prior_elapsed = prior_epoch = prior_cpu = prior_proc = None
                     continue
                 samples += 1
+                if first_epoch is None:
+                    first_epoch = epoch
+                last_epoch = epoch
                 current = _processes(proc) if proc.get("available") else None
                 cpu = _cgroup_seconds(cg)
-                oom = _num((cg.get("memory_events") or {}).get("oom_kill"))
+                cpu_samples += cpu is not None
+                events = cg.get("memory_events")
+                oom = _num(events.get("oom_kill")) if isinstance(events, dict) else None
                 if oom is not None:
                     oom_samples += 1
                     oom_reset |= last_oom is not None and oom < last_oom
@@ -169,6 +185,8 @@ def _sample_metrics(folder, summary, out):
                             _update_peak(peak_active, active)
                             if active["combined"]:
                                 _add_span(out.active_intervals, prior_epoch, epoch)
+                        if cpu is not None and prior_cpu is not None and cpu < prior_cpu:
+                            partial = True
                         if cpu is not None and prior_cpu is not None and cpu >= prior_cpu and delta >= 0.5 * nominal:
                             change = cpu - prior_cpu
                             cores = change / delta
@@ -180,14 +198,25 @@ def _sample_metrics(folder, summary, out):
                 prior_elapsed, prior_epoch, prior_cpu, prior_proc = elapsed, epoch, cpu, current
     except (OSError, UnicodeError):
         missing += 1
+    declared = summary.get("samples")
+    start = _epoch(summary.get("started_utc"))
+    end = _epoch(summary.get("finished_utc"))
+    covers_run = (start is not None and end is not None and first_epoch is not None
+                  and start <= first_epoch <= last_epoch <= end
+                  and max(first_epoch - start, end - last_epoch) <= 2.5 * nominal)
+    count_matches = type(declared) is int and declared == samples
     raw_status = summary.get("status")
     if not samples or not proc_samples:
         status = "unavailable"
-    elif raw_status != "complete" or partial or missing or not usable or proc_samples != samples:
+    elif (raw_status != "complete" or partial or missing or not usable or proc_samples != samples
+          or not count_matches or not covers_run or cpu_samples != samples or not seconds_sum):
         status = "partial"
     else:
         status = "complete"
-    out.update(telemetry_status=status, samples=samples, proc_sample_count=proc_samples,
+    out.update(telemetry_status=status, samples=samples,
+               declared_samples=declared if type(declared) is int else None,
+               covers_run_boundaries=covers_run, cpu_interval_seconds=round(seconds_sum, 3),
+               proc_sample_count=proc_samples,
                proc_interval_count=usable, sample_interval_seconds=_num(summary.get("interval_seconds")),
                peak_present=peak_present, peak_cpu_active=peak_active,
                peak_container_cpu_cores=round(cpu_peak, 3) if cpu_peak is not None else None,
@@ -203,7 +232,46 @@ def _sample_metrics(folder, summary, out):
         out[dest] = round(value / 2**20, 2) if value is not None else None
 
 
-def _step_metrics(root, state):
+def _snp_phase_durations(folder):
+    """Use only the engine's recorded end of a successfully returned step phase."""
+    durations = {}
+    try:
+        with (folder / "phases.jsonl").open(encoding="utf-8") as src:
+            for line in src:
+                try:
+                    event = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(event, dict) or event.get("workflow") != "snp-call":
+                    continue
+                step, phase = event.get("step"), event.get("phase")
+                if (isinstance(step, str) and phase in ("pileup", "r-execution")
+                        and event.get("event") == "end" and event.get("outcome") == "returned"):
+                    key = (step, phase)
+                    # Multiple invocations cannot be attributed to one unambiguous interval.
+                    durations[key] = None if key in durations else _num(event.get("duration_seconds"))
+    except (OSError, UnicodeError):
+        pass
+    return durations
+
+
+def _caller_overlap(intervals):
+    """Intersect the two unions so parallel tasks of the same caller count only once."""
+    if not all(intervals.values()):
+        return None
+    merged = []
+    for group in intervals.values():
+        union = []
+        for start, end in sorted(group):
+            if union and start <= union[-1][1]:
+                union[-1] = (union[-1][0], max(end, union[-1][1]))
+            else:
+                union.append((start, end))
+        merged.extend(union)
+    return _overlap(merged)[1]
+
+
+def _step_metrics(root, state, snp_phases):
     rows = []
     intervals = {"dnp-call": [], "snp-call": []}
     complete_times = True
@@ -240,26 +308,28 @@ def _step_metrics(root, state):
                     calc = _num(float(next(csv.DictReader(src, delimiter="\t"))["seconds"]))
             except (OSError, UnicodeError, ValueError, KeyError, StopIteration):
                 pass
+        pileup_source = "dnp-acquisition" if dnp else "samtools-process-intervals"
+        r_source = "dnp-block-processing" if dnp else "snp-resources-summary"
+        if not dnp:
+            phase = snp_phases.get((step_id, "pileup"))
+            if phase is not None:
+                pileup, pileup_source = phase, "engine-pileup"
+            phase = snp_phases.get((step_id, "r-execution"))
+            if phase is not None:
+                calc, r_source = phase, "engine-r-execution"
         rows.append(dict(kind=kind, ordinal=1 + sum(r["kind"] == kind for r in rows),
                          wall_seconds=duration, pileup_seconds=pileup, index_seconds=_num(blocks.get("index_seconds")),
-                         planned_samtools=_num(pool.get("workers")), observed_samtools=_num(pool.get("observed_max_processes")),
+                         planned_samtools=_num(pool.get("planned_workers")), assigned_samtools=_num(pool.get("workers")),
+                         observed_samtools=_num(pool.get("observed_max_processes")),
                          budget_workers=_num((pool.get("budget") or {}).get("workers")),
                          depth_budget=pool.get("depth_budget"), strategy=acq.get("strategy"),
                          worker_address_limit_bytes=_num(pool.get("worker_address_limit_bytes")),
                          serial_retry=bool(pool.get("serial_retry")) if pool else None,
                          depth_checks=[s.get("depth_evidence", {}).get("basis") for s in acq.get("samples", [])],
+                         pileup_time_source=pileup_source if pileup is not None else None,
+                         r_time_source=r_source if calc is not None else None,
                          r_seconds=calc, planned_r=_num(blocks.get("workers")), observed_r=_num(blocks.get("observed_workers"))))
-    # Collapse simultaneous SNP steps before intersecting them with the DNP window.
-    merged = []
-    for group in intervals.values():
-        union = []
-        for start, end in sorted(group):
-            if union and start <= union[-1][1]:
-                union[-1] = (union[-1][0], max(end, union[-1][1]))
-            else:
-                union.append((start, end))
-        merged.extend(union)
-    overlap = _overlap(merged)[1] if complete_times and all(intervals.values()) else None
+    overlap = _caller_overlap(intervals) if complete_times else None
     snp_peak = _overlap(intervals["snp-call"])[0] if complete_times and intervals["snp-call"] else None
     return rows, overlap, snp_peak
 
@@ -271,8 +341,15 @@ def read_run_metrics(run_dir: Path) -> dict:
     capacity = record.get("resource_budget") or {}
     workflow = run / "output/workflow"
     state = _json(workflow / "workflow-state.json")
-    rows, overlap, snp_peak = _step_metrics(workflow, state)
     folder = run / "performance/engine"
+    rows, overlap, snp_peak = _step_metrics(workflow, state, _snp_phase_durations(folder))
+    for row in rows:
+        required = ["wall_seconds", "pileup_seconds", "r_seconds"]
+        if row["kind"] == "dnp-call":
+            required.append("index_seconds")
+        row["missing_phase_timings"] = [field for field in required if row[field] is None]
+    out["phase_timing_status"] = ("unavailable" if not rows else
+                                  "partial" if any(r["missing_phase_timings"] for r in rows) else "complete")
     summary = _json(folder / "summary.json")
     snapshot = record.get("resource_snapshot") or {}
     host = snapshot.get("host") or {}
@@ -280,6 +357,11 @@ def read_run_metrics(run_dir: Path) -> dict:
     admission = record.get("concurrent_execution") or {}
     out["host"] = {k: _num(host.get(k)) for k in ("cpus", "memory_mib")}
     out["vm"] = {k: _num(vm.get(k)) for k in ("cpus", "memory_mib")}
+    out["host_limits"] = {k: _num(host.get(k)) for k in
+                          ("effective_cpus", "effective_memory_mib", "available_memory_mib")}
+    for key, source in (("vm_configured", (snapshot.get("runtime") or {}).get("configured")),
+                        ("vm_suggested", snapshot.get("suggested"))):
+        out[key] = {k: _num((source or {}).get(k)) for k in ("cpus", "memory_mib")}
     out["admission"] = {k: admission.get(k) for k in
                         ("participants_at_admission", "assigned_cpus", "assigned_memory_mib", "waited")}
     out.update(cpu_limit=_num(capacity.get("cpu_limit")), memory_capacity_mib=_num(capacity.get("memory_capacity_mib")),
@@ -325,3 +407,119 @@ def wave_metrics(runs: list[dict]) -> dict:
                 cpu_traces_observed=len(active),
                 peak_cpu_active_interval_experiments=active_peak if len(active) == len(runs) and active else None,
                 cpu_active_interval_overlap_seconds=active_overlap if len(active) == len(runs) and active else None)
+
+
+def _worker_spans(work, limit, step_id):
+    """Pair R events in each worker's file. Task indexes restart for every block."""
+    plans, spans = [], []
+    reasons = set()
+    expected = 0
+    complete = True
+    for log in (work / "parallel").glob("*.jsonl"):
+        active = {}
+        with log.open(encoding="utf-8") as stream:
+            for line in stream:
+                event = json.loads(line)
+                if event["event"] == "plan":
+                    if (event["workers"] > limit["worker_ceiling"] or event["worker_ceiling"] > limit["worker_ceiling"]
+                            or event["cpu_limit"] > limit["cpu_limit"] or event["memory_budget_mib"] > limit["memory_budget_mib"]):
+                        raise ValueError(f"{step_id}: R phase exceeds its assigned grant")
+                    if event.get("label") == "dnp-pileup":
+                        continue  # The acquisition has its own samtools process records.
+                    plans.append(event["workers"])
+                    if event.get("reason"):
+                        reasons.add(event["reason"])
+                    if type(event.get("tasks")) is int and event["tasks"] >= 0:
+                        expected += event["tasks"]
+                    else:
+                        complete = False
+                elif event["event"] in ("task-start", "task-end"):
+                    key = tuple(event.get(k) for k in ("label", "coordinator_pid", "pid", "task_index"))
+                    stamp = _num(event.get("observed_at_unix"))
+                    if stamp is None or None in key:
+                        complete = False
+                    elif event["event"] == "task-start":
+                        if key in active:
+                            complete = False
+                        active[key] = stamp
+                    else:
+                        start = active.pop(key, None)
+                        if start is None or stamp <= start:
+                            complete = False
+                        else:
+                            spans.append((start, stamp))
+        if active:
+            complete = False
+    if not plans:
+        raise ValueError(f"{step_id}: no R worker budget recorded")
+    return max(plans), spans, complete and len(spans) == expected, sorted(reasons)
+
+
+def caller_schedule_evidence(run, state, fixed, overlap, *, experimental):
+    """Verify the requested caller schedule against its actual state, allocations and phase logs."""
+    fields = ("worker_ceiling", "cpu_limit", "memory_capacity_mib", "memory_budget_mib")
+    if _num(overlap) is None:
+        raise ValueError("Missing or invalid caller step overlap")
+    group = state.get("caller_overlap")
+    if not experimental and group is not None:
+        raise ValueError("The ordinary control enabled experimental scheduling")
+    if (group is not None) != (overlap > 0):
+        raise ValueError("Caller admission and observed step overlap disagree")
+    grants = {}
+    if group is not None:
+        grants = {kind: {k: group["allocations"][kind][k] for k in fields} for kind in ("dnp-call", "snp-call")}
+        for key in fields:
+            if any(g[key] <= 0 for g in grants.values()) or sum(g[key] for g in grants.values()) > fixed[key]:
+                raise ValueError(f"Child grants exceed the experiment's {key}")
+    phases = {}
+    intervals = {"dnp-call": [], "snp-call": []}
+    complete = True
+    for step in state["steps"]:
+        limit = grants.get(step["workflow"], fixed)
+        work = run / step["work_dir"]
+        planned, tasks, tasks_complete, reasons = _worker_spans(work, limit, step["id"])
+        peak_tasks = _overlap(tasks)[0] if tasks else None
+        if peak_tasks and peak_tasks > planned:
+            raise ValueError(f"{step['id']}: simultaneous R tasks exceed their planned workers")
+        kind = step["workflow"]
+        name = "dnp-pileup.json" if kind == "dnp-call" else "snp-acquisition.json"
+        record = json.loads((work / name).read_bytes())
+        acquisition = record["parallel"]
+        intervals[kind].extend(tasks)
+        processes = record.get("processes") or []
+        if not tasks_complete or not processes:
+            complete = False
+        for process in processes:
+            start, end = (_num(process.get(k)) for k in ("started_at_unix", "finished_at_unix"))
+            if start is None or end is None or end <= start:
+                complete = False
+            else:
+                intervals[kind].append((start, end))
+        observed = acquisition.get("observed_max_processes")
+        if max(acquisition["workers"], observed or 0) > limit["worker_ceiling"]:
+            raise ValueError(f"{step['id']}: acquisition exceeds its assigned worker ceiling")
+        phases[step["id"]] = {"r_workers_planned_max": planned, "r_tasks_observed_max": peak_tasks,
+                              "r_task_records_complete": tasks_complete, "r_plan_reasons": reasons,
+                              "acquisition_workers": acquisition["workers"], "acquisition_reason": acquisition.get("reason"),
+                              "acquisition_observed_max": observed}
+    decision = "ordinary" if not experimental else "admitted" if grants else "fallback"
+    metrics = _json(run / "parallel/caller-metrics.json")
+    peak = metrics.get("memory_peak_bytes") if metrics.get("scope") == "engine-cgroup-at-plan-completion" else None
+    worker_overlap = _caller_overlap(intervals)
+    evidence = {"decision": decision, "allocations": grants, "phases": phases,
+                "worker_overlap_seconds": worker_overlap if complete or worker_overlap else None,
+                "worker_records_complete": complete and worker_overlap is not None,
+                "cgroup_peak_mib": peak / 2**20 if type(peak) is int and 0 < peak < 2**63 else None}
+    record = run / "parallel/caller-admission/decision.json"
+    if record.is_file():
+        admission = json.loads(record.read_bytes())
+        if not experimental or (admission["reason"] == "admitted") != bool(grants):
+            raise ValueError("The admission decision disagrees with the experiment state")
+        # Index records include machine-specific source paths. Keep them in the local run.
+        evidence["admission"] = {key: admission[key] for key in (
+            "interface", "reason", "admission_seconds", "site_samples", "minimum_capacity_mib",
+            "usable_memory_mib", "dnp_task_estimate_mib", "coordinator_rss_mib",
+            "snp_task_estimates_mib", "snp_probes") if key in admission}
+    elif experimental and fixed["worker_ceiling"] > 1:
+        raise ValueError("The integrated trial is missing its admission decision")
+    return evidence

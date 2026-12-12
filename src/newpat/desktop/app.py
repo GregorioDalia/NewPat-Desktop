@@ -18,7 +18,7 @@ import zipfile
 
 from newpat import __version__
 from newpat.branding import PRODUCT_NAME
-from newpat.errors import ValidationError
+from newpat.errors import DesktopMessageError, ValidationError
 from .host import native_host
 from .reference_downloads import ReferenceDownloads
 from .server import DesktopServer, MAX_RPC_BYTES
@@ -126,7 +126,8 @@ class DesktopApplication:
 
         store = self.service._results()
         case_ids = selected_ids(params, store.language == "en")
-        views = report_igv_views(store, params["run_id"], case_ids, self.server.register)
+        views = report_igv_views(store, params["run_id"], case_ids, self.server.register,
+                                 bam_indexes=getattr(self.server, "bam_indexes", None))
         return {"views": views} if "case_ids" in params else views[case_ids[0]]
 
     def save_report(self, params):
@@ -137,11 +138,11 @@ class DesktopApplication:
         encoded = params.get("data_base64")
         invalid = "The PDF is incomplete." if english else "Il PDF è incompleto."
         if not isinstance(encoded, str) or len(encoded) > MAX_RPC_BYTES - 4096:
-            raise ValidationError(invalid)
+            raise DesktopMessageError("pdf_incomplete", invalid)
         try:
             content = base64.b64decode(encoded, validate=True)
         except (ValueError, binascii.Error) as error:
-            raise ValidationError(invalid) from error
+            raise DesktopMessageError("pdf_incomplete", invalid) from error
         selection = ids[0] if len(ids) == 1 else "combined"
         return self.save_report_stream({**params, "selection": selection}, io.BytesIO(content))
 
@@ -159,7 +160,7 @@ class DesktopApplication:
         has_end = stream.read().rstrip().endswith(b"%%EOF")
         stream.seek(0)
         if not has_end or stream.read(5) != b"%PDF-":
-            raise ValidationError("The PDF is incomplete." if english else "Il PDF è incompleto.")
+            raise DesktopMessageError("pdf_incomplete", "The PDF is incomplete." if english else "Il PDF è incompleto.")
         stream.seek(0)
         run_label = re.sub(r"[^\w.-]+", "_", run_id)[:64]
         scope = selection[:12] if selection != "combined" else "selected"
@@ -175,6 +176,9 @@ class DesktopApplication:
         if destination.is_relative_to(run) or destination.is_relative_to(store.root):
             raise ValidationError("Save the report outside the experiment archive." if english else
                                   "Salva il rapporto fuori dall’archivio degli esperimenti.")
+        for warning in store.get_run(run_id)["warnings"]:
+            if warning.get("code") == "archive.integrity":
+                raise ValidationError(warning["message"])
         with _export_destination(destination) as temporary:
             with temporary.open("wb") as output:
                 shutil.copyfileobj(stream, output, length=256 * 1024)
@@ -207,10 +211,18 @@ class DesktopApplication:
     def references_register(self, params):
         language = params.get("language", "it")
         title = "Choose a local reference FASTA" if language == "en" else "Scegli un FASTA di riferimento locale"
-        files = self.host.pick_files(title, [{"name": "FASTA", "extensions": ["fa", "fasta", "fna", "fas", "gz", "bgz", "bgzf"]}], False)
+        files = self.host.pick_files(title, [{"name": "FASTA", "extensions": ["fa", "fasta", "fna", "fas", "gz", "bgz", "bgzf", "zip"]}], False)
         if not files:
             return {"cancelled": True}
         path = files if isinstance(files, (str, Path)) else files[0]
+        if params.get("direct"):
+            from .reference_imports import reference_format
+            selected = Path(path)
+            kind = reference_format(selected)
+            if kind == "plain":
+                # Plain files can use a specific index selected separately in IGV.
+                # BGZF needs the validated pair for the experiment and the viewer.
+                return {"paths": [str(selected)]}
         entry = self.service.reference_catalog(language).register(params.get("build"), path)
         return {"entry": entry}
 
@@ -281,7 +293,7 @@ class DesktopApplication:
         from .igv import LocalIGV
         ui = self.service.ui_get() if hasattr(self.service, "ui_get") else {}
         return LocalIGV(self.server.register, language=ui.get("language", "it"),
-                        register_reference=self.server.register).prepare(params)
+                        register_reference=self.server.register, bam_indexes=self.server.bam_indexes).prepare(params)
 
     def save_igv_session(self, params):
         session = params.get("session")

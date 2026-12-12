@@ -5,7 +5,7 @@ NewPat can record wall time, CPU, memory, I/O and process activity for a single 
 ## Measure an analysis
 
 1. Record the application version and check the environment. In the terminal menu, use **8**.
-2. Choose the analysis and a new run name. For DNPcall, select a BAM, its matching indexed reference FASTA, and a DNP panel. A valid BAM index enables indexed acquisition when the inputs support it.
+2. Choose the analysis and a new run name. For DNPcall, select a BAM, its matching indexed reference FASTA, and a DNP panel. For parallel runs, include the time and temporary disk space needed to scan the BAM and index the selected reads.
 3. Confirm the input, output, settings and execution mode. Run the analysis normally.
 4. Start a second run with a new name. Choose the launch option with performance diagnostics, or pass the global `--performance-diagnostics` option before the analysis command.
 5. Open `run-report.html` in the second run. Inspect performance diagnostics and compare the scientific tables from both runs.
@@ -26,7 +26,7 @@ The same global option works for a workflow. `newpat --performance-diagnostics w
 | Automatic | `--execution-mode auto` |
 | Automatic with up to two workers | `--execution-mode auto --max-workers 2` |
 
-The run records its initial capacity and worker ceiling at startup. In a desktop workflow sharing a runtime, the budget for a later step can change when an earlier step or independent SNP batch has finished. SNP summaries also check for a new budget before each eligible summary group. Each phase selects its pool from its current assignment, available tasks, CPU limits and workload estimate. A coordinator is accounted for separately. Nested work cannot multiply the worker limit. DNP first acquires a pileup, possibly processing independent target chromosomes concurrently, then builds a global index and computes blocks in R. Start with the same requested limits, normally **32 MiB of raw input** and **64 loci** per block. Record both requested and effective targets. Indivisible groups can exceed them. Raw pileup bytes and resident R memory measure different things. [Resource policy](RESOURCES.md)
+Each run records its fixed allocation at admission. Each phase selects its pool when its inputs are available, within the run's CPU, memory and worker ceilings. A coordinator is accounted for separately. Nested work cannot multiply the worker limit. DNP first acquires a pileup, possibly processing independent target chromosomes concurrently, then builds a global index and computes blocks in R. Start with the same requested limits, normally **32 MiB of raw input** and **64 loci** per block. Record both requested and effective targets. Indivisible groups can exceed them. Raw pileup bytes and resident R memory measure different things. [Resource policy](RESOURCES.md)
 
 In the terminal menu, change parallelism and block size in the run summary. Save reusable defaults in the resources, performance and provenance preferences. On Windows, set `$newpat` to the installed CLI launcher as shown in the [user guide](USER_GUIDE.md), then run the two commands from the folder containing the inputs.
 
@@ -36,6 +36,159 @@ In the terminal menu, change parallelism and block size in the run summary. Save
 ```
 
 Check overlapping worker events in `work/parallel/*.jsonl` for actual concurrency. For DNP acquisition inspect the observed processes in `work/dnp-pileup.json`. For SNP BAM acquisition, inspect the strategy, fallback reason and observed process count in the sample’s `work/snp-acquisition.json`. For a multi-sample workflow, follow the work directory recorded for each step and inspect the outer sample events separately.
+
+### Paging through input loci before analysis
+
+The desktop indexes an input table on its first review for each marker and search. It keeps up to eight views in memory, each with at most 1,024 byte offsets at complete record boundaries. Subsequent requests reuse counts and the initial SHA-256 while the file identity and change indicators match. Applying exclusions still reads and hashes the entire original. The index contains no table rows and is never written to disk.
+
+On Linux AMD64 a 100,000-row synthetic SNP table (2,488,944 bytes, warm cache) took 369 ms for the first 100-row page, including indexing. Ten further pages at different offsets took a median 0.91 ms, compared with 409 ms at `06966c8` when each request scanned the whole table. The two readers ran in alternating order and returned identical pages, counts and file digests. These are reader timings only. Plan preparation and rendering add separate costs.
+
+### Multi-sample DNP acquisition check
+
+The Linux native engine was run on the same three synthetic BAMs before and after the change from one joint pileup to one pileup per sample. The reference had two 1,024-base contigs. Two BAMs supplied 30 reads each on different contigs; the third BAM had no reads. The panel contained adjacent positions 41–42 and 61–62 on each contig. Each 80-base read started at position 20 and matched the reference. The fixture used the BAM writer in `tests/test_native_r_dnp_indexes.py`.
+
+| Run mode | Joint pileup, wall time (s) | Separate pileups, wall time (s) | Median joint → separate (s) |
+| --- | --- | --- | --- |
+| Serial | 4.642, 4.905, 4.537 | 4.279, 4.467, 4.106 | 4.642 → 4.279 |
+| Automatic, two-worker ceiling | 5.507, 5.558, 5.967 | 4.817, 5.279, 5.519 | 5.558 → 5.279 |
+
+Three paired runs per mode used R 4.4.2 and samtools 1.25, with the joint acquisition at commit `d83f729`. The two implementations ran in alternating order on a shared host. Timing covered the native engine, including parsing, R computation, plots and output validation. BAQ was disabled, the block limit was one locus and diagnostic pileups were retained. In these conditions both acquisition strategies used one samtools worker. Automatic mode used two R workers. The joint pileup occupied 6,096 bytes and the three sample files occupied 5,840 bytes in total. These measurements describe this small fixture. Production-scale processing and other resource settings need separate measurements.
+
+### Two callers on distinct disk-backed alignments
+
+The 1.0 development benchmark ran the complete DNPcall and SNPcall engine steps on two different synthetic BAMs with 1,128,000 and 432,000 reads (149.3 MiB combined). Both panels covered 128 loci on four contigs. The two samples had different expected genotypes and coverage. Timing included engine startup, both callers, plots and internal output validation. After each run, the benchmark also compared the eight output tables by SHA-256 and verified the expected alleles, counts and genotypes across 512 sample/locus results.
+
+The ordinary combined plan finished DNPcall before starting the SNPcall steps in the same experiment. The prototype launched two independent plans concurrently with the same total CPU and memory allowance. It split CPU affinity between the plans whenever at least two CPUs were available. On one CPU both plans shared the same core. Each split plan received half of the planning allowance. The experiment used 6,144 MiB at one, two and four CPUs, then 3,072 MiB at four CPUs. All inputs, working files and outputs used ext4 on a virtual Linux disk with the cache warm. R was 4.4.2 and samtools/HTSlib were 1.25.
+
+| CPUs | Total planning allowance | Combined plan, median (s) | Concurrent plans, median (s) | Change in median wall time |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 6,144 MiB | 33.53 | 38.44 | +14.6% |
+| 2 | 6,144 MiB | 28.01 | 18.94 | -32.4% |
+| 4 | 6,144 MiB | 26.35 | 19.77 | -25.0% |
+| 4 | 3,072 MiB | 33.35 | 20.79 | -37.7% |
+
+At four CPUs, running the same two independent plans sequentially took 34.83 s at 6,144 MiB and 40.10 s at 3,072 MiB. This control preserves the per-plan allocations and changes only the launch order. Each separate plan built its own pair of private alignment indexes. The combined plan built one pair and reused both indexes in SNPcall. At four CPUs the combined plan admitted two SNP sample workers with 6,144 MiB and one with 3,072 MiB. Each cell is the median of three measured runs. Percentages compare the two medians in the same row.
+
+A separate paired comparison kept the ordinary combined plan, four CPUs and 6,144 MiB. Reusing the verified alignment indexes for the SNP memory estimates changed the median time for the two estimates together from 2.12 s to 0.48 s. Median whole-job time changed from 27.95 s to 27.51 s (-1.6%). Both versions admitted the same number of SNP sample workers and produced identical tables. The estimates were faster in all three pairs. Whole-job time improved in one pair and increased in two, so this run establishes a saving in the estimation phase only.
+
+These timings apply to this fixture and host. Benchmark representative multi-gigabyte inputs on the target desktops before selecting an automatic policy. Individual timings, measured caller overlap and index-reuse results are available in the [aggregate benchmark results](validation/1.0-caller-overlap-linux.json).
+
+To reproduce from the development checkout on Linux, put Python 3.12 with the NewPat dependencies, R with the scientific dependencies, samtools, `taskset` and `findmnt` on `PATH`. Use a disk-backed working directory with space for repeated runs. The following commands create new input and output directories. If `Rscript` runs inside a container, its wrapper must expose the scientific payload from `NEWPAT_BENCHMARK_SOURCE` for each process.
+
+```sh
+git worktree add --detach ../newpat-bench-base 73e9508cf537fda5659ba5fd17307b7eda942ec1
+git worktree add --detach ../newpat-bench-index 40882cc7430c7f9ffe432d412a4d3c27d5fa2763
+python scripts/benchmark_caller_overlap.py prepare ../newpat-bench-inputs
+python scripts/benchmark_caller_overlap.py run ../newpat-bench-inputs ../newpat-bench-schedules \
+  --baseline-revision ../newpat-bench-base --cpus 1 2 4 --memory-mib 6144 --rounds 3
+python scripts/benchmark_caller_overlap.py run ../newpat-bench-inputs ../newpat-bench-lower-memory \
+  --baseline-revision ../newpat-bench-base --cpus 4 --memory-mib 3072 --rounds 3
+python scripts/benchmark_caller_overlap.py run ../newpat-bench-inputs ../newpat-bench-probes \
+  --baseline-revision ../newpat-bench-base --compare-revision ../newpat-bench-index \
+  --cpus 4 --memory-mib 6144 --rounds 3
+```
+
+### DNPcall and SNPcall within one experiment
+
+The development engine at `8f9f8b1` can overlap the two callers in the same experiment. The comparison used the two synthetic BAMs described above. For each profile both modes ran the same plan on the same revision, with identical parameters and inputs. Each mode ran once to warm up, then three times in alternating order. Linux enforced the CPU affinity. The memory figures are allowances for NewPat's planner. The test used a warm ext4 filesystem, R 4.4.2 and samtools/HTSlib 1.25. Timing starts at engine launch and ends after the callers, their plots and internal validation finish.
+
+| CPUs | Planning memory | Ordinary median | Experimental median | Change | Observed DNP/SNP overlap |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 3,072 MiB | 29.23 s | 30.07 s | +2.9% | 0 s |
+| 4 | 6,144 MiB | 25.53 s | 19.50 s | −23.6% | 14.00–15.10 s |
+| 2 | 6,144 MiB | 24.23 s | 20.87 s | −13.9% | 13.08–13.42 s |
+
+With 6,144 MiB the experiment admitted both callers and finished sooner in all three pairs on each CPU profile. Each caller received two workers at four CPUs and one at two CPUs. At 3,072 MiB the estimated DNP task alone required 2,048 MiB, beyond its 1,228 MiB usable share. The engine used its ordinary schedule in every repeat. Including the admission check, this mode was slower in two of three pairs. A separate functional run restricted to one CPU used the ordinary schedule immediately and skipped the admission probes.
+
+All modes produced the same eight scientific tables by SHA-256. The benchmark independently checked 512 sample/locus results against expected alleles, counts and genotypes in every run. Each BAM had one private index generated and reused by the other caller. All steps wrote one experiment state. [Individual timings, allocations and validation results](validation/1.0-integrated-callers-linux.json)
+
+The ordinary scheduler remains the default. These measurements cover a 149.3 MiB synthetic workload on one Linux host. The next comparison needs multi-gigabyte BAMs on Windows and Apple Silicon, including cold-cache runs. Desktop preparation, VM startup and PDF reporting also contribute to the elapsed time seen by a researcher.
+
+These commands reproduce the three comparisons with the Linux prerequisites above.
+
+```sh
+git worktree add --detach ../newpat-overlap-bench 8f9f8b1eed7f1999b32cc4f76d60e4c7e832354a
+cd ../newpat-overlap-bench
+python scripts/benchmark_caller_overlap.py prepare ../integrated-inputs
+python scripts/benchmark_caller_overlap.py run ../integrated-inputs ../integrated-4cpu-3g --integrated --cpus 4 --memory-mib 3072 --rounds 3
+python scripts/benchmark_caller_overlap.py run ../integrated-inputs ../integrated-4cpu-6g --integrated --cpus 4 --memory-mib 6144 --rounds 3
+python scripts/benchmark_caller_overlap.py run ../integrated-inputs ../integrated-2cpu-6g --integrated --cpus 2 --memory-mib 6144 --rounds 3
+```
+
+### Single-experiment timings on two multi-gigabyte BAMs
+
+The two synthetic BAMs total 4,459,258,252 bytes and contain 41.16 million reads. Of these, 41 million map outside the panels on one synthetic contig. This fixture exercises full-file indexing and a sparse target panel on large files. The engine analyzed 128 DNP and 128 SNP loci for each of two samples. Each revision ran both schedules on the same warm ext4 filesystem with four CPUs assigned by affinity and a 6,144 MiB planning allowance. One warm-up per mode preceded three alternating pairs.
+
+| Engine | Ordinary median | Experimental median | Change between medians | Measured pairs with both callers active |
+| --- | ---: | ---: | ---: | ---: |
+| Before early index preparation | 49.79 s | 55.94 s | +12.3% | 0 of 3 |
+| With early index preparation | 50.32 s | 37.17 s | −26.1% | 3 of 3 |
+
+Previously, checking whether the SNP workload fit the memory allowance required scanning a BAM before its private index existed. The optional scan timed out in each trial and the job used the ordinary schedule. The revised engine builds the private index when coverage first needs it. DNPcall and SNPcall both reuse that index. The elapsed times include building both indexes, calling, plotting and engine validation. All three measured pairs completed sooner with overlap, by 26.0–27.0%. The eight scientific tables matched byte for byte across all 16 executions, including the warm-ups. Each execution passed 512 independent sample/locus checks. [Individual timings, verification and input fingerprints](validation/1.0-multigigabyte-callers-linux.json)
+
+To reproduce, run the following from the development checkout with the Linux prerequisites above. Use the same input directory for both revisions and distinct output directories.
+
+```sh
+git worktree add --detach ../newpat-before-early-index 0b026f60ed444d7edd15efe5e079f265c3522bd6
+python scripts/benchmark_caller_overlap.py prepare ../large-inputs --background-reads 21000000 20000000
+python scripts/benchmark_caller_overlap.py run ../large-inputs ../large-before --integrated --cpus 4 --memory-mib 6144 --rounds 3 --baseline-revision ../newpat-before-early-index
+python scripts/benchmark_caller_overlap.py run ../large-inputs ../large-after --integrated --cpus 4 --memory-mib 6144 --rounds 3
+```
+
+### Unequal panel sizes on the same pair of BAMs
+
+The engine at `1acf36b` ran both schedules on the 149.3 MiB fixture described above. Four CPUs were assigned by affinity on Linux AMD64 with R 4.4.2 and samtools/HTSlib 1.25. The ext4 cache was warm. Memory is the planner allowance. Each profile included one warm-up per mode and three alternating pairs. The percentage is the median of the three within-pair changes in elapsed time. The requested time includes admission and any fallback.
+
+| DNP / SNP loci per sample | MiB | DNP / SNP worker ceilings when admitted | Ordinary median | Requested median | Median paired change | Median admission |
+|---|---:|---|---:|---:|---:|---:|
+| 128 / 128 | 3,072 | Fallback in all three pairs | 30.879 s | 32.254 s | — | 2.033 s |
+| 128 / 128 | 6,144 | 2 / 2 | 26.977 s | 21.940 s | −22.7% | 2.873 s |
+| 32 / 128 | 6,144 | 1 / 3 | 23.396 s | 19.527 s | −16.5% | 2.670 s |
+| 128 / 32 | 6,144 | 3 / 1 | 26.296 s | 20.428 s | −22.3% | 2.488 s |
+
+At 3,072 MiB the SNP estimate exceeded its share. At 6,144 MiB the experimental schedule finished sooner in all nine measured pairs. In table order for the three admitted profiles, median step overlap was 15.660, 9.903 and 12.796 seconds. The corresponding medians for recorded samtools process and R task overlap were 0.896, 0.352 and 1.139 seconds. Other work, including startup and plotting, falls outside these worker intervals. Some ordinary runs lacked complete worker timestamps. The host did not expose a verified engine memory peak.
+
+Within each input set all eight table digests matched across both modes, including warm-ups. Across 32 executions the benchmark checked 13,312 sample/locus results against the expected alleles, counts and genotypes. These small synthetic panels do not establish the optimal VM reserve or the default desktop schedule.
+
+To vary the panel sizes, add `--panel-sites 32 128` or `--panel-sites 128 32` to the preparation command above, using a fresh input directory for each. Repeat the four-CPU integrated command with the corresponding input directory and a new output directory. Both panels default to 128 sites.
+
+### Caller admission and input cache state
+
+The same two synthetic BAMs and 128 loci per panel were measured on Linux AMD64 with four CPUs by affinity, ext4, R 4.4.2 and samtools 1.25. Memory was a planning allowance. Four warm-ups were followed by four pairs per profile with the order reversed on alternate pairs. Before each launch, `mincore` reported all 38,481 input pages resident for warm trials and zero for cold trials. Only the eight fixture files were evicted. The rest of the machine and the storage device could still have cached data.
+
+At 3,072 MiB both arms requested overlap. The comparison is between `d8300db` and the engine tree at `092f476`. Both ran the ordinary schedule. The later engine ruled out overlap before probing SNP coverage. Median admission time fell from 2.064 to 0.512 seconds. The whole job finished sooner in three of four pairs.
+
+At 6,144 MiB both arms used the later engine. The comparison is between ordinary and admitted schedules with two workers per caller when admitted. Each change below is computed within a pair from launch to engine exit. The last column gives the medians of the sampled maxima of proportional set size (PSS) across the engine process tree.
+
+| MiB and input cache | Control median | Candidate median | Four changes in elapsed time | Median change | Control / candidate PSS (MiB) |
+|---|---:|---:|---|---:|---:|
+| 3,072 warm | 33.502 s | 33.252 s | −1.6%, −4.4%, −3.8%, +2.3% | −2.7% | 618 / 606 |
+| 6,144 warm | 27.681 s | 23.494 s | +10.8%, −17.6%, −11.9%, −17.0% | −14.5% | 819 / 709 |
+| 6,144 cold | 28.463 s | 21.942 s | −23.4%, −21.2%, −17.9%, −25.6% | −22.3% | 816 / 738 |
+
+Across all 28 runs, eight table digests matched and 14,336 sample/locus checks passed. Median overlap of the caller steps was 17.739 s warm and 15.432 s cold. Recorded samtools and R work overlapped for medians of 0.812 s and 1.291 s. In these ordinary 6,144 MiB runs direct SNP scans lacked process intervals. PSS was sampled every 200 ms nominally and could miss short processes. Container and VM peaks require separate evidence. These measurements leave the default schedule unchanged.
+
+Direct SNP scans now record the launched samtools PID, start and finish times, elapsed time and exit status in `work/snp-acquisition.json`. This includes scans in independent sample workers. The interval covers launch through the wait for process exit. A plan alone supplies no observed peak. Older runs without these events retain their original evidence.
+
+### Container checks for caller comparisons
+
+The scientific CI job runs `scripts/verify_performance.py` against the built image. It uses three separate containers with the bundled synthetic timing BAM. The ordinary and experimental plans request two CPUs and 6,144 MiB each. The third requests overlap with two CPUs and 3,072 MiB. The checks use the effective grants. When the lower grant cannot fit both callers, admission should skip optional SNP coverage probes and index creation. The analysis can still build its required index later.
+
+The verifier compares the CPU and memory limits reported by Docker inspection with the requested limits. It checks outputs against their digests, the two count tables against the timing fixture reference, and the SNP pileup, genotypes and applied settings across runs. The field reader verifies the schedule and worker grants. The three synthetic runs use a temporary directory because each SNP pileup exceeds the qualification archive's 8 MiB per-file limit. After verification, the `caller_profiles` entries in `newpat-performance-check/artifacts/verification.json` retain the output digests, parameters, inspected limits, decision and engine cgroup peak at plan completion. A missing kernel counter remains null. CI uses no speed threshold.
+
+### Measuring an installed Windows or Apple Silicon job
+
+Use the `NewPat-Field-Benchmark` ZIP from the installer build for the installed candidate. The launcher and the comparison check both the project version and the complete source commit against the package manifest. Mixing two builds with the same version but different commits stops the comparison.
+
+The development field kit accepts repeated `--bam` arguments, an indexed FASTA, a DNP panel and an SNP panel. Both arms use the installed CLI, the same BAMs and the same scientific settings. The kit checks the actual overlap or fallback, the resource grants and the output tables. It measures the first access before hashing the inputs, warms up the other mode and alternates the order for three timed pairs. A second session started with `--first overlap` reverses the initial order. Prior cache state needs separate evidence for a cold-cache claim. VM preparation and PDF export fall outside the timer. The portable report contains sample aliases, file sizes, digests and timings. The BAMs and full logs stay on the testing machine.
+
+The report includes the time spent evaluating the experimental schedule and the engine cgroup's memory high-water mark at plan completion when available. That peak covers all work charged to the cgroup, including file cache. A shared Linux cgroup may include unrelated processes. An unavailable peak stays empty and the report marks memory evidence as incomplete. This one-time reading leaves both modes free of continuous diagnostics.
+
+The kit records installation checks and runtime preparation in `preparation_seconds`, separately from job time. It records the host limits, suggested, configured and detected VM capacity, workload estimates and scheduling reasons when available. `overlap_seconds` covers the caller steps. `worker_overlap_seconds` intersects the union of recorded samtools process and R task intervals for each caller. Neither measures CPU occupancy. With incomplete records a positive intersection is a lower bound and an undetected intersection stays null.
+
+A pair contributes a timing change only when the budgets match, the caller steps overlap in the experimental job and each job was admitted alone without waiting. A fallback, contention at admission or missing queue evidence in a measured pair gives `CONFRONTO_INCOMPLETO`. A budget mismatch within or across pairs gives `BUDGET_DIFFERENTI`. Either condition suppresses the overall median. The admission record cannot rule out unrelated host load or another job starting later. A mismatch in scientific tables or settings fails the comparison.
+
+The next decision about automatic overlap needs these comparisons on Windows/WSL2 and Apple Silicon/Lima with representative inputs and panel coverage. The kit is a development tool and adds no setup or calibration step to the desktop workflow. The extracted ZIP includes the commands for both platforms. [Field kit instructions](https://github.com/GregorioDalia/NewPat-Desktop/blob/dev/1.0-integration/scripts/field_kit/Confronto-caller.txt)
 
 <a id="misure-e-significato"></a>
 
@@ -62,9 +215,8 @@ Use the same memory source across runs. Periodic samples can miss short peaks. A
 | --- | --- |
 | `run-report.html` | Human-readable overview and links to measurements. |
 | `run.json` → `resource_budget` | Capacity, reserve, policy and startup worker ceiling. |
-| `run.json` → `concurrent_execution` | Initial desktop CPU and memory assignment, number of participating experiments, and whether the calculation waited for resources. |
-| `work/desktop-scheduling/grants.jsonl` | Host decisions at completed step boundaries, when a desktop budget changes. This path is relative to the top-level run directory. |
-| `output/workflow/workflow-state.json` → `desktop_resource_grants` | Grants applied by the engine, with the next step or group, CPU, memory and worker ceiling. |
+| `run.json` → `concurrent_execution` | Fixed CPU and memory allocation, number of participants at admission and whether the experiment waited. |
+| `work/desktop-scheduling/grants.jsonl` and `workflow-state.json` → `desktop_resource_grants` | Historical runs using step-boundary grants. The two records identify host offers and the grants applied by the engine. |
 | `performance/summary.json` | External Docker observer summary. |
 | `performance/container-samples.jsonl` | Container resource samples. |
 | `performance/engine/summary.json` | Availability and summary of engine measurements. |
@@ -75,7 +227,9 @@ Use the same memory source across runs. Periodic samples can miss short peaks. A
 | `work/dnp-pileup.json` | Acquisition strategy, elapsed time and observed processes. |
 | `work/dnp-blocks.json` | Acquisition, indexing and R block execution metrics. |
 
-The scientific worker and DNP files in `work/` are relative to `output/workflow/steps/<id>/` for a plan. Compare the initial assignment with any grants applied before the step when interpreting different worker counts across runs. Sum task times to describe work performed. Use phase or wall duration to describe time experienced by the user. Short runs, interruptions and file-size caps can leave partial measurements. Inspect collector status alongside analysis state. Reports may include original sample names and paths.
+When you export diagnostics for a selected experiment, its `run.json` includes the startup budget. For older experiments that adjusted resources between steps, the ZIP also includes the recorded numerical offers and applied limits when available. Match them by `grant_id` to see which offers took effect. The export keeps up to the latest 256 records from each source within the bundle’s byte limits. The ZIP manifest reports truncation and unreadable journal rows.
+
+The scientific worker and DNP files in `work/` are relative to `output/workflow/steps/<id>/` for a plan. Compare the recorded allocation with the phase estimates, eligible tasks and observed worker counts. Sum task times to describe work performed. Use phase or wall duration to describe time experienced by the user. Short runs, interruptions and file-size caps can leave partial measurements. Inspect collector status alongside analysis state. Reports may include original sample names and paths.
 
 <a id="protocollo-per-un-bam-grande"></a>
 <a id="protocollo-per-input-reali"></a>
@@ -97,9 +251,20 @@ python scripts/benchmark_workflows.py \
   --sample-counts 1 --repeats 3 --workflow dnp-call --performance-diagnostics
 ```
 
-`benchmark.json` retains inputs, times, resources and available summaries. To compare one, two and N BAMs in one experiment, pass the desired counts to `--sample-counts` (for example, `1 2 4` for a four-file list). For each count the supervisor selects that many entries from the start of the same ordered list. To measure several desktop experiments competing for the runtime, launch the same workload as separate experiments, record their submission times and compare the elapsed time to finish the whole group with each run’s individual time and resource grants.
+`benchmark.json` retains inputs, times, resources and available summaries. To compare one, two and N BAMs in one experiment, pass the desired counts to `--sample-counts` (for example, `1 2 4` for a four-file list). For each count the supervisor selects that many entries from the start of the same ordered list. To measure several desktop experiments competing for the runtime, launch the same workload as separate experiments, record their submission times and compare the elapsed time to finish the whole group with each run’s individual time and assigned resources.
 
 The [installed synthetic suite](WINDOWS_INSTALLATION_TEST.md) checks known workloads. For a physical Apple Silicon comparison, the [Mac worker benchmark](MACOS_INSTALLER.md#compare-worker-settings-on-an-apple-silicon-mac) uses the installed package and checks each condition against the serial output. The [0.9.10 audit](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.10/docs/AUDIT_0.9.10.md#portable-cpu-and-memory-policy) identifies which measurements came from earlier Mac runs and which exercised the policy on Linux. Measure representative local inputs to estimate elapsed time on a particular machine. [Run records](RUNS.md) · [Docker statistics](https://docs.docker.com/reference/cli/docker/container/stats/) · [Linux cgroup v2 counters](https://docs.kernel.org/admin-guide/cgroup-v2.html)
+
+### Synthetic comparison of the fixed allocation
+
+The [sixteen individual measurements and scientific output digests](https://github.com/GregorioDalia/NewPat-Desktop/issues/106) cover one BAM with 128,000 alignments over four contigs from the [bundled timing fixture](https://github.com/GregorioDalia/NewPat-Desktop/tree/v0.9.100/examples/synthetic-trio/timing). Each caller analyzed 128 loci. The Linux AMD64 scientific runtime used R 4.4.2, samtools 1.25, four logical CPUs selected by affinity and about 9.73 GiB of visible capacity. Each profile was measured twice, reversing the run order on the second pass. Files were on memory-backed storage with a warm cache on a shared host.
+
+| Median engine wall time | Serial | Up to two workers | Up to four workers | Automatic |
+| --- | ---: | ---: | ---: | ---: |
+| DNPcall | 12.58 s | 9.71 s | 9.25 s | 9.25 s |
+| SNPcall | 7.45 s | 7.49 s | 6.86 s | 7.20 s |
+
+Automatic DNP acquisition used three processes and the R phase used two. Automatic SNP acquisition used four. Both pileups and four result tables were byte-identical across profiles. At every site, each caller returned 600 reference reads, 400 alternative reads, zero other reads and genotype 0/1. The elapsed times cover the engine command. Installed GUI startup, VM startup, physical disks and the effect of competing experiments require separate measurements.
 
 <a id="collaudo-dei-cinque-moduli-nella-0850"></a>
 <a id="collaudo-del-parallelismo-0812"></a>

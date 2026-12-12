@@ -99,7 +99,7 @@ if (anyDuplicated(tolower(paste0("Mother", coppie$mamma, "-Father", coppie$papa)
 if (!file.exists(args$popfreq)) stop("popfreq file not found")
 population <- newpat_read_marker_table(args$popfreq, header=TRUE, sep="\t",
                          stringsAsFactors=FALSE, check.names=FALSE,
-                         quote="", comment.char="", colClasses=c(chr="character"))
+                         quote="", comment.char="", colClasses=c(chr="character", Ref_f.pop="character", Alt_f.pop="character"))
 
 marker_type <- function(x, label) {
   has_snp <- "pos" %in% names(x)
@@ -206,28 +206,24 @@ check_sites(population, c(site_columns, "Ref_f.pop", "Alt_f.pop"),
             "population frequencies")
 population$chr <- as.character(population$chr)
 if (has_markers) {
-  frequency_index <- match(site_key(marker_list), site_key(population))
+  # Frequencies are required only for loci eligible for an autosomal CPI.
+  required_markers <- marker_list[newpat_cpi_is_autosome(marker_list$chr), , drop=FALSE]
+  frequency_index <- match(site_key(required_markers), site_key(population))
   if (anyNA(frequency_index)) {
-    missing_sites <- site_key(marker_list)[is.na(frequency_index)]
+    missing_sites <- site_key(required_markers)[is.na(frequency_index)]
     stop("Missing population frequencies for marker-list sites: ",
          paste(head(missing_sites, 5), collapse=", "))
   }
   population <- population[frequency_index, , drop=FALSE]
   if (all(c("REF", "ALT") %in% names(population))) {
     if (anyNA(population[c("REF", "ALT")]) ||
-        any(toupper(population$REF) != marker_list$REF |
-            toupper(population$ALT) != marker_list$ALT)) {
+        any(toupper(population$REF) != required_markers$REF |
+            toupper(population$ALT) != required_markers$ALT)) {
       stop("Population frequency alleles differ from the marker list")
     }
   }
 }
-population$Ref_f.pop <- as.numeric(gsub(",", ".", population$Ref_f.pop))
-population$Alt_f.pop <- as.numeric(gsub(",", ".", population$Alt_f.pop))
-if (any(!is.finite(population$Ref_f.pop) | !is.finite(population$Alt_f.pop) |
-        population$Ref_f.pop <= 0 | population$Ref_f.pop > 1 |
-        population$Alt_f.pop <= 0 | population$Alt_f.pop > 1)) {
-  stop("Population frequencies must be finite and in (0, 1]")
-}
+population <- newpat_cpi_frequencies(population, site_columns, args$out_dir)
 
 # Keep allele columns outside the join to avoid REF and ALT suffix conflicts.
 PopFreqDNPs <- population[, c(site_columns, "Ref_f.pop", "Alt_f.pop"), drop=FALSE]
@@ -323,7 +319,8 @@ if (has_markers) {
       if (any(!is.finite(x[[key]]) | x[[key]] < 1 | x[[key]] != floor(x[[key]]))) stop("Invalid panel coordinates")
     }
     check_sites(x, site_columns, path)
-    if (anyNA(match(site_key(x), site_key(population)))) stop("Missing population frequencies for marker panel")
+    required_sites <- x[newpat_cpi_is_autosome(x$chr), site_columns, drop=FALSE]
+    if (anyNA(match(site_key(required_sites), site_key(population)))) stop("Missing population frequencies for marker panel")
     x
   })
   has_cutoffs <- TRUE
@@ -336,6 +333,22 @@ if (has_markers) {
 call_paths <- unique(c(file.path(args$pileup_dir, paste0(args$mother_prefix, coppie$mamma, ".txt")),
                        file.path(args$pileup_dir, paste0(args$father_prefix, coppie$papa, ".txt"))))
 calls_cache <- setNames(lapply(call_paths, read_calls), call_paths)
+# Keep the original calls and panels available to all other analyses. In this
+# CPI run, record the excluded coordinates once across all samples and panels.
+input_tables <- c(calls_cache, Filter(Negate(is.null), cutoff_panels))
+excluded_sites <- unique(do.call(rbind, lapply(input_tables, function(x) {
+  x[!newpat_cpi_is_autosome(x$chr), site_columns, drop=FALSE]
+})))
+if (nrow(excluded_sites)) {
+  write.table(excluded_sites, file.path(args$out_dir, "CPI_excluded_non_autosomal.tsv"),
+              sep="\t", quote=FALSE, row.names=FALSE)
+  message(nrow(excluded_sites), " non-autosomal coordinate(s) excluded from prenatal CPI; see CPI_excluded_non_autosomal.tsv")
+  x_sites <- excluded_sites[newpat_primary_chromosome(excluded_sites$chr) %in% "X", , drop=FALSE]
+  if (nrow(x_sites)) write.table(x_sites, file.path(args$out_dir, "CPI_excluded_X.tsv"),
+                                 sep="\t", quote=FALSE, row.names=FALSE)
+}
+rm(input_tables, excluded_sites)
+calls_cache <- lapply(calls_cache, function(x) x[newpat_cpi_is_autosome(x$chr), , drop=FALSE])
 for (x in calls_cache) {
   for (panel in cutoff_panels) {
     if (is.null(panel) || !all(c("REF", "ALT") %in% names(panel))) next
@@ -402,17 +415,41 @@ run_CPI_iteration <- function(madre_df, padre_df, dnp_list, cutoff_label, err_co
         )
       )
   }
-  valid_PI <- function(sites) dplyr::filter(sites, is.finite(Paternity_Index), Paternity_Index > 0)
+  valid_PI <- function(sites) dplyr::filter(sites, !is.na(Father_genotype), !is.nan(Allele_frequency))
+  numeric_limits <- function(sites) !is.na(sites$Father_genotype) & is.nan(sites$Allele_frequency)
+  excluded_PI <- function(sites, child_type) {
+    excluded <- sites[numeric_limits(sites), c(site_columns, "Paternal_allele"), drop=FALSE]
+    excluded$Child_type <- rep(child_type, nrow(excluded))
+    excluded$Reason <- rep("frequency_below_numeric_range", nrow(excluded))
+    excluded
+  }
+  site_log_pi <- function(sites) {
+    # Preserve ordinary rounding. For a representable frequency whose ratio
+    # overflows, the log of the transmission weight minus log frequency is finite.
+    logs <- log10(sites$Paternity_Index)
+    overflow <- is.infinite(sites$Paternity_Index)
+    if (any(overflow)) {
+      weight <- ifelse(sites$Mismatch[overflow], err_const,
+                       ifelse(sites$Father_genotype[overflow] == "HET", 0.5, 1))
+      logs[overflow] <- log10(weight) - log10(sites$Allele_frequency[overflow])
+    }
+    logs
+  }
 
-  pi_hom <- valid_PI(calculate_PI(madre_hom, "HOM"))
+  hom_candidates <- calculate_PI(madre_hom, "HOM")
+  pi_hom <- valid_PI(hom_candidates)
   hom_count <- nrow(pi_hom)
   hom_mismatches <- sum(pi_hom$Mismatch)
-  log_hom <- sum(log10(pi_hom$Paternity_Index))
+  log_hom <- sum(site_log_pi(pi_hom))
   het_candidates <- calculate_PI(madre_info, "HET")
   candidate_reads <- het_candidates$fetal_reads
+  numeric_reads <- candidate_reads[numeric_limits(het_candidates)]
+  exclusions <- rbind(excluded_PI(het_candidates, "HET"), excluded_PI(hom_candidates, "HOM"))
+  rm(hom_candidates)
   pi_het <- valid_PI(het_candidates)
   rm(het_candidates)
-  log_pi <- log10(pi_het$Paternity_Index)
+  log_pi <- site_log_pi(pi_het)
+  het_sites <- pi_het[c(site_columns, "fetal_reads")]
   het_reads <- pi_het$fetal_reads
   het_mismatch <- pi_het$Mismatch
   rm(pi_het)
@@ -422,8 +459,8 @@ run_CPI_iteration <- function(madre_df, padre_df, dnp_list, cutoff_label, err_co
   iterations <- if (is.finite(max_fetal) && max_fetal >= curve_start) {
     seq.int(curve_start, max_fetal)
   } else integer()
-  by_interval <- matrix(numeric(), nrow=0L, ncol=5L,
-    dimnames=list(NULL, c("mother", "het", "mismatch", "log_het", "candidates")))
+  by_interval <- matrix(numeric(), nrow=0L, ncol=6L,
+    dimnames=list(NULL, c("mother", "het", "mismatch", "log_het", "candidates", "numeric_limit")))
   interval_lengths <- integer()
   if (length(iterations)) {
     # Thresholds between two observed read counts select the same sites. Sum in
@@ -438,7 +475,8 @@ run_CPI_iteration <- function(madre_df, padre_df, dnp_list, cutoff_label, err_co
       het_count <- sum(selected)
       mismatches <- sum(het_mismatch[selected])
       c(mother=sum(madre_info$fetal_reads >= threshold) + nrow(madre_hom), het=het_count,
-        mismatch=mismatches, log_het=sum(log_pi[selected]), candidates=sum(candidate_reads >= threshold))
+        mismatch=mismatches, log_het=sum(log_pi[selected]), candidates=sum(candidate_reads >= threshold),
+        numeric_limit=sum(numeric_reads >= threshold))
     }
     interval_workers <- newpat_parallel_workers(interval_count)
     chunk_size <- if (interval_workers == 1L) interval_count else ceiling(interval_count / (4L * interval_workers))
@@ -468,7 +506,9 @@ run_CPI_iteration <- function(madre_df, padre_df, dnp_list, cutoff_label, err_co
     Log10_CPI_HET_child=expand(by_interval[, "log_het"]), Log10_CPI_HOM_child=rep(log_hom, length(iterations)),
     HET_with_frequency=expand(as.integer(by_interval[, "candidates"])), Cutoff=rep(cutoff_label, length(iterations))
   )
-  list(results=results, madre_info=madre_info, pi_hom=pi_hom, log_hom=log_hom)
+  if (length(numeric_reads)) results$HET_numeric_limit <- expand(as.integer(by_interval[, "numeric_limit"]))
+  list(results=results, madre_info=madre_info, pi_hom=pi_hom, het_sites=het_sites, log_hom=log_hom,
+       numeric_exclusions=exclusions)
 }
 
 ## get logCPI at iteration closest to target (median fetal reads)
@@ -712,9 +752,11 @@ process_pair <- function(i) {
       Error_constant = err_const,
       Min_fetal_reads = if (is.null(min_fetal_reads)) NA_integer_ else min_fetal_reads,
       Min_fetal_percent = if (is.null(min_fetal_percent)) NA_real_ else min_fetal_percent,
-      Marker_type = marker
+      Marker_type = marker,
+      Log10_CPI_medianFF = sprintf("%.17g", cpi_at_med)
     ))
-    list(label = cutoff_label, plot_data = res, summary = summary_row, hom_sites=out$pi_hom,
+    list(label = cutoff_label, plot_data = res, summary = summary_row, hom_sites=out$pi_hom, het_sites=out$het_sites,
+         numeric_exclusions=out$numeric_exclusions,
          cfDNA_percent = cfDNA_percent, cpi_at_med = cpi_at_med, median_reads=target_i)
   }, label = "cpi-cutoffs")
   list(pair_name = pair_name, cutoffs = cutoff_results)
@@ -730,7 +772,7 @@ for (i in seq_along(pair_results)) {
     cutoff_result <- pair_result$cutoffs[[k]]
     if (!cutoff_result$summary$N_sites_mother) {
       warning(pair_name, " (", cutoff_result$label, "): No maternal informative sites satisfy ",
-              "the selected fetal-read filters. Fetal fraction and CPI cannot be calculated.",
+              "the selected fetal-read filters among primary autosomal loci (1–22). Fetal fraction and CPI cannot be calculated.",
               call.=FALSE, immediate.=TRUE)
     }
     per_cutoff_plots[[cutoff_result$label]] <- plot_CPI(
@@ -743,8 +785,14 @@ for (i in seq_along(pair_results)) {
       file.path(curve_dir, paste0(pair_name, "_panel_", k, ".tsv")),
       sep="\t", quote=FALSE, row.names=FALSE, na="NA")
     prefix <- if (nrow(cutoff_df) == 1L) pair_name else paste0(pair_name, "_panel_", k)
-    write.csv(cutoff_result$plot_data[, !names(cutoff_result$plot_data) %in% c("Cutoff", "HET_with_frequency"), drop=FALSE],
+    if (nrow(cutoff_result$numeric_exclusions)) {
+      write.table(cutoff_result$numeric_exclusions, file.path(args$out_dir, paste0(prefix, "_numeric_exclusions.tsv")),
+                  sep="\t", quote=FALSE, row.names=FALSE)
+    }
+    write.csv(cutoff_result$plot_data[, !names(cutoff_result$plot_data) %in% c("Cutoff", "HET_with_frequency", "HET_numeric_limit"), drop=FALSE],
       file.path(args$out_dir, paste0(prefix, "_CPI_iterations.csv")), row.names=FALSE)
+    write.table(cutoff_result$het_sites, file.path(args$out_dir, paste0(prefix, "_HET_child_sites.txt")),
+      sep="\t", quote=FALSE, row.names=FALSE, na="NA")
     write.table(cutoff_result$hom_sites, file.path(args$out_dir, paste0(prefix, "_HOM_child_sites.txt")),
       sep="\t", quote=FALSE, row.names=FALSE, na="NA")
     summary_index <- (i - 1L) * nrow(cutoff_df) + k

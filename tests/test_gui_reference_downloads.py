@@ -200,3 +200,61 @@ def test_close_during_indexing_leaves_no_partial_bundle(downloads_manager, monke
     assert not catalog.entries and not any(
         p.is_dir() for p in (catalog.path.parent / "reference-genomes").iterdir()
     )
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_registration_commit_point_disables_late_cancellation(downloads_manager, monkeypatch, cached):
+    manager, catalog = downloads_manager
+    if cached:
+        manager.call("start", {"build": "grch37"})
+        wait_for(manager, "ready")
+        catalog.entries.clear()
+    entered, finish = Event(), Event()
+    register = catalog.register
+
+    def blocking_register(build, path):
+        entered.set()
+        assert finish.wait(5)
+        return register(build, path)
+
+    monkeypatch.setattr(catalog, "register", blocking_register)
+    try:
+        manager.call("start", {"build": "grch37"})
+        assert entered.wait(5)
+        assert manager.call("cancel", {"build": "grch37"})["status"] == "registering"
+        assert manager.call("start", {"build": "grch37"})["status"] == "registering"
+    finally:
+        finish.set()
+    entry = wait_for(manager, "ready")["entry"]
+    assert catalog.entries == [entry] and Path(entry["fasta"]).read_bytes() == FASTA
+    assert not (catalog.path.parent / "reference-genomes" / "hg19.partial").exists()
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_accepted_cancel_after_index_write_prevents_registration(downloads_manager, monkeypatch, cached):
+    from newpat.desktop import references
+
+    manager, catalog = downloads_manager
+    if cached:
+        manager.call("start", {"build": "grch37"})
+        wait_for(manager, "ready")
+        catalog.entries.clear()
+    entered, finish = Event(), Event()
+    index = references.build_fasta_index
+
+    def blocking_index(*args, **kwargs):
+        result = index(*args, **kwargs)
+        entered.set()
+        assert finish.wait(5)
+        return result
+
+    monkeypatch.setattr(references, "build_fasta_index", blocking_index)
+    try:
+        manager.call("start", {"build": "grch37"})
+        assert entered.wait(5)
+        assert manager.call("cancel", {"build": "grch37"})["status"] == "indexing"
+    finally:
+        finish.set()
+    assert wait_for(manager, "cancelled")["entry"] is None
+    root = catalog.path.parent / "reference-genomes"
+    assert not catalog.entries and not (root / "hg19.partial").exists()
+    assert (root / "hg19").exists() is cached

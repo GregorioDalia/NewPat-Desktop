@@ -67,8 +67,8 @@ class EnginePackageTests(unittest.TestCase):
                          hashlib.sha256(self.manifest.read_bytes()).hexdigest())
         self.assertEqual(set(metadata["workflows"]), set(engine.SCRIPT_PATHS))
         self.assertEqual(metadata["workflow_interfaces"], {
-            "contamination": "contamination-v2", "snp-call": "snp-call-v2", "dnp-call": "dnp-call-v1",
-            "cpi": "cpi-v4", "cpin": "cpin-v2", "fetal-sex": "fetal-sex-v3",
+            "contamination": "contamination-v2", "snp-call": "snp-call-v3", "dnp-call": "dnp-call-v2",
+            "cpi": "cpi-v5", "cpin": "cpin-v3", "fetal-sex": "fetal-sex-v4",
         })
         self.assertEqual(metadata["plan_execution"], {
             "interface": "workflow-plan-execution-v2", "schema_version": 1,
@@ -81,12 +81,13 @@ class EnginePackageTests(unittest.TestCase):
             "output_workflows": ["dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex"],
             "snp_alleles": "uppercase-working-copy",
             "snp_model": "SNPcall-2.0", "snp_output_columns": 17,
-            "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt"],
+            "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt", "headerless-Y-chr-pos-ref-alt",
+                                  "headerless-chr-pos-ref-alt", "headerless-chr:pos-ref-alt"],
         })
         hashes = metadata["preparation"]["file_sha256"]
         self.assertEqual(len(hashes), 1 + len(engine.PREPARATION_FILES) + len(engine.CATALOG_FILES))
         self.assertIn("lib/newpat_scientific/performance.py", hashes)
-        for name in ("scratch.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R", "parallel.py", "parallel.R"):
+        for name in ("caller_budget.py", "scratch.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R", "parallel.py", "parallel.R"):
             self.assertIn(f"lib/newpat_scientific/{name}", hashes)
         self.assertIn("engine/main.py", hashes)
         self.assertIn("lib/newpat_scientific/contamination.py", hashes)
@@ -827,6 +828,9 @@ class EnginePackageTests(unittest.TestCase):
             "    log.write(json.dumps(sys.argv) + '\\n')\n"
         )
         samtools_header = (
+            "if sys.argv[1] == 'index':\n"
+            "    Path(sys.argv[sys.argv.index('-o') + 1]).write_bytes(b'BAI')\n"
+            "    sys.exit(0)\n"
             "if sys.argv[1] == 'view':\n"
             "    Path(sys.argv[sys.argv.index('-o') + 1]).write_text('@SQ\\tSN:chr1\\tLN:200\\n')\n"
             "    sys.exit(0)\n"
@@ -881,8 +885,8 @@ class EnginePackageTests(unittest.TestCase):
         self.assertEqual(first["exit_code"], 37)
         self.assertEqual(first["sample_mapping"], {"sample": "selected", "mode": "bam", "path": request["bam"]})
         self.assertEqual([Path(command[0]).name for command in self.snp_events()],
-                         ["samtools", "samtools", "Rscript"])
-        self.assertEqual(self.snp_events()[2][1], str(self.root / "scientific" / engine.SCRIPT_PATHS["snp-call"]))
+                         ["samtools", "samtools", "samtools", "Rscript"])
+        self.assertEqual(self.snp_events()[3][1], str(self.root / "scientific" / engine.SCRIPT_PATHS["snp-call"]))
         self.assertEqual({item["kind"] for item in first["preparation_artifacts"]}, {"regions-bed", "pileup"})
         for artifact in first["preparation_artifacts"]:
             self.assertEqual(artifact["sha256"], hashlib.sha256((run / artifact["path"]).read_bytes()).hexdigest())
@@ -897,15 +901,17 @@ class EnginePackageTests(unittest.TestCase):
         result = self.run_snp_request(request_file, environment)
         self.assertEqual(result.returncode, 37, result.stderr)
         commands = self.snp_events()
-        self.assertEqual([Path(command[0]).name for command in commands], ["samtools", "samtools", "Rscript"])
+        self.assertEqual([Path(command[0]).name for command in commands], ["samtools", "samtools", "samtools", "Rscript"])
         self.assertEqual(commands[0][1:5], ["view", "--no-PG", "-H", "-o"])
         self.assertEqual(commands[0][-1], request["bam"])
-        self.assertEqual(commands[1][1:], [
+        self.assertEqual(commands[1][1:4], ["index", "-b", "-o"])
+        self.assertEqual(commands[1][-1], request["bam"])
+        self.assertEqual(commands[2][1:], [
             "mpileup", "-f", request["reference"], "-l", request["work_dir"] + "/snp_regions.bed",
             "--output-QNAME", "-d", "0", "--no-output-ins", "--no-output-del", "--no-output-ends",
             "-o", request["work_dir"] + "/pileup.txt", request["bam"],
         ])
-        self.assertEqual(commands[2][1:], [
+        self.assertEqual(commands[3][1:], [
             str(self.root / "scientific" / engine.SCRIPT_PATHS["snp-call"]),
             "--pileup", request["work_dir"] + "/pileup.txt", "--snplist", request["work_dir"] + "/SNPpanel.tsv",
             "--out", request["out_dir"] + "/SNPcall_output.txt",
@@ -954,7 +960,7 @@ class EnginePackageTests(unittest.TestCase):
         request_file, request = self.snp_request()
         result = self.run_snp_request(request_file, self.snp_tools("sys.exit(17)\n"))
         self.assertEqual(result.returncode, 17, result.stderr)
-        self.assertEqual([c[1] for c in self.snp_events()], ["view", "mpileup"])
+        self.assertEqual([c[1] for c in self.snp_events()], ["view", "index", "mpileup"])
         self.assertTrue(Path(request["work_dir"], "snp_regions.bed").is_file())
         self.assertEqual(list(Path(request["out_dir"]).iterdir()), [])
 
@@ -967,7 +973,7 @@ class EnginePackageTests(unittest.TestCase):
         result = self.run_snp_request(request_file, environment)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("7 colonne", result.stderr)
-        self.assertEqual([c[1] for c in self.snp_events()], ["view", "mpileup"])
+        self.assertEqual([c[1] for c in self.snp_events()], ["view", "index", "mpileup"])
         self.assertTrue(Path(request["work_dir"], "pileup.txt").is_file())
         self.assertEqual(list(Path(request["out_dir"]).iterdir()), [])
 
@@ -988,7 +994,7 @@ class EnginePackageTests(unittest.TestCase):
                 result = self.run_snp_request(request_file, environment)
                 self.assertEqual(result.returncode, 37 if mode == "empty" else 2, result.stderr)
                 self.assertEqual([Path(c[0]).name for c in self.snp_events()],
-                                 ["samtools", "samtools", "Rscript"] if mode == "empty" else ["samtools", "samtools"])
+                                 ["samtools", "samtools", "samtools", "Rscript"] if mode == "empty" else ["samtools", "samtools", "samtools"])
                 self.assertEqual(list(Path(case["out_dir"]).iterdir()), [])
 
     @unittest.skipIf(os.name == "nt", "POSIX signals exercise the Linux container supervisor.")
@@ -1018,7 +1024,7 @@ class EnginePackageTests(unittest.TestCase):
             stdout, stderr = process.communicate(timeout=5)
             self.assertEqual(process.returncode, 128 + signal.SIGTERM, stdout + stderr)
             self.assertEqual(Path(environment["SNP_TEST_EVENTS"] + ".signal").read_text(), str(signal.SIGTERM))
-            self.assertEqual([c[1] for c in self.snp_events()], ["view", "mpileup"])
+            self.assertEqual([c[1] for c in self.snp_events()], ["view", "index", "mpileup"])
             self.assertEqual(list(Path(request["out_dir"]).iterdir()), [])
         finally:
             if process.poll() is None:

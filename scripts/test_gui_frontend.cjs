@@ -11,8 +11,11 @@ const files=[{id:'calling',name:'SNPcall_output.txt',kind:'table',label:'Contegg
 const tables={calling:{columns:[{key:'chr',label:'Cromosoma'},{key:'pos',label:'Posizione'},{key:'GT',label:'Genotipo'},{key:'total_count',label:'Letture'}],rows:[{chr:'chr1',pos:'50',GT:'NA',total_count:'0'},{chr:'chr1',pos:'100',GT:'0/1',total_count:'12'}]},curve:{columns:[{key:'Min_child_reads',label:'Letture minime'},{key:'Through_min_child_reads',label:'Fino a'},{key:'Log10_CPI',label:'log₁₀(CPI)'},{key:'N_sites',label:'Siti'}],rows:[{Min_child_reads:'2',Through_min_child_reads:'5',Log10_CPI:'-3.33278849686833',N_sites:'3'},{Min_child_reads:'6',Through_min_child_reads:'6',Log10_CPI:'-3.42969850987639',N_sites:'2'},{Min_child_reads:'7',Through_min_child_reads:'10',Log10_CPI:'0.221848749616356',N_sites:'1'}]},sites:{columns:[{key:'chr',label:'Cromosoma'},{key:'pos1',label:'Posizione'},{key:'Status',label:'Ammissibilità',values:{eligible:'Ammissibile',father_unassigned:'Genotipo paterno non assegnato'}},{key:'GT_child',label:'Genotipo figlio'},{key:'Paternity_Index',label:'Indice del sito'}],rows:[{chr:'chr1',pos1:'100',Status:'eligible',GT_child:'0/1',Paternity_Index:'1.25'},{chr:'chr1',pos1:'200',Status:'father_unassigned',GT_child:'0/1',Paternity_Index:'NA'}]},'cpi-summary':{columns:[{key:'CPI_medianFF',label:'log₁₀(CPI) alla soglia mediana di letture fetali',unit:'log10'}],rows:[{CPI_medianFF:'0.602'}]}};
 const run={id:'run-1',name:'Famiglia α <test>',status:'succeeded',workflow:'analysis',version:'0.8.99',started_at:'2026-11-15T10:00:00Z',finished_at:'2026-11-15T10:01:00Z',can_remove:true,has_igv_inputs:true,samples:[{id:'A',label:'A',filename:'a.bam',path:'C:\\samples\\a.bam'}],modules:['snp-call','cpi','cpin'],markers:['DNP','SNP'],settings:[{module:'snp-call',marker:'SNP',document:{parameters:{max_depth:0}}}],warnings:[]};
 const overview={modules:[{module:'snp-call',marker:'SNP',status:'succeeded',files:files.filter(f=>f.module==='snp-call'),entries:[{label:'A',sample_id:'A',file_id:'calling',genotype_counts:{'0/1':1,unassigned:1},metrics:[{key:'assigned',label:'Genotipi assegnati',value:'1',available:true,scale:1}]}]},{module:'cpi',marker:'DNP',status:'succeeded',files:files.filter(f=>f.module==='cpi'),entries:[{family_id:'F',label:'Mother / Father',file_id:'cpi-summary',row_number:0,row:{CPI_medianFF:'0.602'},metrics:[{key:'Median_fetal_fraction_percent',label:'Frazione fetale mediana',value:'6',available:true,scale:1,unit:'%'},{key:'CPI_medianFF',label:'log₁₀(CPI) alla soglia mediana di letture fetali',value:'0.602',available:true,scale:1,unit:'log10'}],curve_file_ids:[]}]},{module:'cpin',marker:'DNP',status:'succeeded',files:files.filter(f=>f.module==='cpin'),entries:[{family_id:'F',label:'Mother / Father / Child',analysis:'all_compatible_sites',file_id:'cpi-summary',site_file_id:'sites',curve_file_ids:['curve'],metrics:[{key:'CPI',label:'CPI',value:'0.00046474155109453',available:true},{key:'N_sites',label:'Siti inclusi',value:'3',available:true}]}]}]};
-const boot={version:'0.9.0',settings,preferences:{data_dir:null,runs_dir:null,workflows:{},update_channel:'stable',check_updates_on_startup:false,execution:{},scientific_settings:{}},layout:{data_dir:'/data',runs_dir:'/runs',project_dir:'/project'},ui:{language:'it',reduce_motion:false},jobs:[]};
-const handlers={bootstrap:()=>boot,'runs.list':p=>({runs:[run],offset:p.offset,total:1,archive_total:1}),'runs.get':()=>run,'runs.overview':()=>overview,'runs.files':()=>files,'runs.table':p=>{const base=tables[p.file_id];assert(base,'Unknown table fixture');const rows=base.rows.map((row,i)=>({row,i})).filter(x=>!p.query||JSON.stringify(x.row).toLowerCase().includes(p.query.toLowerCase()));const offset=p.offset||0,limit=p.limit||100,chosen=rows.slice(offset,offset+limit);return {file:files.find(f=>f.id===p.file_id),columns:base.columns,rows:chosen.map(x=>x.row),row_numbers:chosen.map(x=>x.i),total:base.rows.length,matched:rows.length,offset,limit,has_more:offset+limit<rows.length}},'dialog.open':()=>({paths:dialogPaths}),'plan.preview':p=>({preview_id:'preview-1',steps:[{id:'snp_0001',workflow:'snp-call'}],samples:p.draft.samples,effective_settings:p.draft.scientific_settings}),'analysis.start':()=>{const job={id:'job-1',name:'Analysis',status:'running',run_id:'run-1',progress:{phase:'pileup',workflow:'snp-call',completed:2,total:4,unit:'sites'},logs:[]};jobs.push(job);return job},'jobs.list':()=>jobs,'jobs.cancel':p=>{jobs[0].status='interrupted';return jobs[0]},'ui.save':p=>p.preferences,'preferences.save':p=>p.preferences,'files.url':()=>({url:'http://127.0.0.1:1234/token/result/plot',mime:'application/pdf'}),'files.export':()=>({saved:true}),'runs.export':()=>({saved:true}),'runs.import':()=>({imported:['run-1'],count:1}),'run.reuse':()=>({name:'Copy',caller:'snp',samples:[{id:'A',path:'/a.bam',kind:'bam'}],branches:{DNP:[],SNP:[]},reference:'/ref.fa',resources:{DNP:{},SNP:{panel:'/panel.tsv'}},families:{cpi:[],cpin:[]},scientific_settings:Object.fromEntries(Object.entries(settings.workflows).map(([m,w])=>[m,Object.fromEntries(Object.entries(w.parameters).map(([k,p])=>[k,p.default]))])),execution:{execution_mode:'auto'}}),'resources.get':()=>({host:{memory_mib:16000,cpus:8},runtime:{configured:{memory_mib:8192,cpus:4},effective:{memory_mib:8192,cpus:4}},container:{},backend:'wsl',warnings:[]}),'resources.preview':p=>({preview_id:'resource-1',before:{memory_mib:8192,cpus:4},after:p,affected_running:[],warnings:[]}),'resources.apply':()=>({status:'saved'}),'installation.get':()=>({runtimes:[],cache:[],backups:[],warnings:[],recovery:{recoverable:false}}),'environment.check':()=>({status:'passed',logs:['ready']}),'updates.check':()=>({status:'available',offer_id:'offer-1',message:'0.9.1 available',offer:{version:'0.9.1',channel:'testing'}}),'updates.download':()=>({status:'verified'}),'updates.install':()=>({close_required:true}),'app.close':()=>({closing:true}),'runs.remove':p=>({removed:true,run_id:p.run_id,outputs_preserved:true}),'run.igv':p=>({reference:{fasta:'/ref.fa',index:''},tracks:[{name:'A',path:'/a.bam'}],locus:p.locus||'all'}),'igv.prepare':p=>({chromosomes:[{name:'chr1',length:1000000},{name:'X',length:100000}],sources:{reference:{...p.reference,index:p.reference.index||p.reference.fasta+'.fai'},tracks:p.tracks.map(track=>({...track,index:track.index||track.path+'.bai'}))},reference:{fastaURL:'http://127.0.0.1:1234/token/ref',indexURL:'http://127.0.0.1:1234/token/index'},tracks:[],locus:p.locus}),'igv.session.save':()=>({saved:true})};
+const boot={version:'0.9.0',settings,execution_maxima:{cpus:92233.720368547,memory_mb:2**43-1,workers:2**31-1},execution_defaults:{cpus:null,memory_mb:null,max_workers:null,pids_limit:null,dnp_block_mib:32,dnp_block_loci:64,dnp_pileup_workers:null,dnp_r_workers:null},preferences:{data_dir:null,runs_dir:null,workflows:{},update_channel:'stable',check_updates_on_startup:false,execution:{},scientific_settings:{}},layout:{data_dir:'/data',runs_dir:'/runs',project_dir:'/project'},ui:{language:'it',reduce_motion:false},jobs:[]};
+const handlers={bootstrap:()=>boot,'runs.list':p=>({runs:[run],offset:p.offset,total:1,archive_total:1}),'runs.get':()=>run,'runs.overview':()=>overview,'runs.files':()=>files,'runs.table':p=>{const base=tables[p.file_id];assert(base,'Unknown table fixture');const rows=base.rows.map((row,i)=>({row,i})).filter(x=>!p.query||JSON.stringify(x.row).toLowerCase().includes(p.query.toLowerCase()));const offset=p.offset||0,limit=p.limit||100,chosen=rows.slice(offset,offset+limit);return {file:files.find(f=>f.id===p.file_id),columns:base.columns,rows:chosen.map(x=>x.row),row_numbers:chosen.map(x=>x.i),total:base.rows.length,matched:rows.length,offset,limit,has_more:offset+limit<rows.length}},'dialog.open':()=>({paths:dialogPaths}),'plan.preview':p=>({preview_id:'preview-1',steps:[{id:'snp_0001',workflow:'snp-call'}],samples:p.draft.samples,effective_settings:p.draft.scientific_settings}),'analysis.start':()=>{const job={id:'job-1',name:'Analysis',status:'running',run_id:'run-1',progress:{phase:'pileup',workflow:'snp-call',completed:2,total:4,unit:'sites'},logs:[]};jobs.push(job);return job},'jobs.list':()=>jobs,'jobs.cancel':p=>{jobs[0].status='interrupted';return jobs[0]},'ui.save':p=>p.preferences,'preferences.save':p=>p.preferences,'files.url':()=>({url:'http://127.0.0.1:1234/token/result/plot',mime:'application/pdf'}),'files.export':()=>({saved:true}),'runs.export':()=>({saved:true}),'runs.import':()=>({imported:['run-1'],count:1}),'run.reuse':()=>({name:'Copy',caller:'snp',samples:[{id:'A',path:'/a.bam',kind:'bam'}],branches:{DNP:[],SNP:[]},reference:'/ref.fa',resources:{DNP:{},SNP:{panel:'/panel.tsv'}},families:{cpi:[],cpin:[]},scientific_settings:Object.fromEntries(Object.entries(settings.workflows).map(([m,w])=>[m,Object.fromEntries(Object.entries(w.parameters).map(([k,p])=>[k,p.default]))])),execution:{execution_mode:'auto'}}),'resources.get':()=>({automatic_analysis_budget:{cpu_limit:4,memory_capacity_mib:8192,worker_ceiling:4,reason:'assigned-capacity'},host:{memory_mib:16000,cpus:8},runtime:{configured:{memory_mib:8192,cpus:4},effective:{memory_mib:8192,cpus:4}},container:{},backend:'wsl',warnings:[]}),'resources.preview':p=>({preview_id:'resource-1',before:{memory_mib:8192,cpus:4},after:p,affected_running:[],warnings:[]}),'resources.apply':()=>({status:'saved'}),'installation.get':()=>({runtimes:[],cache:[],backups:[],warnings:[],recovery:{recoverable:false}}),'environment.check':()=>({status:'passed',logs:['ready']}),'updates.check':()=>({status:'available',offer_id:'offer-1',message:'0.9.1 available',offer:{version:'0.9.1',channel:'testing'}}),'updates.download':()=>({status:'verified'}),'updates.install':()=>({close_required:true}),'app.close':()=>({closing:true}),'runs.remove':p=>({removed:true,run_id:p.run_id,outputs_preserved:true}),'run.igv':p=>({reference:{fasta:'/ref.fa',index:''},tracks:[{name:'A',path:'/a.bam'}],locus:p.locus||'all'}),'igv.prepare':p=>({chromosomes:[{name:'chr1',length:1000000},{name:'X',length:100000}],sources:{reference:{...p.reference,index:p.reference.index||p.reference.fasta+'.fai'},tracks:p.tracks.map(track=>({...track,index:/\.bam$/i.test(track.path)?'':track.index}))},reference:{fastaURL:'http://127.0.0.1:1234/token/ref',indexURL:'http://127.0.0.1:1234/token/index'},tracks:[],locus:p.locus}),'igv.session.save':()=>({saved:true})};
+boot.execution_minima={memory_mb:128};
+boot.fetal_classification={markers:{autosomes:'DNP',x:'DNP',y:'SNP'},
+ thresholds:['a_threshold','b_female_max','b_male_min','c_female_max','c_male_min']};
 let referenceTestEntries=[],transferTestState={status:'idle'};
 handlers['references.list']=()=>({entries:referenceTestEntries});
 handlers['references.download_status']=()=>transferTestState;
@@ -22,6 +25,27 @@ const env={console,document,performance:testClock,Intl,URL,AbortController,locat
 const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(condition,label)=>{assert(condition,label);checks.push(label)};
 (async()=>{
  await tick();await tick();const app=env.NewPatApp;
+ const initialTransport=env.fetch;
+ for(const [language,code,expected] of [
+  ['en','update_confirmation','Confirm installation of the verified update.'],
+  ['it','pdf_incomplete','Il PDF è incompleto. Ripetere l’esportazione.'],
+  ['en','pdf_incomplete','The PDF is incomplete. Export it again.'],
+  ['it','unknown_vendor_error','verbatim tool output']
+ ]){
+  env.NewPatI18n.setLanguage(language);
+  env.fetch=async()=>({ok:true,json:async()=>({error:{code,message:'verbatim tool output'}})});
+  await assert.rejects(env.newpatRpc('updates.install'),error=>error.message===expected);
+ }
+ const inputName='cpi $& <file>.tsv';
+ for(const [language,code,expected] of [
+  ['en','input_changed','The file “'+inputName+'” has changed.'],
+  ['it','input_unavailable','Il file «'+inputName+'» non è disponibile.']
+ ]){
+  env.NewPatI18n.setLanguage(language);
+  env.fetch=async()=>({ok:true,json:async()=>({error:{code,filename:inputName,message:'original diagnostic'}})});
+  await assert.rejects(env.newpatRpc('analysis.start'),error=>error.message.startsWith(expected));
+ }
+ env.NewPatI18n.setLanguage('it');env.fetch=initialTransport;
  const recent=app.state.recentRuns;
  const emptyActivity=app.renderActivity();
  check(emptyActivity.includes('Nessuna analisi avviata in questa sessione')&&emptyActivity.includes('data-view="archive"'),'Empty Activity identifies its session and opens the archive');
@@ -40,6 +64,49 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  app.state.recentRuns=recent;app.render();
  check(app.state.boot.version==='0.9.0','Bootstrap uses actual version');check(element('main').innerHTML.includes('Famiglia α &lt;test&gt;'),'Archive name HTML escaped');check(app.state.draft.samples.length===0,'No embedded demonstration samples');
  for(const view of ['home','new','activity','archive','catalog','settings','environment','igv']){await app.navigate(view);check(element('main').innerHTML.length>300,'Render '+view)}
+ await app.navigate('settings');
+ await app.navigate('environment');
+ const priorEnvironment=app.state.environment,priorResourceLanguage=env.NewPatI18n.language;
+ const priorResourceWrites=requests.filter(r=>r.method==='resources.apply').length;
+ for(const [backend,language,label] of [['wsl','it','Allocazione suggerita per la VM'],['lima','en','Suggested VM allocation']]){
+  env.NewPatI18n.setLanguage(language);
+  app.state.environment={...priorEnvironment,backend,suggested:{cpus:2,memory_mib:768}};app.render();
+  const html=element('main').innerHTML;
+  check(html.includes(`<tr><td>${label}</td><td>2</td><td>768</td></tr>`),'Environment displays the complete VM suggestion as read-only values');
+  check(/id="runtime-memory"[^>]*value="8192"/.test(html)&&/id="runtime-cpus"[^>]*value="4"/.test(html),'Suggested VM settings leave the editable saved values intact');
+ }
+ for(const [backend,suggested] of [['native',{cpus:2,memory_mib:768}],['lima',{cpus:2,memory_mib:null}]]){
+  app.state.environment={...priorEnvironment,backend,suggested};app.render();
+  check(!element('main').innerHTML.includes('Suggested VM allocation'),'No VM suggestion is presented for a native runtime or an unavailable allocation');
+ }
+ check(requests.filter(r=>r.method==='resources.apply').length===priorResourceWrites,'Displaying the VM suggestion does not apply resource changes');
+ env.NewPatI18n.setLanguage(priorResourceLanguage);app.state.environment=priorEnvironment;app.render();
+ check(/id="defaults-resource-mode"/.test(element('main').innerHTML)&&/id="defaults-memory_mb"[^>]+value="8192" readonly/.test(element('main').innerHTML),'Environment exposes the effective profile editor');
+ await app.navigate('settings');
+ const resourceMarkup=()=>element('main').innerHTML;
+ const resourceMode=value=>app.onValue({dataset:{resourceMode:'defaults'},type:'select-one',value});
+ const setLimit=(key,value)=>app.onValue({dataset:{execution:key+'|defaults'},type:'number',value});
+ check(/id="defaults-cpus"[^>]+value="4" readonly/.test(resourceMarkup())&&/id="defaults-memory_mb"[^>]+value="8192" readonly/.test(resourceMarkup()),'Automatic shows the actual guest ceilings read-only');
+ check(/id="defaults-dnp_r_workers"[^>]+value="" readonly/.test(resourceMarkup()),'Per-phase planning waits for the actual inputs');
+ resourceMode('manual');
+ check(app.state.preferences.execution.max_workers===4&&app.state.preferences.execution.memory_mb===8192,'Manual starts from effective automatic resources');
+ for(const [key,limit] of Object.entries({cpus:boot.execution_maxima.cpus,memory_mb:boot.execution_maxima.memory_mb,
+     max_workers:boot.execution_maxima.workers,dnp_r_workers:boot.execution_maxima.workers,dnp_pileup_workers:boot.execution_maxima.workers})){
+  check(new RegExp(`id="defaults-${key}"[^>]+max="${limit}"`).test(resourceMarkup()),'Manual editor uses backend limit for '+key);
+  setLimit(key,String(limit));
+  check(app.state.preferences.execution[key]===limit,'Maximum survives numeric input for '+key);
+ }
+ setLimit('cpus','1e500');
+ check(JSON.parse(JSON.stringify(app.state.preferences.execution)).cpus==='1e500','Out-of-range input cannot serialize to automatic');
+ app.onValue({dataset:{execution:'cpus|defaults'},type:'number',value:'',validity:{badInput:true}});
+ check(app.state.preferences.execution.cpus==='','A browser number error stays distinguishable from clearing the field');
+ setLimit('cpus','4');setLimit('memory_mb','8192');setLimit('max_workers','4');
+ setLimit('dnp_pileup_workers','1');setLimit('dnp_r_workers','2');
+ check(app.state.preferences.execution.dnp_pileup_workers===1&&app.state.preferences.execution.dnp_r_workers===2,'Two independent DNP phase ceilings');
+ setLimit('dnp_block_loci','');
+ check(app.state.preferences.execution.dnp_block_loci===64,'Clearing a required block field restores the execution default');
+ resourceMode('auto');
+ check(app.state.preferences.execution.dnp_pileup_workers===null&&app.state.preferences.execution.dnp_r_workers===null&&app.state.preferences.execution.cpus===null,'Automatic clears explicit caps for the next run');
  await app.action('new-experiment',{});
  app.state.draft.name='Maternal';
  const fetal=()=>app.state.draft.fetal_sex;
@@ -70,10 +137,14 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  app.state.draft.name='Maternal BAM';
  app.state.draft.samples=[{id:'Plasma',kind:'bam',path:'/mother.bam'}];
  await app.action('step',{index:1});chooseSex(true);
- check(fetal().source==='bam'&&fetal().id==='Plasma'&&app.state.draft.caller==='both','Selecting fetal sex with one BAM wires both callers to the maternal BAM');
- check(!app.renderNew().includes('data-key="fetal.y"')&&app.renderNew().includes('fetal-maternal-bam')&&app.renderNew().includes('data-key="resource.SNP.panel"'),'BAM mode presents the maternal input and panel controls without count table uploads');
+ check(fetal().source==='bam'&&fetal().id==='Plasma'&&app.state.draft.caller==='dnp','Selecting fetal sex preserves the autosomal caller');
+ check(!app.renderNew().includes('data-key="fetal.y"')&&app.renderNew().includes('fetal-maternal-bam')&&app.renderNew().includes('data-key="fetal-panel.y.path"'),'BAM mode presents the maternal input and panel controls without count table uploads');
  await app.action('step',{index:2});check(app.state.step===1&&app.state.error,'Missing panels block the BAM route');
- app.state.draft.resources={DNP:{panel:'/autosomes-x.tsv'},SNP:{panel:'/Y.tsv'}};
+ app.state.draft.resources={DNP:{panel:'/autosomes.tsv'},SNP:{}};
+ fetal().panels.x.path='/X.tsv';fetal().panels.y.path='/Y.tsv';
+ app.onValue({value:'snp',dataset:{draft:'caller'}});
+ check(fetal().panels.autosomes==='SNP'&&fetal().panels.x.marker==='DNP','Changing autosomal branch preserves independently selected sex markers');
+ app.state.draft.resources.SNP.panel='/autosomal-snps.tsv';
  await app.action('step',{index:2});check(app.state.step===2&&app.submittedDraft().samples.length===1,'A configured BAM route advances without imported tables');
  await app.action('step',{index:0});chooseSex(false);
  app.state.draft.samples.push({id:'Father',kind:'bam',path:'/father.bam'});
@@ -92,6 +163,95 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  app.onValue({value:'tables',dataset:{fetalSource:'true'}});
  check(fetal().source==='sample-tables'&&app.renderNew().includes('data-fetal-role="y"'),
        'Mixed experiments can explicitly choose registered maternal tables');
+ // Exercise both archived regional tables and BAM panels, including homogeneous sets.
+ const savedReuse=handlers['run.reuse'],savedProfiles=app.state.baseline.parameter_profiles;
+ const thresholds=['a_threshold','b_female_max','b_male_min','c_female_max','c_male_min'];
+ const filters=['max_other_fraction','maternal_hom_threshold','include_zero_coverage_y','min_fetal_reads','min_fetal_percent'];
+ const fetalValue=key=>app.state.draft.scientific_settings['fetal-sex'][key];
+ const setFetalValue=(key,value)=>app.onValue({type:'number',dataset:{parameter:'fetal-sex|'+key+'|draft'},value});
+ const controls=html=>new Map([...html.matchAll(/<input [^>]*data-parameter="fetal-sex\|([^|]+)\|draft"[^>]*>/g)]
+  .map(match=>[match[1],match[0]]));
+ app.state.baseline.parameter_profiles={study:{scientific_settings:{'fetal-sex':{b_female_max:0.07}},execution:{}}};
+ for(const [language,label,explanation] of [['it','Marcatori','Soglie non applicate'],['en','Markers','Thresholds not applied']]){
+  env.NewPatI18n.setLanguage(language);
+  for(const a of ['DNP','SNP'])for(const x of ['DNP','SNP'])for(const y of ['DNP','SNP']){
+   const types={autosomes:a,x,y},id='Mother',qualified=a==='DNP'&&x==='DNP'&&y==='SNP';
+   const paths={autosomes:'/a.tsv',x:'/x.tsv',y:'/y.tsv'};
+   for(const tables of [true,false]){
+    const context=[language,tables?'archive':'bam',a,x,y].join(' ');
+    const rows=Object.entries(types).map(([role,marker])=>({id,path:paths[role],kind:marker.toLowerCase()+'-table',fetal_only:true}));
+    handlers['run.reuse']=()=>({name:'Regional',caller:tables?'tables':a.toLowerCase(),
+     samples:tables?rows.reverse():[{kind:'bam',id,path:'/maternal.bam'}],
+     resources:{[a]:{panel:paths.autosomes}},
+     fetal_sex:tables?{id,source:'sample-tables',regional:true,...paths}:
+      {id,source:'bam',panels:{autosomes:a,x:{marker:x,path:paths.x},y:{marker:y,path:paths.y}}}});
+    await app.action('reuse-run',{id:'regional'});
+    await app.action('step',{index:2});
+    app.state.profileChoice='study';await app.action('apply-profile',{});
+    const html=app.renderNew(),inputs=controls(html);
+    check(app.state.step===2&&inputs.size===10&&fetalValue('b_female_max')===0.07,'All filters and profile values survive reopening '+context);
+    check(thresholds.every(key=>inputs.get(key).includes('disabled')===!qualified),'Only the qualified combination can edit thresholds '+context);
+    check(filters.every(key=>!inputs.get(key).includes('disabled')),'All effective filters stay editable '+context);
+    check(html.includes(explanation)===!qualified,'Localized explanation applies only to inactive thresholds '+context);
+    if(!qualified){
+     setFetalValue('b_female_max','0.06');
+     await app.action('reset-param',{scope:'draft',module:'fetal-sex',key:'b_female_max'});
+     check(fetalValue('b_female_max')===0.07,'Stale input and reset events cannot overwrite a disabled value '+context);
+    }
+    await app.action('step',{index:3});
+    const expected=[...new Set([a,x,y])].join(' / ');
+    const countsOnly=language==='it'?'senza classificazione del sesso fetale':'without classifying fetal sex';
+    check(app.renderNew().includes(countsOnly)===!qualified,'Review describes the available result '+context);
+    check(app.renderNew().split('<dt>'+label+'</dt><dd>'+expected+'</dd>').length===3,
+          'Both summaries list only the actual marker types '+context);
+   }
+  }
+ }
+ // The last BAM is all-SNP. Returning to the classified combination preserves the selected profile.
+ await app.action('step',{index:1});
+ app.onValue({value:'dnp',dataset:{draft:'caller'}});
+ app.onValue({value:'DNP',dataset:{fetalMarker:'x'}});
+ app.state.draft.resources.DNP.panel='/a-dnp.tsv';fetal().panels.x.path='/x-dnp.tsv';
+ await app.action('step',{index:2});
+ check(!controls(app.renderNew()).get('b_female_max').includes('disabled')&&fetalValue('b_female_max')===0.07,
+       'Returning to DNP/DNP/SNP restores the profile threshold');
+ setFetalValue('b_female_max','0.06');
+ check(fetalValue('b_female_max')===0.06&&app.state.baseline.parameter_profiles.study.scientific_settings['fetal-sex'].b_female_max===0.07,
+       'Editing a restored threshold does not change the stored profile');
+ setFetalValue('b_female_max','3');
+ setFetalValue('a_threshold','');
+ setFetalValue('max_other_fraction','0.05');
+ const switchY=async marker=>{
+  await app.action('step',{index:1});
+  app.onValue({value:marker,dataset:{fetalMarker:'y'}});
+  fetal().panels.y.path='/y-'+marker+'.tsv';
+  await app.action('step',{index:2});
+ };
+ await switchY('DNP');
+ const pendingSettings=app.submittedDraft().scientific_settings['fetal-sex'];
+ check(pendingSettings.b_female_max===0.07&&pendingSettings.a_threshold===app.state.settings['fetal-sex'].parameters.a_threshold.default&&
+       pendingSettings.max_other_fraction===0.05&&controls(app.renderNew()).get('b_female_max').includes('value="0.07"'),
+       'The inactive combination submits the displayed profile thresholds and keeps active filter edits');
+ await switchY('SNP');
+ const activeSettings=app.submittedDraft().scientific_settings['fetal-sex'];
+ check(activeSettings.b_female_max===3&&activeSettings.a_threshold===null&&
+       controls(app.renderNew()).get('a_threshold').includes('value=""'),
+       'Unfinished edits return for correction and normal validation when classification is available again');
+ await app.action('apply-profile',{});
+ check(app.submittedDraft().scientific_settings['fetal-sex'].b_female_max===0.07,'Applying the profile clears pending edits');
+ handlers['run.reuse']=savedReuse;app.state.baseline.parameter_profiles=savedProfiles;
+ env.NewPatI18n.setLanguage('it');
+ const savedResources=handlers['resources.get'];
+ let finishResources;
+ handlers['resources.get']=()=>new Promise(resolve=>{finishResources=resolve});
+ const opening=app.action('new-experiment',{});
+ await tick();
+ const firstForm=element('main').innerHTML;
+ app.onValue({dataset:{draft:'name'},type:'text',value:'Typing while CPU and RAM load'});
+ finishResources(savedResources());await opening;
+ check(app.state.draft.name==='Typing while CPU and RAM load'&&element('main').innerHTML===firstForm,
+       'A delayed resource snapshot leaves the sample form in place while the user is typing');
+ handlers['resources.get']=savedResources;
  await app.action('new-experiment',{});
  const pickBuild=(scope,value)=>app.onValue({dataset:{referenceBuild:scope},type:'select-one',value});
  const pickEntry=(scope,value)=>app.onValue({dataset:{referenceEntry:scope},type:'select-one',value});
@@ -113,15 +273,36 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  await app.action('reference-cancel',{scope:'new',build:'grch38'});
  check(!app.state.draft.reference&&!app.renderNew().includes('data-action="reference-cancel"'),'Cancelled transfer does not attach a partial reference');
  await app.action('reference-download',{scope:'new',build:'grch38'});
+ handlers['references.download_cancel']=()=>transferTestState={status:'registering'};
+ await app.action('reference-cancel',{scope:'new',build:'grch38'});
+ check(app.renderNew().includes('Registrazione del riferimento')&&!app.renderNew().includes('data-action="reference-cancel"'),'Publication already started: show registration and retain original receiver');
  referenceTestEntries.push(hg38);transferTestState={status:'ready',entry:hg38};await app.poll();
  check(app.state.draft.reference===hg38.fasta&&app.state.draft.reference_id===hg38.id,'Completed explicit transfer applies to its still-current choice');
  referenceTestEntries.push(b37);await app.navigate('igv');await pickBuild('igv','grch37');
  check(!app.state.igv.reference.fasta&&app.renderIGV().includes(b37.fasta)&&app.renderIGV().includes(hg19.fasta),'Multiple FASTA variants for one assembly require choosing a concrete file');
  await pickEntry('igv',b37.id);await app.action('igv-load',{});
  check(requests.findLast(r=>r.method==='igv.prepare').params.reference.build==='grch37'&&app.state.igv.reference.index_sha256===b37.index_sha256&&app.state.igv.reference.fasta===b37.fasta,'IGV loads the chosen exact variant with assembly, file and index');
+ handlers['references.register']=()=>({paths:dialogPaths});
  await pickBuild('igv','file');dialogPaths=['/manual.fa'];await app.action('choose-path',{key:'igv-reference.fasta',filter:'igv-reference'});
  check(!app.state.igv.reference.build&&!app.state.igv.reference.index_sha256&&app.state.igv.reference.fasta==='/manual.fa','A direct user file clears the previous registered build');
  await app.action('new-experiment',{});check(!app.state.draft.reference&&!app.state.draft.reference_id,'New experiments have no silently preselected file');
+ app.state.draft.samples=[{kind:'bam',id:'test',path:'/samples/test.bam'}];
+ const packedReference=reference('custom','genome.fa.gz');
+ handlers['references.register']=()=>{referenceTestEntries.push(packedReference);return {entry:packedReference}};
+ await app.action('choose-path',{key:'reference',filter:'reference'});
+ check(app.submittedDraft().reference===packedReference.fasta&&app.submittedDraft().reference_id===packedReference.id,'Direct reference picker attaches prepared archive with its catalog identity');
+ await pickBuild('new','file');
+ let finishFirst,finishSecond;
+ handlers['references.register']=()=>new Promise(resolve=>{finishFirst=resolve});
+ const firstArchive=app.action('choose-path',{key:'reference',filter:'reference'});await tick();
+ handlers['references.register']=()=>new Promise(resolve=>{finishSecond=resolve});
+ const secondArchive=app.action('choose-path',{key:'reference',filter:'reference'});await tick();
+ finishFirst({entry:packedReference});await firstArchive;
+ check(!app.state.draft.reference,'Earlier archive import cannot override a newer pending selection');
+ finishSecond({paths:['/second.fa']});await secondArchive;
+ check(app.state.draft.reference==='/second.fa','Latest reference selection applies');
+
+ await app.action('new-experiment',{});
  const expectedCounts=Object.values(settings.workflows).reduce((a,w)=>a+Object.keys(w.parameters).length,0);app.state.catalogModule='all';app.state.catalogType='parameters';await app.navigate('catalog');check((element('main').innerHTML.match(/class="parameter-row"/g)||[]).length===expectedCounts,'Every scientific parameter is accessible');check(!element('main').innerHTML.includes('<h3>other_fraction_max'),'No implementation key as parameter heading');app.state.catalogType='constants';app.render();check((element('main').innerHTML.match(/class="parameter-row"/g)||[]).length===Object.values(settings.workflows).reduce((n,w)=>n+Object.keys(w.constants).length,0),'Every model constant is accessible');check(element('main').innerHTML.includes('<mfrac>')&&!element('main').innerHTML.includes('<mo><</mo>'),'Formulae rendered as valid escaped MathML fragments');
  check(element('main').innerHTML.includes('Vincolo sui dati di ingresso')&&element('main').innerHTML.includes('zero è escluso'),'Population frequency domain identifies the table constraint and its reason');
  for(const [language,label,description] of [
@@ -142,7 +323,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  await app.action('new-experiment',{});
  check(app.choiceLabel('both')==='Entrambe le selezioni di siti'&&app.choiceLabel('other_allele')==='Siti con figlio eterozigote','Postnatal selection describes sites independently of caller markers');
  check(app.range({minimum:0,maximum:1,exclusive_minimum:true})==='> 0 · ≤ 1','Parameter bounds distinguish exclusive and inclusive limits');
- await app.navigate('new');app.onValue({dataset:{draft:'name'},type:'text',value:'My experiment'});dialogPaths=['/samples/Ion Sample.bam'];await app.action('add-samples',{});check(app.state.draft.samples[0].id==='Ion_Sample','Sample IDs derived safely');app.onValue({dataset:{draft:'caller'},type:'radio',value:'snp'});check(app.selectedModules().join(',')==='snp-call','Only requested SNP caller selected');app.onValue({dataset:{branch:'SNP|contamination'},type:'checkbox',checked:true});check(app.selectedModules().join(',')==='snp-call,contamination','Independent downstream analysis selection');app.onValue({dataset:{branch:'SNP|contamination'},type:'checkbox',checked:false});check(!app.selectedModules().includes('contamination'),'Unselected analysis removed');
+ await app.navigate('new');app.onValue({dataset:{draft:'name'},type:'text',value:'My experiment'});dialogPaths=['/samples/Ion Sample.cram'];await app.action('add-samples',{});check(requests.filter(r=>r.method==='dialog.open').at(-1).params.filters[0].extensions.join(',')==='bam,cram'&&app.state.draft.samples[0].path.endsWith('.cram'),'Experiment alignment picker accepts CRAM and keeps the selected path');check(app.state.draft.samples[0].id==='Ion_Sample','Sample IDs derived safely');app.onValue({dataset:{draft:'caller'},type:'radio',value:'snp'});check(app.selectedModules().join(',')==='snp-call','Only requested SNP caller selected');app.onValue({dataset:{branch:'SNP|contamination'},type:'checkbox',checked:true});check(app.selectedModules().join(',')==='snp-call,contamination','Independent downstream analysis selection');app.onValue({dataset:{branch:'SNP|contamination'},type:'checkbox',checked:false});check(!app.selectedModules().includes('contamination'),'Unselected analysis removed');
  await app.action('step',{index:'3'});await app.action('validate-plan',{});const previewRequest=requests.find(r=>r.method==='plan.preview');check(previewRequest.params.draft.caller==='snp'&&previewRequest.params.draft.branches.SNP.length===0,'Preview passes exact independent plan');app.onValue({dataset:{parameter:'snp-call|max_depth|draft'},type:'number',value:'123'});check(!app.state.preview,'Changing a parameter invalidates reviewed plan');const previewOnStart=handlers['plan.preview'];
  handlers['plan.preview']=()=>Promise.reject(new Error('Missing panel.tsv'));
  await assert.rejects(app.action('start-analysis',{}),/Missing panel.tsv/);
@@ -154,7 +335,63 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  check(requests.slice(beforeStart).map(r=>r.method).filter(m=>m==='plan.preview'||m==='analysis.start').join(',')==='plan.preview,analysis.start','Repeated clicks share one validated launch');
  check(app.state.view==='activity'&&requests.some(r=>r.method==='analysis.start'&&r.params.preview_id==='preview-1'),'Execution requires reviewed preview token');check(app.jobProgress(jobs[0])===50,'Observed phase progress, no fabricated overall completion');
  check(app.renderNew().includes('condividono CPU, memoria e disco')&&app.renderNew().includes('Il calcolo attende'),'Additional launches explain shared resources and waiting');
+ const assigned={method:'private-target-index',planned_workers:3,workers:3,reason:'indexed-chromosomes'};
+ const reduced={method:'sequential-scan',planned_workers:3,workers:1,reason:'target-index-unavailable'};
+ jobs[0].dnp_acquisitions=[assigned];
+ check(!app.renderActivity().includes('processi ridotti'),'Full DNP allocation shows no warning');
+ jobs[0].dnp_acquisitions=[reduced];
+ check(app.renderActivity().includes('processi ridotti da 3 a 1')&&app.renderActivity().includes('indici temporanei'),
+       'Activity identifies the actual DNP reduction and its cause');
+ for(const [language,explanation,unavailable,route] of [
+  ['it','sovrapposizioni di queste letture appaiate','non può verificare','Lettura sequenziale delle regioni'],
+  ['en','correct overlaps between these paired reads','cannot verify','Sequential scan of reads selected']
+ ]){
+  env.NewPatI18n.setLanguage(language);
+  jobs[0].dnp_acquisitions=[{...reduced,method:'private-target-scan',reason:'paired-read-overlap'}];
+  const known=app.renderActivity();
+  check(known.includes(explanation)&&known.includes(route),'Read-overlap fallback explains why paired reads stay together in '+language);
+  jobs[0].dnp_acquisitions[0].reason='overlap-check-unavailable';
+  const unknown=app.renderActivity();
+  check(unknown.includes(unavailable)&&unknown.includes(route),'An unavailable overlap check explains the conservative choice in '+language);
+ }
+ env.NewPatI18n.setLanguage('it');
+ delete jobs[0].dnp_acquisitions;
  const previousJobs=app.state.jobs;
+ const savedArchive={run:app.state.run,runTab:app.state.runTab};
+ const diagnostic='vendor: cpi <file> & max_depth';
+ for(const [code,italian,english] of [
+  ['oom_confirmed','ha esaurito la memoria','ran out of memory'],
+  ['cgroup_oom_kill','almeno un processo','at least one process'],
+  ['sigkill_unconfirmed','La causa è incerta','The cause is uncertain'],
+  ['lima_vm_stopped','risultava spenta','was stopped when checked'],
+  ['lima_execution_unverified','Controlla gli esperimenti attivi','Check active experiments'],
+  ['runtime_unavailable','«Ambiente e guida» scegli «Verifica ambiente»','“Environment and help”, select “Check environment”'],
+  ['input_changed','«cpi $&amp; &lt;file&gt;.tsv» è cambiato','“cpi $&amp; &lt;file&gt;.tsv” has changed'],
+  ['interrupted','L’analisi è stata interrotta','The analysis was interrupted']
+ ]){
+  const status=['interrupted','lima_vm_stopped'].includes(code)?'interrupted':'failed';
+  app.state.jobs=[{id:'diagnostic',status,error:diagnostic,error_code:code,error_filename:inputName}];
+  app.state.run={...run,status,error:{code,message:diagnostic,filename:inputName}};
+  app.state.runTab='provenance';
+  for(const [language,label] of [['it',italian],['en',english]]){
+   env.NewPatI18n.setLanguage(language);
+   for(const markup of [app.renderActivity(),app.renderRun()]){
+    check(markup.includes(label)&&markup.includes('vendor: cpi &lt;file&gt; &amp; max_depth')&&!markup.includes('<file>'),
+          'Translated experiment guidance retains the original diagnostic as escaped text: '+code+' '+language);
+    if(code==='sigkill_unconfirmed')check(!markup.includes('ran out of memory')&&!markup.includes('esaurito la memoria'),
+         'An unconfirmed forced stop does not claim a memory failure');
+   }
+  }
+ }
+ app.state.jobs=[{id:'storage',status:'interrupted',error:diagnostic,error_code:'interrupted',
+                  persistence_error:'run.json: disk full'}];
+ const failedSave=app.renderActivity();
+ check(failedSave.includes('The analysis was interrupted')&&failedSave.includes('could not save the final status')&&
+       failedSave.includes('run.json: disk full'),'A failed save and an interruption remain visible together');
+ app.state.run={...run,status:'failed',error:diagnostic};
+ check(app.renderRun().includes('vendor: cpi &lt;file&gt; &amp; max_depth'),'Uncoded legacy diagnostics remain readable');
+ Object.assign(app.state,savedArchive);
+ env.NewPatI18n.setLanguage('it');
  app.state.jobs=[...Array.from({length:5},(_,i)=>({id:'queued-'+i,name:'Pending '+i,status:'queued'})),
   {id:'capacity',name:'Waiting for capacity',status:'running',progress:{phase:'waiting-for-resources'}},jobs[0]];
  const activityWithQueue=app.renderActivity();
@@ -167,6 +404,40 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  await app.loadRun('run-1');check(element('main').innerHTML.includes('Analisi non eseguita'),'Unexecuted modules explicitly identified');await app.action('result-module',{module:'snp-call|SNP'});check(element('main').innerHTML.includes('Non disponibile')&&element('main').innerHTML.includes('0'),'NA and zero remain distinct');check(app.metricValue({value:'0.025',scale:100,unit:'%'})==='2,5 %','Percent conversion occurs once');check(app.metricValue({value:'0.0353553390593274',scale:100,unit:'punti %'}).includes('punti %'),'SD carries percentage-point unit');check(app.metricValue({value:null,scale:100})==='Non disponibile','Missing metric not coerced to zero');
  await app.action('result-module',{module:'cpi|DNP'});check(element('main').innerHTML.includes('log₁₀(CPI) alla soglia mediana di letture fetali')&&element('main').innerHTML.includes('0,602'),'Prenatal CPI field remains logarithmic');await app.action('result-module',{module:'cpin|DNP'});check((element('main').innerHTML.match(/class="curve-line"/g)||[]).length===3,'Postnatal CPI curve has original three inclusive intervals');check(element('main').innerHTML.includes('Genotipo paterno non assegnato'),'Site exclusion reasons human-readable');
  app.state.tableSearch='father_unassigned';await app.loadTable(0);check(app.state.table.matched===1&&app.state.table.row_numbers[0]===1,'Search pagination preserves original row identity');await app.action('row-details',{file:'sites',row:'1'});check(element('modal-root').innerHTML.includes('Genotipo paterno non assegnato'),'Row details use original row offset');await app.action('open-file',{id:'plot'});check(element('modal-root').innerHTML.includes('<iframe class="pdf-preview"'),'PDF stays inside app dialog');await app.action('export-file',{id:'plot'});check(requests.at(-1).method==='files.export','Export handled by native scoped service');await app.action('export-run',{});check(requests.at(-1).method==='runs.export','Complete original output export available');
+ app.state.run.dnp_acquisitions=[assigned];
+ check(app.renderRun().includes('indici temporanei creati dai BAM')&&!app.renderRun().includes('processi ridotti'),
+       'Archive explains verified input access without warning when the full allocation ran');
+ app.state.run.dnp_acquisitions=[reduced];
+ check(app.renderRun().includes('processi ridotti da 3 a 1')&&app.renderRun().includes('Lettura sequenziale dei BAM'),
+       'A saved DNP reduction names both the worker counts and the chosen access path');
+ app.state.run.dnp_worker_reductions=[{phase:'pileup',requested:4,planned:3,assigned:1,reason:'target-index-unavailable'},
+     {phase:'r',requested:4,assigned:2,reason:'task-count'}];
+ const itLimits=app.renderRun();
+ check(itLimits.includes('Pileup DNP · Processi richiesti: 4. Assegnati: 1. Piano intermedio: 3.')&&
+   itLimits.includes('Calcolo R DNP · Processi richiesti: 4. Assegnati: 2.')&&!itLimits.includes('processi ridotti da 3 a 1')&&
+   itLimits.includes('class="notice warning"'),'Archived IT warnings name the phase, requested and assigned counts without a duplicate fallback');
+ env.NewPatI18n.setLanguage('en');
+ const enLimits=app.renderRun();
+ check(enLimits.includes('DNP R calculation · Requested workers: 4. Assigned: 2.')&&enLimits.includes('independent tasks'),
+       'Archived EN phase allocation reports the same counts and genuine task limit');
+ env.NewPatI18n.setLanguage('it');
+ delete app.state.run.dnp_worker_reductions;
+ delete app.state.run.dnp_acquisitions;
+ handlers['runs.resources']=()=>({budget:{cpu_limit:2.5,worker_ceiling:2},incomplete:true,
+  phases:[{step:'<step>',phase:'dnp-blocks',reason:'workload-memory-budget',kind:'tasks',workers:2,observed:1,lower_bound:true}]});
+ await app.action('run-tab',{tab:'parameters'});
+ check(app.renderRun().includes('data-action="phase-resources"')&&!requests.some(r=>r.method==='runs.resources'),
+       'Archive does not open worker logs before resource details are requested');
+ for(const [lang,heading,lower] of [['it','Risorse per fase','Almeno 1'],['en','Resources by phase','At least 1']]){
+  env.NewPatI18n.setLanguage(lang);
+  await app.action('phase-resources',{});
+  const body=element('modal-root').innerHTML;
+  check(body.includes(heading)&&body.includes(lower)&&body.includes('&lt;step&gt;')&&!body.includes('<step>'),
+        'Phase dialog localizes lower bounds and escapes untrusted labels '+lang);
+  await app.action('close-modal',{});
+ }
+ env.NewPatI18n.setLanguage('it');
+ await app.action('run-tab',{tab:'results'});
  const reportChoices=[
   {id:'a',label:'Prenatal CPI · DNP · Family 1',module:'cpi',marker:'DNP',file_id:'cpi-summary',row_number:0},
   {id:'b',label:'Postnatal CPI · SNP · Family <2>',module:'cpin',marker:'SNP',file_id:'other-summary',row_number:7}
@@ -230,6 +501,20 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  await app.action('result-module',{module:'cpi|DNP'});await app.action('choose-report',{});
  check(reportDialog.innerHTML.includes('value="a" checked')&&!reportDialog.innerHTML.includes('value="b" checked'),'A report opened from a module preselects only the displayed result');
  await app.action('close-modal',{});
+ // A shared father's estimate has one source row but a separate case for each family.
+ const previousModule=app.state.module,previousEntry=app.state.entry,previousOverview=app.state.overview;
+ const sharedFamilyScope={module:'cpi',step_id:'prenatal',id:'FamilyA',role:'father'};
+ const otherFamilyScope={...sharedFamilyScope,id:'FamilyB'};
+ const sharedResult={...reportChoices[0],file_id:'contamination-summary',row_number:1};
+ app.state.module='contamination|DNP';app.state.entry=0;
+ app.state.overview={modules:[{module:'contamination',marker:'DNP',entries:[{...sharedResult,family_context:otherFamilyScope}]}]};
+ handlers['reports.cases']=()=>({cases:[{...sharedResult,id:'a',family_context:sharedFamilyScope},
+   {...sharedResult,id:'b',family_context:otherFamilyScope}]});
+ await app.action('choose-report',{});
+ check(reportDialog.innerHTML.includes('value="b" checked')&&!reportDialog.innerHTML.includes('value="a" checked'),
+   'Contamination PDF preselects the displayed family for a shared sample and source row');
+ await app.action('close-modal',{});
+ app.state.module=previousModule;app.state.entry=previousEntry;app.state.overview=previousOverview;
  handlers['reports.cases']=()=>({cases:[reportChoices[1]]});await app.action('choose-report',{});
  check(!reportDialog.innerHTML.includes('value="b" checked')&&reportDialog.innerHTML.includes('value="b"'),
        'An unavailable selected result requires an explicit switch to another eligible result');
@@ -483,10 +768,14 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  await app.action('remove-run',{id:'run-1'});check(element('modal-root').innerHTML.includes('input files will remain'),'Removal confirmation clearly preserves results and source files');await app.action('confirm-remove-run',{id:'run-1'});check(requests.some(r=>r.method==='runs.remove'&&r.params.run_id==='run-1')&&app.state.run===null,'Confirmed removal reaches backend and clears selected experiment');
  await app.loadRun('run-1');await app.action('run-igv',{locus:'chr1:100-102'});check(app.state.view==='igv'&&app.state.igv.loaded&&requests.some(r=>r.method==='run.igv'&&r.params.locus==='chr1:100-102'),'Result action opens existing reference/sample in embedded viewer');
  check(env.viewer.config.locus==='chr1:50-152','Result display margin is applied after reference coordinates are validated');
- check(app.state.igv.reference.index==='/ref.fa.fai'&&app.state.igv.tracks[0].index==='/a.bam.bai','Discovered FASTA and BAM indices are reflected in the visible file selection');
+ check(app.state.igv.reference.index==='/ref.fa.fai'&&app.state.igv.tracks[0].index==='','The FASTA index and original BAM paths are retained for reopening');
  await app.action('igv-all',{});check(app.state.igv.locus==='all'&&app.state.igv.navigation.wholeGenome,'Whole-genome button synchronizes actual navigation state');await app.action('igv-back',{});check(app.state.igv.locus==='chr1:100-200','Previous-region control synchronizes the displayed locus');await app.action('igv-zoom-in',{});check(app.state.igv.locus==='chr1:125-175','Zoom updates the same region control');
  dialogPaths=['/correct.fa.fai'];await app.action('choose-path',{key:'igv-reference.index',filter:'fai'});check(requests.at(-1).params.filters[0].extensions.join(',')==='fai','FASTA index picker excludes binary BAM indices');
- dialogPaths=['/sample.bam.bai'];await app.action('choose-path',{key:'igv-track.0.index',filter:'bai'});check(requests.at(-1).params.filters[0].extensions.join(',')==='bai,csi','BAM index picker offers only BAM index formats');
+ check(!element('main').innerHTML.includes('data-key="igv-track.0.index"'),'A BAM track does not ask the researcher to supply an index');
+ const viewedAlignment=app.state.igv.tracks[0].path;
+ app.state.igv.tracks[0].path='/sample.cram';app.render();
+ check(!element('main').innerHTML.includes('data-key="igv-track.0.index"'),'A CRAM track uses a private CRAI without asking for a sidecar');
+ app.state.igv.tracks[0].path=viewedAlignment;app.render();
  const html=fs.readFileSync(path.join(web,'index.html'),'utf8');check(!/(?:src|href)=["']https?:/.test(html),'All frontend scripts/styles packaged offline');check(!fs.readFileSync(path.join(web,'app.js'),'utf8').includes('window.open('),'No external-browser launch in frontend');
 
  // A new experiment starts from saved defaults after any previous job outcome.
@@ -670,10 +959,10 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
   check(precise.includes(it?'>4,0001<':'>4.0001<')&&precise.includes('data-band="above"'),'Preserve additional precision in historical summaries '+lang);
   const bounds={lower:'-2',upper:'7'};
   for(const [value,position] of [['-2.001','below'],['-2','at_lower'],['0','between'],['7','at_upper'],['7.001','above']]){
-   const html=selectOutcome('cpi','prenatal_cpi',[describe('CPI_medianFF',value)],{guide_band:{...bounds,position}});
-   check(html.includes('data-band="'+position+'"')&&html.includes('(-2, 7)'),'Prenatal band and archived custom limits '+lang+' '+position);
-   const rounded=position==='at_lower'||position==='at_upper';
-   check(html.includes(it?'arrotonda a tre decimali':'rounds to three decimal places')===rounded,'Rounding caveat only for a reported boundary '+lang+' '+position);
+   const title=it?'INCONCLUSIVO':'INCONCLUSIVE';
+   const html=selectOutcome('cpi','prenatal_cpi',[describe('CPI_medianFF',value)],{guide_band:{...bounds,position},conclusion:{title}});
+   check(html.includes('data-band="'+position+'"')&&html.includes('[-2, 7]'),'Prenatal band and archived custom limits '+lang+' '+position);
+   check(html.includes('data-cpi-verdict>'+title), 'Display the archived result classification '+lang);
    if(value==='0')check(html.includes(it?'>0,000<':'>0.000<'),'Prenatal zero remains numeric '+lang);
   }
   const noBand=selectOutcome('cpi','prenatal_cpi',[describe('CPI_medianFF','4')],{guide_band:null});
@@ -702,6 +991,17 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
   app.state.module=null;
   const cards=app.renderRun();
   check((cards.match(/class="outcome-preview"/g)||[]).length===3&&cards.includes('Family &lt;1&gt;')&&cards.includes('Family 3')&&!cards.includes('Family 4')&&cards.includes(it?'Altri risultati nella scheda di analisi':'More results in the analysis tab'),'Module cards show named subjects and link to additional entries '+lang);
+  const archiveGroup=app.state.overview.modules[0];
+  archiveGroup.warnings=['output/<sample>: '+(it?'Riepilogo non verificabile':'Unverified summary')];
+  const mixedCard=app.renderRun();
+  check(mixedCard.includes('output/&lt;sample&gt;')&&mixedCard.includes('Family 3')&&mixedCard.includes('data-action="choose-report"'),
+        'Archive overview shows a scoped warning alongside other reportable rows '+lang);
+  archiveGroup.entries=[];
+  archiveGroup.files=[{kind:'table'}];
+  const rejectedCard=app.renderRun();
+  check(rejectedCard.includes('output/&lt;sample&gt;')&&rejectedCard.includes('>'+env.NewPatI18n.t('noResults')+'<')&&
+        !rejectedCard.includes('>'+env.NewPatI18n.t('available')+'<')&&!rejectedCard.includes('data-action="choose-report"'),
+        'An archived summary that failed verification cannot be advertised as available '+lang);
  }
  // Verify the plan that crosses the RPC boundary when the user starts a family analysis.
  const pair = {id: 'pair', mother: 'M', father: 'F'};

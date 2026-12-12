@@ -13,11 +13,14 @@ import threading
 import time
 import uuid
 
-from newpat.errors import RuntimeInterruptedError, ValidationError
+from newpat.errors import RuntimeInterruptedError, ValidationError, run_error_record
+from newpat.experiments.options import MIN_MEMORY_MIB
 from newpat.experiments.progress import ProgressSnapshot
 from newpat.experiments.recovery import reconcile_run
 from newpat.experiments.tracking import read_run_status
 from newpat.experiments.workflows import Workflows
+from newpat.resources import fixed_execution_budget
+from newpat.run_report import read_dnp_access
 from newpat.desktop.admission import CoordinatedComposeRunner, DesktopAdmission
 from newpat.desktop.plan import PreparedAnalysis
 
@@ -26,6 +29,16 @@ _TERMINAL = {"succeeded", "failed", "interrupted", "planned"}
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _preparation_limit(snapshot: dict) -> int:
+    budget = fixed_execution_budget(snapshot)
+    if budget["cpu_limit"] is None or budget["memory_budget_mib"] is None:
+        return 1
+    # Hashes and runtime probes share storage. Add one simultaneous preparer
+    # per doubling of capacity, using the minimum container limit as a unit.
+    lanes = min(budget["worker_ceiling"], budget["memory_budget_mib"] // MIN_MEMORY_MIB)
+    return max(1, lanes.bit_length())
 
 
 class Job:
@@ -39,7 +52,9 @@ class Job:
         self.finished_at = None
         self.run_dir: Path | None = None
         self.progress = None
-        self.error = None
+        self.dnp_acquisitions = {}
+        self.error: dict[str, str] | None = None
+        self.persistence_error = None
         self.logs = deque(maxlen=250)
         self.log_revision = 0
         self.events = deque(maxlen=5)
@@ -55,9 +70,9 @@ class Job:
         self.thread = None
         self._manager = manager
 
-    def admission_ready(self) -> None:
+    def admission_ready(self, snapshot: dict | None = None) -> None:
         if self._manager is not None:
-            self._manager.preparation_finished(self.id)
+            self._manager.preparation_finished(self.id, snapshot)
 
     def queued_siblings(self) -> int:
         return self._manager.waiting_to_prepare() if self._manager is not None else 0
@@ -65,11 +80,16 @@ class Job:
     def snapshot(self, *, include_logs=True) -> dict:
         with self.lock:
             status = "finalizing" if self.status in _TERMINAL and not self.done.is_set() else self.status
+            error = self.error or {}
             return {"id": self.id, "name": self.name, "status": status,
                     "created_at": self.created_at, "finished_at": self.finished_at,
                     "run_id": self.run_dir.name if self.run_dir else None,
                     "results_root": str(self.prepared.layout.runs_dir),
-                    "progress": deepcopy(self.progress), "error": self.error,
+                    "progress": deepcopy(self.progress),
+                    "error": error.get("message") or error.get("type") or self.persistence_error,
+                    "error_code": error.get("code"), "error_filename": error.get("filename"),
+                    "persistence_error": self.persistence_error,
+                    "dnp_acquisitions": list(self.dnp_acquisitions.values()),
                     "log_revision": self.log_revision, "event_revision": self.event_revision,
                     "events": list(self.events), "sample_count": len(self.sample_labels),
                     "only_sample": self.sample_labels[0] if len(self.sample_labels) == 1 else None,
@@ -90,6 +110,16 @@ class Job:
                 self.logs.append(line[:4000])
                 self.log_revision += 1
 
+    def _record_dnp_access(self):
+        if self.run_dir is None:
+            return
+        for step in self.prepared.preview["steps"]:
+            step_id = step["id"]
+            if step["workflow"] == "dnp-call" and step_id not in self.dnp_acquisitions:
+                decision = read_dnp_access(self.run_dir, step_id)
+                if decision is not None:
+                    self.dnp_acquisitions[step_id] = decision
+
     def progressed(self, progress) -> None:
         with self.lock:
             self.progress = asdict(progress)
@@ -99,11 +129,16 @@ class Job:
                 if not self.events or entry != self.events[-1]["progress"]:
                     self.events.append({"at": _now(), "progress": entry})
                     self.event_revision += 1
+                    if progress.workflow == "dnp-call":
+                        self._record_dnp_access()
 
     def outcome(self, outcome) -> None:
         with self.lock:
             self.run_dir = Path(outcome.run_dir)
             self.status = outcome.status
+            self.persistence_error = getattr(outcome, "persistence_error", None)
+            self.error = getattr(outcome, "error", None)
+            self._record_dnp_access()
 
 
 class GuiRunner(CoordinatedComposeRunner):
@@ -113,7 +148,8 @@ class GuiRunner(CoordinatedComposeRunner):
         self.job = job
         super().__init__(prepared.layout, options=prepared.execution,
                          progress_callback=job.progressed, run_finished_callback=job.outcome,
-                         queued_siblings=job.queued_siblings, after_admission=job.admission_ready,
+                         queued_siblings=job.queued_siblings,
+                         after_admission=lambda: job.admission_ready(self._record.data["resource_snapshot"]),
                          language=job.prepared.language)
 
         self._admission = DesktopAdmission(self._transport.metadata, job.id)
@@ -222,6 +258,7 @@ class JobManager:
         self._jobs: dict[str, Job] = {}
         self._pending: OrderedDict[str, Job] = OrderedDict()
         self._preparing: set[str] = set()
+        self._preparation_slots = 1
         self._finished: OrderedDict[str, None] = OrderedDict()
         self._lock = threading.RLock()
 
@@ -273,16 +310,17 @@ class JobManager:
         with self._lock:
             return len(self._pending)
 
-    def preparation_finished(self, job_id: str) -> None:
+    def preparation_finished(self, job_id: str, snapshot: dict | None = None) -> None:
         with self._lock:
             self._preparing.discard(job_id)
+            if snapshot is not None:
+                # The runner has measured the live VM for its own admission.
+                # Reuse that observation without a probe on the submission RPC.
+                self._preparation_slots = _preparation_limit(snapshot)
             self._dispatch()
 
     def _dispatch(self) -> None:
-        # Only two supervisors at a time may hash inputs or wait for initial
-        # admission. Once admitted, a calculation frees its preparation slot.
-        # Scientific concurrency is governed separately by the runtime budget.
-        while self._pending and len(self._preparing) < 2:
+        while self._pending and len(self._preparing) < self._preparation_slots:
             job_id, job = self._pending.popitem(last=False)
             job.thread = threading.Thread(target=self._execute, args=(job,),
                                           name="newpat-analysis-" + job.id[:8], daemon=False)
@@ -298,7 +336,7 @@ class JobManager:
                     return  # Retry on the next admission or completion.
                 with job.lock:
                     job.status = "failed"
-                    job.error = str(exc)
+                    job.error = {"code": "start_failed", "message": str(exc)}
                     self._mark_finished(job)
 
     def _mark_finished(self, job: Job) -> None:
@@ -306,6 +344,9 @@ class JobManager:
         job.finished_at = _now()
         self._finished[job.id] = None
         job.done.set()
+        if len(self._finished) == len(self._jobs):
+            # Maintenance can resize or replace the VM between bursts.
+            self._preparation_slots = 1
 
     def finished_for(self, path: Path) -> str | None:
         with self._lock:
@@ -349,15 +390,16 @@ class JobManager:
                 job.status = read_run_status(job.run_dir)
                 if job.status not in _TERMINAL:
                     job.status = "failed"
-                    job.error = "Il risultato finale non è verificabile: consultare il registro dell’esperimento."
-        except (KeyboardInterrupt, RuntimeInterruptedError) as exc:
+                    job.error = {"code": "unverified",
+                                 "message": "Il risultato finale non è verificabile: consultare il registro dell’esperimento."}
+        except (KeyboardInterrupt, Exception) as exc:
             with job.lock:
-                job.status = "interrupted"
-                job.error = str(exc) or "Analisi annullata."
-        except Exception as exc:
-            with job.lock:
-                job.status = "failed"
-                job.error = str(exc) or type(exc).__name__
+                # The final callback has the original cause and status even when a
+                # failed run.json write wraps the exception raised by the runner.
+                if not job.persistence_error:
+                    interrupted = isinstance(exc, (KeyboardInterrupt, RuntimeInterruptedError))
+                    job.status = "interrupted" if interrupted else "failed"
+                    job.error = run_error_record(exc)
         finally:
             with self._lock:
                 with job.lock:

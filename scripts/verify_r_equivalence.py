@@ -172,13 +172,20 @@ def verify_supporting_sources(image: str, root: Path) -> dict[str, str]:
     return actual
 
 
-def compare_tables(reference: Path, candidate: Path) -> dict[str, str]:
+def compare_tables(reference: Path, candidate: Path, *, individual: dict[str, Path] | None = None) -> dict[str, str]:
     def files(root: Path) -> dict[str, Path]:
         return {p.relative_to(root).as_posix(): p for p in root.rglob("*")
                 if p.is_file() and p.suffix.lower() in (".txt", ".tsv", ".csv")}
     original, optimized = files(reference), files(candidate)
     if not original or set(original) != set(optimized):
         raise ValueError("Scientific table files are missing or differ")
+    if individual:
+        expected = {f"individual_outputs/full_output_{sample}.txt" for sample in individual}
+        if expected != {name for name in original if name.startswith("individual_outputs/")}:
+            raise ValueError("Individual DNP oracle identities differ from the original sample set")
+        for sample, run_dir in individual.items():
+            name = f"individual_outputs/full_output_{sample}.txt"
+            original[name] = run_dir / "output" / name
     hashes = {}
     for name, path in original.items():
         if path.read_bytes() != optimized[name].read_bytes():
@@ -279,6 +286,38 @@ def compare_pileup(reference: Path, candidate: Path) -> dict:
         raise ValueError("Indexed pileup differs from the sequential 0.8.5 pileup")
     return {"comparison": "exact-bytes", "sha256": hashlib.sha256(original).hexdigest(),
             "size_bytes": len(original), "rows": len(original.splitlines())}
+
+
+def compare_individual_pileups(reference: Path, directory: Path, bamlist: tuple[str, ...]) -> dict:
+    """Compare every retained sample against its columns in the original joint oracle."""
+    expected_names = [Path(path).stem + ".pileup" for path in bamlist]
+    if not directory.is_dir() or sorted(p.name for p in directory.iterdir()) != sorted(expected_names):
+        raise ValueError("The set of individual pileups differs from the submitted BAM list")
+    measurements = {}
+    for number, name in enumerate(expected_names):
+        digest = hashlib.sha256()
+        rows = 0
+        with (directory / name).open("rb") as candidate, reference.open("rb") as original:
+            row = candidate.readline()
+            for original_row in original:
+                content = original_row.rstrip(b"\r\n")
+                line_ending = original_row[len(content):]
+                fields = content.split(b"\t")
+                if len(fields) != 3 + 4 * len(bamlist):
+                    raise ValueError("Invalid column count in the joint oracle")
+                start = 3 + 4 * number
+                sample_fields = fields[start:start + 4]
+                expected = b"\t".join(fields[:3] + sample_fields) + line_ending
+                if row == expected:
+                    digest.update(row)
+                    rows += 1
+                    row = candidate.readline()
+                elif sample_fields != [b"0", b"*", b"*", b"*"]:
+                    raise ValueError(f"{name}: retained pileup differs at {fields[:2]}")
+            if row:
+                raise ValueError(f"{name}: unexpected extra or reordered pileup rows")
+        measurements[name] = {"sha256": digest.hexdigest(), "rows": rows}
+    return {"comparison": "exact-sample-columns", "samples": measurements}
 
 
 def verify_block_execution(path: Path, expected_limit: int, compatibility_reason: str | None = None) -> dict:
@@ -562,6 +601,24 @@ def cases() -> list[Case]:
     return [*original, *blocks, numeric, duplicate, *multi_blocks]
 
 
+def single_bam_references(case: Case, case_dir: Path, image: str, inputs: Path) -> dict[str, Path]:
+    """Run the pinned caller once per BAM to preserve its true sample-specific observations."""
+    references = {}
+    for number, bam in enumerate(case.bamlist, 1):
+        sample = Path(bam).stem
+        if sample in references:
+            raise ValueError("Duplicate sample identity in the DNP oracle fixture")
+        folder = case_dir / f"reference-sample-{number:04d}"
+        (folder / "output").mkdir(parents=True)
+        (folder / "bamlist.txt").write_text(bam + "\n", encoding="utf-8")
+        run(image, ["Rscript", "/repo/tests/r_optimization/capture.R", *case.arguments],
+            inputs=inputs, results=folder,
+            environment=case_environment(case, "reference", scientific_reference_path("dnp-call")),
+            log=case_dir / (folder.name + ".log"))
+        references[sample] = folder
+    return references
+
+
 def verify_case(root: Path, image: str, inputs: Path, case: Case) -> dict:
     """Run one immutable oracle, the serial candidate and selected pool variants."""
     case_dir = root / case.name
@@ -572,6 +629,7 @@ def verify_case(root: Path, image: str, inputs: Path, case: Case) -> dict:
     else:
         executions["manual-2"] = PARALLEL_VARIANTS["manual-2"]
     comparisons = {}
+    individual = single_bam_references(case, case_dir, image, inputs) if len(case.bamlist) > 1 else {}
     for variant, execution in executions.items():
         destination = case_dir / variant
         (destination / "output").mkdir(parents=True)
@@ -589,9 +647,10 @@ def verify_case(root: Path, image: str, inputs: Path, case: Case) -> dict:
         timings[variant] = round(time.monotonic() - started, 6)
         if variant == "reference":
             continue
-        table_hashes = compare_tables(case_dir / "reference/output", destination / "output")
+        table_hashes = compare_tables(case_dir / "reference/output", destination / "output", individual=individual)
         run(image, ["Rscript", "/repo/tests/r_optimization/compare.R",
-                    "/inputs/reference/scientific-values.rds", f"/inputs/{variant}/scientific-values.rds"],
+                    "/inputs/reference/scientific-values.rds", f"/inputs/{variant}/scientific-values.rds",
+                    *(f"/inputs/{folder.name}/scientific-values.rds" for folder in individual.values())],
             inputs=case_dir, results=case_dir, log=case_dir / f"{variant}-unrounded-comparison.log")
         plots = (inspect_pdfs(destination / "output", case_dir / f"rendered-{variant}")
                  if variant == "candidate" else
@@ -606,9 +665,15 @@ def verify_case(root: Path, image: str, inputs: Path, case: Case) -> dict:
             "requested_mode": configured["NEWPAT_EXECUTION_MODE"],
             "requested_max_workers": int(cap) if cap else None,
         }
+        if individual:
+            comparison["individual_reference_sha256"] = {
+                sample: digest(folder / "scientific-values.rds") for sample, folder in individual.items()}
         if case.compare_pileup:
+            for sample, folder in individual.items():
+                compare_pileup(folder / "mpileup.txt", destination / "pileups" / (sample + ".pileup"))
             comparison.update({"candidate_environment": dict(case.candidate_environment),
-                "pileup": compare_pileup(case_dir / "reference/mpileup.txt", destination / "mpileup.txt"),
+                "pileup": (compare_individual_pileups(case_dir / "reference/mpileup.txt", destination / "pileups", case.bamlist)
+                           if len(case.bamlist) > 1 else compare_pileup(case_dir / "reference/mpileup.txt", destination / "mpileup.txt")),
                 "block_execution": verify_block_execution(destination / "work/dnp-blocks.json",
                     int(dict(case.candidate_environment)["NEWPAT_DNP_BLOCK_LOCI"]), case.expected_compatibility_reason)})
         if case.name in PARALLEL_CASES:

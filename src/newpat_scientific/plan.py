@@ -16,7 +16,9 @@ import unicodedata
 
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.fetal_sex import input_roles as fetal_sex_roles
+from newpat_scientific.locus_review import imported_table_ids, validate_review
 from newpat_scientific.presentation import normalize_presentation
+from newpat_scientific.settings import validate_call_acquisition
 
 
 SCHEMA_VERSION = 1
@@ -166,7 +168,7 @@ def validate_plan(document: object) -> dict:
     if type(document["schema_version"]) is not int or document["schema_version"] != SCHEMA_VERSION:
         _fail("plan.schema", "Unsupported plan schema_version.")
     samples = {}
-    paths = set()
+    paths = {}
     for entry in _list(document["samples"], "Samples"):
         _object(entry, {"id", "kind", "path"}, "Sample")
         identifier = _identifier(entry["id"], "Sample id")
@@ -177,8 +179,8 @@ def validate_plan(document: object) -> dict:
             _fail("plan.sample_kind", f"{identifier}: unsupported sample kind.")
         path = _path(entry["path"], f"Sample {identifier}")
         if path in paths:
-            _fail("plan.duplicate", "One input path cannot define two sample identities.")
-        paths.add(path)
+            _fail("plan.duplicate", f"Samples {paths[path]} and {identifier} use the same input path.")
+        paths[path] = identifier
         samples[identifier] = {"id": identifier, "kind": kind, "path": path}
 
     raw_steps = _list(document["steps"], "Steps")
@@ -199,6 +201,10 @@ def validate_plan(document: object) -> dict:
             _fail("plan.fields", f"{identifier}: parameters must be an object.")
         parameters = dict(step["parameters"])
         scientific_settings = parameters.pop("scientific_settings", None)
+        manual = parameters.pop("locus_reviews", None)
+        panel_region = parameters.pop("panel_region", None)
+        if panel_region is not None and (panel_region != "autosomes" or workflow not in {"dnp-call", "snp-call", "cpi", "cpin"}):
+            _fail("plan.parameter", f"{identifier}: only calling and CPI panels can be declared autosomal.")
         marker_type = parameters.pop("marker_type", None)
         if marker_type is not None and (not isinstance(marker_type, str) or marker_type not in {"SNP", "DNP"}):
             _fail("plan.marker_type", f"{identifier}: marker_type must be SNP or DNP.")
@@ -210,6 +216,11 @@ def validate_plan(document: object) -> dict:
                 scientific_settings = normalize_settings(workflow, scientific_settings)
             except ValidationError as exc:
                 _fail("plan.parameter", str(exc))
+            if workflow == "dnp-call" or (workflow == "snp-call" and parameters.get("mode") == "bam"):
+                try:
+                    validate_call_acquisition(workflow, scientific_settings)
+                except ValidationError as exc:
+                    _fail(f"plan.{workflow}.overlapping_reads", str(exc))
         selected = {}
         values = {}
         if workflow == "dnp-call":
@@ -247,22 +258,35 @@ def validate_plan(document: object) -> dict:
                 if parameters.pop("project_regions") is not True or any(isinstance(value, dict) for value in inputs.values()):
                     _fail("plan.parameter", f"{identifier}: project_regions requires imported calling tables.")
                 values["project_regions"] = True
+            region_markers = {"dnp": "DNP", "autosomes": "DNP", "x": "DNP", "y": "SNP"}
+            if "region_markers" in parameters:
+                declared = parameters.pop("region_markers")
+                if set(roles) != {"autosomes", "x", "y"}:
+                    _fail("plan.roles", f"{identifier}: regional markers require autosomes, X and Y tables.")
+                _object(declared, set(roles), f"{identifier} region_markers")
+                if any(marker not in ("DNP", "SNP") for marker in declared.values()):
+                    _fail("plan.marker_type", f"{identifier}: each region requires DNP or SNP.")
+                region_markers = values["region_markers"] = dict(declared)
             _object(parameters, set(), f"{identifier} parameters")
             if marker_type is not None:
-                _fail("plan.marker_type", "Fetal sex requires both DNP and SNP tables.")
+                _fail("plan.marker_type", "Fetal sex marker types are selected per region.")
             if any(isinstance(value, dict) for value in inputs.values()):
-                _object(inputs, {"dnp", "y"}, identifier)
-                for role, kind in (("dnp", "dnp-tables"), ("y", "snp-tables")):
+                if "region_markers" not in values:
+                    _object(inputs, {"dnp", "y"}, identifier)
+                for role in roles:
+                    kind = region_markers[role].lower() + "-tables"
                     ref = _table_reference(inputs[role], samples, set(step_ids), identifier, dependencies, references)
                     if ref.get("output") != kind:
                         _fail("plan.output_kind", f"{identifier}: {role} requires a {kind} caller output.")
                     selected[role] = ref
-                mother = selected["dnp"]["sample"]
-                if mother != selected["y"]["sample"]:
-                    _fail("plan.roles", f"{identifier}: both callers must use the same maternal BAM.")
-                _sample(mother, samples, "bam", identifier)
+                mothers = {ref["sample"] for ref in selected.values()}
+                if len(mothers) != 1:
+                    _fail("plan.roles", f"{identifier}: all regions must use the same maternal BAM.")
+                _sample(mothers.pop(), samples, "bam", identifier)
+                if "region_markers" in values:
+                    _unique([ref["step"] for ref in selected.values()], f"{identifier} regional callers")
             else:
-                selected = {role: _sample(inputs[role], samples, "snp-table" if role == "y" else "dnp-table",
+                selected = {role: _sample(inputs[role], samples, region_markers[role].lower() + "-table",
                                           identifier) for role in roles}
                 _unique(list(selected.values()), f"{identifier} region tables")
         elif workflow == "contamination":
@@ -338,6 +362,25 @@ def validate_plan(document: object) -> dict:
                 _fail("plan.roles", f"{identifier}: inconsistent roles across trios.")
             selected = {"trios": trios, "popfreq": _path(inputs["popfreq"], f"{identifier} popfreq"),
                         "markers": _path(inputs["markers"], f"{identifier} markers") if inputs["markers"] is not None else None}
+        if manual is not None:
+            eligible = imported_table_ids(workflow, selected)
+            if not isinstance(manual, dict) or not manual or not set(manual) <= eligible:
+                _fail("plan.locus_review", f"{identifier}: select a count table used by this downstream step.")
+            cpi_scope = workflow in {"cpi", "cpin"}
+            if cpi_scope and (set(manual) != eligible or any(
+                    "step" in ref for family in selected.get("pairs", selected.get("trios", []))
+                    for role, ref in family.items() if role != "id")):
+                _fail("plan.locus_review", f"{identifier}: review the original count tables of all CPI participants.")
+            for sid, review in manual.items():
+                try:
+                    validate_review(review, samples[sid]["kind"][:3].upper(), allow_empty=cpi_scope)
+                except ValidationError as exc:
+                    _fail("plan.locus_review", str(exc))
+            if not any(review["loci"] for review in manual.values()):
+                _fail("plan.locus_review", f"{identifier}: the manual selection contains no loci.")
+            values["locus_reviews"] = manual
+        if panel_region is not None:
+            values["panel_region"] = panel_region
         if scientific_settings is not None:
             values["scientific_settings"] = scientific_settings
         if marker_type is not None:

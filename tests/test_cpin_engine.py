@@ -103,8 +103,9 @@ def test_hardlinked_source_must_not_impersonate_another_role(tmp_path):
     alias = tmp_path / "mother-hardlink.txt"
     alias.hardlink_to(request["samples"][0]["path"])
     request["samples"][1]["path"] = str(alias)
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError) as failure:
         prepare_cpin(request)
+    assert all(sample["name"] in str(failure.value) for sample in request["samples"][:2])
     assert not (tmp_path / "run").exists()
 
 

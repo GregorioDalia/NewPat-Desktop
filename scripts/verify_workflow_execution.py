@@ -345,7 +345,7 @@ def check_imported_cpi_plans(identifier: str, root: Path, *, run_image, write_re
         plan = {"schema_version": 1, "samples": samples, "steps": [{
             "id": "cpi", "workflow": "cpi", "inputs": {"pairs": pairs,
                 "popfreq": "/inputs/population.tsv", "cutoffs": cutoffs},
-            "parameters": {"cutoff_mode": mode, "err_const": 0.0000892303778101497},
+            "parameters": {"cutoff_mode": mode, "err_const": 0.00008923},
         }]}
         results = root / f"workflow imported CPI {mode}"
         (results / "work").mkdir(parents=True)
@@ -401,45 +401,18 @@ def _positive_cpi_bams(identifier: str, root: Path, *, run_container) -> Path:
     dinucleotides, not values extracted from a run of R. The original 62M/Q40
     templates ensure all other sequencing features match the established fixture.
     """
+    from acceptance.installed_workflows import positive_cpi_inputs
     from verify_dnp_engine import FIXTURE
 
     source = root / "positive CPI synthetic SAMs"
     source.mkdir()
-    headers = []
-    templates = {}
-    loci = {20: ("AC", "GT"), 110: ("TA", "CG"), 200: ("GC", "AT")}
-    for sample in ("A", "B"):
-        for line in (FIXTURE / f"reads_{sample}.sam").read_text(encoding="utf-8").splitlines():
-            if line.startswith("@"):
-                if sample == "A":
-                    headers.append(line)
-                continue
-            fields = line.split("\t")
-            position = int(fields[3])
-            if position in loci and fields[5] == "62M" and len(fields[9]) == 62:
-                allele = fields[9][30:32]
-                if allele in loci[position]:
-                    templates.setdefault((position, allele), fields)
-    if set(templates) != {(position, allele) for position, alleles in loci.items() for allele in alleles}:
-        raise ValueError("Missing reviewed synthetic REF/ALT SAM template.")
-    for role, counts in (("maternal", (96, 4)), ("paternal", (50, 50))):
-        lines = headers.copy()
-        for position, alleles in loci.items():
-            for allele, count in zip(alleles, counts, strict=True):
-                for number in range(count):
-                    fields = templates[(position, allele)].copy()
-                    fields[0] = f"cpi_{role}_{position}_{allele}_{number:03d}"
-                    # Sequence is already in alignment orientation; alternation
-                    # exercises both strands without changing the chosen bases.
-                    fields[1] = "16" if number % 2 else "0"
-                    fields[10] = "I" * 62
-                    lines.append("\t".join(fields))
-        (source / f"{role}.sam").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    positive_cpi_inputs(FIXTURE.parent, source)
     generated = root / "positive CPI generated assets"
     inputs = generated / "work"
     inputs.mkdir(parents=True)
-    shutil.copyfile(FIXTURE / "reference.fa", inputs / "reference.fa")
-    shutil.copyfile(FIXTURE / "DNP_list.txt", inputs / "DNP_list.txt")
+    for name in ("reference.fa", "population.tsv", "first.tsv", "snp-panel.tsv"):
+        shutil.copyfile(source / name, inputs / name)
+    shutil.copyfile(source / "dnp-panel.tsv", inputs / "DNP_list.txt")
     for role in ("maternal", "paternal"):
         run_container(identifier, ["samtools", "view", "-b", "-o", f"/results/work/{role}.bam",
                                    f"/inputs/{role}.sam"], inputs=source, results=generated)
@@ -447,7 +420,7 @@ def _positive_cpi_bams(identifier: str, root: Path, *, run_container) -> Path:
     return inputs
 
 
-def check_cpi_chains(identifier: str, root: Path, dnp_inputs: Path, *, run_image,
+def check_cpi_chains(identifier: str, root: Path, *, run_image,
                      run_container, write_request) -> None:
     """Exercise public CLI presets with an installed-client layout and real R."""
     import os
@@ -457,6 +430,7 @@ def check_cpi_chains(identifier: str, root: Path, dnp_inputs: Path, *, run_image
     from newpat.paths import ProjectLayout
     from newpat.validation.self_test import compare_snp_outputs
     from verify_cpi_engine import NO_SITES
+    from verify_dnp_engine import autosomal_dnp_fixture
 
     project = root / "workflow client without scientific sources"
     project.mkdir()
@@ -465,18 +439,12 @@ def check_cpi_chains(identifier: str, root: Path, dnp_inputs: Path, *, run_image
     layout = ProjectLayout(project, root, root / "workflow client data", root / "workflow client results",
                            project / "compose.yaml")
     positive = _positive_cpi_bams(identifier, root, run_container=run_container)
+    no_sites = autosomal_dnp_fixture(identifier, root / "autosomal no-sites DNP input", run_container=run_container)
     metadata = root / "workflow CPI population and panels"
     metadata.mkdir()
-    population = metadata / "population.tsv"
-    population.write_text("chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\n" + "".join(
-        f"chrDnpSynthetic\t{position}\t{position + 1}\t0.75\t0.25\n" for position in (50, 140, 230)
-    ), encoding="utf-8")
-    first = metadata / "first.tsv"
-    first.write_text("chr\tpos1\tpos2\nchrDnpSynthetic\t50\t51\n", encoding="utf-8")
-    snp_panel = metadata / "explicit-first-base-SNPs.tsv"
-    snp_panel.write_text("pos\tref\talt\nchrDnpSynthetic:50\tA\tG\n"
-                         "chrDnpSynthetic:140\tT\tC\nchrDnpSynthetic:230\tG\tA\n", encoding="utf-8")
-    originals = {path: path.read_bytes() for directory in (dnp_inputs, positive, metadata)
+    first = positive / "first.tsv"
+    snp_panel = positive / "snp-panel.tsv"
+    originals = {path: path.read_bytes() for directory in (no_sites, positive)
                  for path in directory.rglob("*") if path.is_file()}
     full_values = {
         "N_sites_mother": 3, "N_sites_father": 3,
@@ -487,14 +455,15 @@ def check_cpi_chains(identifier: str, root: Path, dnp_inputs: Path, *, run_image
     one_values = {**full_values, "N_sites_mother": 1, "N_sites_father": 1,
                   **{key: 0.301 for key in ("Max_logCPI", "Min_logCPI", "Median_logCPI", "Mean_logCPI", "CPI_medianFF")}}
     for full_chain in (False, True):
-        source = positive if full_chain else dnp_inputs
+        source = positive if full_chain else no_sites
         maternal = source / "maternal.bam" if full_chain else source / "bams/sample_0001.bam"
         paternal = source / "paternal.bam" if full_chain else source / "bams/sample_0002.bam"
         label = "positive-full-chain" if full_chain else "no-sites-dnp-cpi"
         with patch.dict(os.environ, {"NEWPAT_RUNTIME_IMAGE": identifier, "NEWPAT_BACKEND": "native"}):
             parent = Workflows(layout, DockerComposeRunner(layout)).dnp_cpi(
                 pairs=[("family_a", maternal, paternal)], reference=source / "reference.fa",
-                panel=source / "DNP_list.txt", popfreq=population, include_contamination=full_chain,
+                panel=source / "DNP_list.txt", popfreq=positive / "population.tsv",
+                include_contamination=full_chain,
                 cutoffs=[("Full", source / "DNP_list.txt"), ("First", first)] if full_chain else None,
                 snp_panel=snp_panel if full_chain else None,
                 run_name=label,
@@ -518,14 +487,15 @@ def check_cpi_chains(identifier: str, root: Path, dnp_inputs: Path, *, run_image
         _compare_standalone_cpi(identifier, root, label, run, state, mappings,
                                 run_image=run_image, write_request=write_request)
         if not full_chain:
-            check_dnp_outputs(run / "steps/dnp", ("A", "B"))
-            compare_dnp_tables(root / "complete DNP results", run / "steps/dnp")
+            check_dnp_outputs(run / "steps/dnp", ("A", "B"), fixture=no_sites)
+            compare_dnp_tables(root / "complete DNP results", run / "steps/dnp",
+                               renamed_contig=("chrDnpSynthetic", "chr1"))
         else:
             complete_plan = json.loads((run / "plan.json").read_text(encoding="utf-8"))
             registered = {sample["id"]: sample for sample in complete_plan["samples"]}
             for number, expected_counts in ((1, (96, 4)), (2, (50, 50))):
                 rows = keyed_rows(run / f"steps/dnp/output/individual_outputs/full_output_sample_{number:04d}.txt")
-                if set(rows) != {("chrDnpSynthetic", str(pos), str(pos + 1)) for pos in (50, 140, 230)}:
+                if set(rows) != {("chr1", str(pos), str(pos + 1)) for pos in (50, 140, 230)}:
                     raise ValueError("Positive CPI BAMs lost an expected DNP locus.")
                 for row in rows.values():
                     if (int(row["N_REF"]), int(row["N_ALT"]), int(row["N_Other"]), int(row["total_count"])) != (*expected_counts, 0, 100):
@@ -551,7 +521,7 @@ def check_cpi_chains(identifier: str, root: Path, dnp_inputs: Path, *, run_image
                 # analytical2.0 oracle for counts, GL/GT and allele observations.
                 from verify_snp_workflow import _expected
                 _expected(oracle, [
-                    ("chrDnpSynthetic", position, ref, alt, ref_count, alt_count, 0, 100, ref_count / 100)
+                    ("chr1", position, ref, alt, ref_count, alt_count, 0, 100, ref_count / 100)
                     for position, ref, alt in ((50, "A", "G"), (140, "T", "C"), (230, "G", "A"))
                 ])
                 compare_snp_outputs(oracle, _artifact(run, snp_artifacts[0]))
@@ -560,10 +530,10 @@ def check_cpi_chains(identifier: str, root: Path, dnp_inputs: Path, *, run_image
             contamination, _ = _read_request(run, state, "contamination")
             summary = {row["individuo"]: row for row in table(_artifact(run, contamination["artifacts"]["summary"]))}
             mapped = {item["sample"]: item for item in contamination["artifacts"]["contamination-tables"]}
-            maternal_row = summary[mapped["sample_0001"]["native_name"]]
+            if set(mapped) != {"sample_0002"} or set(summary) != {mapped["sample_0002"]["native_name"]}:
+                raise ValueError("Prenatal Contamination must estimate only the alleged father.")
             paternal_row = summary[mapped["sample_0002"]["native_name"]]
-            if (maternal_row["informative_sites"] != "3" or float(maternal_row["mean_contamination"]) != 0.04
-                    or float(maternal_row["sd_contamination"]) != 0 or paternal_row["informative_sites"] != "0"
+            if (paternal_row["informative_sites"] != "0"
                     or paternal_row["mean_contamination"] != "NA" or paternal_row["sd_contamination"] != "NA"):
                 raise ValueError("Positive full-chain Contamination differs from the synthetic oracle.")
             # CPI must consume original DNP tables, not Contamination's filtered

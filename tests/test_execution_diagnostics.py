@@ -120,7 +120,7 @@ class ExecutionDiagnosticsTests(unittest.TestCase):
                     self.runner.run(["python3", "engine"])
             except (RuntimeExecutionError, KeyboardInterrupt) as exc:
                 error = exc
-        record = json.loads((run / "run.json").read_text())
+        record = json.loads((run / "run.json").read_text(encoding="utf-8"))
         return run, record, error, operations
 
     def test_success_preserves_measured_limits_and_removes_only_verified_container(self):
@@ -141,6 +141,8 @@ class ExecutionDiagnosticsTests(unittest.TestCase):
         _, record, error, _ = self.run_case(137, oom=True)
         self.assertIsInstance(error, RuntimeExecutionError)
         self.assertIn("memoria insufficiente", str(error))
+        self.assertEqual(record["error"]["code"], "oom_confirmed")
+        self.assertEqual(record["error"]["message"], str(error))
         stage = record["commands"][0]
         self.assertEqual(stage["returncode"], 137)
         self.assertEqual(stage["container_diagnostics"]["diagnosis"]["kind"], "oom_confirmed")
@@ -150,6 +152,7 @@ class ExecutionDiagnosticsTests(unittest.TestCase):
         with patch("newpat.experiments.diagnostics.time.monotonic", return_value=10.0):
             _, record, error, operations = self.run_case(137)
         self.assertIn("non e confermata", str(error))
+        self.assertEqual(record["error"]["code"], "sigkill_unconfirmed")
         self.assertEqual(record["commands"][0]["container_diagnostics"]["diagnosis"]["kind"],
                          "sigkill_unconfirmed")
         self.assertEqual(sum(argv[:3] == ["docker", "container", "inspect"] for argv in operations), 6)
@@ -160,6 +163,7 @@ class ExecutionDiagnosticsTests(unittest.TestCase):
         self.assertFalse(evidence["state"]["oom_killed"])
         self.assertEqual(evidence["cgroup_oom_kill"], {"before": 5, "after": 6, "source": "engine"})
         self.assertEqual(evidence["diagnosis"]["kind"], "cgroup_oom_kill")
+        self.assertEqual(record["error"]["code"], "cgroup_oom_kill")
         self.assertIn("oom_kill da 5 a 6", str(error))
         self.assertIn("oom_kill da 5 a 6", (run / "run-report.html").read_text(encoding="utf-8"))
 
@@ -297,6 +301,7 @@ class ExecutionDiagnosticsTests(unittest.TestCase):
                 expected = "interrupted" if status == "Stopped" else "failed"
                 self.assertEqual((record["status"], stage["status"]), (expected, expected))
                 self.assertEqual(record["error"]["type"], type(error).__name__)
+                self.assertEqual(record["error"]["code"], kind)
                 self.assertEqual(stage["returncode"], 255)
                 self.assertEqual(stage["container_cleanup"]["status"], "not_confirmed")
                 self.assertEqual(observation["diagnosis"]["kind"], kind)

@@ -39,6 +39,8 @@ def app(tmp_path):
         root = tmp_path / "archive"
         def _run(self, run_id):
             return tmp_path / "run"
+        def get_run(self, run_id):
+            return {"warnings": []}
         def file_path(self, run_id, file_id):
             if (run_id, file_id) != ("run", "file"):
                 raise ValueError("Unknown file")
@@ -92,21 +94,19 @@ def test_igv_guide_opens_only_its_public_page(app, monkeypatch, outcome):
     open_tab.assert_called_once_with("https://igv.org/doc/webapp/")
 
 
-def test_igv_uses_scoped_urls_and_requires_indexes(app, tmp_path):
+def test_igv_uses_scoped_urls_without_external_bam_indexes(app, tmp_path):
+    from test_gui_igv import _bam
     fasta, fai = reference(tmp_path)
-    bam = tmp_path / "sample.bam"
-    bam.write_bytes(b"BAM\x01" + struct.pack("<iii", 0, 1, 5) + b"chr1\0" + struct.pack("<i", 4))
+    bam = _bam(tmp_path, chromosome="chr1")
+    Path(str(bam) + ".bai").unlink()
     args = {"reference": {"fasta": str(fasta), "index": str(fai)}, "tracks": [{"path": str(bam)}]}
-    with pytest.raises(ValidationError, match="BAI"):
-        app.prepare_igv(args)
-    Path(str(bam) + ".bai").write_bytes(b"BAI\x01" + struct.pack("<iii", 1, 0, 0))
     result = app.prepare_igv(args)
     assert result["locus"] == "all"
     assert result["loadDefaultGenomes"] is False
-    for url in [result["reference"]["fastaURL"], result["tracks"][0]["url"], result["tracks"][0]["indexURL"]]:
+    for url in [result["reference"]["fastaURL"], result["tracks"][0]["url"]]:
         assert url.startswith(app.server.base_url + "resources/")
         assert str(tmp_path) not in url
-    assert result["tracks"][0]["indexed"] is True
+    assert result["tracks"][0]["indexed"] is False
 
 
 def test_igv_invalid_reference_and_remote_paths(app, tmp_path):

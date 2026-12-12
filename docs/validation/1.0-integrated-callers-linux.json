@@ -1,0 +1,161 @@
+{
+  "schema_version": 1,
+  "tested_commit": "8f9f8b1eed7f1999b32cc4f76d60e4c7e832354a",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "r": "Rscript (R) version 4.4.2 (2024-10-31)",
+  "samtools": "1.25+htslib-1.25",
+  "filesystem": {
+    "inputs": "ext4",
+    "outputs_and_temporary_files": "ext4"
+  },
+  "cpu_enforcement": "Linux taskset affinity",
+  "cpus_visible": 9,
+  "memory_enforcement": "fixed NewPat planning allowance, without a kernel limit per measured run",
+  "cache": "warm; full input hashes checked before measurements; no OS cache flush",
+  "scope": "native combined engine plan, including startup, plots and internal validation",
+  "fixture": {
+    "source": "deterministic synthetic BAMs",
+    "bam_count": 2,
+    "reads_per_bam": [
+      1128000,
+      432000
+    ],
+    "total_bam_bytes": 156556607,
+    "sites_per_panel": 128,
+    "contigs": 4
+  },
+  "method": {
+    "warmup_runs_per_strategy_per_profile": 1,
+    "measured_pairs_per_profile": 3,
+    "strategy_order_by_pair": [
+      "ordinary first",
+      "experimental first",
+      "ordinary first"
+    ],
+    "percent_change": "100 * (median experimental / median ordinary - 1)"
+  },
+  "verified_per_run": {
+    "equal_scientific_tables": 8,
+    "independently_checked_caller_rows": 512,
+    "private_indexes_generated": 2,
+    "private_indexes_reused": 2,
+    "workflow_states": 1,
+    "sha256_of_sorted_table_digests_lf_terminated": "b4bd2ab72b649e6a7f14b8826e1d21601114e5a698b160dd6666e4560ac3414f"
+  },
+  "profiles": [
+    {
+      "cpus": 4,
+      "planning_memory_mib": 3072,
+      "decision": "fallback",
+      "ordinary_seconds": [
+        29.51704,
+        28.857533,
+        29.232129
+      ],
+      "experimental_seconds": [
+        28.783381,
+        30.073514,
+        30.285124
+      ],
+      "observed_overlap_seconds": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ordinary_median_seconds": 29.232129,
+      "experimental_median_seconds": 30.073514,
+      "median_change_percent": 2.88,
+      "faster_pairs": 1,
+      "reason": "caller-minimum-exceeds-share",
+      "estimated_dnp_task_mib": 2048,
+      "usable_dnp_share_mib": 1228
+    },
+    {
+      "cpus": 4,
+      "planning_memory_mib": 6144,
+      "decision": "admitted",
+      "ordinary_seconds": [
+        26.441287,
+        25.530605,
+        24.432552
+      ],
+      "experimental_seconds": [
+        19.504653,
+        20.649156,
+        18.752762
+      ],
+      "observed_overlap_seconds": [
+        14.439787,
+        15.102846,
+        13.997772
+      ],
+      "ordinary_median_seconds": 25.530605,
+      "experimental_median_seconds": 19.504653,
+      "median_change_percent": -23.6,
+      "faster_pairs": 3,
+      "per_caller_allocations": {
+        "dnp-call": {
+          "worker_ceiling": 2,
+          "cpu_limit": 2,
+          "memory_capacity_mib": 3072,
+          "memory_budget_mib": 2457
+        },
+        "snp-call": {
+          "worker_ceiling": 2,
+          "cpu_limit": 2,
+          "memory_capacity_mib": 3072,
+          "memory_budget_mib": 2457
+        }
+      }
+    },
+    {
+      "cpus": 2,
+      "planning_memory_mib": 6144,
+      "decision": "admitted",
+      "ordinary_seconds": [
+        25.711633,
+        24.232982,
+        24.007911
+      ],
+      "experimental_seconds": [
+        20.868432,
+        20.640083,
+        23.040019
+      ],
+      "observed_overlap_seconds": [
+        13.082659,
+        13.421128,
+        13.253919
+      ],
+      "ordinary_median_seconds": 24.232982,
+      "experimental_median_seconds": 20.868432,
+      "median_change_percent": -13.88,
+      "faster_pairs": 3,
+      "per_caller_allocations": {
+        "dnp-call": {
+          "worker_ceiling": 1,
+          "cpu_limit": 1,
+          "memory_capacity_mib": 3072,
+          "memory_budget_mib": 2457
+        },
+        "snp-call": {
+          "worker_ceiling": 1,
+          "cpu_limit": 1,
+          "memory_capacity_mib": 3072,
+          "memory_budget_mib": 2457
+        }
+      }
+    }
+  ],
+  "one_cpu_functional_check": {
+    "cpus": 1,
+    "planning_memory_mib": 6144,
+    "decision": "ordinary schedule before memory probes",
+    "overlap_seconds": 0.0,
+    "equivalent_tables": 8,
+    "rows_checked": 512,
+    "indexes_generated": 2,
+    "indexes_reused": 2
+  }
+}

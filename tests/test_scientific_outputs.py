@@ -220,8 +220,11 @@ class ScientificOutputTests(unittest.TestCase):
         summary_text = ("chr\tpos1\tpos2\tREF\tALT\tGT_sample_0001\n"
                         "chr1\t10\t11\tAA\tGG\t0/0\nchr1\t20\t21\tAA\tGG\tNA\n")
         summary.write_text(summary_text, encoding="utf-8")
+        overview = summary.parent / "Unassigned_genotypes.pdf"
+        overview.write_bytes(b"%PDF-1.4 example")
         original = path.read_bytes()
         artifacts = validate_standalone_outputs(request)
+        self.assertEqual([plot["path"] for plot in artifacts["plots"]], ["output/summary/Unassigned_genotypes.pdf"])
         self.assertEqual(artifacts["quality_warnings"], [])
         self.assertEqual(artifacts["dnp-summary"]["genotypes"]["path"],
                          "output/summary/output_AllGenotypes.txt")

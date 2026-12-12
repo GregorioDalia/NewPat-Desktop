@@ -1,5 +1,7 @@
 """Maternal count tables belong to one sample in preview and archive reuse."""
 from copy import deepcopy
+import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -241,3 +243,123 @@ def test_registered_maternal_tables_remain_independent_of_a_bam_in_a_mixed_exper
     assert steps["contamination"]["inputs"]["samples"] == [
         {"step": "dnp", "output": "dnp-tables", "sample": "Child"}, {"sample": maternal["dnp"]}]
     assert set(maternal) == {"dnp", "y"} and steps["fetal-sex"]["parameters"]["project_regions"]
+
+
+@pytest.mark.parametrize("autosomes", ("DNP", "SNP"))
+@pytest.mark.parametrize("x", ("DNP", "SNP"))
+@pytest.mark.parametrize("y", ("DNP", "SNP"))
+def test_three_regional_panels_dispatch_and_reopen(tmp_path, autosomes, x, y):
+    layout = ProjectLayout(ROOT, tmp_path, tmp_path / "inputs", tmp_path / "runs", ROOT / "compose.yaml")
+    reference = tmp_path / "ref.fa"
+    reference.write_bytes(b">chr1\nACGT\n>chrX\nACGT\n>chrY\nACGT\n")
+    reference.with_suffix(".fa.fai").write_bytes(b"chr1\t4\t6\t4\t5\nchrX\t4\t17\t4\t5\nchrY\t4\t28\t4\t5\n")
+    bam = tmp_path / "maternal.bam"
+    bam.touch()
+    markers = dict(autosomes=autosomes, x=x, y=y)
+    panels = {}
+    for role, chrom in (("autosomes", "chr1"), ("x", "chrX"), ("y", "chrY")):
+        path = tmp_path / f"{role}.tsv"
+        fields = "2\t3\tCG\tAT" if markers[role] == "DNP" else "2\tC\tA"
+        path.write_text(f"{chrom}\t{fields}\n")
+        panels[role] = {"marker": markers[role], "path": str(path)}
+    draft = {"name": "Regional", "caller": autosomes.lower(), "reference": str(reference),
+             "samples": [{"kind": "bam", "path": str(bam), "id": "Mother"}],
+             "resources": {autosomes: {"panel": panels["autosomes"]["path"]}},
+             "fetal_sex": {"source": "bam", "id": "Mother",
+                           "panels": {"autosomes": autosomes, "x": panels["x"], "y": panels["y"]}}}
+    prepared = prepare_analysis(draft, layout)
+    steps = {step["id"]: step for step in prepared.preview["steps"]}
+    assert len(steps) == 4
+    consumer = steps["fetal_sex"]
+    assert consumer["parameters"]["region_markers"] == markers
+    for role, ref in consumer["inputs"].items():
+        assert ref["sample"] == "Mother"
+        assert steps[ref["step"]]["workflow"] == markers[role].lower() + "-call"
+    runner = DockerComposeRunner(layout, dry_run=True, transport=DockerTransport(dry_run=True))
+    run = Workflows(layout, runner).analyze(caller=autosomes.lower(), analyses=[], **prepared.inputs)
+    service = GuiService(layout, preferences_store=PreferencesStore(tmp_path / "preferences.json"))
+    for repeated in (service.run_reuse(run.name), service.run_prepare(run.name, "fetal-sex")):
+        assert repeated["fetal_sex"] == draft["fetal_sex"]
+        assert prepare_analysis(repeated, layout).preview["steps"] == prepared.preview["steps"]
+
+    # Archive all three caller outputs with their actual native basenames, often identical.
+    # Rerunning from these tables must preserve their producer-to-region assignments.
+    metadata_file = run / "run.json"
+    metadata = json.loads(metadata_file.read_text())
+    metadata["status"] = "succeeded"
+    metadata_file.write_text(json.dumps(metadata))
+    archive = run / "output/workflow"
+    observed, original_paths = [], {}
+    for role, chrom in (("y", "chrY"), ("x", "chrX"), ("autosomes", "chr1")):
+        ref = consumer["inputs"][role]
+        marker = markers[role]
+        filename = "SNPcall_output.txt" if marker == "SNP" else "individual_outputs/full_output_sample_0001.txt"
+        relative = f"steps/{ref['step']}/output/{filename}"
+        path = archive / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        positions, alleles = ("pos", "2\tC\tA") if marker == "SNP" else ("pos1\tpos2", "2\t3\tCG\tAT")
+        path.write_text(f"chr\t{positions}\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\n"
+                        f"{chrom}\t{alleles}\t98\t2\t0\t100\n")
+        original_paths[role] = str(path)
+        artifact = {"path": relative, "sample": "Mother", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        record = {"id": ref["step"], "workflow": marker.lower() + "-call", "status": "succeeded",
+                  "artifacts": {ref["output"]: [artifact]}}
+        if marker == "SNP":
+            record["sample_mapping"] = {"sample": "Mother", "mode": "bam",
+                "path": metadata["parameters"]["sample_mapping"][0]["container_path"]}
+        observed.append(record)
+    observed.append({"id": consumer["id"], "workflow": "fetal-sex", "status": "succeeded"})
+    (archive / "workflow-state.json").write_text(json.dumps({"schema_version": 1, "status": "succeeded",
+        "interface": "workflow-plan-execution-v2", "steps": observed}))
+    next_draft = service.run_prepare(run.name, "fetal-sex", from_calling_tables=True)
+    assert next_draft["caller"] == "tables"
+    assert next_draft["fetal_sex"] == {"id": "Mother", "source": "sample-tables", "regional": True, **original_paths}
+    reviewed = prepare_analysis(next_draft, layout).preview
+    assert [s["workflow"] for s in reviewed["steps"]] == ["fetal-sex"]
+    assert {t["regions"][0]: t["marker"] for t in reviewed["reviewable_tables"]} == markers
+    assert {r["fetal_sex_role"]: r["original_path"] for r in reviewed["samples"]} == original_paths
+
+    # A regional list reused in the wrong slot is rejected before planning acquisition.
+    x_panel = Path(panels["x"]["path"])
+    x_panel.write_text(x_panel.read_text().replace("chrX", "chrY"))
+    with pytest.raises(ValidationError, match="chrY"):
+        prepare_analysis(draft, layout)
+
+
+def test_regional_import_preserves_table_types_through_standalone_and_registered_runs(tmp_path):
+    layout = ProjectLayout(ROOT, tmp_path, tmp_path / "inputs", tmp_path / "runs", ROOT / "compose.yaml")
+    runner = DockerComposeRunner(layout, dry_run=True, transport=DockerTransport(dry_run=True))
+    service = GuiService(layout, preferences_store=PreferencesStore(tmp_path / "prefs.json"))
+    roles = {"autosomes": ("chr1", "SNP"), "x": ("chrX", "DNP"), "y": ("chrY", "DNP")}
+    sources = {}
+    kinds = {}
+    for role, (chromosome, marker) in roles.items():
+        path = tmp_path / f"{role}.tsv"
+        position, locus = ("pos1\tpos2", "2\t3\tAC\tGT") if marker == "DNP" else ("pos", "2\tA\tG")
+        path.write_text(f"chr\t{position}\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\n"
+                        f"{chromosome}\t{locus}\t98\t2\t0\t100\n")
+        sources[role] = path
+        kinds[str(path)] = marker.lower() + "-table"
+    workflow = Workflows(layout, runner)
+    direct = workflow.fetal_sex(**sources)
+    restored = service.run_reuse(direct.name)
+    assert restored["fetal_sex"]["regional"]
+    assert {row["path"]: row["kind"] for row in restored["samples"]} == kinds
+    for row in restored["samples"]:
+        row.pop("fetal_only")
+    restored["branches"] = {"SNP": ["contamination"]}
+    panel = tmp_path / "autosomal-panel.tsv"
+    panel.write_text("chr1\t2\tA\tG\n")
+    restored["resources"] = {"SNP": {"contamination_panel": str(panel)}}
+    prepared = prepare_analysis(restored, layout)
+    by_workflow = {step["workflow"]: step for step in prepared.preview["steps"]}
+    contamination, sex = by_workflow["contamination"], by_workflow["fetal-sex"]
+    assert sex["parameters"]["region_markers"] == {role: row[1] for role, row in roles.items()}
+    assert contamination["inputs"]["samples"] == [{"sample": sex["inputs"]["autosomes"]}]
+    run = workflow.analyze(caller="tables", analyses=[], **prepared.inputs)
+    assert prepare_analysis(service.run_reuse(run.name), layout).preview["steps"] == prepared.preview["steps"]
+    downstream = service.run_prepare(run.name, "contamination")
+    assert [row["path"] for row in downstream["samples"]] == [str(sources["autosomes"])]
+    next(row for row in restored["samples"] if row["path"] == str(sources["y"]))["kind"] = "snp-table"
+    with pytest.raises(ValidationError, match="registered once for the maternal sample"):
+        prepare_analysis(restored, layout, language="en")

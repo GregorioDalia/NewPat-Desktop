@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from newpat.run_report import sample_rows, write_run_report
+from newpat.run_report import phase_resource_summary, sample_rows, write_run_report
 
 
 class RunReportTests(unittest.TestCase):
@@ -99,6 +99,145 @@ class RunReportTests(unittest.TestCase):
         self.assertIn("Massimo di processi samtools osservati", page)
         self.assertIn("valori di fasi diverse non vanno sommati", page)
 
+    def test_direct_snp_scan_does_not_invent_observed_or_planned_workers(self):
+        work = self.root / "output/workflow/steps/snp_01/work"
+        work.mkdir(parents=True)
+        (work / "snp-acquisition.json").write_text(json.dumps({
+            "strategy": "sequential-scan", "index_access": "sequential-scan",
+            "parallel": {"workers": 1, "reason": "requested-serial", "observed_max_processes": None}}))
+        self.save()
+        write_run_report(self.root)
+        page = (self.root / "run-report.html").read_text(encoding="utf-8")
+        self.assertIn("SNPcall</pre></td><td><pre>sequential-scan</pre></td><td><pre>1</pre></td><td><pre>Non registrato", page)
+        self.assertIn("requested-serial</pre></td><td><pre>sequential-scan</pre></td><td><pre>Non registrato", page)
+
+    def test_unreadable_acquisitions_are_named_without_discarding_other_measured_steps(self):
+        for step, filename, data in (
+            ("broken&SNP", "snp-acquisition.json", b'{"parallel":'),
+            ("large-DNP", "dnp-pileup.json", b" " * (1024 * 1024 + 1)),
+            ("unrecognised", "dnp-pileup.json", b"{}"),
+            ("planning", "dnp-pileup.json", b'{"schema_version":1,"strategy":"planning","status":"running"}'),
+            ("direct-SNP", "snp-acquisition.json", b'{"strategy":"sequential-scan","parallel":{"workers":1}}'),
+        ):
+            work = self.root / "output/workflow/steps" / step / "work"
+            work.mkdir(parents=True)
+            (work / filename).write_bytes(data)
+        self.parallel_events(self.root / "work/parallel")
+        self.save()
+        write_run_report(self.root)
+        page = (self.root / "run-report.html").read_text(encoding="utf-8")
+        self.assertIn("Diagnostica di acquisizione non consultabile per broken&amp;SNP (SNPcall), "
+                      "large-DNP (DNPcall), unrecognised (DNPcall)", page)
+        self.assertIn("SNPcall</pre></td><td><pre>sequential-scan</pre></td><td><pre>1</pre></td>"
+                      "<td><pre>Non registrato", page)
+        self.assertIn("DNPcall</pre></td><td><pre>planning</pre></td><td><pre>Non registrato</pre></td>"
+                      "<td><pre>Non registrato</pre></td><td><pre>running", page)
+        self.assertIn("dnp-blocks</pre></td><td><pre>3</pre></td><td><pre>2", page)
+
+    def test_legacy_report_distinguishes_optional_absent_from_invalid_acquisition(self):
+        work = self.root / "work"
+        work.mkdir()
+        for present in (False, True):
+            with self.subTest(present=present):
+                if present:
+                    (work / "snp-acquisition.json").write_text("[")
+                self.save()
+                report = write_run_report(self.root)
+                page = (self.root / report["summary"]).read_text(encoding="utf-8")
+                self.assertEqual("Diagnostica di acquisizione non consultabile per Analisi (SNPcall)" in page, present)
+                self.assertEqual("Parallelismo effettivamente registrato" in page, present)
+                for name in report["files"]:
+                    (self.root / name).unlink()
+
+    def test_phase_details_keep_assignments_separate_from_observed_peaks(self):
+        work = self.root / "work"
+        events = work / "parallel"
+        self.parallel_events(events)
+        p = events / "worker-8.jsonl"
+        plan = json.loads(p.read_bytes())
+        plan.update(worker_ceiling=6, memory_budget_mib=4800, tasks=3, reason="fixed-capacity-task-budget")
+        p.write_text(json.dumps(plan) + "\n")
+        (work / "snp-acquisition.json").write_text(json.dumps({"parallel": {
+            "workers": 1, "reason": "requested-serial", "observed_max_processes": None,
+            "budget": {"interface": "newpat-parallel-v1", "worker_ceiling": 2, "cpu_limit": 2,
+                       "memory_budget_mib": 1920, "private_path": "do-not-export"}}}))
+        summary = phase_resource_summary(self.root, {"resource_budget": {"cpu_limit": 6, "worker_ceiling": 6}})
+        self.assertEqual(summary["budget"]["cpu_limit"], 6)
+        self.assertFalse(summary["incomplete"])
+        acquisition, tasks = summary["phases"]
+        self.assertEqual((acquisition["workers"], acquisition["observed"]), (1, None))
+        self.assertEqual((acquisition["ceiling"], acquisition["cpu"], acquisition["memory_mib"]), (2, 2, 1920))
+        self.assertNotIn("do-not-export", json.dumps(summary))
+        self.assertEqual((tasks["ceiling"], tasks["workers"], tasks["observed"]), (6, 3, 2))
+        self.assertEqual((tasks["reason"], tasks["memory_mib"]), ("task-count", 4800))
+        with p.open("a") as out:
+            out.write('{"event":')
+        summary = phase_resource_summary(self.root, {})
+        self.assertTrue(summary["incomplete"])
+        self.assertTrue(summary["phases"][-1]["lower_bound"])
+        self.assertEqual(summary["phases"][-1]["observed"], 2)
+
+    def test_snp_blocks_can_reuse_process_and_task_numbers_without_losing_the_peak(self):
+        events = self.root / "work/parallel"
+        self.parallel_events(events, label="snp-read-groups")
+        plan = events / "worker-8.jsonl"
+        block = {**json.loads(plan.read_bytes()), "tasks": 3, "reason": "fixed-capacity-task-budget"}
+        plan.write_text((json.dumps(block) + "\n") * 2)
+        for pid in (23, 24, 25):
+            trace = events / f"worker-{pid}.jsonl"
+            records = [json.loads(line) for line in trace.read_bytes().splitlines()]
+            with trace.open("a") as out:
+                # The second block runs serially. Its final records cannot replace the first peak.
+                for i, record in enumerate(records):
+                    out.write(json.dumps({**record, "observed_at_unix": 2 * pid + i}) + "\n")
+        summary = phase_resource_summary(self.root, {})
+        self.assertFalse(summary["incomplete"])
+        phase, = summary["phases"]
+        self.assertEqual((phase["workers"], phase["observed"], phase["reason"]), (3, 2, "task-count"))
+        self.assertFalse(phase["lower_bound"])
+        trace.write_bytes(b"\n".join(trace.read_bytes().splitlines()[:-1]) + b"\n")
+        summary = phase_resource_summary(self.root, {})
+        self.assertTrue(summary["incomplete"])
+        self.assertTrue(summary["phases"][0]["lower_bound"])
+        self.assertEqual(summary["phases"][0]["observed"], 2)
+
+    def test_snp_blocks_with_new_workers_accumulate_planned_tasks(self):
+        events = self.root / "work/parallel"
+        self.parallel_events(events, label="snp-read-groups")
+        plan = events / "worker-8.jsonl"
+        block = {**json.loads(plan.read_bytes()), "tasks": 3, "reason": "fixed-capacity-task-budget"}
+        plan.write_text(json.dumps(block) + "\n" + json.dumps({**block, "tasks": 1, "workers": 1}) + "\n")
+        (events / "worker-26.jsonl").write_text("".join(json.dumps({
+            **block, "pid": 26, "task_index": 1, "event": event, "observed_at_unix": when, "workers": 1
+        }) + "\n" for event, when in (("task-start", 22), ("task-end", 23))))
+        summary = phase_resource_summary(self.root, {})
+        self.assertFalse(summary["incomplete"])
+        phase, = summary["phases"]
+        self.assertEqual((phase["workers"], phase["observed"], phase["reason"]), (3, 2, "task-count"))
+
+    def test_missing_all_tasks_differs_from_a_serial_snp_plan_without_a_pool(self):
+        events = self.root / "work/parallel"
+        events.mkdir(parents=True)
+        for label, workers, incomplete in (("snp-samples", 1, False), ("snp-samples", 2, True),
+                                           ("snp-read-groups", 1, True)):
+            (events / "worker-8.jsonl").write_text(json.dumps({
+                "schema_version": 1, "interface": "newpat-parallel-v1", "coordinator_pid": 8,
+                "event": "plan", "label": label, "workers": workers, "tasks": 2}))
+            summary = phase_resource_summary(self.root, {})
+            self.assertEqual(summary["incomplete"], incomplete)
+            self.assertIsNone(summary["phases"][0]["observed"])
+
+    def test_missing_whole_task_trace_only_establishes_a_lower_bound(self):
+        events = self.root / "work/parallel"
+        self.parallel_events(events)
+        p = events / "worker-8.jsonl"
+        p.write_text(json.dumps({**json.loads(p.read_bytes()), "tasks": 3}) + "\n")
+        (events / "worker-25.jsonl").unlink()
+        summary = phase_resource_summary(self.root, {})
+        self.assertTrue(summary["incomplete"])
+        self.assertTrue(summary["phases"][0]["lower_bound"])
+        self.assertEqual(summary["phases"][0]["observed"], 2)
+
     def test_incomplete_worker_events_only_establish_lower_bound(self):
         self.parallel_events(self.root / "work/parallel")
         with (self.root / "work/parallel/worker-25.jsonl").open("a") as handle:
@@ -123,6 +262,26 @@ class RunReportTests(unittest.TestCase):
         self.assertIn("snp0</pre></td><td><pre>snp-reads</pre></td><td><pre>1</pre></td><td><pre>1", page)
         self.assertIn("batch SNP possono eseguire campioni indipendenti in parallelo", page)
         self.assertNotIn("I passaggi del workflow sono sequenziali", page)
+
+    def test_integrated_caller_events_report_observed_overlap(self):
+        events = self.root / "output/workflow/parallel/callers"
+        self.parallel_events(events, label="caller-overlap", workers=2)
+        self.save()
+        write_run_report(self.root)
+        page = (self.root / "run-report.html").read_text(encoding="utf-8")
+        self.assertIn("DNPcall e SNPcall</pre></td><td><pre>caller-overlap</pre></td>"
+                      "<td><pre>2</pre></td><td><pre>2", page)
+
+    def test_caller_memory_fallback_is_explained_without_worker_events(self):
+        decision = self.root / "output/workflow/parallel/caller-admission/decision.json"
+        decision.parent.mkdir(parents=True)
+        decision.write_text(json.dumps({"interface": "caller-overlap-admission-v1",
+                                        "reason": "caller-minimum-exceeds-share"}))
+        self.save()
+        write_run_report(self.root)
+        page = (self.root / "run-report.html").read_text(encoding="utf-8")
+        self.assertIn("la memoria stimata supera la quota assegnata a un caller", page)
+        self.assertNotIn("ha ammesso DNPcall e SNPcall in parallelo", page)
 
     def test_snp_batch_diagnostics_never_follow_an_external_symlink(self):
         outside = self.root / "outside"

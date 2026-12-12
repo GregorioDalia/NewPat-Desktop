@@ -9,6 +9,7 @@ import unicodedata
 
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.files import (
+    FileIdentities,
     detect_marker_type, require_count_input, require_file,
     require_population_frequencies, write_input_report,
 )
@@ -92,7 +93,9 @@ def prepare_cpin(request: object) -> list[str]:
     selected = request["samples"]
     if not isinstance(selected, list) or not selected:
         raise ValidationError("Nessuna tabella di input CPI postnatale.")
-    samples, source_names = {}, {}
+    samples = {}
+    identities = FileIdentities()
+    count_contigs = set()
     for item in selected:
         if not isinstance(item, dict) or set(item) != {"path", "name"}:
             raise ValidationError("Descrizione campione CPI postnatale non valida.")
@@ -100,10 +103,8 @@ def prepare_cpin(request: object) -> list[str]:
         if not isinstance(name, str) or name not in required_names or name in samples:
             raise ValidationError("Nome di campione CPI postnatale inatteso o duplicato.")
         source = require_file(_absolute_path(item["path"], "Tabella di conteggi"), "Tabella di conteggi")
-        if any(source.samefile(previous) for previous in source_names):
-            raise ValidationError("La stessa tabella non può identificare due campioni CPI postnatale distinti.")
-        source_names[source] = name
-        warnings.extend(require_count_input(source, marker_type, cpi=True))
+        identities.claim_sample(source, name, "CPI postnatale")
+        warnings.extend(require_count_input(source, marker_type, cpi=True, contigs=count_contigs))
         if any(warning.get("code") == "input.total_count_mismatch" for warning in warnings):
             raise ValidationError("CPI postnatale richiede total_count uguale a N_REF + N_ALT + N_Other.")
         samples[name] = source
@@ -114,7 +115,7 @@ def prepare_cpin(request: object) -> list[str]:
     records = None
     if request.get("markers") is not None:
         panel = require_file(_absolute_path(request["markers"], "Pannello CPI postnatale"), "Pannello CPI postnatale")
-        records = read_position_panel(panel, marker_type)
+        records = read_position_panel(panel, marker_type, contigs=count_contigs, warnings=warnings)
         if any(not record.reference or not record.alternative for record in records):
             raise ValidationError("Il pannello CPI postnatale richiede anche gli alleli REF e ALT.")
     work = _absolute_path(request["work_dir"], "Cartella di lavoro")

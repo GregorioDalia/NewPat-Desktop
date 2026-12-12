@@ -95,9 +95,27 @@ async function pageBack(){
  if(state.view===page.view)window.scrollTo?.(0,page.scroll||0);
 }
 let requestId=0,draftRevision=0,draftLoadVersion=0,igvLoadVersion=0,renderGeneration=0,toastTimer,searchTimer,pollTimer,previousFocus=null,entryLoadVersion=0,runLoadVersion=0,tableLoadVersion=0;
+function experimentMessage(code,filename){
+ if(typeof code!=='string')return '';
+ const key='experimentError.'+code;
+ const message=t(key);
+ if(message===key)return '';
+ if(!message.includes('{file}'))return message;
+ return typeof filename==='string'&&filename?message.replace('{file}',()=>filename):'';
+}
+function responseError(payload,fallback){
+ if(typeof payload==='string')return new Error(payload);
+ if(payload?.filename){
+  const message=experimentMessage(payload.code,payload.filename);
+  if(message)return Object.assign(new Error(message),{localized:true});
+ }
+ const key='error.'+(payload?.code||'');
+ const translated=t(key);
+ return new Error(translated!==key?translated:(payload?.message||fallback));
+}
 async function rpc(method,params={}){
  const id=++requestId,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),method==='updates.download'?7200000:method==='environment.check'?600000:method==='references.register'?3600000:method.startsWith('dialog.')?600000:180000);
- try{const response=await fetch('../api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,method,params}),signal:controller.signal,credentials:'same-origin'});let message;try{message=await response.json()}catch{throw new Error(t('connectionError'))}if(message.error)throw new Error(typeof message.error==='string'?message.error:message.error.message||t('operationError'));if(!response.ok)throw new Error(t('connectionError'));return message.result??message;}catch(error){if(error.name==='AbortError'||error instanceof TypeError)throw new Error(t('connectionError'));throw error;}finally{clearTimeout(timer)}
+ try{const response=await fetch('../api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,method,params}),signal:controller.signal,credentials:'same-origin'});let message;try{message=await response.json()}catch{throw new Error(t('connectionError'))}if(message.error)throw responseError(message.error,t('operationError'));if(!response.ok)throw new Error(t('connectionError'));return message.result??message;}catch(error){if(error.name==='AbortError'||error instanceof TypeError)throw new Error(t('connectionError'));throw error;}finally{clearTimeout(timer)}
 }
 window.newpatRpc=rpc;
 function button(label,action,data={},kind='',ic=''){return `<button class="button ${kind}" data-action="${action}" ${Object.entries(data).map(([k,v])=>`data-${k}="${esc(v)}"`).join(' ')}>${ic?icon(ic):''}${esc(label)}</button>`}
@@ -141,8 +159,9 @@ async function loadReferenceEntries(){
  const result=await rpc('references.list',{language:L.language});
  if(version===referenceListVersion)referenceEntries=result.entries||[];
 }
-function activeTransfer(transfer){return ['downloading','unpacking','indexing'].includes(transfer?.status)}
+function activeTransfer(transfer){return ['downloading','unpacking','indexing','registering'].includes(transfer?.status)}
 function transferCaption(transfer){
+ if(transfer?.status==='registering')return t('registeringFasta');
  if(transfer?.status!=='downloading')return t(transfer?.status==='indexing'?'indexingFasta':'unpackingFasta');
  const mib=bytes=>format(bytes/1048576,0);
  const progress=transfer.total_bytes>0?mib(transfer.received_bytes)+' / '+mib(transfer.total_bytes):mib(transfer.received_bytes);
@@ -176,7 +195,7 @@ function renderReferencePicker(scope){
    ${unavailable?notice(t('savedReferenceUnavailable'),'warning'):''}
    <div class="actions">${button(t('registerFasta'),'reference-register',{scope,build},'small','archive')}${downloadButton}</div>
    ${details}${named&&!active?`<p class="help">${esc(t('ucscDownloadHelp'))}</p>`:''}
-   ${active?`<div class="actions"><span role="status" id="${scope}-fasta-transfer">${esc(transferCaption(transfer))}</span>${button(t('cancel'),'reference-cancel',{scope,build},'quiet small','stop')}</div>`:''}
+   ${active?`<div class="actions"><span role="status" id="${scope}-fasta-transfer">${esc(transferCaption(transfer))}</span>${transfer.status==='registering'?'':button(t('cancel'),'reference-cancel',{scope,build},'quiet small','stop')}</div>`:''}
    ${transfer?.status==='failed'?notice(transfer.error||t('referenceDownloadFailed'),'error'):''}</div>`;
  }
  return `<div class="reference-chooser section-gap">${selector}<div class="${build==='file'?'form-row':'reference-files'}">${body}</div></div>`;
@@ -225,11 +244,13 @@ async function referenceAction(name,{scope,build}){
  }
  if(build==='custom')return;
  const cancel=name==='reference-cancel';
+ const previous=referenceReceivers.get(build);
  const result=await rpc(cancel?'references.download_cancel':'references.download',cancel?{build}:{build,language:L.language});
- if(!cancel&&activeTransfer(result))referenceReceivers.set(build,{scope,form,token});
+ const keepSelection=!cancel||(['registering','ready'].includes(result.status)&&previous?.scope===scope&&previous.form===form);
+ if(keepSelection&&activeTransfer(result))referenceReceivers.set(build,{scope,form,token});
  else referenceReceivers.delete(build);
  await updateReferenceTransfer(build,result,scope);
- if(!cancel&&result.status==='ready'&&result.entry&&activeReferenceSelection(scope,form,token)){setRegisteredReference(scope,result.entry);render()}
+ if(keepSelection&&result.status==='ready'&&result.entry&&activeReferenceSelection(scope,form,token)){setRegisteredReference(scope,result.entry);render()}
 }
 async function pollReferenceDownloads(){
  for(const [build,last] of referenceDownloads){
@@ -277,7 +298,7 @@ function profileSettings(name){
  for(const [module,values] of Object.entries(source.scientific_settings||{})){
   if(scientific[module])Object.assign(scientific[module],values);
  }
- const execution={input_hashes:'auto',execution_mode:'auto',cpus:null,memory_mb:null,pids_limit:null,max_workers:null,dnp_block_mib:32,dnp_block_loci:64,performance_diagnostics:false,...source.execution};
+ const execution={...state.boot.execution_defaults,...source.execution};
  return {scientific_settings:scientific,execution};
 }
 function blankDraft(profile=state.baseline?.default_profile||''){
@@ -314,28 +335,44 @@ function normalizeDraft(value){const base=blankDraft(''),draft=clone(value.draft
  return {...base,...draft,branches:{...base.branches,...draft.branches},resources:{DNP:{...base.resources.DNP,...draft.resources?.DNP},SNP:{...base.resources.SNP,...draft.resources?.SNP}},families:{...base.families,...draft.families},scientific_settings:Object.fromEntries(Object.entries(base.scientific_settings).map(([module,values])=>[module,{...values,...draft.scientific_settings?.[module]}])),execution:{...base.execution,...draft.execution}}}
 function applyDraft(value){state.profileChoice='';++draftLoadVersion;state.draft=normalizeDraft(value);state.source=state.draft.caller==='tables'?'tables':state.draft.samples.some(sample=>sample.kind.endsWith('-table'))?'mixed':'bam';state.sampleKind=state.source==='tables'?(state.draft.samples.find(s=>s.kind.endsWith('-table'))?.kind||'dnp-table'):'bam';state.step=0;invalidate()}
 function newExperiment(){applyDraft(blankDraft());state.profileChoice=state.baseline?.default_profile||'';closeModal();return navigate('new')}
-function submittedDraft(){const draft=clone(state.draft),markers=activeMarkers();for(const marker of ['DNP','SNP'])if(!markers.includes(marker))draft.branches[marker]=[];const selected=markers.flatMap(marker=>draft.branches[marker]||[]);if(!draft.samples.some(sample=>sample.kind==='bam')){draft.reference=null;delete draft.reference_id;delete draft.reference_genome}for(const module of ['cpi','cpin'])if(!selected.includes(module))draft.families[module]=[];for(const marker of ['DNP','SNP']){const branch=draft.branches[marker],resources=draft.resources[marker];if(!callerRuns(marker)&&!branch.includes('contamination'))delete resources.panel;if(!branch.some(module=>module==='cpi'||module==='cpin'))delete resources.popfreq;if(!branch.includes('contamination'))delete resources.contamination_panel;if(!branch.includes('cpi'))delete resources.cpi_cutoffs;if(!branch.includes('cpin'))delete resources.cpin_panel;}return draft}
+function submittedDraft(){
+ const draft=clone({...state.draft,scientific_settings:draftSettings()}),markers=activeMarkers();
+ for(const marker of ['DNP','SNP'])if(!markers.includes(marker))draft.branches[marker]=[];const selected=markers.flatMap(marker=>draft.branches[marker]||[]);if(!draft.samples.some(sample=>sample.kind==='bam')){draft.reference=null;delete draft.reference_id;delete draft.reference_genome}for(const module of ['cpi','cpin'])if(!selected.includes(module))draft.families[module]=[];for(const marker of ['DNP','SNP']){const branch=draft.branches[marker],resources=draft.resources[marker];if(!callerRuns(marker)&&!branch.includes('contamination'))delete resources.panel;if(!branch.some(module=>module==='cpi'||module==='cpin'))delete resources.popfreq;if(!branch.includes('contamination'))delete resources.contamination_panel;if(!branch.includes('cpi'))delete resources.cpi_cutoffs;if(!branch.includes('cpin'))delete resources.cpin_panel;}return draft}
+function sexChromosomeTable(row){
+ const fetal=state.draft.fetal_sex;
+ return Boolean(fetal?.regional&&row.id===fetal.id&&(row.path===fetal.x||row.path===fetal.y));
+}
 function activeMarkers(){
  const {caller,samples}=state.draft;
  const markers=new Set(caller==='both'?['DNP','SNP']:caller==='tables'?[]:[caller.toUpperCase()]);
  for(const row of samples){
-  if(row.fetal_only)continue;
+  if(row.fetal_only||sexChromosomeTable(row))continue;
   if(row.kind==='dnp-table')markers.add('DNP');
   if(row.kind==='snp-table')markers.add('SNP');
  }
  return [...markers];
 }
 function callerRuns(marker){return state.draft.caller==='both'||state.draft.caller===marker.toLowerCase()}
-function selectedModules(){return [...new Set([...(state.draft.caller==='tables'?[]:state.draft.caller==='both'?['dnp-call','snp-call']:[state.draft.caller+'-call']),...activeMarkers().flatMap(m=>state.draft.branches[m]||[]),...(state.draft.fetal_sex?['fetal-sex']:[])])]}
+function selectedModules(){return [...new Set([...(state.draft.caller==='tables'?[]:state.draft.caller==='both'?['dnp-call','snp-call']:[state.draft.caller+'-call']),...activeMarkers().flatMap(m=>state.draft.branches[m]||[]),...(state.draft.fetal_sex?['fetal-sex']:[]),...(state.draft.fetal_sex?.panels?['x','y'].map(role=>state.draft.fetal_sex.panels[role].marker.toLowerCase()+'-call'):[])])]}
 function invalidate(){++draftRevision;state.preview=null;state.error=''}
-function setPath(key,value){const [root,a,b]=key.split('.');if(root==='reference'){state.draft.reference=value;delete state.draft.reference_id;delete state.draft.reference_genome}else if(root==='resource')state.draft.resources[a][b]=value;else if(root==='preference')state.preferences[a]=value;else if(root==='igv-reference'){++igvLoadVersion;state.igv.reference[a]=value;for(const field of ['index_sha256','fasta_sha256','gzi_sha256','historical_identity_incomplete','build'])delete state.igv.reference[field];referenceForm('igv').build='file';if(a==='fasta'){state.igv.reference.index='';delete state.igv.reference.compressedIndex}}else if(root==='igv-track'){state.igv.tracks[Number(a)][b]=value;if(b==='path')state.igv.tracks[Number(a)].index=''}else if(root==='cutoff')state.draft.resources[a].cpi_cutoffs[Number(b)].path=value;invalidate()}
+function setPath(key,value){const [root,a,b]=key.split('.');if(root==='reference'){state.draft.reference=value;delete state.draft.reference_id;delete state.draft.reference_genome}else if(root==='resource')state.draft.resources[a][b]=value;else if(root==='fetal-panel')state.draft.fetal_sex.panels[a].path=value;else if(root==='preference')state.preferences[a]=value;else if(root==='igv-reference'){++igvLoadVersion;state.igv.reference[a]=value;for(const field of ['index_sha256','fasta_sha256','gzi_sha256','historical_identity_incomplete','build'])delete state.igv.reference[field];referenceForm('igv').build='file';if(a==='fasta'){state.igv.reference.index='';delete state.igv.reference.compressedIndex}}else if(root==='igv-track'){state.igv.tracks[Number(a)][b]=value;if(b==='path')state.igv.tracks[Number(a)].index=''}else if(root==='cutoff')state.draft.resources[a].cpi_cutoffs[Number(b)].path=value;invalidate()}
 async function choosePath(key,filter='all',multiple=false){
- const extensions={bam:['bam'],pileup:['txt','tsv','pileup'],table:['txt','tsv','csv'],reference:['fa','fasta','fna'],'igv-reference':['fa','fasta','fna','gz','bgz'],fai:['fai'],bai:['bai','csi'],crai:['crai'],tabix:['tbi','csi'],index:['fai','bai','crai','csi','tbi'],alignment:['bam','cram','vcf','bed','gff','gff3','gtf','bw','bigwig','bb','bigbed','wig','bedgraph','seg','gz','bgz'],all:['*']}[filter]||['*'];
+ const extensions={bam:['bam','cram'],pileup:['txt','tsv','pileup'],table:['txt','tsv','csv'],fai:['fai'],bai:['bai','csi'],crai:['crai'],tabix:['tbi','csi'],index:['fai','bai','crai','csi','tbi'],alignment:['bam','cram','vcf','bed','gff','gff3','gtf','bw','bigwig','bb','bigbed','wig','bedgraph','seg','gz','bgz'],all:['*']}[filter]||['*'];
  const draft=state.draft,revision=draftRevision,draftField=!!key&&/^(reference$|resource\.|cutoff\.)/.test(key);
- const igvForm=key?.startsWith('igv-reference.')?referenceForm('igv'):null,igvToken=igvForm?.token;
- const current=()=>(!draftField||draft===state.draft&&revision===draftRevision)&&(!igvForm||activeReferenceSelection('igv',igvForm,igvToken));
+ const scope=key==='reference'?'new':key?.startsWith('igv-reference.')?'igv':null;
+ const form=scope?referenceForm(scope):null,token=form?++form.token:null;
+ const current=()=>(!draftField||draft===state.draft&&revision===draftRevision)&&(!scope||activeReferenceSelection(scope,form,token));
  try{
-  const result=await rpc('dialog.open',{kind:filter==='directory'?'directory':'files',directory:filter==='directory',multiple,title:t('browse'),filters:[{name:t('selectedFile'),extensions}]});
+  const referencePicker=filter==='reference'||filter==='igv-reference';
+  const result=referencePicker?await rpc('references.register',{direct:true,build:'custom',language:L.language}):
+   await rpc('dialog.open',{kind:filter==='directory'?'directory':'files',directory:filter==='directory',multiple,title:t('browse'),filters:[{name:t('selectedFile'),extensions}]});
+  if(referencePicker&&result.entry){
+   await loadReferenceEntries();
+   if(!current())return [];
+   form.build='custom';
+   setRegisteredReference(scope,result.entry);
+   return [result.entry.fasta];
+  }
   if(!current())return[];const paths=Array.isArray(result)?result:result?.paths||[];if(!paths.length)return[];if(key)setPath(key,paths[0]);return paths;
  }catch(error){if(current())throw error;return[]}
 }
@@ -418,6 +455,7 @@ function renderHome(){
   <div class="grid two-columns section-gap">${tools.map(([view,description])=>`<button class="home-card" data-action="navigate" data-view="${view}"><span class="icon-box">${icon(view)}</span><span><strong>${t(view)}</strong><small>${esc(description)}</small></span>${icon('arrow')}</button>`).join('')}</div>`;
 }
 function fetalRoles(sample){
+ if(sample.regional)return [['autosomes','regionAutosomes'],['x','regionX'],['y','regionY']];
  return Object.hasOwn(sample,'dnp')?[['dnp','combinedDnp'],['y','ySnp']]:[['autosomes','autosomalDnp'],['x','xDnp'],['y','ySnp']];
 }
 function fetalTableKind(role){return role==='y'?'snp-table':'dnp-table'}
@@ -426,22 +464,25 @@ function emptyFetalSample(){
  const ids=maternalTableIds();
  return {source:'sample-tables',id:ids.length===1?ids[0]:'',dnp:'',y:''};
 }
+function fetalRoleAllows(row,role){
+ return state.draft.fetal_sex?.regional?row.kind.endsWith('-table'):row.kind===fetalTableKind(role);
+}
 function fetalTableRow(role,path){
- return state.draft.samples.find(row=>row.kind===fetalTableKind(role)&&row.id===state.draft.fetal_sex.id&&row.path===path);
+ return state.draft.samples.find(row=>fetalRoleAllows(row,role)&&row.id===state.draft.fetal_sex.id&&row.path===path);
 }
 function needsDownstreamDnp(fetal){
- return Boolean(fetal&&Object.hasOwn(fetal,'autosomes')&&state.draft.branches.DNP.length&&
+ return Boolean(fetal&&!fetal.regional&&Object.hasOwn(fetal,'autosomes')&&state.draft.branches.DNP.length&&
   ['autosomes','x'].every(role=>{const row=fetalTableRow(role,fetal[role]);return row&&!row.fetal_only}));
 }
 function fetalTables(){
  const sample=state.draft.fetal_sex;
  const roles=fetalRoles(sample).map(([role,label])=>{
-  const other=role==='autosomes'?sample.x:role==='x'?sample.autosomes:null;
-  const tables=state.draft.samples.filter(row=>sample.id&&row.id===sample.id&&row.kind===fetalTableKind(role));
-  const options=tables.filter(row=>row.path!==other).map(row=>{
+  const otherPaths=fetalRoles(sample).filter(([r])=>r!==role).map(([r])=>sample[r]);
+  const tables=state.draft.samples.filter(row=>sample.id&&row.id===sample.id&&fetalRoleAllows(row,role));
+  const options=tables.filter(row=>!otherPaths.includes(row.path)).map(row=>{
    const name=basename(row.path);
    const ambiguous=tables.some(candidate=>candidate.path!==row.path&&basename(candidate.path)===name);
-   return [row.path,row.id+' · '+(ambiguous?row.path:name)];
+   return [row.path,row.id+' · '+(sample.regional?row.kind.slice(0,3).toUpperCase()+' · ':'')+(ambiguous?row.path:name)];
   });
   return select(t(label),'fetal-table-'+role,[['',t('chooseLoadedTable')],...options],sample[role],`data-fetal-role="${role}"`);
  });
@@ -450,7 +491,7 @@ function fetalTables(){
   sample.downstream_dnp||'','data-fetal-downstream="true"'):'';
  return `<fieldset class="choice-fieldset"><legend>${t('maternalTables')}</legend><p class="help">${t('fetalTablesHelp')}</p>
   ${select(t('maternalSampleId'),'fetal-sample-id',[['',t('assign')],...maternalTableIds().map(id=>[id,id])],sample.id,'data-fetal-id="true"')}
-  ${select(t('dnpTableLayout'),'fetal-table-layout',[['combined',t('oneDnpTable')],['separate',t('twoDnpTables')]],Object.hasOwn(sample,'dnp')?'combined':'separate','data-fetal-layout="true"')}
+  ${select(t('dnpTableLayout'),'fetal-table-layout',[['combined',t('oneDnpTable')],['separate',t('twoDnpTables')],['regional',t('regionalTables')]],sample.regional?'regional':Object.hasOwn(sample,'dnp')?'combined':'separate','data-fetal-layout="true"')}
   <div class="form-row">${roles.join('')}</div>${downstream}</fieldset>`;
 }
 function clearMissingFetalInputs(){
@@ -467,17 +508,24 @@ function clearMissingFetalInputs(){
 function maternalBams(){return state.draft.samples.filter(sample=>sample.kind==='bam')}
 function useFetalBam(){
  const bams=maternalBams();
- state.draft.fetal_sex={source:'bam',id:bams.length===1?bams[0].id:''};
- state.draft.caller='both';
+ state.draft.fetal_sex={source:'bam',id:bams.length===1?bams[0].id:'',
+  panels:{autosomes:state.draft.caller==='snp'?'SNP':'DNP',x:{marker:'DNP',path:''},y:{marker:'SNP',path:''}}};
 }
 function fetalInputFields(){
  const fetal=state.draft.fetal_sex,bams=maternalBams(),generated=fetal.source==='bam';
  const hasTables=state.draft.samples.some(row=>row.kind.endsWith('-table'));
  const source=(generated?hasTables:bams.length)?select(t('fetalInputSource'),'fetal-input-source',[['bam',t('fromMaternalBam')],['tables',t('callingTables')]],generated?'bam':'tables','data-fetal-source="true"'):'';
  if(!generated)return source+fetalTables();
- return source+`<p class="help">${t('fetalBamHelp')}</p>`+
+ const panels=fetal.panels;
+ const markerOptions=['DNP','SNP'].map(marker=>[marker,marker]);
+ const regional=panels?[
+  state.draft.caller==='both'?select(t('autosomalMarker'),'fetal-marker-autosomes',markerOptions,panels.autosomes,'data-fetal-marker="autosomes"'):'',
+  fileField(t('regionAutosomes')+' · '+panels.autosomes,'resource.'+panels.autosomes+'.panel',state.draft.resources[panels.autosomes].panel,'table'),
+  ...['x','y'].map(role=>`<div class="form-row">${select(t('markerForRegion')+' '+role.toUpperCase(),'fetal-marker-'+role,markerOptions,panels[role].marker,`data-fetal-marker="${role}"`)}${fileField(t(role==='x'?'regionX':'regionY'),'fetal-panel.'+role+'.path',panels[role].path,'table')}</div>`),
+ ].join(''):`<div class="form-row">${['DNP','SNP'].map(m=>fileField(t('panel')+' '+m,'resource.'+m+'.panel',state.draft.resources[m].panel,'table')).join('')}</div>`;
+ return source+`<p class="help">${t(panels?'fetalRegionalHelp':'fetalBamHelp')}</p>`+
   select(t('maternalBam'),'fetal-maternal-bam',[['',t('assign')],...bams.map(sample=>[sample.id,sample.id])],fetal.id,'data-fetal-id="true"')+
-  `<div class="form-row">${['DNP','SNP'].map(m=>fileField(t('panel')+' '+m,'resource.'+m+'.panel',state.draft.resources[m].panel,'table')).join('')}</div>`;
+  regional;
 }
 function fetalOption(){
  const {samples,fetal_sex:fetal}=state.draft;
@@ -490,23 +538,76 @@ function fetalOption(){
   <label class="fetal-choice">
    <input id="fetal-option" type="checkbox" data-fetal-option="true" aria-labelledby="fetal-option-title" aria-describedby="fetal-option-help" ${fetal?'checked':''}>
    <span class="fetal-choice-text"><b id="fetal-option-title">${t('fetalSex')}</b><span id="fetal-option-help">${esc(help)}</span></span>
-   <span class="badge neutral" aria-hidden="true">DNP + SNP</span>
+
   </label>
   ${fetal?`<div class="fetal-fields">${fetalInputFields()}<p class="help">${t('fetalOutcomeHelp')}</p></div>`:''}
  </div>`;
 }
+function fetalRegionMarkers(){
+ const fetal=state.draft.fetal_sex;
+ if(!fetal)return {};
+ if(fetal.panels){
+  const {autosomes,x,y}=fetal.panels;
+  return {autosomes,x:x.marker,y:y.marker};
+ }
+ // Historical combined and split inputs have fixed roles.
+ if(!fetal.regional)return {autosomes:'DNP',x:'DNP',y:'SNP'};
+ const markers={};
+ for(const [role] of fetalRoles(fetal)){
+  const row=fetal[role]&&fetalTableRow(role,fetal[role]);
+  if(row)markers[role]=row.kind.slice(0,3).toUpperCase();
+ }
+ return markers;
+}
 function displayMarkers(){
- return [...new Set([...activeMarkers(),...(state.draft.fetal_sex?['DNP','SNP']:[])])];
+ return [...new Set([...activeMarkers(),...Object.values(fetalRegionMarkers())])];
+}
+function fetalClassificationAvailable(markers){
+ return Object.entries(state.boot.fetal_classification.markers).every(([role,required])=>markers[role]===required);
+}
+function fetalReview(){
+ const fetal=state.draft.fetal_sex;
+ if(!fetal)return '';
+ const markers=fetalRegionMarkers();
+ const regions=[['autosomes','regionAutosomes'],['x','regionX'],['y','regionY']]
+  .map(([role,label])=>`${t(label)} ${esc(markers[role]||'—')}`).join(' · ');
+ const outcome=fetalClassificationAvailable(markers)?'':'<br>'+t('fetalCountsOnly');
+ return `<p><b>${t('fetalSex')}</b> · ${esc(fetal.id)}<br>${regions}${outcome}</p>`;
+}
+function thresholdInactive(module,key,scope){
+ if(module!=='fetal-sex'||scope!=='draft'||!state.draft.fetal_sex)return false;
+ return state.boot.fetal_classification.thresholds.includes(key)&&!fetalClassificationAvailable(fetalRegionMarkers());
+}
+// Keep edits bound to the active combination. A new draft or profile supplies
+// a new settings object, so it cannot inherit edits from another experiment.
+const originalThresholds=new WeakMap();
+function setParameter(module,key,scope,value){
+ if(thresholdInactive(module,key,scope))return;
+ const dest=scope==='defaults'?(state.preferences.scientific_settings[module]??={}):state.draft.scientific_settings[module];
+ if(scope==='draft'&&module==='fetal-sex'&&state.boot.fetal_classification.thresholds.includes(key)){
+  if(!originalThresholds.has(dest))originalThresholds.set(dest,{});
+  const original=originalThresholds.get(dest);
+  if(!Object.hasOwn(original,key))original[key]=dest[key];
+ }
+ dest[key]=value;
+ invalidate();
+}
+function draftSettings(){
+ const settings=state.draft.scientific_settings;
+ const original=originalThresholds.get(settings?.['fetal-sex']);
+ if(!original||fetalClassificationAvailable(fetalRegionMarkers()))return settings;
+ // Do not validate or save an unfinished edit that the user can no longer change.
+ return {...settings,'fetal-sex':{...settings['fetal-sex'],...original}};
 }
 function draftSampleNames(){
  return [...new Set([...state.draft.samples.filter(row=>!row.fetal_only).map(row=>row.id),state.draft.fetal_sex?.id].filter(Boolean))];
 }
 function renderInputs(){const d=state.draft;const header= `<div class="section-title"><h2>${t('addSamples')}</h2></div><div class="form-row">${input(t('experimentName'),'experiment-name',d.name,'data-draft="name" maxlength="120" placeholder="'+esc(t('experimentPlaceholder'))+'"')}${select(t('inputFiles'),'source',[['bam',t('rawInputs')],['tables',t('callingTables')],['mixed',t('mixedInputs')]],state.source,'data-field="source"')}</div>`;
- return header+`${state.source!=='tables'?`<fieldset class="choice-fieldset"><legend>${t('whichMarkers')}</legend><div class="choices">${[['dnp','onlyDnp','dnpDescription'],['snp','onlySnp','snpDescription'],['both','both','bothDescription']].map(([v,key,help])=>`<label class="choice ${d.caller===v?'selected':''}"><input type="radio" name="caller" value="${v}" data-draft="caller" ${d.fetal_sex?.source==='bam'&&v!=='both'?'disabled':''} ${d.caller===v?'checked':''}><span><b>${t(key)}</b><small>${t(help)}</small></span></label>`).join('')}</div></fieldset>`:''}<div class="toolbar">${select(t('sampleKind'),'sample-kind',(state.source==='tables'?[['dnp-table',t('dnpTable')],['snp-table',t('snpTable')]]:state.source==='bam'?[['bam',t('bam')],['snp-pileup',t('snpPileup')]]:[['bam',t('bam')],['snp-pileup',t('snpPileup')],['dnp-table',t('dnpTable')],['snp-table',t('snpTable')]]),state.sampleKind,'data-field="sampleKind"')}${button(t('addSamples'),'add-samples',{},'primary','plus')}</div><div class="table-scroll"><table class="table"><thead><tr><th>${t('sampleName')}</th><th>${t('sampleFile')}</th><th>${t('fileType')}</th><th></th></tr></thead><tbody>${d.samples.map((s,i)=>`<tr><td class="sample-name"><input class="input" value="${esc(s.id)}" data-sample="${i}" maxlength="48" aria-label="${t('sampleName')} ${i+1}"></td><td><b>${esc(basename(s.path))}</b><details class="file-name"><summary>${t('details')}</summary>${esc(s.path)}</details>${Object.hasOwn(s,'fetal_only')?`<label class="check-row"><input type="checkbox" data-share-fetal-table="${i}" ${s.fetal_only?'':'checked'}><span>${t('shareFetalTable')}</span></label>`:''}</td><td>${esc({bam:t('bam'),'snp-pileup':t('snpPileup'),'dnp-table':t('dnpTable'),'snp-table':t('snpTable')}[s.kind])}</td><td>${button(t('remove'),'remove-sample',{index:i},'quiet small','close')}</td></tr>`).join('')}</tbody></table>${!d.samples.length?empty(t('noSamples')):''}</div><p class="help section-gap">${t('sampleIdHelp')}${state.source==='bam'?'':' '+t('maternalTableIdsHelp')}</p>${d.samples.some(s=>s.kind==='bam')||state.source!=='tables'&&state.sampleKind==='bam'?`${renderReferencePicker('new')}<p class="help">${t('referenceHelp')}</p>`:''}${d.caller!=='tables'?`<div class="form-row">${(d.caller==='both'?['DNP','SNP']:[d.caller.toUpperCase()]).map(m=>fileField(t('panel')+' '+m,'resource.'+m+'.panel',d.resources[m].panel,'table')).join('')}</div>`:''}`}
-function renderFamilies(module){const rows=state.draft.families[module],roles=module==='cpi'?['mother','father']:['mother','father','child'];const samples=[...new Set(state.draft.samples.filter(s=>!s.fetal_only).map(s=>s.id))];return `<section class="section-gap"><div class="section-title"><h3>${moduleName(module)} · ${t('family')}</h3>${button(t('addFamily'),'add-family',{module},'small','plus')}</div><p class="help">${t('familyHelp')}</p>${rows.map((r,i)=>`<div class="family-row ${module==='cpi'?'pair':''}">${input(t('familyName'),`${module}-family-${i}`,r.id,`data-family="${module}|${i}|id" maxlength="48"`)}${roles.map(role=>select(t(role==='mother'&&module==='cpi'?'maternalCfdna':role),`${module}-${i}-${role}`,[['',t('assign')],...samples.map(s=>[s,s])],r[role]||'',`data-family="${module}|${i}|${role}"`)).join('')}${button(t('remove'),'remove-family',{module,index:i},'quiet small','close')}</div>`).join('')}</section>`}
+ return header+`${state.source!=='tables'?`<fieldset class="choice-fieldset"><legend>${t('whichMarkers')}</legend><div class="choices">${[['dnp','onlyDnp','dnpDescription'],['snp','onlySnp','snpDescription'],['both','both','bothDescription']].map(([v,key,help])=>`<label class="choice ${d.caller===v?'selected':''}"><input type="radio" name="caller" value="${v}" data-draft="caller" ${d.fetal_sex?.source==='bam'&&!d.fetal_sex.panels&&v!=='both'?'disabled':''} ${d.caller===v?'checked':''}><span><b>${t(key)}</b><small>${t(help)}</small></span></label>`).join('')}</div></fieldset>`:''}<div class="toolbar">${select(t('sampleKind'),'sample-kind',(state.source==='tables'?[['dnp-table',t('dnpTable')],['snp-table',t('snpTable')]]:state.source==='bam'?[['bam',t('bam')],['snp-pileup',t('snpPileup')]]:[['bam',t('bam')],['snp-pileup',t('snpPileup')],['dnp-table',t('dnpTable')],['snp-table',t('snpTable')]]),state.sampleKind,'data-field="sampleKind"')}${button(t('addSamples'),'add-samples',{},'primary','plus')}</div><div class="table-scroll"><table class="table"><thead><tr><th>${t('sampleName')}</th><th>${t('sampleFile')}</th><th>${t('fileType')}</th><th></th></tr></thead><tbody>${d.samples.map((s,i)=>`<tr><td class="sample-name"><input class="input" value="${esc(s.id)}" data-sample="${i}" maxlength="48" aria-label="${t('sampleName')} ${i+1}"></td><td><b>${esc(basename(s.path))}</b><details class="file-name"><summary>${t('details')}</summary>${esc(s.path)}</details>${Object.hasOwn(s,'fetal_only')&&!sexChromosomeTable(s)?`<label class="check-row"><input type="checkbox" data-share-fetal-table="${i}" ${s.fetal_only?'':'checked'}><span>${t('shareFetalTable')}</span></label>`:''}</td><td>${esc({bam:t('bam'),'snp-pileup':t('snpPileup'),'dnp-table':t('dnpTable'),'snp-table':t('snpTable')}[s.kind])}</td><td>${button(t('remove'),'remove-sample',{index:i},'quiet small','close')}</td></tr>`).join('')}</tbody></table>${!d.samples.length?empty(t('noSamples')):''}</div><p class="help section-gap">${t('sampleIdHelp')}${state.source==='bam'?'':' '+t('maternalTableIdsHelp')}</p>${d.samples.some(s=>s.kind==='bam')||state.source!=='tables'&&state.sampleKind==='bam'?`${renderReferencePicker('new')}<p class="help">${t('referenceHelp')}</p>`:''}${d.caller!=='tables'?`<div class="form-row">${(d.caller==='both'?['DNP','SNP']:[d.caller.toUpperCase()]).map(m=>fileField(t('panel')+' '+m,'resource.'+m+'.panel',d.resources[m].panel,'table')).join('')}</div>`:''}`}
+function renderFamilies(module){const rows=state.draft.families[module],roles=module==='cpi'?['mother','father']:['mother','father','child'];const samples=[...new Set(state.draft.samples.filter(s=>!s.fetal_only&&!sexChromosomeTable(s)).map(s=>s.id))];return `<section class="section-gap"><div class="section-title"><h3>${moduleName(module)} · ${t('family')}</h3>${button(t('addFamily'),'add-family',{module},'small','plus')}</div><p class="help">${t('familyHelp')}</p>${rows.map((r,i)=>`<div class="family-row ${module==='cpi'?'pair':''}">${input(t('familyName'),`${module}-family-${i}`,r.id,`data-family="${module}|${i}|id" maxlength="48"`)}${roles.map(role=>select(t(role==='mother'&&module==='cpi'?'maternalCfdna':role),`${module}-${i}-${role}`,[['',t('assign')],...samples.map(s=>[s,s])],r[role]||'',`data-family="${module}|${i}|${role}"`)).join('')}${button(t('remove'),'remove-family',{module,index:i},'quiet small','close')}</div>`).join('')}</section>`}
 function renderAnalyses(){const d=state.draft,markers=activeMarkers(),selected=selectedModules();
  return `<h2>${t('whichAnalyses')}</h2><p class="muted section-gap">${t(d.caller==='tables'?'tableAnalyses':'optionalAnalyses')}</p><div class="grid ${markers.length>1?'two-columns':''} section-gap">${markers.map(m=>`<section class="branch"><div class="branch-header"><b>${m}</b><span class="badge neutral">${t(callerRuns(m)?'genotypes':'existingTables')}</span></div><div class="branch-body">${['contamination','cpi','cpin'].map(mod=>`<label class="check-row"><input type="checkbox" data-branch="${m}|${mod}" ${d.branches[m].includes(mod)?'checked':''}><span><b>${moduleName(mod)}</b><p>${t(mod+'Help')}</p></span></label>`).join('')}</div></section>`).join('')}${fetalOption()}</div>${selected.includes('cpi')?renderFamilies('cpi'):''}${selected.includes('cpin')?renderFamilies('cpin'):''}<div class="form-row">${markers.filter(m=>d.branches[m].some(a=>a==='cpi'||a==='cpin')).map(m=>fileField(t('population')+' '+m,'resource.'+m+'.popfreq',d.resources[m].popfreq,'table')).join('')}</div>${selected.some(mod=>mod==='cpi'||mod==='cpin')?`<p class="help">${esc(t('frequencyTableHelp'))}</p>`:''}<details class="disclosure"><summary>${t('optionalPanels')}</summary><div class="details-body">${markers.map(m=>`<h3 class="section-gap">${m}</h3><div class="form-row">${d.branches[m].includes('contamination')?fileField(t('contaminationPanel'),'resource.'+m+'.contamination_panel',d.resources[m].contamination_panel,'table'):''}${d.branches[m].includes('cpin')?fileField(t('cpinPanel'),'resource.'+m+'.cpin_panel',d.resources[m].cpin_panel,'table'):''}</div>${d.branches[m].includes('cpi')?`<div class="section-title"><h3>${t('cpiPanels')}</h3>${button(t('addPanel'),'add-cutoff',{marker:m},'small','plus')}</div><p class="help">${t('allSitesHelp')}</p>${(d.resources[m].cpi_cutoffs||[]).map((c,i)=>`<div class="form-row">${input(t('name'),`cutoff-${m}-${i}`,c.label,`data-cutoff="${m}|${i}"`)}<div class="actions">${fileField(t('panel'),`cutoff.${m}.${i}`,c.path,'table')}${button(t('remove'),'remove-cutoff',{marker:m,index:i},'quiet small','close')}</div></div>`).join('')}`:''}`).join('')}</div></details>`}
-function phase(key){if(['min_base_quality','min_mapping_quality','max_depth','mapping_quality_adjustment','baq','redo_baq','count_overlaps','include_orphans','excluded_flags'].includes(key))return 'phasePileup';if(['err_const_snp','err_const_dnp','min_fetal_reads','min_fetal_percent','mismatch_probability_snp','mismatch_probability_dnp','min_child_reads','include_zero'].includes(key))return 'phaseEstimate';if(['a_threshold','b_female_max','b_male_min','c_female_max','c_male_min'].includes(key))return 'phaseEstimate';if(key.startsWith('log_cpi_'))return 'phasePlot';return 'phaseSelection'}
+function phase(key){if(['min_base_quality','min_mapping_quality','max_depth','mapping_quality_adjustment','baq','redo_baq','count_overlaps','include_orphans','excluded_flags'].includes(key))return 'phasePileup';if(['err_const_snp','err_const_dnp','min_fetal_reads','min_fetal_percent','mismatch_probability_snp','mismatch_probability_dnp','min_child_reads','include_zero'].includes(key))return 'phaseEstimate';if(state.boot.fetal_classification.thresholds.includes(key))return 'phaseClassification';if(key.startsWith('log_cpi_'))return 'phasePlot';return 'phaseSelection'}
 function parameterVisible(m,key,all=false){if(all)return true;if(phase(key)==='phasePileup'&&!state.draft.samples.some(s=>s.kind==='bam'))return false;if(['err_const_snp','mismatch_probability_snp'].includes(key)&&!activeMarkers().includes('SNP'))return false;if(['err_const_dnp','mismatch_probability_dnp'].includes(key)&&!activeMarkers().includes('DNP'))return false;return true}
 function range(def){
  if(def.choices)return def.choices.map(choiceLabel).join(' / ');
@@ -521,9 +622,86 @@ function parameterUnit(unit){
 }
 function choiceLabel(v){return {all:t('allCompatible'),other_allele:t('heterozygous'),heterozygous:t('heterozygous'),both:t('bothSiteSelections'),all_compatible_sites:t('allCompatible'),heterozygous_child_sites:t('heterozygous')}[v]||v}
 function displayValue(v){if(v==null)return t('unspecified');if(typeof v==='boolean')return t(v?'yes':'no');if(Array.isArray(v))return v.join(', ');if(typeof v==='object')return JSON.stringify(v);return String(v??'')}
-function parameterRows(module,scope='draft',readonly=false,all=false){const w=state.settings[module],values=scope==='defaults'?(state.preferences.scientific_settings?.[module]||{}):state.draft.scientific_settings[module];const entries=Object.entries(w.parameters||{}).filter(([key,def])=>parameterVisible(module,key,all)&&(state.view!=='catalog'||[L.field(key),L.description(key,def),t(phase(key))].join(' ').toLowerCase().includes(state.catalogSearch.toLowerCase())));const groups=[...new Set(entries.map(([k])=>phase(k)))];return groups.map(group=>`<section class="parameter-group"><h3>${t(group)}</h3>${entries.filter(([k])=>phase(k)===group).map(([key,def])=>{const value=values?.[key]??def.default;const attrs=`data-parameter="${module}|${key}|${scope}"`;return `<div class="parameter-row"><div><h3>${esc(L.field(key))}</h3><p>${esc(L.description(key,def))}</p><dl class="parameter-meta">${[[t('defaultValue'),key==='excluded_flags'?archivedFlagNames(def.default):def.choices?choiceLabel(def.default):displayValue(def.default)],[t('allowed'),range(def)],[t('unit'),parameterUnit(def.unit)]].filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div><div class="parameter-value">${readonly?`<b>${esc(key==='excluded_flags'?archivedFlagNames(value):def.choices?choiceLabel(value):displayValue(value))}</b>`:def.type==='boolean'?`<label class="check-row"><input type="checkbox" ${attrs} ${value?'checked':''}><span>${t('enabled')}</span></label>`:def.choices?`<select class="input" ${attrs} aria-label="${esc(L.field(key))}">${def.choices.map(v=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(choiceLabel(v))}</option>`).join('')}</select>`:`<input class="input" type="number" ${attrs} value="${esc(value)}" ${def.minimum!==undefined?`min="${def.minimum}"`:''} ${def.maximum!==undefined?`max="${def.maximum}"`:''} ${def.nullable?`placeholder="${esc(t('unspecified'))}"`:''} step="${def.type==='integer'?'1':'any'}" aria-label="${esc(L.field(key))}">`}${!readonly?button(t('reset'),'reset-param',{module,key,scope},'quiet small'):''}</div></div>${key==='excluded_flags'&&!readonly?flagsEditor(module,value,scope):''}`}).join('')}</section>`).join('')}
+function parameterRows(module,scope='draft',readonly=false,all=false){
+ const w=state.settings[module];
+ const values=scope==='defaults'?(state.preferences.scientific_settings?.[module]||{}):draftSettings()[module];
+ const entries=Object.entries(w.parameters||{}).filter(([key,def])=>parameterVisible(module,key,all)&&
+  (state.view!=='catalog'||[L.field(key),L.description(key,def),t(phase(key))].join(' ').toLowerCase().includes(state.catalogSearch.toLowerCase())));
+ const groups=[...new Set(entries.map(([key])=>phase(key)))];
+ return groups.map(group=>{
+  const rows=entries.filter(([key])=>phase(key)===group);
+  const inactive=!readonly&&rows.some(([key])=>thresholdInactive(module,key,scope));
+  const help=inactive?`<p class="notice" id="fetal-thresholds-help"><b>${t('thresholdsInactive')}</b><br>${t('fetalOutcomeHelp')}</p>`:'';
+  return `<section class="parameter-group"><h3>${t(group)}</h3>${help}${rows.map(([key,def])=>{
+   const value=group==='phaseClassification'&&values?.[key]===null?'':values?.[key]??def.default;
+   const locked=!readonly&&thresholdInactive(module,key,scope);
+   const attrs=`data-parameter="${module}|${key}|${scope}"`+(locked?' disabled aria-describedby="fetal-thresholds-help"':'');
+   const formatValue=v=>key==='excluded_flags'?archivedFlagNames(v):def.choices?choiceLabel(v):displayValue(v);
+   const meta=[[t('defaultValue'),formatValue(def.default)],[t('allowed'),range(def)],[t('unit'),parameterUnit(def.unit)]]
+    .filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
+   const control=readonly?`<b>${esc(formatValue(value))}</b>`:
+    def.type==='boolean'?`<label class="check-row"><input type="checkbox" ${attrs} ${value?'checked':''}><span>${t('enabled')}</span></label>`:
+    def.choices?`<select class="input" ${attrs} aria-label="${esc(L.field(key))}">${def.choices.map(v=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(choiceLabel(v))}</option>`).join('')}</select>`:
+    `<input class="input" type="number" ${attrs} value="${esc(value)}" ${def.minimum!==undefined?`min="${def.minimum}"`:''} ${def.maximum!==undefined?`max="${def.maximum}"`:''} ${def.nullable?`placeholder="${esc(t('unspecified'))}"`:''} step="${def.type==='integer'?'1':'any'}" aria-label="${esc(L.field(key))}">`;
+   const reset=readonly?'':locked?`<span class="badge neutral">${t('thresholdInactive')}</span>`:
+    button(t('reset'),'reset-param',{module,key,scope},'quiet small');
+   return `<div class="parameter-row"><div><h3>${esc(L.field(key))}</h3><p>${esc(L.description(key,def))}</p><dl class="parameter-meta">${meta}</dl></div><div class="parameter-value">${control}${reset}</div></div>${key==='excluded_flags'&&!readonly?flagsEditor(module,value,scope):''}`;
+  }).join('')}</section>`;
+ }).join('');
+}
 function flagsEditor(module,value,scope){const flags=[[4,'Non allineate','Unmapped'],[8,'Compagno non allineato','Unmapped mate'],[256,'Allineamenti secondari','Secondary alignments'],[512,'Controllo qualità non superato','Failed quality control'],[1024,'Duplicati','Duplicates'],[2048,'Allineamenti supplementari','Supplementary alignments']];return `<details class="disclosure"><summary>${L.field('excluded_flags')}</summary><div class="details-body flags">${flags.map(([bit,it,en])=>`<label><input type="checkbox" data-flag="${module}|${bit}|${scope}" ${(Number(value)&bit)?'checked':''}>${esc(L.language==='en'?en:it)}</label>`).join('')}</div></details>`}
-function executionFields(execution,scope='draft'){return `<p class="help">${t('executionHelp')}</p><div class="execution-grid section-gap">${select(t('mode'),scope+'-execution-mode',[['auto',t('automatic')],['serial',t('serial')]],execution.execution_mode||'auto',`data-execution="execution_mode|${scope}"`)}${[['max_workers','maxWorkers',1,1024],['cpus','cpuLimit',.1,1024],['memory_mb','memoryLimit',128,1048576],['pids_limit','processLimit',16,1048576],['dnp_block_mib','blockSize',1,4096],['dnp_block_loci','blockLoci',1,1000000]].filter(([key])=>scope!=='draft'||!key.startsWith('dnp_block_')||callerRuns('DNP')).map(([k,label,min,max])=>input(t(label),scope+'-'+k,execution[k]??'',`type="number" min="${min}" max="${max}" step="${k==='cpus'?'any':'1'}" data-execution="${k}|${scope}" placeholder="${t('automatic')}"`)).join('')}${select(t('hashes'),scope+'-input-hashes',[['auto',t('automatic')],['full',t('fullHashes')]],execution.input_hashes||'auto',`data-execution="input_hashes|${scope}"`)}</div>${scope==='draft'?`<label class="check-row section-gap"><input type="checkbox" data-execution="performance_diagnostics|${scope}" ${execution.performance_diagnostics?'checked':''}><span>${t('diagnostics')}</span></label>`:''}`}
+function resourceFields(){
+ const max=state.boot.execution_maxima;
+ return [
+  ['cpus','cpuLimit',1e-9,max.cpus],['memory_mb','memoryLimit',state.boot.execution_minima.memory_mb,max.memory_mb],['max_workers','maxWorkers',1,max.workers],
+  ['dnp_pileup_workers','dnpPileupWorkers',1,max.workers],['dnp_r_workers','dnpRWorkers',1,max.workers],
+  ['pids_limit','processLimit',16,1048576],['dnp_block_mib','blockSize',1,4096],['dnp_block_loci','blockLoci',1,1000000],
+ ];
+}
+const manualResourceEditors=new WeakSet();
+function autoResourceValues(execution){
+ const budget=state.environment?.automatic_analysis_budget;
+ const defaults=state.boot.execution_defaults||{};
+ return {cpus:budget?.cpu_limit,memory_mb:budget?.memory_capacity_mib,
+  max_workers:execution.execution_mode==='serial'?1:budget?.reason==='capacity-unavailable'?null:budget?.worker_ceiling,
+  pids_limit:null,dnp_block_mib:defaults.dnp_block_mib,dnp_block_loci:defaults.dnp_block_loci};
+}
+function customResources(execution){
+ const defaults=state.boot.execution_defaults||{};
+ return manualResourceEditors.has(execution)||resourceFields().some(([key])=>
+  execution[key]!=null&&execution[key]!==defaults[key]);
+}
+function switchResourceMode(execution,manual){
+ const automatic=autoResourceValues(execution),defaults=state.boot.execution_defaults||{};
+ for(const [key,,min,max] of resourceFields()){
+  const v=automatic[key];
+  execution[key]=manual&&Number.isFinite(v)&&v>0&&v>=min&&v<=max?v:(defaults[key]??null);
+ }
+ if(manual)manualResourceEditors.add(execution);else manualResourceEditors.delete(execution);
+}
+function redrawResourceEditor(target){
+ const expanded=target.closest?.('details')?.open;
+ render();
+ const input=target.id&&$(target.id);
+ if(expanded&&input?.closest?.('details'))input.closest('details').open=true;
+ input?.focus?.({preventScroll:true});
+}
+function executionFields(execution,scope='draft'){
+ const it=L.language==='it',manual=customResources(execution),automatic=autoResourceValues(execution);
+ const mode=select(it?'Profilo risorse':'Resource profile',scope+'-resource-mode',
+  [['auto',t('automatic')],['manual',it?'Manuale':'Manual']],manual?'manual':'auto',`data-resource-mode="${scope}"`);
+ const fields=resourceFields().filter(([key])=>scope!=='draft'||!key.startsWith('dnp_')||callerRuns('DNP'));
+ const limits=fields.map(([key,label,min,max])=>{
+  const value=manual?execution[key]:automatic[key];
+  const phaseLimit=key==='dnp_pileup_workers'||key==='dnp_r_workers';
+  const empty=phaseLimit?(it?'Calcolato sui dati della fase':'Calculated from phase inputs'):key==='pids_limit'?(it?'Nessun limite aggiuntivo':'No additional limit'):
+   (manual?t('automatic'):(it?'Disponibile all’avvio del motore':'Available when the engine starts'));
+  const attrs=manual?`type="number" min="${min}" max="${max}" step="${key==='cpus'?'any':'1'}" data-execution="${key}|${scope}"`:'readonly';
+  return input(t(label),scope+'-'+key,value??(!manual&&phaseLimit&&execution.execution_mode==='serial'?1:''),`${attrs} placeholder="${esc(empty)}"`);
+ }).join('');
+ const help=it?'CPU, memoria e processi indicano i limiti prima della ripartizione tra esperimenti. Il motore sceglie i processi di ogni fase in base ai dati e alle risorse assegnate.':'CPU, memory and workers are ceilings before sharing between experiments. The engine selects workers for each phase from its data and the assigned resources.';
+ return `<p class="help">${esc(help)}</p><div class="execution-grid section-gap">${mode}${select(t('mode'),scope+'-execution-mode',[['auto',t('automatic')],['serial',t('serial')]],execution.execution_mode||'auto',`data-execution="execution_mode|${scope}"`)}${limits}${select(t('hashes'),scope+'-input-hashes',[['auto',t('automatic')],['full',t('fullHashes')]],execution.input_hashes||'auto',`data-execution="input_hashes|${scope}"`)}</div>${scope==='draft'?`<label class="check-row section-gap"><input type="checkbox" data-execution="performance_diagnostics|${scope}" ${execution.performance_diagnostics?'checked':''}><span>${t('diagnostics')}</span></label>`:''}`;
+}
 function profileOptions(preferences){
  const names=Object.keys(preferences?.parameter_profiles||{}).sort((a,b)=>a.localeCompare(b,L.language));
  return [['',t('personalDefaults')],...names.map(name=>[name,name])];
@@ -533,7 +711,89 @@ function renderProfilePicker(){
  return `<div class="section-gap">${select(t('parameterProfile'),'parameter-profile',profileOptions(state.baseline),selected,'data-field="profileChoice"')}<p class="help">${t('profileScope')}</p><div class="actions">${button(t('applyProfile'),'apply-profile')}${button(t('saveAsProfile'),'new-profile',{},'','plus')}${selected?button(t('removeProfile'),'remove-profile',{name:selected},'quiet'):''}</div></div>`;
 }
 function renderParameters(){return `<h2>${t('parameters')}</h2>${renderProfilePicker()}${selectedModules().map(m=>`<details class="disclosure" open><summary>${moduleName(m)}</summary><div class="details-body">${m==='cpin'?`<p class="help">${t('postnatalSelectionHelp')}</p>`:''}${parameterRows(m)}</div></details>`).join('')}<details class="disclosure"><summary>${t('execution')}</summary><div class="details-body">${executionFields(state.draft.execution)}</div></details>`}
-function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${d.fetal_sex?`<p><b>${t('fetalSex')}</b> · ${esc(d.fetal_sex.id)}</p>`:''}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div><div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p></div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>`<li>${esc(moduleName(step.workflow||step.module))}${step.parameters?.marker_type?' · '+esc(step.parameters.marker_type):''}${step.inputs?.sample?' · '+esc(step.inputs.sample):''}</li>`).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
+let locusEditor=null;
+function locusLabel(key){return key[0]+':'+key.slice(1).join('–')}
+function reviewTargetLabel(target){
+ return [moduleName(target.module),target.marker,target.biological_id,target.name,...target.regions.map(r=>r==='autosomes'?t('regionAutosomes'):r.toUpperCase()),...target.families].filter(Boolean).join(' · ');
+}
+function reviewSelections(reviewsByStep,targets=[]){
+ return Object.entries(reviewsByStep||{}).flatMap(([step,reviews])=>Object.entries(reviews).map(([sample,review])=>{
+  const target=targets.find(item=>item.step===step&&item.sample===sample);
+  const title=target?reviewTargetLabel(target):step+' · '+sample;
+  const retained=Number.isInteger(review.retained)&&Number.isInteger(review.total)?` · ${t('retainedLoci')} ${review.retained}/${review.total}`:'';
+  return `<details class="disclosure"><summary>${esc(title)} · ${review.loci.length} ${t('excludedLoci')}${retained}</summary><p class="details-body">${review.loci.map(key=>esc(locusLabel(key))).join(', ')}</p></details>`;
+ })).join('');
+}
+function reviewControls(){
+ const selections=reviewSelections(state.draft.locus_reviews,state.preview?.reviewable_tables);
+ if(!selections&&!state.draft.samples.some(sample=>sample.kind.endsWith('-table')))return '';
+ return `<div class="review-block"><h3>${t('manualLoci')}</h3><p class="help">${t('manualLociScope')}</p>${selections}
+  <div class="actions">${button(t('reviewCountTables'),'review-tables')}${selections?button(t('clearLocusSelections'),'clear-locus-reviews',{},'quiet'):''}</div></div>`;
+}
+async function openReviewTargets(){
+ locusEditor=null;
+ const draft=state.draft,revision=draftRevision;
+ modal(t('reviewCountTables'),esc(t('loading')));
+ const generation=modalRevision;
+ const current=()=>draft===state.draft&&revision===draftRevision&&generation===modalRevision&&state.view==='new';
+ try{
+  const preview=state.preview||await rpc('plan.preview',{draft:submittedDraft()});
+  if(!current())return;
+  state.preview=preview;render();
+  const targets=preview.reviewable_tables||[];
+  const items=targets.map((target,index)=>button(reviewTargetLabel(target),'review-table',{index})).join('');
+  modal(t('reviewCountTables'),items?`<p class="help">${t('manualLociScope')}</p><div class="actions">${items}</div>`:empty(t('noReviewTables')));
+ }catch(error){if(current()){closeModal();throw error}}
+}
+async function loadLocusPage(editor,offset,query){
+ const sequence=++editor.sequence,generation=modalRevision;
+ const current=()=>editor===locusEditor&&sequence===editor.sequence&&generation===modalRevision&&
+  editor.draft===state.draft&&editor.revision===draftRevision&&state.view==='new';
+ try{
+  const page=await rpc('plan.loci',{preview_id:editor.preview,step:editor.target.step,sample:editor.target.sample,offset,query});
+  if(!current())return;
+  if(editor.digest&&editor.digest!==page.source_sha256)throw new Error(t('reviewSourceChanged'));
+  editor.digest=page.source_sha256;editor.page=page;editor.query=query;
+  const rows=page.rows.map((row,index)=>{
+   const key=JSON.stringify(row.locus),label=locusLabel(row.locus);
+   return `<tr><td><label><input type="checkbox" data-locus-index="${index}" aria-label="${esc(t('excludeLocus')+' '+label)}" ${editor.selected.has(key)?'checked':''}> ${esc(label)}</label></td>${['REF','ALT','N_REF','N_ALT','N_Other'].map(col=>`<td>${esc(row[col]??'—')}</td>`).join('')}</tr>`;
+  }).join('');
+  const pager=`<div class="actions">${offset?button(t('previous'),'review-page',{offset:Math.max(0,offset-page.limit)},'small'):''}${offset+page.rows.length<page.matched?button(t('next'),'review-page',{offset:offset+page.limit},'small'):''}</div>`;
+  const cpi=['cpi','cpin'].includes(editor.target.module);
+  const scope=cpi?state.preview.reviewable_tables.filter(t=>t.step===editor.target.step):[];
+  const scopeText=scope.length?`<p>${t('cpiLocusScope')} ${esc([...new Set(scope.flatMap(t=>t.families))].join(', '))} · ${esc(scope.map(t=>t.biological_id).join(', '))}</p>`:'';
+  modal(reviewTargetLabel(editor.target),`${scopeText}<p class="help">${t('markToExclude')}</p><div class="form-row">${input(t('locusSearch'),'locus-query',query)}${button(t('search'),'review-search')}</div>
+   <div class="table-scroll"><table class="table"><caption>${offset+(rows?1:0)}–${offset+page.rows.length} / ${page.matched}</caption><thead><tr><th>${t('excludeLocus')}</th><th>REF</th><th>ALT</th><th>N_REF</th><th>N_ALT</th><th>N_Other</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}
+   <p role="status" id="locus-count">${editor.selected.size} ${t('excludedLoci')}</p><p role="alert" id="locus-review-error"></p>`,
+   button(t(cpi?'applyCpiLoci':'applyLocusSelection'),'apply-loci',{},'primary'),'review-tables');
+ }catch(error){if(current()){if($('locus-review-error'))$('locus-review-error').textContent=humanError(error);else{closeModal();throw error}}}
+}
+async function editLoci(index){
+ const target=state.preview?.reviewable_tables?.[index];
+ if(!target)return;
+ const review=state.draft.locus_reviews?.[target.step]?.[target.sample];
+ const editor={target,draft:state.draft,revision:draftRevision,preview:state.preview.preview_id,digest:review?.source_sha256,
+  selected:new Map((review?.loci||[]).map(key=>[JSON.stringify(key),key])),sequence:0};
+ locusEditor=editor;
+ await loadLocusPage(editor,0,'');
+}
+async function applyLoci(){
+ const editor=locusEditor;
+ if(!editor?.page)return;
+ const generation=modalRevision,sequence=++editor.sequence;
+ const {step,sample}=editor.target;
+ const current=()=>editor===locusEditor&&editor.draft===state.draft&&editor.revision===draftRevision&&
+  generation===modalRevision&&sequence===editor.sequence&&state.view==='new';
+ try{
+  const preview=await rpc('plan.review_loci',{preview_id:editor.preview,step,sample,source_sha256:editor.digest,loci:[...editor.selected.values()]});
+  if(!current())return;
+  for(const key of ['locus_reviews','locus_review_families']){
+   if(Object.keys(preview[key]).length)state.draft[key]=preview[key];else delete state.draft[key];
+  }
+  invalidate();state.preview=preview;closeModal();render();
+ }catch(error){if(current())$('locus-review-error').textContent=humanError(error)}
+}
+function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p></div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>`<li>${esc(moduleName(step.workflow||step.module))}${step.parameters?.marker_type?' · '+esc(step.parameters.marker_type):''}${step.inputs?.sample?' · '+esc(step.inputs.sample):''}</li>`).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
 function renderNew(){
  const d=state.draft,outcomes=selectedModules();
  const steps=['samples','analysis','parameters','review'].map((key,i)=>
@@ -569,7 +829,7 @@ function activityIndicator(jobs){
  const waiting=active.filter(job=>jobDisplayStatus(job)==='queued').length;
  return [[active.length-waiting,'running'],[waiting,'queued']].filter(([n])=>n).map(([n,key])=>n+' · '+t(key)).join(' / ');
 }
-function progressLabel(p, withSamples=true){if(!p)return '';const phases={'waiting-for-resources':['In attesa di CPU e memoria disponibili','Waiting for available CPU and memory'],'preparing-runtime':['Avvio dell’ambiente di calcolo','Starting the computation environment'],'verifying-engine':['Verifica del motore di analisi','Checking the analysis engine'],'checking-inputs':['Verifica degli input','Checking inputs'],'preparation':['Preparazione degli input','Preparing inputs'],'plan-preflight':['Verifica del piano','Checking plan'],'presentation-preparation':['Preparazione dei risultati','Preparing results'],'r-execution':['Calcolo R','R computation'],'output-validation':['Controllo dei risultati','Checking outputs'],'presentation-finalization':['Esportazione dei risultati','Exporting results'],'plan-presentation':['Riepilogo delle analisi','Analysis summary'],'pileup':['Preparazione del pileup','Preparing pileup'],'pileup-index':['Indicizzazione del pileup','Indexing pileup'],'pileup-reading':['Lettura del pileup','Reading pileup'],'dnp-processing':['Calcolo DNP','DNP computation'],'plots':['Creazione dei grafici','Creating plots'],'dnp-indexed-selection':['Selezione delle letture','Selecting reads'],'dnp-indexed-pileup':['Pileup dalle regioni indicizzate','Pileup from indexed regions'],'dnp-pileup':['Preparazione pileup DNP','Preparing DNP pileup']};const phase=phases[p.phase]?.[L.language==='en'?1:0]||p.phase||t('progressUnknown');return [p.workflow?moduleName(p.workflow):'',phase,...(withSamples?p.sample_ids||[]:[])].filter(Boolean).join(' · ')}
+function progressLabel(p, withSamples=true){if(!p)return '';const phases={'waiting-for-resources':['In attesa di CPU e memoria disponibili','Waiting for available CPU and memory'],'preparing-runtime':['Avvio dell’ambiente di calcolo','Starting the computation environment'],'verifying-engine':['Verifica del motore di analisi','Checking the analysis engine'],'checking-inputs':['Verifica degli input','Checking inputs'],'preparation':['Preparazione degli input','Preparing inputs'],'plan-preflight':['Verifica del piano','Checking plan'],'presentation-preparation':['Preparazione dei risultati','Preparing results'],'r-execution':['Calcolo R','R computation'],'output-validation':['Controllo dei risultati','Checking outputs'],'presentation-finalization':['Esportazione dei risultati','Exporting results'],'plan-presentation':['Riepilogo delle analisi','Analysis summary'],'pileup':['Preparazione del pileup','Preparing pileup'],'pileup-index':['Indicizzazione del pileup','Indexing pileup'],'pileup-reading':['Lettura del pileup','Reading pileup'],'dnp-processing':['Calcolo DNP','DNP computation'],'plots':['Creazione dei grafici','Creating plots'],'dnp-indexed-selection':['Selezione delle letture','Selecting reads'],'snp-target-selection':['Selezione delle letture sulle regioni del pannello SNP','Selecting reads that overlap the SNP panel'],'dnp-target-selection':['Selezione delle letture sulle regioni del pannello DNP','Selecting reads that overlap the DNP panel'],'dnp-indexed-pileup':['Pileup dalle regioni indicizzate','Pileup from indexed regions'],'dnp-pileup':['Preparazione pileup DNP','Preparing DNP pileup']};const phase=phases[p.phase]?.[L.language==='en'?1:0]||p.phase||t('progressUnknown');return [p.workflow?moduleName(p.workflow):'',phase,...(withSamples?p.sample_ids||[]:[])].filter(Boolean).join(' · ')}
 function elapsedTime(job){
  const started=Date.parse(job.created_at||job.started_at||''),finished=job.finished_at?Date.parse(job.finished_at):Date.now();
  if(!Number.isFinite(started)||!Number.isFinite(finished))return '';
@@ -616,16 +876,119 @@ async function refreshJobLog(job){
  }
 }
 function dnaLoader(){return `<div class="dna-loader helix ${state.motion?'':'paused'}" aria-hidden="true">${Array.from({length:10},(_,i)=>`<span class="dna-rung" style="--rung:${i}"></span>`).join('')}</div>`}
+const workerReasons={
+  'workload-memory-budget':['La stima di memoria limita il numero di processi.','Estimated memory use limits the worker count.'],
+  'workload-memory-unavailable':['Memoria richiesta non stimabile.','Memory requirements could not be estimated.'],
+  'workload-exceeds-budget-serial':['La memoria stimata supera quella assegnata. Esecuzione seriale.','Estimated memory exceeds the allocation. Running serially.'],
+  'shared-budget-child':['Questa attività è già parte di un gruppo parallelo.','This task is already running inside a parallel group.'],
+  'fixed-capacity-task-budget':['Il piano tiene conto dei limiti assegnati e delle attività disponibili.','The plan accounts for the allocation and available tasks.'],
+  'memory-budget':['La memoria disponibile limita il numero di processi.','Available memory limits the worker count.'],
+  'task-count':['Il numero di attività indipendenti disponibili limita i processi utilizzabili.','The number of independent tasks limits the workers the phase can use.'],
+  'global-cap':['È stato raggiunto il limite complessivo dei processi per l’esperimento.','The experiment’s overall worker limit was reached.'],
+  'requested-serial':['L’esperimento è stato avviato in modalità seriale.','The experiment was started in serial mode.'],
+  'acquisition-memory-budget':['Il budget di memoria per il pileup limita i processi utilizzabili.','The pileup memory budget limits the worker count.'],
+  'acquisition-capacity-task-budget':['Il conteggio è limitato dalle risorse concesse alla fase e dai cromosomi del pannello.','The allocation is bounded by the phase resources and the panel chromosomes.'],
+  'workload-not-observed':['Il motore non disponeva di una stima del carico per assegnare altri processi.','The engine had no workload estimate to allocate additional workers.'],
+  'single-worker':['È previsto un solo processo per il pileup.','One worker was allocated to pileup.'],
+  'single-chromosome':['Il pannello interessa un solo cromosoma.','The panel covers one chromosome.'],
+  'indexed-chromosomes':['Il pannello e le risorse consentono di elaborare più cromosomi insieme.','The panel and available resources allow chromosomes to run in parallel.'],
+  'depth-budget':['La memoria disponibile non consente di elaborare più cromosomi insieme.','The available memory does not support processing multiple chromosomes together.'],
+  'non-coordinate-header':['L’intestazione del BAM non indica un ordinamento per coordinate.','The BAM header does not declare coordinate sorting.'],
+  'ambiguous-contig':['Alcuni nomi dei cromosomi non consentono la lettura per regione.','Some chromosome names cannot be used in a regional query.'],
+  'paired-read-overlap':['Per correggere le sovrapposizioni di queste letture appaiate, samtools deve elaborare i cromosomi insieme.','To correct overlaps between these paired reads, samtools needs to process the chromosomes together.'],
+  'overlap-check-unavailable':['Per preservare la correzione delle sovrapposizioni tra letture appaiate, il motore le elabora insieme quando non può verificare che sia possibile suddividerle per cromosoma.','The engine processes paired reads together to preserve overlap correction when it cannot verify that splitting them by chromosome is safe.'],
+  'target-index-unavailable':['Non è stato possibile preparare gli indici temporanei delle regioni del pannello.','The temporary indices for the panel regions could not be prepared.']
+ };
+const phaseNames={
+ 'Analisi':['Analisi','Analysis'],'Campioni SNP':['Campioni SNP','SNP samples'],
+ 'DNPcall e SNPcall':['DNPcall e SNPcall','DNPcall and SNPcall'],
+ 'dnp-blocks':['Blocchi DNP','DNP blocks'],'dnp-sample-blocks':['Blocchi DNP per campione','DNP sample blocks'],
+ 'snp-read-groups':['Gruppi di letture SNP','SNP read groups'],'snp-likelihood-loci':['Verosimiglianza per SNP','SNP likelihoods'],
+ 'snp-samples':['Campioni SNP','SNP samples'],'caller-overlap':['Esecuzione dei caller','Caller scheduling'],
+ 'cpi-pairs':['Coppie CPI','CPI pairs'],'cpin-trios':['Trii CPI','CPI trios'],'cpi-thresholds':['Soglie CPI','CPI thresholds'],
+ 'cpi-cutoffs':['Pannelli CPI','CPI panels'],'contamination-rows':['Righe per la contaminazione','Contamination rows'],
+ 'contamination-samples':['Campioni per la contaminazione','Contamination samples']
+};
+function phaseResourceMarkup(data){
+ const en=L.language==='en',lang=en?1:0,b=data.budget,unset=t('notAvailable');
+ const label=key=>Object.hasOwn(phaseNames,key)?phaseNames[key][lang]:key;
+ const count=v=>v==null?unset:format(v,0);
+ const memory=v=>v==null?unset:format(v,0)+' MiB';
+ const cpu=v=>v==null?unset:format(v,3)+' CPU';
+ const fields=[[t('cpuLimit'),cpu(b.cpu_limit)],[t('memoryLimit'),memory(b.memory_capacity_mib)],
+               [t('phaseMemory'),memory(b.memory_budget_mib)],[t('phaseCeiling'),count(b.worker_ceiling)]];
+ const summary='<dl class="detail-values">'+fields.map(([name,value])=>`<div><dt>${esc(name)}</dt><dd>${esc(value)}</dd></div>`).join('')+'</dl>';
+ const rows=data.phases.map(p=>{
+  const task=p.kind==='tasks';
+  const step=label(p.step),phase=task?label(p.phase):p.phase+' · samtools';
+  const reason=Object.hasOwn(workerReasons,p.reason)?workerReasons[p.reason][lang]:null;
+  const limits=[p.cpu!=null?cpu(p.cpu):null,p.memory_mib!=null?memory(p.memory_mib):null,
+   p.ceiling!=null?t('phaseCeiling')+' '+count(p.ceiling):null,
+   p.planned!=null?t('phasePlanned')+' '+count(p.planned):null].filter(Boolean).join(' · ');
+  const measured=(p.lower_bound?t('atLeast')+' ':'')+count(p.observed);
+  const title=[step,phase].filter((item,i,all)=>item&&all.indexOf(item)===i).join(' · ');
+  return `<tr><td><b>${esc(title)}</b>${[limits,reason].filter(Boolean).map(s=>'<p class="help">'+esc(s)+'</p>').join('')}</td><td>${esc(count(p.workers))}</td><td>${esc(measured)}<p class="help">${t(task?'phaseTasks':'phaseProcesses')}</p></td></tr>`;
+ }).join('');
+ const table=rows?`<div class="table-scroll"><table class="table phase-resources"><thead><tr><th>${t('phaseName')}</th><th>${t('phaseAssigned')}</th><th>${t('phasePeak')}</th></tr></thead><tbody>${rows}</tbody></table></div>`:notice(t('noPhaseDetails'));
+ return summary+'<p class="help">'+t('phaseObservedHelp')+'</p>'+(data.incomplete?notice(t('partialPhaseDetails'),'warning'):'')+table;
+}
+function dnpAcquisitionMarkup(decisions,showAll=false,reductions=[]){
+ const english=L.language==='en';
+ const methods={
+  'sequential-scan':['Lettura sequenziale dei BAM','Sequential BAM scan'],
+  'private-target-index':['Lettura per cromosoma con indici temporanei creati dai BAM di questo esperimento','Chromosome-by-chromosome access using temporary indices built from this experiment’s BAMs'],
+  'private-target-scan':['Lettura sequenziale delle regioni selezionate per il pannello','Sequential scan of reads selected for the panel']
+ };
+ const reasons=workerReasons;
+ const warnings=reductions.map(d=>{
+  const phase=(d.phase==='pileup'?(english?'DNP pileup':'Pileup DNP'):(english?'DNP R calculation':'Calcolo R DNP'))+(d.step_id?' ('+d.step_id+')':'');
+  const counts=english?`Requested workers: ${d.requested}. Assigned: ${d.assigned}.`:`Processi richiesti: ${d.requested}. Assegnati: ${d.assigned}.`;
+  const plan=d.planned&&d.planned!==d.assigned&&d.planned!==d.requested?(english?` Intermediate plan: ${d.planned}.`:` Piano intermedio: ${d.planned}.`):'';
+  const reason=Object.hasOwn(reasons,d.reason)?reasons[d.reason][english?1:0]:(english?'The phase summary records the allocation without a specific reason.':'Il riepilogo della fase registra il conteggio senza specificarne il motivo.');
+  return `<div class="notice warning">${icon('info')} ${esc(phase+' · '+counts+plan+' '+reason)}</div>`;
+ }).join('');
+ return warnings+(decisions||[]).map(d=>{
+  if(!Object.hasOwn(methods,d.method))return '';
+  const route=methods[d.method][english?1:0];
+  const reason=Object.hasOwn(reasons,d.reason)?reasons[d.reason][english?1:0]:'';
+  const phase=(english?'DNP pileup':'Pileup DNP')+(decisions.length>1&&d.step_id?' ('+d.step_id+')':'');
+  if(d.workers<d.planned_workers&&!reductions.some(item=>item.phase==='pileup'&&item.step_id===d.step_id)){
+   const count=english?`workers reduced from ${d.planned_workers} to ${d.workers}`:`processi ridotti da ${d.planned_workers} a ${d.workers}`;
+   return `<div class="notice warning">${icon('info')} ${esc(phase+' · '+count+'. '+[reason,route+'.'].filter(Boolean).join(' '))}</div>`;
+  }
+  return showAll?`<p class="help">${esc(phase+' · '+route+(d.workers?(english?' · Assigned workers: ':' · Processi assegnati: ')+d.workers:'')+(reason?'. '+reason:''))}</p>`:'';
+ }).join('');
+}
+function experimentErrorMarkup(item){
+ const {error,status,persistence_error:storage}=item;
+ if(!error&&!storage)return '';
+ const message=experimentMessage(item.error_code??error?.code,item.error_filename??error?.filename);
+ const diagnostic=typeof error==='string'?error:error?.message??JSON.stringify(error);
+ const interrupted=status==='interrupted'||status==='cancelled';
+ let content='';
+ if(error&&diagnostic!==storage){
+  const summary=message||t(interrupted?'experimentError.interrupted':'experimentError.unknown');
+  content=notice(summary,interrupted?'warning':'error');
+ }
+ if(storage)content+=notice(t('experimentSaveFailed'),'error');
+ const details=[...new Set([error&&diagnostic,storage])].filter(Boolean).join('\n');
+ if(details&&details!==message){
+  const expanded=!message&&!storage?' open':'';
+  content+=`<details class="disclosure"${expanded}><summary>${t('experimentDiagnostic')}</summary><div class="details-body"><pre class="original-text">${esc(details)}</pre></div></details>`;
+ }
+ return content;
+}
 function renderJobCard(job){
   const status=jobDisplayStatus(job),waiting=status==='queued';
   const p=jobProgress(job),indeterminate=p===null&&!terminal(job);
   const log=visibleLogs.get(job.id);
-  return `<section class="panel section-gap" data-job-card="${esc(job.id)}" data-job-status="${esc(status)}" data-job-run="${esc(job.run_id||'')}"><div class="progress-card">
+  return `<section class="panel section-gap" data-job-card="${esc(job.id)}" data-job-status="${esc(status)}" data-job-run="${esc(job.run_id||'')}" data-dnp-decisions="${job.dnp_acquisitions?.length||0}"><div class="progress-card">
    <div class="job-header"><h2>${esc(job.name||job.run_name||job.id)}</h2>${badge(status)}</div>
    <dl class="job-facts"><div><dt>${t(terminal(job)?'lastPhase':'activityPhase')}</dt><dd data-job-phase>${esc(phaseTitle(job))}</dd></div><div><dt>${t('samples')}</dt><dd data-job-sample>${esc(sampleLabel(job))}</dd></div></dl>
    ${!waiting&&!terminal(job)?`<div class="job-progress">${dnaLoader()}<div><span data-job-progress-text>${progressText(job)}</span><p class="help" data-job-elapsed>${esc(elapsedTime(job))}</p></div></div>`:`<p class="help" data-job-elapsed>${esc(elapsedTime(job))}</p>`}
    ${waiting?'':`<div class="progress-track ${indeterminate?'indeterminate':''} ${state.motion?'':'paused'}" role="progressbar" aria-label="${esc(t('currentPhase'))}" aria-valuemin="0" aria-valuemax="100" ${p===null?'':`aria-valuenow="${p}"`}><span ${indeterminate?'':`style="width:${p??(job.status==='succeeded'?100:0)}%"`}></span></div>`}
-   ${job.error?notice(humanError(job.error.message||job.error),job.status==='interrupted'?'warning':'error'):''}
+   ${dnpAcquisitionMarkup(job.dnp_acquisitions)}
+   ${experimentErrorMarkup(job)}
    <section class="job-events" ${job.events?.length?'':'hidden'}><h3>${t('recentActivity')}</h3><ol data-event-revision="${job.event_revision??0}">${eventsMarkup(job)}</ol></section>
    <div class="actions section-gap">${terminal(job)?button(t('removeFromList'),'remove-job',{id:job.id},'quiet small','close'):['finalizing','cancel_requested'].includes(job.status)?'':button(t('stopAnalysis'),'cancel-job',{id:job.id},'danger','stop')}${job.run_id?button(t('openResults'),'open-run',{id:job.run_id,job:job.id},'primary','arrow'):''}
     <button class="button quiet small" data-action="job-log" data-id="${esc(job.id)}" aria-expanded="${!!log}" aria-controls="job-log-${esc(job.id)}">${t('technicalLog')}</button>
@@ -644,7 +1007,7 @@ function updateActivity(){
  // Update the existing cards so DNA and indeterminate animations are not restarted by polling.
  const cards=[...document.querySelectorAll('[data-job-card]')];
  const byId=new Map(state.jobs.map(job=>[job.id,job]));
- if(cards.length!==byId.size||cards.some(card=>{const job=byId.get(card.dataset.jobCard);return !job||card.dataset.jobStatus!==jobDisplayStatus(job)||card.dataset.jobRun!==(job.run_id||'')}))return false;
+ if(cards.length!==byId.size||cards.some(card=>{const job=byId.get(card.dataset.jobCard);return !job||card.dataset.jobStatus!==jobDisplayStatus(job)||card.dataset.jobRun!==(job.run_id||'')||Number(card.dataset.dnpDecisions||0)!==(job.dnp_acquisitions?.length||0)}))return false;
  cards.forEach(card=>{
   const job=byId.get(card.dataset.jobCard),p=jobProgress(job),unknown=p===null&&!terminal(job);
   card.querySelector('[data-job-phase]').textContent=phaseTitle(job);
@@ -710,11 +1073,14 @@ function outcomePanel(entry,compact=false){
  const value=complete?outcomeValue(summary,metric):t('outcomeIncomplete');
  const sites=complete&&metric.available&&total?.available?' / '+metricValue(total):'';
  const label=summary.kind==='genotypes'?t('sitesWithGenotype'):metric.label;
- const outcome=`<span class="outcome-label"${metric.description?` title="${esc(metric.description)}"`: ''}>${esc(label)}</span><strong data-outcome-value>${value}${sites}</strong>`;
- if(compact)return `<div class="outcome-preview" data-outcome="${summary.kind}"><b>${esc(entryLabel(entry))}</b><span class="outcome-label">${esc(label)}</span><strong>${value}${sites}</strong>${bandKey?`<small>${t(summary.kind==='postnatal_cpi'?'logReferenceBand':'plotBand')} · ${t(bandKey)}</small>`:''}</div>`;
- const interval=bandKey?(summary.kind==='postnatal_cpi'? `[${esc(band.lower)}, ${esc(band.upper)}]` : `(${esc(band.lower)}, ${esc(band.upper)})`):'';
- const guideText=bandKey?`<div class="outcome-band" data-band="${esc(band.position)}"><span class="guide-scale" aria-hidden="true"><i></i><i></i><i></i></span><span><b>${t(summary.kind==='postnatal_cpi'?'logReferenceBand':'plotBand')}</b> · ${t(bandKey)} ${interval}</span></div>`:'';
- const guideNote=summary.kind==='prenatal_cpi'&&bandKey&&['at_lower','at_upper'].includes(band.position)?`<p class="help">${t('roundedBoundary')}</p>`:'';
+ const verdict=complete&&summary.conclusion;
+ const headline=verdict?`<strong class="outcome-verdict" data-cpi-verdict>${esc(verdict.title)}</strong>`:'';
+ const note=verdict?.explanation||summary.guide_note;
+ const verificationNote=note?`<small class="help">${esc(note)}</small>`:'';
+ const outcome=`${headline}<span class="outcome-label"${metric.description?` title="${esc(metric.description)}"`: ''}>${esc(label)}</span><strong data-outcome-value>${value}${sites}</strong>`;
+ if(compact)return `<div class="outcome-preview" data-outcome="${summary.kind}"><b>${esc(entryLabel(entry))}</b>${outcome}${verificationNote}</div>`;
+ const interval=bandKey?`[${esc(band.lower)}, ${esc(band.upper)}]`:'';
+ const guideText=bandKey?`<div class="outcome-band" data-band="${esc(band.position)}"><span class="guide-scale" aria-hidden="true"><i></i><i></i><i></i></span><span><b>${t('logReferenceBand')}</b> · ${t(bandKey)} ${interval}</span></div>`:'';
  const secondary=values.filter(item=>item.key!==metric.key&&item.key!=='site_count'&&
      !(summary.kind==='genotypes'&&['hom_ref','heterozygous','hom_alt'].includes(item.key)));
  if(summary.kind==='genotypes'){
@@ -722,23 +1088,27 @@ function outcomePanel(entry,compact=false){
   if(reads)secondary.push(reads);
  }
  return `<section class="outcome-panel" data-outcome="${summary.kind}" aria-label="${t('resultOverview')}">
-  <div class="outcome-main">${outcome}</div>${guideText}${guideNote}
+  <div class="outcome-main">${outcome}</div>${guideText}${verificationNote}
   ${complete&&secondary.length?`<dl class="outcome-support">${secondary.map(item=>`<div><dt>${esc(item.label)}</dt><dd>${outcomeValue(summary,item)}</dd></div>`).join('')}</dl>`:''}
  </section>`;
 }
 function reportButton(){return button(t('exportReport'),'choose-report',{},'','file')}
 function renderResultsSummary(){
  const groups=state.overview?.modules||[];
+ const hasCounts=groups.some(group=>group.module.endsWith('-call')&&group.entries?.length);
  const cards=groups.map(group=>{
-  const available=group.entries?.length||(group.files||[]).some(file=>['table','pdf'].includes(file.kind));
+  const entries=group.entries||[],warnings=group.warnings||[];
+  const available=entries.length||(!warnings.length&&(group.files||[]).some(file=>['table','pdf'].includes(file.kind)));
   const title=moduleName(group.module)+(group.module.endsWith('-call')?'':' · '+group.marker);
   const status=group.status==='pending'?(L.language==='it'?'In attesa':'Pending'):t(group.status||'planned');
-  const entries=group.entries||[], previews=entries.slice(0,3).map(entry=>outcomePanel(entry,true)).join('');
-  return `<article class="module-card"><div><h3>${esc(title)}</h3><p>${esc(status)}</p></div><div>${previews?'':`<span class="help">${t(available?'available':'noResults')}</span>`}${button(t(available?'openResults':'details'),'result-module',{module:group.module+'|'+group.marker},'primary small','arrow')}</div>${previews?`<div class="outcome-previews">${previews}${entries.length>3||group.summary_truncated?`<small>${t('moreResultsInModule')}</small>`:''}</div>`:''}</article>`;
+  const previews=entries.slice(0,3).map(entry=>outcomePanel(entry,true)).join('');
+  const more=previews&&(entries.length>3||group.summary_truncated)?`<small>${t('moreResultsInModule')}</small>`:'';
+  const notices=warnings.map(w=>notice(typeof w==='string'?w:w.message,'warning')).join('');
+  return `<article class="module-card"><div><h3>${esc(title)}</h3><p>${esc(status)}</p></div><div>${previews?'':`<span class="help">${t(available?'available':'noResults')}</span>`}${button(t(available?'openResults':'details'),'result-module',{module:group.module+'|'+group.marker},'primary small','arrow')}</div>${previews||notices?`<div class="outcome-previews">${notices}${previews}${more}</div>`:''}</article>`;
  }).join('');
  const missing=Object.keys(state.settings).filter(module=>!groups.some(group=>group.module===module));
  const additional=missing.map(module=>`<div class="section-title"><h3>${esc(moduleName(module))}</h3>${button(t('prepareAnalysis'),'prepare-module',{module},'small','plus')}</div>`).join('');
- return `<div class="section-title"><h2>${t('results')}</h2><div class="actions">${groups.some(group=>group.entries?.length)?reportButton():''}${button(t('downloadAll'),'export-run',{},'','download')}</div></div>${cards?`<div class="module-grid">${cards}</div>`:empty(t('noResults'))}${additional?`<details class="disclosure"><summary>${t('notRun')}</summary><div class="details-body">${additional}</div></details>`:''}${resultHelp()}`;
+ return `<div class="section-title"><h2>${t('results')}</h2><div class="actions">${hasCounts?button(t('fromPreviousCalls'),'choose-count-analysis',{},'small','plus'):''}${groups.some(group=>group.entries?.length)?reportButton():''}${button(t('downloadAll'),'export-run',{},'','download')}</div></div>${cards?`<div class="module-grid">${cards}</div>`:empty(t('noResults'))}${additional?`<details class="disclosure"><summary>${t('notRun')}</summary><div class="details-body">${additional}</div></details>`:''}${resultHelp()}`;
 }
 function shownColumns(table,all=false){if(all)return table.columns;const preferred=['chr','pos','pos1','pos2','REF','ALT','GT','N_REF','N_ALT','N_Other','contamination','Status','Paternity_Index','Mismatch','Child_support','GT_child','Genotype_combination','Paternity_status','CPI','Log10_CPI','log_CPI','Iteration','Min_child_reads','Through_min_child_reads','N_sites','Matching_sites','Mismatching_sites'];const selected=table.columns.filter(c=>preferred.includes(c.key));return selected.length?selected:table.columns.slice(0,8)}
 function rowLocus(row){
@@ -832,8 +1202,8 @@ function renderCurve(table){
 function renderFiles(files=state.files,includeCopies=false){const shown=files.filter(file=>includeCopies||file.canonical!==false),copies=includeCopies?[]:files.filter(file=>file.canonical===false);return `<div class="file-list">${shown.map(f=>`<article class="file-row"><span class="file-icon">${esc(f.kind==='table'?f.name.split('.').pop().toUpperCase():f.kind.toUpperCase())}</span><div><b>${esc(f.label||f.name)}</b><small>${esc([moduleName(f.module),f.marker,f.sample_label,f.family_label,f.analysis?choiceLabel(f.analysis):''].filter(Boolean).join(' · '))} · ${format(f.size_bytes/1024,1)} KB</small><details class="file-name"><summary>${t('fileName')}</summary>${esc(f.relative_path||f.name)}</details></div><div class="actions">${['table','pdf'].includes(f.kind)?button(t('open'),'open-file',{id:f.id},'small','file'):''}${button(t('download'),'export-file',{id:f.id},'small quiet','download')}</div></article>`).join('')||(copies.length?'':empty(t('noResults')))}</div>${copies.length?`<details class="disclosure"><summary>${L.language==='it'?'Copie di presentazione con i nomi dei campioni':'Presentation copies with sample names'} · ${copies.length}</summary><div class="details-body">${renderFiles(copies,true)}</div></details>`:''}`}
 function resultRowDetails(row,columns){const groups=[['',columns.filter(c=>!/_mother$|_father$|_child$/.test(c.key))],...[['mother','mother'],['father','father'],['child','child']].map(([key,label])=>[t(key==='child'&&Object.hasOwn(row,'Include_homozygous_child')?'presumedFetus':label),columns.filter(c=>c.key.endsWith('_'+key))])];return groups.filter(([,cols])=>cols.length).map(([name,cols])=>`${name?`<h3 class="section-gap">${name}</h3>`:''}<dl class="detail-values">${cols.map(c=>`<div><dt>${esc(c.label)}</dt><dd>${resultCell(row[c.key],c,true)}${number(row[c.key])!==null?`<small>${t('originalValue')}: ${esc(row[c.key])}</small>`:''}${c.description?`<small>${esc(c.description)}</small>`:''}</dd></div>`).join('')}</dl>`).join('')}
 function renderModule(){const group=currentGroup();if(!group)return empty(t('noResults'));const entry=currentEntry();return `<div class="toolbar">${select(t('markers'),'result-marker',(state.overview.modules||[]).filter(g=>g.module===group.module).map(g=>[g.module+'|'+g.marker,g.marker]),state.module,'data-result="module"')}${group.entries.length?select(group.module==='contamination'||group.module==='fetal-sex'||group.module.endsWith('-call')?t('sample'):t('family'),'result-entry',group.entries.map((e,i)=>[String(i),entryLabel(e)]),String(state.entry),'data-result="entry"'):''}${entry?reportButton():''}</div>${group.warnings?.map(w=>notice(typeof w==='string'?w:w.message,'warning')).join('')||''}${entry?`${outcomePanel(entry)||metrics(entry.metrics||[])}${genotypeBars(entry)}${entry.row?`<details class="disclosure"><summary>${t('summary')}</summary><div class="details-body">${resultRowDetails(entry.row,Object.keys(entry.row).map(key=>group.summary_columns?.[key]||{key,label:resultFieldLabel(key)}))}</div></details>`:''}${state.curves.map(renderCurve).join('')}${state.table?`<div class="section-title"><h3>${t('siteDetails')}</h3>${button(t('download'),'export-file',{id:state.table.file.id},'small','download')}</div><div class="toolbar"><input id="site-search" class="input stretch" aria-label="${t('search')}" placeholder="${t('siteSearch')}" data-search="table" value="${esc(state.tableSearch)}"><label class="check-row"><input type="checkbox" data-field="allColumns" ${state.allColumns?'checked':''}><span>${t('allColumns')}</span></label></div>${tableView(state.table)}`:''}${group.matrix_file_ids?.length?`<details class="disclosure"><summary>${L.language==='it'?'Confronta i genotipi dei campioni':'Compare sample genotypes'}</summary><div class="details-body">${group.matrix_file_ids.map(id=>button(t('open'),'open-file',{id},'small','file')).join('')}</div></details>`:''}`:empty(t('noResults'))}<details class="disclosure"><summary>${t('originals')}</summary><div class="details-body">${renderFiles(group.files||[])}</div></details>${resultHelp()}`}
-function resultFieldLabel(key){const fieldMap={Pair:['Coppia','Pair'],Trio:['Trio','Trio'],Marker_type:[t('markers'),t('markers')],Analysis:[t('phaseSelection'),t('phaseSelection')],CPI:['Indice di paternità combinato','Combined Paternity Index'],Log10_CPI:['log₁₀(CPI)','log₁₀(CPI)'],CPI_medianFF:['log₁₀(CPI) alla soglia mediana di letture fetali','log₁₀(CPI) at the median fetal read threshold'],Median_fetal_fraction_percent:['Frazione fetale mediana (%)','Median fetal fraction (%)'],Median_fetal_fraction_raw:['Frazione fetale mediana (proporzione)','Median fetal fraction (proportion)'],N_sites_mother:['Siti informativi materni','Maternal informative sites'],N_sites_father:['Siti paterni candidati','Paternal candidate sites'],paternal_used_at_median:['Siti paterni usati per il CPI alla soglia mediana','Paternal sites used for CPI at the median threshold'],Min_logCPI:['Minimo log₁₀(CPI)','Minimum log₁₀(CPI)'],Max_logCPI:['Massimo log₁₀(CPI)','Maximum log₁₀(CPI)'],Mean_logCPI:['Media log₁₀(CPI)','Mean log₁₀(CPI)'],Median_logCPI:['Mediana log₁₀(CPI)','Median log₁₀(CPI)'],Error_constant:['Probabilità di errore','Error probability'],Min_fetal_reads:[L.field('min_fetal_reads'),L.field('min_fetal_reads')],Min_child_reads:[L.field('min_child_reads'),L.field('min_child_reads')],N_sites:['Siti inclusi','Included sites'],N_heterozygous_child_sites:['Siti con figlio eterozigote','Heterozygous child sites'],N_homozygous_child:['Siti con figlio omozigote','Homozygous child sites'],Matching_sites:['Siti compatibili con il padre','Sites matching the father'],Mismatching_sites:['Siti incompatibili con il padre','Sites mismatching the father'],individuo:[t('sample'),t('sample')],informative_sites:['Siti informativi','Informative sites'],mean_contamination:['Contaminazione media (proporzione)','Mean contamination (proportion)'],sd_contamination:['Deviazione standard (proporzione)','Standard deviation (proportion)'],Cutoff:['Pannello di selezione','Selection panel']};return fieldMap[key]?.[L.language==='en'?1:0]||L.field(key)}
-function renderRun(){const run=state.run,groups=state.overview?.modules||[];let content='';if(state.runTab==='results'){content=`<div class="module-tabs" role="tablist"><button role="tab" aria-selected="${!state.module}" class="${!state.module?'active':''}" data-action="result-module" data-module="">${t('summary')}</button>${[...new Set(groups.map(g=>g.module))].map(module=>`<button role="tab" aria-selected="${currentGroup()?.module===module}" class="${currentGroup()?.module===module?'active':''}" data-action="result-module" data-module="${esc(groups.find(g=>g.module===module).module+'|'+groups.find(g=>g.module===module).marker)}">${module.endsWith('-call')?module.startsWith('dnp')?'DNP':'SNP':moduleName(module)}</button>`).join('')}<button role="tab" aria-selected="${state.module==='files'}" class="${state.module==='files'?'active':''}" data-action="result-module" data-module="files">${t('files')}</button></div><div class="results-body">${state.module==='files'?`<div class="section-title"><h2>${t('files')}</h2>${button(t('downloadAll'),'export-run',{},'','download')}</div>`+renderFiles():state.module?renderModule():renderResultsSummary()}</div>`}else if(state.runTab==='samples'){content=`<div class="table-scroll"><table class="table"><thead><tr><th>${t('sampleName')}</th><th>${t('sampleFile')}</th></tr></thead><tbody>${run.samples.map(s=>`<tr><td>${esc(s.label||s.id)}</td><td>${esc(s.filename)}<details class="file-name"><summary>${t('details')}</summary>${esc(s.path||'')}</details></td></tr>`).join('')}</tbody></table></div>`}else if(state.runTab==='parameters'){content=renderArchivedSettings(run)}else{content=`<div class="panel-body"><dl class="review-list"><dt>${t('status')}</dt><dd>${runBadge(run)}</dd><dt>${t('date')}</dt><dd>${date(run.started_at)} → ${date(run.finished_at)}</dd><dt>${t('applicationVersion')}</dt><dd>${esc(run.version||'—')}</dd></dl>${run.error?notice(typeof run.error==='string'?run.error:run.error.message||JSON.stringify(run.error),'error'):''}${(run.warnings||[]).map(w=>notice(w.message||w.reason||JSON.stringify(w),'warning')).join('')}<details class="disclosure"><summary>${t('files')}</summary><div class="details-body">${renderFiles(state.files.filter(f=>!f.module))}</div></details></div>`}return heading(run.name||run.id,'',button(t('rerun'),'reuse-run',{},'','play')+button(t('openRunDirectory'),'open-run-directory',{id:run.id},'','archive')+button(t('exportDiagnostics'),'export-diagnostics',{id:run.id},'','download')+(run.has_igv_inputs?button(t('viewInIgv'),'run-igv',{},'','igv'):'')+(run.can_remove===true?button(t('removeFromList'),'remove-run',{id:run.id},'quiet','close'):''),t('archive'))+`<div class="meta-row"><span>${date(run.started_at)}</span><span>${esc(run.markers.join(' / '))}</span><span>${runSampleCount(run)} ${t(runSampleCount(run)===1?'sample':'samples').toLowerCase()}</span>${badge(run.status)}</div>${run.status!=='succeeded'?notice(t('partialResults'),'warning'):''}${run.status_note?notice(run.status_note,'warning'):''}<section class="panel section-gap"><div class="tabs" role="tablist">${[['results','results'],['samples','samples'],['parameters','usedSettings'],['provenance','provenance']].map(([value,key])=>`<button class="tab ${state.runTab===value?'active':''}" role="tab" aria-selected="${state.runTab===value}" data-action="run-tab" data-tab="${value}">${t(key)}</button>`).join('')}</div>${content}</section><div class="section-title"><div><h3>${t('newFromSettings')}</h3><p class="help">${t('rerunHelp')}</p></div>${button(t('rerun'),'reuse-run',{},'','play')}</div>`}
+function resultFieldLabel(key){const fieldMap={Pair:['Coppia','Pair'],Trio:['Trio','Trio'],Marker_type:[t('markers'),t('markers')],Analysis:[t('phaseSelection'),t('phaseSelection')],CPI:['Indice di paternità combinato','Combined Paternity Index'],Log10_CPI:['log₁₀(CPI)','log₁₀(CPI)'],Log10_CPI_medianFF:['log₁₀(CPI) alla soglia mediana, prima dell’arrotondamento','log₁₀(CPI) at the median threshold, before rounding'],CPI_medianFF:['log₁₀(CPI) alla soglia mediana di letture fetali','log₁₀(CPI) at the median fetal read threshold'],Median_fetal_fraction_percent:['Frazione fetale mediana (%)','Median fetal fraction (%)'],Median_fetal_fraction_raw:['Frazione fetale mediana (proporzione)','Median fetal fraction (proportion)'],N_sites_mother:['Siti informativi materni','Maternal informative sites'],N_sites_father:['Siti paterni candidati','Paternal candidate sites'],paternal_used_at_median:['Siti paterni usati per il CPI alla soglia mediana','Paternal sites used for CPI at the median threshold'],Min_logCPI:['Minimo log₁₀(CPI)','Minimum log₁₀(CPI)'],Max_logCPI:['Massimo log₁₀(CPI)','Maximum log₁₀(CPI)'],Mean_logCPI:['Media log₁₀(CPI)','Mean log₁₀(CPI)'],Median_logCPI:['Mediana log₁₀(CPI)','Median log₁₀(CPI)'],Error_constant:['Probabilità di errore','Error probability'],Min_fetal_reads:[L.field('min_fetal_reads'),L.field('min_fetal_reads')],Min_child_reads:[L.field('min_child_reads'),L.field('min_child_reads')],N_sites:['Siti inclusi','Included sites'],N_heterozygous_child_sites:['Siti con figlio eterozigote','Heterozygous child sites'],N_homozygous_child:['Siti con figlio omozigote','Homozygous child sites'],Matching_sites:['Siti compatibili con il padre','Sites matching the father'],Mismatching_sites:['Siti incompatibili con il padre','Sites mismatching the father'],individuo:[t('sample'),t('sample')],informative_sites:['Siti informativi','Informative sites'],mean_contamination:['Contaminazione media (proporzione)','Mean contamination (proportion)'],sd_contamination:['Deviazione standard (proporzione)','Standard deviation (proportion)'],Cutoff:['Pannello di selezione','Selection panel']};return fieldMap[key]?.[L.language==='en'?1:0]||L.field(key)}
+function renderRun(){const run=state.run,groups=state.overview?.modules||[];let content='';if(state.runTab==='results'){content=`<div class="module-tabs" role="tablist"><button role="tab" aria-selected="${!state.module}" class="${!state.module?'active':''}" data-action="result-module" data-module="">${t('summary')}</button>${[...new Set(groups.map(g=>g.module))].map(module=>`<button role="tab" aria-selected="${currentGroup()?.module===module}" class="${currentGroup()?.module===module?'active':''}" data-action="result-module" data-module="${esc(groups.find(g=>g.module===module).module+'|'+groups.find(g=>g.module===module).marker)}">${module.endsWith('-call')?module.startsWith('dnp')?'DNP':'SNP':moduleName(module)}</button>`).join('')}<button role="tab" aria-selected="${state.module==='files'}" class="${state.module==='files'?'active':''}" data-action="result-module" data-module="files">${t('files')}</button></div><div class="results-body">${state.module==='files'?`<div class="section-title"><h2>${t('files')}</h2>${button(t('downloadAll'),'export-run',{},'','download')}</div>`+renderFiles():state.module?renderModule():renderResultsSummary()}</div>`}else if(state.runTab==='samples'){content=`<div class="table-scroll"><table class="table"><thead><tr><th>${t('sampleName')}</th><th>${t('sampleFile')}</th></tr></thead><tbody>${run.samples.map(s=>`<tr><td>${esc(s.label||s.id)}</td><td>${esc(s.filename)}<details class="file-name"><summary>${t('details')}</summary>${esc(s.path||'')}</details></td></tr>`).join('')}</tbody></table></div>`}else if(state.runTab==='parameters'){content=renderArchivedSettings(run)}else{content=`<div class="panel-body"><dl class="review-list"><dt>${t('status')}</dt><dd>${runBadge(run)}</dd><dt>${t('date')}</dt><dd>${date(run.started_at)} → ${date(run.finished_at)}</dd><dt>${t('applicationVersion')}</dt><dd>${esc(run.version||'—')}</dd></dl>${experimentErrorMarkup(run)}${(run.warnings||[]).filter(w=>w.code!=='archive.integrity').map(w=>notice(w.message||w.reason||JSON.stringify(w),'warning')).join('')}<details class="disclosure"><summary>${t('files')}</summary><div class="details-body">${renderFiles(state.files.filter(f=>!f.module))}</div></details></div>`}return heading(run.name||run.id,'',button(t('rerun'),'reuse-run',{},'','play')+button(t('openRunDirectory'),'open-run-directory',{id:run.id},'','archive')+button(t('exportDiagnostics'),'export-diagnostics',{id:run.id},'','download')+(run.has_igv_inputs?button(t('viewInIgv'),'run-igv',{},'','igv'):'')+(run.can_remove===true?button(t('removeFromList'),'remove-run',{id:run.id},'quiet','close'):''),t('archive'))+`<div class="meta-row"><span>${date(run.started_at)}</span><span>${esc(run.markers.join(' / '))}</span><span>${runSampleCount(run)} ${t(runSampleCount(run)===1?'sample':'samples').toLowerCase()}</span>${badge(run.status)}</div>${run.status!=='succeeded'?notice(t('partialResults'),'warning'):''}${run.status_note?notice(run.status_note,'warning'):''}${(run.warnings||[]).filter(w=>w.code==='archive.integrity').map(w=>notice(w.message,w.pending?'info':'error')).join('')}${dnpAcquisitionMarkup(run.dnp_acquisitions,true,run.dnp_worker_reductions)}<section class="panel section-gap"><div class="tabs" role="tablist">${[['results','results'],['samples','samples'],['parameters','usedSettings'],['provenance','provenance']].map(([value,key])=>`<button class="tab ${state.runTab===value?'active':''}" role="tab" aria-selected="${state.runTab===value}" data-action="run-tab" data-tab="${value}">${t(key)}</button>`).join('')}</div>${content}</section><div class="section-title"><div><h3>${t('newFromSettings')}</h3><p class="help">${t('rerunHelp')}</p></div>${button(t('rerun'),'reuse-run',{},'','play')}</div>`}
 function archivedFlagNames(value){
  if(!Number.isSafeInteger(Number(value))||Number(value)<0)return displayValue(value);
  const flags=[[1,'Letture appaiate','Paired reads'],[2,'Coppie corrette','Proper pairs'],[4,'Non allineate','Unmapped'],[8,'Compagno non allineato','Unmapped mate'],[16,'Filamento inverso','Reverse strand'],[32,'Compagno sul filamento inverso','Mate on reverse strand'],[64,'Prima lettura della coppia','First read in pair'],[128,'Seconda lettura della coppia','Second read in pair'],[256,'Allineamenti secondari','Secondary alignments'],[512,'Controllo qualità non superato','Failed quality control'],[1024,'Duplicati','Duplicates'],[2048,'Allineamenti supplementari','Supplementary alignments']];
@@ -855,13 +1225,18 @@ function renderArchivedSettings(run){
   }).join('');
   return `<details class="disclosure" open><summary>${esc(label)}</summary><div class="details-body"><dl class="detail-values">${parameters}</dl>${constants?`<details class="disclosure"><summary>${t('constants')} · ${t('readOnly')}</summary><div class="details-body">${constants}</div></details>`:''}</div></details>`
  }).join('');
- const executionLabels={input_hashes:'hashes',cpus:'cpuLimit',memory_mb:'memoryLimit',pids_limit:'processLimit',performance_diagnostics:'diagnostics',execution_mode:'mode',max_workers:'maxWorkers',dnp_block_mib:'blockSize',dnp_block_loci:'blockLoci'};
+ const executionLabels={input_hashes:'hashes',cpus:'cpuLimit',memory_mb:'memoryLimit',pids_limit:'processLimit',performance_diagnostics:'diagnostics',execution_mode:'mode',max_workers:'maxWorkers',dnp_block_mib:'blockSize',dnp_block_loci:'blockLoci',dnp_pileup_workers:'dnpPileupWorkers',dnp_r_workers:'dnpRWorkers'};
  const execution=Object.entries(run.execution||{}).filter(([key])=>!key.startsWith('dnp_block_')||(run.modules||[]).includes('dnp-call')).map(([key,value])=>{
   const label=executionLabels[key]?t(executionLabels[key]):L.field(key),rendered=value===null?t('automatic'):value==='auto'?t('automatic'):value==='serial'?t('serial'):key==='input_hashes'&&value==='full'?t('fullHashes'):displayValue(value);
   return `<div><dt>${esc(label)}</dt><dd>${esc(rendered)}</dd></div>`
  }).join('');
  const provenance=L.language==='it'?'Valori registrati per questo esperimento, conservati in sola lettura.':'Recorded values for this experiment, preserved as read only.';
- return `<div class="panel-body"><p class="help">${provenance}</p>${sections}${execution?`<details class="disclosure"><summary>${t('execution')} · ${t('readOnly')}</summary><div class="details-body"><dl class="detail-values">${execution}</dl></div></details>`:''}${!sections&&!execution?empty(t('noResults')):''}</div>`
+ const reviewTargets=Object.entries(run.locus_reviews||{}).flatMap(([step,reviews])=>Object.keys(reviews).map(sample=>{
+  const analysis=run.steps.find(s=>s.id===step),row=run.samples.find(s=>s.id===sample);
+  return {step,sample,module:analysis?.module||step,marker:analysis?.marker,biological_id:row?.biological_id||sample,
+   name:row?.filename,regions:[],families:[]};
+ }));
+ return reviewSelections(run.locus_reviews,reviewTargets)+`<div class="panel-body"><p class="help">${provenance}</p><div class="actions">${button(t('phaseResources'),'phase-resources',{},'small','info')}</div>${sections}${execution?`<details class="disclosure"><summary>${t('execution')} · ${t('readOnly')}</summary><div class="details-body"><dl class="detail-values">${execution}</dl></div></details>`:''}${!sections&&!execution?empty(t('noResults')):''}</div>`
 }
 function math(expr,label){return `<div class="formula"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block" aria-label="${esc(label)}"><mrow>${expr}</mrow></math></div>`}
 const mn=v=>`<mn>${v}</mn>`,mi=v=>`<mi>${v}</mi>`,mo=v=>`<mo>${esc(v)}</mo>`,sub=(v,s)=>`<msub>${mi(v)}<mtext>${s}</mtext></msub>`,frac=(a,b)=>`<mfrac><mrow>${a}</mrow><mrow>${b}</mrow></mfrac>`,power=(a,b)=>`<msup><mrow>${a}</mrow><mrow>${b}</mrow></msup>`,par=s=>mo('(')+s+mo(')');
@@ -889,10 +1264,21 @@ function constantValue(module,key,entry){const nr=sub('n','REF'),na=sub('n','ALT
   return math(expr,label)+(legend?`<p class="help">${esc(t(legend))}</p>`:'')
  }
  const meanings={one_site_sd:[t('notAvailable'),t('notAvailable')],likelihood_log_base:['Logaritmo naturale (base e)','Natural logarithm (base e)'],indel_policy:['Escludi le osservazioni con inserzioni o delezioni in una posizione della finestra.','Discard observations with an insertion or deletion at any position in the window.'],maternal_selection:['Siti con madre omozigote','Sites with a homozygous mother'],curve_threshold_semantics:['Supporto dell’allele paterno obbligato dopo il filtro iniziale degli alleli del figlio.','Obligatory paternal allele support after the initial child genotype support filter.'],likelihood_quality:module==='dnp-call'?['Media aritmetica delle qualità Phred delle due basi centrali','Arithmetic mean of the two central Phred qualities']:['Qualità Phred della base SNP centrale','Phred quality of the central SNP base']};return `<div class="readonly-value">${esc(meanings[key]?.[L.language==='en'?1:0]??displayValue(entry.value))}</div>`}
-function constantDescription(key,entry){if(key==='missing_result'&&entry.value==='NA')return t('missingResultHelp');if(key==='population_frequencies')return t('frequencyDomain');if(L.language!=='en')return entry.description||'';return {classification_rule:'All three ratios must satisfy the criteria for the same classification. Missing ratios or conflicting criteria give an undetermined result.',het_het_pi:'For a heterozygous mother and child, PI equals 1 when the two population frequencies sum to 1.',ploidy:'Diploid model; changing ploidy requires a different scientific model.',allele_alphabet:'Alleles supported by this model.',phred_offset:'Phred+33 quality encoding, not a quality threshold.',phred_error_probability:'Definition of the conversion from Phred quality to error probability.',genotypes:'Diploid states in the biallelic model.',likelihood_log_base:'Likelihoods are sums of natural logarithms, not normalized probabilities.',other_filter_comparison:'Comparison used at the other-read threshold.',indel_policy:'Applies to the complete observation window.',window_bases:'The site plus one flanking base on each side.',count_ratio:'REF fraction among REF and ALT observations only.',likelihood_quality:'Flanking bases determine whether a complete window exists.',likelihood_formula:'The called genotype maximizes the likelihood of REF and ALT observations.',other_fraction_denominator:'All REF, ALT and other observations.',site_contamination:'Unexpected reads divided by REF and ALT reads at each informative site.',sample_contamination:'Arithmetic mean of retained per-site contamination estimates.',one_site_sd:'Sample standard deviation is undefined with a single informative site.',heterozygous_transmission:'Mendelian transmission from a heterozygous father.',homozygous_transmission:'Mendelian transmission from a homozygous father.',log_cpi_base:'Base of the logarithm reported for the Combined Paternity Index.',pi_formula:'Paternal transmission probability, or the mismatch error probability, divided by the population frequency of the obligatory allele.',fetal_fraction_formula:'Median of twice the fetal read fraction at informative sites.',maternal_selection:'The postnatal model selects homozygous maternal sites.',curve_threshold_semantics:'The curve threshold is evaluated after the initial support filter.'}[key]||''}
+function constantDescription(key,entry){if(key==='missing_result'&&entry.value==='NA')return t('missingResultHelp');if(key==='population_frequencies')return t('frequencyDomain');if(L.language!=='en')return entry.description||'';return {classification_rule:'Classification thresholds apply to autosomal DNPs, X DNPs and Y SNPs. Other combinations report counts and ratios pending validation.',het_het_pi:'For a heterozygous mother and child, PI equals 1 when the two population frequencies sum to 1.',ploidy:'Diploid model; changing ploidy requires a different scientific model.',allele_alphabet:'Alleles supported by this model.',phred_offset:'Phred+33 quality encoding, not a quality threshold.',phred_error_probability:'Definition of the conversion from Phred quality to error probability.',genotypes:'Diploid states in the biallelic model.',likelihood_log_base:'Likelihoods are sums of natural logarithms, not normalized probabilities.',other_filter_comparison:'Comparison used at the other-read threshold.',indel_policy:'Applies to the complete observation window.',window_bases:'The site plus one flanking base on each side.',count_ratio:'REF fraction among REF and ALT observations only.',likelihood_quality:'Flanking bases determine whether a complete window exists.',likelihood_formula:'The called genotype maximizes the likelihood of REF and ALT observations.',other_fraction_denominator:'All REF, ALT and other observations.',site_contamination:'Unexpected reads divided by REF and ALT reads at each informative site.',sample_contamination:'Arithmetic mean of retained per-site contamination estimates.',one_site_sd:'Sample standard deviation is undefined with a single informative site.',heterozygous_transmission:'Mendelian transmission from a heterozygous father.',homozygous_transmission:'Mendelian transmission from a homozygous father.',log_cpi_base:'Base of the logarithm reported for the Combined Paternity Index.',pi_formula:'Paternal transmission probability, or the mismatch error probability, divided by the population frequency of the obligatory allele.',fetal_fraction_formula:'Median of twice the fetal read fraction at informative sites.',maternal_selection:'The postnatal model selects homozygous maternal sites.',curve_threshold_semantics:'The curve threshold is evaluated after the initial support filter.'}[key]||''}
 function renderCatalog(){const modules=Object.keys(state.settings).filter(m=>state.catalogModule==='all'||state.catalogModule===m);return heading(t('catalog'),state.catalogDefaults?t('preferencesHelp'):'',state.catalogDefaults?button(t('savePreferences'),'save-preferences',{},'primary','check'):'')+`<section class="panel"><div class="panel-body"><div class="toolbar"><input id="catalog-search" class="input stretch" placeholder="${t('parameterSearch')}" aria-label="${t('search')}" value="${esc(state.catalogSearch)}" data-search="catalog">${select(t('analysis'),'catalog-module',[['all',t('all')],...Object.keys(state.settings).map(m=>[m,moduleName(m)])],state.catalogModule,'data-field="catalogModule"')}${select(t('catalog'),'catalog-type',[['parameters',t('parameters')],['constants',t('constants')]],state.catalogType,'data-field="catalogType"')}</div>${modules.map(m=>{const content=state.catalogType==='parameters'?parameterRows(m,state.catalogDefaults?'defaults':'draft',!state.catalogDefaults,true):Object.entries(state.settings[m].constants).filter(([key,p])=>[constantLabel(key,p),constantDescription(key,p)].join(' ').toLowerCase().includes(state.catalogSearch.toLowerCase())).map(([key,p])=>`<div class="parameter-row"><div><h3>${esc(constantLabel(key,p))}</h3><p>${esc(constantDescription(key,p))}</p>${constantValue(m,key,p)}</div><div><span class="badge neutral">${t(key==='population_frequencies'?'inputConstraint':'readOnly')}</span></div></div>`).join('');return content?`<section class="parameter-group"><h2>${moduleName(m)}</h2>${content}</section>`:''}).join('')}</div></section>`}
-function renderPreferences(){const p=state.preferences;return heading(t('settings'),t('preferencesHelp'),button(t('savePreferences'),'save-preferences',{},'primary','check'))+`<div class="grid two-columns"><section class="panel"><div class="panel-header"><h2>${t('dataDirectory')}</h2></div><div class="panel-body">${fileField(t('dataDirectory'),'preference.data_dir',p.data_dir||state.boot.layout.data_dir,'directory')}<div class="section-gap">${fileField(t('runsDirectory'),'preference.runs_dir',p.runs_dir||state.boot.layout.runs_dir,'directory')}</div><div class="divider"></div><h3>${t('scientificDefaults')}</h3>${select(t('defaultProfile'),'default-profile',profileOptions(p),p.default_profile||'','data-preference="default_profile"')}<p class="help">${t('profileLocation')}</p><div class="actions section-gap">${button(t('editDefaults'),'edit-defaults',{},'','catalog')}</div></div></section><section class="panel"><div class="panel-header"><h2>${t('updates')}</h2></div><div class="panel-body">${select(t('updateChannel'),'update-channel',[['stable',t('stable')],['testing',t('testing')]],p.update_channel,'data-preference="update_channel"')}<label class="check-row section-gap"><input type="checkbox" data-preference="check_updates_on_startup" ${p.check_updates_on_startup?'checked':''}><span>${t('checkStartup')}</span></label><div class="divider"></div><div class="settings-row"><div><b>${t('motion')}</b><p>${t('motionHelp')}</p></div><input aria-label="${t('motion')}" type="checkbox" data-field="motion" ${state.motion?'checked':''}></div></div></section></div><section class="panel section-gap"><div class="panel-header"><h2>${t('execution')}</h2></div><div class="panel-body">${executionFields(p.execution||{},'defaults')}</div></section>`}
-function renderResources(){const s=state.environment||{},runtime=s.runtime||{};const rows=[[L.language==='it'?'Computer':'Computer',s.host],[L.language==='it'?'Ambiente · configurazione salvata':'Environment · saved configuration',runtime.configured],[L.language==='it'?'Ambiente · risorse effettive':'Environment · effective resources',runtime.effective],[L.language==='it'?'Limiti delle analisi':'Analysis limits',s.container]];return `<table class="table"><thead><tr><th>${t('environment')}</th><th>CPU</th><th>RAM · MiB</th></tr></thead><tbody>${rows.map(([label,v])=>`<tr><td>${esc(label)}</td><td>${format(v?.cpus,2)}</td><td>${format(v?.memory_mib,0)}</td></tr>`).join('')}</tbody></table>${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}${s.backend==='wsl'?notice(L.language==='it'?'RAM e CPU di WSL2 sono condivise con tutte le distribuzioni WSL2 dell’utente.':'WSL2 memory and CPU limits are shared by all WSL2 distributions for this user.','warning'):''}${['wsl','lima'].includes(s.backend)?`<div class="form-row">${input(t('memoryLimit'),'runtime-memory',state.runtimeMemory??runtime.configured?.memory_mib??'','type="number" min="128" data-field="runtimeMemory"')}${input(t('cpuLimit'),'runtime-cpus',state.runtimeCpus??runtime.configured?.cpus??'','type="number" min="1" data-field="runtimeCpus"')}</div>${button(t('previewResources'),'preview-resources',{},'','settings')}`:''}`}
+function renderDefaultResourceEditor(showSave=false){
+ const save=showSave?button(t('savePreferences'),'save-preferences',{},'primary','check'):'';
+ return `<section class="panel section-gap"><div class="panel-header"><h2>${t('execution')}</h2>${save}</div><div class="panel-body">${executionFields(state.preferences.execution,'defaults')}</div></section>`;
+}
+function renderPreferences(){const p=state.preferences;return heading(t('settings'),t('preferencesHelp'),button(t('savePreferences'),'save-preferences',{},'primary','check'))+`<div class="grid two-columns"><section class="panel"><div class="panel-header"><h2>${t('dataDirectory')}</h2></div><div class="panel-body">${fileField(t('dataDirectory'),'preference.data_dir',p.data_dir||state.boot.layout.data_dir,'directory')}<div class="section-gap">${fileField(t('runsDirectory'),'preference.runs_dir',p.runs_dir||state.boot.layout.runs_dir,'directory')}</div><div class="divider"></div><h3>${t('scientificDefaults')}</h3>${select(t('defaultProfile'),'default-profile',profileOptions(p),p.default_profile||'','data-preference="default_profile"')}<p class="help">${t('profileLocation')}</p><div class="actions section-gap">${button(t('editDefaults'),'edit-defaults',{},'','catalog')}</div></div></section><section class="panel"><div class="panel-header"><h2>${t('updates')}</h2></div><div class="panel-body">${select(t('updateChannel'),'update-channel',[['stable',t('stable')],['testing',t('testing')]],p.update_channel,'data-preference="update_channel"')}<label class="check-row section-gap"><input type="checkbox" data-preference="check_updates_on_startup" ${p.check_updates_on_startup?'checked':''}><span>${t('checkStartup')}</span></label><div class="divider"></div><div class="settings-row"><div><b>${t('motion')}</b><p>${t('motionHelp')}</p></div><input aria-label="${t('motion')}" type="checkbox" data-field="motion" ${state.motion?'checked':''}></div></div></section></div>${renderDefaultResourceEditor()}`}
+function renderResources(){
+ const s=state.environment||{},runtime=s.runtime||{},virtual=['wsl','lima'].includes(s.backend),italian=L.language==='it';
+ const rows=[['Computer',s.host],[italian?'Ambiente · configurazione salvata':'Environment · saved configuration',runtime.configured],
+  [italian?'Ambiente · risorse effettive':'Environment · effective resources',runtime.effective]];
+ if(virtual&&s.suggested?.cpus>0&&s.suggested?.memory_mib>0)rows.push([italian?'Allocazione suggerita per la VM':'Suggested VM allocation',s.suggested]);
+ rows.push([italian?'Profilo automatico delle analisi':'Automatic analysis profile',{cpus:s.automatic_analysis_budget?.cpu_limit,memory_mib:s.automatic_analysis_budget?.memory_capacity_mib}],
+  [italian?'Limiti personalizzati delle analisi':'Custom analysis limits',s.container]);
+ return `<table class="table"><thead><tr><th>${t('environment')}</th><th>CPU</th><th>RAM · MiB</th></tr></thead><tbody>${rows.map(([label,v])=>`<tr><td>${esc(label)}</td><td>${format(v?.cpus,2)}</td><td>${format(v?.memory_mib,0)}</td></tr>`).join('')}</tbody></table>${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}${s.backend==='wsl'?notice(L.language==='it'?'RAM e CPU di WSL2 sono condivise con tutte le distribuzioni WSL2 dell’utente.':'WSL2 memory and CPU limits are shared by all WSL2 distributions for this user.','warning'):''}${virtual?`<details class="disclosure"><summary>${esc(L.language==='it'?'Modifica i limiti dell’ambiente virtuale':'Edit virtual environment limits')}</summary><div class="details-body"><div class="form-row">${input(t('memoryLimit'),'runtime-memory',state.runtimeMemory??runtime.configured?.memory_mib??runtime.effective?.memory_mib??'','type="number" min="128" data-field="runtimeMemory"')}${input(t('cpuLimit'),'runtime-cpus',state.runtimeCpus??runtime.configured?.cpus??runtime.effective?.cpus??'','type="number" min="1" data-field="runtimeCpus"')}</div>${button(t('previewResources'),'preview-resources',{},'','settings')}</div></details>`:''}`}
 function renderInstallation(){const s=state.installation;if(!s)return '';const items=[...(s.runtimes||[]),...(s.cache||[])];return `<details class="disclosure"><summary>${L.language==='it'?'Installazione e spazio':'Installation and storage'}</summary><div class="details-body">${items.map(item=>`<div class="settings-row"><div><b>${esc(item.name)}</b><p>${format(item.size_bytes/1024/1024,1)} MiB · ${esc(item.reason||'')}</p><p class="path">${esc(item.path)}</p></div>${item.removable?button(t('remove'),'maintain',{operation:'cleanup',target:item.id},'danger small'):''}</div>`).join('')}${s.recovery?.reason?`<p class="help section-gap">${esc(s.recovery.reason)}</p>`:''}${s.recovery?.recoverable?button(L.language==='it'?'Ripara / riprendi preparazione':'Repair / resume setup','maintain',{operation:'recover',target:s.recovery.id},'','settings'):''}${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}</div></details>`}
 function renderUpdate(){
  const u=state.update, check=button(t('checkUpdates'),'check-updates',{},'','activity');
@@ -919,8 +1305,7 @@ function renderExamples(){
   ${demoExpectedResults()}
   <p class="section-gap">${t('sampleDatasetHelp')}</p>${button(t('saveExampleData'),'save-example-data',{},'','download')}</div></section>`;
 }
-function renderEnvironment(){return heading(t('environment'),t('environmentHelp'),button(t('checkEnvironment'),'check-environment',{},'primary','check')+button(t('exportDiagnostics'),'export-diagnostics',{},'','download'))+`<section class="panel"><div class="panel-header"><h2>${t('resourceSettings')}</h2>${button(t('reload'),'load-resources',{},'small','activity')}</div><div class="panel-body">${state.environment?renderResources():empty(t('loading'))}</div></section>${state.environmentCheck?`<div class="section-gap">${notice(L.language==='it'?'Verifica dell’ambiente completata.':'Environment check completed.')}<details class="disclosure"><summary>${t('logs')}</summary><div class="details-body"><pre class="job-log">${esc(state.environmentCheck.logs.join('\n'))}</pre></div></details></div>`:''}${renderUpdate()}${renderInstallation()}${renderExamples()}<section class="panel section-gap"><div class="panel-body"><h2>${t('helpTitle')}</h2><p class="section-gap">${t('helpText')}</p></div></section>`}
-function trackIndexFilter(path){return /\.bam$/i.test(path||'')?'bai':/\.cram$/i.test(path||'')?'crai':'tabix'}
+function renderEnvironment(){return heading(t('environment'),t('environmentHelp'),button(t('checkEnvironment'),'check-environment',{},'primary','check')+button(t('exportDiagnostics'),'export-diagnostics',{},'','download'))+`<section class="panel"><div class="panel-header"><h2>${t('resourceSettings')}</h2>${button(t('reload'),'load-resources',{},'small','activity')}</div><div class="panel-body">${state.environment?renderResources():empty(t('loading'))}</div></section>${renderDefaultResourceEditor(true)}${state.environmentCheck?`<div class="section-gap">${notice(L.language==='it'?'Verifica dell’ambiente completata.':'Environment check completed.')}<details class="disclosure"><summary>${t('logs')}</summary><div class="details-body"><pre class="job-log">${esc(state.environmentCheck.logs.join('\n'))}</pre></div></details></div>`:''}${renderUpdate()}${renderInstallation()}${renderExamples()}<section class="panel section-gap"><div class="panel-body"><h2>${t('helpTitle')}</h2><p class="section-gap">${t('helpText')}</p></div></section>`}
 function renderIgvNavigation(){
  const v=state.igv,n=v.navigation||{},disabled=v.loaded?'':'disabled',chromosomes=n.chromosomes||v.chromosomes||[];
  const controls=`<div class="igv-navigation-row">${select(t('chromosome'),'igv-chromosome',[['all',t('wholeGenome')],...chromosomes.filter(c=>c.name!=='all').map(c=>[c.name,c.name])],n.chromosome||'all',`data-field="igvChromosome" ${disabled}`)}<div class="field igv-region-field"><label for="igv-locus">${t('region')}</label><div class="file-field"><input id="igv-locus" class="input" value="${esc(v.locus||'all')}" placeholder="${esc(t('regionExample'))}" data-field="igvLocus" ${disabled}><button class="button" data-action="igv-search" ${disabled}>${icon('arrow')}${t('goRegion')}</button></div></div></div><div class="igv-navigation-actions"><div class="actions"><button class="button small" data-action="igv-back" ${v.loaded&&n.canBack?'':'disabled'}>${icon('back')}${t('previousRegion')}</button><button class="button small" data-action="igv-all" ${disabled}>${icon('home')}${t('backToGenome')}</button><button class="button small" data-action="igv-zoom-in" ${v.loaded&&n.canZoom?'':'disabled'} aria-label="${t('zoomIn')}">${icon('plus')}${t('zoomIn')}</button><button class="button small" data-action="igv-zoom-out" ${v.loaded&&n.canZoom?'':'disabled'} aria-label="${t('zoomOut')}">− ${t('zoomOut')}</button></div><button class="button quiet small" data-action="igv-save" ${disabled}>${icon('download')}${t('saveSession')}</button></div>`;
@@ -935,17 +1320,19 @@ function syncIgvNavigation(n){
 }
 function renderIGV(){
  const v=state.igv,loaded=v.loadedSources,dirty=v.loaded&&JSON.stringify({reference:v.reference,tracks:v.tracks})!==JSON.stringify({reference:loaded?.reference,tracks:loaded?.tracks});
+ const ready=v.reference?.fasta&&v.tracks.every(track=>track.path);
+ const openViewer=`<button type="button" class="button primary" data-action="igv-load"${ready?'':' disabled'}>${icon('igv')}${esc(t(v.loaded?'reloadGenome':'loadGenome'))}</button>`;
  const infoLabel=esc(t('igvAbout'));
  const header=`<div class="page-heading"><div><div class="igv-title"><h1>${esc(t('igv'))}</h1><button type="button" class="button igv-info" data-action="igv-about" title="${infoLabel}" aria-label="${infoLabel}">${icon('info')}</button></div><p>${esc(t('igvHelp'))}</p></div></div>`;
- return header+(v.reference?.historical_identity_incomplete?notice(t('historicalReferenceUnverified'),'warning'):'')+`<details class="panel igv-sources" ${v.loaded?'':'open'}><summary>${t('igvFiles')}${v.loaded?` · ${esc(basename(loaded?.reference?.fasta))} · ${loaded?.tracks?.length||0} ${t('tracks').toLowerCase()}`:''}</summary><div class="panel-body"><h2>${t('igvReferenceStep')}</h2><p class="help section-gap">${t('igvReferenceHelp')}</p>${renderReferencePicker('igv')}<div class="section-title"><h2>${t('igvTracksStep')}</h2>${button(t('addTrack'),'igv-add-track',{},'small','plus')}</div><p class="help">${t('igvTrackHelp')}</p>${v.tracks.map((track,i)=>`<div class="igv-track">${input(t('name'),'track-name-'+i,track.name,`data-track-name="${i}"`)}${fileField(t('alignment'),`igv-track.${i}.path`,track.path,'alignment')}${fileField(t(trackIndexFilter(track.path)==='crai'?'cramIndex':trackIndexFilter(track.path)==='tabix'?'annotationIndex':'alignmentIndex'),`igv-track.${i}.index`,track.index,trackIndexFilter(track.path))}${button(t('removeTrack'),'igv-remove-track',{index:i},'quiet small','close')}</div>`).join('')}<div class="actions section-gap">${button(t(v.loaded?'reloadGenome':'loadGenome'),'igv-load',{},'primary','igv')}<span class="help">${t('igvMissing')}</span></div></div></details>${dirty?notice(t('igvUnapplied'),'warning'):''}<section id="igv-navigation" class="panel igv-navigation section-gap" aria-label="${t('igvNavigation')}">${renderIgvNavigation()}</section><div id="igv-container" class="igv-container section-gap">${empty(t('igvNotLoaded'))}</div>`;
+ return header+(v.reference?.historical_identity_incomplete?notice(t('historicalReferenceUnverified'),'warning'):'')+`<details class="panel igv-sources" ${v.loaded?'':'open'}><summary>${t('igvFiles')}${v.loaded?` · ${esc(basename(loaded?.reference?.fasta))} · ${loaded?.tracks?.length||0} ${t('tracks').toLowerCase()}`:''}</summary><div class="panel-body"><h2>${t('igvReferenceStep')}</h2><p class="help section-gap">${t('igvReferenceHelp')}</p>${renderReferencePicker('igv')}<div class="section-title"><h2>${t('igvTracksStep')}</h2>${button(t('addTrack'),'igv-add-track',{},'small','plus')}</div><p class="help">${t('igvTrackHelp')}</p>${v.tracks.map((track,i)=>`<div class="igv-track">${input(t('name'),'track-name-'+i,track.name,`data-track-name="${i}"`)}${fileField(t('alignment'),`igv-track.${i}.path`,track.path,'alignment')}${/\.(?:bam|cram)$/i.test(track.path||'')?'':fileField(t('annotationIndex'),`igv-track.${i}.index`,track.index,'tabix')}${button(t('removeTrack'),'igv-remove-track',{index:i},'quiet small','close')}</div>`).join('')}<div class="actions section-gap">${openViewer}<span class="help">${t('igvMissing')}</span></div></div></details>${dirty?notice(t('igvUnapplied'),'warning'):''}<section id="igv-navigation" class="panel igv-navigation section-gap" aria-label="${t('igvNavigation')}">${renderIgvNavigation()}</section><div id="igv-container" class="igv-container section-gap">${empty(t('igvNotLoaded'))}</div>`;
 }
 function render(){if(!state.boot)return;curveViews.clear();const existingIgv=state.view==='igv'&&state.igv.loaded?$('igv-container'):null;renderGeneration++;$('navigation').innerHTML=nav.map((key,i)=>`${i===5?'<div class="nav-divider"></div>':''}<button class="nav-button ${state.view===key?'active':''}" data-action="navigate" data-view="${key}" ${state.view===key?'aria-current="page"':''}>${icon(key)}<span>${t(key)}</span></button>`).join('');$('breadcrumb').textContent='NewPat / '+t(state.view);$('page-back').hidden=state.view==='home';$('version').textContent=state.boot.version;$('language-'+L.language).checked=true;document.querySelectorAll('[data-text]').forEach(el=>el.textContent=t(el.dataset.text));$('job-indicator').textContent=activityIndicator(state.jobs);$('main').innerHTML=({home:renderHome,new:renderNew,archive:renderArchive,activity:renderActivity,catalog:renderCatalog,settings:renderPreferences,environment:renderEnvironment,igv:renderIGV}[state.view]||renderHome)();if(existingIgv){$('igv-container').replaceWith(existingIgv);window.NewPatIGV?.resize?.()}}
 function refreshPreservingInput(id){const inputElement=$(id),start=inputElement?.selectionStart,value=inputElement?.value;render();const next=$(id);if(next){next.focus();if(typeof start==='number'&&next.setSelectionRange)next.setSelectionRange(start,start)}}
-function humanError(error){let message=String(error?.message||error||t('operationError'));message=message.replace(/(Ref_f\.pop|Alt_f\.pop) deve essere finita tra 0 e 1\./g,(_,column)=>column+' '+t('frequencyError'));message=message.replace(/--(dnp|snp)-(contamination-panel|cpi-cutoffs|cpin-panel|popfreq|panel)/g,(_,marker,kind)=>({panel:t('panel'),popfreq:t('population'),'contamination-panel':t('contaminationPanel'),'cpi-cutoffs':t('cpiPanels'),'cpin-panel':t('cpinPanel')}[kind]+' '+marker.toUpperCase()));for(const key of Object.keys(L.fields).sort((a,b)=>b.length-a.length))message=message.replaceAll(key,L.field(key));message=message.replace(/\b(dnp-call|snp-call|contamination|cpin|cpi)\b/g,module=>moduleName(module));return message}
+function humanError(error){if(error?.localized)return error.message;let message=String(error?.message||error||t('operationError'));message=message.replace(/(Ref_f\.pop|Alt_f\.pop) deve essere finita tra 0 e 1\./g,(_,column)=>column+' '+t('frequencyError'));message=message.replace(/--(dnp|snp)-(contamination-panel|cpi-cutoffs|cpin-panel|popfreq|panel)/g,(_,marker,kind)=>({panel:t('panel'),popfreq:t('population'),'contamination-panel':t('contaminationPanel'),'cpi-cutoffs':t('cpiPanels'),'cpin-panel':t('cpinPanel')}[kind]+' '+marker.toUpperCase()));for(const key of Object.keys(L.fields).sort((a,b)=>b.length-a.length))message=message.replaceAll(key,L.field(key));message=message.replace(/\b(dnp-call|snp-call|contamination|cpin|cpi)\b/g,module=>moduleName(module));return message}
 function showError(error){const message=humanError(error);if(state.view==='new'){state.error=message;render()}else toast(message)}
 let modalRevision=0,reportCaptureController=null;
 function modal(title,body,footer='',backAction=''){modalRevision++;if(!$('modal-root').innerHTML)previousFocus=document.activeElement;$('modal-root').innerHTML=`<div class="modal-backdrop" data-action="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="dialog-title"><header class="modal-header"><h2 id="dialog-title">${esc(title)}</h2>${backAction?button(t('back'),backAction,{},'small','back'):button(t('close'),'close-modal',{},'small','close')}</header><div class="modal-body">${body}</div>${footer?`<footer class="modal-footer">${footer}</footer>`:''}</section></div>`;$('modal-root').querySelector('button')?.focus()}
-function closeModal(){modalRevision++;reportCaptureController?.abort();$('modal-root').innerHTML='';state.modalTable=null;previousFocus?.focus?.();previousFocus=null}
+function closeModal(){locusEditor=null;modalRevision++;reportCaptureController?.abort();$('modal-root').innerHTML='';state.modalTable=null;previousFocus?.focus?.();previousFocus=null}
 function reportSelection(){
  const field=$('report-cases');
  return Array.from(field.querySelectorAll('input[name="report-case"]'));
@@ -983,7 +1370,9 @@ async function chooseReport(){
  if(!current())return;
  let notes=(result.notes||[]).map(message=>notice(message,'warning')).join('');
  if(!result.cases.length){modal(t('exportReport'),`<p>${t('noReportResults')}</p>`+notes);return}
- const selected=entry&&result.cases.find(item=>item.file_id===entry.file_id&&(item.row_number??null)===(entry.row_number??null));
+ const selected=entry&&result.cases.find(item=>item.file_id===entry.file_id&&(item.row_number??null)===(entry.row_number??null)
+   &&item.family_context?.step_id===entry.family_context?.step_id&&item.family_context?.id===entry.family_context?.id
+   &&item.family_context?.role===entry.family_context?.role);
  if(entry&&!selected)notes=notice(t('reportEntryUnavailable'),'warning')+notes;
  const resultField=reportResultFields(result.cases,selected,!entry);
  const formatField=`<fieldset id="report-kind" class="choice-fieldset"><legend>${t('reportFormat')}</legend><div class="form-row">
@@ -1011,7 +1400,7 @@ async function storeReportPdf(selection,pdf){
  const response=await fetch('../report-pdf',{method:'POST',credentials:'same-origin',headers:{
   'Content-Type':'application/pdf','X-NewPat-Report':header},body:new Blob(parts,{type:'application/pdf'})});
  const message=await response.json();
- if(!response.ok||message.error)throw new Error(message.error?.message||t('connectionError'));
+ if(!response.ok||message.error)throw responseError(message.error,t('connectionError'));
  return message.result;
 }
 async function addReportIgv(bundle,selection,current,signal){
@@ -1091,7 +1480,11 @@ async function openFile(id,offset=0){
   if(generation===runLoadVersion)modal(file.label||file.name,`<p class="help">${t('pdfFallback')}</p><iframe class="pdf-preview" src="${esc(safeLocalUrl(info.url))}" title="${esc(file.label||file.name)}"></iframe>`,button(t('download'),'export-file',{id},'','download'),'close-modal');
  }
 }
-async function navigate(view,{remember=true,keepRun=false}={}){if(!nav.includes(view))return;clearTimeout(archiveSearchTimer);++archiveListVersion;if(remember&&(view!==state.view||view==='archive'&&state.run&&!keepRun))rememberPage();if(view==='home')pageTrail.length=0;if(view!=='activity')visibleLogs.clear();++runLoadVersion;++entryLoadVersion;++tableLoadVersion;if(state.view==='igv'&&view!=='igv'){++igvLoadVersion;igvNavigationUnsubscribe?.();igvNavigationUnsubscribe=null;window.NewPatIGV?.dispose();state.igv.loaded=false}state.error='';state.view=view;if(view==='archive'&&!keepRun){state.run=null;state.archiveListing=null}render();$('main').focus();try{if(['home','archive'].includes(view)){await refreshVisibleRuns()}else if(view==='activity'){const jobs=await rpc('jobs.list',{include_logs:false});state.jobs=jobs.jobs||jobs;if(state.view===view)render()}else if(view==='new'||view==='igv'){await loadReferenceEntries();if(state.view===view)render()}else if(view==='environment'){const results=await Promise.allSettled([rpc('resources.get'),rpc('installation.get')]);if(results[0].status==='fulfilled')state.environment=results[0].value;else showError(results[0].reason);if(results[1].status==='fulfilled')state.installation=results[1].value;if(state.view===view)render()}}catch(error){showError(error)}}
+async function navigate(view,{remember=true,keepRun=false}={}){if(!nav.includes(view))return;clearTimeout(archiveSearchTimer);++archiveListVersion;if(remember&&(view!==state.view||view==='archive'&&state.run&&!keepRun))rememberPage();if(view==='home')pageTrail.length=0;if(view!=='activity')visibleLogs.clear();++runLoadVersion;++entryLoadVersion;++tableLoadVersion;if(state.view==='igv'&&view!=='igv'){++igvLoadVersion;igvNavigationUnsubscribe?.();igvNavigationUnsubscribe=null;window.NewPatIGV?.dispose();state.igv.loaded=false}state.error='';state.view=view;if(view==='archive'&&!keepRun){state.run=null;state.archiveListing=null}render();$('main').focus();try{if(['home','archive'].includes(view)){await refreshVisibleRuns()}else if(view==='activity'){const jobs=await rpc('jobs.list',{include_logs:false});state.jobs=jobs.jobs||jobs;if(state.view===view)render()}else if(['new','settings','igv'].includes(view)){const reads=[];if(view!=='settings')reads.push(loadReferenceEntries());if(view!=='igv')reads.push(rpc('resources.get').then(snapshot=>{if(state.view===view)state.environment=snapshot}).catch(()=>{if(state.view===view)state.environment=null}));await Promise.all(reads);
+ // The initial sample form with a local FASTA uses neither of these responses.
+ // Replacing its inputs here can interrupt typing or discard a pending input event.
+ if(state.view===view&&!(view==='new'&&state.step===0&&referenceForm('new').build==='file'))render();
+}else if(view==='environment'){const results=await Promise.allSettled([rpc('resources.get'),rpc('installation.get')]);if(results[0].status==='fulfilled')state.environment=results[0].value;else showError(results[0].reason);if(results[1].status==='fulfilled')state.installation=results[1].value;if(state.view===view)render()}}catch(error){showError(error)}}
 async function savePreferences(){const saved=await rpc('preferences.save',{preferences:state.preferences,baseline:state.baseline});if(saved.runs_dir!==state.baseline.runs_dir){++archiveListVersion;state.recentRuns=[];state.archiveListing=null;state.archivePage=0}state.preferences=clone(saved);state.baseline=clone(saved);await rpc('ui.save',{preferences:{language:L.language,reduce_motion:!state.motion}});toast(t('saved'))}
 async function persistProfile(name,remove=false){
  const baseline=state.baseline;
@@ -1101,7 +1494,7 @@ async function persistProfile(name,remove=false){
   delete profiles[name];
   if(defaultProfile===name)defaultProfile='';
  }else{
-  const snapshot=clone({scientific_settings:state.draft.scientific_settings,execution:state.draft.execution});
+  const snapshot=clone({scientific_settings:draftSettings(),execution:state.draft.execution});
   delete snapshot.execution.performance_diagnostics;
   profiles={...profiles,[name]:snapshot};
  }
@@ -1147,7 +1540,9 @@ async function action(name,data,element){
    if(!d.name.trim()||!d.samples.length)return showWizardStep(state.step,t('inputRequired'));
    if(fetal?.source==='bam'&&next>1){
     if(!fetal.id||!maternalBams().some(sample=>sample.id===fetal.id))return showWizardStep(state.step,t('chooseMaternalBam'));
-    if(!d.resources.DNP.panel||!d.resources.SNP.panel)return showWizardStep(state.step,t('fetalBamPanels'));
+    if(fetal.panels){
+     if(!d.resources[fetal.panels.autosomes].panel||!fetal.panels.x.path||!fetal.panels.y.path)return showWizardStep(state.step,t('fetalRegionalPanels'));
+    }else if(!d.resources.DNP.panel||!d.resources.SNP.panel)return showWizardStep(state.step,t('fetalBamPanels'));
    }else if(fetal?.source==='sample-tables'&&next>1){
     if(!fetal.id.trim()||!fetalRoles(fetal).every(([role])=>fetalTableRow(role,fetal[role])))return showWizardStep(state.step,t('fetalInputsRequired'));
     if(needsDownstreamDnp(fetal)&&!fetal.downstream_dnp)return showWizardStep(state.step,t('chooseDownstreamDnp'));
@@ -1159,7 +1554,20 @@ async function action(name,data,element){
  if(name==='remove-family'){state.draft.families[data.module].splice(Number(data.index),1);invalidate();render();return}
  if(name==='add-cutoff'){const r=state.draft.resources[data.marker];r.cpi_cutoffs??=[];r.cpi_cutoffs.push({label:'Panel_'+(r.cpi_cutoffs.length+1),path:''});invalidate();render();return}
  if(name==='remove-cutoff'){state.draft.resources[data.marker].cpi_cutoffs.splice(Number(data.index),1);invalidate();render();return}
- if(name==='reset-param'){const target=data.scope==='defaults'?(state.preferences.scientific_settings[data.module]??={}):state.draft.scientific_settings[data.module];target[data.key]=state.settings[data.module].parameters[data.key].default;invalidate();render();return}
+ if(name==='reset-param'){
+  setParameter(data.module,data.key,data.scope,state.settings[data.module].parameters[data.key].default);
+  render();return;
+ }
+ if(name==='choose-count-analysis'){
+  modal(t('fromPreviousCalls'),['cpi','cpin','contamination','fetal-sex'].map(module=>
+   button(moduleName(module),'prepare-module',{module,counts:'true'})).join(''));return;
+ }
+ if(name==='review-tables')return openReviewTargets();
+ if(name==='review-table')return editLoci(Number(data.index));
+ if(name==='review-page'&&locusEditor)return loadLocusPage(locusEditor,Number(data.offset),locusEditor.query);
+ if(name==='review-search'&&locusEditor)return loadLocusPage(locusEditor,0,$('locus-query').value);
+ if(name==='apply-loci')return applyLoci();
+ if(name==='clear-locus-reviews'){delete state.draft.locus_reviews;delete state.draft.locus_review_families;invalidate();render();return}
  if(name==='validate-plan'){state.error='';const revision=draftRevision,draft=state.draft;let result;try{result=await rpc('plan.preview',{draft:submittedDraft()})}catch(error){if(draft===state.draft&&revision===draftRevision)throw error;return}if(draft!==state.draft)return;if(revision!==draftRevision){toast(L.language==='it'?'La configurazione è cambiata. Verificala di nuovo.':'Configuration changed. Validate it again.');return}state.preview=result;render();return}
  if(name==='start-analysis'){
   const draft=state.draft,revision=draftRevision;
@@ -1208,6 +1616,13 @@ async function action(name,data,element){
   return;
  }
  if(name==='import-run'){const paths=await choosePath(null,'directory');if(paths.length){const result=await rpc('runs.import',{path:paths[0]});const id=result.imported?.[0];if(id)return loadRun(id);await navigate('archive')}return}
+ if(name==='phase-resources'){
+  const run=state.run,rev=modalRevision;
+  const data=await rpc('runs.resources',{run_id:run.id});
+  if(state.view==='archive'&&state.run===run&&state.runTab==='parameters'&&rev===modalRevision)
+   modal(t('phaseResources'),phaseResourceMarkup(data));
+  return;
+ }
  if(name==='run-tab'){state.runTab=data.tab;render();return}
  if(name==='result-module'){++entryLoadVersion;++tableLoadVersion;state.module=data.module||null;state.entry=0;state.tableSearch='';if(state.module&&state.module!=='files')await loadEntry();else render();return}
  if(name==='table-page')return loadTable(Number(data.offset));
@@ -1256,10 +1671,14 @@ async function action(name,data,element){
  if(name==='run-igv'){const version=runLoadVersion;const selection=await rpc('run.igv',{run_id:state.runId,...(data.locus?{locus:data.locus}:{})});if(version!==runLoadVersion||state.view!=='archive')return;rememberPage();closeModal();state.igv={reference:selection.reference,tracks:selection.tracks,locus:selection.locus||'all',loaded:false,padResultLocus:!!data.locus};await navigate('igv',{remember:false});return action('igv-load',{})}
  if(name==='prepare-module'){
   const caller=data.module.endsWith('-call'),version=++draftLoadVersion,revision=draftRevision;
+  const origin=state.runId,dialog=modalRevision,fromCounts=data.counts==='true';
+  const current=()=>version===draftLoadVersion&&revision===draftRevision&&
+   (!fromCounts||dialog===modalRevision&&state.runId===origin&&state.view==='archive');
   let result;
-  try{result=await rpc(caller?'run.reuse':'run.prepare',{run_id:state.runId,...(caller?{}:{module:data.module})})}
-  catch(error){if(version===draftLoadVersion&&revision===draftRevision)throw error;return}
-  if(version!==draftLoadVersion||revision!==draftRevision)return;
+  try{result=await rpc(caller?'run.reuse':'run.prepare',{run_id:state.runId,...(caller?{}:{module:data.module,...(data.counts==='true'?{from_calling_tables:true}:{})})})}
+  catch(error){if(current())throw error;return}
+  if(!current())return;
+  if(fromCounts)closeModal();
   applyDraft(result);
   if(caller){
    delete state.draft.fetal_sex;state.draft.caller=data.module.startsWith('dnp')?'dnp':'snp';state.source='bam';
@@ -1275,7 +1694,7 @@ async function action(name,data,element){
      const samples=state.draft.samples.filter(row=>row.id===id);
      return samples.some(row=>row.kind==='snp-table')&&samples.filter(row=>row.kind==='dnp-table').length>=needed;
     });
-    if(ready)state.step=1;
+    if(ready||fetal?.regional&&fetalRoles(fetal).every(([role])=>fetalTableRow(role,fetal[role])))state.step=1;
    }
   }else state.step=1;
   return navigate('new');
@@ -1308,7 +1727,7 @@ async function action(name,data,element){
  if(name==='save-preferences')return savePreferences();
  if(name==='load-resources'){state.environment=await rpc('resources.get');render();return}
  if(name==='check-environment'){state.environmentCheck=await rpc('environment.check',{check_runtime:true});state.environment=await rpc('resources.get');render();return}
- if(name==='preview-resources'){state.resourcePreview=await rpc('resources.preview',{memory_mib:Number(state.runtimeMemory??state.environment.runtime.configured.memory_mib),cpus:Number(state.runtimeCpus??state.environment.runtime.configured.cpus)});const r=state.resourcePreview;modal(t('resourceConfirm'),`<dl class="review-list"><dt>RAM · MiB</dt><dd>${format(r.before?.memory_mib,0)} → ${format(r.after.memory_mib,0)}</dd><dt>CPU</dt><dd>${format(r.before?.cpus,0)} → ${format(r.after.cpus,0)}</dd></dl>${(r.warnings||[]).map(w=>notice(w,'warning')).join('')}${r.affected_running?.length?`${notice(t('resourceRestart'),'warning')}<p class="section-gap">${esc(r.affected_running.join(', '))}</p><label class="check-row"><input type="checkbox" id="confirm-resource-restart"><span>${L.language==='it'?'Confermo il riavvio degli ambienti indicati':'I confirm restarting the listed environments'}</span></label>`:''}`,button(t('cancel'),'close-modal')+button(t('applyResources'),'apply-resources',{},'primary'));return}
+ if(name==='preview-resources'){state.resourcePreview=await rpc('resources.preview',{memory_mib:Number(state.runtimeMemory??state.environment.runtime.configured?.memory_mib??state.environment.runtime.effective?.memory_mib),cpus:Number(state.runtimeCpus??state.environment.runtime.configured?.cpus??state.environment.runtime.effective?.cpus)});const r=state.resourcePreview;modal(t('resourceConfirm'),`<dl class="review-list"><dt>RAM · MiB</dt><dd>${format(r.before?.memory_mib,0)} → ${format(r.after.memory_mib,0)}</dd><dt>CPU</dt><dd>${format(r.before?.cpus,0)} → ${format(r.after.cpus,0)}</dd></dl>${(r.warnings||[]).map(w=>notice(w,'warning')).join('')}${r.affected_running?.length?`${notice(t('resourceRestart'),'warning')}<p class="section-gap">${esc(r.affected_running.join(', '))}</p><label class="check-row"><input type="checkbox" id="confirm-resource-restart"><span>${L.language==='it'?'Confermo il riavvio degli ambienti indicati':'I confirm restarting the listed environments'}</span></label>`:''}`,button(t('cancel'),'close-modal')+button(t('applyResources'),'apply-resources',{},'primary'));return}
  if(name==='apply-resources'){
   const restart=!!$('confirm-resource-restart')?.checked;
   const result=await rpc('resources.apply',{preview_id:state.resourcePreview.preview_id,confirmed:true,restart_confirmed:restart});
@@ -1361,10 +1780,23 @@ async function action(name,data,element){
  if(name==='igv-save'){const snapshot=await window.NewPatIGV.exportSession(),sources=state.igv.loadedSources||state.igv;await rpc('igv.session.save',{session:{schema_version:1,reference:sources.reference,tracks:sources.tracks,locus:snapshot.locus||state.igv.locus,view:snapshot}});return}
 }
 function onValue(target){const value=target.type==='checkbox'?target.checked:target.value;
+ if(target.dataset.locusIndex!==undefined&&locusEditor?.page){
+  const key=locusEditor.page.rows[Number(target.dataset.locusIndex)].locus;
+  if(value)locusEditor.selected.set(JSON.stringify(key),key);else locusEditor.selected.delete(JSON.stringify(key));
+  ++locusEditor.sequence;
+  $('locus-count').textContent=locusEditor.selected.size+' '+t('excludedLoci');return;
+ }
  if(target.name==='report-case'){updateReportCount();return}
  if(target.dataset.referenceBuild)return chooseReferenceBuild(target.dataset.referenceBuild,value).catch(showError);
  if(target.dataset.referenceEntry)return selectReferenceEntry(target.dataset.referenceEntry,value).catch(showError);
- if(target.dataset.draft){state.draft[target.dataset.draft]=value;invalidate();if(target.dataset.draft==='caller')render();return}
+ if(target.dataset.fetalMarker){
+  const role=target.dataset.fetalMarker,panels=state.draft.fetal_sex.panels;
+  if(role==='autosomes')panels.autosomes=value;else panels[role]={marker:value,path:''};
+  invalidate();render();return;
+ }
+ if(target.dataset.draft){state.draft[target.dataset.draft]=value;
+  if(target.dataset.draft==='caller'&&state.draft.fetal_sex?.panels&&value!=='both')state.draft.fetal_sex.panels.autosomes=value.toUpperCase();
+  invalidate();if(target.dataset.draft==='caller')render();return}
  if(target.dataset.fetalOption||target.dataset.fetalSource){
   if(!value)delete state.draft.fetal_sex;
   else if(value==='bam'||target.dataset.fetalOption&&maternalBams().length)useFetalBam();
@@ -1374,8 +1806,8 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
  }
  if(target.dataset.fetalLayout){
   const {id,y}=state.draft.fetal_sex;
-  state.draft.fetal_sex={source:'sample-tables',id,y,...(value==='combined'?{dnp:''}:{autosomes:'',x:''})};
-  invalidate();render();return;
+  state.draft.fetal_sex={source:'sample-tables',id,y,...(value==='combined'?{dnp:''}:{autosomes:'',x:''}),...(value==='regional'?{regional:true}:{})};
+  clearMissingFetalInputs();invalidate();render();return;
  }
  if(target.dataset.fetalRole){
   const role=target.dataset.fetalRole,fetal=state.draft.fetal_sex,row=fetalTableRow(role,value);
@@ -1399,9 +1831,24 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
  if(target.dataset.family){const [m,index,key]=target.dataset.family.split('|');state.draft.families[m][Number(index)][key]=value;invalidate();return}
  if(target.dataset.branch){const [marker,module]=target.dataset.branch.split('|'),branch=state.draft.branches[marker];if(value&&!branch.includes(module))branch.push(module);if(!value)state.draft.branches[marker]=branch.filter(m=>m!==module);clearMissingFetalInputs();invalidate();render();return}
  if(target.dataset.cutoff){const [m,index]=target.dataset.cutoff.split('|');state.draft.resources[m].cpi_cutoffs[Number(index)].label=value;invalidate();return}
- if(target.dataset.parameter){const [module,key,scope]=target.dataset.parameter.split('|');const def=state.settings[module].parameters[key];const v=def.type==='boolean'?!!value:def.type==='string'?value:value===''?null:Number(value);const dest=scope==='defaults'?(state.preferences.scientific_settings[module]??={}):state.draft.scientific_settings[module];dest[key]=v;invalidate();return}
+ if(target.dataset.parameter){const [module,key,scope]=target.dataset.parameter.split('|');
+  const def=state.settings[module].parameters[key];
+  const v=def.type==='boolean'?!!value:def.type==='string'?value:value===''?null:Number(value);
+  setParameter(module,key,scope,v);return;
+ }
  if(target.dataset.flag){const [module,bit,scope]=target.dataset.flag.split('|');const dest=scope==='defaults'?(state.preferences.scientific_settings[module]??={}):state.draft.scientific_settings[module];const current=dest.excluded_flags??state.settings[module].parameters.excluded_flags.default;dest.excluded_flags=value?current|Number(bit):current&~Number(bit);invalidate();render();return}
- if(target.dataset.execution){const [key,scope]=target.dataset.execution.split('|');const dest=scope==='defaults'?state.preferences.execution:state.draft.execution;dest[key]=['execution_mode','input_hashes'].includes(key)?value:key==='performance_diagnostics'?!!value:value===''?null:Number(value);invalidate();return}
+ if(target.dataset.resourceMode){
+  const dest=target.dataset.resourceMode==='defaults'?state.preferences.execution:state.draft.execution;
+  switchResourceMode(dest,value==='manual');invalidate();redrawResourceEditor(target);return;
+ }
+ if(target.dataset.execution){
+  const [key,scope]=target.dataset.execution.split('|'),dest=scope==='defaults'?state.preferences.execution:state.draft.execution;
+  if(['execution_mode','input_hashes'].includes(key))dest[key]=value;
+  else if(key==='performance_diagnostics')dest[key]=!!value;
+  else if(target.validity?.badInput||!Number.isFinite(Number(value)))dest[key]=value;
+  else dest[key]=value===''?(state.boot.execution_defaults?.[key]??null):Number(value);
+  invalidate();if(key==='execution_mode')redrawResourceEditor(target);return;
+ }
  if(target.dataset.preference){state.preferences[target.dataset.preference]=value;return}
  if(target.dataset.trackName!==undefined){state.igv.tracks[Number(target.dataset.trackName)].name=value;return}
  if(target.dataset.field){const key=target.dataset.field;if(key==='source'){

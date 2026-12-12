@@ -219,7 +219,7 @@ class PrenatalOracles(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertFalse((output / "Summary_FetalFraction_CPI.csv").exists())
 
-    def test_headerless_snp_panel_preserves_na_contig_and_uncovered_total(self):
+    def test_headerless_snp_panel_reports_literal_na_contig_as_non_autosomal(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             inputs = root / "inputs"
@@ -227,8 +227,8 @@ class PrenatalOracles(unittest.TestCase):
             # Each SNP is on a contig literally named NA. The same two letters
             # in total_count for zero coverage represent a missing measurement.
             for parent, reads in (("MotherM1", (95, 5, 0)), ("FatherF1", (0, 100, 0))):
-                write_calls(inputs / f"{parent}.txt", "SNP", [(3, reads), (6, (0, 0, 0))])
-            markers = [(*coordinate("SNP", site), *alleles("SNP")) for site in (3, 6)]
+                write_calls(inputs / f"{parent}.txt", "SNP", [(3, reads), (6, (0, 0, 0))], chromosome="NA")
+            markers = [(*coordinate("SNP", site, "NA"), *alleles("SNP")) for site in (3, 6)]
             write_table(inputs / "panel.tsv", None, markers)
             write_table(inputs / "population.txt", ("chr", "pos", "REF", "ALT", "Ref_f.pop", "Alt_f.pop"),
                         ((*row, .8, .2) for row in markers))
@@ -236,10 +236,11 @@ class PrenatalOracles(unittest.TestCase):
                 self, root, "cpi", inputs, ("--markers", str(inputs / "panel.tsv")))
             self.assertEqual(result.returncode, 0, result.stderr)
             summary, = native.table(output / "Summary_FetalFraction_CPI.csv", ",")
-            self.assertEqual((summary["N_sites_mother"], summary["N_sites_father"]), ("1", "1"))
-            rows = native.table(next((output / "curves").glob("*.tsv")))
-            self.assertEqual([int(row["Iteration"]) for row in rows], [2, 3, 4, 5])
-            self.assertTrue(all(math.isclose(float(row["CPI"]), 5, rel_tol=1e-12) for row in rows))
+            self.assertEqual((summary["N_sites_mother"], summary["N_sites_father"], summary["CPI_medianFF"]),
+                             ("0", "0", "NA"))
+            self.assertEqual(native.table(next((output / "curves").glob("*.tsv"))), [])
+            sites = native.table(output / "CPI_excluded_non_autosomal.tsv")
+            self.assertEqual([(row["chr"], row["pos"]) for row in sites], [("NA", "30"), ("NA", "60")])
 
     def test_maximum_absolute_filter_accepts_r_integer_limit(self):
         maximum = 2**31 - 1
@@ -298,6 +299,8 @@ class PrenatalOracles(unittest.TestCase):
                     "cpi", run, marker_type=marker, execution_mode="auto",
                     samples=[{"path": str(inputs / name), "name": name} for name in ("MotherA1.txt", "FatherA1.txt")],
                     pairs="A1:A1", mother_prefix="Mother", father_prefix="Father",
+                    # Reproduce the mismatch weight recorded in the upstream example.
+                    err_const=.0000892303778101497 if marker == "DNP" else .001,
                     popfreq=str(inputs / "population_frequencies.txt"), cutoff_mode="panel",
                     cutoffs=[{"label": "", "path": str(inputs / "markers.txt")}])
                 self.assertEqual(result.returncode, 0, result.stderr)

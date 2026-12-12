@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import quote, urlsplit
 
-from newpat.errors import RuntimeExecutionError
+from newpat.errors import InputValidationError, RuntimeExecutionError
 from newpat.desktop.igv import LocalIGV
 from newpat.desktop.plan import prepare_analysis
 from newpat.desktop.server import DesktopServer, MAX_RPC_BYTES, byte_range
@@ -174,7 +174,7 @@ class DesktopTransportTests(unittest.TestCase):
             ("igv.prepare", {"reference": {"fasta": str(fasta)},
                              "tracks": [{"path": ""}]}, "Seleziona traccia."),
             ("igv.prepare", {"reference": {"fasta": str(fasta)},
-                             "tracks": [{"path": str(bam)}]}, "Seleziona l’indice BAI/CSI"),
+                             "tracks": [{"path": str(bam)}]}, "non contiene un’intestazione BAM"),
             ("analysis.preview", {"name": "DNP", "caller": "dnp",
                                   "samples": [{"id": "sample", "kind": "bam", "path": ""}]},
              "Associare un file a ogni campione."),
@@ -187,6 +187,16 @@ class DesktopTransportTests(unittest.TestCase):
                 self.assertEqual(result["id"], "validation")
                 self.assertEqual(result["error"]["code"], "ValidationError")
                 self.assertIn(expected, result["error"]["message"])
+
+    def test_input_error_preserves_the_filename_separately_from_the_original_message(self):
+        def dispatch(method, params):
+            raise InputValidationError("input_unavailable", "Input non disponibile.", filename="cpi & α.txt")
+
+        self.server.dispatcher = dispatch
+        _, _, body = self.rpc({"method": "analysis.start"})
+        self.assertEqual(json.loads(body)["error"], {
+            "code": "input_unavailable", "filename": "cpi & α.txt", "message": "Input non disponibile.",
+        })
 
     def test_runtime_guidance_is_preserved_and_unexpected_errors_stay_private(self):
         def dispatch(method, params):

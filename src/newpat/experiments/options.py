@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-import math
 
 from newpat.errors import ValidationError
+
+# Docker Engine stores byte counts in int64. Its Linux CFS conversion
+# multiplies the nanocpu quota by the 100,000 µs period before dividing.
+_INT64_MAX = (1 << 63) - 1
+MAX_CPUS = (_INT64_MAX // 100_000) / 1_000_000_000
+MIN_MEMORY_MIB = 128
+MAX_MEMORY_MIB = _INT64_MAX // (1 << 20)
+MAX_WORKERS = (1 << 31) - 1  # Worker counts cross the R integer interface.
 
 
 @dataclass(frozen=True)
@@ -19,14 +26,16 @@ class ExecutionOptions:
     max_workers: int | None = None
     dnp_block_mib: int = 32
     dnp_block_loci: int = 64
+    dnp_pileup_workers: int | None = None
+    dnp_r_workers: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.execution_mode, str) or self.execution_mode not in {"auto", "serial"}:
             raise ValidationError("La modalita' di esecuzione deve essere auto oppure serial.")
-        if self.max_workers is not None and (
-            type(self.max_workers) is not int or not 1 <= self.max_workers <= 1024
-        ):
-            raise ValidationError("Il massimo di processi di calcolo deve essere un intero fra 1 e 1024.")
+        for name in ("max_workers", "dnp_pileup_workers", "dnp_r_workers"):
+            workers = getattr(self, name)
+            if workers is not None and (type(workers) is not int or not 1 <= workers <= MAX_WORKERS):
+                raise ValidationError(f"{name}: il massimo di processi di calcolo deve essere un intero fra 1 e {MAX_WORKERS}.")
         if type(self.dnp_block_mib) is not int or not 1 <= self.dnp_block_mib <= 4096:
             raise ValidationError("La dimensione dei blocchi DNP deve essere un intero fra 1 e 4096 MiB.")
         if type(self.dnp_block_loci) is not int or not 1 <= self.dnp_block_loci <= 1_000_000:
@@ -36,14 +45,13 @@ class ExecutionOptions:
         if not isinstance(self.input_hashes, str) or self.input_hashes not in {"auto", "full"}:
             raise ValidationError("La provenienza degli input deve essere auto oppure full.")
         if self.cpus is not None and (
-            type(self.cpus) not in (int, float) or not 0 < self.cpus <= 1024
-            or not math.isfinite(self.cpus)
+            type(self.cpus) not in (int, float) or not 1e-9 <= self.cpus <= MAX_CPUS
         ):
-            raise ValidationError("Il limite CPU deve essere un numero finito maggiore di 0 e fino a 1024.")
+            raise ValidationError(f"Il limite CPU deve essere compreso fra 0.000000001 e {MAX_CPUS}.")
         if self.memory_mb is not None and (
-            type(self.memory_mb) is not int or not 128 <= self.memory_mb <= 1_048_576
+            type(self.memory_mb) is not int or not MIN_MEMORY_MIB <= self.memory_mb <= MAX_MEMORY_MIB
         ):
-            raise ValidationError("Il limite memoria deve essere un intero fra 128 e 1048576 MiB.")
+            raise ValidationError(f"Il limite memoria deve essere un intero fra {MIN_MEMORY_MIB} e {MAX_MEMORY_MIB} MiB.")
         if self.pids_limit is not None and (
             type(self.pids_limit) is not int or not 16 <= self.pids_limit <= 1_048_576
         ):
