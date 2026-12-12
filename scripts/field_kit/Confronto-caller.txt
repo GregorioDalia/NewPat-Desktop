@@ -23,14 +23,26 @@ sistema. La preparazione della VM è fuori dal tempo del job.
 Il report.json di questa sessione riporta i tempi del job, la sovrapposizione
 misurata e le verifiche di uguaglianza delle tabelle e dei parametri. Un
 ritorno alla sequenza ordinaria in una coppia misurata produce lo stato
-CONFRONTO_INCOMPLETO e impedisce il calcolo della mediana. Se le risorse
+CONFRONTO_INCOMPLETO e impedisce il calcolo della mediana. Lo stesso vale
+se il job ha atteso in coda, ha condiviso le risorse con un altro job
+all'avvio o mancano i dati per escludere queste condizioni. Se le risorse
 assegnate cambiano nel corso delle coppie misurate, lo stato è
 BUDGET_DIFFERENTI e manca la percentuale complessiva. In caso di
 disaccordo scientifico lo stato è FAIL. Il confronto non si avvia quando
 usi NewPat normalmente.
 
-Il campo admission_seconds indica il tempo speso per valutare l'esecuzione
+Il campo preparation_seconds misura a parte i controlli dell'installazione
+e la preparazione del runtime. Per ogni prova puoi confrontare le risorse
+dell'host con quelle suggerite, configurate e rilevate nella VM. Il campo
+admission_seconds indica il tempo speso per valutare l'esecuzione
 simultanea. cgroup_peak_mib riporta il picco di memoria dell'intero gruppo
 di processi del motore, inclusa la cache, rilevato a fine piano. Se il
 sistema non espone il dato, il campo rimane vuoto e memory_peak_status
 vale incomplete. Un dato assente non equivale a zero.
+
+overlap_seconds misura quanto tempo i due caller sono rimasti aperti
+insieme. worker_overlap_seconds considera solo gli intervalli registrati
+per i processi samtools e le attività R. Se worker_records_complete è
+false, un valore positivo indica un minimo osservato e un campo vuoto
+indica che i dati non bastano. Questi tempi includono eventuali attese
+e non misurano il tempo di CPU consumato.

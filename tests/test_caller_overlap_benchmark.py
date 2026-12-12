@@ -13,6 +13,32 @@ benchmark = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(benchmark)
 
 
+@pytest.mark.parametrize(("dnp", "snp"), [(128, 128), (32, 128), (128, 32), (1, 7)])
+def test_independent_timing_panels_retain_expected_sites_and_alleles(tmp_path, dnp, snp):
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    panels = {}
+    for kind, count in (("dnp", dnp), ("snp", snp)):
+        panel = inputs / f"{kind}.tsv"
+        panel.write_bytes(benchmark.panel_bytes(kind, count))
+        if count == 128:
+            assert panel.read_bytes() == (benchmark.TIMING / panel.name).read_bytes()
+        panels[kind] = benchmark.expected_sites(tmp_path, kind)
+        assert len(panels[kind]) == count
+        if count >= 4:
+            assert len({key[0] for key in panels[kind]}) == 4
+    for key in panels["snp"].keys() & panels["dnp"].keys():
+        _, ref, alt = panels["dnp"][key]
+        assert panels["snp"][key] == (None, ref[0], alt[0])
+
+
+@pytest.mark.parametrize("bad_count", [0, -1, 129])
+def test_invalid_panel_size_stops_before_creating_a_fixture(tmp_path, bad_count):
+    with pytest.raises(ValueError, match="SNP panel size"):
+        benchmark.prepare(tmp_path / "fixture", [0, 0], [128, bad_count])
+    assert not (tmp_path / "fixture").exists()
+
+
 def test_oracle_rejects_rehashed_table_with_wrong_allele_counts(tmp_path):
     inputs = tmp_path / "inputs"
     inputs.mkdir()

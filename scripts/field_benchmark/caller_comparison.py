@@ -139,14 +139,28 @@ def observe(run, experimental):
     overlap = metrics["dnp_snp_step_overlap_seconds"]
     evidence = caller_schedule_evidence(root, bench.read(root / "workflow-state.json"), fixed, overlap,
                                         experimental=experimental)
+    admission = evidence.get("admission", {})
+    # A rejected probe can leave a partial set of estimates.
+    workload = {key: admission.get(key) for key in ("site_samples", "minimum_capacity_mib",
+                                                   "dnp_task_estimate_mib", "coordinator_rss_mib")}
+    estimates = list(admission.get("snp_task_estimates_mib", {}).values())
+    expected = sum(step["kind"] == "snp-call" for step in metrics["steps"])
+    workload["largest_snp_task_mib"] = (max(estimates) if estimates and len(estimates) == expected
+                                        and all(type(n) is int and n > 0 for n in estimates) else None)
+    queue = metrics["admission"]
+    alone = (type(queue["participants_at_admission"]) is int and queue["participants_at_admission"] == 1
+             and queue["waited"] is False)
     return {"budget": {key: fixed[key] for key in ("worker_ceiling", "cpu_limit", "memory_capacity_mib",
                                                    "memory_budget_mib", "memory_reserve_fraction")},
-            "host": metrics["host"], "vm": metrics["vm"], "overlap_seconds": overlap,
+            **{k: metrics[k] for k in ("host", "host_limits", "vm", "vm_configured", "vm_suggested")},
+            "queue": queue, "admitted_alone_without_wait": alone, "workload": workload,
+            "overlap_seconds": overlap, "worker_overlap_seconds": evidence["worker_overlap_seconds"],
+            "worker_records_complete": evidence["worker_records_complete"],
             "steps": [{"kind": row["kind"], "ordinal": row["ordinal"], "seconds": row["wall_seconds"]}
                       for row in metrics["steps"]],
             "decision": evidence["decision"], "allocations": evidence["allocations"], "phases": evidence["phases"],
-            "reason": evidence.get("admission", {}).get("reason"),
-            "admission_seconds": evidence.get("admission", {}).get("admission_seconds"),
+            "reason": admission.get("reason"),
+            "admission_seconds": admission.get("admission_seconds"),
             "cgroup_peak_mib": evidence["cgroup_peak_mib"]}
 
 
@@ -159,17 +173,21 @@ def summarize(trials):
     for number, pair in pairs.items():
         ordinary, overlap = pair["ordinary"], pair["overlap"]
         same = ordinary["budget"] == overlap["budget"]
-        results.append({"pair": number, "same_budget": same, "ordinary_seconds": ordinary["wall_seconds"],
+        isolated = all(trial.get("admitted_alone_without_wait") is True for trial in (ordinary, overlap))
+        results.append({"pair": number, "same_budget": same, "isolated": isolated,
+                        "ordinary_seconds": ordinary["wall_seconds"],
                         "overlap_requested_seconds": overlap["wall_seconds"], "decision": overlap["decision"],
                         "change_percent": (100 * (overlap["wall_seconds"] / ordinary["wall_seconds"] - 1)
-                                           if same and overlap["decision"] == "admitted" else None)})
+                                           if same and isolated and overlap["decision"] == "admitted" else None)})
     budgets = [pair["ordinary"]["budget"] for pair in pairs.values()]
     comparable = bool(results) and all(row["same_budget"] for row in results) and all(b == budgets[0] for b in budgets)
     admitted = sum(row["decision"] == "admitted" for row in results)
-    observed = comparable and admitted == len(results)
+    observed = bool(results) and admitted == len(results)
+    isolated = bool(results) and all(row["isolated"] for row in results)
     return {"pairs": results, "comparable": comparable, "pairs_with_overlap": admitted,
-            "all_pairs_overlapped": observed,
-            "median_paired_change_percent": median(row["change_percent"] for row in results) if observed else None}
+            "all_pairs_overlapped": observed, "all_pairs_isolated": isolated,
+            "median_paired_change_percent": (median(row["change_percent"] for row in results)
+                                             if comparable and observed and isolated else None)}
 
 
 def run(options, app, output):
@@ -201,7 +219,9 @@ def run(options, app, output):
     bench.save(session, report)
     try:
         sys.path[:0] = [str(app / "src"), str(app / "scripts/acceptance")]
+        preparing = time.perf_counter()
         install, verify, check_plan = bench.installation(app, session)
+        report["preparation_seconds"] = time.perf_counter() - preparing
         report.update(version=install.version, commit=install.commit, image=install.image, backend=install.backend)
         initial = input_stamps(inputs())
         baseline = None
@@ -231,8 +251,9 @@ def run(options, app, output):
         bench.verify_installation(install)
         report["inputs_unchanged"] = True
         report["comparison"] = summarize(report["trials"])
-        report["status"] = ("BUDGET_DIFFERENTI" if not report["comparison"]["comparable"]
-                            else "CONFRONTO_INCOMPLETO" if not report["comparison"]["all_pairs_overlapped"]
+        comparison = report["comparison"]
+        report["status"] = ("BUDGET_DIFFERENTI" if not comparison["comparable"]
+                            else "CONFRONTO_INCOMPLETO" if comparison["median_paired_change_percent"] is None
                             else "PASS")
         report["memory_peak_status"] = ("complete" if all(row["cgroup_peak_mib"] is not None
                                                         for row in report["trials"]) else "incomplete")

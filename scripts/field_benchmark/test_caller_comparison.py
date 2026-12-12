@@ -37,9 +37,21 @@ def installed_command(argv):
         definition["inputs"].update({"samples": [s for s, _ in samples]} if kind == "dnp" else {"sample": rows[0]["sample"]})
         artifacts[kind + "-summary"] = {"genotypes": rows[0]}
         work = root / step["work_dir"]
-        write(work / "parallel/worker.jsonl", {"event": "plan", "workers": 1, **grant})
+        log = work / "parallel/worker.jsonl"
+        worker = {"workers": 1, "tasks": 1, "label": "work", "pid": 42, "coordinator_pid": 42, **grant}
+        # Two blocks on the same worker both use task index one.
+        events = []
+        for offset in (0, 1):
+            events.append({"event": "plan", **worker})
+            events.extend({"event": action, "observed_at_unix": start + offset + delay,
+                           "task_index": 1, **worker} for action, delay in (("task-start", 0), ("task-end", 1)))
+        if marker == b"incomplete-workers":
+            events.pop()
+        log.parent.mkdir(parents=True)
+        log.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
         metric = "dnp-pileup.json" if kind == "dnp" else "snp-acquisition.json"
-        write(work / metric, {"parallel": {"workers": 1, "observed_max_processes": 1}})
+        write(work / metric, {"parallel": {"workers": 1, "observed_max_processes": 1},
+                              "processes": [{"started_at_unix": start, "finished_at_unix": start + .75}]})
     if len(samples) > 1:
         table = root / "merged.tsv"
         table.write_bytes(b"changed" if requested and marker == b"wrong-merged" else b"merged")
@@ -47,7 +59,11 @@ def installed_command(argv):
                                  "genotypes": {"path": table.name, "sha256": bench.digest(table)}}]
     if admitted:
         state["caller_overlap"] = {"allocations": {kind: grant for kind in ("dnp-call", "snp-call")}}
-        write(root / "parallel/caller-admission/decision.json", {"reason": "admitted"})
+        write(root / "parallel/caller-admission/decision.json", {
+            "reason": "admitted", "admission_seconds": .2,
+            "alignment_indexes": {"a": {"source": str(samples[0][1])}},
+            "site_samples": {"dnp-call": 256, "snp-call": 64},
+            "snp_task_estimates_mib": {"snp_a": 910, "snp_b": 812}})
     elif requested and marker == b"fallback":
         write(root / "parallel/caller-admission/decision.json", {"reason": "snp-estimate-exceeds-share"})
     write(root / "plan.json", plan)
@@ -63,6 +79,13 @@ def installed_command(argv):
     record["execution_options"]["performance_diagnostics"] = "--performance-diagnostics" in argv
     record["runtime"]["engine"] = {"experimental_caller_overlap": "fixed-grant-caller-overlap-v1"}
     record["resource_budget"] = fixed
+    record["resource_snapshot"] = {
+        "host": {"memory_mib": 16384, "effective_memory_mib": 12288, "available_memory_mib": 7123},
+        "runtime": {"configured": {"memory_mib": 6400}, "effective": {"memory_mib": 6144},
+                    "config_path": value("--fake-app")}, "suggested": {"memory_mib": 6144}}
+    if marker != b"missing-queue":
+        record["concurrent_execution"] = {"participants_at_admission": 2 if marker == b"shared" else 1,
+                                           "waited": requested and marker == b"waited"}
     write(run / "run.json", record)
 
 
@@ -75,7 +98,9 @@ import pytest
 
 @pytest.mark.parametrize(("marker", "status"), [
     (b"example", "PASS"), (b"different-budget", "BUDGET_DIFFERENTI"), (b"wrong-merged", "FAIL"),
-    (b"fallback", "CONFRONTO_INCOMPLETO"),
+    (b"fallback", "CONFRONTO_INCOMPLETO"), (b"waited", "CONFRONTO_INCOMPLETO"),
+    (b"shared", "CONFRONTO_INCOMPLETO"), (b"missing-queue", "CONFRONTO_INCOMPLETO"),
+    (b"incomplete-workers", "PASS"),
 ])
 def test_installed_comparison_validates_real_command_records_and_output_bytes(tmp_path, monkeypatch, marker, status):
     app = tmp_path / "install"
@@ -109,6 +134,21 @@ def test_installed_comparison_validates_real_command_records_and_output_bytes(tm
     assert report["inputs_unchanged"] is True
     assert report["version"] == __version__ and report["commit"] == commit
     assert report["memory_peak_status"] == "incomplete"
+    assert report["preparation_seconds"] >= 0
+    for trial in report["trials"]:
+        assert trial["host_limits"]["effective_memory_mib"] == 12288
+        assert trial["vm_configured"]["memory_mib"] == 6400
+        assert trial["vm_suggested"]["memory_mib"] == trial["vm"]["memory_mib"] == 6144
+        complete = marker != b"incomplete-workers"
+        assert trial["worker_records_complete"] == complete
+        assert trial["phases"]["0"]["r_tasks_observed_max"] == 1
+        assert trial["phases"]["0"]["r_task_records_complete"] == complete
+        assert trial["worker_overlap_seconds"] == ((1 if trial["decision"] == "admitted" else 0)
+                                                   if complete else None)
+        if trial["decision"] == "admitted":
+            assert trial["workload"]["largest_snp_task_mib"] == 910
+            assert trial["workload"]["site_samples"]["dnp-call"] == 256
+            assert trial["admission_seconds"] == .2
     assert all(t["cgroup_peak_mib"] == (1750 if t["decision"] == "admitted" else None) for t in report["trials"])
     assert [(t["stage"], t["pair"], t["mode"]) for t in report["trials"]] == [
         ("first-access", 0, "overlap"), ("warmup", 0, "ordinary"), ("paired", 1, "overlap"),
@@ -117,7 +157,10 @@ def test_installed_comparison_validates_real_command_records_and_output_bytes(tm
     if status in {"BUDGET_DIFFERENTI", "CONFRONTO_INCOMPLETO"}:
         assert all(pair["change_percent"] is None for pair in report["comparison"]["pairs"])
         assert report["comparison"]["median_paired_change_percent"] is None
-        assert all(t["decision"] == "fallback" for t in report["trials"] if t["mode"] == "overlap")
+        contended = marker in (b"waited", b"shared", b"missing-queue")
+        assert report["comparison"]["all_pairs_isolated"] == (not contended)
+        assert all(t["decision"] == ("admitted" if contended else "fallback")
+                   for t in report["trials"] if t["mode"] == "overlap")
     else:
         assert all(t["decision"] == "admitted" and t["overlap_seconds"] == 2
                    for t in report["trials"] if t["mode"] == "overlap")
@@ -128,7 +171,8 @@ def test_installed_comparison_validates_real_command_records_and_output_bytes(tm
 def test_pairs_compare_elapsed_time_and_never_combine_unequal_grants():
     def row(mode, pair, seconds, budget):
         return {"stage": "paired", "mode": mode, "pair": pair, "wall_seconds": seconds,
-                "budget": {"worker_ceiling": budget}, "decision": "ordinary" if mode == "ordinary" else "admitted"}
+                "admitted_alone_without_wait": True, "budget": {"worker_ceiling": budget},
+                "decision": "ordinary" if mode == "ordinary" else "admitted"}
     rows = [row("ordinary", 1, 100, 4), row("overlap", 1, 80, 4),
             row("overlap", 2, 60, 4), row("ordinary", 2, 100, 4)]
     assert compare.summarize(rows)["median_paired_change_percent"] == pytest.approx(-30)

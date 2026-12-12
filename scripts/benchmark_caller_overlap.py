@@ -82,7 +82,17 @@ def generate_sample(output, sample, background_reads, background_length):
     return {"bytes": output.stat().st_size, "reads": observed, "off_panel_reads": background_reads}
 
 
-def prepare(folder, background):
+def panel_bytes(kind, count):
+    """Spread a smaller workload across the same contigs as the full timing panel."""
+    data = (TIMING / f"{kind}.tsv").read_bytes().splitlines(keepends=True)
+    header = data.pop(0) if kind == "snp" else b""
+    if type(count) is not int or not 1 <= count <= len(data):
+        raise ValueError(f"{kind.upper()} panel size must be between 1 and {len(data)}")
+    return header + b"".join(data[i * len(data) // count] for i in range(count))
+
+
+def prepare(folder, background, panel_sites=(128, 128)):
+    panels = {kind: panel_bytes(kind, count) for kind, count in zip(("dnp", "snp"), panel_sites, strict=True)}
     folder.mkdir()
     disk_type(folder)
     inputs = folder / "inputs"
@@ -94,11 +104,11 @@ def prepare(folder, background):
         for offset in range(0, length, 64):
             target.write(b"A" * min(64, length - offset) + b"\n")
     subprocess.run(["samtools", "faidx", inputs / "reference.fa"], check=True)
-    for name in ("dnp.tsv", "snp.tsv"):
-        shutil.copyfile(TIMING / name, inputs / name)
+    for kind, panel in panels.items():
+        (inputs / f"{kind}.tsv").write_bytes(panel)
     samples = {sample: generate_sample(inputs / f"sample_{i:04d}.bam", sample, count, length)
                for i, (sample, count) in enumerate(zip(IDS, background, strict=True), 1)}
-    write_json(folder / "fixture.json", {"samples": samples,
+    write_json(folder / "fixture.json", {"samples": samples, "panel_sites": dict(zip(panels, panel_sites)),
                "files": {p.name: digest(p) for p in sorted(inputs.iterdir())}})
 
 
@@ -196,11 +206,30 @@ def check_shared_indexes(records, inputs):
             raise ValueError(f"{sample}: expected one shared index for DNP and SNP")
 
 
-def verify_outcomes(runs, folder):
+def expected_sites(folder, kind):
+    """Read each caller's own panel. Their sites need not coincide."""
     panels = {}
-    with (folder / "inputs/dnp.tsv").open() as panel:
-        for chrom, first, second, ref, alt in csv.reader(panel, delimiter="\t"):
+    with (folder / f"inputs/{kind}.tsv").open(encoding="utf-8", newline="") as panel:
+        rows = csv.reader(panel, delimiter="\t")
+        if kind == "snp" and next(rows, []) != ["pos", "ref", "alt"]:
+            raise ValueError("Unexpected SNP timing panel header")
+        for row in rows:
+            if kind == "dnp":
+                chrom, first, second, ref, alt = row
+            else:
+                location, ref, alt = row
+                chrom, first = location.rsplit(":", 1)
+                second = None
+            if (chrom, first) in panels:
+                raise ValueError(f"Duplicate {kind} timing site")
             panels[(chrom, first)] = (second, ref, alt)
+    if not panels:
+        raise ValueError(f"Empty {kind} timing panel")
+    return panels
+
+
+def verify_outcomes(runs, folder):
+    expected = {}
     hashes, events, index_actions = {}, {}, {}
     indexes_by_input = {}
     acquisition_seconds = {}
@@ -221,6 +250,9 @@ def verify_outcomes(runs, folder):
                 raise ValueError(f"Invalid step in benchmark: {identity}")
             events[identity] = (start, end)
             kind = "dnp" if step["workflow"] == "dnp-call" else "snp"
+            if kind not in expected:
+                expected[kind] = expected_sites(folder, kind)
+            panels = expected[kind]
             artifacts = step["artifacts"]
             declared = artifacts[f"{kind}-summary"]["genotypes"]
             selected = {"genotypes/" + identity: declared}
@@ -234,16 +266,16 @@ def verify_outcomes(runs, folder):
                 with (run / output["path"]).open() as table:
                     for row in csv.DictReader(table, delimiter="\t"):
                         key = (row["chr"], row["pos1" if kind == "dnp" else "pos"])
+                        if key not in panels:
+                            raise ValueError(f"Unexpected {sample} result in {identity}: {key}")
                         second, ref, alt = panels[key]
-                        if kind == "snp":
-                            ref, alt = ref[0], alt[0]
                         counts = tuple(int(row[field]) for field in ("N_REF", "N_ALT", "N_Other"))
                         if (key in seen or counts != (ref_count, alt_count, 0) or row["GT"] != gt
                                 or row["REF"] != ref or row["ALT"] != alt
                                 or (kind == "dnp" and row["pos2"] != second)):
                             raise ValueError(f"Unexpected {sample} result in {identity}: {key}")
                         seen.add(key)
-                if seen != panels.keys() or len(seen) != 128:
+                if seen != panels.keys():
                     raise ValueError(f"Missing sites in {identity}")
                 selected[f"{kind}/{sample}"] = output
             expected_samples = list(IDS) if kind == "dnp" else [identity.removeprefix("snp_")]
@@ -279,6 +311,7 @@ def verify_outcomes(runs, folder):
         overlap += max(0., min(finish, hi) - max(start, lo))
         lo = max(lo, finish)
     return hashes, {"overlap_seconds": round(overlap, 6), "index_actions": index_actions,
+                    "sample_loci_checked": sum(len(panel) for panel in expected.values()) * len(IDS),
                     "step_seconds": {key: round(b - a, 6) for key, (a, b) in events.items()},
                     "acquisition_seconds": acquisition_seconds}
 
@@ -332,6 +365,10 @@ def run_matrix(folder, results, budgets, memory, rounds, candidate=None, baselin
     if not budgets or any(c < 1 or c > len(available) for c in budgets):
         raise ValueError(f"CPU budgets must be within the process affinity: {available}")
     fixture = json.loads((folder / "fixture.json").read_bytes())
+    counts = fixture.get("panel_sites", {"dnp": 128, "snp": 128})
+    for kind in ("dnp", "snp"):
+        if (folder / f"inputs/{kind}.tsv").read_bytes() != panel_bytes(kind, counts[kind]):
+            raise ValueError(f"Input differs from the requested {kind} timing panel")
     for name, expected in fixture["files"].items():
         if digest(folder / "inputs" / name) != expected:
             raise ValueError("Input no longer matches the generated fixture")
@@ -406,6 +443,8 @@ def main():
     make = commands.add_parser("prepare")
     make.add_argument("folder", type=Path, help="New directory on a disk filesystem")
     make.add_argument("--background-reads", type=int, nargs=2, default=(1_000_000, 400_000))
+    make.add_argument("--panel-sites", type=int, nargs=2, default=(128, 128), metavar=("DNP", "SNP"),
+                      help="Select 1–128 sites per caller from the timing fixture (default: 128 128)")
     run = commands.add_parser("run")
     run.add_argument("folder", type=Path)
     run.add_argument("results", type=Path, help="New output directory on disk")
@@ -423,7 +462,7 @@ def main():
     if args.command == "prepare":
         if min(args.background_reads) < 0:
             parser.error("background-reads must be nonnegative")
-        prepare(args.folder.resolve(), args.background_reads)
+        prepare(args.folder.resolve(), args.background_reads, args.panel_sites)
     else:
         def terminate(signum, frame):
             raise KeyboardInterrupt

@@ -129,6 +129,23 @@ python scripts/benchmark_caller_overlap.py run ../large-inputs ../large-before -
 python scripts/benchmark_caller_overlap.py run ../large-inputs ../large-after --integrated --cpus 4 --memory-mib 6144 --rounds 3
 ```
 
+### Unequal panel sizes on the same pair of BAMs
+
+The engine at `1acf36b` ran both schedules on the 149.3 MiB fixture described above. Four CPUs were assigned by affinity on Linux AMD64 with R 4.4.2 and samtools/HTSlib 1.25. The ext4 cache was warm. Memory is the planner allowance. Each profile included one warm-up per mode and three alternating pairs. The percentage is the median of the three within-pair changes in elapsed time. The requested time includes admission and any fallback.
+
+| DNP / SNP loci per sample | MiB | DNP / SNP worker ceilings when admitted | Ordinary median | Requested median | Median paired change | Median admission |
+|---|---:|---|---:|---:|---:|---:|
+| 128 / 128 | 3,072 | Fallback in all three pairs | 30.879 s | 32.254 s | — | 2.033 s |
+| 128 / 128 | 6,144 | 2 / 2 | 26.977 s | 21.940 s | −22.7% | 2.873 s |
+| 32 / 128 | 6,144 | 1 / 3 | 23.396 s | 19.527 s | −16.5% | 2.670 s |
+| 128 / 32 | 6,144 | 3 / 1 | 26.296 s | 20.428 s | −22.3% | 2.488 s |
+
+At 3,072 MiB the SNP estimate exceeded its share. At 6,144 MiB the experimental schedule finished sooner in all nine measured pairs. In table order for the three admitted profiles, median step overlap was 15.660, 9.903 and 12.796 seconds. The corresponding medians for recorded samtools process and R task overlap were 0.896, 0.352 and 1.139 seconds. Other work, including startup and plotting, falls outside these worker intervals. Some ordinary runs lacked complete worker timestamps. The host did not expose a verified engine memory peak.
+
+Within each input set all eight table digests matched across both modes, including warm-ups. Across 32 executions the benchmark checked 13,312 sample/locus results against the expected alleles, counts and genotypes. These small synthetic panels do not establish the optimal VM reserve or the default desktop schedule.
+
+To vary the panel sizes, add `--panel-sites 32 128` or `--panel-sites 128 32` to the preparation command above, using a fresh input directory for each. Repeat the four-CPU integrated command with the corresponding input directory and a new output directory. Both panels default to 128 sites.
+
 ### Measuring an installed Windows or Apple Silicon job
 
 Use the `NewPat-Field-Benchmark` ZIP from the installer build for the installed candidate. The launcher and the comparison check both the project version and the complete source commit against the package manifest. Mixing two builds with the same version but different commits stops the comparison.
@@ -137,7 +154,9 @@ The development field kit accepts repeated `--bam` arguments, an indexed FASTA, 
 
 The report includes the time spent evaluating the experimental schedule and the engine cgroup's memory high-water mark at plan completion when available. That peak covers all work charged to the cgroup, including file cache. A shared Linux cgroup may include unrelated processes. An unavailable peak stays empty and the report marks memory evidence as incomplete. This one-time reading leaves both modes free of continuous diagnostics.
 
-A pair contributes a timing change only when the two budgets match and the caller steps actually overlap in the experimental job. A fallback in a measured pair gives `CONFRONTO_INCOMPLETO`. A budget mismatch within or across pairs gives `BUDGET_DIFFERENTI`. Either condition suppresses the overall median. A mismatch in scientific tables or settings fails the comparison.
+The kit records installation checks and runtime preparation in `preparation_seconds`, separately from job time. It records the host limits, suggested, configured and detected VM capacity, workload estimates and scheduling reasons when available. `overlap_seconds` covers the caller steps. `worker_overlap_seconds` intersects the union of recorded samtools process and R task intervals for each caller. Neither measures CPU occupancy. With incomplete records a positive intersection is a lower bound and an undetected intersection stays null.
+
+A pair contributes a timing change only when the budgets match, the caller steps overlap in the experimental job and each job was admitted alone without waiting. A fallback, contention at admission or missing queue evidence in a measured pair gives `CONFRONTO_INCOMPLETO`. A budget mismatch within or across pairs gives `BUDGET_DIFFERENTI`. Either condition suppresses the overall median. The admission record cannot rule out unrelated host load or another job starting later. A mismatch in scientific tables or settings fails the comparison.
 
 The next decision about automatic overlap needs these comparisons on Windows/WSL2 and Apple Silicon/Lima with representative inputs and panel coverage. The kit is a development tool and adds no setup or calibration step to the desktop workflow. The extracted ZIP includes the commands for both platforms. [Field kit instructions](https://github.com/GregorioDalia/NewPat-Desktop/blob/dev/1.0-integration/scripts/field_kit/Confronto-caller.txt)
 
