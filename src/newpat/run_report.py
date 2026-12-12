@@ -228,6 +228,49 @@ def _caller_admission_note(run_dir: Path) -> str:
     return "Decisione sulla concorrenza dei caller non consultabile."
 
 
+def _record_phase_plan(group, event):
+    """Combine blocks of one phase without attributing the last block's limits to all of them."""
+    tasks, reason = event.get("tasks"), event.get("reason")
+    if reason == "fixed-capacity-task-budget" and _positive_integer(tasks) and tasks == event.get("workers"):
+        reason = "task-count"
+    values = {key: event.get(key) for key in ("worker_ceiling", "memory_budget_mib", "cpu_limit")}
+    values["reason"] = reason
+    for key, value in values.items():
+        group[key] = value if key not in group or group[key] == value else None
+    previous = group.get("task_count", 0)
+    group["task_count"] = previous + tasks if previous is not None and _positive_integer(tasks) else None
+
+
+def _phase_peak(group):
+    """Each worker writes its own ordered stream. Task indices restart in each R block."""
+    events = []
+    partial = False
+    for trace in group["tasks"].values():
+        start = last_end = None
+        for action, timestamp in trace:
+            if action == "task-start":
+                if start is not None or (last_end is not None and timestamp < last_end):
+                    partial = True
+                start = timestamp if last_end is None or timestamp >= last_end else None
+            else:
+                if start is None or timestamp <= start:
+                    partial = True
+                else:
+                    events.extend(((start, 1), (timestamp, -1)))
+                    last_end = timestamp
+                start = None
+        if start is not None:
+            partial = True
+    expected = group.get("task_count")
+    if expected is not None and len(events) != 2 * expected:
+        partial = True
+    active = maximum = 0
+    for _, delta in sorted(events):
+        active += delta
+        maximum = max(maximum, active)
+    return maximum if events else None, partial
+
+
 def _parallel_records(run_dir: Path) -> tuple:
     """Show bounded, run-owned execution evidence, including without telemetry.
 
@@ -276,12 +319,18 @@ def _parallel_records(run_dir: Path) -> tuple:
             applied = parallel.get("workers")
             planned = parallel.get("planned_workers")
             observed = parallel.get("observed_max_processes")
-            acquisition_rows.append([step, module, acquisition.get("strategy"),
-                applied if _positive_integer(applied) else None,
-                observed if type(observed) is int and observed >= 0 else None,
-                acquisition.get("status"), parallel.get("reason"),
-                method if method in ("sequential-scan", "private-target-index", "private-target-scan") else None,
-                planned if _positive_integer(planned) else None])
+            budget = parallel.get("budget")
+            if not isinstance(budget, dict) or budget.get("interface") != "newpat-parallel-v1":
+                budget = {}
+            acquisition_rows.append({
+                "step": step, "phase": module, "kind": "samtools",
+                "workers": applied if _positive_integer(applied) else None,
+                "observed": observed if type(observed) is int and observed >= 0 else None,
+                "planned": planned if _positive_integer(planned) else None,
+                "reason": parallel.get("reason"), "ceiling": budget.get("worker_ceiling"),
+                "cpu": budget.get("cpu_limit"), "memory_mib": budget.get("memory_budget_mib"),
+                "status": acquisition.get("status"), "strategy": acquisition.get("strategy"),
+                "access": method if method in ("sequential-scan", "private-target-index", "private-target-scan") else None})
         try:
             directory = _performance_file(run_dir, parallel_directory)
             if not directory.is_dir():
@@ -320,8 +369,7 @@ def _parallel_records(run_dir: Path) -> tuple:
                     group = groups.setdefault((step, label, coordinator),
                                               {"workers": None, "tasks": {}})
                     if event.get("event") == "plan":
-                        for key in ("worker_ceiling", "memory_budget_mib", "cpu_limit", "reason", "tasks"):
-                            group["task_count" if key == "tasks" else key] = event.get(key)
+                        _record_phase_plan(group, event)
                     workers = event.get("workers")
                     if _positive_integer(workers):
                         group["workers"] = max(group["workers"] or 0, workers)
@@ -333,48 +381,31 @@ def _parallel_records(run_dir: Path) -> tuple:
                             or not _positive_integer(pid) or not _positive_integer(index)):
                         incomplete = True
                         continue
-                    task = group["tasks"].setdefault((pid, index), {})
-                    key = event["event"]
-                    if key in task:
-                        incomplete = True
-                    task[key] = timestamp
+                    group["tasks"].setdefault((pid, index), []).append((event["event"], timestamp))
         except (OSError, ValueError, RecursionError):
             incomplete = True
 
     rows = []
+    missing = False
     for (step, label, _), group in sorted(groups.items()):
-        events = []
-        expected = group.get("task_count")
-        partial = incomplete or (_positive_integer(expected) and len(group["tasks"]) != expected)
-        for task in group["tasks"].values():
-            start, finish = task.get("task-start"), task.get("task-end")
-            if start is None or finish is None or finish < start:
-                partial = True
-                continue
-            if finish == start:
-                partial = True  # Insufficient timestamp resolution for overlap.
-                continue
-            events.extend(((start, 1), (finish, -1)))
-        active = maximum = 0
-        for _, delta in sorted(events):
-            active += delta
-            maximum = max(maximum, active)
-        reason = group.get("reason")
-        if (reason == "fixed-capacity-task-budget" and _positive_integer(group.get("task_count"))
-                and group["task_count"] == group["workers"]):
-            reason = "task-count"
+        peak, partial = _phase_peak(group)
+        # A one-worker SNP sample plan delegates directly to the ordinary
+        # workflow. There is no outer task pool to observe in that case.
+        if partial and peak is None and not (
+                label == "snp-samples" and group["workers"] == 1 and not group["tasks"]):
+            missing = True
         rows.append({"step": step, "phase": label, "workers": group["workers"],
-                     "observed": maximum if events else None, "lower_bound": partial and bool(events),
+                     "observed": peak, "lower_bound": (incomplete or partial) and peak is not None,
                      "ceiling": group.get("worker_ceiling"), "memory_mib": group.get("memory_budget_mib"),
-                     "cpu": group.get("cpu_limit"), "reason": reason, "kind": "tasks"})
-    return rows, acquisition_rows, unreadable_acquisitions, incomplete
+                     "cpu": group.get("cpu_limit"), "reason": group.get("reason"), "kind": "tasks"})
+    return rows, acquisition_rows, unreadable_acquisitions, incomplete or missing or any(row["lower_bound"] for row in rows)
 
 
 def phase_resource_summary(run_dir: Path, metadata: dict) -> dict:
     """Return bounded measurements on request, without loading inputs or full traces into the UI."""
     rows, acquisitions, unreadable, incomplete = _parallel_records(run_dir)
-    phases = [{"step": row[0], "phase": row[1], "workers": row[3], "observed": row[4],
-               "planned": row[8], "reason": row[6], "kind": "samtools"} for row in acquisitions]
+    fields = ("step", "phase", "workers", "observed", "planned", "reason", "kind", "ceiling", "cpu", "memory_mib")
+    phases = [{key: row[key] for key in fields} for row in acquisitions]
     phases.extend(rows)
     if len(phases) > _MAX_PARALLEL_FILES:
         incomplete = True
@@ -391,8 +422,7 @@ def phase_resource_summary(run_dir: Path, metadata: dict) -> dict:
             row[field] = number(row.get(field))
     budget = metadata.get("resource_budget")
     keys = ("cpu_limit", "worker_ceiling", "memory_capacity_mib", "memory_budget_mib")
-    return {"phases": phases, "incomplete": bool(unreadable) or incomplete or any(
-                phase.get("lower_bound") for phase in phases),
+    return {"phases": phases, "incomplete": bool(unreadable) or incomplete,
             "budget": {key: number(budget.get(key)) for key in keys} if isinstance(budget, dict) else {}}
 
 
@@ -412,9 +442,11 @@ def _parallel_section(run_dir: Path, metadata: dict) -> str:
     if rows:
         body.append(_table(["Passaggio", "Fase", "Processi pianificati", "Task simultanei osservati"], rows))
     if acquisition_rows:
+        fields = ("step", "phase", "strategy", "workers", "observed", "status", "reason", "access", "planned")
         body.append(_table(["Passaggio", "Modulo", "Preparazione pileup", "Processi assegnati",
                             "Massimo di processi samtools osservati", "Stato", "Motivo", "Accesso ai BAM",
-                            "Processi previsti prima della verifica"], acquisition_rows))
+                            "Processi previsti prima della verifica"],
+                           [[row[key] for key in fields] for row in acquisition_rows]))
     if not rows and not acquisition_rows:
         body.append("<p>Decisioni e attività dei processi non disponibili per questa esecuzione.</p>")
     if unreadable_acquisitions:

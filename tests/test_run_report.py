@@ -158,12 +158,16 @@ class RunReportTests(unittest.TestCase):
         plan.update(worker_ceiling=6, memory_budget_mib=4800, tasks=3, reason="fixed-capacity-task-budget")
         p.write_text(json.dumps(plan) + "\n")
         (work / "snp-acquisition.json").write_text(json.dumps({"parallel": {
-            "workers": 1, "reason": "requested-serial", "observed_max_processes": None}}))
+            "workers": 1, "reason": "requested-serial", "observed_max_processes": None,
+            "budget": {"interface": "newpat-parallel-v1", "worker_ceiling": 2, "cpu_limit": 2,
+                       "memory_budget_mib": 1920, "private_path": "do-not-export"}}}))
         summary = phase_resource_summary(self.root, {"resource_budget": {"cpu_limit": 6, "worker_ceiling": 6}})
         self.assertEqual(summary["budget"]["cpu_limit"], 6)
         self.assertFalse(summary["incomplete"])
         acquisition, tasks = summary["phases"]
         self.assertEqual((acquisition["workers"], acquisition["observed"]), (1, None))
+        self.assertEqual((acquisition["ceiling"], acquisition["cpu"], acquisition["memory_mib"]), (2, 2, 1920))
+        self.assertNotIn("do-not-export", json.dumps(summary))
         self.assertEqual((tasks["ceiling"], tasks["workers"], tasks["observed"]), (6, 3, 2))
         self.assertEqual((tasks["reason"], tasks["memory_mib"]), ("task-count", 4800))
         with p.open("a") as out:
@@ -172,6 +176,56 @@ class RunReportTests(unittest.TestCase):
         self.assertTrue(summary["incomplete"])
         self.assertTrue(summary["phases"][-1]["lower_bound"])
         self.assertEqual(summary["phases"][-1]["observed"], 2)
+
+    def test_snp_blocks_can_reuse_process_and_task_numbers_without_losing_the_peak(self):
+        events = self.root / "work/parallel"
+        self.parallel_events(events, label="snp-read-groups")
+        plan = events / "worker-8.jsonl"
+        block = {**json.loads(plan.read_bytes()), "tasks": 3, "reason": "fixed-capacity-task-budget"}
+        plan.write_text((json.dumps(block) + "\n") * 2)
+        for pid in (23, 24, 25):
+            trace = events / f"worker-{pid}.jsonl"
+            records = [json.loads(line) for line in trace.read_bytes().splitlines()]
+            with trace.open("a") as out:
+                # The second block runs serially. Its final records cannot replace the first peak.
+                for i, record in enumerate(records):
+                    out.write(json.dumps({**record, "observed_at_unix": 2 * pid + i}) + "\n")
+        summary = phase_resource_summary(self.root, {})
+        self.assertFalse(summary["incomplete"])
+        phase, = summary["phases"]
+        self.assertEqual((phase["workers"], phase["observed"], phase["reason"]), (3, 2, "task-count"))
+        self.assertFalse(phase["lower_bound"])
+        trace.write_bytes(b"\n".join(trace.read_bytes().splitlines()[:-1]) + b"\n")
+        summary = phase_resource_summary(self.root, {})
+        self.assertTrue(summary["incomplete"])
+        self.assertTrue(summary["phases"][0]["lower_bound"])
+        self.assertEqual(summary["phases"][0]["observed"], 2)
+
+    def test_snp_blocks_with_new_workers_accumulate_planned_tasks(self):
+        events = self.root / "work/parallel"
+        self.parallel_events(events, label="snp-read-groups")
+        plan = events / "worker-8.jsonl"
+        block = {**json.loads(plan.read_bytes()), "tasks": 3, "reason": "fixed-capacity-task-budget"}
+        plan.write_text(json.dumps(block) + "\n" + json.dumps({**block, "tasks": 1, "workers": 1}) + "\n")
+        (events / "worker-26.jsonl").write_text("".join(json.dumps({
+            **block, "pid": 26, "task_index": 1, "event": event, "observed_at_unix": when, "workers": 1
+        }) + "\n" for event, when in (("task-start", 22), ("task-end", 23))))
+        summary = phase_resource_summary(self.root, {})
+        self.assertFalse(summary["incomplete"])
+        phase, = summary["phases"]
+        self.assertEqual((phase["workers"], phase["observed"], phase["reason"]), (3, 2, "task-count"))
+
+    def test_missing_all_tasks_differs_from_a_serial_snp_plan_without_a_pool(self):
+        events = self.root / "work/parallel"
+        events.mkdir(parents=True)
+        for label, workers, incomplete in (("snp-samples", 1, False), ("snp-samples", 2, True),
+                                           ("snp-read-groups", 1, True)):
+            (events / "worker-8.jsonl").write_text(json.dumps({
+                "schema_version": 1, "interface": "newpat-parallel-v1", "coordinator_pid": 8,
+                "event": "plan", "label": label, "workers": workers, "tasks": 2}))
+            summary = phase_resource_summary(self.root, {})
+            self.assertEqual(summary["incomplete"], incomplete)
+            self.assertIsNone(summary["phases"][0]["observed"])
 
     def test_missing_whole_task_trace_only_establishes_a_lower_bound(self):
         events = self.root / "work/parallel"
