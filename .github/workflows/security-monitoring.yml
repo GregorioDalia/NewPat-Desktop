@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: '17 6 * * 1'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag with the complete desktop set, or latest.
+        type: string
+        default: latest
+        required: true
 
 permissions:
   contents: read
@@ -15,15 +21,24 @@ concurrency:
 jobs:
   inventory:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout reporting tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Prepare read-only archive tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libarchive-tools
+          bsdtar --version
       - name: Generate inventories and candidate vulnerability associations
         id: scan
-        run: python .github/scripts/security_inventory.py --output-dir build/security-report
+        env:
+          SCAN_TAG: ${{ inputs.tag || 'latest' }}
+          SYFT_CHECK_FOR_APP_UPDATE: 'false'
+          GRYPE_CHECK_FOR_APP_UPDATE: 'false'
+        run: python .github/scripts/security_inventory.py --tag "$SCAN_TAG" --include-desktop --output-dir build/security-report
       - name: Retain report-only monitoring evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -51,9 +66,11 @@ jobs:
               if path.is_file():
                   value = json.loads(path.read_text())
                   output.write(f"Status: **{value['status']}**.\n\n")
+                  if 'release' in value:
+                      output.write(f"Release `{value['release']['tag']}` at `{value['release']['source_commit']}`.\n\n")
                   for name, record in value.get('archives', {}).items():
-                      output.write(f"- {name}: {record['candidate_associations']} candidate component-vulnerability associations.\n")
-                  output.write('\nComponent inventories are not guarantees of completeness or exploitability.\n')
+                      output.write(f"- {name}: {record['components']} components, {record['candidate_associations']} candidate associations.\n")
+                  output.write('\n' + value['scope'] + '\n')
               if os.environ['SCAN_OUTCOME'] != 'success':
                   output.write('\n**Monitoring incomplete.** Inspect the scan log and available diagnostic artifacts.\n')
                   print('::error::Runtime security monitoring was incomplete. Inspect the scan log and available artifacts.')

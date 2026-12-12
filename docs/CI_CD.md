@@ -11,6 +11,8 @@ The repository separates source verification, installer construction and publica
 | [Publish accepted release](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/publish-accepted-release.yml) | Successful qualifying CI push on `main` | Selection of acceptance-only changes and publication of the identified accepted build |
 | [Published runtime security report](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/security-monitoring.yml) | Scheduled or manual dispatch | Reports completed scans for triage, including scans with findings. An incomplete scan fails the monitoring job and available diagnostics are retained. |
 
+The [dependency review](https://github.com/GregorioDalia/NewPat-Desktop/issues/108) and `docs/DEPENDENCIES_1.0.md` in the source checkout record the current choices and the evidence still needed for a change.
+
 ## Source verification
 
 CI checks a development branch when it has an open pull request. Each update evaluates the full difference between the PR base and the proposed merge. A new commit can replace an earlier CI run on the same PR. After integration, each push to `main` gets its own run for the full interval from the previous main revision to the new one. Two consecutive merges can therefore finish independently. The `required` check enforces the jobs selected for each revision.
@@ -120,6 +122,20 @@ The full installer build first searches up to 30 completed CI runs with a two-mi
 The Windows job verifies reproducibility of the C# components involved. The Inno fixture exercises install, update and removal using substitutes for the bootstrap and desktop prerequisites in that fixture. Its evidence explicitly records `production_setup_executed: false`. The Authenticode report records signature states and verification failures. Smart App Control needs separate observation on the target Windows device. Scientific concurrency checks cover DNP 2-, 3- and 6-BAM differential cases and actual per-coordinator and global worker overlap relative to the budget.
 
 For real Lima tests, enable `qualify_macos_runtime` on trusted self-hosted runners labeled `macOS`, `newpat-runtime` and `ARM64` or `X64`, with virtualization available. Record host architecture, hardware, macOS, Lima version, scientific image architecture and Rosetta setting, commit and PKG hash. Treat architectures separately. Finder permissions and Gatekeeper interactions require their own device observations. Run trusted release code on these dedicated runners.
+
+## Published component monitoring
+
+The weekly job resolves `latest` once. For a manual run, select a complete published tag such as `v0.9.100`. The expanded inventory requires the four desktop packages and their verification records. Older releases without this layout can still use the script's runtime-only mode. Release metadata, exact sizes, hashes and source identity are recorded in `inputs/release-inputs.json`. The job keeps JSON evidence for 90 days. A failed transfer, incomplete inventory or unsuccessful scan fails the job and retains the available diagnostics.
+
+On Linux with Python 3.12, `dpkg-deb` and `bsdtar` available, choose a fresh output directory with space for downloads, temporary image expansion, scanner binaries and the Grype database.
+
+```bash
+python3 .github/scripts/security_inventory.py --tag v0.9.100 --include-desktop --output-dir build/security-report
+```
+
+The readers never launch a packaged program. The Mac reader verifies every regular file and checks link targets against the release build record without creating links. The ARM64 scientific tar comes from the Apple Silicon PKG. The Windows ZIP, Ubuntu DEB and Intel PKG must contain the same AMD64 scientific tar as the verified release asset. Syft scans that image once. The WSL export becomes a temporary single-layer OCI layout that references the original compressed bytes. Its layer digest and uncompressed tar digest are checked without a Docker import.
+
+Each `security-summary.json` entry links to the release inputs, the SBOM and its digest, the Grype report digest, the database information and the candidate association count. Syft scans the two scientific images, WSL, four desktop payloads and both Lima trees. The Windows scope includes the bootstrap file and embedded Python. Four supplementary CycloneDX reports identify the top-level dependencies whose shipped files were checked, including minified browser libraries. These reports can overlap. Do not sum their counts. An association needs review for the actual component and platform. Host WebViews, provisioned VM packages, executable internals and embedded libraries without identifiable metadata require additional evidence.
 
 ## Publication and reruns
 

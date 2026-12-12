@@ -39,6 +39,39 @@ class ScientificScanInputTests(unittest.TestCase):
         self.assertIn("build/security-report/*.json", upload)
         self.assertIn("if: always()", summary)
         self.assertIn("steps.scan.outcome", summary)
+        self.assertIn('--tag "$SCAN_TAG" --include-desktop', scan)
+        self.assertIn("inputs.tag || 'latest'", scan)
+        self.assertNotIn("inputs.tag", scan.split("run: ", 1)[1])
+
+    def test_missing_scanner_data_is_never_an_empty_success(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            summary = {"release": {"tag": "v1.0.0"}, "archives": {}}
+            scan = security.ReleaseScan(output, summary, "syft", "grype")
+            valid = {"artifacts": [{"name": "a"}]}
+            for syft, grype in (({}, {}), ({"artifacts": []}, {}), (valid, {}), (valid, {"matches": []}),
+                                (valid, {"matches": [], "descriptor": {"db": {"status": {"valid": False}}}})):
+                def invalid(command, path):
+                    path.write_text(json.dumps(syft if command[0] == "syft" else grype))
+                with patch.object(security, "run_to_file", side_effect=invalid), self.assertRaises(ValueError):
+                    scan.scan("scientific_arm64", "docker-archive:unused", ["macos_arm64"])
+            self.assertEqual(summary["archives"], {})
+
+    def test_declared_bom_binds_parent_package_and_separates_scanner_results(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            source = {"file": "mac-arm.pkg", "sha256": "a" * 64}
+            summary = {"release": {"tag": "v1.0.0", "files": {"macos_arm64": source}}, "archives": {}}
+            scan = security.ReleaseScan(output, summary, "syft", "grype")
+            result = json.dumps({"matches": [], "descriptor": {"db": {"status": {"valid": True}}}})
+            with patch.object(security, "run_to_file", side_effect=lambda command, path: path.write_text(result)):
+                scan.declared("macos_arm64", [{"name": "Lima", "type": "library", "version": "2.2.1"}])
+            record = summary["archives"]["macos_arm64_declared"]
+            bom = output / record["sbom"]
+            component = json.loads(bom.read_bytes())["metadata"]["component"]
+            self.assertEqual(component["hashes"][0]["content"], source["sha256"])
+            self.assertEqual(record["sbom_sha256"], hashlib.sha256(bom.read_bytes()).hexdigest())
+            self.assertEqual((record["components"], record["candidate_associations"]), (1, 0))
 
     def test_unavailable_release_inputs_leave_a_failed_summary(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -66,6 +99,32 @@ class ScientificScanInputTests(unittest.TestCase):
                 self.assertFalse((target.parent / "manifest.json").exists())
             self.assertFalse(target.exists())
             self.assertEqual(source.read_bytes(), compressed)
+            self.assertEqual(list(root.iterdir()), [source])
+
+    def test_wsl_layout_binds_compressed_asset_and_uncompressed_tar_then_cleans_up(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "wsl.tar.gz"
+            original = docker_tar()
+            source.write_bytes(gzip.compress(original))
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            with security.wsl_scan_layout(source, root, digest) as layout:
+                blobs = layout / "blobs/sha256"
+                def read(item):
+                    data = (blobs / item["digest"].removeprefix("sha256:")).read_bytes()
+                    self.assertEqual(len(data), item["size"])
+                    self.assertEqual("sha256:" + hashlib.sha256(data).hexdigest(), item["digest"])
+                    return data
+                entry, = json.loads((layout / "index.json").read_bytes())["manifests"]
+                manifest = json.loads(read(entry))
+                layer, = manifest["layers"]
+                self.assertEqual(read(layer), source.read_bytes())
+                config = json.loads(read(manifest["config"]))
+                self.assertEqual(config["rootfs"]["diff_ids"], ["sha256:" + hashlib.sha256(original).hexdigest()])
+            self.assertFalse(layout.exists())
+            for expected, limit in ((digest, 10), ("a" * 64, len(original))):
+                with self.assertRaises(ValueError), security.wsl_scan_layout(source, root, expected, maximum=limit):
+                    self.fail("Invalid WSL input reached scanner")
             self.assertEqual(list(root.iterdir()), [source])
 
     def test_corrupt_truncated_empty_or_oversized_gzip_is_rejected_and_removed(self):
@@ -114,9 +173,10 @@ class ScientificScanInputTests(unittest.TestCase):
                     scientific = destination / "scientific.tar.gz"
                     scientific.write_bytes(compressed)
                     rootfs = destination / "rootfs.tar.gz"
-                    rootfs.write_bytes(b"rootfs fixture")
+                    rootfs.write_bytes(gzip.compress(b"rootfs fixture"))
                     (destination / "release-inputs.json").write_text(json.dumps({
-                        "tag": "v0.7.2", "files": {"scientific_image": {"sha256": expected_hash}},
+                        "tag": "v0.7.2", "files": {"scientific_image": {"sha256": expected_hash},
+                                                   "rootfs": {"sha256": hashlib.sha256(rootfs.read_bytes()).hexdigest()}},
                     }))
                     return {"rootfs": rootfs, "scientific_image": scientific}
 
@@ -128,7 +188,8 @@ class ScientificScanInputTests(unittest.TestCase):
                     if not complete and destination.name == "wsl.grype.json":
                         raise subprocess.CalledProcessError(1, command)
                     matches = [{"id": "test-association"}] if outcome == "findings" else []
-                    destination.write_text(json.dumps({"matches": matches, "descriptor": {"db": {}}}))
+                    destination.write_text(json.dumps({"artifacts": [{"name": "sample"}],
+                                                       "matches": matches, "descriptor": {"db": {"status": {"valid": True}}}}))
 
                 with patch.object(security.release, "release_inputs", side_effect=fetch_inputs), \
                         patch.object(security, "install_tool", side_effect=lambda name, _: Path(name)), \
@@ -152,7 +213,8 @@ class ScientificScanInputTests(unittest.TestCase):
                 self.assertEqual(len(scanned), 1)
                 self.assertFalse(scanned[0].exists())
                 self.assertEqual(list(output.glob("scan-input-*")), [])
-                self.assertEqual(docker.call_args_list[-1].args[0][:3], ["docker", "image", "rm"])
+                self.assertEqual(list(output.glob("scan-wsl-*")), [])
+                docker.assert_not_called()
 
 
 if __name__ == "__main__":
