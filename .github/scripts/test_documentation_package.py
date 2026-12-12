@@ -1,7 +1,9 @@
 """Regression checks for executable examples and packaged documentation."""
+import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 import check_documentation_package as docs
@@ -68,6 +70,43 @@ newpat fictional-command
                 archive.writestr("README.txt", b"expected\n")
             with self.assertRaisesRegex(ValueError, "README.txt"):
                 docs.check_members(package, {"README.txt": readme})
+
+    def test_complete_zip_for_both_release_lines_and_legacy_testing_zip_only_for_09(self):
+        for version in ("0.9.100", "1.0.0", "1.0.1"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                notes = f"docs/RELEASE_{version}.md"
+                files = {"distribution-files.txt", "README.md", notes, "LICENSE", "THIRD_PARTY_NOTICES.md",
+                         "examples/newpat-synthetic-trio.zip", "examples/newpat-synthetic-trio.zip.sha256",
+                         "installer/windows/zip-install.cmd", "installer/windows/zip-readme.txt"}
+                if version == "1.0.0":
+                    files.add("installer/windows/testing-readme.txt")
+                if version == "0.9.100":
+                    files.update("installer/windows/" + name for name in docs.testing_package.sources(version).values())
+                for name in files:
+                    path = root / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes((name + "\r\n").encode())
+                (root / "distribution-files.txt").write_text("\n".join(sorted(files)), encoding="utf-8")
+                work = root / "work"
+                with patch.object(docs, "__version__", version), patch.object(docs, "GUIDES", ("README.md", notes)):
+                    docs.check_package(root, work)
+                packages = work / "packages"
+                with ZipFile(packages / f"NewPat-{version}-Windows-complete.zip") as archive:
+                    self.assertEqual(archive.read("README.txt"), (root / "installer/windows/zip-readme.txt").read_bytes())
+                    self.assertEqual(archive.read("app/" + notes), (root / notes).read_bytes())
+                    manifest = json.loads(archive.read("app/.distribution/installer-manifest.json"))
+                    self.assertEqual(manifest["version"], version)
+                    if "installer/windows/testing-readme.txt" in files:
+                        self.assertEqual(archive.read("app/installer/windows/testing-readme.txt"),
+                                         (root / "installer/windows/testing-readme.txt").read_bytes())
+                if version == "0.9.100":
+                    with ZipFile(packages / f"NewPat-{version}-Testing-installer.zip") as archive:
+                        self.assertEqual(archive.read("README.txt"),
+                                         (root / "installer/windows/testing-readme.txt").read_bytes())
+                else:
+                    self.assertEqual({p.name for p in packages.iterdir()},
+                                     {f"NewPat-{version}-Windows-complete.zip", "windows-zip-build.json"})
 
     def test_a_required_text_present_on_disk_but_not_in_manifest_fails(self):
         with tempfile.TemporaryDirectory() as tmp:

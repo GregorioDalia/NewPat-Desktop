@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlsplit
 from zipfile import ZipFile
 
 from check_docs import local_links
+from release_layout import is_release_1_0
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
@@ -106,14 +107,17 @@ def check_package(root, work):
     # release workflow separately checks the full packages and runtime assets.
     root = root.resolve()
     included = {p.relative_to(root).as_posix(): p for p in source_files(root)}
-    needed = {*GUIDES, "LICENSE", "THIRD_PARTY_NOTICES.md",
-              "installer/windows/zip-readme.txt", "installer/windows/testing-readme.txt",
+    version = __version__
+    legacy_testing = not is_release_1_0(version)
+    needed = {*GUIDES, "LICENSE", "THIRD_PARTY_NOTICES.md", "installer/windows/zip-readme.txt",
               "examples/newpat-synthetic-trio.zip", "examples/newpat-synthetic-trio.zip.sha256"}
+    testing_readme = "installer/windows/testing-readme.txt"
+    if legacy_testing or testing_readme in included:
+        needed.add(testing_readme)
     missing = needed - included.keys()
     if missing:
         raise ValueError(f"Missing required distribution files: {sorted(missing)}")
     needed.update(offline_targets(root, included, GUIDES))
-    version = __version__
     files = {name: path for name, path in included.items()
              if path.suffix.lower() == ".md" or name in needed or name in zip_package.root_files(version).values()}
     stage = work / "stage"
@@ -138,10 +142,12 @@ def check_package(root, work):
     members = {"app/" + name: path for name, path in files.items()}
     members["README.txt"] = root / "installer/windows/zip-readme.txt"
     check_members(output / complete["file"], members)
-    for name in ("NewPat-Setup.exe", f"NewPat-{version}-Windows-payload.zip"):
-        (output / name).write_bytes(b"package identity fixture")
-    testing = testing_package.build(root / "installer/windows", output, manifest)
-    check_members(output / testing["file"], {"README.txt": root / "installer/windows/testing-readme.txt"})
+    # 1.0.x candidates use the complete ZIP above. The separate helper accepts only 0.9.x.
+    if legacy_testing:
+        for name in ("NewPat-Setup.exe", f"NewPat-{version}-Windows-payload.zip"):
+            (output / name).write_bytes(b"package identity fixture")
+        testing = testing_package.build(root / "installer/windows", output, manifest)
+        check_members(output / testing["file"], {"README.txt": root / testing_readme})
     return len(files)
 
 
