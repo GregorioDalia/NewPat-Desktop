@@ -33,6 +33,31 @@ def maternal_draft(combined=None):
             "fetal_sex": {"id": "Plasma", **roles}}
 
 
+@pytest.mark.parametrize("language", ["it", "en"])
+@pytest.mark.parametrize(("role", "marker", "original", "invalid"), [
+    ("dnp", "DNP", "GA\tTT", "GA\tga"),
+    ("autosomes", "DNP", "GA\tTT", "GA\tA"),
+    ("y", "SNP", "A\tG", "A\tC,G"),
+])
+def test_preview_reports_invalid_maternal_alleles_in_ui_language(tmp_path, language, role, marker, original, invalid):
+    layout = ProjectLayout(ROOT, tmp_path, tmp_path / "inputs", tmp_path / "runs", ROOT / "compose.yaml")
+    draft = maternal_draft(tmp_path / "combined.txt" if role == "dnp" else None)
+    original_table = Path(draft["fetal_sex"][role]).read_text()
+    path = tmp_path / "maternal.tsv"
+    path.write_text(original_table.replace(original, invalid, 1))
+    draft["fetal_sex"][role] = str(path)
+    with pytest.raises(ValidationError) as error:
+        prepare_analysis(draft, layout, language=language)
+    message = str(error.value)
+    assert path.name in message and marker in message and "A/C/G/T" in message
+    if language == "it":
+        assert "riga 2" in message and "REF e ALT" in message
+        assert ("una base" if marker == "SNP" else "due basi") in message
+    else:
+        assert "line 2" in message and "REF and ALT" in message
+    assert not (tmp_path / "runs").exists()
+
+
 @pytest.mark.parametrize("combined", [False, True])
 def test_preview_inherits_settings_and_reopens_original_role_files(tmp_path, combined):
     layout = ProjectLayout(ROOT, tmp_path, tmp_path / "inputs", tmp_path / "runs", ROOT / "compose.yaml")

@@ -62,7 +62,7 @@ def validate_families(entries, roles: tuple[str, ...], branch_samples: Collectio
 
 
 def bind_fetal_sex_tables(mounts: InputMounts, autosomes=None, x=None, y=None, *, dnp=None,
-                          sample_id=None, project_regions=False):
+                          sample_id=None, project_regions=False, language="en"):
     """Bind the original count tables and retain one maternal sample identity."""
     from newpat_scientific.fetal_sex import validate_inputs
 
@@ -70,7 +70,7 @@ def bind_fetal_sex_tables(mounts: InputMounts, autosomes=None, x=None, y=None, *
     tables = {role: Path(path).expanduser().resolve() for role, path in paths.items() if path is not None}
     region_markers = ({role: detect_marker_type(path) for role, path in tables.items()}
                       if "autosomes" in tables else None)
-    validate_inputs(**tables, project_regions=project_regions, **({"region_markers": region_markers} if region_markers else {}))
+    validate_inputs(**tables, project_regions=project_regions, region_markers=region_markers, language=language)
     checked = []
     for path in tables.values():
         if any(path.samefile(previous) for previous in checked):
@@ -162,7 +162,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
         else:
             roles = ("dnp", "y") if len(fetal_sex) == 3 else ("autosomes", "x", "y")
             project_regions = fetal_table_selection is not None
-            sex_tables = bind_fetal_sex_tables(mounts, sample_id=fetal_sex[0], project_regions=project_regions,
+            sex_tables = bind_fetal_sex_tables(mounts, sample_id=fetal_sex[0], project_regions=project_regions, language=language,
                                               **dict(zip(roles, fetal_sex[1:], strict=True)))
     input_files, mapping, plan_samples, steps = [], [], [], []
     references = {"DNP": {}, "SNP": {}}

@@ -48,7 +48,8 @@ def _region_markers(sources, declared=None):
     return observed
 
 
-def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, caller_warnings=None) -> None:
+def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, caller_warnings=None,
+                 language: str = "en") -> None:
     path = require_file(path, f"Maternal cfDNA {role}")
     markers = _marker_columns(marker_type)
     allele_length = 1 if marker_type == "SNP" else 2
@@ -73,6 +74,10 @@ def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, c
         if (len(ref_allele) != allele_length or len(alt_allele) != allele_length
                 or any(base not in "ACGT" for base in ref_allele + alt_allele)
                 or ref_allele == alt_allele):
+            if language == "it":
+                size = "una base" if marker_type == "SNP" else "due basi"
+                raise ValidationError(f"{path.name}: riga {number}, REF e ALT devono essere distinti. "
+                                      f"Per i marcatori {marker_type} indicare {size} per allele (A/C/G/T).")
             expected = "single SNP bases" if marker_type == "SNP" else "two-base DNP alleles"
             raise ValidationError(f"{path.name}: REF and ALT must be distinct {expected} on line {number} (A/C/G/T).")
         observed.add(region)
@@ -103,7 +108,8 @@ def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, c
         raise ValidationError(f"{path.name}: combined DNP table is missing {missing} markers.")
 
 
-def validate_inputs(autosomes=None, x=None, y=None, *, dnp=None, project_regions=False, region_markers=None) -> None:
+def validate_inputs(autosomes=None, x=None, y=None, *, dnp=None, project_regions=False, region_markers=None,
+                    language: str = "en") -> None:
     tables = {key: path for key, path in (("autosomes", autosomes), ("x", x), ("y", y), ("dnp", dnp))
               if path is not None}
     if set(tables) != set(input_roles(tables)):
@@ -111,7 +117,7 @@ def validate_inputs(autosomes=None, x=None, y=None, *, dnp=None, project_regions
     markers = _region_markers(tables, region_markers)
     for role, path in tables.items():
         _check_table(path, role, "DNP" if role == "dnp" else markers[role],
-                     caller_warnings=[] if project_regions else None)
+                     caller_warnings=[] if project_regions else None, language=language)
 
 
 def _split_dnp(source: Path, work: Path) -> tuple[Path, Path]:
