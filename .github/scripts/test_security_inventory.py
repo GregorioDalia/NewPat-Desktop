@@ -87,6 +87,76 @@ class AssociationSummaryTests(unittest.TestCase):
             self.assertEqual(result["groups_unknown_fix"], 8)
 
 
+class ScientificRComparisonTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.pins = self.root / "pins.tsv"
+        self.pins.write_bytes(b"Package\tVersion\nlib\t2.1\n")
+        self.amd = {"runtime_image": "sha256:" + "a" * 64,
+                    "source_sha256": {security.R_PINS: hashlib.sha256(self.pins.read_bytes()).hexdigest()}}
+        self.arm = {"runtime_image": "sha256:" + "b" * 64}
+        self.archives = {}
+        self.write_image("amd64", [self.package("lib", "2.1")])
+        self.write_image("arm64", [self.package("lib", "2.1")])
+
+    @staticmethod
+    def package(name, version, built="4.4.2"):
+        return {"type": "R-package", "name": name, "version": version,
+                "metadata": {"built": f"R {built}; platform; timestamp; unix"} if built else {}}
+
+    def write_image(self, arch, packages):
+        name, record = ("scientific", self.amd) if arch == "amd64" else ("scientific_arm64", self.arm)
+        contents = json.dumps({
+            "source": {"metadata": {"architecture": arch, "os": "linux", "imageID": record["runtime_image"]}},
+            "artifacts": [self.package("base", "4.4.2"), {"type": "deb", "name": "other"}, *packages],
+        }).encode()
+        (self.root / (name + ".syft.json")).write_bytes(contents)
+        self.archives[name] = {"sbom_sha256": hashlib.sha256(contents).hexdigest()}
+
+    def compare(self):
+        return security.compare_r_inventories(self.root, self.archives, self.amd, self.arm, pins=self.pins)
+
+    def test_build_r_is_independent_of_package_versions_and_pins(self):
+        self.write_image("amd64", [self.package("example", "1", None), self.package("lib", "2.1", "4.4.0")])
+        result = self.compare()
+        self.assertEqual(result["inventories"]["amd64"], {"built_packages": 2, "without_build_metadata": ["example"]})
+        self.assertEqual(result["package_differences"], {})
+        self.assertEqual(result["build_r_differences"], {"lib": {"amd64": "4.4.0", "arm64": "4.4.2"}})
+        self.assertEqual(result["direct_pins"]["differences"], {})
+        self.assertEqual(result["direct_pins"]["count"], 1)
+
+    def test_missing_and_unexpected_versions_including_shared_drift(self):
+        self.write_image("amd64", [self.package("lib", "2.2"), self.package("extra", "3")])
+        self.write_image("arm64", [self.package("lib", "2.2")])
+        result = self.compare()
+        self.assertEqual(result["package_differences"], {"extra": {"amd64": "3", "arm64": None}})
+        self.assertEqual(result["direct_pins"]["differences"],
+                         {"lib": {"expected": "2.1", "amd64": "2.2", "arm64": "2.2"}})
+        self.write_image("arm64", [self.package("lib", "2.1", None)])
+        self.assertIsNone(self.compare()["direct_pins"]["differences"]["lib"]["arm64"])
+
+    def test_mismatched_pin_digest_or_duplicate_names_do_not_override_release(self):
+        self.pins.write_bytes(b"Package\tVersion\nlib\t2.2\nlib\t2.1\n")
+        self.assertEqual(self.compare()["direct_pins"]["status"], "unavailable")
+        self.amd["source_sha256"][security.R_PINS] = hashlib.sha256(self.pins.read_bytes()).hexdigest()
+        result = self.compare()
+        self.assertEqual(result["direct_pins"]["status"], "unavailable")
+        self.assertEqual(result["status"], "compared")
+
+    def test_wrong_image_changed_sbom_and_ambiguous_records_cannot_report_agreement(self):
+        self.archives["scientific_arm64"]["sbom_sha256"] = "0" * 64
+        self.assertEqual(self.compare()["status"], "unavailable")
+        for records in ([self.package("lib", "1"), self.package("lib", "2")],
+                        [self.package("lib", "1", "unknown")]):
+            self.write_image("arm64", records)
+            self.assertEqual(self.compare()["status"], "unavailable")
+        self.write_image("arm64", [self.package("lib", "2.1")])
+        self.arm["runtime_image"] = self.amd["runtime_image"]
+        self.assertEqual(self.compare()["status"], "unavailable")
+
+
 class ScientificScanInputTests(unittest.TestCase):
     def test_incomplete_scan_fails_the_monitoring_job_and_retains_diagnostics(self):
         workflow = (Path(__file__).resolve().parents[1] / "workflows/security-monitoring.yml").read_text()
