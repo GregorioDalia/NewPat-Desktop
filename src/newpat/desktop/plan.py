@@ -169,7 +169,7 @@ def _fetal_inputs(fetal, language, inputs, registered):
             rows = registered.get(path, [])
             kind = ("snp-table" if role == "y" else "dnp-table")
             if fetal.get("regional"):
-                kind = detect_marker_type(path).lower() + "-table"
+                kind = detect_marker_type(path, language=language).lower() + "-table"
             if len(rows) != 1 or rows[0][:2] != (sample_id, kind):
                 raise ValidationError(
                     f"Select a {kind} registered once for the maternal sample {sample_id}: {path.name}."

@@ -36,21 +36,37 @@ def input_roles(fields):
     return ("dnp", "y") if isinstance(fields, dict) and "dnp" in fields else ROLES
 
 
-def _region_markers(sources, declared=None):
-    observed = {role: detect_marker_type(require_file(Path(path), f"Maternal cfDNA {role}"))
-                for role, path in sources.items()}
+_ITALIAN_REGIONS = {"autosomes": "autosomi", "x": "cromosoma X", "y": "cromosoma Y",
+                    "dnp": "autosomi e cromosoma X"}
+
+
+def _table_label(role, language):
+    return (f"cfDNA materno, {_ITALIAN_REGIONS[role]}" if language == "it" else
+            f"Maternal cfDNA {role}")
+
+
+def _region_markers(sources, declared=None, *, language="en"):
+    observed = {}
+    for role, path in sources.items():
+        table = require_file(Path(path), _table_label(role, language), language=language)
+        observed[role] = detect_marker_type(table, language=language)
     if "dnp" in observed:
         if observed != {"dnp": "DNP", "y": "SNP"}:
-            raise ValidationError("The combined DNP input requires autosomal/X DNPs and Y SNPs.")
+            raise ValidationError("La tabella combinata richiede DNP per autosomi e X e una tabella SNP per Y."
+                                  if language == "it" else
+                                  "The combined DNP input requires autosomal/X DNPs and Y SNPs.")
         observed = QUALIFIED_MARKERS.copy()
     if declared is not None and declared != observed:
-        raise ValidationError("Regional marker types differ from the coordinates in the Fetal Sex tables.")
+        raise ValidationError("I tipi di marcatori regionali non corrispondono alle coordinate nelle tabelle del sesso fetale."
+                              if language == "it" else
+                              "Regional marker types differ from the coordinates in the Fetal Sex tables.")
     return observed
 
 
 def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, caller_warnings=None,
                  language: str = "en") -> None:
-    path = require_file(path, f"Maternal cfDNA {role}")
+    label = _table_label(role, language)
+    path = require_file(path, label, language=language)
     markers = _marker_columns(marker_type)
     allele_length = 1 if marker_type == "SNP" else 2
     regions = {"autosomes", "x"} if role == "dnp" else {role}
@@ -59,16 +75,20 @@ def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, c
     writers = {}
     empty_totals = 0
     first_empty_total = None
-    for number, row in table_rows(path, set(markers) | set(COUNTS), f"Maternal cfDNA {role}"):
+    for number, row in table_rows(path, set(markers) | set(COUNTS), label, language=language):
         region = chromosome_region(row["chr"])
         if region not in regions:
             if caller_warnings is not None and role in {"dnp", "y"}:
                 continue
-            raise ValidationError(f"{path.name}: chromosome on line {number} does not belong to {role}.")
-        chromosome, *positions = locus_key(row, path, number, marker_type)
+            raise ValidationError(f"{path.name}: riga {number}, cromosoma non previsto per la tabella "
+                                  f"«{_ITALIAN_REGIONS[role]}»." if language == "it" else
+                                  f"{path.name}: chromosome on line {number} does not belong to {role}.")
+        chromosome, *positions = locus_key(row, path, number, marker_type, language=language)
         key = (primary_chromosome(chromosome), *positions)
         if key in seen:
-            raise ValidationError(f"{path.name}: duplicate marker on lines {seen[key]} and {number}.")
+            raise ValidationError(f"{path.name}: marcatore duplicato alle righe {seen[key]} e {number}."
+                                  if language == "it" else
+                                  f"{path.name}: duplicate marker on lines {seen[key]} and {number}.")
         seen[key] = number
         ref_allele, alt_allele = row["REF"].upper(), row["ALT"].upper()
         if (len(ref_allele) != allele_length or len(alt_allele) != allele_length
@@ -81,16 +101,19 @@ def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, c
             expected = "single SNP bases" if marker_type == "SNP" else "two-base DNP alleles"
             raise ValidationError(f"{path.name}: REF and ALT must be distinct {expected} on line {number} (A/C/G/T).")
         observed.add(region)
-        ref, alt, other = (nonnegative_integer(row[col], path, number, col) for col in COUNTS[:3])
+        ref, alt, other = (nonnegative_integer(row[col], path, number, col, language=language)
+                           for col in COUNTS[:3])
         if marker_type == "DNP" and caller_warnings is not None and row["total_count"] == "NA" and not (ref or alt or other):
             # DNPcall outer-joins the panel with its counts of retained reads. An absent group has zero retained reads.
             row["total_count"] = "0"
             empty_totals += 1
             if first_empty_total is None:
                 first_empty_total = number
-        total = nonnegative_integer(row["total_count"], path, number, "total_count")
+        total = nonnegative_integer(row["total_count"], path, number, "total_count", language=language)
         if total < ref + alt + other:
-            raise ValidationError(f"{path.name}: total_count is too small on line {number}.")
+            raise ValidationError(f"{path.name}: riga {number}, total_count è inferiore a N_REF + N_ALT + N_Other."
+                                  if language == "it" else
+                                  f"{path.name}: total_count is too small on line {number}.")
         if split_files is not None:
             if region not in writers:
                 writer = csv.DictWriter(split_files[region], fieldnames=list(row), delimiter="\t",
@@ -102,22 +125,32 @@ def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, c
         caller_warnings.append({"code": "fetal_sex.no_retained_reads", "row": first_empty_total, "path": str(path),
                                 "count": empty_totals, "message": f"Staged {empty_totals} DNP loci with zero retained reads."})
     if not seen:
-        raise ValidationError(f"{path.name}: no {role} markers in the calling table.")
+        raise ValidationError(f"{path.name}: nessun marcatore per {_ITALIAN_REGIONS[role]} nella tabella."
+                              if language == "it" else
+                              f"{path.name}: no {role} markers in the calling table.")
     if regions != observed:
-        missing = ", ".join(sorted(regions - observed))
+        missing_roles = sorted(regions - observed)
+        if language == "it":
+            missing = ", ".join(_ITALIAN_REGIONS[r] for r in missing_roles)
+            raise ValidationError(f"{path.name}: nella tabella DNP combinata mancano i marcatori per {missing}.")
+        missing = ", ".join(missing_roles)
         raise ValidationError(f"{path.name}: combined DNP table is missing {missing} markers.")
 
 
 def validate_inputs(autosomes=None, x=None, y=None, *, dnp=None, project_regions=False, region_markers=None,
-                    language: str = "en") -> None:
+                    language: str = "en") -> dict[str, str]:
+    """Return the regional marker types checked against the actual input tables."""
     tables = {key: path for key, path in (("autosomes", autosomes), ("x", x), ("y", y), ("dnp", dnp))
               if path is not None}
     if set(tables) != set(input_roles(tables)):
-        raise ValidationError("Provide either combined DNP and Y tables, or autosomes, X and Y tables.")
-    markers = _region_markers(tables, region_markers)
+        raise ValidationError("Seleziona la tabella DNP combinata e quella di Y oppure tre tabelle per autosomi, X e Y."
+                              if language == "it" else
+                              "Provide either combined DNP and Y tables, or autosomes, X and Y tables.")
+    markers = _region_markers(tables, region_markers, language=language)
     for role, path in tables.items():
         _check_table(path, role, "DNP" if role == "dnp" else markers[role],
                      caller_warnings=[] if project_regions else None, language=language)
+    return markers
 
 
 def _split_dnp(source: Path, work: Path) -> tuple[Path, Path]:

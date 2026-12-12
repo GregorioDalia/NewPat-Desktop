@@ -8,6 +8,8 @@ The engine mounts original inputs read-only. Any normalization happens in the ru
 
 ## File requirements
 
+The desktop preview reports count table errors and invalid population frequencies in the selected interface language. Use the filename and row number, when supplied, to check the original table. For a duplicate maternal marker, compare both reported rows. A failed preview leaves the input files unchanged and creates no experiment.
+
 Tables must use the documented delimiters and column layout. Text files use UTF-8. Required headers must be present and column names must be nonempty and unique. Each row must have the declared number of columns. CLI numeric parameters use a decimal point. CPI frequency files also accept a decimal comma as specified by the R input format. [User guide](USER_GUIDE.md)
 
 | Input | Checks |

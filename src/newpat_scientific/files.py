@@ -70,21 +70,23 @@ class FileIdentities:
 
 
 @contextmanager
-def input_text(path: Path):
+def input_text(path: Path, *, language: str = "it"):
     """Translate expected text/parser failures at the shared input boundary."""
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as handle:
             yield handle
     except UnicodeError as exc:
-        raise ValidationError(f"{path.name}: codifica non valida; salvare il file come UTF-8.") from exc
+        raise ValidationError(f"{path.name}: invalid encoding. Save the file as UTF-8." if language == "en" else
+                              f"{path.name}: codifica non valida. Salvare il file come UTF-8.") from exc
     except csv.Error as exc:
-        raise ValidationError(f"{path.name}: tabella non valida ({exc}).") from exc
+        raise ValidationError(f"{path.name}: invalid table ({exc})." if language == "en" else
+                              f"{path.name}: tabella non valida ({exc}).") from exc
 
 
 def table_rows(path: Path, required: set[str], context: str, *, whitespace: bool = False,
-               delimiter: str = "\t"):
+               delimiter: str = "\t", language: str = "it"):
     """Yield complete, uniquely named rows without retaining a whole input table."""
-    with input_text(path) as handle:
+    with input_text(path, language=language) as handle:
         if whitespace:
             def split_rows():
                 for number, line in enumerate(handle, 1):
@@ -93,27 +95,35 @@ def table_rows(path: Path, required: set[str], context: str, *, whitespace: bool
                     try:
                         yield number, shlex.split(line, comments=False)
                     except ValueError as exc:
-                        raise ValidationError(f"{path.name}: riga {number}, delimitazione non valida.") from exc
+                        raise ValidationError(f"{path.name}: row {number}, invalid quoting." if language == "en" else
+                                              f"{path.name}: riga {number}, delimitazione non valida.") from exc
             rows = split_rows()
         else:
             reader = csv.reader(handle, delimiter=delimiter, strict=True)
             rows = ((reader.line_num, row) for row in reader if row)
         first = next(rows, None)
         if first is None:
-            raise ValidationError(f"File vuoto: {path}")
+            raise ValidationError(f"Empty file: {path}" if language == "en" else f"File vuoto: {path}")
         _, names = first
         missing = sorted(required - set(names))
         if missing:
-            raise ValidationError(f"{context}: colonne mancanti in {path.name}: {', '.join(missing)}")
+            columns = ", ".join(missing)
+            raise ValidationError(f"{context}: missing columns in {path.name}: {columns}" if language == "en" else
+                                  f"{context}: colonne mancanti in {path.name}: {columns}")
         if len(names) != len(set(names)) or any(not name for name in names):
-            raise ValidationError(f"{context}: colonne vuote o duplicate in {path.name}.")
+            raise ValidationError(f"{context}: empty or duplicate column names in {path.name}." if language == "en" else
+                                  f"{context}: colonne vuote o duplicate in {path.name}.")
         for number, row in rows:
             if len(row) != len(names):
-                raise ValidationError(f"{path.name}: riga {number}, attese {len(names)} colonne, trovate {len(row)}.")
+                raise ValidationError(
+                    f"{path.name}: row {number}, expected {len(names)} columns, found {len(row)}."
+                    if language == "en" else
+                    f"{path.name}: riga {number}, attese {len(names)} colonne, trovate {len(row)}.")
             yield number, dict(zip(names, row, strict=True))
 
 
-def nonnegative_integer(value: str, path: Path, number: int, column: str, *, positive=False) -> int:
+def nonnegative_integer(value: str, path: Path, number: int, column: str, *,
+                        positive=False, language: str = "it") -> int:
     try:
         parsed = Decimal(value)
         if (not parsed.is_finite() or not math.isfinite(float(parsed))
@@ -121,18 +131,25 @@ def nonnegative_integer(value: str, path: Path, number: int, column: str, *, pos
             raise ValueError
         return int(parsed)
     except (InvalidOperation, ValueError, OverflowError) as exc:
+        if language == "en":
+            condition = "positive" if positive else "non-negative"
+            raise ValidationError(f"{path.name}: row {number}, {column} must be a {condition} integer.") from exc
         condition = "positivo" if positive else "non negativo"
         raise ValidationError(f"{path.name}: riga {number}, {column} deve essere un intero {condition}.") from exc
 
 
-def locus_key(row: dict, path: Path, number: int, marker_type: str | None = None) -> tuple:
+def locus_key(row: dict, path: Path, number: int, marker_type: str | None = None, *,
+              language: str = "it") -> tuple:
     chromosome = row["chr"].strip()
     if not chromosome or any(char.isspace() for char in chromosome):
-        raise ValidationError(f"{path.name}: riga {number}, cromosoma non valido.")
-    positions = tuple(nonnegative_integer(row[name], path, number, name, positive=True)
-                      for name in (("pos",) if marker_type == "SNP" or (marker_type is None and "pos" in row) else ("pos1", "pos2")))
+        raise ValidationError(f"{path.name}: row {number}, invalid chromosome." if language == "en" else
+                              f"{path.name}: riga {number}, cromosoma non valido.")
+    snp = marker_type == "SNP" or (marker_type is None and "pos" in row)
+    positions = tuple(nonnegative_integer(row[name], path, number, name, positive=True, language=language)
+                      for name in (("pos",) if snp else ("pos1", "pos2")))
     if len(positions) == 2 and positions[1] <= positions[0]:
-        raise ValidationError(f"{path.name}: riga {number}, pos2 deve essere maggiore di pos1.")
+        raise ValidationError(f"{path.name}: row {number}, pos2 must be greater than pos1." if language == "en" else
+                              f"{path.name}: riga {number}, pos2 deve essere maggiore di pos1.")
     return chromosome, *positions
 
 
@@ -140,11 +157,13 @@ def _warning(path: Path, number: int, code: str, message: str) -> dict:
     return {"code": code, "path": str(path), "row": number, "message": message}
 
 
-def detect_marker_type(path: Path) -> str:
-    columns = set(tabular_header(path, whitespace=True))
+def detect_marker_type(path: Path, *, language: str = "it") -> str:
+    columns = set(tabular_header(path, whitespace=True, language=language))
     snp, dnp = "pos" in columns, {"pos1", "pos2"}.issubset(columns)
     if snp == dnp or "chr" not in columns:
-        raise ValidationError(f"{path.name}: attese coordinate SNP chr/pos oppure DNP chr/pos1/pos2.")
+        raise ValidationError(f"{path.name}: expected SNP chr/pos or DNP chr/pos1/pos2 coordinates."
+                              if language == "en" else
+                              f"{path.name}: attese coordinate SNP chr/pos oppure DNP chr/pos1/pos2.")
     return "SNP" if snp else "DNP"
 
 
@@ -157,22 +176,25 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
             contigs: set[str] | None = None, language: str = "it") -> list[dict]:
     seen = set()
     warnings = []
-    detected = detect_marker_type(path)
+    detected = detect_marker_type(path, language=language)
     if marker_type is not None and marker_type != detected:
-        raise ValidationError(f"{path.name}: atteso {marker_type}, trovato {detected}.")
+        raise ValidationError(f"{path.name}: expected {marker_type}, found {detected}." if language == "en" else
+                              f"{path.name}: atteso {marker_type}, trovato {detected}.")
     marker_type = detected
     allele_length = 1 if marker_type == "SNP" else 2
     coordinates = {"chr", "pos"} if marker_type == "SNP" else {"chr", "pos1", "pos2"}
     required = coordinates | {"N_REF", "N_ALT", "N_Other"} | ({"REF", "ALT", "total_count"} if cpi else set())
-    for number, row in table_rows(path, required, "Input CPI non compatibile" if cpi else
-                                  "Input contamination non compatibile", whitespace=cpi):
-        key = locus_key(row, path, number)
+    module = "CPI" if cpi else "contamination"
+    context = f"Invalid {module} input" if language == "en" else f"Input {module} non compatibile"
+    for number, row in table_rows(path, required, context, whitespace=cpi, language=language):
+        key = locus_key(row, path, number, language=language)
         if contigs is not None:
             contigs.add(key[0])
         if key in seen:
-            raise ValidationError(f"{path.name}: riga {number}, coordinate duplicate: {key}.")
+            raise ValidationError(f"{path.name}: row {number}, duplicate coordinates: {key}." if language == "en" else
+                                  f"{path.name}: riga {number}, coordinate duplicate: {key}.")
         seen.add(key)
-        counts = [nonnegative_integer(row[name], path, number, name)
+        counts = [nonnegative_integer(row[name], path, number, name, language=language)
                   for name in ("N_REF", "N_ALT", "N_Other")]
         if "total_count" in row:
             # The relationship to N_Other is scientific provenance, not a
@@ -181,10 +203,14 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
             # counts: a zero-coverage locus legitimately retains total_count=NA.
             # Preserve this absence; never synthesize a total or missing counts.
             missing_zero_total = row["total_count"].strip() == "NA" and not any(counts)
-            total = None if missing_zero_total else nonnegative_integer(row["total_count"], path, number, "total_count")
+            total = None if missing_zero_total else nonnegative_integer(
+                row["total_count"], path, number, "total_count", language=language)
             if total is not None and total != sum(counts):
                 if cpi:
-                    raise ValidationError(f"{path.name}: riga {number}, total_count diverso da N_REF + N_ALT + N_Other.")
+                    raise ValidationError(
+                        f"{path.name}: row {number}, total_count differs from N_REF + N_ALT + N_Other."
+                        if language == "en" else
+                        f"{path.name}: riga {number}, total_count diverso da N_REF + N_ALT + N_Other.")
                 warnings.append(_warning(path, number, "input.total_count_mismatch",
                     "total_count differs from N_REF + N_ALT + N_Other; supplied values are preserved."))
         # Contamination also accepts count-only tables. Validate any declared
@@ -214,7 +240,10 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
                 if not math.isfinite(ratio) or not 0 <= ratio <= 1:
                     raise ValueError
             except ValueError as exc:
-                raise ValidationError(f"{path.name}: riga {number}, ratio_REF_ALT deve essere finito tra 0 e 1.") from exc
+                raise ValidationError(
+                    f"{path.name}: row {number}, ratio_REF_ALT must be finite and between 0 and 1."
+                    if language == "en" else
+                    f"{path.name}: riga {number}, ratio_REF_ALT deve essere finito tra 0 e 1.") from exc
             if counts[0] + counts[1] and not math.isclose(
                     ratio, counts[0] / (counts[0] + counts[1]), rel_tol=0, abs_tol=1e-6):
                 warnings.append(_warning(path, number, "input.ratio_mismatch",
@@ -227,17 +256,23 @@ def require_dnp_input(path: Path) -> list[dict]:
     return _counts(path, cpi=True, marker_type="DNP")
 
 
-def require_population_frequencies(path: Path, marker_type: str | None = None) -> list[dict]:
+def require_population_frequencies(path: Path, marker_type: str | None = None, *,
+                                   language: str = "it") -> list[dict]:
     seen = set()
     warnings = []
-    detected = detect_marker_type(path)
+    detected = detect_marker_type(path, language=language)
     if marker_type is not None and detected != marker_type:
-        raise ValidationError(f"{path.name}: frequenze {detected} incompatibili con {marker_type}.")
+        raise ValidationError(f"{path.name}: {detected} frequencies are incompatible with {marker_type}."
+                              if language == "en" else
+                              f"{path.name}: frequenze {detected} incompatibili con {marker_type}.")
     coordinates = {"chr", "pos"} if detected == "SNP" else {"chr", "pos1", "pos2"}
-    for number, row in table_rows(path, coordinates | {"Ref_f.pop", "Alt_f.pop"}, "Frequenze di popolazione non compatibili"):
-        key = locus_key(row, path, number)
+    context = "Invalid population frequencies" if language == "en" else "Frequenze di popolazione non compatibili"
+    for number, row in table_rows(path, coordinates | {"Ref_f.pop", "Alt_f.pop"}, context, language=language):
+        key = locus_key(row, path, number, language=language)
         if key in seen:
-            raise ValidationError(f"{path.name}: riga {number}, coordinate duplicate nelle frequenze: {key}.")
+            raise ValidationError(f"{path.name}: row {number}, duplicate frequency coordinates: {key}."
+                                  if language == "en" else
+                                  f"{path.name}: riga {number}, coordinate duplicate nelle frequenze: {key}.")
         seen.add(key)
         values = []
         for column in ("Ref_f.pop", "Alt_f.pop"):
@@ -253,13 +288,17 @@ def require_population_frequencies(path: Path, marker_type: str | None = None) -
                 elif not math.isfinite(value) or not 0 < value <= 1:
                     raise ValueError
             except (ValueError, InvalidOperation) as exc:
-                raise ValidationError(f"{path.name}: riga {number}, {column} deve essere finita tra 0 e 1.") from exc
+                raise ValidationError(
+                    f"{path.name}: row {number}, {column} must be finite, greater than 0 and at most 1."
+                    if language == "en" else
+                    f"{path.name}: riga {number}, {column} deve essere finita tra 0 e 1.") from exc
             values.append(value)
         if not math.isclose(sum(values), 1.0, rel_tol=0, abs_tol=1e-6):
             warnings.append(_warning(path, number, "input.frequency_sum",
                 "REF and ALT frequencies do not sum to one; their interpretation requires domain review."))
     if not seen:
-        raise ValidationError(f"Frequenze di popolazione senza loci: {path.name}")
+        raise ValidationError(f"Population frequencies contain no loci: {path.name}" if language == "en" else
+                              f"Frequenze di popolazione senza loci: {path.name}")
     return warnings
 
 
@@ -282,10 +321,11 @@ def write_input_report(work_dir: Path, workflow: str, warnings: list[dict], *, n
               f"row {warning['row']}: {warning['message']}", flush=True)
 
 
-def require_file(path: Path, label: str) -> Path:
+def require_file(path: Path, label: str, *, language: str = "it") -> Path:
     resolved = path.expanduser().resolve()
     if not resolved.is_file():
-        raise ValidationError(f"{label} non trovato: {resolved}")
+        raise ValidationError(f"{label} not found: {resolved}" if language == "en" else
+                              f"{label} non trovato: {resolved}")
     return resolved
 
 
@@ -303,17 +343,18 @@ def require_sidecar(path: Path, suffix: str, label: str) -> Path:
     return sidecar
 
 
-def tabular_header(path: Path, *, whitespace: bool = False) -> list[str]:
-    with input_text(path) as handle:
+def tabular_header(path: Path, *, whitespace: bool = False, language: str = "it") -> list[str]:
+    with input_text(path, language=language) as handle:
         first_line = handle.readline()
     if not first_line:
-        raise ValidationError(f"File vuoto: {path}")
+        raise ValidationError(f"Empty file: {path}" if language == "en" else f"File vuoto: {path}")
     if whitespace:
         return [part.strip('\"\'') for part in first_line.split()]
     try:
         return next(csv.reader([first_line.rstrip("\r\n")], delimiter="\t", strict=True))
     except csv.Error as exc:
-        raise ValidationError(f"{path.name}: intestazione tabulare non valida ({exc}).") from exc
+        raise ValidationError(f"{path.name}: invalid table header ({exc})." if language == "en" else
+                              f"{path.name}: intestazione tabulare non valida ({exc}).") from exc
 
 
 def require_columns(

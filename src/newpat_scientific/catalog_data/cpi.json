@@ -989,10 +989,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "f761f057a68afed8aa60ed788aeeed6aab096f3cc64d2321682c9e9bf224ff37",
+            "sha256": "8df26d11da706b83266804cac1f88e93e4fe7217a51938931b88d3b99be97832",
             "source_lines": [
               1,
-              413
+              454
             ]
           },
           {

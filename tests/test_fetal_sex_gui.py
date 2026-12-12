@@ -78,6 +78,46 @@ def test_preview_inherits_settings_and_reopens_original_role_files(tmp_path, com
     assert prepare_analysis(reused, layout).preview["steps"] == prepared.preview["steps"]
 
 
+@pytest.mark.parametrize(("change", "it", "en"), [
+    ("wrong-region", "riga 2", "line 2 does not belong to autosomes"),
+    ("duplicate", "righe 2 e 3", "lines 2 and 3"),
+    ("total", "riga 2, total_count", "total_count is too small on line 2"),
+    ("negative", "riga 2, N_ALT", "row 2, N_ALT"),
+    ("positions", "pos2 deve essere maggiore", "pos2 must be greater"),
+    ("header", "colonne mancanti", "missing columns"),
+    ("empty", "nessun marcatore", "no autosomes markers"),
+    ("no-x", "cromosoma X", "missing x markers"),
+])
+def test_preview_rejects_bad_maternal_tables_in_the_selected_language(tmp_path, change, it, en):
+    layout = ProjectLayout(ROOT, tmp_path, tmp_path / "inputs", tmp_path / "runs", ROOT / "compose.yaml")
+    draft = maternal_draft()
+    tables = draft["fetal_sex"]
+    header, row, *_ = Path(tables["autosomes"]).read_text().splitlines()
+    rows = {
+        "wrong-region": [header, row.replace("chr1", "chrX")],
+        "duplicate": [header, row, row],
+        "total": [header, row.replace("\t1000", "\t1")],
+        "negative": [header, row.replace("\t20\t", "\t-1\t")],
+        "positions": [header, row.replace("3010001", "3010000")],
+        "header": [header.replace("N_REF", "bad_column"), row],
+        "empty": [header],
+        "no-x": [header, row],
+    }[change]
+    path = tmp_path / "maternal.tsv"
+    path.write_text("\n".join(rows) + "\n")
+    if change == "no-x":
+        del tables["autosomes"], tables["x"]
+        tables["dnp"] = str(path)
+    else:
+        tables["autosomes"] = str(path)
+    original = path.read_bytes()
+    for language, expected in (("it", it), ("en", en)):
+        with pytest.raises(ValidationError) as error:
+            prepare_analysis(draft, layout, language=language)
+        assert path.name in str(error.value) and expected in str(error.value)
+    assert path.read_bytes() == original and not layout.runs_dir.exists()
+
+
 @pytest.mark.parametrize("combined", [False, True])
 def test_single_command_archive_reuses_recorded_maternal_table_roles(tmp_path, combined):
     layout = ProjectLayout(ROOT, tmp_path, tmp_path / "inputs", tmp_path / "runs", ROOT / "compose.yaml")

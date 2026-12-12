@@ -8,7 +8,7 @@ import re
 from newpat.errors import ValidationError
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
 from newpat.validation.files import FileIdentities, require_file, require_snp_pileup
-from newpat_scientific.files import alignment_suffix, detect_marker_type, require_count_input, require_population_frequencies
+from newpat_scientific.files import alignment_suffix, require_count_input, require_population_frequencies
 from newpat_scientific.panels import read_dnp_list, read_position_panel, read_regional_panel, read_snp_positions
 
 _ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,47}\Z")
@@ -68,13 +68,12 @@ def bind_fetal_sex_tables(mounts: InputMounts, autosomes=None, x=None, y=None, *
 
     paths = {"autosomes": autosomes, "x": x, "dnp": dnp, "y": y}
     tables = {role: Path(path).expanduser().resolve() for role, path in paths.items() if path is not None}
-    region_markers = ({role: detect_marker_type(path) for role, path in tables.items()}
-                      if "autosomes" in tables else None)
-    validate_inputs(**tables, project_regions=project_regions, region_markers=region_markers, language=language)
+    region_markers = validate_inputs(**tables, project_regions=project_regions, language=language)
     checked = []
     for path in tables.values():
         if any(path.samefile(previous) for previous in checked):
-            raise ValidationError("Ogni ruolo materno richiede una tabella di conteggi distinta.")
+            raise ValidationError("Each maternal role requires a separate count table." if language == "en" else
+                                  "Ogni ruolo materno richiede una tabella di conteggi distinta.")
         checked.append(path)
     biological_id = sample_id or tables["dnp" if dnp is not None else "autosomes"].stem
     prefixes = {"autosomes": "fsa", "x": "fsx", "dnp": "fsd", "y": "fsy"}
@@ -84,7 +83,7 @@ def bind_fetal_sex_tables(mounts: InputMounts, autosomes=None, x=None, y=None, *
         mapping.append({"sample_id": f"{prefixes[role]}_{sample_id or 'maternal'}",
                         "biological_id": biological_id,
                         "fetal_sex_role": role, "original_path": str(source),
-                        **({"marker_type": region_markers[role]} if region_markers else {}),
+                        **({"marker_type": region_markers[role]} if dnp is None else {}),
                         "container_path": str(target)})
     return mapping
 
@@ -171,7 +170,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
     sex_by_file = {file_ids.key(Path(item["original_path"])): item for item in sex_tables}
 
     def bind(source, label, relative, validator=None):
-        path = require_file(Path(source), label)
+        path = require_file(Path(source), label, language=language)
         if validator:
             validator(path)
         input_files.append(path)
@@ -196,7 +195,8 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
             if plan_id.casefold() in known_ids:
                 raise ValidationError(f"ID campione ambiguo: {identifier}")
             known_ids.add(plan_id.casefold())
-            path = require_file(Path(source), "Campione " + identifier)
+            label = "Sample " if language == "en" else "Campione "
+            path = require_file(Path(source), label + identifier, language=language)
             file_id = file_ids.key(path)
             shared = sex_by_file.get(file_id)
             if shared:
@@ -250,7 +250,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
     if caller in {"dnp", "both"}:
         if dnp_panel is None:
             raise ValidationError("DNPcall richiede --dnp-panel.")
-        panels["DNP"] = bind(dnp_panel, "Pannello DNP", "dnp-panel.txt")
+        panels["DNP"] = bind(dnp_panel, "DNP panel" if language == "en" else "Pannello DNP", "dnp-panel.txt")
         steps.append({"id": "dnp", "workflow": "dnp-call", "inputs": {
             "samples": bam_ids, "reference": str(reference_target), "panel": panels["DNP"]},
             "parameters": {"parallel": False}})
@@ -259,7 +259,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
     if caller in {"snp", "both"}:
         if snp_panel is None:
             raise ValidationError("SNPcall richiede --snp-panel.")
-        panels["SNP"] = bind(snp_panel, "Pannello SNP", "snp-panel.tsv")
+        panels["SNP"] = bind(snp_panel, "SNP panel" if language == "en" else "Pannello SNP", "snp-panel.tsv")
         for number, sid in enumerate([*bam_ids, *pileup_ids], 1):
             step_id = f"snp_{number:04d}"
             is_bam = sid in bam_ids
@@ -295,13 +295,15 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
                             autosomal_callers.add(ref["step"])
             if freq is None:
                 raise ValidationError(f"CPI prenatale o postnatale richiede --{prefix}-popfreq per il ramo {marker}.")
-            popfreq_target = bind(freq, "Frequenze " + marker, f"{prefix}-population.tsv",
-                                  lambda path: require_population_frequencies(path, marker))
+            label = f"{marker} frequencies" if language == "en" else "Frequenze " + marker
+            popfreq_target = bind(freq, label, f"{prefix}-population.tsv",
+                                  lambda path: require_population_frequencies(path, marker, language=language))
         if "contamination" in selected_analyses:
             selected_panel = dnp_contamination_panel if marker == "DNP" else snp_contamination_panel
             target = panels[marker]
             if selected_panel is not None:
-                target = bind(selected_panel, "Pannello Contamination " + marker,
+                label = f"{marker} Contamination panel" if language == "en" else "Pannello Contamination " + marker
+                target = bind(selected_panel, label,
                               f"{prefix}-contamination-panel.tsv", lambda path: read_position_panel(path, marker))
             if target is None:
                 raise ValidationError(f"Le tabelle importate richiedono --{prefix}-contamination-panel.")
@@ -315,7 +317,8 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
             cutoff_spec = dnp_cpi_cutoffs if marker == "DNP" else snp_cpi_cutoffs
             cutoff_mode, cutoffs = _select_cpi_cutoffs(panel=None, cutoffs=cutoff_spec,
                                                        cutoff_map=None, marker_type=marker)
-            mapped_cutoffs = [{"label": label, "path": bind(path, "Cutoff CPI", f"{prefix}-cutoffs/{i}.tsv")}
+            cutoff_label = "CPI cutoff" if language == "en" else "Cutoff CPI"
+            mapped_cutoffs = [{"label": label, "path": bind(path, cutoff_label, f"{prefix}-cutoffs/{i}.tsv")}
                               for i, (label, path) in enumerate(cutoffs, 1)]
             steps.append({"id": f"{prefix}_cpi", "workflow": "cpi", "inputs": {
                 "pairs": prenatal,
@@ -326,8 +329,11 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
             def check_cpin_panel(path):
                 records = read_position_panel(path, marker, region="autosomes")
                 if any(not record.reference or not record.alternative for record in records):
-                    raise ValidationError("Il pannello CPI postnatale richiede anche gli alleli REF e ALT.")
-            target = (bind(marker_panel, "Pannello CPI postnatale " + marker, f"{prefix}-cpin-panel.tsv",
+                    raise ValidationError("The postnatal CPI panel also requires REF and ALT alleles."
+                                          if language == "en" else
+                                          "Il pannello CPI postnatale richiede anche gli alleli REF e ALT.")
+            label = f"{marker} postnatal CPI panel" if language == "en" else "Pannello CPI postnatale " + marker
+            target = (bind(marker_panel, label, f"{prefix}-cpin-panel.tsv",
                            check_cpin_panel) if marker_panel is not None else None)
             steps.append({"id": f"{prefix}_cpin", "workflow": "cpin", "inputs": {
                 "trios": postnatal,
@@ -357,9 +363,9 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
         region_refs = {"autosomes": references[autosomal_type][maternal_bam]}
         for region in ("x", "y"):
             marker = fetal_panels[region]["marker"]
-            path = require_file(Path(fetal_panels[region]["path"]), f"Pannello {region.upper()}")
-            read_regional_panel(path, marker, region)
-            panel = bind(path, f"Pannello {region.upper()}", f"fetal-sex/{region}/{marker.lower()}-panel.tsv")
+            label = f"{region.upper()} panel" if language == "en" else f"Pannello {region.upper()}"
+            panel = bind(fetal_panels[region]["path"], label, f"fetal-sex/{region}/{marker.lower()}-panel.tsv",
+                         lambda path: read_regional_panel(path, marker, region))
             step_id = f"fetal_{region}_{marker.lower()}"
             alignment = {"reference": str(reference_target), "panel": panel}
             if marker == "DNP":

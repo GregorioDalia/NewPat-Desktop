@@ -81,6 +81,8 @@ Open **Settings used → Resources by phase** in a saved experiment to see the r
 
 Use **Open existing results** to add an existing run folder to the archive. NewPat records its location. **Remove from list** hides the entry and leaves its files on disk. You can register that folder again.
 
+If NewPat cannot read an imported experiment, you can still open the other entries. Check the drive and the folder permissions, then reopen the archive. If `run.json` is missing, you can remove the reference. If access is denied, NewPat keeps the reference so you can recover it when access returns.
+
 If NewPat closes during calculation, reopen the application and check the run status. **Needs verification** means NewPat cannot determine whether the underlying process is still active. Wait for confirmation before relaunching or removing the entry. Completed output from one step may be available while the overall experiment is still incomplete. The [run guide](RUNS.md) explains how to inspect the runtime.
 
 <a id="read-cpi-and-cpin-plots"></a>
