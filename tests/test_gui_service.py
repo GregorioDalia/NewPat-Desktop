@@ -87,7 +87,7 @@ class GuiPlanTests(GuiFixture):
         table = Path(draft["samples"][0]["path"])
         original = table.read_bytes()
         for path, invalid, it, en in (
-            (table, original.replace(b"\t100\n", b"\t101\n"), "total_count diverso", "total_count differs"),
+            (table, original.replace(b"\t100", b"\t101", 1), "total_count diverso", "total_count differs"),
             (table, original.replace(b"pos1", b"start"), "attese coordinate", "expected SNP"),
             (table, original + original.splitlines()[1] + b"\n", "coordinate duplicate", "duplicate coordinates"),
             (table, original + b"chr1\t2\n", "riga 3", "row 3"),
@@ -95,14 +95,20 @@ class GuiPlanTests(GuiFixture):
             (self.dnp_freq, self.dnp_freq.read_bytes().replace(b"0.6", b"-1"), "riga 2", "row 2"),
         ):
             previous = path.read_bytes()
-            path.write_bytes(invalid)
-            for lang, expected in (("en", en), ("it", it)):
-                with self.subTest(lang=lang, expected=expected), self.assertRaises(ValidationError) as error:
-                    prepare_analysis(draft, self.layout, Preferences(), language=lang)
-                self.assertIn(path.name, str(error.exception))
-                self.assertIn(expected, str(error.exception))
-            self.assertEqual(path.read_bytes(), invalid)
-            path.write_bytes(previous)
+            self.assertNotEqual(invalid.splitlines(), previous.splitlines())
+            try:
+                for ending in (b"\n", b"\r\n"):
+                    content = ending.join(invalid.splitlines()) + ending
+                    path.write_bytes(content)
+                    for lang, expected in (("en", en), ("it", it)):
+                        with self.subTest(lang=lang, expected=expected, ending=ending):
+                            with self.assertRaises(ValidationError) as error:
+                                prepare_analysis(draft, self.layout, Preferences(), language=lang)
+                            self.assertIn(path.name, str(error.exception))
+                            self.assertIn(expected, str(error.exception))
+                            self.assertEqual(path.read_bytes(), content)
+            finally:
+                path.write_bytes(previous)
         self.assertFalse(self.layout.runs_dir.exists())
 
     def test_imported_contamination_allele_error_identifies_file_and_row_in_both_languages(self):
