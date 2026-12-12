@@ -43,7 +43,9 @@ class CompareSamtoolsTests(unittest.TestCase):
         return compare_reports(self.root, COMMIT, samtools=True)
 
     def test_both_runners_need_independent_pairs(self):
-        self.assertEqual(self.compare().count("fingerprints matched exactly"), 2)
+        summary = self.compare()
+        self.assertEqual(summary.count("fingerprints matched exactly"), 2)
+        self.assertIn("AMD64 and ARM64 agreed on 31 input and 43 result fingerprints", summary)
         (self.before / "fingerprints/mixed.json").unlink()
         with self.assertRaisesRegex(ValueError, "case inventory"):
             self.compare()
@@ -69,6 +71,26 @@ class CompareSamtoolsTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, case + "/" + name):
                     self.compare()
                 path.write_bytes(original)
+
+    def test_equal_pairs_cannot_hide_cross_architecture_differences(self):
+        # Both versions agree on each runner. Only comparing the two runners exposes the drift.
+        for case, name, field, value in (
+            ("reference-inputs", "genome.zip", "sha256", "9" * 64),
+            ("alignment-inputs", "sample_0001.cram", "bytes", 26),
+            ("mixed", "snp-pileup-1", "sha256", "0" * 64),
+            ("family", "dnp_prenatal", "bytes", 25),
+        ):
+            with self.subTest(case=case, field=field):
+                paths = [root / "fingerprints" / (case + ".json") for root in (self.arm, self.before)]
+                previous = [p.read_bytes() for p in paths]
+                for path, data in zip(paths, previous, strict=True):
+                    files = json.loads(data)
+                    files[name][field] = value
+                    path.write_text(json.dumps(files))
+                with self.assertRaisesRegex(ValueError, "AMD64 and ARM64.*" + case + "/" + name):
+                    self.compare()
+                for path, data in zip(paths, previous, strict=True):
+                    path.write_bytes(data)
 
     def test_changed_environment_duplicate_version_or_different_cases_fail(self):
         path = self.before / "native-r.json"

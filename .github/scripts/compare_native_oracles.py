@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 
 from native_evidence import NativeEvidenceError, verify_report
-from compare_samtools import compare_samtools
+from compare_samtools import check_fingerprints, compare_samtools
 
 
 def caller_result(evidence):
@@ -32,6 +32,7 @@ def compare_reports(directory, commit, *, caller_overlap=False, samtools=False):
     reports = []
     caller_results = []
     comparisons = []
+    fingerprints = []
     for arch, machine in (("amd64", "x86_64"), ("arm64", "aarch64")):
         evidence = directory / f"scientific-oracles-{arch}"
         if (evidence / "source-commit").read_text().strip() != commit:
@@ -43,7 +44,9 @@ def compare_reports(directory, commit, *, caller_overlap=False, samtools=False):
         verify_report(raw, commit)
         reports.append(json.loads(raw))
         if samtools:
-            comparisons.append(f"{arch} " + compare_samtools(evidence, commit, reports[-1]))
+            detail, files = compare_samtools(evidence, commit, reports[-1])
+            comparisons.append(f"{arch} {detail}")
+            fingerprints.append(files)
         if caller_overlap:
             admitted, detail = caller_result(evidence)
             caller_results.append((admitted, f"{arch} {detail}"))
@@ -62,6 +65,9 @@ def compare_reports(directory, commit, *, caller_overlap=False, samtools=False):
         if not any(admitted for admitted, _ in caller_results):
             raise NativeEvidenceError("Neither native runner exercised concurrent callers")
         summary += " Single-experiment callers — " + ", ".join(detail for _, detail in caller_results) + "."
+    if samtools:
+        counts = check_fingerprints(*fingerprints, context="AMD64 and ARM64")
+        comparisons.append(f"AMD64 and ARM64 agreed on {counts} across both samtools versions.")
     return "\n\n".join([summary, *comparisons])
 
 

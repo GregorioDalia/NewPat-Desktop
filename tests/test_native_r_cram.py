@@ -42,27 +42,31 @@ class NativeCramTests(unittest.TestCase):
         self.dnp.write_text("".join(f"{c}\t50\t51\tAA\tGG\n" for c in contigs))
         self.snp.write_text("chr\tpos\tref\talt\n" + "".join(f"{c}\t50\tA\tG\n" for c in contigs))
         self.bams, self.crams = [], []
+        md5 = hashlib.md5(b"A" * length, usedforsecurity=False).hexdigest()
+        self.header = "@HD\tVN:1.6\tSO:coordinate\n" + "".join(
+            f"@SQ\tSN:{c}\tLN:{length}\tM5:{md5}\n" for c in contigs)
         for number in (1, 2):
             sam = self.root / "reads.sam"
-            md5 = hashlib.md5(b"A" * length, usedforsecurity=False).hexdigest()
-            header = "@HD\tVN:1.6\tSO:coordinate\n" + "".join(
-                f"@SQ\tSN:{c}\tLN:{length}\tM5:{md5}\n" for c in contigs)
             reads = []
             for chrom in contigs:
                 seq = "A" * 19 + ("GG" if number == 1 else "AA") + "A" * 29
                 for index in range(10):
                     reads.append(f"r{number}_{chrom}_{index}\t0\t{chrom}\t31\t60\t50M\t*\t0\t0\t{seq}\t{'I' * 50}\n")
-            sam.write_text(header + "".join(reads))
+            sam.write_text(self.header + "".join(reads))
             bam = self.root / f"sample_{number:04d}.bam"
             cram = bam.with_suffix(".cram")
-            self.samtools("view", "-b", "-o", bam, sam)
+            self.samtools("view", "--no-PG", "-b", "-o", bam, sam)
             self.samtools("view", "-O", "cram,embed_ref=0,no_ref=0", "-T", original, "-o", cram, bam)
+            # Reuse the SAM dictionary (including M5) without the temporary UR or @PG.
+            # Writing to stdout also keeps the temporary path out of the CRAM file ID.
+            cram.write_bytes(self.samtools("reheader", "--no-PG", sam, cram).stdout)
             self.bams.append(bam)
             self.crams.append(cram)
         # One missing CRAI and one unusable CRAI. Neither may govern scientific results.
         self.crams[1].with_suffix(".crai").write_bytes(b"stale index")
         original.rename(self.reference)
         Path(str(original) + ".fai").rename(Path(str(self.reference) + ".fai"))
+        self.assertFalse(original.exists())
 
     def samtools(self, *args):
         return subprocess.run(["samtools", *map(str, args)], check=True, capture_output=True)
@@ -91,6 +95,12 @@ class NativeCramTests(unittest.TestCase):
     def test_multi_sample_lossless_cram_matches_bam_without_source_reference(self):
         comparison_files("alignment-inputs", {p.name: p for p in (*self.bams, *self.crams, self.reference,
                                                                   self.dnp, self.snp)}, share=True)
+        # Check the actual inputs, including replay. An embedded reference would let this decode.
+        for cram in self.crams:
+            self.assertEqual(self.samtools("view", "-H", "--no-PG", cram).stdout, self.header.encode())
+            missing = subprocess.run(["samtools", "view", cram], capture_output=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn(b"Unable to fetch reference", missing.stderr)
         baseline = {}
         for name, paths, mode in (("bam", self.bams, "serial"), ("cram", self.crams, "serial"),
                                  ("mixed", [self.crams[0], self.bams[1]], "auto")):

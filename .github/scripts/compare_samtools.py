@@ -1,4 +1,4 @@
-"""Verify an isolated samtools/HTSlib substitution in a single native image."""
+"""Verify the paired samtools/HTSlib runs and their selected files on both architectures."""
 
 import hashlib
 import json
@@ -42,6 +42,14 @@ def read_fingerprints(folder):
     return fingerprints
 
 
+def check_fingerprints(left, right, context):
+    """Compare two complete inventories validated by read_fingerprints."""
+    changed = sorted(name for name in left if left[name] != right[name])
+    require(not changed, f"Different {context} input or output bytes in " + ", ".join(changed))
+    inputs = sum(len(files) for name, files in EXPECTED.items() if name.endswith("-inputs"))
+    return f"{inputs} input and {len(left) - inputs} result fingerprints"
+
+
 def compare_samtools(evidence, commit, candidate):
     baseline = evidence / "baseline"
     raw = (baseline / "native-r.json").read_bytes()
@@ -60,9 +68,7 @@ def compare_samtools(evidence, commit, candidate):
             "Missing or indistinguishable samtools binaries")
     left = read_fingerprints(baseline / "fingerprints")
     right = read_fingerprints(evidence / "fingerprints")
-    changed = sorted(name for name in left if left[name] != right[name])
-    require(not changed, "Different samtools input or output bytes in " + ", ".join(changed))
-    inputs = sum(len(files) for name, files in EXPECTED.items() if name.endswith("-inputs"))
-    return (f"{BASELINE} vs {CANDIDATE} in `{image}` passed the same suite. "
-            f"{inputs} input and {len(left) - inputs} result fingerprints matched exactly. "
-            f"Baseline report SHA-256 `{hashlib.sha256(raw).hexdigest()}`.")
+    counts = check_fingerprints(left, right, "samtools")
+    summary = (f"{BASELINE} vs {CANDIDATE} in `{image}` passed the same suite. "
+               f"{counts} matched exactly. Baseline report SHA-256 `{hashlib.sha256(raw).hexdigest()}`.")
+    return summary, right

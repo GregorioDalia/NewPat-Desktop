@@ -38,8 +38,7 @@ def comparison_files(case, files, *, share=False):
     records = {}
     for label, path in files.items():
         if share:
-            # BAM/CRAM headers can contain tool versions and temporary paths.
-            # ZIP timestamps also vary. Replay the candidate bytes before analysis.
+            # Replay the candidate bytes even if compression differs between tool versions.
             frozen = Path(os.environ["NEWPAT_SAMTOOLS_INPUTS"]) / f"{case}-{label}"
             if os.environ["NEWPAT_SAMTOOLS_MODE"] == "capture":
                 with frozen.open("xb") as target, path.open("rb") as source:

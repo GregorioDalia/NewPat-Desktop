@@ -217,7 +217,7 @@ class NativeFetalSex(unittest.TestCase):
             for chrom, n_ref, n_alt in recipe:
                 for index, allele in enumerate(["AC"] * n_ref + ["GT"] * n_alt):
                     stream.write(f"{chrom}_{index}\t0\t{chrom}\t1\t60\t4M\t*\t0\t0\tG{allele}T\tIIII{tag}\n")
-        for args in (["faidx", fasta], ["view", "-bo", bam, sam], ["index", bam]):
+        for args in (["faidx", fasta], ["view", "--no-PG", "-bo", bam, sam], ["index", bam]):
             subprocess.run(["samtools", *args], check=True, capture_output=True)
         return fasta, bam
 

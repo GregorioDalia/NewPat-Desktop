@@ -52,7 +52,8 @@ class NativeCallerInputs(unittest.TestCase):
                        + "".join(f"{qname}\t0\t{contig}\t49\t60\t4M\t*\t0\t0\t{bases}\tIIII\n"
                                  for contig, qname, bases in reads), encoding="utf-8")
         bam = self.root / f"{name}.bam"
-        subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True, capture_output=True)
+        subprocess.run(["samtools", "view", "--no-PG", "-b", "-o", str(bam), str(sam)],
+                       check=True, capture_output=True)
         return bam
 
     def test_dnp_reports_missing_native_arguments_as_a_failure(self):
@@ -69,9 +70,15 @@ class NativeCallerInputs(unittest.TestCase):
         plain = Path(self.fasta(("chr1",)))
         archive = self.root / "genome.zip"
         packed = self.root / "genome.fa.gz"
-        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as out:
-            out.write(plain, "nested/reference.fa")
-        packed.write_bytes(gzip.compress(plain.read_bytes()))
+        # Keep the archive metadata independent of the source file's path, mode and mtime.
+        content = plain.read_bytes()
+        member = zipfile.ZipInfo("nested/reference.fa", date_time=(1980, 1, 1, 0, 0, 0))
+        member.create_system = 3  # Unix
+        member.external_attr = 0o100644 << 16
+        with zipfile.ZipFile(archive, "w") as out:
+            out.writestr(member, content, compress_type=zipfile.ZIP_DEFLATED)
+        with packed.open("wb") as stream, gzip.GzipFile(filename="", mode="wb", fileobj=stream, mtime=0) as out:
+            out.write(content)
         catalog = ReferenceCatalog(self.root / "settings" / "references.json")
         bam = self.bam("sample_0001", [("chr1", 100)],
                        [("chr1", f"alt{n}", "AGGA") for n in range(10)])
