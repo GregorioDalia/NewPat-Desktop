@@ -3,6 +3,7 @@
 import copy
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -342,6 +343,18 @@ class AutomaticPublicationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing original artifacts.*newpat-installer-set-evidence"):
                 publisher.download_build_artifacts("123", destination, ("newpat-linux-setup", "newpat-installer-set-evidence"),
                                                    verifying_public=True)
+
+    def test_publication_actions_use_the_same_full_commit_as_source_ci(self):
+        workflows = ROOT / ".github/workflows"
+        for action in ("checkout", "setup-python"):
+            pattern = re.compile(rf"""(?m)^\s*(?:-\s+)?uses:\s*["']?actions/{action}@([^"'\s#]+)""")
+            ci = set(pattern.findall((workflows / "ci.yml").read_text(encoding="utf-8")))
+            self.assertEqual(len(ci), 1, action)
+            self.assertRegex(next(iter(ci)), r"^[a-f0-9]{40}$")
+            for name in ("publish-accepted-release.yml", "publish-windows-release.yml"):
+                with self.subTest(workflow=name, action=action):
+                    revisions = pattern.findall((workflows / name).read_text(encoding="utf-8"))
+                    self.assertEqual(set(revisions), ci)
 
     def test_workflows_only_push_main_and_retain_protected_gate(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
