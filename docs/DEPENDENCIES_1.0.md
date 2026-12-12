@@ -15,6 +15,21 @@ Engineering checkpoint, 12 December 2026. The [dependency review](https://github
 | [Build tools](../.github/scripts/install_inno.ps1) and [scanners](../.github/scripts/security_inventory.py) | Keep Inno Setup 6.7.3, Syft 1.55.0 and Grype 0.121.0. Separate scanner changes from changes in inventory scope. | Check compiler signature and digest, then test upgrade and recovery before a compiler change. Compare scanner updates against the same assets and database. |
 | [Workflow revisions](../.github/workflows) | Pin checkout 7.0.1 and setup-python 7.1.0 by commit SHA across CI, native parity, review builds, monitoring and both publication workflows. The publication workflows retain historical version comments. The SHAs identify the effective versions. Keep upload-artifact 7.0.2, download-artifact 8.0.2, setup-buildx 4.4.1 and build-push 7.4.0. | Check source identity on each platform and compare uploaded and downloaded evidence across jobs. Review package transfers in a candidate build. Publication requires an independent review. |
 
+## Reviewing an upstream update
+
+[Dependabot](../.github/dependabot.yml) checks GitHub Actions and both Python manifest directories weekly. The other sources below need manual review. The [published component scan](CI_CD.md#published-component-monitoring) describes the last released bytes. It cannot determine which versions a new build would resolve.
+
+1. Record the component, current version or digest, upstream release or advisory, affected platforms and expected benefit in the dependency issue. Link the upstream source and state the rollback revision. If the change is deferred, record the reason and what would justify reopening it.
+2. Isolate the candidate from other changes to the same calculations or measurements. Include the manifests, digests and license updates together. For native downloads verify each architecture against its own source. Keep publication separate from the candidate review.
+3. Compare the candidate with the baseline using the checks in the table above. Attach the source commit, image or package identities, test commands, results, skips and outstanding installed-system checks to the review. Do not infer a passing comparison from an unavailable inventory.
+
+| Source | Evidence to compare |
+| --- | --- |
+| Docker base images, samtools source and the dated CRAN repository | Resolve both architectures. Record image IDs and digests, the tarball hash, bundled HTSlib version, the full R inventory and the direct pins. Compare identical inputs and selected results between versions. |
+| Ubuntu and Debian packages including the WSL Docker tools | Compare binary package, version and dpkg state from each build. Separate installed packages from residual configuration. For older two-column inventories the state is unknown without an independent check. |
+| Vendored npm and NuGet assets, Python, Lima and the Windows installer compiler | Check the version and hashes at the sources linked above. Compare extracted files, third-party notices and architecture. Record applicable signature checks separately from the local UI tests. |
+| Syft and Grype | Keep the input archive digests and vulnerability database fixed. Compare component identities and multiplicity before comparing matches. Record each tool version separately. |
+
 ## Python tooling comparison
 
 The paired Linux runs used Python 3.12.16 and the same [source revision](https://github.com/GregorioDalia/NewPat-Desktop/commit/5765c67c39676b0023e90527fc8e3810157f40d7). The previous pins were pytest 8.4.2, coverage 7.17.0, Ruff 0.17.2 and Playwright 1.62.0. Both environments passed the same 2,426 cases and skipped the same 99. Both Ruff checks passed. Coverage identified the same 22,503 statements and 8,934 branches. The second run exercised two additional lines and one branch in archive error handling. Combined coverage rounded to 84.1% in both runs. With Chromium 156.0.8078.79 both runs passed the same 167 browser checks, made no external requests and reported the same sizes and page counts for five PDF exports.
