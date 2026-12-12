@@ -123,6 +123,42 @@ For equivalent modes, compare the actual tables using the preselected order and 
 
 Test cancellation through both the supported interface and CLI. A failed run must remain accessible with its log. Incomplete-run inspection should distinguish unavailable runtime, absent container and active container while preserving the original record. [Run states](RUNS.md)
 
+## Reproducible comparisons for family WGS cases
+
+The proposed [family study](https://github.com/GregorioDalia/NewPat-Desktop/issues/117) uses 1000 Genomes trios as a source of whole-genome sequencing (WGS) data. The proposed 30× depth describes the source genomes. Record the simulated cfDNA depth and fetal fraction independently. The cohort, simulation conditions, number of replicates, expected outcomes and acceptance criteria remain subject to scientific review.
+
+Keep a local record for each case and replicate. Freeze the reference results and comparison plan before inspecting the candidate outputs.
+
+| Record | What to keep |
+| --- | --- |
+| Source and roles | Coded case and replicate IDs, dataset release and accessions, pedigree evidence, assignment of each sample to its biological role and input SHA-256 values |
+| Simulation | Generator revision, exact command and seed, intended and realized depth and fetal fraction, and the independently produced truth record |
+| Analysis | Reference build and sequence digest, panel and frequency file digests, regional marker choices, selected loci, effective settings, software revisions and run IDs |
+| Comparison | Reference provenance, fields and unique keys, units, treatment of missing values, criteria agreed in advance, comparison command and report |
+| Review | Technical outcome and discrepancies, then a separate scientific assessment with reviewer and date. Leave the assessment pending if the required expectation is unavailable. |
+
+### Compare individual result tables
+
+From the source checkout, use `scripts/compare_validation_tables.py` on two separate local files. For example, after running the supplied Female_fetus example, place its generated summary at `observed/Fetal_sex_summary.txt`. Run the following from the repository root.
+
+```sh
+python scripts/compare_validation_tables.py tests/fixtures/fetal_sex/outputs/Female_fetus/Fetal_sex_summary.txt observed/Fetal_sex_summary.txt --key Sample --numeric N_A_sites N_X_sites N_Y_covered_sites Ratio_A Ratio_B Ratio_C --text Fetal_sex
+```
+
+Repeat for the site tables. Use only fields present on both sides. A table containing multiple samples needs a sample identifier in its key. For per-sample tables verify the sample map first. Keep marker combinations and analysis settings separate.
+
+| Table | Example keys | Examples of fields to compare |
+| --- | --- | --- |
+| SNPcall or DNPcall per sample | `chr pos` or `chr pos1 pos2` | REF, ALT and GT as text. REF, ALT and Other counts and total as numbers. |
+| Contamination | `individuo` | `informative_sites` and `mean_contamination` in the original units |
+| Prenatal CPI | `Pair` for a single panel with unique pair names | `Median_fetal_fraction_raw` and `Log10_CPI_medianFF`. Compare each panel and curve separately. |
+| Postnatal CPI | `Trio` within a marker branch | `N_sites`, `CPI`, `Log10_CPI` and the per-site contributions in their own table |
+| Fetal sex | `Sample` within one marker combination | Counts and available ratios. Compare the recorded status as text, keeping `Not classified` distinct from `Undetermined`. |
+
+Supply UTF-8 tab-separated files or add `--format csv` for comma-separated tables such as the prenatal summary. Keys and `--text` fields are literal. The tool matches rows by key and compares only the selected fields. It compares `--numeric` values as exact decimals, without rounding or scientific tolerances. An `NA` on one side and zero on the other differ. Two `NA` values increment `both_na` for the column and contribute no numerical agreement.
+
+The JSON report includes both file digests, the comparison settings, row counts, field counts and the first differing line numbers. Keep it with the local case record. It omits sample identifiers and cell values. Exit 0 means the selected fields agree with at least one comparable value. Exit 1 flags differences, including missing or extra keys. Exit 2 indicates invalid input, including a duplicate key. Exit 3 means no comparable values were present on either side. Agreement alone cannot establish scientific suitability.
+
 ## Isolation, updates and resource settings
 
 Qualify the candidate on a clean profile. Record package checksum and commit, verify the default paths, complete the demo, reopen its results and check a known scientific output. For a later NewPat update, identify both builds and confirm that paths, preferences and results survive the handoff.
