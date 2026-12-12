@@ -49,8 +49,14 @@ A change limited to `.github/release-acceptance/vVERSION.json` uses `acceptance`
 | Windows | Prerequisites, staged embedded Python, bootstrap, layout, repair/removal, Inno fixture and signature inventory. |
 | Ubuntu | APT dependencies, fresh installation, non-root analyses and reinstall/removal. |
 | macOS | Native Intel and ARM64 packages, launchers, Lima transport and configuration. Runtime tests on actual VMs require the separate jobs described below. |
-| Scientific engine | Five modules, composed workflows, synthetic BAMs, invalid inputs, numerical comparisons and original inputs preserved. Domain-researcher validation on real datasets is separate. |
+| Scientific engine | Native tests cover six modules including Fetal Sex. The historical five-module comparison keeps its own reference set. Domain review on representative data is separate. |
 | Documentation | Repository Markdown links, assets and anchors are checked offline. External site availability and scientific claims need separate review. |
+
+### Python build and test dependencies
+
+For the full Python suite, install `python -m pip install -e '.[dev]'` with Python 3.12 in a clean virtual environment. CI installs the same tool versions from `.github/quality-requirements.txt`. A policy test compares all pins with the development extra and the build backend. The browser interaction checks also require `.github/gui-test-requirements.txt` and a supported browser.
+
+The Python suite builds a wheel in a temporary directory with the pinned backend, without downloading packages. It compares all application files in `distribution-files.txt` and the license texts byte for byte, and checks the package version, license expression and dependency metadata. Platform installers have separate checks.
 
 ## Scientific checks
 

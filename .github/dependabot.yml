@@ -20,4 +20,4 @@ updates:
     groups:
       quality-tools:
         group-by: dependency-name
-        patterns: ['ruff', 'coverage', 'pytest']
+        patterns: ['ruff', 'coverage', 'pytest', 'setuptools']

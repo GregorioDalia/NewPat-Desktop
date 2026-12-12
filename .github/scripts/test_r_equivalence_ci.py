@@ -131,15 +131,19 @@ class REquivalenceCI(unittest.TestCase):
     def test_quality_version_updates_cover_both_python_manifests(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())
         extras = project["project"]["optional-dependencies"]["dev"]
-        pins = set((ROOT / ".github/quality-requirements.txt").read_text().splitlines())
-        # Exact local pins and their CI versions must move in the same change.
-        self.assertTrue({requirement for requirement in extras if "==" in requirement} <= pins)
+        pins = (ROOT / ".github/quality-requirements.txt").read_text().splitlines()
+        self.assertCountEqual(extras, pins)
+        for pin in pins:
+            self.assertRegex(pin, r"^[\w.-]+==\d+\.\d+\.\d+$")
+        tools = [pin.split("==")[0] for pin in pins]
+        self.assertCountEqual(tools, ["pytest", "ruff", "coverage", "setuptools"])
+        self.assertEqual(project["build-system"]["requires"],
+                         [pin for pin in pins if pin.startswith("setuptools==")])
         config = (ROOT / ".github/dependabot.yml").read_text().split("package-ecosystem: pip", 1)[1]
         self.assertRegex(config, r"(?m)^    directories:\s*\n      - /\s*\n      - /\.github$")
         self.assertRegex(config, r"(?m)^        group-by: dependency-name$")
         patterns = ast.literal_eval(re.search(r"(?m)^        patterns: (\[.*\])$", config)[1])
-        shared = {re.match(r"[\w.-]+", dep)[0] for dep in extras} & {pin.split("==")[0] for pin in pins}
-        self.assertTrue(shared <= set(patterns))
+        self.assertTrue(set(tools) <= set(patterns))
 
     def test_ci_and_installer_build_require_equivalence_in_the_tested_image(self):
         for name, identifier in (("ci.yml", "scientific"),
