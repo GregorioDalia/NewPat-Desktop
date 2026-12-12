@@ -51,6 +51,7 @@ def _region_markers(sources, declared=None):
 def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, caller_warnings=None) -> None:
     path = require_file(path, f"Maternal cfDNA {role}")
     markers = _marker_columns(marker_type)
+    allele_length = 1 if marker_type == "SNP" else 2
     regions = {"autosomes", "x"} if role == "dnp" else {role}
     observed = set()
     seen = {}
@@ -69,11 +70,11 @@ def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, c
             raise ValidationError(f"{path.name}: duplicate marker on lines {seen[key]} and {number}.")
         seen[key] = number
         ref_allele, alt_allele = row["REF"].upper(), row["ALT"].upper()
-        if marker_type == "SNP" and (ref_allele not in {"A", "C", "G", "T"} or alt_allele not in {"A", "C", "G", "T"}
-                            or ref_allele == alt_allele):
-            raise ValidationError(f"{path.name}: REF and ALT must be distinct single SNP bases on line {number}.")
-        if ref_allele in {"", "NA"} or alt_allele in {"", "NA"}:
-            raise ValidationError(f"{path.name}: missing marker allele on line {number}.")
+        if (len(ref_allele) != allele_length or len(alt_allele) != allele_length
+                or any(base not in "ACGT" for base in ref_allele + alt_allele)
+                or ref_allele == alt_allele):
+            expected = "single SNP bases" if marker_type == "SNP" else "two-base DNP alleles"
+            raise ValidationError(f"{path.name}: REF and ALT must be distinct {expected} on line {number} (A/C/G/T).")
         observed.add(region)
         ref, alt, other = (nonnegative_integer(row[col], path, number, col) for col in COUNTS[:3])
         if marker_type == "DNP" and caller_warnings is not None and row["total_count"] == "NA" and not (ref or alt or other):

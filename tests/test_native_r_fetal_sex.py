@@ -520,6 +520,43 @@ class NativeFetalSex(unittest.TestCase):
                 self.assertIn(reason, result.stderr)
                 self.assertFalse(out.exists())
 
+    def test_native_entrypoint_checks_dnp_alleles_on_all_regions(self):
+        inputs = example("Female_fetus")
+        cases = (("autosomes", "chr1", "GA", "ga"), ("autosomes", "chr1", "GA", "A"),
+                 ("x", "chrX", "GA", "TT,CC"), ("x", "chrX", "NN", "TT"),
+                 ("y", "chrY", "GA", "GA"), ("y", "chrY", "GA", "NA"))
+        for index, (role, chrom, ref, alt) in enumerate(cases):
+            with self.subTest(role=role, ref=ref, alt=alt):
+                source = self.root / f"dnp-{index}.tsv"
+                source.write_text("chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\n"
+                                  f"{chrom}\t10\t11\tga\tTt\t98\t2\t0\t100\n"
+                                  f"{chrom}\t20\t21\t{ref}\t{alt}\t99\t1\t0\t100\n")
+                result, out = self.invoke(f"reject-{index}", dict(inputs, **{role: str(source)}))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(source.name, result.stderr)
+                self.assertIn("data row 2", result.stderr)
+                self.assertIn("Missing marker identifiers" if alt == "NA" else "distinct two-base DNP alleles",
+                              result.stderr)
+                self.assertFalse(out.exists())
+
+    def test_mixed_case_dnp_alleles_are_preserved_by_r_and_combined_input(self):
+        inputs = example("Female_fetus")
+        combined = combined_example("Female_fetus", self.root)
+        source = self.root / "mixed.tsv"
+        source.write_text(Path(inputs["autosomes"]).read_text().replace("GA\tTT", "ga\tTt"))
+        result, separate = self.invoke("separate", dict(inputs, autosomes=str(source)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        merged = Path(combined["dnp"])
+        merged.write_text(merged.read_text().replace("GA\tTT", "ga\tTt"))
+        run = self.root / "combined"
+        result = execute_workflow("fetal-sex", run, **combined)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for output in (separate, run / "output"):
+            first = table(output / "Autosomal_informative_sites.txt")[0]
+            self.assertEqual((first["REF"], first["ALT"]), ("ga", "Tt"))
+            summary, = table(output / "Fetal_sex_summary.txt")
+            self.assertEqual((summary["N_A_sites"], summary["Fetal_sex"]), ("16", "F"))
+
     def test_rejects_wrong_chromosomes_and_inconsistent_thresholds(self):
         inputs = example("Male_fetus")
         for name, source, options, reason in (

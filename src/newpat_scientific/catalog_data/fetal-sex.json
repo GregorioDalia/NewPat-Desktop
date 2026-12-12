@@ -3,7 +3,7 @@
   "workflow": "fetal-sex",
   "source": {
     "path": "scientific/vendor/NEWPAT/Fetal_sex/Fetal_sex.R",
-    "sha256": "3607dde4756fb0b07b573d4834b64625d58a5b89180c0213b3cd3dcb686c38e7",
+    "sha256": "8850c96fb766e0e012b791b1a0202ad7ab65f01c547b6dd458b678f3a46c60f8",
     "line_count": 616
   },
   "public_parameters": [
@@ -485,10 +485,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/fetal_sex.py",
-        "sha256": "b30334c3af92c00da637cf8e7057b5f18fea847cb8c8690b538a0888bceb0582",
+        "sha256": "53b9f434636a3f0dc85bc07ae39746254dba6705c0528f5e8ce817a07b0a7128",
         "source_lines": [
           1,
-          284
+          285
         ],
         "dependencies": [
           {
@@ -556,8 +556,8 @@
       "start": 151,
       "end": 290,
       "summary": {
-        "it": "Controllo di intestazioni, cromosomi, duplicati e conteggi interi. Scrittura delle tabelle con valori mancanti NA.",
-        "en": "Check headers, chromosomes, duplicates and integer read counts. Write tables with NA for missing values."
+        "it": "Controllo di intestazioni, cromosomi, alleli SNP e DNP, duplicati e conteggi interi. Scrittura delle tabelle con valori mancanti NA.",
+        "en": "Check headers, chromosomes, SNP and DNP alleles, duplicates and integer read counts. Write tables with NA for missing values."
       }
     },
     {

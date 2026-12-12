@@ -207,8 +207,9 @@ read_calling <- function(path, region) {
     stop("Empty calling file: ", path)
   }
 
-  if (anyNA(x[, key, drop = FALSE])) {
-    stop("Missing marker identifiers in: ", path)
+  missing_key <- which(!complete.cases(x[, key, drop = FALSE]))
+  if (length(missing_key)) {
+    stop("Missing marker identifiers in ", path, " at data row ", missing_key[1], " (excluding the header).")
   }
 
   for (column in count_columns) {
@@ -262,15 +263,14 @@ read_calling <- function(path, region) {
     stop("Duplicate marker in ", path, " at data rows ", match(loci[duplicate], loci),
          " and ", duplicate, " (excluding the header).")
   }
-  if (marker_type == "SNP") {
-    ref <- toupper(x$REF)
-    alt <- toupper(x$ALT)
-    bases <- c("A", "C", "G", "T")
-    invalid <- which(!ref %in% bases | !alt %in% bases | ref == alt)
-    if (length(invalid)) {
-      stop("REF and ALT must be distinct single SNP bases in ", path,
-           " at data row ", invalid[1], " (excluding the header).")
-    }
+  ref <- toupper(x$REF)
+  alt <- toupper(x$ALT)
+  pattern <- if (snp) "^[ACGT]$" else "^[ACGT]{2}$"
+  invalid <- which(!grepl(pattern, ref) | !grepl(pattern, alt) | ref == alt)
+  if (length(invalid)) {
+    expected <- if (snp) "single SNP bases" else "two-base DNP alleles"
+    stop("REF and ALT must be distinct ", expected, " (A/C/G/T) in ", path,
+         " at data row ", invalid[1], " (excluding the header).")
   }
 
   return(x)

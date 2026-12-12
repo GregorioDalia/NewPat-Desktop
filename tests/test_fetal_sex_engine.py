@@ -108,6 +108,36 @@ def combined_request(root):
     return dict(request, dnp=str(mixed))
 
 
+@pytest.mark.parametrize("role,chrom", [("autosomes", "chr1"), ("x", "chrX"), ("y", "chrY"), ("dnp", "chrX")])
+@pytest.mark.parametrize("ref,alt", [
+    ("GA", "GA"), ("ga", "Ga"), ("GA", "A"), ("GA", "TT,CC"), ("GA", "NN"),
+    ("ACG", "TT"), ("N", "TT"), ("", "TT"), ("GA", "NA"),
+])
+def test_dnp_alleles_checked_before_analysis_and_when_staging(tmp_path, role, chrom, ref, alt):
+    from newpat_scientific.fetal_sex import stage_calling_tables, validate_inputs
+
+    request = combined_request(tmp_path) if role == "dnp" else request_at(tmp_path)
+    source = tmp_path / "maternal.tsv"
+    first = "chr1" if role == "dnp" else chrom
+    source.write_text("chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\n"
+                      f"{first}\t10\t11\tga\tTt\t98\t2\t0\t100\n"
+                      f"{chrom}\t20\t21\t{ref}\t{alt}\t99\t1\t0\t100\n")
+    request[role] = str(source)
+    before = source.read_bytes()
+    tables = {name: Path(request[name]) for name in (*ROLES, "dnp") if name in request}
+    error = r"maternal\.tsv: REF and ALT must be distinct two-base DNP alleles on line 3"
+    with pytest.raises(ValidationError, match=error):
+        validate_inputs(**tables)
+    with pytest.raises(ValidationError, match=error):
+        prepare_fetal_sex(request)
+    with pytest.raises(ValidationError, match=error):
+        stage_calling_tables(tables, tmp_path / "stage")
+    assert source.read_bytes() == before
+    assert not (tmp_path / "work/regional-dnp").exists()
+    assert not (tmp_path / "stage").exists()
+    assert not (tmp_path / "output").exists()
+
+
 def test_combined_regions_stage_without_altering_input_or_sample_identity(tmp_path):
     request = combined_request(tmp_path)
     request["presentation"] = {"samples": {"dnp": "Maternal DNP", "y": "Maternal Y"}, "pairs": {}}
