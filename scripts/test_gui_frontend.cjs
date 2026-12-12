@@ -21,8 +21,152 @@ handlers['references.list']=()=>({entries:referenceTestEntries});
 handlers['references.download_status']=()=>transferTestState;
 handlers['references.resolve']=({id})=>({entry:referenceTestEntries.find(e=>e.id===id)});
 handlers['runs.curve']=p=>handlers['runs.table']({...p,offset:0,limit:20000});
-const env={console,document,performance:testClock,Intl,URL,AbortController,location:{href:'http://127.0.0.1:1234/token/web/index.html',origin:'http://127.0.0.1:1234'},setTimeout:()=>1,clearTimeout(){},fetch:async(url,options)=>{assert.equal(url,'../api');const body=JSON.parse(options.body);requests.push(body);const fn=handlers[body.method];assert(fn,'Unexpected RPC '+body.method);return{ok:true,json:async()=>({id:body.id,result:fn(body.params)})}},NewPatIGV:{dispose(){navigationCallback=null},getNavigation(){return {locus:env.locus||'all',chromosome:env.locus&&env.locus!=='all'?env.locus.split(':')[0]:'all',chromosomes:[{name:'chr1',length:1000000},{name:'X',length:100000}],canBack:!!env.locus,canZoom:!!env.locus&&env.locus!=='all',wholeGenome:!env.locus||env.locus==='all'}},onNavigation(callback){navigationCallback=callback;callback(this.getNavigation());return()=>{navigationCallback=null}},async wholeGenome(){await this.search('all')},async back(){await this.search('chr1:100-200')},async zoomIn(){await this.search('chr1:125-175')},async zoomOut(){await this.search('chr1:50-250')},setLanguage(){},resize(){},async mount(node,config){env.viewer={node,config}},async search(locus){env.locus=locus;navigationCallback?.(this.getNavigation())},async exportSession(){return {locus:'chr1:100-200',tracks:[]}}}};env.window=env;vm.createContext(env);vm.runInContext(fs.readFileSync(path.join(web,'i18n.js'),'utf8'),env);vm.runInContext(fs.readFileSync(path.join(web,'app.js'),'utf8'),env);
+const env={console,document,performance:testClock,Intl,URL,AbortController,location:{href:'http://127.0.0.1:1234/token/web/index.html',origin:'http://127.0.0.1:1234'},setTimeout:()=>1,clearTimeout(){},fetch:async(url,options)=>{assert.equal(url,'../api');const body=JSON.parse(options.body);requests.push(body);const fn=handlers[body.method];assert(fn,'Unexpected RPC '+body.method);return{ok:true,json:async()=>({id:body.id,result:fn(body.params)})}},NewPatIGV:{dispose(){navigationCallback=null},getNavigation(){return {locus:env.locus||'all',chromosome:env.locus&&env.locus!=='all'?env.locus.split(':')[0]:'all',chromosomes:[{name:'chr1',length:1000000},{name:'X',length:100000}],canBack:!!env.locus,canZoom:!!env.locus&&env.locus!=='all',wholeGenome:!env.locus||env.locus==='all'}},onNavigation(callback){navigationCallback=callback;callback(this.getNavigation());return()=>{navigationCallback=null}},async wholeGenome(){await this.search('all')},async back(){await this.search('chr1:100-200')},async zoomIn(){await this.search('chr1:125-175')},async zoomOut(){await this.search('chr1:50-250')},setLanguage(){},resize(){},async mount(node,config){env.viewer={node,config}},async search(locus){env.locus=locus;navigationCallback?.(this.getNavigation())},async exportSession(){return {locus:'chr1:100-200',tracks:[]}}}};env.window=env;
+vm.createContext(env);
+const browserScripts = [...fs.readFileSync(path.join(web,'index.html'),'utf8').matchAll(/<script src="([^"]+)"/g)]
+  .map(match => match[1]).filter(file => !file.startsWith('vendor/') && !['igv-view.js','report-igv.js','reports.js'].includes(file));
+for (const file of browserScripts) {
+  assert.match(file, /^[a-z0-9-]+\.js$/);
+  vm.runInContext(fs.readFileSync(path.join(web, file), 'utf8'), env, {filename: file});
+}
 const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(condition,label)=>{assert(condition,label);checks.push(label)};
+async function checkResultReads(app) {
+  const prior = {...handlers};
+  const {state} = app;
+  const dialog = () => element('modal-root').innerHTML;
+  const open = id => app.action('open-file', {id});
+  const close = () => app.action('close-modal', {});
+  const pause = method => {
+    let finish, fail;
+    const original = handlers[method];
+    handlers[method] = params => new Promise((resolve, reject) => {
+      handlers[method] = original;
+      finish = () => resolve(original(params));
+      fail = () => reject(new Error('Superseded request'));
+    });
+    return {finish: () => finish(), fail: () => fail()};
+  };
+  handlers['runs.get'] = () => run;
+  handlers['runs.files'] = () => files;
+  const selected = {...overview.modules[0].entries[0], step_id: 'sample-A'};
+  const other = {...selected, step_id: 'sample-B', sample_id: 'B', label: 'B', file_id: 'sites'};
+  const snapshot = entries => ({...overview, modules: [{...overview.modules[0], entries}]});
+  handlers['runs.overview'] = () => snapshot([selected]);
+  await app.loadRun('run-1');
+  await app.action('result-module', {module: 'snp-call|SNP'});
+  state.tableSearch = '0/1';
+  await app.loadTable();
+  handlers['runs.overview'] = () => snapshot([other, selected]);
+  await app.refreshOpenedRun();
+  check(state.entry === 1 && state.tableFile === 'calling' && state.table.matched === 1 &&
+        state.table.rows[0].GT === '0/1', 'A newly completed sample cannot displace the selected filtered genotype table');
+
+  handlers['runs.overview'] = () => snapshot([selected, other]);
+  await app.changeLanguage('en');
+  check(state.entry === 0 && state.tableFile === 'calling' && state.tableSearch === '0/1' &&
+        state.table.matched === 1, 'Changing language follows the selected sample across a reordered overview');
+  handlers['runs.overview'] = () => snapshot([other, selected]);
+  const delayed = pause('runs.table');
+  const refresh = app.refreshOpenedRun();
+  await tick();
+  check(state.table?.matched === 1, 'An active search stays usable while refreshing the same sample');
+  state.tableSearch = '';
+  await app.loadTable();
+  delayed.finish();
+  await refresh;
+  check(state.tableSearch === '' && state.table.matched > 1,
+        'A background refresh cannot undo a more recent search');
+  const delayedLanguage = pause('runs.overview');
+  const language = app.changeLanguage('it');
+  await tick();
+  await app.action('result-module', {module: ''});
+  delayedLanguage.finish();
+  await language;
+  check(state.module === null && !state.table, 'Changing language does not undo a later return to the overview');
+  handlers['runs.overview'] = () => snapshot([selected, other]);
+  await app.refreshOpenedRun();
+  await app.action('result-module', {module: 'snp-call|SNP'});
+  handlers['runs.overview'] = () => snapshot([other]);
+  await app.refreshOpenedRun();
+  check(!state.module && !state.table && !state.tableFile && !state.curves.length,
+        'If a selected sample disappears, return to the overview without presenting another sample');
+
+  const family = {...overview.modules[2].entries[0], step_id: 'post', family_id: 'same'};
+  const another = {...family, step_id: 'elsewhere', site_file_id: 'calling', curve_file_ids: []};
+  const familySnapshot = entries => ({...overview, modules: [{...overview.modules[2], entries}]});
+  handlers['runs.overview'] = () => familySnapshot([family]);
+  await app.loadRun('run-1');
+  await app.action('result-module', {module: 'cpin|DNP'});
+  state.curveModes.curve = 'combined';
+  const updated = {...family, row_number: 1, site_file_id: 'calling', curve_file_ids: []};
+  handlers['runs.overview'] = () => familySnapshot([another, updated]);
+  await app.refreshOpenedRun();
+  check(state.entry === 1 && state.table.file.id === 'calling' && !state.curves.length,
+        'Repeated family IDs use their own step and refresh both table and curves');
+  handlers['runs.overview'] = () => familySnapshot([family, {...family, row_number: 3}]);
+  await app.refreshOpenedRun();
+  check(state.module === null && !state.table, 'Ambiguous family matches never select an arbitrary row');
+
+  handlers['runs.overview'] = () => overview;
+  await app.loadRun('run-1');
+  await app.action('result-module', {module: 'snp-call|SNP'});
+  let wait = pause('runs.table');
+  const older = open('calling');
+  await tick();
+  await open('sites');
+  wait.finish();
+  await older;
+  check(state.modalTable?.file.id === 'sites', 'A slow preview cannot replace the last requested file');
+  wait = pause('runs.table');
+  const next = app.action('modal-table-page', {offset: '100'});
+  await tick();
+  await close();
+  wait.finish();
+  await next;
+  check(!dialog() && !state.modalTable, 'Closing a table while paging prevents reopening it');
+  await open('calling');
+  wait = pause('runs.table');
+  const detail = app.action('row-details', {file: 'calling', row: '1'});
+  await tick();
+  await close();
+  wait.finish();
+  await detail;
+  check(!dialog(), 'An outstanding row detail cannot reopen a closed dialog');
+  wait = pause('files.url');
+  const pdf = open('plot');
+  await tick();
+  await open('sites');
+  wait.finish();
+  await pdf;
+  check(state.modalTable?.file.id === 'sites' && !dialog().includes('pdf-preview'),
+        'A late PDF cannot replace a more recent table');
+  await close();
+
+  wait = pause('runs.table');
+  const staleSearch = app.loadTable();
+  await tick();
+  state.tableSearch = 'changed before the next request';
+  const before = state.table;
+  wait.finish();
+  await staleSearch;
+  check(state.table === before, 'A response cannot overwrite a query still in the debounce interval');
+  wait = pause('runs.table');
+  const failed = app.loadTable();
+  await tick();
+  await app.action('result-module', {module: 'cpin|DNP'});
+  wait.fail();
+  await failed;
+  check(state.table.file.id === 'sites', 'A superseded failed table cannot report an error for the new selection');
+  wait = pause('runs.table');
+  const current = app.loadTable();
+  await tick();
+  wait.fail();
+  await assert.rejects(current, /Superseded request/);
+  Object.assign(handlers, prior);
+  await app.navigate('home');
+  await app.changeLanguage('it');
+}
+
 (async()=>{
  await tick();await tick();const app=env.NewPatApp;
  const initialTransport=env.fetch;
@@ -939,6 +1083,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(conditio
  check(app.renderNew().includes('data-parameter="snp-call|other_fraction_max|draft"'),'Catalog search leaves wizard parameters visible');
  check(app.state.draft===wizard&&app.state.step===2&&!app.renderNew().includes('data-execution="dnp_block_mib|draft"'),'Returning to the wizard preserves its SNP draft and omits inapplicable DNP-only execution settings');
  await app.action('page-back',{});check(app.state.step===1&&app.state.draft.name==='Draft to keep','Back within the wizard keeps sample inputs intact');
+ await checkResultReads(app);
  for(const [key,pair] of Object.entries(env.NewPatI18n.strings))check(pair.length===2&&pair.every(x=>typeof x==='string'&&x.length),'Translation pair '+key);
  const listBeforeFailure=handlers['runs.list'];handlers['runs.list']=()=>{throw new Error('Archive unavailable')};await app.boot();check(!document.documentElement.dataset.newpatReady&&element('main').innerHTML.includes('Impossibile caricare'),'Failed initial archive load cannot report native app readiness');handlers['runs.list']=listBeforeFailure;await app.boot();check(document.documentElement.dataset.newpatReady==='true','Retry bootstrap restores readiness only after successful render');
  await app.navigate('environment');

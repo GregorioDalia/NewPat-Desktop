@@ -1,6 +1,7 @@
 /* UI translations never change scientific values, persisted keys or source files. */
 window.NewPatI18n = (() => {
 const strings = {
+ resultSelectionLost:['Il risultato selezionato non è più identificabile con certezza. Selezionalo di nuovo dal riepilogo.','The selected result could no longer be identified reliably. Select it again from the overview.'],
  applyCpiLoci:['Applica a tutte le tabelle di questo CPI','Apply to all tables in this CPI'],
  cpiLocusScope:['Le esclusioni si applicano ai campioni e alle famiglie di questo CPI.','Exclusions apply to the samples and families in this CPI.'],
  fromPreviousCalls:['Nuova analisi dalle tabelle di calling','New analysis from calling tables'],
