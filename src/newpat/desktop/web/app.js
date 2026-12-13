@@ -1017,6 +1017,20 @@ function renderActivity(){
   +(!active.length&&!waiting.length&&!finished.length?empty(t('noJobs'),'',button(t('archive'),'navigate',{view:'archive'},'','archive')):'')
   +(finished.length?`<section class="section-gap"><h2>${t('finishedJobs')}</h2>${finished.map(renderJobCard).join('')}</section>`:'');
 }
+let jobListVersion=0;
+async function refreshJobs(){
+ // Navigation, manual refresh and polling can finish out of order.
+ const version=++jobListVersion;
+ let jobs;
+ try{jobs=await rpc('jobs.list',{include_logs:false})}
+ catch(error){if(version===jobListVersion)throw error;return}
+ if(version!==jobListVersion)return;
+ state.jobs=jobs.jobs||jobs;
+ $('job-indicator').textContent=activityIndicator(state.jobs);
+ // The initial render already displayed the cached jobs. Keep its controls
+ // and animations alive unless the set or structure of the cards changed.
+ if(state.view==='activity'&&!$('modal-root').innerHTML&&!updateActivity())render();
+}
 function updateActivity(){
  // Update the existing cards so DNA and indeterminate animations are not restarted by polling.
  const cards=[...document.querySelectorAll('[data-job-card]')];
@@ -1542,11 +1556,48 @@ async function openRowDetails(file,row){
  modal(t('siteDetails'),resultRowDetails(table.rows[0],table.columns),
   button(t('download'),'export-file',{id:file},'','download'),back?'back-to-table':'close-modal');
 }
-async function navigate(view,{remember=true,keepRun=false}={}){if(!nav.includes(view))return;clearTimeout(archiveSearchTimer);++archiveListVersion;if(remember&&(view!==state.view||view==='archive'&&state.run&&!keepRun))rememberPage();if(view==='home')pageTrail.length=0;if(view!=='activity')visibleLogs.clear();resultSession.invalidate();if(state.view==='igv'&&view!=='igv'){++igvLoadVersion;igvNavigationUnsubscribe?.();igvNavigationUnsubscribe=null;window.NewPatIGV?.dispose();state.igv.loaded=false}state.error='';state.view=view;if(view==='archive'&&!keepRun){state.run=null;state.archiveListing=null}render();$('main').focus();try{if(['home','archive'].includes(view)){await refreshVisibleRuns()}else if(view==='activity'){const jobs=await rpc('jobs.list',{include_logs:false});state.jobs=jobs.jobs||jobs;if(state.view===view)render()}else if(['new','settings','igv'].includes(view)){const reads=[];if(view!=='settings')reads.push(loadReferenceEntries());if(view!=='igv')reads.push(rpc('resources.get').then(snapshot=>{if(state.view===view)state.environment=snapshot}).catch(()=>{if(state.view===view)state.environment=null}));await Promise.all(reads);
- // The initial sample form with a local FASTA uses neither of these responses.
- // Replacing its inputs here can interrupt typing or discard a pending input event.
- if(state.view===view&&!(view==='new'&&state.step===0&&referenceForm('new').build==='file'))render();
-}else if(view==='environment'){const results=await Promise.allSettled([rpc('resources.get'),rpc('installation.get')]);if(results[0].status==='fulfilled')state.environment=results[0].value;else showError(results[0].reason);if(results[1].status==='fulfilled')state.installation=results[1].value;if(state.view===view)render()}}catch(error){showError(error)}}
+async function navigate(view,{remember=true,keepRun=false}={}){
+ if(!nav.includes(view))return;
+ clearTimeout(archiveSearchTimer);
+ ++archiveListVersion;
+ if(remember&&(view!==state.view||view==='archive'&&state.run&&!keepRun))rememberPage();
+ if(view==='home')pageTrail.length=0;
+ if(view!=='activity')visibleLogs.clear();
+ resultSession.invalidate();
+ if(state.view==='igv'&&view!=='igv'){
+  ++igvLoadVersion;
+  igvNavigationUnsubscribe?.();
+  igvNavigationUnsubscribe=null;
+  window.NewPatIGV?.dispose();
+  state.igv.loaded=false
+ }
+ state.error='';
+ state.view=view;
+ if(view==='archive'&&!keepRun){state.run=null;state.archiveListing=null}
+ render();
+ $('main').focus();
+ try{
+  if(['home','archive'].includes(view)){await refreshVisibleRuns()}
+  else if(view==='activity'){await refreshJobs()}
+  else if(['new','settings','igv'].includes(view)){
+   const reads=[];
+   if(view!=='settings')reads.push(loadReferenceEntries());
+   if(view!=='igv')reads.push(rpc('resources.get').then(snapshot=>{
+    if(state.view===view)state.environment=snapshot
+   }).catch(()=>{if(state.view===view)state.environment=null}));
+   await Promise.all(reads);
+   // The initial sample form with a local FASTA uses neither of these responses.
+   // Replacing its inputs here can interrupt typing or discard a pending input event.
+   if(state.view===view&&!(view==='new'&&state.step===0&&referenceForm('new').build==='file'))render();
+  }else if(view==='environment'){
+   const results=await Promise.allSettled([rpc('resources.get'),rpc('installation.get')]);
+   if(results[0].status==='fulfilled')state.environment=results[0].value;
+   else showError(results[0].reason);
+   if(results[1].status==='fulfilled')state.installation=results[1].value;
+   if(state.view===view)render()
+  }
+ }catch(error){showError(error)}
+}
 async function savePreferences(){const saved=await rpc('preferences.save',{preferences:state.preferences,baseline:state.baseline});if(saved.runs_dir!==state.baseline.runs_dir){++archiveListVersion;state.recentRuns=[];state.archiveListing=null;state.archivePage=0}state.preferences=clone(saved);state.baseline=clone(saved);await rpc('ui.save',{preferences:{language:L.language,reduce_motion:!state.motion}});toast(t('saved'))}
 async function persistProfile(name,remove=false){
  const baseline=state.baseline;
@@ -1640,6 +1691,7 @@ async function action(name,data,element){
    const preview=state.preview||await rpc('plan.preview',{draft:submittedDraft()});
    if(!current())return;
    const job=await rpc('analysis.start',{preview_id:preview.preview_id});
+   ++jobListVersion;
    state.jobs=[job,...state.jobs.filter(item=>item.id!==job.id)];
    if(current()&&state.view==='new'){rememberPage();state.view='activity';render();$('main').focus()}
    await refreshVisibleRuns();
@@ -1658,7 +1710,7 @@ async function action(name,data,element){
   if(entry)await refreshJobLog(job);
   return;
  }
- if(name==='refresh-jobs'){const jobs=await rpc('jobs.list',{include_logs:false});state.jobs=jobs.jobs||jobs;render();return}
+ if(name==='refresh-jobs')return refreshJobs();
  if(name==='cancel-job'){showConfirmation(t('stopAnalysis'),t('stopConfirm'),'confirm-cancel-job',{id:data.id});return}
  if(name==='remove-job'){const job=state.jobs.find(job=>job.id===data.id);showConfirmation(t('removeFromList'),t(job?.run_id?'removeRunConfirm':'dismissJobConfirm'),'confirm-remove-job',{id:data.id});return}
  if(name==='confirm-remove-job'){
@@ -1667,10 +1719,11 @@ async function action(name,data,element){
   if(removed.run_id&&job?.results_root)forgetRunPages(removed.run_id,job.results_root);
   if(removed.archive_id)forgetRunPages(removed.archive_id);
   visibleLogs.delete(data.id);closeModal();
-  await Promise.all([loadRuns(),action('refresh-jobs',{})]);
-  render();toast(t('removedFromList'));return;
+  await Promise.all([loadRuns(),refreshJobs()]);
+  if(state.view!=='activity')render();
+  toast(t('removedFromList'));return;
  }
- if(name==='confirm-cancel-job'){await rpc('jobs.cancel',{job_id:data.id});closeModal();const jobs=await rpc('jobs.list',{include_logs:false});state.jobs=jobs.jobs||jobs;render();return}
+ if(name==='confirm-cancel-job'){await rpc('jobs.cancel',{job_id:data.id});closeModal();return refreshJobs()}
  if(name==='open-run'){
   if(!data.job)return loadRun(data.id);
   const version=resultSession.invalidate(),result=await rpc('jobs.result_id',{job_id:data.job});
@@ -1733,7 +1786,7 @@ async function action(name,data,element){
  if(name==='modal-table-page')return openFile(state.modalTable.file.id,Number(data.offset));
  if(name==='reuse-run'){const version=++draftLoadVersion,revision=draftRevision;let result;try{result=await rpc('run.reuse',{run_id:data.id||state.runId})}catch(error){if(version===draftLoadVersion&&revision===draftRevision)throw error;return}if(version!==draftLoadVersion||revision!==draftRevision)return;applyDraft(result);await navigate('new');toast(t('rerunHelp'));return}
  if(name==='remove-run'){showConfirmation(t('removeFromList'),t('removeRunConfirm'),'confirm-remove-run',{id:data.id||state.runId});return}
- if(name==='confirm-remove-run'){await rpc('runs.remove',{run_id:data.id});const jobs=await rpc('jobs.list',{include_logs:false});state.jobs=jobs.jobs||jobs;closeModal();forgetRunPages(data.id);if(state.runId===data.id){state.run=null;state.runId=null;state.module=null}await loadRuns();render();toast(t('removedFromList'));return}
+ if(name==='confirm-remove-run'){await rpc('runs.remove',{run_id:data.id});await refreshJobs();closeModal();forgetRunPages(data.id);if(state.runId===data.id){state.run=null;state.runId=null;state.module=null}await loadRuns();render();toast(t('removedFromList'));return}
  if(name==='run-igv'){const version=resultSession.version;const selection=await rpc('run.igv',{run_id:state.runId,...(data.locus?{locus:data.locus}:{})});if(version!==resultSession.version||state.view!=='archive')return;rememberPage();closeModal();state.igv={reference:selection.reference,tracks:selection.tracks,locus:selection.locus||'all',loaded:false,padResultLocus:!!data.locus};await navigate('igv',{remember:false});return action('igv-load',{})}
  if(name==='prepare-module'){
   const caller=data.module.endsWith('-call'),version=++draftLoadVersion,revision=draftRevision;
@@ -1955,13 +2008,9 @@ function bind(){
 async function poll(){
  try{
   await pollReferenceDownloads().catch(()=>{});
-  const jobs=await rpc('jobs.list',{include_logs:false});
   const archiveKeys=rows=>JSON.stringify(rows.map(job=>[job.id,job.run_id,job.status]));
-  const before=archiveKeys(state.jobs);state.jobs=jobs.jobs||jobs;
-  $('job-indicator').textContent=activityIndicator(state.jobs);
-  if(state.view==='activity'&&!$('modal-root').innerHTML&&!updateActivity()){
-   render();
-  }
+  const before=archiveKeys(state.jobs);
+  await refreshJobs();
   if(state.view==='activity'&&visibleLogs.size){
    await Promise.all(state.jobs.filter(job=>visibleLogs.has(job.id)).map(refreshJobLog));
   }

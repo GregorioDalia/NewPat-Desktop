@@ -1031,6 +1031,16 @@ async function checkResultReads(app) {
  document.querySelectorAll=queryBefore;
  app.state.view='activity';
  const savedJobList=handlers['jobs.list'],logCursors=[];
+ let finishOldJobs;
+ handlers['jobs.list']=()=>new Promise(resolve=>{finishOldJobs=resolve});
+ const olderRequest=app.action('refresh-jobs',{});
+ await tick();
+ handlers['jobs.list']=()=>[{...noProgress,status:'interrupted'}];
+ await app.poll();
+ finishOldJobs([noProgress]);
+ await olderRequest;
+ check(app.state.jobs[0].status==='interrupted'&&!element('main').innerHTML.includes('dna-loader'),
+       'An earlier manual refresh cannot restore a running job after polling confirmed interruption');
  handlers['jobs.list']=()=>[noProgress];
  handlers['jobs.logs']=p=>{
   logCursors.push(p.after);

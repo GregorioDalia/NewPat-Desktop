@@ -282,6 +282,35 @@ def verify_environment_retry(page, service, check):
               "The next successful environment check clears the stale failure")
 
 
+def open_activity_during_refresh(page, probe, service, check):
+    """Observe the card rendered from bootstrap before the real job list arrives."""
+    arrived, release = Event(), Event()
+    original = service.jobs.list
+
+    def delayed_list(**params):
+        arrived.set()
+        if not release.wait(timeout=15):
+            raise RuntimeError("Timed out waiting to release the activity refresh")
+        return original(**params)
+
+    with patch.object(service.jobs, "list", side_effect=delayed_list):
+        try:
+            page.locator('[data-action="navigate"][data-view="activity"]').click()
+            page.wait_for_selector('[data-job-card] .dna-rung')
+            check(arrived.wait(timeout=5), "Opening Activity requests the current jobs")
+            probe.evaluate("""() => {
+                window.__qaJobs = NewPatApp.state.jobs;
+                window.__qaDna = document.querySelector('.dna-loader');
+                window.__qaAnimation = window.__qaDna.querySelector('.dna-rung').getAnimations()[0];
+            }""")
+        finally:
+            release.set()
+        probe.wait("NewPatApp.state.jobs!==window.__qaJobs")
+    check(probe.evaluate("""!!window.__qaAnimation && window.__qaDna===document.querySelector('.dna-loader')
+        && window.__qaAnimation===document.querySelector('.dna-rung').getAnimations()[0]"""),
+          "The initial job response preserves the visible DNA node and animation")
+
+
 def verify_single_start(page, probe, service, methods, check):
     """Hold the real preview long enough to inspect the pending UI and the duplicate-start guard."""
     release_preview = Event()
@@ -852,14 +881,12 @@ def run_verification(report_path, executable):
                       "Example-data button saves the bundled trio locally and shows its destination")
                 examples_dialog.locator('[data-action="close-modal"]').click()
                 picker.paths = []
-                page.locator('[data-action="navigate"][data-view="activity"]').click()
-                page.wait_for_selector('[data-job-card] .dna-rung')
+                open_activity_during_refresh(page, probe, service, check)
                 check(page.locator('.dna-rung').count() == 10, "Recognizable DNA helix contains ten rungs")
                 check(page.locator('.job-progress .helix').evaluate("el => el.offsetWidth === 40 && el.offsetHeight === 44"),
                       "The running experiment has a compact 40 by 44 pixel helix")
                 check(page.locator('.job-header .badge.in-progress svg[aria-hidden="true"]').count() == 1,
                       "Running status includes a distinct icon and readable status label")
-                probe.evaluate("window.__qaDna=document.querySelector('.dna-loader');window.__qaAnimation=window.__qaDna.querySelector('.dna-rung').getAnimations()[0]")
                 progress = probe.evaluate("() => {const node=document.querySelector('.progress-track span');return {inline:node.style.width,width:node.getBoundingClientRect().width}}")
                 check(not progress["inline"] and progress["width"] > 0, "Unknown progress band is visible without zero-width override")
                 probe.wait("window.__qaAnimation && window.__qaAnimation.currentTime>1800")
