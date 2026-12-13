@@ -94,6 +94,7 @@ NATIVE_FILES = IMAGE_NOTICES | NATIVE_SUITE_SUPPORT | SAMTOOLS_COMPARISON_FILES 
     "scripts/verify_macos_package.py", "scripts/benchmark_macos_candidate.py", "scripts/mini_suite_macos.py",
     "docs/MINI_SUITE_MAC.md", "docs/MACOS_CANDIDATE_TEST.md", "src/newpat/macos_runtime.py",
     "src/newpat/experiments/transport.py", "src/newpat/experiments/runner.py",
+    "src/newpat/experiments/engine_contract.py",
 }
 NATIVE_PREFIXES = ("docker/scientific-runtime/", "scientific/", "src/newpat_scientific/",
                    "examples/synthetic-trio/counts/", "examples/synthetic-trio/frequencies/", "examples/synthetic-trio/panels/",

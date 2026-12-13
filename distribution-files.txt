@@ -298,6 +298,7 @@ src/newpat/errors.py
 src/newpat/experiments/__init__.py
 src/newpat/experiments/analysis_plan.py
 src/newpat/experiments/diagnostics.py
+src/newpat/experiments/engine_contract.py
 src/newpat/experiments/mounts.py
 src/newpat/experiments/options.py
 src/newpat/experiments/performance.py

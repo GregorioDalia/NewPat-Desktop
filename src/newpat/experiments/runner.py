@@ -21,6 +21,9 @@ from newpat.errors import RuntimeExecutionError, RuntimeInterruptedError, Valida
 from newpat.experiments.diagnostics import (
     diagnose, inspect_container, observe_lima_failure, sampled_oom_kills, settle_oom_observation,
 )
+from newpat.experiments.engine_contract import (
+    BUNDLED_WORKFLOW_INTERFACES, CALLER_OVERLAP_INTERFACE, PLAN_WORKFLOWS, validate_engine_description,
+)
 from newpat.experiments.mounts import InputMounts
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.performance import ContainerPerformanceObserver
@@ -33,34 +36,6 @@ from newpat.experiments.transport import DockerTransport, cleanup_process_option
 from newpat.processes import background_process_options
 from newpat.paths import ProjectLayout
 from newpat.validation.integrity import verify_sha256_manifest
-
-
-BUNDLED_WORKFLOW_INTERFACES = {
-    "dnp-call": "dnp-call-v2",
-    "contamination": "contamination-v2",
-    "snp-call": "snp-call-v3",
-    "cpi": "cpi-v5",
-    "cpin": "cpin-v3",
-    "fetal-sex": "fetal-sex-v4",
-}
-BUNDLED_WORKFLOW_LABELS = {
-    "contamination": "Contamination", "dnp-call": "DNPcall", "snp-call": "SNPcall", "cpi": "CPI prenatale",
-    "cpin": "CPI postnatale", "fetal-sex": "Sesso fetale",
-    "workflow-plan-all": "Workflow di analisi",
-    "workflow-plan": "Workflow automatico",
-    "workflow-plan-cpi": "Workflow automatico con CPI",
-    "workflow-plan-snp": "Workflow SNPcall su piu' campioni",
-    "workflow-plan-with-snp": "Workflow automatico con SNPcall",
-}
-PLAN_EXECUTION_INTERFACE = "workflow-plan-execution-v2"
-CALLER_OVERLAP_INTERFACE = "fixed-grant-caller-overlap-v1"
-PLAN_WORKFLOWS = {
-    "workflow-plan-all": tuple(BUNDLED_WORKFLOW_INTERFACES),
-    "workflow-plan": ("dnp-call", "contamination"),
-    "workflow-plan-cpi": ("dnp-call", "contamination", "cpi"),
-    "workflow-plan-snp": ("snp-call",),
-    "workflow-plan-with-snp": ("dnp-call", "contamination", "cpi", "snp-call"),
-}
 
 
 @contextmanager
@@ -309,142 +284,7 @@ class DockerComposeRunner:
             raise ValidationError("La verifica delle esecuzioni richiede il runtime; rimuovere --dry-run.")
         return incomplete_runs(self)
 
-    @staticmethod
-    def _validate_engine_description(
-        description: Any, workflow: str | None = None,
-    ) -> dict[str, Any]:
-        """Validate the negotiated contract, recording image-owned source hashes."""
-        digest = re.compile(r"[0-9a-f]{64}\Z")
-        required_workflows = set(BUNDLED_WORKFLOW_INTERFACES)
-        required_preparation = {
-            "engine/main.py", "lib/newpat_scientific/__init__.py",
-            "lib/newpat_scientific/errors.py", "lib/newpat_scientific/panels.py",
-            "lib/newpat_scientific/files.py", "lib/newpat_scientific/contamination.py",
-            "lib/newpat_scientific/fetal_sex.py",
-            "lib/newpat_scientific/snp.py", "lib/newpat_scientific/dnp.py",
-            "lib/newpat_scientific/cpi.py", "lib/newpat_scientific/cpin.py",
-            "lib/newpat_scientific/settings.py", "lib/newpat_scientific/settings.R",
-            "lib/newpat_scientific/settings_data.json",
-            "lib/newpat_scientific/outputs.py",
-            "lib/newpat_scientific/presentation.py", "lib/newpat_scientific/presentation.R",
-            "lib/newpat_scientific/parallel.py", "lib/newpat_scientific/parallel.R",
-            "lib/newpat_scientific/plots.R", "lib/newpat_scientific/snp_summary.py",
-            "lib/newpat_scientific/snp_parallel.py",
-        }
-
-        def has_digest(value: Any) -> bool:
-            return isinstance(value, str) and digest.fullmatch(value) is not None
-
-        def relative_path(value: Any, prefix: str) -> bool:
-            return (isinstance(value, str) and value.startswith(prefix) and "\\" not in value
-                    and all(part not in ("", ".", "..") for part in value.split("/")))
-
-        is_plan = workflow in PLAN_WORKFLOWS
-        if is_plan:
-            required_preparation.update({
-                "lib/newpat_scientific/plan.py", "lib/newpat_scientific/executor.py",
-            })
-        expected_interfaces = (
-            BUNDLED_WORKFLOW_INTERFACES if workflow is None else
-            {name: BUNDLED_WORKFLOW_INTERFACES[name] for name in PLAN_WORKFLOWS[workflow]}
-            if is_plan else
-            {workflow: BUNDLED_WORKFLOW_INTERFACES.get(workflow)}
-        )
-        valid = isinstance(description, dict) and all(expected_interfaces.values())
-        if valid:
-            manifest = description.get("manifest")
-            workflows = description.get("workflows")
-            interfaces = description.get("workflow_interfaces")
-            preparation = description.get("preparation")
-            validation = description.get("scientific_validation")
-            if (set(expected_interfaces) - {"contamination"}
-                    or isinstance(validation, dict) and isinstance(validation.get("snp_panel_formats"), list)
-                    and "headerless-chr-pos-ref-alt" in validation["snp_panel_formats"]):
-                required_preparation.add("lib/newpat_scientific/chromosomes.py")
-            parallel = description.get("parallel_execution")
-            settings = description.get("scientific_settings")
-            valid = (
-                type(description.get("schema_version")) is int
-                and description.get("schema_version") == 1
-                and description.get("interface") == "native-r-v1"
-                and isinstance(interfaces, dict)
-                and all(interfaces.get(name) == expected
-                        for name, expected in expected_interfaces.items())
-                and isinstance(manifest, dict)
-                and manifest.get("path") == "scientific/SHA256SUMS"
-                and has_digest(manifest.get("sha256"))
-                and isinstance(workflows, dict)
-                and set(workflows) == required_workflows
-                and all(isinstance(source, dict)
-                        and relative_path(source.get("script"), "scientific/")
-                        and has_digest(source.get("sha256")) for source in workflows.values())
-                and isinstance(preparation, dict)
-                and preparation.get("interface") == "workflow-preparation-v1"
-                and isinstance(preparation.get("file_sha256"), dict)
-                and isinstance(validation, dict)
-                and isinstance(parallel, dict)
-                and isinstance(settings, dict)
-                and settings.get("interface") == "scientific-settings-v1"
-                and isinstance(settings.get("workflows"), list)
-                and all(isinstance(name, str) for name in settings["workflows"])
-                and required_workflows.issubset(settings["workflows"])
-                and parallel.get("interface") == "newpat-parallel-v1"
-                and type(parallel.get("schema_version")) is int
-                and parallel.get("schema_version") == 1
-                and parallel.get("default_mode") == "auto"
-                and parallel.get("modes") == ["auto", "serial"]
-                and parallel.get("max_workers") is True
-                and isinstance(parallel.get("workflows"), list)
-                and (required_workflows - {"fetal-sex"}).issubset(
-                    name for name in parallel["workflows"] if isinstance(name, str))
-                and validation.get("interface") == "scientific-validation-v1"
-                and validation.get("snp_alleles") == "uppercase-working-copy"
-                and all(isinstance(validation.get(key), list)
-                        and all(isinstance(name, str) for name in validation[key])
-                        and required_workflows.issubset(validation[key])
-                        for key in ("input_workflows", "output_workflows"))
-            )
-            if valid:
-                files = preparation["file_sha256"]
-                if description.get("manual_locus_review") == "table-step-v1":
-                    required_preparation.add("lib/newpat_scientific/locus_review.py")
-                if description.get("desktop_scheduling") == "step-budget-v1":
-                    required_preparation.add("lib/newpat_scientific/desktop_scheduling.py")
-                if description.get("experimental_caller_overlap") == CALLER_OVERLAP_INTERFACE:
-                    required_preparation.add("lib/newpat_scientific/caller_budget.py")
-                valid = required_preparation.issubset(files) and all(
-                    (path == "engine/main.py" or relative_path(path, "lib/newpat_scientific/"))
-                    and has_digest(value) for path, value in files.items()
-                )
-            if valid and is_plan:
-                execution = description.get("plan_execution")
-                valid = (
-                    isinstance(execution, dict)
-                    and execution.get("interface") == PLAN_EXECUTION_INTERFACE
-                    and type(execution.get("schema_version")) is int
-                    and execution["schema_version"] == 1
-                    and isinstance(execution.get("workflows"), list)
-                    and set(PLAN_WORKFLOWS[workflow]).issubset(
-                        value for value in execution["workflows"] if isinstance(value, str)
-                    )
-                    and execution.get("scheduling") == "dependency-order-with-bounded-independent-snp"
-                    and execution.get("resume") is False
-                )
-        if not valid:
-            label = (BUNDLED_WORKFLOW_LABELS.get(workflow, workflow)
-                     if workflow is not None else "dei moduli scientifici")
-            contracts = ", ".join(str(value) for value in expected_interfaces.values())
-            if is_plan:
-                contracts = PLAN_EXECUTION_INTERFACE + ", " + contracts
-            raise RuntimeExecutionError(
-                f"L'immagine non offre il contratto {label} "
-                f"incorporato richiesto ({contracts}), con metadati scientifici completi. "
-                "Usare un runtime costruito per questa versione di NewPat."
-                " Sono richiesti i controlli scientific-validation-v1 sugli input e sugli output."
-                " Il runtime deve includere il supporto ai nomi originali nei risultati."
-                " E' richiesto il parallelismo configurabile newpat-parallel-v1."
-            )
-        return description
+    _validate_engine_description = staticmethod(validate_engine_description)
 
     def _describe_bundled_engine(self) -> dict[str, Any]:
         if self._image_id is None:

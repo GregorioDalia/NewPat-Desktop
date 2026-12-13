@@ -65,6 +65,49 @@ def engine_metadata():
 
 
 class BundledRunnerTests(unittest.TestCase):
+    def test_module_and_plan_checks_require_only_the_selected_interfaces(self):
+        validate = DockerComposeRunner._validate_engine_description
+        description = self.plan_metadata()
+        description["plan_execution"]["workflows"] = list(description["workflows"])
+        plans = {
+            "workflow-plan": {"dnp-call", "contamination"},
+            "workflow-plan-snp": {"snp-call"},
+            "workflow-plan-cpi": {"dnp-call", "contamination", "cpi"},
+            "workflow-plan-with-snp": {"dnp-call", "contamination", "cpi", "snp-call"},
+            "workflow-plan-all": set(description["workflows"]),
+        }
+        cases = {name: {name} for name in description["workflows"]}
+        cases.update(plans)
+        cases[None] = set(description["workflows"])  # doctor and the Mac manifest
+        for selected, required in cases.items():
+            for missing in description["workflows"]:
+                with self.subTest(selected=selected, missing=missing):
+                    partial = copy.deepcopy(description)
+                    del partial["workflow_interfaces"][missing]
+                    if missing in required:
+                        with self.assertRaises(RuntimeExecutionError):
+                            validate(partial, selected)
+                    else:
+                        self.assertIs(validate(partial, selected), partial)
+
+    def test_optional_modules_are_checked_per_description_without_state_leaks(self):
+        validate = DockerComposeRunner._validate_engine_description
+        previous = engine_metadata()
+        del previous["preparation"]["file_sha256"]["lib/newpat_scientific/chromosomes.py"]
+        current = copy.deepcopy(previous)
+        current["scientific_validation"]["snp_panel_formats"] = ["headerless-chr-pos-ref-alt"]
+        with self.assertRaises(RuntimeExecutionError):
+            validate(current, "contamination")
+        current["preparation"]["file_sha256"]["lib/newpat_scientific/chromosomes.py"] = "e" * 64
+        current["manual_locus_review"] = "table-step-v1"
+        with self.assertRaises(RuntimeExecutionError):
+            validate(current, "contamination")
+        current["preparation"]["file_sha256"]["lib/newpat_scientific/locus_review.py"] = "a" * 64
+        original = copy.deepcopy(current)
+        self.assertIs(validate(current, "contamination"), current)
+        self.assertEqual(current, original)
+        self.assertIs(validate(previous, "contamination"), previous)
+
     def test_missing_or_partial_scientific_settings_are_rejected(self):
         for mutation in ("missing", "version", "workflow", "registry"):
             description = engine_metadata()

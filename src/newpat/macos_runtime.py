@@ -27,6 +27,7 @@ import uuid
 
 from newpat.environment import setting
 from newpat.errors import NewPatError, RuntimeExecutionError, ValidationError
+from newpat.experiments.engine_contract import validate_engine_description
 
 
 CHANNEL = "desktop"
@@ -204,9 +205,7 @@ def read_manifest(project: Path) -> dict:
     )
     if not valid:
         raise ValidationError("Manifest macOS non valido; reinstallare il pacchetto completo.")
-    # Reuse the same contract validation as normal workflow execution.
-    from newpat.experiments.runner import DockerComposeRunner
-    DockerComposeRunner._validate_engine_description(manifest["engine_description"])
+    validate_engine_description(manifest["engine_description"])
     return manifest
 
 
