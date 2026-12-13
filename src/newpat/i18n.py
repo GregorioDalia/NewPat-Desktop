@@ -18,7 +18,8 @@ MESSAGES = {
         "recovery_error": "Dettaglio: {error}",
         "stop_confirm": "Arrestare i container verificati di questa esecuzione? [s/N]",
         "stop_cancelled": "Arresto annullato. Nessuna richiesta di arresto inviata.",
-        "stop_requested": "Richiesta di arresto elaborata. Verificare gli esiti dei container e recovery.json; i risultati sono conservati.",
+        "already_absent": "Tutti i container risultano già assenti. Nessuna modifica a recovery.json.",
+        "stop_requested": "Richiesta di arresto elaborata. Verificare gli esiti dei container e recovery.json. I risultati sono conservati.",
         "yes": "si", "no": "no",
     },
     "en": {
@@ -36,7 +37,8 @@ MESSAGES = {
         "recovery_error": "Details: {error}",
         "stop_confirm": "Stop this run's verified containers? [y/N]",
         "stop_cancelled": "Stop cancelled. No stop request was sent.",
-        "stop_requested": "Stop request processed. Check the container outcomes and recovery.json; results are preserved.",
+        "already_absent": "All containers are already absent. No changes were made to recovery.json.",
+        "stop_requested": "Stop request processed. Check the container outcomes and recovery.json. Results are preserved.",
         "yes": "yes", "no": "no",
     },
 }

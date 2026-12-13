@@ -1264,7 +1264,7 @@ with ticket.registration():
             calls.append(stop)
             if stop:
                 stopped.set()
-            return {"containers": [{"owned": True, "state": "running",
+            return {"backend_matches": True, "containers": [{"owned": True, "state": "running",
                                     "cleanup": {"status": "removed"} if stop else {}}]}
         manager = JobManager(runner_factory=BlockingRunner, reconcile=reconcile)
         with patch.object(DockerComposeRunner, "run", fake_run):
@@ -1296,7 +1296,7 @@ with ticket.registration():
                 cleanup = {"status": "not_confirmed" if len(attempts) == 1 else "removed"}
                 if len(attempts) == 2:
                     stopped.set()
-            return {"containers": [{"owned": True, "state": "running", "cleanup": cleanup}]}
+            return {"backend_matches": True, "containers": [{"owned": True, "state": "running", "cleanup": cleanup}]}
         manager = JobManager(runner_factory=BlockingRunner, reconcile=reconcile)
         with patch.object(DockerComposeRunner, "run", fake_run):
             job = manager.start(prepare_analysis(self.draft(), self.layout))

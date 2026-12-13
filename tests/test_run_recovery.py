@@ -75,7 +75,7 @@ class RunRecoveryTests(unittest.TestCase):
             self.runner, "_stop_container", return_value={"status": "removed"},
         ) as stop:
             report = self.runner.reconcile_run(self.run, stop=True)
-        stop.assert_called_once_with(self.container_id)
+        stop.assert_called_once_with(self.container_id, graceful_stop=True)
         self.assertEqual(report["containers"][0]["cleanup"]["status"], "removed")
         self.assertEqual((self.run / "run.json").read_bytes(), before)
         self.assertEqual(output.read_text(), "retain")
@@ -84,7 +84,8 @@ class RunRecoveryTests(unittest.TestCase):
 
     def test_simultaneous_recoveries_preserve_both_observations(self):
         simultaneous = Barrier(2)
-        def stop(identifier):
+        def stop(identifier, *, graceful_stop):
+            self.assertTrue(graceful_stop)
             simultaneous.wait(timeout=5)
             return {"status": "stopped", "id": identifier}
         runners = [DockerComposeRunner(self.layout, transport=DockerTransport()) for _ in range(2)]
@@ -126,7 +127,7 @@ class RunRecoveryTests(unittest.TestCase):
                     self.runner, "_stop_container", return_value={"status": "removed"},
                 ) as stop:
                     report = self.runner.reconcile_run(self.run, stop=True)
-                stop.assert_called_once_with(self.container_id)
+                stop.assert_called_once_with(self.container_id, graceful_stop=True)
                 self.assertEqual(report["containers"][0]["cleanup"]["status"], "removed")
 
     def test_foreign_labels_or_image_refuse_stop(self):
@@ -177,7 +178,10 @@ class RunRecoveryTests(unittest.TestCase):
             inspect.assert_called_once()
 
     def test_absent_and_unreachable_are_distinct(self):
-        for error, state in (("Error: No such container: test", "absent"),
+        for error, state in (("Error: No such container: " + self.name, "absent"),
+                             ("Error response from daemon: No such object: " + self.name, "absent"),
+                             ("Error: No such container: another-run", "unavailable"),
+                             ("Cannot connect to daemon\nNo such container: " + self.name, "unavailable"),
                              ("Cannot connect to daemon", "unavailable")):
             with self.subTest(error=error), patch(
                 "newpat.experiments.recovery.subprocess.run",
@@ -185,6 +189,78 @@ class RunRecoveryTests(unittest.TestCase):
             ):
                 report = self.runner.reconcile_run(self.run)
                 self.assertEqual(report["containers"][0]["state"], state)
+
+    def test_removal_requires_absence_of_the_requested_identifier(self):
+        for name, status in ((self.container_id, "absent"), (self.name, "not_confirmed")):
+            response = subprocess.CompletedProcess("rm", 1, stdout="", stderr="No such container: " + name)
+            with self.subTest(name=name), patch("newpat.experiments.runner.subprocess.run", return_value=response):
+                result = self.runner._stop_container(self.container_id, graceful_stop=False)
+                self.assertEqual(result["status"], status)
+
+    def test_confirmed_absence_makes_repeated_cli_stop_a_read_only_success(self):
+        output = io.StringIO()
+        before = (self.run / "run.json").read_bytes()
+        missing = subprocess.CompletedProcess("inspect", 1, stdout="", stderr="No such container: " + self.name)
+        with patch("newpat.cli.ProjectLayout.discover", return_value=self.layout), \
+                patch("newpat.cli.activity_session", return_value=nullcontext()), \
+                patch("newpat.cli.DockerComposeRunner", return_value=self.runner), \
+                patch("newpat.experiments.recovery.subprocess.run", return_value=missing) as calls, \
+                redirect_stdout(output):
+            result = main(["runs", "stop", "--run", str(self.run), "--yes", "--json"])
+        self.assertEqual(result, 0)
+        [report] = json.loads(output.getvalue())
+        self.assertEqual(report["containers"][0]["state"], "absent")
+        self.assertTrue(report["stop_requested"])
+        self.assertEqual(calls.call_count, 1)
+        self.assertEqual(calls.call_args.args[0][:3], ["docker", "container", "inspect"])
+        self.assertEqual((self.run / "run.json").read_bytes(), before)
+        self.assertFalse((self.run / "recovery.json").exists())
+
+    def test_absence_requires_a_real_observation_for_every_recorded_container(self):
+        self.record["commands"].append({"container_name": "newpat-run-" + "e" * 32})
+        self.save_record()
+        missing = subprocess.CompletedProcess("inspect", 1, stdout="", stderr="No such object: " + self.name)
+        self.observed["state"] = "absent"  # Not a real Docker state for a returned container ID.
+        for reply in (self.answer(), subprocess.TimeoutExpired("inspect", 20),
+                      subprocess.CompletedProcess("inspect", 1, stdout="", stderr="Cannot connect to daemon")):
+            with self.subTest(reply=reply), patch("newpat.experiments.recovery.subprocess.run",
+                                                side_effect=[missing, reply]), \
+                    patch.object(self.runner, "_stop_container") as stop:
+                with self.assertRaises(ValidationError):
+                    self.runner.reconcile_run(self.run, stop=True)
+                stop.assert_not_called()
+        self.record["commands"] = []
+        self.save_record()
+        with self.assertRaises(ValidationError):
+            self.runner.reconcile_run(self.run, stop=True)
+        self.assertFalse((self.run / "recovery.json").exists())
+
+    def test_malformed_commands_are_isolated_and_never_treated_as_an_empty_run(self):
+        other = self.layout.new_run_dir("test", "other")
+        (other / "run.json").write_text(json.dumps({**self.record, "commands": []}))
+        for command in (None, {}, {"container_name": "invalid"}, {"container_name": []},
+                        {"container_name": self.name, "container_cleanup": {"status": []}}):
+            with self.subTest(command=command), patch("newpat.experiments.recovery.subprocess.run") as inspect:
+                self.record["commands"] = [command]
+                self.save_record()
+                reports = {Path(r["run_dir"]).name: r for r in self.runner.incomplete_runs()}
+                self.assertEqual(reports[self.run.name]["recorded_status"], "unreadable")
+                self.assertEqual(reports[other.name]["recorded_status"], "running")
+                with self.assertRaises(ValidationError):
+                    self.runner.reconcile_run(self.run, stop=True)
+                inspect.assert_not_called()
+
+    def test_recovery_never_changes_the_active_runners_stop_policy(self):
+        self.runner._bundled_workflow = "snp-call"
+        def execute(command, **kwargs):
+            self.assertEqual(self.runner._bundled_workflow, "snp-call")
+            if command[1] == "container":
+                return self.answer()
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+        with patch("newpat.experiments.recovery.subprocess.run", side_effect=execute) as commands:
+            self.runner.reconcile_run(self.run, stop=True)
+        self.assertEqual([call.args[0][1] for call in commands.call_args_list], ["container", "stop", "rm"])
+        self.assertEqual(self.runner._bundled_workflow, "snp-call")
 
     def test_scan_includes_failed_but_not_successful_runs(self):
         with patch("newpat.experiments.recovery.subprocess.run", return_value=self.answer()):
@@ -225,6 +301,19 @@ class RunRecoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValidationError, "arresto non eseguito"):
                 self.runner.reconcile_run(self.run, stop=True)
         stop.assert_not_called()
+
+    def test_incompatible_history_is_never_replaced_or_used_for_cleanup(self):
+        journal = self.run / "recovery.json"
+        for version in (True, 2):
+            previous = json.dumps({"schema_version": version, "observations": []}).encode()
+            journal.write_bytes(previous)
+            with self.subTest(version=version), patch("newpat.experiments.recovery.subprocess.run",
+                                                    return_value=self.answer()), \
+                    patch.object(self.runner, "_stop_container") as stop:
+                with self.assertRaisesRegex(ValidationError, "arresto non eseguito"):
+                    self.runner.reconcile_run(self.run, stop=True)
+                stop.assert_not_called()
+                self.assertEqual(journal.read_bytes(), previous)
 
     def test_invalid_run_json_is_reported_without_runtime_query(self):
         for invalid in ("[" * 2000 + "]" * 2000,

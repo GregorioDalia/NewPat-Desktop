@@ -58,6 +58,67 @@ def test_confirmed_abandonment_never_rewrites_run_or_promotes_step_success(recor
     assert (run / "run.json").read_bytes() == original
 
 
+def test_missing_record_during_background_refresh_stays_unverified(recorded):
+    run, metadata, _ = recorded
+    (run / "run.json").unlink()
+    check = observer(recorded)
+    observation = check.observe(run, metadata)
+    assert observation["status"] == "unknown" and not observation["can_remove"]
+    check.reconcile.assert_not_called()
+
+
+def test_observation_worker_can_retry_after_thread_start_failure(recorded, monkeypatch):
+    run, metadata, _ = recorded
+    check = observer(recorded)
+    start = Mock(side_effect=RuntimeError("cannot create worker"))
+    monkeypatch.setattr(threading.Thread, "start", start)
+    for _ in range(2):
+        observation = check.observe(run, metadata)
+        assert observation["status_reason"] == "unavailable" and not observation["can_remove"]
+        assert not check._pending
+    assert start.call_count == 2
+
+
+def test_unusable_container_identity_is_not_an_abandoned_run(recorded):
+    from newpat.experiments.runner import DockerComposeRunner
+    from newpat.experiments.transport import DockerTransport
+
+    run, metadata, layout = recorded
+    metadata.update(transport={"backend": "native"}, commands=[{"container_name": "truncated"}])
+    write(run / "run.json", metadata)
+    jobs = SimpleNamespace(active=lambda: {"jobs": []})
+    check = RunObserver(lambda: layout, jobs, guard=nullcontext,
+                        runner_factory=lambda current: DockerComposeRunner(current, transport=DockerTransport()))
+    assert check.inspect(run, metadata) == {
+        "status": "unknown", "recorded_status": "running", "status_reason": "unavailable", "can_remove": False,
+    }
+
+
+def test_saved_outcome_changed_before_inspection_is_not_reported_as_abandoned(recorded):
+    run, metadata, _ = recorded
+    check = observer(recorded, {"backend_matches": True, "recorded_status": "succeeded", "containers": []})
+    result = check.inspect(run, metadata)
+    assert result["status"] == "unknown" and not result["can_remove"]
+    current = {**metadata, "status": "succeeded"}
+    write(run / "run.json", current)
+    assert check.observe(run, current)["status"] == "succeeded"
+
+
+def test_save_during_slow_runtime_inspection_invalidates_observation(recorded):
+    run, metadata, _ = recorded
+    check = observer(recorded)
+    current = {**metadata, "status": "succeeded"}
+
+    def finish(*args, **kwargs):
+        write(run / "run.json", current)
+        return {"backend_matches": True, "recorded_status": "running", "containers": []}
+
+    check.reconcile.side_effect = finish
+    observation = check.inspect(run, metadata)
+    assert observation["status_reason"] == "checking" and not observation["can_remove"]
+    assert check.observe(run, current)["status"] == "succeeded"
+
+
 @pytest.mark.parametrize("report,expected", [
     ({"backend_matches": False, "containers": []}, "unknown"),
     ({"backend_matches": True, "containers": [{"state": "unavailable"}]}, "unknown"),

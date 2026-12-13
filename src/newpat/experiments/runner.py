@@ -28,7 +28,9 @@ from newpat.experiments.mounts import InputMounts
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.performance import ContainerPerformanceObserver
 from newpat.experiments.progress import ProgressObserver, ProgressRenderer, ProgressSnapshot
-from newpat.experiments.recovery import incomplete_runs, ownership_labels, reconcile_run
+from newpat.experiments.recovery import (
+    incomplete_runs, ownership_labels, reconcile_run, reports_missing_container,
+)
 from newpat.experiments.tracking import (
     RunOutcome, RunRecord, file_evidence, project_evidence, read_run_status, utc_now, verify_input_evidence,
 )
@@ -844,14 +846,16 @@ class DockerComposeRunner:
                         except Exception as exc:
                             stage["progress"]["unavailable_reason"] = type(exc).__name__
 
-    def _stop_container(self, container_name: str) -> dict[str, Any]:
+    def _stop_container(self, container_name: str, *, graceful_stop: bool | None = None) -> dict[str, Any]:
+        if graceful_stop is None:
+            graceful_stop = self._bundled_workflow in PLAN_WORKFLOWS
         with _finish_cleanup():
-            return self._stop_container_protected(container_name)
+            return self._stop_container_protected(container_name, graceful_stop)
 
-    def _stop_container_protected(self, container_name: str) -> dict[str, Any]:
+    def _stop_container_protected(self, container_name: str, graceful_stop: bool) -> dict[str, Any]:
         command = None
         graceful = None
-        if self._bundled_workflow in PLAN_WORKFLOWS:
+        if graceful_stop:
             # The plan coordinator must receive SIGTERM before removal so it
             # can stop its child process group and persist cancelled/blocked
             # step states. Forced removal remains a bounded fallback.
@@ -880,8 +884,7 @@ class DockerComposeRunner:
             cleanup = {
                 "status": ("removed" if result.returncode == 0 else
                            "stopped" if graceful and graceful["returncode"] == 0 else
-                           "absent" if any(message in result.stderr.lower() for message in
-                                           ("no such container", "no such object")) else
+                           "absent" if reports_missing_container(result.stderr, container_name) else
                            "not_confirmed"),
                 "returncode": result.returncode, "message": result.stderr.strip(),
             }

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from newpat.errors import Cancelled
-from newpat.experiments.recovery import RECOVERABLE_STATES
+from newpat.experiments.recovery import cleanup_confirmed, cleanup_targets
 from newpat.i18n import translate
 
 
@@ -33,6 +33,9 @@ def recovery_lines(report: dict[str, Any], *, language: str = "it") -> list[str]
             # Preserve the runtime's diagnostic keys rather than reinterpreting
             # an unconfirmed stop as success in the presentation layer.
             lines.append(str(item["cleanup"]))
+    if report.get("stop_requested"):
+        already_absent = cleanup_confirmed(report) and all(item.get("state") == "absent" for item in containers)
+        lines.append(translate("already_absent" if already_absent else "stop_requested", language))
     return lines
 
 
@@ -62,12 +65,7 @@ def show_incomplete_runs(ui, runner, *, dry_run: bool = False) -> None:
             continue
         for line in recovery_lines(selected):
             ui.message(line)
-        recoverable = [item for item in selected.get("containers", [])
-                       if item.get("state") in RECOVERABLE_STATES]
-        stoppable = selected.get("backend_matches") is True and bool(recoverable) and all(
-            item.get("owned") is True for item in recoverable
-        )
-        if not stoppable:
+        if not cleanup_targets(selected):
             ui.message("Nessun container con proprieta' verificata da arrestare o pulire.", kind="muted")
             continue
         stop = ui.menu("Arrestare e pulire questa esecuzione?", [
@@ -80,4 +78,3 @@ def show_incomplete_runs(ui, runner, *, dry_run: bool = False) -> None:
             result = runner.reconcile_run(Path(selected["run_dir"]), stop=True)
             for line in recovery_lines(result):
                 ui.message(line)
-            ui.message(translate("stop_requested"))

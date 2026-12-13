@@ -16,7 +16,7 @@ import uuid
 from newpat.errors import RuntimeInterruptedError, ValidationError, run_error_record
 from newpat.experiments.options import MIN_MEMORY_MIB
 from newpat.experiments.progress import ProgressSnapshot
-from newpat.experiments.recovery import reconcile_run
+from newpat.experiments.recovery import cleanup_confirmed, cleanup_targets, reconcile_run
 from newpat.experiments.tracking import read_run_status
 from newpat.experiments.workflows import Workflows
 from newpat.resources import fixed_execution_budget
@@ -440,16 +440,9 @@ class JobManager:
                 # Core reconciliation verifies backend, run labels, immutable
                 # container ID and image before touching any runtime process.
                 observation = self._reconcile(runner, path, stop=False)
-                owned = [item for item in observation.get("containers", [])
-                         if item.get("owned") and item.get("state") in
-                         {"created", "running", "restarting", "paused", "exited", "dead"}]
-                if owned:
+                if cleanup_targets(observation):
                     stopped = self._reconcile(runner, path, stop=True)
-                    outcomes = [item.get("cleanup", {}).get("status")
-                                for item in stopped.get("containers", [])
-                                if item.get("owned") and item.get("state") in
-                                {"created", "running", "restarting", "paused", "exited", "dead"}]
-                    if outcomes and all(status in {"removed", "stopped", "absent"} for status in outcomes):
+                    if cleanup_confirmed(stopped, allow_stopped=True):
                         return
                     message = "Il runtime non ha ancora confermato l’arresto; riprovo."
                     if message != last_message:

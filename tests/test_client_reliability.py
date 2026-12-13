@@ -212,6 +212,14 @@ class RecoveryPresentationTests(unittest.TestCase):
         self.assertNotEqual(recovery_lines(report, language="it"), recovery_lines(report, language="en"))
         self.assertEqual(json.dumps(report, sort_keys=True), before)
 
+    def test_repeated_stop_reports_unchanged_journal_in_both_languages(self):
+        report = {**self.report(), "stop_requested": True, "containers": [{"state": "absent"}]}
+        for language in ("it", "en"):
+            self.assertEqual(recovery_lines(report, language=language)[-1], translate("already_absent", language))
+            report["containers"][0] = {"state": "exited", "cleanup": {"status": "removed"}}
+            self.assertEqual(recovery_lines(report, language=language)[-1], translate("stop_requested", language))
+            report["containers"][0] = {"state": "absent"}
+
     def test_dry_run_recovery_never_queries_or_stops_runtime(self):
         runner = Mock()
         ui = Terminal(read=Mock(), write=Mock(), cancel_to_menu=True)

@@ -9,11 +9,13 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
 from typing import Any
 
 from newpat.errors import RuntimeExecutionError, ValidationError
+from newpat.experiments.engine_contract import PLAN_WORKFLOWS
 from newpat.preferences import settings_file_lock
 from newpat.processes import background_process_options
 from newpat.experiments.tracking import read_run_metadata, read_run_status, utc_now
@@ -22,7 +24,37 @@ from newpat.experiments.tracking import read_run_metadata, read_run_status, utc_
 CONTAINER_NAME = re.compile(r"newpat-run-[0-9a-f]{32}\Z")
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}\Z")
 CONTAINER_ID = re.compile(r"[0-9a-f]{64}\Z")
-RECOVERABLE_STATES = frozenset({"created", "running", "restarting", "paused", "exited", "dead"})
+LIVE_STATES = frozenset({"created", "running", "restarting", "paused"})
+FINISHED_STATES = frozenset({"exited", "dead"})
+RECOVERABLE_STATES = LIVE_STATES | FINISHED_STATES
+CONTAINER_STATES = RECOVERABLE_STATES | {"removing"}
+_MISSING = re.compile(
+    r"(?:Error(?: response from daemon)?: )?No such (?:container|object)(?:: (\S+))?", re.IGNORECASE,
+)
+
+
+def reports_missing_container(message: str, target: str) -> bool:
+    """Only accept a single-target Docker error. Reject conflicting names or extra diagnostics."""
+    match = _MISSING.fullmatch(message.strip())
+    return bool(match and match[1] in (None, target))
+
+
+def cleanup_targets(report: dict) -> list[dict]:
+    """Use the same ownership check in the desktop, the wizard and the actual stop."""
+    if report.get("backend_matches") is not True or report.get("error"):
+        return []
+    targets = [item for item in report["containers"] if item.get("state") in RECOVERABLE_STATES]
+    return targets if all(item.get("owned") is True for item in targets) else []
+
+
+def cleanup_confirmed(report: dict, *, allow_stopped: bool = False) -> bool:
+    """Stopping the calculation can succeed even when a volume remains to be removed."""
+    items = report.get("containers", [])
+    if not items or report.get("backend_matches") is not True or report.get("error"):
+        return False
+    accepted = ("removed", "absent", "stopped") if allow_stopped else ("removed", "absent")
+    return all(item.get("state") == "absent" or item.get("cleanup", {}).get("status") in accepted
+               for item in items)
 
 
 def ownership_labels(run_dir: Path, run_id: str) -> dict[str, str]:
@@ -46,6 +78,16 @@ def _load_record(runner, run_dir: Path) -> tuple[Path, dict[str, Any]]:
         raise ValidationError(f"Impossibile leggere il record del run: {run_dir}") from exc
     if not isinstance(record.get("commands"), list):
         raise ValidationError("Schema del record del run non supportato.")
+    # A missing command identity must not be interpreted as a run that never
+    # started a container. Validate every entry before contacting the runtime.
+    for command in record["commands"]:
+        name = command.get("container_name") if isinstance(command, dict) else None
+        if not isinstance(name, str) or not CONTAINER_NAME.fullmatch(name):
+            raise ValidationError("Nome del container non verificabile nel registro dell'esecuzione.")
+        if "container_cleanup" in command:
+            cleanup = command["container_cleanup"]
+            if not isinstance(cleanup, dict) or not isinstance(cleanup.get("status"), str):
+                raise ValidationError("Esito della pulizia del container non leggibile.")
     return run_dir, record
 
 
@@ -62,14 +104,14 @@ def _inspect(runner, name: str) -> dict[str, Any]:
             stdin=subprocess.DEVNULL, **background_process_options(),
         )
         if result.returncode:
-            missing = any(text in result.stderr.lower()
-                          for text in ("no such container", "no such object"))
+            missing = reports_missing_container(result.stderr, name)
             return {"state": "absent" if missing else "unavailable",
                     "error": result.stderr.strip()}
         value = json.loads(result.stdout)
         if (not isinstance(value, dict) or not isinstance(value.get("id"), str)
                 or not CONTAINER_ID.fullmatch(value["id"])
-                or not isinstance(value.get("state"), str)):
+                or not isinstance(value.get("state"), str)
+                or value["state"] not in CONTAINER_STATES):
             raise ValueError("Risposta del runtime non valida.")
         return value
     except (OSError, subprocess.SubprocessError, ValueError, RecursionError, RuntimeExecutionError,
@@ -83,21 +125,24 @@ def reconcile_run(runner, run_dir: Path, *, stop: bool = False) -> dict[str, Any
 
 
 def _recovery_history(destination: Path) -> list:
-    if destination.is_symlink():
+    try:
+        mode = destination.lstat().st_mode
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise ValidationError("Impossibile verificare il precedente recovery.json.") from exc
+    if stat.S_ISLNK(mode):
         raise ValidationError("recovery.json non deve essere un collegamento simbolico.")
-    previous_reports = []
-    if destination.exists():
-        try:
-            previous_document = json.loads(destination.read_text(encoding="utf-8"))
-            previous_reports = previous_document["observations"]
-            if not isinstance(previous_reports, list):
-                raise ValueError
-        except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
-            raise ValidationError("Il precedente recovery.json non e leggibile.") from exc
-    return previous_reports
+    try:
+        previous_reports = read_run_metadata(destination.parent, destination.name).get("observations")
+        if not isinstance(previous_reports, list) or not all(isinstance(item, dict) for item in previous_reports):
+            raise ValueError
+        return previous_reports
+    except (OSError, ValueError) as exc:
+        raise ValidationError("Il precedente recovery.json non è leggibile o ha un formato non supportato.") from exc
 
 
-def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop: bool) -> dict[str, Any]:
+def _observe_containers(runner, run_dir: Path, record: dict, status: str, *, stop: bool) -> dict[str, Any]:
     transport = record.get("transport", {})
     current = runner._transport.metadata
     backend_matches = isinstance(transport, dict) and all(
@@ -112,12 +157,7 @@ def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop:
     valid_id = isinstance(run_id, str) and re.fullmatch(r"[0-9a-f]{32}", run_id)
     expected_labels = ownership_labels(run_dir, run_id) if valid_id else {}
     image = record.get("runtime", {}).get("image_id") if isinstance(record.get("runtime"), dict) else None
-    seen = set()
-    for command in record["commands"]:
-        name = command.get("container_name") if isinstance(command, dict) else None
-        if not isinstance(name, str) or not CONTAINER_NAME.fullmatch(name) or name in seen:
-            continue
-        seen.add(name)
+    for name in dict.fromkeys(command["container_name"] for command in record["commands"]):
         item: dict[str, Any] = {"container_name": name, "owned": False}
         report["containers"].append(item)
         if not backend_matches:
@@ -143,15 +183,21 @@ def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop:
                 "Identita non confermata: i record precedenti alla 0.7.2 sono consultabili "
                 "ma non autorizzano l'arresto automatico."
             )
-    if not stop:
-        return report
-    if runner.dry_run:
+    return report
+
+
+def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop: bool) -> dict[str, Any]:
+    if stop and runner.dry_run:
         raise ValidationError("L'arresto richiede una verifica reale; rimuovere --dry-run.")
+    report = _observe_containers(runner, run_dir, record, status, stop=stop)
+    # A repeated stop may find every recorded container already absent.
+    # No cleanup command or journal write is needed in that case.
+    if not stop or cleanup_confirmed(report):
+        return report
     # A client/VM interruption can leave an exited container and its anonymous
     # scratch volume behind. The same identity checks govern its removal.
-    recoverable = [item for item in report["containers"]
-                   if item["state"] in RECOVERABLE_STATES]
-    if not recoverable or any(not item["owned"] for item in recoverable):
+    recoverable = cleanup_targets(report)
+    if not recoverable:
         raise ValidationError("Nessun container identificato in modo sicuro per la pulizia di questo run.")
     destination = run_dir / "recovery.json"
     # Refuse an unreadable journal before stopping any container.
@@ -159,22 +205,24 @@ def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop:
         _recovery_history(destination)
     except ValidationError as exc:
         raise ValidationError(f"{exc} arresto non eseguito.") from exc
-    previous = runner._bundled_workflow
-    try:
-        workflow = record.get("bundled_workflow")
-        runner._bundled_workflow = workflow if isinstance(workflow, str) else None
-        for item in recoverable:
-            # Use the immutable container ID verified above, never a reusable name.
-            item["cleanup"] = runner._stop_container(item["container_id"])
-    finally:
-        runner._bundled_workflow = previous
+    workflow = record.get("bundled_workflow")
+    graceful = isinstance(workflow, str) and workflow in PLAN_WORKFLOWS
+    for item in recoverable:
+        # A GUI worker can still be finalizing this run. Keep its runner state
+        # untouched and use the immutable ID verified above, never a reusable name.
+        item["cleanup"] = runner._stop_container(item["container_id"], graceful_stop=graceful)
+    _append_observation(destination, report)
+    return report
+
+
+def _append_observation(destination: Path, report: dict) -> None:
     # Container cleanup can take minutes. Serialize only the journal update and
     # read it again under the lock to keep observations from other clients.
     with settings_file_lock(destination):
         previous_reports = _recovery_history(destination)
         temporary = None
         try:
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=run_dir,
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent,
                                              prefix=".recovery-", suffix=".json", delete=False) as handle:
                 temporary = Path(handle.name)
                 json.dump({"schema_version": 1, "observations": [*previous_reports, report]},
@@ -184,7 +232,6 @@ def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop:
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
-    return report
 
 
 def incomplete_runs(runner) -> list[dict[str, Any]]:
@@ -195,14 +242,13 @@ def incomplete_runs(runner) -> list[dict[str, Any]]:
         try:
             run_dir, record = _load_record(runner, path.parent)
             cleanup_pending = any(
-                isinstance(command, dict) and isinstance(command.get("container_cleanup"), dict)
-                and command["container_cleanup"].get("status") in {"stopped", "not_confirmed"}
+                command.get("container_cleanup", {}).get("status") in {"stopped", "not_confirmed"}
                 for command in record["commands"]
             )
             status = read_run_status(run_dir, record)
             if status not in {"planned", "succeeded"} or cleanup_pending:
                 reports.append(_reconcile_record(runner, run_dir, record, status, stop=False))
-        except ValidationError as exc:
+        except (ValidationError, OSError) as exc:
             reports.append({"run_dir": str(path.parent), "run_name": path.parent.name,
                             "recorded_status": "unreadable", "observed_at": utc_now(),
                             "backend_matches": False, "containers": [], "stop_requested": False,
