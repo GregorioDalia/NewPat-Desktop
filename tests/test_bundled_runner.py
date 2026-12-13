@@ -233,6 +233,7 @@ class BundledRunnerTests(unittest.TestCase):
         self.assertIsNone(self.runner._image_id)
         self.assertEqual(list(self.layout.runs_dir.iterdir()), [])
         self.assertIn("DNPcall, SNPcall, Contamination, CPI", self.stdout.getvalue())
+        self.assertIn("Sesso fetale", self.stdout.getvalue())
         probes = [call.args[0] for call in capture.call_args_list if call.args[0][:2] == ["docker", "run"]]
         self.assertEqual(len(probes), 2)
         for command in probes:
@@ -675,6 +676,40 @@ class BundledRunnerTests(unittest.TestCase):
         record = json.loads((run / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(record["status"], "failed")
         self.assertEqual(record["runtime"]["image_id"], IMAGE_ID)
+
+    def test_incomplete_runtime_replies_fail_before_work_and_retain_the_error_code(self):
+        examples = [
+            (1, '{"services":{}}'), (1, "null"), (1, "invalid"),
+            (1, '{"services":{"scientific":{"image":[]}}}'),
+            (1, '{"services":{"scientific":{"image":" "}}}'),
+            (2, "[]"), (2, "{}"), (2, "truncated"),
+            (2, json.dumps({"id": IMAGE_ID, "os": "linux", "architecture": None})),
+            (4, "[" * 2000 + "]" * 2000), (4, "{"), (4, "{}"),
+        ]
+        examples.extend((4, RuntimeExecutionError("probe failed", code=code))
+                        for code in ("runtime_timeout", "runtime_unavailable", "runtime_check_failed"))
+        outcomes = []
+        self.runner._run_finished_callback = outcomes.append
+        for index, (position, reply) in enumerate(examples):
+            with self.subTest(case=index):
+                answers = self.captured()
+                answers[position] = reply
+                run, context = self.begin(f"probe-{index}")
+                with redirect_stdout(self.stdout), patch.object(
+                    self.runner, "_capture", side_effect=answers,
+                ) as capture, self.assertRaises(RuntimeExecutionError) as failure, context:
+                    self.fail("An incomplete runtime reply must not start a calculation")
+                self.assertEqual(capture.call_count, position + 1)
+                expected = getattr(reply, "code", "runtime_check_failed")
+                self.assertEqual(failure.exception.code, expected)
+                record = json.loads((run / "run.json").read_bytes())
+                self.assertEqual(record["status"], "failed")
+                self.assertEqual(record["error"]["code"], expected)
+                self.assertEqual(outcomes[-1].error, record["error"])
+                self.assertEqual(outcomes[-1].run_dir, run)
+                self.assertFalse(record["commands"])
+                self.assertFalse((run / "work/engine-compose.json").exists())
+                self.assertIsNone(self.runner._image_id)
 
     def test_failed_workflow_exit_code_is_propagated(self):
         self.inspection.side_effect = lambda *_: {"availability": "available", "owned": True,

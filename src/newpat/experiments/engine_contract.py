@@ -176,5 +176,6 @@ def validate_engine_description(description: Any, workflow: str | None = None) -
         "Usare un runtime costruito per questa versione di NewPat."
         " Sono richiesti i controlli scientific-validation-v1 sugli input e sugli output."
         " Il runtime deve includere il supporto ai nomi originali nei risultati."
-        " E' richiesto il parallelismo configurabile newpat-parallel-v1."
+        " E' richiesto il parallelismo configurabile newpat-parallel-v1.",
+        code="runtime_check_failed",
     )

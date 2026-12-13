@@ -286,23 +286,30 @@ class DockerComposeRunner:
 
     _validate_engine_description = staticmethod(validate_engine_description)
 
-    def _describe_bundled_engine(self) -> dict[str, Any]:
+    def _probe_image(self, *command: str) -> str:
+        """Check the pinned image without mounting client or experiment files."""
         if self._image_id is None:
-            raise RuntimeExecutionError("Il runtime incorporato non è stato preparato.")
+            raise RuntimeExecutionError("Il runtime incorporato non è stato preparato.",
+                                        code="runtime_unavailable")
         probe_name = "newpat-probe-" + uuid.uuid4().hex
+        return self._capture([
+            "docker", "run", "--rm", "--pull=never", "--name", probe_name,
+            "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=128m",
+            "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp", self._image_id, *command,
+        ], container_name=probe_name)
+
+    def _describe_bundled_engine(self) -> dict[str, Any]:
         try:
-            output = self._capture([
-                "docker", "run", "--rm", "--pull=never", "--name", probe_name,
-                "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=128m",
-                "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp", self._image_id,
-                "python3", "/opt/newpat/engine/main.py", "describe", "--json",
-            ], container_name=probe_name)
+            output = self._probe_image("python3", "/opt/newpat/engine/main.py", "describe", "--json")
             description = json.loads(output)
-        except (RuntimeExecutionError, ValueError) as exc:
+        except (RuntimeExecutionError, ValueError, RecursionError) as exc:
+            if getattr(exc, "code", None):
+                raise
             raise RuntimeExecutionError(
                 "Verifica del motore scientifico incorporato fallita. "
                 "Usare un runtime costruito per questa versione di NewPat."
-                + (" Consultare execution.log per i dettagli." if self._record else "")
+                + (" Consultare execution.log per i dettagli." if self._record else ""),
+                code="runtime_check_failed",
             ) from exc
         verified = self._validate_engine_description(
             description, self._bundled_workflow,
@@ -419,51 +426,66 @@ class DockerComposeRunner:
                 if self._record:
                     self._record.save()
 
+    def _configured_image(self) -> str:
+        base = ["docker", "compose", "-f", self._transport.host_path(self.layout.compose_file)]
+        output = self._capture(base + ["config", "--format", "json"])
+        try:
+            image = json.loads(output)["services"]["scientific"]["image"]
+            if not isinstance(image, str) or not image.strip() or "\0" in image:
+                raise ValueError
+            return image
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:
+            raise RuntimeExecutionError(
+                "Docker Compose non ha indicato un'immagine valida per il servizio scientifico.",
+                code="runtime_check_failed",
+            ) from exc
+
+    def _inspect_image(self, image_name: str) -> tuple[str, str]:
+        output = self._capture([
+            "docker", "image", "inspect", image_name,
+            "--format", '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}}}',
+        ])
+        try:
+            inspected = json.loads(output)
+            image_id, image_os, architecture = inspected["id"], inspected["os"], inspected["architecture"]
+            if not isinstance(architecture, str) or not architecture.strip():
+                raise ValueError
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:
+            raise RuntimeExecutionError(
+                "Docker ha restituito metadati incompleti o non validi per l'immagine scientifica.",
+                code="runtime_check_failed",
+            ) from exc
+        if image_os != "linux":
+            raise RuntimeExecutionError("L'immagine scientifica deve essere Linux.", code="runtime_check_failed")
+        if not isinstance(image_id, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
+            raise RuntimeExecutionError("Identità immutabile dell'immagine non valida.", code="runtime_check_failed")
+        return image_id, architecture
+
     def _prepare_runtime(self) -> None:
         os_type = self._capture(["docker", "info", "--format", "{{.OSType}}"])
         if os_type != "linux":
-            raise RuntimeExecutionError("Il runtime NewPat richiede Docker con container Linux.")
-        # Compose provides image selection only. Probes run without host mounts.
-        base = ["docker", "compose", "-f", self._transport.host_path(self.layout.compose_file)]
-        config = json.loads(self._capture(base + ["config", "--format", "json"]))
-        image_name = config["services"]["scientific"]["image"]
-        inspected = json.loads(self._capture([
-            "docker", "image", "inspect", image_name,
-            "--format", '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}}}',
-        ]))
-        image_id, image_os, architecture = (
-            inspected["id"], inspected["os"], inspected["architecture"]
-        )
-        if image_os != "linux":
-            raise RuntimeExecutionError("L'immagine scientifica deve essere Linux.")
-        if (
-            not isinstance(image_id, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None
-        ):
-            raise RuntimeExecutionError("Identità immutabile dell'immagine non valida.")
+            raise RuntimeExecutionError("Il runtime NewPat richiede Docker con container Linux.",
+                                        code="runtime_check_failed")
+        image_name = self._configured_image()
+        image_id, architecture = self._inspect_image(image_name)
         self._image_id = image_id
         if self._record:
             self._record.data["runtime"] = {
                 **self._transport.metadata,
                 "requested_image": image_name, "image_id": image_id,
-                "os": image_os, "architecture": architecture,
+                "os": os_type, "architecture": architecture,
             }
             self._record.save()
         # Pin execution to this image ID; later changes to its tag cannot change this run.
-        probe_name = "newpat-probe-" + uuid.uuid4().hex
-        isolation = [
-            "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=128m",
-            "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp",
-        ]
-        versions = self._capture([
-            "docker", "run", "--rm", "--pull=never", "--name", probe_name,
-            *isolation, image_id, "sh", "-c",
+        versions = self._probe_image(
+            "sh", "-c",
             "set -e; Rscript -e 'cat(R.version.string, \"\\n\"); "
             "p <- c(\"argparse\",\"ComplexUpset\",\"dplyr\",\"ggplot2\",\"openxlsx\","
             "\"optparse\",\"patchwork\",\"purrr\",\"readr\",\"readxl\",\"stringr\","
             "\"tidyr\",\"tidyverse\"); "
             "for (x in p) cat(x, as.character(packageVersion(x)), \"\\n\")'; "
             "samtools --version",
-        ], container_name=probe_name)
+        )
         if self._record:
             self._record.data["runtime"]["versions_output"] = versions
             self._record.save()
@@ -899,18 +921,20 @@ class DockerComposeRunner:
             raise ValidationError("doctor richiede controlli reali; rimuovere --dry-run.")
         self._backend_ready = False
         if shutil.which(self._transport.executable) is None:
-            raise ValidationError(
+            raise RuntimeExecutionError(
                 f"Comando '{self._transport.executable}' non trovato nel PATH. "
-                + self._transport.unavailable_message
+                + self._transport.unavailable_message, code="runtime_unavailable",
             )
         if not self.layout.compose_file.is_file():
-            raise ValidationError(f"compose.yaml non trovato: {self.layout.compose_file}")
+            raise RuntimeExecutionError(f"compose.yaml non trovato: {self.layout.compose_file}",
+                                        code="runtime_check_failed")
         self.layout.ensure_storage_dirs()
         self._capture(["docker", "compose", "version"])
         if check_runtime:
             try:
                 self._prepare_runtime()
                 self._describe_bundled_engine()
-                self._write("Contratti scientifici verificati: DNPcall, SNPcall, Contamination, CPI prenatale, CPI postnatale.\n")
+                self._write("Contratti scientifici verificati: DNPcall, SNPcall, Contamination, "
+                            "CPI prenatale, CPI postnatale, Sesso fetale.\n")
             finally:
                 self._image_id = None

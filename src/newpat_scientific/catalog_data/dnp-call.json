@@ -1281,7 +1281,7 @@
               228,
               235
             ],
-            "sha256": "8e09951f3f48df2f8bf96692dbb542e454d27651a9a6a6bcb1a76c29b5108038"
+            "sha256": "1204283a88af01e3d5c79139e9265f55244fba92a4ff203e86af1856f6cbed98"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1404,7 +1404,7 @@
               198,
               200
             ],
-            "sha256": "8e09951f3f48df2f8bf96692dbb542e454d27651a9a6a6bcb1a76c29b5108038"
+            "sha256": "1204283a88af01e3d5c79139e9265f55244fba92a4ff203e86af1856f6cbed98"
           }
         ]
       }
@@ -1438,15 +1438,15 @@
               178,
               195
             ],
-            "sha256": "8e09951f3f48df2f8bf96692dbb542e454d27651a9a6a6bcb1a76c29b5108038"
+            "sha256": "1204283a88af01e3d5c79139e9265f55244fba92a4ff203e86af1856f6cbed98"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              848,
-              863
+              870,
+              885
             ],
-            "sha256": "8e09951f3f48df2f8bf96692dbb542e454d27651a9a6a6bcb1a76c29b5108038"
+            "sha256": "1204283a88af01e3d5c79139e9265f55244fba92a4ff203e86af1856f6cbed98"
           }
         ]
       }
@@ -1682,7 +1682,7 @@
               197,
               204
             ],
-            "sha256": "8e09951f3f48df2f8bf96692dbb542e454d27651a9a6a6bcb1a76c29b5108038"
+            "sha256": "1204283a88af01e3d5c79139e9265f55244fba92a4ff203e86af1856f6cbed98"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1746,7 +1746,7 @@
               95,
               113
             ],
-            "sha256": "8e09951f3f48df2f8bf96692dbb542e454d27651a9a6a6bcb1a76c29b5108038"
+            "sha256": "1204283a88af01e3d5c79139e9265f55244fba92a4ff203e86af1856f6cbed98"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1754,7 +1754,7 @@
               205,
               235
             ],
-            "sha256": "8e09951f3f48df2f8bf96692dbb542e454d27651a9a6a6bcb1a76c29b5108038"
+            "sha256": "1204283a88af01e3d5c79139e9265f55244fba92a4ff203e86af1856f6cbed98"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
@@ -2046,7 +2046,7 @@
               214,
               227
             ],
-            "sha256": "8e09951f3f48df2f8bf96692dbb542e454d27651a9a6a6bcb1a76c29b5108038"
+            "sha256": "1204283a88af01e3d5c79139e9265f55244fba92a4ff203e86af1856f6cbed98"
           }
         ]
       }
