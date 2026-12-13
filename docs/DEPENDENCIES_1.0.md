@@ -1,6 +1,6 @@
 # NewPat 1.0 dependency decisions
 
-Engineering checkpoint, 12 December 2026. The [dependency review](https://github.com/GregorioDalia/NewPat-Desktop/issues/108) lists candidate versions and the reviewed [0.9.100 baseline](https://github.com/GregorioDalia/NewPat-Desktop/releases/tag/v0.9.100). Retaining a version keeps the current integration baseline until the evidence in the final column is available. A reviewed security finding can change that priority. No row grants release acceptance.
+Engineering checkpoint, 13 December 2026. The [dependency review](https://github.com/GregorioDalia/NewPat-Desktop/issues/108) lists candidate versions and the reviewed [0.9.100 baseline](https://github.com/GregorioDalia/NewPat-Desktop/releases/tag/v0.9.100). Retaining a version keeps the current integration baseline until the evidence in the final column is available. A reviewed security finding can change that priority. No row grants release acceptance.
 
 | Surface and source | Integration choice | Evidence and remaining checks |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ Engineering checkpoint, 12 December 2026. The [dependency review](https://github
 
 ## Reviewing an upstream update
 
-[Dependabot](../.github/dependabot.yml) checks GitHub Actions and both Python manifest directories weekly. The other sources below need manual review. The [published component scan](CI_CD.md#published-component-monitoring) describes the last released bytes. It cannot determine which versions a new build would resolve.
+[Dependabot](../.github/dependabot.yml) checks GitHub Actions and both Python manifest directories weekly. The [upstream report](CI_CD.md#upstream-dependency-monitoring) reads the other selected versions from their build inputs. The [published component scan](CI_CD.md#published-component-monitoring) describes the last released bytes. It cannot determine which versions a new build would resolve.
 
 1. Record the component, current version or digest, upstream release or advisory, affected platforms and expected benefit in the dependency issue. Link the upstream source and state the rollback revision. If the change is deferred, record the reason and what would justify reopening it.
 2. Isolate the candidate from other changes to the same calculations or measurements. Include the manifests, digests and license updates together. For native downloads verify each architecture against its own source. Keep publication separate from the candidate review.
@@ -29,6 +29,24 @@ Engineering checkpoint, 12 December 2026. The [dependency review](https://github
 | Ubuntu and Debian packages including the WSL Docker tools | Compare binary package, version and dpkg state from each build. Separate installed packages from residual configuration. For older two-column inventories the state is unknown without an independent check. |
 | Vendored npm and NuGet assets, Python, Lima and the Windows installer compiler | Check the version and hashes at the sources linked above. Compare extracted files, third-party notices and architecture. Record applicable signature checks separately from the local UI tests. |
 | Syft and Grype | Keep the input archive digests and vulnerability database fixed. Compare component identities and multiplicity before comparing matches. Record each tool version separately. |
+
+### Reading the upstream report
+
+The [workflow](../.github/workflows/dependency-watch.yml) runs a [source reader](../.github/scripts/dependency_watch.py) and [registry readers](../.github/scripts/upstream_sources.py). The current 33 checks cover the following inputs.
+
+| Checks | Selection rule |
+| --- | --- |
+| 17 scientific | Compare the 14 direct R pins with the CRAN source index, samtools and its bundled HTSlib with the published tarball, and the R image with stable numeric tags and the original tag's current digest. Require Linux AMD64 and ARM64 images. The dated CRAN snapshot stays fixed. |
+| 6 WSL | Compare the Bookworm slim index digest and the five Docker packages in the Debian Bookworm stable AMD64 repository. Use `dpkg` to order epochs, versions and revisions. Review Engine and CLI together. |
+| 5 native client and guest | Check the Windows x64 embedded Python ZIP, stable WebView2 SDK, matching Python and Lima files for both Macs, and both Ubuntu Noble guest image checksums for one release date. |
+| 2 offline web bundles | Compare the npm latest versions and integrity records for IGV.js and pdfmake. Review the bundled fonts, licenses and transitive components when replacing either bundle. |
+| 3 build and inventory tools | Check the Inno Setup x86 compiler and the Linux AMD64 archives for Syft and Grype. |
+
+`newer` indicates a later version or guest date. `migration` flags a major change in a numeric release or a different minor line of Windows Python or R. Review Debian package transitions separately. The Windows and R rows include the latest observed version in the selected minor line when available. `rebuild` identifies a newer macOS standalone build of the same Python version. A missing architecture makes that check `unavailable`.
+
+`digest_changed` calls for an identity review even when the version or tag is unchanged. Check the original digest and the platform manifests before considering a replacement. `same` means the compared metadata agrees. `older` means the upstream observation trails the pin. Neither authorizes a downgrade. For `unavailable`, check the error and source URL in the JSON and retry the failed observation.
+
+Repository metadata alone cannot establish compatibility, authenticity of downloaded bytes, installed host versions or vulnerability status. Use the table above to qualify a selected change. Compare unpinned APT packages, transitive R dependencies, WebView runtimes and guest-provisioned software using the actual build or machine inventories.
 
 ## Python tooling comparison
 

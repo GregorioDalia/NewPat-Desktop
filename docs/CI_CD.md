@@ -10,6 +10,7 @@ The repository separates source verification, installer construction and publica
 | [Prepare or publish verified release](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/publish-windows-release.yml) | Manual dispatch on `main` | Verified draft, publication of a verified draft, or combined preparation and publication |
 | [Publish accepted release](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/publish-accepted-release.yml) | Successful qualifying CI push on `main` | Selection of acceptance-only changes and publication of the identified accepted build |
 | [Published runtime security report](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/security-monitoring.yml) | Scheduled or manual dispatch | Reports completed scans for triage, including scans with findings. An incomplete scan fails the monitoring job and available diagnostics are retained. |
+| [Upstream dependency report](#upstream-dependency-monitoring) | Weekly, manual or push touching watched paths | Compares the selected source pins with public release metadata and retains review candidates and missing evidence. |
 
 The [dependency review](https://github.com/GregorioDalia/NewPat-Desktop/issues/108) and `docs/DEPENDENCIES_1.0.md` in the source checkout record the current choices and the evidence still needed for a change.
 
@@ -130,6 +131,20 @@ The full installer build first searches up to 30 completed CI runs with a two-mi
 The Windows job verifies reproducibility of the C# components involved. The Inno fixture exercises install, update and removal using substitutes for the bootstrap and desktop prerequisites in that fixture. Its evidence explicitly records `production_setup_executed: false`. The Authenticode report records signature states and verification failures. Smart App Control needs separate observation on the target Windows device. Scientific concurrency checks cover DNP 2-, 3- and 6-BAM differential cases and actual per-coordinator and global worker overlap relative to the budget.
 
 For real Lima tests, enable `qualify_macos_runtime` on trusted self-hosted runners labeled `macOS`, `newpat-runtime` and `ARM64` or `X64`, with virtualization available. Record host architecture, hardware, macOS, Lima version, scientific image architecture and Rosetta setting, commit and PKG hash. Treat architectures separately. Finder permissions and Gatekeeper interactions require their own device observations. Run trusted release code on these dedicated runners.
+
+## Upstream dependency monitoring
+
+The `dependency-watch.yml` workflow checks pushes that touch its scripts or watched inputs on `dev/1.0-integration` and `main`. Once the workflow is on the default branch, GitHub also runs it on Mondays at 05:43 UTC and enables manual dispatch. The scheduled job checks the default branch. The report uses read-only repository access. It never installs a candidate or changes a pin.
+
+Open the job summary for the comparison table. The `newpat-upstream-dependencies` artifact retains `summary.md` and `versions.json` for 90 days. The JSON includes the checkout commit, source hashes, registry URLs, response hashes, time window and per-component observations. A newer release or a changed digest prompts review. A failed lookup marks the report incomplete and fails this separate job after saving the other observations. Source parsing errors are reported in the job log.
+
+To reproduce a check from a clean source checkout on Linux with Python 3.12, Git, `dpkg` and network access, run the following command.
+
+```bash
+python3.12 .github/scripts/dependency_watch.py --output-dir build/upstream-dependencies
+```
+
+See `docs/DEPENDENCIES_1.0.md` in the checkout for the selection rules and qualification matrix. The published component scan below uses the bytes of a released package. The two reports answer different questions.
 
 ## Published component monitoring
 
