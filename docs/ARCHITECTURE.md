@@ -14,7 +14,9 @@ NewPat runs on the user's computer. The Python client owns the desktop interface
 | `src/newpat/cli.py`, `wizard.py` | Commands, menu, input selection and confirmation. |
 | `src/newpat/experiments/workflow_inputs.py`, `workflows.py` | Select alignment and reference files, bind read-only inputs, create runs and submit requests. |
 | `src/newpat/experiments/analysis_plan.py`, `analysis_forms.py` | Validate selections and build separate SNP and DNP branches. Each family role points to an explicit imported sample or the caller step that produces its counts. |
-| `src/newpat/experiments/runner.py` | Engine identity, isolation, execution, cancellation and diagnostics. |
+| `src/newpat/experiments/engine_contract.py` | Check the engine description and the capabilities required by the selected workflow. The runner and the macOS package reader share this check. |
+| `src/newpat/experiments/runner.py` | Resolve the image ID, probe the isolated engine, run the analysis and handle cancellation and diagnostics. |
+| `src/newpat/experiments/recovery.py`, `src/newpat/desktop/lifecycle.py` | Check container identity and cleanup outcomes. The desktop discards observations if the recorded run changes during inspection. |
 | `src/newpat/experiments/transport.py` | Access to a local Linux Docker Engine or the engine inside WSL2 or Lima. |
 | `src/newpat/experiments/performance.py` | Optional client-side observation of container resources. |
 | `src/newpat/storage.py` | Separation of data, results, program files and reserved destinations. |
@@ -37,7 +39,7 @@ NewPat already passes a caller’s count tables to independently selected analys
 | Record the reference | `scientific/vendor/`, `scientific/SHA256SUMS`, `tests/reference_r/` | Pin the supplied script and dependency versions. Obtain a small shareable input, the exact invocation and expected native results for each supported mode. |
 | Prepare and validate inputs | `src/newpat_scientific/plan.py`, a module adapter alongside `contamination.py`, and `settings_data.json` | Declare accepted table types, extra resources, sample roles and editable parameters from the actual script. Reuse typed references and existing validators where their semantics match. |
 | Execute and verify | `engine/main.py`, `src/newpat_scientific/executor.py`, `outputs.py`, `catalog.py` and `catalog_data/`, `docker/scientific-runtime/` | Register the script and interface. Bind the selected tables to a step, collect its documented outputs, check their contents and include required R packages in the image. |
-| Expose the analysis | `src/newpat/experiments/analysis_plan.py`, `runner.py`, `cli.py`, `analysis_forms.py`, and `src/newpat/desktop/` | Add the explicit branch selection, forms, labels, summary and original file access. The client checks the module interface against the installed engine. |
+| Expose the analysis | `src/newpat/experiments/analysis_plan.py`, `engine_contract.py`, `runner.py`, `cli.py`, `analysis_forms.py`, and `src/newpat/desktop/` | Add the explicit branch selection, forms, labels, summary and original file access. The client checks the module interface against the installed engine. |
 | Qualify the integrated path | `tests/fixtures/`, `scripts/verify_five_modules.py` and `scripts/verify_five_module_workflow.py` are examples | Compare native R output and integrated output for supported inputs, empty/uninformative cases and invalid inputs. Check sample identities and compare the archived results after reopening the desktop. |
 
 For example, the postnatal CPI adapter accepts explicit trios while Contamination works per sample. The fetal sex adapter accepts regional SNP or DNP counts for autosomes, X and Y from the same maternal sample. It also reads the historical combined autosome/X DNP table. The program reports observed regional counts for all eight combinations and applies preliminary classification thresholds only for autosomal DNPs, X DNPs and Y SNPs.

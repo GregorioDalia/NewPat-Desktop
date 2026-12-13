@@ -145,6 +145,8 @@ The whole-genome overview shows the chromosomes. Use **Zoom in** on a covered re
 
 **Preferences** covers language, reduced motion, folders, scientific defaults and resource settings. The catalog explains scientific parameters, constants and formulas. **Environment and help** provides checks and diagnostic export, even when an experiment fails before producing results. To locate a run, use its open-folder action.
 
+Select **Check environment** to run a fresh check. The previous result clears while the check runs. If the check fails, NewPat shows guidance in the selected language and retains the technical details. After changing the virtual machine settings, run the check again.
+
 A diagnostic export contains selected metadata and size-limited logs. Logs can include sample names and local paths. Review the archive before sharing. Keep the original data files at their recorded locations if you plan to reopen them in NewPat.
 
 The desktop runs in WebView2 on Windows, WKWebView on macOS and WebKitGTK on Ubuntu. The application communicates with its engine through a local loopback service. You open the installed application directly.

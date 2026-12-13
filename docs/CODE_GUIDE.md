@@ -12,6 +12,18 @@ Start with one experiment. A researcher selects samples in a desktop window. New
 | 4. Find the calculation | `scientific/vendor/` | Open the R program for the selected analysis. Shared code for preparing inputs, distributing work and collecting outputs lives in `src/newpat_scientific/`. |
 | 5. Read or export the result | [desktop/results.py](../src/newpat/desktop/results.py), [result_summaries.py](../src/newpat/desktop/result_summaries.py) and [analysis_report.py](../src/newpat/desktop/analysis_report.py) | The desktop links each summary row to the files for its step and family. [result_files.py](../src/newpat/desktop/result_files.py) reads archive identities and [result_fields.py](../src/newpat/desktop/result_fields.py) describes values and units. For PDF export, [reports.js](../src/newpat/desktop/web/reports.js) lays out the report. |
 
+### Trace a failed launch or an interruption
+
+Start with [runner.py](../src/newpat/experiments/runner.py) for image selection and runtime errors.
+[engine_contract.py](../src/newpat/experiments/engine_contract.py) checks the engine description without starting a process.
+[tracking.py](../src/newpat/experiments/tracking.py) records input files and checks them again.
+If an input becomes inaccessible, follow `input_unavailable` and the file name into the run record.
+
+For an unfinished experiment, [lifecycle.py](../src/newpat/desktop/lifecycle.py) decides what the archive can show.
+[recovery.py](../src/newpat/experiments/recovery.py) inspects the containers and verifies ownership before an explicit stop.
+In a source checkout, see `tests/test_gui_lifecycle.py` for concurrent changes and
+`tests/test_run_recovery.py` for the conditions under which cleanup is safe.
+
 ### Trace an interaction in the archive
 
 [app.js](../src/newpat/desktop/web/app.js) routes actions and opens file previews. Follow

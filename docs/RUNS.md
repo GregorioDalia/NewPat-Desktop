@@ -37,7 +37,7 @@ Find input validation in `work/input-validation.json`. Single analyses can recor
 2. Select **Remove from list** on the finished activity card or in **Experiments and results**. Removing a card hides the corresponding experiment from the desktop lists. Existing input files, outputs and logs stay on disk.
 3. To list a saved experiment again, choose **Open existing results** and select the folder containing its `run.json`. A submission cancelled before run creation has only an activity card.
 
-After an unexpected exit, the desktop checks the local runtime before offering to remove a run whose last recorded status was `running` or `preparing`. An unverified run can appear as **Needs verification**. See [Inspect an incomplete run](#inspect-an-incomplete-run).
+After an unexpected exit, the desktop checks the local runtime before offering to remove a run whose last recorded status was `running` or `preparing`. If the record changes during that check, refresh the archive to see the latest saved status. A damaged container name or an unavailable runtime can leave the run marked **Needs verification**. See [Inspect an incomplete run](#inspect-an-incomplete-run).
 
 ## Outputs by analysis
 
@@ -94,4 +94,6 @@ newpat runs stop --run "/path/to/run"
 
 Use the installed launcher for your platform and substitute the actual run directory. `inspect` reads runtime state. `stop` asks for confirmation and acts only on a container associated with the run. For scripted use, `--yes` confirms the operation. The recovery attempt records its outcome in `recovery.json` when applicable.
 
-A confirmed stop returns exit code 0 when the recorded containers have been removed or are absent. Code 2 indicates that cleanup or runtime identity needs attention. Cancelling the prompt takes no action and returns 0. Once the cause is resolved, start a fresh run and retain the existing records.
+A confirmed stop returns exit code 0 when the recorded containers have been removed or the runtime confirms their absence. If all recorded containers are already absent, repeating the command leaves `recovery.json` unchanged. An empty command list cannot confirm absence.
+
+Code 2 indicates that cleanup or runtime identity needs attention. If an existing recovery journal is unreadable, NewPat leaves it intact and stops before issuing cleanup commands. Cancelling the prompt takes no action and returns 0. Once the cause is resolved, start a fresh run and retain the existing records.
