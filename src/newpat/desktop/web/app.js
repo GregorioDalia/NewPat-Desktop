@@ -115,7 +115,7 @@ function responseError(payload,fallback){
  }
  const key='error.'+(payload?.code||'');
  const translated=t(key);
- return new Error(translated!==key?translated:(payload?.message||fallback));
+ return Object.assign(new Error(translated!==key?translated:(payload?.message||fallback)),{code:payload?.code});
 }
 async function rpc(method,params={}){
  const id=++requestId,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),method==='updates.download'?7200000:method==='environment.check'?600000:method==='references.register'?3600000:method.startsWith('dialog.')?600000:180000);
@@ -1275,7 +1275,52 @@ function renderExamples(){
   ${demoExpectedResults()}
   <p class="section-gap">${t('sampleDatasetHelp')}</p>${button(t('saveExampleData'),'save-example-data',{},'','download')}</div></section>`;
 }
-function renderEnvironment(){return heading(t('environment'),t('environmentHelp'),button(t('checkEnvironment'),'check-environment',{},'primary','check')+button(t('exportDiagnostics'),'export-diagnostics',{},'','download'))+`<section class="panel"><div class="panel-header"><h2>${t('resourceSettings')}</h2>${button(t('reload'),'load-resources',{},'small','activity')}</div><div class="panel-body">${state.environment?renderResources():empty(t('loading'))}</div></section>${renderDefaultResourceEditor(true)}${state.environmentCheck?`<div class="section-gap">${notice(L.language==='it'?'Verifica dell’ambiente completata.':'Environment check completed.')}<details class="disclosure"><summary>${t('logs')}</summary><div class="details-body"><pre class="job-log">${esc(state.environmentCheck.logs.join('\n'))}</pre></div></details></div>`:''}${renderUpdate()}${renderInstallation()}${renderExamples()}<section class="panel section-gap"><div class="panel-body"><h2>${t('helpTitle')}</h2><p class="section-gap">${t('helpText')}</p></div></section>`}
+function renderEnvironmentCheck(){
+ const result=state.environmentCheck;
+ if(!result||result.status==='checking')return '';
+ const failed=result.status!=='passed';
+ const key=failed?({runtime_timeout:'environmentTimeout',runtime_unavailable:'environmentUnavailable'}[result.code]||'environmentFailed'):'environmentPassed';
+ const logs=result.logs?.length?`<details class="disclosure"><summary>${t('logs')}</summary>
+   <div class="details-body"><pre class="job-log">${esc(result.logs.join('\n'))}</pre></div></details>`:'';
+ return `<div class="section-gap" data-environment-result>${notice(t(key),failed?'error':'')}${logs}</div>`;
+}
+async function checkEnvironment(){
+ if(state.environmentCheck?.status==='checking')return;
+ const pending={status:'checking'};
+ state.environmentCheck=pending;
+ render();
+ let result;
+ try{
+  result=await rpc('environment.check',{check_runtime:true});
+  if(result?.status!=='passed'||result.runtime_checked!==true||!Array.isArray(result.logs)){
+   result={status:'failed'};
+  }
+ }catch(error){
+  result={status:'failed',code:error.code,logs:[error.message]};
+ }
+ // Applying a VM change invalidates the result of a check started before it.
+ try{
+  if(state.environmentCheck===pending&&result.status==='passed'){
+   const resources=await rpc('resources.get');
+   if(state.environmentCheck===pending)state.environment=resources;
+  }
+ }finally{
+  if(state.environmentCheck===pending){
+   state.environmentCheck=result;
+   if(state.view==='environment')render();
+  }
+ }
+}
+function renderEnvironment(){
+ const check=state.environmentCheck?.status==='checking'
+  ?`<span role="status">${t('environmentChecking')}</span>`
+  :button(t('checkEnvironment'),'check-environment',{},'primary','check');
+ return heading(t('environment'),t('environmentHelp'),check+button(t('exportDiagnostics'),'export-diagnostics',{},'','download'))+
+  `${renderEnvironmentCheck()}<section class="panel section-gap"><div class="panel-header"><h2>${t('resourceSettings')}</h2>
+  ${button(t('reload'),'load-resources',{},'small','activity')}</div><div class="panel-body">${state.environment?renderResources():empty(t('loading'))}</div></section>
+  ${renderDefaultResourceEditor(true)}${renderUpdate()}${renderInstallation()}${renderExamples()}
+  <section class="panel section-gap"><div class="panel-body"><h2>${t('helpTitle')}</h2><p class="section-gap">${t('helpText')}</p></div></section>`;
+}
 function renderIgvNavigation(){
  const v=state.igv,n=v.navigation||{},disabled=v.loaded?'':'disabled',chromosomes=n.chromosomes||v.chromosomes||[];
  const controls=`<div class="igv-navigation-row">${select(t('chromosome'),'igv-chromosome',[['all',t('wholeGenome')],...chromosomes.filter(c=>c.name!=='all').map(c=>[c.name,c.name])],n.chromosome||'all',`data-field="igvChromosome" ${disabled}`)}<div class="field igv-region-field"><label for="igv-locus">${t('region')}</label><div class="file-field"><input id="igv-locus" class="input" value="${esc(v.locus||'all')}" placeholder="${esc(t('regionExample'))}" data-field="igvLocus" ${disabled}><button class="button" data-action="igv-search" ${disabled}>${icon('arrow')}${t('goRegion')}</button></div></div></div><div class="igv-navigation-actions"><div class="actions"><button class="button small" data-action="igv-back" ${v.loaded&&n.canBack?'':'disabled'}>${icon('back')}${t('previousRegion')}</button><button class="button small" data-action="igv-all" ${disabled}>${icon('home')}${t('backToGenome')}</button><button class="button small" data-action="igv-zoom-in" ${v.loaded&&n.canZoom?'':'disabled'} aria-label="${t('zoomIn')}">${icon('plus')}${t('zoomIn')}</button><button class="button small" data-action="igv-zoom-out" ${v.loaded&&n.canZoom?'':'disabled'} aria-label="${t('zoomOut')}">− ${t('zoomOut')}</button></div><button class="button quiet small" data-action="igv-save" ${disabled}>${icon('download')}${t('saveSession')}</button></div>`;
@@ -1747,11 +1792,12 @@ async function action(name,data,element){
  if(name==='confirm-remove-profile')return persistProfile(data.name,true);
  if(name==='save-preferences')return savePreferences();
  if(name==='load-resources'){state.environment=await rpc('resources.get');render();return}
- if(name==='check-environment'){state.environmentCheck=await rpc('environment.check',{check_runtime:true});state.environment=await rpc('resources.get');render();return}
+ if(name==='check-environment')return checkEnvironment();
  if(name==='preview-resources'){state.resourcePreview=await rpc('resources.preview',{memory_mib:Number(state.runtimeMemory??state.environment.runtime.configured?.memory_mib??state.environment.runtime.effective?.memory_mib),cpus:Number(state.runtimeCpus??state.environment.runtime.configured?.cpus??state.environment.runtime.effective?.cpus)});const r=state.resourcePreview;modal(t('resourceConfirm'),`<dl class="review-list"><dt>RAM · MiB</dt><dd>${format(r.before?.memory_mib,0)} → ${format(r.after.memory_mib,0)}</dd><dt>CPU</dt><dd>${format(r.before?.cpus,0)} → ${format(r.after.cpus,0)}</dd></dl>${(r.warnings||[]).map(w=>notice(w,'warning')).join('')}${r.affected_running?.length?`${notice(t('resourceRestart'),'warning')}<p class="section-gap">${esc(r.affected_running.join(', '))}</p><label class="check-row"><input type="checkbox" id="confirm-resource-restart"><span>${L.language==='it'?'Confermo il riavvio degli ambienti indicati':'I confirm restarting the listed environments'}</span></label>`:''}`,button(t('cancel'),'close-modal')+button(t('applyResources'),'apply-resources',{},'primary'));return}
  if(name==='apply-resources'){
   const restart=!!$('confirm-resource-restart')?.checked;
   const result=await rpc('resources.apply',{preview_id:state.resourcePreview.preview_id,confirmed:true,restart_confirmed:restart});
+  state.environmentCheck=null;
   closeModal();
   state.resourcePreview=null;
   const verification=result.status==='verification-required';

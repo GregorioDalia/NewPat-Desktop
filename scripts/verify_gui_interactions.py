@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 from newpat import __version__
-from newpat.errors import ValidationError
+from newpat.errors import RuntimeExecutionError, ValidationError
 from newpat.experiments.progress import ProgressSnapshot
 from newpat.desktop.app import DesktopApplication
 from newpat.desktop.jobs import Job
@@ -254,6 +254,32 @@ def verify_language_controls(page, probe, service, check):
         english.press("ArrowLeft")
     probe.wait("document.documentElement.lang==='it'")
     check_navigation("Navigazione principale", "Vai al contenuto")
+
+
+def verify_environment_retry(page, service, check):
+    """Keep the real RPC, error serialization and view. Simulate only the engine check."""
+    button = page.locator('[data-action="check-environment"]')
+    result = page.locator("[data-environment-result]")
+    answers = [
+        {"status": "passed", "runtime_checked": True, "logs": ["initial probe"]},
+        RuntimeExecutionError("timeout <probe> & details", code="runtime_timeout"),
+        {"status": "passed", "runtime_checked": True, "logs": ["recovered probe"]},
+    ]
+    with patch.object(service, "environment_check", side_effect=answers) as verify:
+        button.click()
+        result.locator("summary").click()
+        check(result.locator("pre").inner_text() == "initial probe", "The first check shows the current log")
+        button.click()
+        alert = result.get_by_role("alert")
+        check("superato il tempo previsto" in alert.inner_text() and "initial probe" not in result.text_content(),
+              "A failed retry replaces the previous success with a persistent localized timeout")
+        result.locator("summary").click()
+        check(result.locator("pre").inner_text() == "timeout <probe> & details" and result.locator("probe").count() == 0,
+              "Runtime diagnostics survive the RPC as literal text")
+        button.click()
+        result.get_by_text("Verifica dell’ambiente completata.", exact=True).wait_for()
+        check(verify.call_count == 3 and not alert.count() and "recovered probe" in result.text_content(),
+              "The next successful environment check clears the stale failure")
 
 
 def verify_single_start(page, probe, service, methods, check):
@@ -815,6 +841,7 @@ def run_verification(report_path, executable):
                 evidence["screenshots"].append(home.name)
                 verify_language_controls(page, probe, service, check)
                 page.locator('[data-action="navigate"][data-view="environment"]').click()
+                verify_environment_retry(page, service, check)
                 save_examples = page.get_by_role("button", name="Salva dati di esempio")
                 picker.paths = [directory]
                 save_examples.click()

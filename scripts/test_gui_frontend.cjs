@@ -326,6 +326,43 @@ async function checkResultReads(app) {
  await app.navigate('settings');
  await app.navigate('environment');
  const priorEnvironment=app.state.environment,priorResourceLanguage=env.NewPatI18n.language;
+ const originalCheck=handlers['environment.check'];
+ handlers['environment.check']=()=>({status:'passed',runtime_checked:true,logs:['first success']});
+ await app.action('check-environment',{});
+ check(element('main').innerHTML.includes('first success'),'A completed runtime check exposes its own log');
+ let finishCheck;
+ const pendingCheck=new Promise(resolve=>{finishCheck=resolve});
+ handlers['environment.check']=()=>pendingCheck;
+ const checking=app.action('check-environment',{});
+ await tick();
+ check(!element('main').innerHTML.includes('first success'),'A retry immediately clears the previous success');
+ const beforeRepeat=requests.length;
+ await app.action('check-environment',{});
+ check(requests.length===beforeRepeat,'Only one environment check can run at a time');
+ finishCheck({status:'passed',runtime_checked:false,logs:['no validation']});
+ await checking;
+ check(element('main').innerHTML.includes('role="alert"'),'A partial reply cannot confirm the runtime');
+ for(const [code,it,en] of [
+  ['runtime_unavailable','ambiente di analisi non è disponibile','analysis environment is unavailable'],
+  ['runtime_timeout','superato il tempo previsto','timed out'],
+  ['runtime_check_failed','Verifica dell’ambiente non riuscita','Environment check failed']
+ ]){
+  env.fetch=async()=>({ok:true,json:async()=>({error:{code,message:'engine <check> & output'}})});
+  await app.action('check-environment',{});
+  for(const [language,label] of [['it',it],['en',en]]){
+   env.NewPatI18n.setLanguage(language);app.render();
+   const html=element('main').innerHTML;
+   check(html.includes('role="alert"')&&html.includes(label)&&html.includes('engine &lt;check&gt; &amp; output'),
+         'Persistent environment guidance and escaped diagnostic for '+code+' '+language);
+  }
+ }
+ env.fetch=initialTransport;
+ handlers['environment.check']=()=>({status:'passed',runtime_checked:true,logs:['recovered']});
+ await app.action('check-environment',{});
+ check(element('main').innerHTML.includes('recovered')&&!element('main').innerHTML.includes('role="alert"'),
+       'A successful retry clears the previous runtime error');
+ handlers['environment.check']=originalCheck;
+ env.NewPatI18n.setLanguage(priorResourceLanguage);
  const priorResourceWrites=requests.filter(r=>r.method==='resources.apply').length;
  for(const [backend,language,label] of [['wsl','it','Allocazione suggerita per la VM'],['lima','en','Suggested VM allocation']]){
   env.NewPatI18n.setLanguage(language);
@@ -625,6 +662,9 @@ async function checkResultReads(app) {
   ['lima_vm_stopped','risultava spenta','was stopped when checked'],
   ['lima_execution_unverified','Controlla gli esperimenti attivi','Check active experiments'],
   ['runtime_unavailable','«Ambiente e guida» scegli «Verifica ambiente»','“Environment and help”, select “Check environment”'],
+  ['runtime_timeout','ha superato il tempo previsto','check timed out'],
+  ['runtime_check_failed','verifica dell’ambiente di analisi è fallita','environment check failed'],
+  ['input_unavailable','«cpi $&amp; &lt;file&gt;.tsv» non è disponibile','“cpi $&amp; &lt;file&gt;.tsv” is unavailable'],
   ['input_changed','«cpi $&amp; &lt;file&gt;.tsv» è cambiato','“cpi $&amp; &lt;file&gt;.tsv” has changed'],
   ['interrupted','L’analisi è stata interrotta','The analysis was interrupted']
  ]){
