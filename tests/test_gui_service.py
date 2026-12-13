@@ -527,6 +527,27 @@ class GuiRuntimeFixture(GuiFixture):
 
 
 class GuiJobTests(GuiRuntimeFixture):
+    def test_file_lost_before_first_checksum_is_identified_in_activity_and_archive(self):
+        source = Path(self.samples[0]["path"])
+
+        class MissingInputRunner(GuiRunner):
+            def _write_sample_mapping(self, parameters):
+                super()._write_sample_mapping(parameters)
+                source.unlink()
+
+        manager = JobManager(runner_factory=MissingInputRunner)
+        service = self.service(jobs=manager)
+        preview = service.call("plan.preview", {"draft": self.draft()})
+        with patch.object(MissingInputRunner, "_prepare_runtime") as prepare:
+            job = service.call("analysis.start", {"preview_id": preview["preview_id"]})
+            result = manager.wait(job["id"], 5)
+        prepare.assert_not_called()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual((result["error_code"], result["error_filename"]), ("input_unavailable", source.name))
+        reopened = service.call("runs.get", {"run_id": result["run_id"]})
+        self.assertEqual(reopened["error"]["code"], "input_unavailable")
+        self.assertEqual(reopened["error"]["filename"], source.name)
+
     def test_input_replaced_during_startup_requires_a_new_review(self):
         source = Path(self.samples[0]["path"])
         replacement = source.with_suffix(".replacement")

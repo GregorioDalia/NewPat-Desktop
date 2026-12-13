@@ -112,6 +112,18 @@ class ExecutionPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "durante"):
             file_evidence(path, mode="full", progress=modify)
 
+    def test_input_open_failure_does_not_hide_an_unrelated_progress_error(self):
+        path = Path(self.temp) / "sample with spaces.txt"
+        path.write_bytes(b"counts")
+        original = file_evidence(path)
+        with patch.object(Path, "open", side_effect=PermissionError("read denied")):
+            with self.assertRaises(ValidationError) as failure:
+                file_evidence(path)
+        self.assertEqual((failure.exception.code, failure.exception.filename), ("input_unavailable", path.name))
+        self.assertIsInstance(failure.exception.__cause__, PermissionError)
+        with self.assertRaisesRegex(OSError, "log full"):
+            verify_input_evidence(original, progress=Mock(side_effect=[None, OSError("log full")]))
+
     def test_full_content_verification_does_not_trust_matching_metadata(self):
         path = Path(self.temp) / "changed.txt"
         path.write_text("AAAA")

@@ -11,7 +11,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from newpat import __version__
 from newpat.errors import InputValidationError, ValidationError
@@ -39,28 +39,54 @@ def input_stat_snapshot(stat) -> dict[str, int]:
             "ctime_ns": stat.st_ctime_ns, "device": stat.st_dev, "inode": stat.st_ino}
 
 
+def _unavailable_input(path: Path, error: OSError) -> InputValidationError:
+    return InputValidationError("input_unavailable", f"Input non accessibile: {path} ({error})",
+                                filename=path.name)
+
+
+def _input_snapshot(path: Path) -> dict[str, int]:
+    try:
+        return input_stat_snapshot(path.stat())
+    except OSError as exc:
+        raise _unavailable_input(path, exc) from exc
+
+
+def _input_blocks(path: Path) -> Iterator[bytes]:
+    # Keep errors from the progress callback (e.g. a full log disk) distinct
+    # from failures to open or read the input itself.
+    try:
+        with path.open("rb") as handle:
+            while block := handle.read(1024 * 1024):
+                yield block
+    except OSError as exc:
+        raise _unavailable_input(path, exc) from exc
+
+
 def file_evidence(
     path: Path, *, mode: str = "auto",
     progress: Callable[[Path, int, int], None] | None = None,
 ) -> dict[str, Any]:
-    path = path.resolve()
-    stat = path.stat()
+    try:
+        path = path.resolve()
+    except OSError as exc:
+        raise _unavailable_input(path, exc) from exc
+    snapshot = _input_snapshot(path)
+    size = snapshot["size_bytes"]
     evidence: dict[str, Any] = {
-        "path": str(path), **input_stat_snapshot(stat), "recorded_at": utc_now(),
+        "path": str(path), **snapshot, "recorded_at": utc_now(),
     }
     if mode not in {"auto", "full"}:
         raise ValidationError("Modalita di checksum degli input non valida.")
-    if mode == "full" or stat.st_size <= HASH_LIMIT_BYTES:
+    if mode == "full" or size <= HASH_LIMIT_BYTES:
         digest = hashlib.sha256()
         completed = 0
-        with path.open("rb") as handle:
+        if progress:
+            progress(path, 0, size)
+        for block in _input_blocks(path):
+            digest.update(block)
+            completed += len(block)
             if progress:
-                progress(path, 0, stat.st_size)
-            while block := handle.read(1024 * 1024):
-                digest.update(block)
-                completed += len(block)
-                if progress:
-                    progress(path, completed, stat.st_size)
+                progress(path, completed, size)
         evidence["sha256"] = digest.hexdigest()
         evidence["hash_method"] = "sha256-full-content"
     else:
@@ -68,7 +94,7 @@ def file_evidence(
         evidence["hash_note"] = (
             "Not hashed: input exceeds 16 MiB; size/mtime are metadata, not content identity."
         )
-    if input_stat_snapshot(path.stat()) != input_stat_snapshot(stat):
+    if _input_snapshot(path) != snapshot:
         raise InputValidationError("input_changed", f"Input modificato durante la raccolta della provenienza: {path}",
                                    filename=path.name)
     return evidence
@@ -79,19 +105,15 @@ def verify_input_evidence(
 ) -> None:
     """Re-read hashed inputs; metadata-only records cannot prove content identity."""
     path = Path(evidence["path"])
-    try:
-        current = input_stat_snapshot(path.stat())
-        if any(current[key] != evidence.get(key) for key in current):
-            raise InputValidationError("input_changed", f"Input modificato dopo la preparazione: {path}",
+    current = _input_snapshot(path)
+    if any(current[key] != evidence.get(key) for key in current):
+        raise InputValidationError("input_changed", f"Input modificato dopo la preparazione: {path}",
+                                   filename=path.name)
+    if evidence.get("sha256") is not None:
+        observed = file_evidence(path, mode="full", progress=progress)
+        if observed["sha256"] != evidence["sha256"]:
+            raise InputValidationError("input_changed", f"Contenuto dell'input modificato dopo la preparazione: {path}",
                                        filename=path.name)
-        if evidence.get("sha256") is not None:
-            observed = file_evidence(path, mode="full", progress=progress)
-            if observed["sha256"] != evidence["sha256"]:
-                raise InputValidationError("input_changed", f"Contenuto dell'input modificato dopo la preparazione: {path}",
-                                           filename=path.name)
-    except OSError as exc:
-        raise InputValidationError("input_unavailable", f"Input non piu accessibile dopo la preparazione: {path}",
-                                   filename=path.name) from exc
 
 
 def recorded_client_version(source: object) -> str | None:
