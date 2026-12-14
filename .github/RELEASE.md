@@ -9,8 +9,8 @@ For a request to make a version stable, first identify the version, the intended
 Close the documentation in the **source PR**, before building the intended installers.
 
 1. Check each delivery against its reviewed example. Update the desktop and command-line guides, demo instructions, expected results and scientific catalog wherever the inputs, labels or outcomes changed.
-2. Reconcile the README, documentation index, Italian first-run guide and versioned release notes with the final module set. Remove candidate-only notices and completed pending items, including any version-specific handoff above. Keep any outstanding limitation explicit. Point users to the release channel so the instructions also work after publication.
-3. Confirm that examples, links and shortcuts work from the distributed files and that the notes distinguish observed results from deferred device tests.
+2. Reconcile the README, documentation index, Italian first-run guide and versioned release notes with the final module set. Replace draft notices and update the status of each outstanding check from the reviewed evidence. Preserve links to the matching examples for earlier releases. Keep the stable download table on the published version until the new assets are available.
+3. Include `docs/RELEASE_<version>.md` in `distribution-files.txt`. From the checkout with the intended version, run `python .github/scripts/check_docs.py` and `python .github/scripts/check_documentation_package.py`. Confirm that examples, links and shortcuts work from the distributed files and that the notes distinguish observed results from deferred device tests.
 
 Build this revision. The later acceptance-only PR contains just the release record.
 

@@ -1,6 +1,8 @@
 # NewPat at a glance
 
-The table covers the 1.0 development branch. Choose an analysis from your starting files. To try NewPat with the bundled samples, open **Environment and help → Open demo**. [Guida rapida in italiano](docs/QUICKSTART_IT.md) · [English demo instructions](docs/GUI.md#try-the-shared-example)
+Choose an analysis from your starting files. This table covers the [1.0 development branch](docs/RELEASE_1.0.0.md). For an installation from the published downloads, see the [0.9.100 overview](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/OVERVIEW.md).
+
+To try NewPat with the bundled samples, open **Environment and help → Open demo**. [Guida rapida in italiano](docs/QUICKSTART_IT.md) · [English demo instructions](docs/GUI.md#try-the-shared-example)
 
 | Starting material | Action | Result |
 | --- | --- | --- |

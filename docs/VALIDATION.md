@@ -11,8 +11,10 @@ Use a separate record for Windows 10 22H2 x64 build 19045, Windows 11 x64, macOS
 | Field | Observed value |
 | --- | --- |
 | OS version, hardware and architecture | |
-| NewPat version, commit or package identity | |
-| Package source and available checksum | |
+| NewPat version and full installed source commit | |
+| Installer build ID, package source, route and SHA-256 | |
+| Downloaded payload SHA-256 for the guided Windows setup | |
+| Logical CPUs, physical RAM, account type and effective runtime limits | |
 | Windows WSL2 version and initial availability | |
 | Mac model, Lima version, guest architecture and Rosetta availability | |
 | Ubuntu Docker Engine and Compose versions, origin and daemon access | |
@@ -25,7 +27,9 @@ Use a separate record for Windows 10 22H2 x64 build 19045, Windows 11 x64, macOS
 | Saved preferences and actual values in the run summary | |
 | Input checksum mode and CPU, RAM and process limits | |
 
-On Windows, launch the distributed setup and open the installed NewPat shortcut. Retain `setup.log` and `state.json` in the installation's `.runtime\installer` directory. Test initial WSL enablement, reboot/resume, installation on a working WSL system and upgrade as separate cases.
+On Windows, exercise the complete ZIP and guided setup separately. Open the shortcut for that installation and [verify the active commit](DISTRIBUTION.md#identify-an-installed-build). Retain `setup.log` and `state.json` in the active application directory's `.runtime\installer` folder. Test initial WSL enablement, reboot/resume, installation on a working WSL system and upgrade as separate cases.
+
+On Ubuntu, record the initial Docker and Compose state and any dependencies installed with the DEB. Start NewPat as the regular user. Check that the account can open the saved results after signing in again and that unrelated workloads retain their settings. [Ubuntu installation](LINUX_INSTALLER.md)
 
 On the Mac, open the architecture-specific `.pkg`, launch NewPat from Applications, check Lima provisioning and open both the desktop interface and the packaged CLI. Retain `runtime.json` and `setup.log` in `~/Library/Application Support/NewPat-Desktop/.runtime/macos`. Record Gatekeeper messages and path or authorization issues. On Apple Silicon, confirm that the guest, R and samtools execute natively on ARM64 with Rosetta disabled.
 

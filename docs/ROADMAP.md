@@ -18,15 +18,26 @@ The Windows 11 and Apple M1 field measurements used build `864020e`. The release
 
 ## Follow-up verification
 
+The [1.0 draft notes](RELEASE_1.0.0.md) describe the behavior implemented on the integration branch. Use the [1.0.x observation forms](INSTALLER_ACCEPTANCE.md#candidate-observations) to record checks against the final installer set. Historical timings and CI results keep their original scope.
+
 | Area | What to check next |
 | --- | --- |
-| Native macOS runtime | Exercise first launch and analysis from the published PKG on each Mac architecture. Record the guest, R and samtools architectures. On Apple Silicon verify the ARM64 path with Rosetta disabled. |
+| Native macOS runtime | Exercise first launch and analysis from the candidate PKG for each Mac architecture. Record the guest, R and samtools architectures. On Apple Silicon verify the ARM64 path with Rosetta disabled. |
 | Automatic resources | Check the automatic allocation against the CPU and RAM available inside Lima, the input workload and the demands of other experiments. Measure acquisition and R processing separately. On Windows 11 and Apple Silicon, compare peak memory, effective worker overlap and wall time against the baseline for that platform. |
 | Performance qualification | Compare future builds with 0.9.100 using the same synthetic 1-, 2- and 4-BAM suite and a representative multi-BAM workload on the same physical Mac. Fix inputs, settings and VM allocation. Report repeated end-to-end and phase times, observed workers, peak memory and scientific agreement. Use the Mac baseline to set an improvement target before tuning. [Mac benchmark](MACOS_INSTALLER.md#compare-worker-settings-on-an-apple-silicon-mac) |
 | Scientific qualification | Review all six modules against reference results and representative cases. For prenatal and postnatal CPI retain coverage of the revised models. For fetal sex check all eight regional combinations from alignments and tables, including the combined autosomal/X DNP input with Y SNP counts. Verify the seven unclassified branches separately. Apply the existing filters to the supplied specificity-validated sites. Compare all four output tables for each published maternal example. [Postnatal CPI references](https://github.com/lpistacchia/NEWPAT/tree/97c4eb5f7a901d0435b950c3e2a52a8bd7eae9d4/CPI_postnatal/examples) · [Fetal sex references](https://github.com/lpistacchia/NEWPAT/tree/dde1a759e4b994a42ec9c9651f896394c546b109/Fetal_sex/examples) |
 | Installation and experiment recovery | Qualify direct downloads, first launch and recovery of a NewPat session. Verify that completed, interrupted and active experiments remain distinguishable after an application or VM restart. |
 
-The current CPI display highlights the reported log index against two numeric limits and marks exact boundaries. User-selectable strict or inclusive comparison operators for assigning outcome categories remain a separate proposal.
+The [CPI boundary rule](GUI.md#read-the-result-summary) is implemented for both prenatal and postnatal results. The default inconclusive interval includes −4 and +4. Check both endpoints, values just outside them and older rounded summaries against the same saved settings in the archive and PDF.
+
+### Decisions awaiting domain review
+
+| Topic | What remains to decide |
+| --- | --- |
+| Fetal sex | Define the decision criteria for the seven combinations outside DNP/DNP/SNP and the policy for excluding a complete region. Until then the other combinations remain unclassified and every required region must retain a site. |
+| Manual exclusions | Confirm the point of selection, propagation across samples and families, justification and reporting. The [current review](GUI.md#review-loci-after-calling) applies to a new calculation from count tables. |
+| Contamination | Decide whether external tables without REF and ALT provide adequate evidence. The [import checks](INPUT_VALIDATION.md#file-requirements) can validate counts but cannot reconstruct unspecified alleles. |
+| Representative data | Agree on the study protocol, conditions, reference results and acceptance criteria before assessing the proposed family study. Keep the [validation worksheet](VALIDATION.md) with the observations. |
 
 Scientific reference implementations, analytical test cases and domain review serve different purposes. Record which comparison you performed and the evidence it supports. For an issue, include the software version, platform, expected behavior, observed behavior and the smallest input that reproduces it. The package acceptance process records which checks ran on an installer and which observations came from a physical device.
 
@@ -34,4 +45,4 @@ Scientific reference implementations, analytical test cases and domain review se
 
 ## Final installer checks
 
-Install on a fresh account, launch through the normal shortcut, complete the demo, reopen it and verify its counts. Record the application, data and runtime paths, the package checksum, and the source commit. For Windows cover both the EXE and complete ZIP. On macOS record the native guest and scientific image architecture. Repeat the checks against the downloadable release assets when publishing.
+Install on a fresh account, launch through the normal shortcut, complete the demo, reopen it and verify its counts. Record the application, data and runtime paths locally. Record the package checksum and source commit in the review. Exercise the ZIP and EXE separately on Windows 10 and 11. Check the payload the EXE actually downloaded. On Ubuntu check the regular account's access to Docker and the saved files. On each Mac architecture record the native guest and scientific image. Repeat the checks against the downloadable release assets when publishing.

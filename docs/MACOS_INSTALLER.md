@@ -18,6 +18,8 @@ The package includes native Python and Lima, the graphical application, CLI and 
 
 Later launches reuse the prepared environment. Analyses run locally with networking disabled in each analysis container.
 
+For a review build, [check the installed commit and architecture](DISTRIBUTION.md#identify-an-installed-build). On Apple Silicon, the [short trial](MINI_SUITE_MAC.md) uses the matching ARM64 package. Record the first launch separately from a later run on an already prepared Lima instance. On Intel, use the x86_64 package and check the [demo counts](GUI.md#try-the-shared-example) on that installation.
+
 An error during preparation leaves the environment unready. Record the message and package identity. On a managed Mac, involve the administrator if policy blocks installation.
 
 ## Application, data and mounts

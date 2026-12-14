@@ -1,6 +1,11 @@
 # NewPat documentation
 
-For a first run, install the package for your operating system, then open the guided demo with the three bundled samples. [Guida rapida in italiano](QUICKSTART_IT.md) · [English demo instructions](GUI.md#try-the-shared-example) · [0.9.100 release notes](RELEASE_0.9.100.md)
+For a first run, open the guided demo with the three bundled samples. [Guida rapida in italiano](QUICKSTART_IT.md) · [English demo instructions](GUI.md#try-the-shared-example)
+
+| Version | Where to start |
+| --- | --- |
+| **0.9.100 · published** | [Release notes](RELEASE_0.9.100.md) · [Guides at the published tag](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/README.md). Use the examples saved by your installation. |
+| **1.0 · development** | [What changes in 1.0](RELEASE_1.0.0.md) · [Verify the installed build](DISTRIBUTION.md#identify-an-installed-build) · [Try the v2 example tables](USER_GUIDE.md#plan-an-analysis-with-the-example-tables). The guides below describe this branch. |
 
 <a id="installare"></a>
 
@@ -39,4 +44,4 @@ Choose your file in the [installer download table](../README.md#installers-by-pl
 | Trace a workflow from the desktop client to the scientific engine | [Architecture](ARCHITECTURE.md) · [Workflow contract](WORKFLOW_CONTRACT.md) · [Engine interface](../engine/README.md) |
 | Check a scientific module, its inputs and the evidence for its results | [Scientific components](../scientific/README.md) · [Scientific CI checks](CI_CD.md#scientific-checks) · [Validation worksheet](VALIDATION.md) |
 | Review a change, qualify an installer set or publish an accepted release | [CI and packaging](CI_CD.md) · [Installer acceptance](INSTALLER_ACCEPTANCE.md) · [Publication procedure](../.github/RELEASE.md) |
-| Review verification priorities for the current release | [Release roadmap](ROADMAP.md) |
+| Record a first launch or scientific review against a specific 1.0.x build | [Observation forms](INSTALLER_ACCEPTANCE.md#candidate-observations) · [Remaining verification](ROADMAP.md#follow-up-verification) |

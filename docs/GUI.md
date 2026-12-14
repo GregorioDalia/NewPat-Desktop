@@ -2,18 +2,22 @@
 
 Use NewPat to set up an experiment, follow its progress, read results and inspect alignments. Choose the British or Italian flag in the top bar to switch between English and Italian. NewPat remembers this choice when you reopen the application. The labels below use English.
 
+This guide follows the [1.0 development branch](RELEASE_1.0.0.md). For the published installers use the [0.9.100 desktop guide](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/GUI.md). The first demo has the same expected counts in both versions.
+
 ## Try the shared example
 
 Open **Environment and help → Open demo**. If you have an edited draft, NewPat asks before replacing it. The **Review** step opens with three indexed BAMs, a synthetic FASTA and both marker panels already selected. Expand **Expected demo results**, then choose **Start experiment**. All inputs are included and the analysis runs locally. [Guida rapida in italiano](QUICKSTART_IT.md)
 
 When **Activity** shows **Completed**, open **Experiments and results**, select the demo, then open **Results → DNP** and **Results → SNP**. Select each sample. In both analyses the table should have three sites per sample, with 100 reads per site. For `mother`, expect 96 REF and 4 ALT. For `father` and `child`, expect 50 REF and 50 ALT each. The guided demo runs just these two analyses.
 
-To try contamination and the two CPI analyses, select **Environment and help → Save example data**. Pick a writable parent folder and follow the README inside the new `synthetic-trio` directory. It provides the family assignments, marker-specific files and expected outputs for the five analyses supported by the trio. The separate `timing/` workload has four contigs and 128 loci for comparing DNP and SNP timings on different computers. The same inputs are available in the [example ZIP](../examples/newpat-synthetic-trio.zip).
+To try contamination and the two CPI analyses, select **Environment and help → Save example data**. Pick a writable parent folder and follow the README inside the new `synthetic-trio` directory. Use the complete `synthetic-trio-v2` dataset for the 1.0 example. Its three loci are on an artificial `chr1`. The [example tables](USER_GUIDE.md#plan-an-analysis-with-the-example-tables) let you check the downstream results without calling the markers again.
+
+The trio contains no X or Y sites. For fetal sex, use the [separate maternal examples](../tests/fixtures/fetal_sex/README.md). The `timing/` folder in the [example ZIP](../examples/newpat-synthetic-trio.zip) has a different purpose. It contains four contigs and 128 loci for comparing DNP and SNP timings.
 
 ## Set up an experiment
 
 1. Choose **New experiment** and give the experiment a name. Under **Input files**, choose BAM, CRAM or pileup files, calling tables, or a mix of these. For CRAM, select the local FASTA used when encoding the reads. NewPat builds a private CRAI for analysis. [IGV](#inspect-alignments-in-igv) prepares its own index for a coordinate-sorted CRAM. You can leave any existing index in place. When calling markers, select DNP, SNP or both in the marker section below. For BAM or CRAM inputs, supply the reference FASTA, the marker panel for each caller and a sample ID for each file. A multi-sample DNP step makes a separate pileup for each alignment.
-2. Select the analyses. Contamination, prenatal CPI and postnatal CPI can each use a caller's count tables. For parentage analyses, identify each sample's role in its pair or trio and select population frequencies for the marker type.
+2. Select the analyses. Contamination, prenatal CPI and postnatal CPI can each use a caller's count tables. For parentage analyses, identify each sample's role in its pair or trio and select population frequencies for the marker type. Use autosomal calling panels (chromosomes 1–22) for family members entering CPI. Assign X and Y in the [fetal sex section](#select-fetal-sex-inputs).
 3. Use **Back** and **Continue** beside the step names to move between screens. The controls stay visible as you scroll through the parameters in a desktop window. Review the scientific parameters, sample list, execution settings and destination. Select **Record performance diagnostics** if you need timing and resource measurements. Choose **Start experiment** once. NewPat checks the configuration and runtime and starts the analysis when the checks pass. If a check fails, use the displayed message to correct the problem before trying again.
 4. Open **Activity** to see the current phase, the sample when available, and the elapsed time. Recent activity lists changes as they happen. Expand **Technical log** for detailed messages. The DNA animation shows activity while the engine prepares. When a phase has measurable progress, the percentage refers to that phase. Stopping an analysis can take time while its processes exit.
 
@@ -37,7 +41,7 @@ You can submit another experiment while one is running. Each has its own progres
 
 During DNP pileup preparation, a yellow notice in **Activity** explains a reduction from the planned to the assigned worker count. Opening the saved experiment shows how the BAMs were read. If you requested a worker count for DNP pileup or R calculation, the saved details show a yellow notice when the phase received fewer workers. The notice gives both counts and the recorded reason when available. A lower observed peak alone does not trigger a warning.
 
-Desktop sessions of the same user share capacity on the same runtime. Experiments submitted together can start side by side. Each experiment keeps its initial allocation until it finishes. If a running experiment holds the full budget, the next one waits for it to finish. With unknown capacity, one experiment calculates at a time with a single worker. Concurrent experiments share storage bandwidth, and CLI runs and other applications can affect elapsed time.
+Desktop and CLI sessions of the same user share capacity on the same runtime. Experiments submitted together can start side by side. Each experiment keeps its initial allocation until it finishes. If a running experiment holds the full budget, the next one waits for it to finish. With unknown capacity, one experiment calculates at a time with a single worker. Concurrent experiments share storage bandwidth. Selecting both callers enables both analyses. Running them simultaneously within one experiment remains [experimental](RESOURCES.md#run-budget-and-workers).
 
 Under **Parameters → Experiment resources**, you can set CPU, memory and worker limits for a run and save them in a profile. Finished and interrupted jobs move to **Finished this session**. **Remove from list** clears the card and its archive listing while preserving the files.
 

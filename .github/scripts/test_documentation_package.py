@@ -1,4 +1,6 @@
 """Regression checks for executable examples and packaged documentation."""
+from contextlib import chdir, redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
@@ -7,6 +9,9 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import check_documentation_package as docs
+from newpat.cli import main
+from newpat.experiments.transport import DockerTransport
+from newpat.paths import ProjectLayout
 
 
 class DocumentationPackageTests(unittest.TestCase):
@@ -53,6 +58,30 @@ newpat fictional-command
     def test_continuation_requires_a_line_in_the_same_block(self):
         with self.assertRaisesRegex(ValueError, "Unfinished command"):
             list(docs.commands("```powershell\n& $newpat doctor `\n```\n"))
+
+    def test_documented_example_plans_the_shipped_trio_without_a_runtime(self):
+        guide = (docs.ROOT / "docs/USER_GUIDE.md").read_text(encoding="utf-8")
+        prefix = ["--dry-run", "workflow", "analyze", "--caller", "tables"]
+        examples = [args for _, args in docs.commands(guide) if args[:len(prefix)] == prefix]
+        self.assertEqual(len(examples), 2)
+        self.assertEqual(examples[0], examples[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            app = root / "app"
+            app.mkdir()
+            layout = ProjectLayout(app, root, root / "data", root / "runs", app / "compose.yaml")
+            with ZipFile(docs.ROOT / "examples/newpat-synthetic-trio.zip") as archive:
+                archive.extractall(root / "example folder")
+            with chdir(root / "example folder/synthetic-trio"), redirect_stdout(StringIO()), \
+                    patch.object(ProjectLayout, "discover", return_value=layout), \
+                    patch.object(DockerTransport, "from_environment", return_value=DockerTransport(dry_run=True)):
+                self.assertEqual(main(examples[0]), 0)
+            run, = layout.runs_dir.iterdir()
+            self.assertEqual(json.loads((run / "run.json").read_bytes())["status"], "planned")
+            steps = json.loads((run / "work/engine-plan.json").read_bytes())["steps"]
+            self.assertEqual([step["id"] for step in steps], ["dnp_contamination", "dnp_cpi", "dnp_cpin"])
+            self.assertEqual([cutoff["label"] for cutoff in steps[1]["inputs"]["cutoffs"]], ["Full", "First"])
+            self.assertFalse((run / "output/workflow").exists())
 
     def test_invalid_option_fails_with_guide_and_line(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -125,6 +154,14 @@ newpat fictional-command
             quickstart.write_text("# Demo", encoding="utf-8")
             files = {"guide.md": guide}
             with self.assertRaisesRegex(ValueError, "guide.md:1:.*quickstart.md"):
-                docs.offline_targets(root, files, ["guide.md"])
+                docs.offline_targets(root, files)
             files["quickstart.md"] = quickstart
-            self.assertEqual(docs.offline_targets(root, files, ["guide.md"]), {"quickstart.md"})
+            self.assertEqual(docs.offline_targets(root, files), {"quickstart.md"})
+            quickstart.write_text("[Inputs](examples/)", encoding="utf-8")
+            (root / "examples").mkdir()
+            (root / "examples/input.tsv").write_text("data", encoding="utf-8")
+            files["examples-old/input.tsv"] = root / "examples-old/input.tsv"
+            with self.assertRaisesRegex(ValueError, "quickstart.md:1:.*examples"):
+                docs.offline_targets(root, files)
+            files["examples/input.tsv"] = root / "examples/input.tsv"
+            self.assertEqual(docs.offline_targets(root, files), {"quickstart.md", "examples/input.tsv"})

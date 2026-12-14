@@ -84,11 +84,12 @@ def check_members(package, sources):
                 raise ValueError(f"{member} in {package.name} differs from {source}")
 
 
-def offline_targets(root, included, guides):
-    """Resolve links against the files the installers actually ship."""
+def offline_targets(root, included):
+    """Resolve links in every shipped Markdown file against the installer inventory."""
     targets = set()
-    for name in guides:
-        source = included[name]
+    for name, source in included.items():
+        if source.suffix.lower() != ".md":
+            continue
         for line, href in local_links(source.read_text(encoding="utf-8")):
             url = urlsplit(href)
             if url.scheme or url.netloc or not url.path:
@@ -96,9 +97,14 @@ def offline_targets(root, included, guides):
             path = unquote(url.path)
             target = root / path[1:] if path.startswith("/") else source.parent / path
             target = target.resolve().relative_to(root).as_posix()
-            if target not in included:
+            if target in included:
+                targets.add(target)
+                continue
+            # A link to an examples or licenses directory needs actual shipped contents.
+            children = {entry for entry in included if entry.startswith(target + "/")}
+            if not children:
                 raise ValueError(f"{name}:{line}: linked file missing from distribution: {target}")
-            targets.add(target)
+            targets.update(children)
     return targets
 
 
@@ -117,7 +123,7 @@ def check_package(root, work):
     missing = needed - included.keys()
     if missing:
         raise ValueError(f"Missing required distribution files: {sorted(missing)}")
-    needed.update(offline_targets(root, included, GUIDES))
+    needed.update(offline_targets(root, included))
     files = {name: path for name, path in included.items()
              if path.suffix.lower() == ".md" or name in needed or name in zip_package.root_files(version).values()}
     stage = work / "stage"

@@ -2,7 +2,7 @@
 
 For a short desktop check, choose **Environment and help → Open demo**, then review and start the experiment. The [Italian quick start](QUICKSTART_IT.md) gives the expected counts.
 
-For a full installation check, the package includes a synthetic suite for the six current modules and their workflows. It creates its own inputs. Finish setup, open **Windows PowerShell as your regular user** and select the instructions for your installation.
+The package includes a synthetic suite for the six current modules and their workflows. It creates its own inputs. Finish setup, open **Windows PowerShell as your regular user** and select the instructions for your installation. Keep the first-launch observations and the synthetic report separate in the [candidate record](INSTALLER_ACCEPTANCE.md#candidate-observations).
 
 ## Complete ZIP
 
@@ -21,10 +21,17 @@ If the test requires a specific build, compare its version and commit with those
 
 ## Guided EXE
 
-The guided installation records its active application directory in the registry. Use this command when you installed with the setup EXE.
+The guided installation records its active application directory in the registry. Check the installed version and commit first. A reused EXE can download a different stable payload.
 
 ```powershell
 $app = (Get-ItemProperty -LiteralPath 'HKCU:\Software\NewPat\desktop' -Name app_dir).app_dir
+$manifest = Join-Path $app '.distribution\installer-manifest.json'
+Get-Content -Raw -LiteralPath $manifest -ErrorAction Stop | ConvertFrom-Json | Select-Object version, source_commit
+```
+
+Once you have identified the installation, run the suite in the same window.
+
+```powershell
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'scripts\windows\test-installed.ps1')
 ```
 

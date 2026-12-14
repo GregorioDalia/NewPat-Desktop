@@ -9,6 +9,8 @@ NewPat is a desktop application for research on genetic markers and parentage. I
 
 Analyses run on your computer. NewPat packages R and samtools with the scientific engine. After you prepare the runtime, you can analyze local files offline. A command-line interface supports scripted runs using the same inputs and settings.
 
+**Which version are you using?** The downloads below are for **0.9.100**, the stable release. Use its [published guides](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/README.md) with those installers. This branch documents **1.0 in development**. See the [draft release notes](docs/RELEASE_1.0.0.md) for changes and outstanding checks.
+
 ## Download
 
 Choose your installer in the table below. For the newest version, GitHub provides the [latest stable release](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest), the [Windows online setup](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest/download/NewPat-Setup.exe) and the [matching SHA-256 checksums](https://github.com/GregorioDalia/NewPat-Desktop/releases/latest/download/SHA256SUMS).
@@ -36,7 +38,7 @@ The Windows ZIP contains the application and scientific runtime for 0.9.100. The
 
 ## What you can analyze
 
-This section describes the 1.0 development branch. The installers above deliver the stable 0.9.100 release.
+The following input options and results apply to the 1.0 development branch.
 
 | Analysis | What to supply | What you get |
 | --- | --- | --- |
@@ -55,14 +57,14 @@ DNPcall and SNPcall can share alignments and feed separate analyses. For parenta
 
 **Try the demo.** Open **Environment and help → Open demo**. NewPat opens a draft for three simulated samples with DNP and SNP selected. Review the settings and choose **Start experiment**. Open **Experiments and results** when it finishes. Each caller should report three loci per sample, with 100 reads per locus. [Guida rapida in italiano](docs/QUICKSTART_IT.md) · [English desktop walkthrough](docs/GUI.md#try-the-shared-example)
 
-Choose **Save example data** to copy the BAMs, reference, panels, expected results and instructions to a local folder. The separate timing dataset lets you compare runs on different computers with the same BAM and panels. [Example ZIP](examples/newpat-synthetic-trio.zip) · [SHA-256 checksum](examples/newpat-synthetic-trio.zip.sha256)
+Choose **Save example data** to get the files and instructions that match your installation. The published 0.9.100 package includes `synthetic-trio-v1`. The 1.0 branch uses `synthetic-trio-v2` with three sites on `chr1` for the autosomal CPI checks. Save each dataset in its own folder. [1.0 example ZIP](examples/newpat-synthetic-trio.zip) · [SHA-256 checksum](examples/newpat-synthetic-trio.zip.sha256) · [Try the example tables](docs/USER_GUIDE.md#plan-an-analysis-with-the-example-tables)
 
 **Use your own files.** Open **New experiment**, select the sample BAM or CRAM files, the exact reference FASTA used for alignment and the panel for each caller. Review the configuration and start the experiment. You can reopen the results in the desktop window or read `run-report.html` in the run folder. [Choosing a reference genome](docs/GUI.md#choose-a-reference-genome) · [Reading run results](docs/RUNS.md)
 
-For a DNP run from PowerShell, open the application directory containing `newpat.cmd` and substitute your file paths.
+For a DNP run from PowerShell, [locate the installed launcher](docs/USER_GUIDE.md#choose-your-launcher) for the ZIP or guided setup. Set `$newpat` as shown there and substitute your file paths.
 
 ```powershell
-.\newpat.cmd dnp-call --bam "C:\Data\sample.bam" `
+& $newpat dnp-call --bam "C:\Data\sample.bam" `
   --reference "C:\Data\genome.fa" --panel "C:\Data\dnp-panel.txt"
 ```
 

@@ -1,9 +1,11 @@
 # Mini-suite NewPat per Mac Apple Silicon
 
-1. Estrai lo ZIP scaricato. Se al suo interno trovi **NewPat-Mac-Final-Trial.zip**, estrai anche questo secondo archivio. Apri la cartella che contiene **Mini-Test-NewPat.command**.
-2. Nel kit completo, chiudi NewPat e installa il file che termina in **-macos-arm64.pkg** presente nella stessa cartella. È l’installer associato a questa prova. Se hai ricevuto soltanto lo ZIP della mini-suite, usa la candidata 0.9.100 già installata sul Mac.
-3. Fai doppio clic su **Mini-Test-NewPat.command**. Lascia il comando e il file Python nella cartella estratta. NewPat prepara il proprio runtime e avvia tre prove.
-4. Il Terminale mostra l’esito e il percorso del report. In **Download**, apri la nuova cartella **NewPat-Mini-…** e invia **Esito-NewPat.html**, anche in caso di FAIL. Il report si apre offline.
+Per la 1.0 usa il kit completo della build da verificare. Lo ZIP autonomo archiviato per la 0.9.100 serve solo per quella versione.
+
+1. Estrai lo ZIP scaricato. Se contiene **NewPat-Mac-Final-Trial.zip** o **NewPat-Apple-Silicon-Trial.zip**, estrai anche l’archivio interno. Apri la cartella che contiene **Mini-Test-NewPat.command**.
+2. Controlla che nella cartella ci siano anche il pacchetto **-macos-arm64.pkg**, **mini_suite_macos.py**, **source-commit** e **SHA256SUMS**. Chiudi NewPat e installa il pacchetto del kit. Conserva insieme tutti i file.
+3. Fai doppio clic su **Mini-Test-NewPat.command**. La mini-suite controlla il commit e la versione installata, prepara l’ambiente e avvia tre prove. Se segnala una build diversa, verifica di aver installato il pacchetto di questo kit.
+4. Il Terminale mostra l’esito e il percorso del report. In **Download**, apri la nuova cartella **NewPat-Mini-…** e conserva **Esito-NewPat.html**, anche in caso di FAIL. Il report si apre offline. Controlla i dati presenti prima di condividerlo.
 5. Dopo i tre PASS apri NewPat da Applicazioni, avvia la demo e riapri i risultati. Per una misura su BAM reali annota il commit dell’installer, i parametri, i tempi e l’esito del confronto con i risultati attesi.
 
 | Prova | Riferimento per il PASS |

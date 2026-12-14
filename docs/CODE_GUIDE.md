@@ -12,6 +12,10 @@ Start with one experiment. A researcher selects samples in a desktop window. New
 | 4. Find the calculation | `scientific/vendor/` | Open the R program for the selected analysis. Shared code for preparing inputs, distributing work and collecting outputs lives in `src/newpat_scientific/`. |
 | 5. Read or export the result | [desktop/results.py](../src/newpat/desktop/results.py), [result_summaries.py](../src/newpat/desktop/result_summaries.py) and [analysis_report.py](../src/newpat/desktop/analysis_report.py) | The desktop links each summary row to the files for its step and family. [result_files.py](../src/newpat/desktop/result_files.py) reads archive identities and [result_fields.py](../src/newpat/desktop/result_fields.py) describes values and units. For PDF export, [reports.js](../src/newpat/desktop/web/reports.js) lays out the report. |
 
+### Trace the same request from the terminal
+
+Start with the [example tables](USER_GUIDE.md#plan-an-analysis-with-the-example-tables). In [cli.py](../src/newpat/cli.py), follow `workflow analyze` through `_cutoff_paths` and into [Workflows.analyze](../src/newpat/experiments/workflows.py). In [analysis_plan.py](../src/newpat/experiments/analysis_plan.py), `_consumer_steps` associates the family roles and site selections with the appropriate marker branch. Compare `work/engine-plan.json` with `work/input-mounts.json` to trace each label to the original file. A dry run stops before calculating results.
+
 ### Trace a failed launch or an interruption
 
 Start with [runner.py](../src/newpat/experiments/runner.py) for image selection and runtime errors.
@@ -64,4 +68,4 @@ At the root, [pyproject.toml](../pyproject.toml) defines the Python package and 
 
 Open `src/newpat` for the desktop client and `src/newpat_scientific` for input contracts and the local engine. From a development environment with the project installed, `python -m newpat` invokes the same client as the `newpat` command.
 
-NewPat 0.9.99 initializes a separate workspace for its preferences, runtime and experiments. The [installation guide](DISTRIBUTION.md) links to the default paths for each platform. The uppercase `NEWPAT` under `scientific/vendor/` identifies the upstream R project.
+The [installation guide](DISTRIBUTION.md#identify-an-installed-build) identifies the active package for each platform. Windows ZIP installations have their own results and preferences under the extracted root. For a source run, check [paths.py](../src/newpat/paths.py) and the [run record](RUNS.md#reproduce-a-run). The uppercase `NEWPAT` under `scientific/vendor/` identifies the upstream R project.

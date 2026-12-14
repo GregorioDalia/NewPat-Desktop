@@ -36,7 +36,9 @@ The three Linux caller benchmarks linked from the [performance guide](PERFORMANC
 
 The classifier combines requirements for mixed changes. A graphical change added to a PR that already changes an algorithm still requires the scientific checks. A manual CI run selects all integration layers. Installer construction is a separate manual operation.
 
-When a change consists entirely of recognized guides, CI runs the `documentation` job on Linux. It checks repository links and heading anchors, parses CLI examples in the current user guides, validates the documented workflow plan and compares shipping text with the contents of small archives created by the Windows package builders. Changes to `LICENSE` or `THIRD_PARTY_NOTICES.md` trigger scientific qualification. CI also checks both files inside the built image against their source hashes.
+When a change consists entirely of recognized guides, CI runs the `documentation` job on Linux. It checks repository links and heading anchors, parses CLI examples in the current user guides and validates the documented workflow plan. The package check resolves local links in every shipped Markdown file against the installer inventory. A directory link needs at least one distributed file beneath it. The check compares the selected bytes with small archives created by the Windows package builders.
+
+The full CI script suite also compares the [PowerShell and Bash example arguments](USER_GUIDE.md#plan-an-analysis-with-the-example-tables) and builds the plan from the extracted trio ZIP in dry-run mode. Changes to `LICENSE` or `THIRD_PARTY_NOTICES.md` trigger scientific qualification. CI also checks both files inside the built image against their source hashes.
 
 An unavailable comparison or an unfamiliar workflow change receives conservative coverage. Changes to core CI, its selector or installer construction retain applicable integration levels. Changes limited to the manual publisher activate its fast and packaging checks. Changes to automatic publication select the complete integration matrix. A simultaneous scientific change requires scientific checks.
 

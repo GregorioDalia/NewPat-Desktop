@@ -22,7 +22,7 @@ A workflow has a top-level run record and an `output/workflow/` folder. Its `pla
 | --- | --- |
 | `preparing` | NewPat is checking inputs and preparing the environment. |
 | `running` | The engine has started. A final status has yet to be recorded. |
-| `planned` | A dry run prepared a request. |
+| `planned` | A dry run prepared a request. For a workflow, inspect `work/engine-plan.json`. Calculated tables and `workflow-state.json` require execution. |
 | `succeeded` | Execution and the required technical output checks completed. |
 | `failed` | Preparation, execution or verification encountered an error. |
 | `interrupted` | The client recorded an interruption, such as Ctrl+C. |
@@ -67,6 +67,8 @@ For each reviewed step, `output/workflow/workflow-state.json` records `locus_rev
 [Settings used](GUI.md#review-loci-after-calling) shows verified exclusions on reopening. Keep the installation's data directory with the original experiment. A results ZIP contains no copy of the independent receipt. For a run that requires one, a missing or mismatched receipt prevents verified review and PDF generation. [Archive verification](GUI.md#result-integrity-on-reopening-and-export)
 
 ## Reproduce a run
+
+Check the source that produced the saved run before comparing it with the [currently installed build](DISTRIBUTION.md#identify-an-installed-build). In `run.json`, `source.newpat_version` gives the client version. A source checkout can also provide `source.git.commit` and `source.git.dirty`. Windows and Ubuntu packages can record `source.release.source_git.commit`. Retain the package identity separately when a run lacks commit metadata.
 
 Keep the input and sample order, role assignments, panels, allele frequencies and effective scientific settings. By default `--input-hashes auto` calculates SHA-256 for files up to 16 MiB and stores metadata for larger files. Choose `--input-hashes full` when a byte-level identity check is needed for large BAMs or references. Allow for extra full-file reads.
 

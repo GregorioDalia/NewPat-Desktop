@@ -19,7 +19,7 @@ Each entry in `samples` has three fields.
 | Field | Meaning |
 | --- | --- |
 | `id` | Sample identity within the plan, independent of the filename. |
-| `kind` | `bam`, `dnp-table`, `snp-table` or `snp-pileup`. |
+| `kind` | `bam` for BAM and CRAM alignments, `dnp-table`, `snp-table` or `snp-pileup`. The alignment mode for SNPcall is also named `bam` for both formats. |
 | `path` | Absolute POSIX path inside the container. |
 
 Sample, step, pair and trio identifiers contain 1–64 ASCII characters. The first character must be a letter. Subsequent characters may be letters, digits, `_` or `-`. Identifiers must be unique even when compared without regard to case. Each reference must match the declared spelling exactly. Two samples cannot register the same path string. The validator compares path strings without resolving symlinks, hard links or other names for the same physical file.
@@ -70,6 +70,8 @@ Single-module native requests combine local IDs with filename prefixes. For exam
 | `all` | Empty list `[]`, for all sites without a cutoff panel |
 | `panel` | One object with `label: ""` and the panel `path` |
 | `named` | One or more objects, each with a nonempty `label` and a `path` |
+
+In `workflow analyze`, repeat `--dnp-cpi-cutoff LABEL PATH` or `--snp-cpi-cutoff LABEL PATH` for the relevant branch. Each option binds a coordinate panel to the named selection. The label is for reporting and does not change a read threshold. Inspect the resulting order and paths in `work/engine-plan.json` using the [example dry run](USER_GUIDE.md#plan-an-analysis-with-the-example-tables).
 
 Cutoff labels must be unique. Commas, `=`, control characters and leading or trailing whitespace are invalid. Optional `err_const` overrides the error constant for the selected marker type and must be in `(0, 1]`. The configurable defaults are `err_const_snp = 0.001` and `err_const_dnp = 0.00008923`. Both exclude zero.
 

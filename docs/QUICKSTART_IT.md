@@ -4,6 +4,8 @@ La demo guidata di NewPat esegue DNP e SNP su tre campioni simulati. Puoi provar
 
 Se devi ancora installare NewPat, scegli il file per il tuo sistema nella [tabella dei download](../README.md#installers-by-platform). Su Mac, apri **menu Apple → Informazioni su questo Mac** e scegli il pacchetto Apple Silicon se vedi un chip della serie M, oppure il pacchetto Intel se vedi un processore Intel.
 
+La demo e i conteggi qui sotto valgono sia per la [0.9.100 pubblicata](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/QUICKSTART_IT.md) sia per la [1.0 in sviluppo](RELEASE_1.0.0.md). Per le prove successive usa i file salvati dalla versione con cui stai lavorando. Due build di sviluppo possono mostrare lo stesso numero di versione. Per distinguerle puoi [verificare il commit installato](DISTRIBUTION.md#identify-an-installed-build).
+
 ## Apri la demo
 
 1. Avvia NewPat. Su Windows, se hai installato lo ZIP completo, apri il collegamento `NewPat.lnk` nella cartella `NewPat` creata dall’installazione. Con il setup EXE usa **NewPat** nel menu Start. Su macOS apri **NewPat** da Applicazioni, su Ubuntu dal menu delle applicazioni. Puoi scegliere l’italiano dalla bandiera nella barra superiore.
@@ -28,15 +30,23 @@ DNP e SNP assegnano un genotipo ai siti di ogni campione. Le stime di parentela 
 | --- | --- |
 | Eseguire la demo | Basta **Apri demo**. NewPat ha già il riferimento e gli altri file necessari. |
 | Salvare i dati di prova per riutilizzarli | Scegli **Ambiente e guida → Salva dati di esempio**, poi una cartella scrivibile, per esempio Documenti. NewPat vi crea `synthetic-trio`. Se esiste già, scegli un’altra cartella. |
-| Analizzare dati tuoi | In **Nuovo esperimento**, aggiungi i BAM o CRAM e scegli il FASTA usato per l’allineamento e il pannello per ciascun tipo di marcatore. Per i CRAM serve il riferimento locale usato nella codifica. NewPat crea indici privati per gli allineamenti. |
+| Analizzare dati tuoi | In **Nuovo esperimento**, aggiungi i BAM e scegli il FASTA usato per l’allineamento e il pannello per ciascun tipo di marcatore. Con la 0.9.100 conserva anche gli indici dei BAM. Per i CRAM e gli indici nella 1.0 vedi la sezione successiva. |
 | Indicare l’installazione Windows ZIP a uno strumento di collaudo | Se viene richiesta la cartella con `current.json`, scegli la cartella `NewPat` che contiene quel file e `NewPat.lnk`. Per la distinta richiesta dei dati indica la cartella in cui hai conservato i campioni. |
 | Ritrovare i risultati sul disco | Apri l’esperimento e scegli **Apri cartella esperimento**. Con lo ZIP Windows, per impostazione predefinita i risultati sono in `NewPat\runs`. |
 
-Nella cartella `synthetic-trio`, il `README.md` spiega come provare anche **Contaminazione**, **CPI prenatale** e **CPI postnatale** e confrontare i risultati con quelli attesi. Per confrontare i tempi fra due computer usa i file della sottocartella `timing` e le ripetizioni indicate nel README. Gli stessi dati sono disponibili anche nello [ZIP di esempio](../examples/newpat-synthetic-trio.zip).
+Nella cartella `synthetic-trio`, il `README.md` spiega come provare anche **Contaminazione**, **CPI prenatale** e **CPI postnatale** e confrontare i risultati con quelli attesi. Per confrontare i tempi fra due computer usa i file della sottocartella `timing` e le ripetizioni indicate nel README.
+
+La 0.9.100 include `synthetic-trio-v1`. Nello [ZIP di esempio della 1.0](../examples/newpat-synthetic-trio.zip) trovi `synthetic-trio-v2`. I tre siti della nuova demo si trovano sul cromosoma sintetico `chr1`, così rientrano nell’analisi autosomica del CPI. Estrai i due esempi in cartelle distinte. Per ogni prova usa insieme riferimento, allineamenti, pannelli, frequenze e tabelle della stessa cartella.
 
 ## Per gli esperimenti successivi
 
-Queste indicazioni seguono la versione 1.0 in sviluppo. I pacchetti stabili nella tabella dei download sono quelli della 0.9.100. In **Nuovo esperimento** trovi **Indietro** e **Continua** in alto, accanto ai passaggi.
+Le indicazioni da qui in avanti riguardano la **1.0 in sviluppo**. In **Nuovo esperimento** trovi **Indietro** e **Continua** in alto, accanto ai passaggi.
+
+### Scegliere allineamenti e riferimento
+
+Puoi combinare BAM e CRAM nello stesso esperimento. Per i CRAM scegli il FASTA locale usato per la codifica. NewPat genera indici privati per gli allineamenti e lascia intatti quelli già presenti. Nel desktop puoi scegliere anche un FASTA compresso con gzip o uno ZIP con un solo FASTA. Per i dati della demo usa sempre il riferimento incluso.
+
+Per un nuovo CPI da BAM o CRAM scegli un pannello con soli autosomi da 1 a 22. Per il sesso fetale i pannelli X e Y si indicano separatamente.
 
 ### Sesso fetale
 
