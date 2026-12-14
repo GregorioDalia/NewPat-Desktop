@@ -15,7 +15,7 @@ from test_native_r_edge_cases import table
 X_NAMES = ("X", "chrX", "CHRX", "NC_000023.10", "NC_000023.11", "CM000685.1", "CM000685.2")
 
 
-def run_case(root, workflow, marker, sites, *, explicit=False, hom=False):
+def run_case(root, workflow, marker, sites, *, explicit=False, hom=False, count_chrom=None):
     coord = "chr\tpos" if marker == "SNP" else "chr\tpos1\tpos2"
     alleles = "A\tT" if marker == "SNP" else "AA\tTC"
     population = root / "freq.tsv"
@@ -33,6 +33,9 @@ def run_case(root, workflow, marker, sites, *, explicit=False, hom=False):
         with path.open("w") as out:
             out.write(coord + "\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\n")
             for key, (_, _, mother_alt, father_alt) in zip(coordinates, sites):
+                if count_chrom is not None:
+                    chrom = count_chrom[role] if isinstance(count_chrom, tuple) else count_chrom
+                    key = chrom + "\t" + key.split("\t", 1)[1]
                 alt = (mother_alt, father_alt, 50)[role]
                 out.write(f"{key}\t{alleles}\t{100-alt}\t{alt}\t0\t100\n")
         samples.append({"name": path.name, "path": str(path)})
@@ -52,6 +55,27 @@ def run_case(root, workflow, marker, sites, *, explicit=False, hom=False):
 
 @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
 class NativeCpiLocusScope(unittest.TestCase):
+    def test_population_aliases_preserve_autosomal_sites_and_indices(self):
+        for workflow in ("cpi", "cpin"):
+            for marker in ("SNP", "DNP"):
+                for explicit in (False, True):
+                    for population, counts, expected in (("chr1", "1", "1"), ("1", "chr1", "chr1"),
+                                                         ("1", ("1", "chr1", "1"), "chr1")):
+                        with self.subTest(workflow=workflow, marker=marker, panel=explicit, counts=counts), \
+                                tempfile.TemporaryDirectory() as tmp:
+                            result, out = run_case(Path(tmp), workflow, marker, [(population, "0.5\t0.5", 5, 100)],
+                                                   explicit=explicit, count_chrom=counts)
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            if workflow == "cpi":
+                                row, = table(out / "Summary_FetalFraction_CPI.csv", ",")
+                                self.assertEqual((row["N_sites_HET_child"], row["CPI_medianFF"]), ("1", "0.301"))
+                                locus, = table(out / f"MotherM-FatherF_{marker}s_HET_child_sites.txt")
+                            else:
+                                row, = table(out / "Summary_Postnatal_CPI.txt")
+                                self.assertEqual((row["N_sites"], row["CPI"]), ("1", "2"))
+                                locus, = table(out / f"MotherM-FatherF-ChildC_{marker}s_sites.txt")
+                            self.assertEqual(locus["chr"], expected)
+
     def test_only_primary_autosomes_contribute_to_cpi_or_fetal_fraction(self):
         for workflow in ("cpi", "cpin"):
             for marker in ("SNP", "DNP"):

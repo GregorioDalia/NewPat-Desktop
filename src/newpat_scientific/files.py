@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shlex
 
+from newpat_scientific.chromosomes import prefix_alias
 from newpat_scientific.errors import ValidationError
 
 
@@ -183,6 +184,8 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
         key = locus_key(row, path, number, language=language)
         if contigs is not None:
             contigs.add(key[0])
+        if cpi:
+            key = (prefix_alias(key[0]), *key[1:])
         if key in seen:
             raise ValidationError(f"{path.name}: row {number}, duplicate coordinates: {key}." if language == "en" else
                                   f"{path.name}: riga {number}, coordinate duplicate: {key}.")
@@ -247,7 +250,7 @@ def require_dnp_input(path: Path) -> list[dict]:
 
 
 def require_population_frequencies(path: Path, marker_type: str | None = None, *,
-                                   language: str = "it") -> list[dict]:
+                                   contigs: set[str] | None = None, language: str = "it") -> list[dict]:
     seen = set()
     warnings = []
     detected = detect_marker_type(path, language=language)
@@ -259,6 +262,9 @@ def require_population_frequencies(path: Path, marker_type: str | None = None, *
     context = "Invalid population frequencies" if language == "en" else "Frequenze di popolazione non compatibili"
     for number, row in table_rows(path, coordinates | {"Ref_f.pop", "Alt_f.pop"}, context, language=language):
         key = locus_key(row, path, number, language=language)
+        if contigs is not None:
+            contigs.add(row["chr"])
+        key = (prefix_alias(key[0]), *key[1:])
         if key in seen:
             raise ValidationError(f"{path.name}: row {number}, duplicate frequency coordinates: {key}."
                                   if language == "en" else

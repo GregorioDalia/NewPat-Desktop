@@ -1,12 +1,12 @@
-"""Validate postnatal trio inputs and stage byte-preserving calling tables."""
+"""Validate postnatal trio inputs and stage private calling tables."""
 
 from __future__ import annotations
 
 from pathlib import Path
 import re
-import shutil
 import unicodedata
 
+from newpat_scientific.cpi_staging import CpiStaging
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.files import (
     FileIdentities,
@@ -89,13 +89,14 @@ def prepare_cpin(request: object) -> list[str]:
     marker_type = detect_marker_type(population)
     if request.get("marker_type") not in (None, marker_type):
         raise ValidationError("Il tipo di marcatori CPI postnatale non corrisponde alle frequenze.")
-    warnings = require_population_frequencies(population, marker_type)
+    frequency_contigs = set()
+    warnings = require_population_frequencies(population, marker_type, contigs=frequency_contigs)
     selected = request["samples"]
     if not isinstance(selected, list) or not selected:
         raise ValidationError("Nessuna tabella di input CPI postnatale.")
     samples = {}
     identities = FileIdentities()
-    count_contigs = set()
+    count_contigs = {}
     for item in selected:
         if not isinstance(item, dict) or set(item) != {"path", "name"}:
             raise ValidationError("Descrizione campione CPI postnatale non valida.")
@@ -104,18 +105,20 @@ def prepare_cpin(request: object) -> list[str]:
             raise ValidationError("Nome di campione CPI postnatale inatteso o duplicato.")
         source = require_file(_absolute_path(item["path"], "Tabella di conteggi"), "Tabella di conteggi")
         identities.claim_sample(source, name, "CPI postnatale")
-        warnings.extend(require_count_input(source, marker_type, cpi=True, contigs=count_contigs))
+        count_contigs[name] = set()
+        warnings.extend(require_count_input(source, marker_type, cpi=True, contigs=count_contigs[name]))
         if any(warning.get("code") == "input.total_count_mismatch" for warning in warnings):
             raise ValidationError("CPI postnatale richiede total_count uguale a N_REF + N_ALT + N_Other.")
         samples[name] = source
     if set(samples) != set(required_names):
         raise ValidationError("Mancano campioni richiesti dalle terne CPI postnatale.")
+    staging = CpiStaging(count_contigs, frequency_contigs)
     validate_request_presentation(request)
     panel = None
     records = None
     if request.get("markers") is not None:
         panel = require_file(_absolute_path(request["markers"], "Pannello CPI postnatale"), "Pannello CPI postnatale")
-        records = read_position_panel(panel, marker_type, contigs=count_contigs, warnings=warnings)
+        records = read_position_panel(panel, marker_type, contigs=staging.contigs, warnings=warnings)
         if any(not record.reference or not record.alternative for record in records):
             raise ValidationError("Il pannello CPI postnatale richiede anche gli alleli REF e ALT.")
     work = _absolute_path(request["work_dir"], "Cartella di lavoro")
@@ -132,15 +135,14 @@ def prepare_cpin(request: object) -> list[str]:
         raise ValidationError("La cartella risultati CPI postnatale deve essere vuota.")
     staged = work / "inputs"
     native_panel = work / "markers.tsv"
-    for target in (staged, native_panel, work / "input-validation.json"):
+    native_population = work / "population.tsv"
+    for target in (staged, native_panel, native_population, work / "input-validation.json"):
         if target.exists() or target.is_symlink():
             raise ValidationError(f"Preparazione già presente: {target}")
     work.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
     staged.mkdir()
-    for name in required_names:
-        shutil.copy2(samples[name], staged / name)
-    normalized = []
+    population, normalized = staging.prepare(samples, staged, population, native_population)
     if panel:
         write_position_panel(records, native_panel, marker_type)
         normalized.append((panel, native_panel))

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
-import shutil
 import unicodedata
 
+from newpat_scientific.cpi_staging import CpiStaging
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
 from newpat_scientific.files import (
@@ -92,7 +92,7 @@ def normalize_pairs(pairs: object, mother_prefix: object, father_prefix: object)
 
 
 def prepare_cpi(request: object) -> list[str]:
-    """Validate a CPI request before writing byte-preserving staged inputs."""
+    """Validate a CPI request before writing staged inputs."""
     if not isinstance(request, dict) or not REQUEST_FIELDS.issubset(request) or set(request) - REQUEST_FIELDS - {"presentation", "marker_type", "scientific_settings", "err_const"}:
         raise ValidationError("Richiesta CPI non valida: campi mancanti o inattesi.")
     validate_request_presentation(request)
@@ -119,7 +119,7 @@ def prepare_cpi(request: object) -> list[str]:
     samples: dict[str, Path] = {}
     identities = FileIdentities()
     warnings = []
-    count_contigs = set()
+    count_contigs = {}
     for item in selected:
         if not isinstance(item, dict) or set(item) != {"path", "name"}:
             raise ValidationError("Descrizione campione CPI non valida.")
@@ -128,11 +128,14 @@ def prepare_cpi(request: object) -> list[str]:
             raise ValidationError(f"Campione CPI inatteso o duplicato: {name}")
         source = require_file(_absolute_path(item["path"], "Output del caller"), "Output del caller")
         identities.claim_sample(source, name, "CPI")
-        warnings.extend(require_count_input(source, marker_type=marker, cpi=True, contigs=count_contigs))
+        count_contigs[name] = set()
+        warnings.extend(require_count_input(source, marker_type=marker, cpi=True, contigs=count_contigs[name]))
         samples[name] = source
     if set(samples) != set(required_names):
         raise ValidationError("Mancano campioni richiesti dalle coppie CPI.")
-    warnings.extend(require_population_frequencies(popfreq, marker_type=marker))
+    frequency_contigs = set()
+    warnings.extend(require_population_frequencies(popfreq, marker_type=marker, contigs=frequency_contigs))
+    staging = CpiStaging(count_contigs, frequency_contigs)
 
     mode = request["cutoff_mode"]
     cutoffs = request["cutoffs"]
@@ -161,7 +164,7 @@ def prepare_cpi(request: object) -> list[str]:
             raise ValidationError(f"Etichetta cutoff duplicata: {label}")
         labels.add(label)
         source = require_file(_absolute_path(item["path"], "Pannello cutoff"), "Pannello cutoff")
-        panels.append((label, source, read_position_panel(source, marker_type=marker, contigs=count_contigs, warnings=warnings)))
+        panels.append((label, source, read_position_panel(source, marker_type=marker, contigs=staging.contigs, warnings=warnings)))
 
     work_dir = _absolute_path(request["work_dir"], "Cartella di lavoro")
     out_dir = _absolute_path(request["out_dir"], "Cartella risultati")
@@ -183,7 +186,8 @@ def prepare_cpi(request: object) -> list[str]:
     staged_dir = work_dir / "inputs"
     native_panels = [work_dir / (f"{marker}panel.txt" if mode == "panel" else f"cutoff_{number:03d}.tsv")
                      for number in range(1, len(panels) + 1)]
-    for destination in [staged_dir, *native_panels, work_dir / "input-validation.json"]:
+    native_population = work_dir / "population.tsv"
+    for destination in [staged_dir, *native_panels, native_population, work_dir / "input-validation.json"]:
         if destination.exists() or destination.is_symlink():
             raise ValidationError(f"Preparazione già presente: {destination}")
 
@@ -191,15 +195,13 @@ def prepare_cpi(request: object) -> list[str]:
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     staged_dir.mkdir()
-    for name in required_names:
-        shutil.copy2(samples[name], staged_dir / name)
+    popfreq, normalized = staging.prepare(samples, staged_dir, popfreq, native_population)
     maps = []
     for (label, _, records), destination in zip(panels, native_panels):
         write_position_panel(records, destination, marker_type=marker)
         maps.append(f"{label}={destination}" if label else str(destination))
-    write_input_report(work_dir, "cpi", warnings,
-                       normalized=[(source, destination) for (_, source, _), destination
-                                   in zip(panels, native_panels)])
+    normalized.extend((source, destination) for (_, source, _), destination in zip(panels, native_panels))
+    write_input_report(work_dir, "cpi", warnings, normalized=normalized)
     arguments = [
         "--pileup_dir", str(staged_dir), "--out_dir", str(out_dir),
         f"--pairs={pairs}", f"--mother_prefix={request['mother_prefix']}",

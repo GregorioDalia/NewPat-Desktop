@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import csv
+import hashlib
+import json
 import math
 from pathlib import Path
 import tempfile
@@ -51,6 +54,41 @@ class CpiEngineTests(unittest.TestCase):
     def panel_request(self):
         return {**self.request, "cutoff_mode": "panel",
                 "cutoffs": [{"label": "", "path": str(self.panel)}]}
+
+    def test_population_alias_only_changes_chr_and_records_both_hashes(self):
+        population = ("pos1\tchr\tpos2\tRef_f.pop\tAlt_f.pop\tannotation\n"
+                      "100\t1\t101\t0,80\t0,20\t1\n"
+                      "200\tNC_000001.11\t201\t0.5\t0.5\tchr1\n")
+        self.popfreq.write_bytes(population.encode("utf-8-sig"))
+        original = self.popfreq.read_bytes()
+        argv = prepare_cpi(self.request)
+        staged = Path(argv[argv.index("--popfreq") + 1])
+        self.assertEqual(staged.read_text(), population.replace("100\t1\t", "100\tchr1\t"))
+        self.assertEqual(self.popfreq.read_bytes(), original)
+        report = json.loads((self.run / "work/input-validation.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["normalizations"], [{
+            "source": str(self.popfreq), "prepared": str(staged),
+            "source_sha256": hashlib.sha256(original).hexdigest(),
+            "prepared_sha256": hashlib.sha256(staged.read_bytes()).hexdigest(),
+        }])
+
+    def test_frequency_duplicates_rejected_without_panel_before_staging(self):
+        self.popfreq.write_bytes(self.popfreq.read_bytes() + b"1\t100\t101\t0.8\t0.2\n")
+        self.reject(self.request)
+
+    def test_mixed_sample_spellings_are_resolved_without_changing_loci_or_originals(self):
+        source = Path(self.request["samples"][0]["path"])
+        original = self.sample_bytes.replace(b"chr1", b"1") + b"chr1 200 201 AA TT 25 75 0 100\r\n"
+        source.write_bytes(original)
+        argv = prepare_cpi(self.panel_request())
+        self.assertEqual(Path(argv[argv.index("--popfreq") + 1]), self.popfreq)
+        staged = self.run / "work/inputs/MotherA.txt"
+        with staged.open() as handle:
+            rows = list(csv.reader(handle, delimiter="\t"))
+        self.assertEqual(rows[1:], [["chr1", "100", "101", "AC", "GT", "98", "2", "0", "100"],
+                                    ["chr1", "200", "201", "AA", "TT", "25", "75", "0", "100"]])
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual((staged.parent / "FatherB.txt").read_bytes(), self.sample_bytes)
 
     def test_all_stages_reused_samples_once_without_modifying_any_input(self):
         before = {path: path.read_bytes() for path in self.inputs.iterdir()}
