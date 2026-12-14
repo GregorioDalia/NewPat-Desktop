@@ -4,6 +4,7 @@ from collections import deque
 from contextlib import ExitStack
 from functools import partial
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -75,10 +76,10 @@ class DesktopAdmissionTests(unittest.TestCase):
               patch("newpat.resources.ResourceManager._wsl") as listing,
               patch("newpat.desktop.admission.subprocess.run") as inspect,
               patch("newpat.desktop.admission.time", wraps=time) as clock):
-            clock.monotonic.side_effect = [1, 4, 7]
             listing.return_value = "NewDistro\nOLDDISTRO\n"
             inspect.return_value.stdout = b"container\n"
             for attempt in range(3):
+                clock.monotonic.return_value = 1 + 3 * attempt
                 self.assertIsNone(current.try_admit(self.cpus, self.memory, self.options, runner._project_idle))
                 if attempt == 0:
                     command = inspect.call_args.args[0]
@@ -90,6 +91,108 @@ class DesktopAdmissionTests(unittest.TestCase):
             self.assertEqual(self.admit(current).cpus, self.cpus)
             with self.assertRaises(RuntimeExecutionError):
                 runner._project_idle("unknown", wsl_distro=None)
+
+    def test_slow_orphan_checks_do_not_starve_jobs_that_fit_the_free_capacity(self):
+        limited = ExecutionOptions(cpus=1, memory_mb=512)
+        old = [DesktopAdmission(WslDockerTransport(name).metadata, name, home=self.home)
+               for name in ("First", "Second")]
+        current = DesktopAdmission(WslDockerTransport("Current").metadata, "next", home=self.home)
+        with ExitStack() as stack, patch("newpat.desktop.admission.time", wraps=time) as clock:
+            leases = [stack.enter_context(ExitStack()) for _ in old]
+            for job, lease in zip(old, leases):
+                lease.enter_context(job.registration(limited))
+                self.assertIsNotNone(job.try_admit(self.cpus, self.memory, limited, None))
+                job.unconfirmed_cleanup = True
+            stack.enter_context(current.registration())
+            clock.monotonic.return_value = 1.0
+            checked = []
+
+            def busy(job_id, *, wsl_distro):
+                checked.append((job_id, wsl_distro))
+                clock.monotonic.return_value += 2.1
+                return False
+
+            # Each old client disappears just before a poll. A slow check
+            # for the second must not make us recheck the first forever.
+            for lease in leases:
+                lease.close()
+                self.assertIsNone(current.try_admit(self.cpus, self.memory, self.options, busy))
+                clock.monotonic.return_value += 0.3
+            grant = current.try_admit(self.cpus, self.memory, self.options, busy)
+            self.assertIsNotNone(grant)
+            self.assertEqual((grant.cpus, grant.memory_mib), (2, self.memory - 1024))
+            self.assertCountEqual(checked, [("First", "First"), ("Second", "Second")])
+            self.assertTrue(all(job.path.is_file() for job in old))
+
+    def test_slow_idle_observations_still_require_a_quiet_interval_before_reclamation(self):
+        with ExitStack() as stack:
+            old, lease = self.register(stack, 0)
+            self.admit(old)
+            old.unconfirmed_cleanup = True
+            lease.close()
+            current, _ = self.register(stack, 1)
+            clock = stack.enter_context(patch("newpat.desktop.admission.time", wraps=time))
+            clock.monotonic.return_value = 1.0
+
+            def idle(_job_id):
+                clock.monotonic.return_value += 2.1
+                return True
+
+            self.assertIsNone(current.try_admit(self.cpus, self.memory, self.options, idle))
+            clock.monotonic.return_value += 0.3
+            self.assertIsNone(current.try_admit(self.cpus, self.memory, self.options, idle))
+            self.assertTrue(old.path.exists())
+            clock.monotonic.return_value += 2.0
+            self.assertIsNone(current.try_admit(self.cpus, self.memory, self.options, idle))
+            self.assertFalse(old.path.exists())
+            self.assertEqual(self.admit(current).cpus, self.cpus)
+
+    def test_failed_probe_invalidates_an_earlier_idle_observation(self):
+        with ExitStack() as stack:
+            old, lease = self.register(stack, 0)
+            self.admit(old)
+            old.unconfirmed_cleanup = True
+            lease.close()
+            current, _ = self.register(stack, 1)
+            clock = stack.enter_context(patch("newpat.desktop.admission.time", wraps=time))
+            probe = Mock(side_effect=[True, RuntimeExecutionError("offline"), True, True])
+            attempt = partial(current.try_admit, self.cpus, self.memory, self.options, probe)
+            clock.monotonic.return_value = 1
+            self.assertIsNone(attempt())
+            clock.monotonic.return_value = 4
+            with self.assertRaises(RuntimeExecutionError):
+                attempt()
+            self.assertIsNone(attempt())
+            self.assertTrue(old.path.is_file())
+            clock.monotonic.return_value = 7
+            self.assertIsNone(attempt())
+            self.assertFalse(old.path.exists())
+            self.assertEqual(probe.call_count, 4)
+
+    def test_default_docker_socket_shares_the_installed_queue_but_other_engines_do_not(self):
+        def client(name, **environment):
+            with patch.dict(os.environ, environment, clear=True):
+                return DesktopAdmission({"backend": "native"}, name, home=self.home)
+
+        local = "unix:///var/run/docker.sock"
+        cli = client("cli")
+        installed = client("gui", DOCKER_HOST=local, DOCKER_CONFIG=str(self.home / "installer-config"))
+        with cli.registration(), installed.registration():
+            a, b = self.admit(cli), self.admit(installed)
+            self.assertEqual((a.cpus + b.cpus, a.memory_mib + b.memory_mib), (self.cpus, self.memory))
+        self.assertEqual(cli.directory, client("explicit", DOCKER_CONTEXT="default").directory)
+        self.assertNotEqual(cli.directory, client("other", DOCKER_HOST="unix:///tmp/other.sock").directory)
+        self.assertNotEqual(cli.directory, client("named", DOCKER_CONTEXT="lab").directory)
+        context = self.home / ".docker"
+        context.mkdir()
+        (context / "config.json").write_text('{"currentContext":"lab"}', encoding="utf-8")
+        self.assertNotEqual(cli.directory, client("configured").directory)
+        self.assertEqual(cli.directory, client("override", DOCKER_HOST=local).directory)
+        self.assertEqual(client("named", DOCKER_CONTEXT="lab").directory, client("configured").directory)
+        other = client("other", DOCKER_CONTEXT="lab", DOCKER_CONFIG=str(self.home / "other"))
+        self.assertNotEqual(other.directory, client("configured").directory)
+        (context / "config.json").write_text("{", encoding="utf-8")
+        self.assertNotEqual(cli.directory, client("unresolved").directory)
 
     def test_default_bursts_serve_all_survivors_within_aggregate_capacity(self):
         for count in (3, 5, 13):

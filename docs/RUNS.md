@@ -29,6 +29,8 @@ A workflow has a top-level run record and an `output/workflow/` folder. Its `pla
 
 Check the overall status as well as the step status. A failed or interrupted workflow can contain valid results from earlier steps. A pending step may become `blocked`; an interrupted step may be `cancelled`. When NewPat cannot verify the workflow state, the report identifies the uncertainty. Scientific interpretation requires suitable reference data and review of any quality warnings.
 
+If the last write to `execution.log` fails, the desktop flags the incomplete log separately. Check the experiment status and `log_error` in `run.json`. If NewPat cannot start the stop request, the experiment remains active and you can retry.
+
 Find input validation in `work/input-validation.json`. Single analyses can record quality warnings in `work/scientific-validation.json`; workflows report them under the step's `artifacts.quality_warnings`. [Validation guide](INPUT_VALIDATION.md)
 
 ## Stop an experiment or remove its card
@@ -66,6 +68,8 @@ For new DNP/DNP/SNP and SNP/SNP/SNP runs, compare the [desktop result](GUI.md#se
 
 With **Review loci after calling**, the first experiment stores the producer steps in its plan and the pending analyses under `parameters.calling_review` in `run.json`. The desktop verifies the receipt, the saved draft and the caller output tables on resumption. Keep the experiment in place. **Review loci and continue** opens a second draft with the count tables, family roles and settings. Its `calling_run` identifies the original experiment. Each phase has its own status and outputs.
 
+**New analysis from calling tables** stores the parent experiment and selected module in `calling_source`. Both routes recheck the original count tables when you preview and start the new analysis. For a mixed analysis keep the imported count tables as well as the caller outputs. If the original analysis requires a receipt and lacks an imported table’s SHA-256 digest, start a new experiment and select the table explicitly. For older archives without receipts, the desktop can detect a change since you opened the new draft, but cannot prove who produced the table.
+
 ### Manual exclusions
 
 For each reviewed step, `output/workflow/workflow-state.json` records `locus_reviews` by table ID. Each entry gives the original and retained row counts (`total` and `retained`), excluded coordinates (`loci`), `source_sha256` and `filtered_sha256`. A DNP coordinate includes both positions. When present, `reasons` lists the optional explanations in the same order as `loci`.
@@ -78,7 +82,7 @@ For a CPI, inspect the tables for the reviewed pair or trio together. A locus ma
 
 Check the source that produced the saved run before comparing it with the [currently installed build](DISTRIBUTION.md#identify-an-installed-build). In `run.json`, `source.newpat_version` gives the client version. A source checkout can also provide `source.git.commit` and `source.git.dirty`. Windows and Ubuntu packages can record `source.release.source_git.commit`. Retain the package identity separately when a run lacks commit metadata.
 
-Keep the input and sample order, role assignments, panels, allele frequencies and effective scientific settings. By default `--input-hashes auto` calculates SHA-256 for files up to 16 MiB and stores metadata for larger files. Choose `--input-hashes full` when a byte-level identity check is needed for large BAMs or references. Allow for extra full-file reads.
+Keep the input and sample order, role assignments, panels, allele frequencies and effective scientific settings. By default `--input-hashes auto` calculates SHA-256 for files up to 16 MiB and stores metadata for larger files. The desktop and `workflow analyze` also hash all imported SNP and DNP count tables in the analysis plan, regardless of size. Choose `--input-hashes full` when a byte-level identity check is needed for large BAMs or references. Allow for extra full-file reads.
 
 The engine mounts selected inputs read-only. Keep the source files unchanged until the run finishes. `work/input-mounts.json` maps paths to the names seen by the engine. `work/engine-request.json` or `work/engine-plan.json` describes the request, and `work/engine-compose.json` describes its execution environment. The run record identifies the client (`source.newpat_version`) and engine (`runtime.engine`). The module's effective settings are recorded in `work/effective-scientific-settings.json` and `output/scientific-settings.json`.
 

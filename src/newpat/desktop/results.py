@@ -723,6 +723,8 @@ class ResultsStore:
             "external_active": ("Il runtime segnala un’esecuzione ancora attiva, avviata fuori da questa sessione.", "The runtime reports an active run started outside this session."),
         }
         state["status_note"] = translation(notes[state["status_reason"]], self.language) if state.get("status_reason") in notes else None
+        if isinstance(md.get("log_error"), str) and md["log_error"]:
+            state["log_error"] = md["log_error"]
         source = md.get("source")
         version = recorded_client_version(source)
         reference, tracks = self._igv_sources(ctx)
@@ -805,11 +807,23 @@ class ResultsStore:
     def phase_resources(self, run_id) -> dict:
         return phase_resource_summary(*self._metadata(run_id))
 
-    def get_run(self, run_id) -> dict:
+    def _checked_run(self, run_id):
         context = self._context(run_id)
         record = self._run_record(run_id, context)
         record["integrity_required"] = context["metadata"].get("result_receipt") == 1
-        record["warnings"].extend(self._integrity_warnings(context, record["status"]))
+        context["warnings"].extend(self._integrity_warnings(context, record["status"]))
+        return record, context
+
+    def get_run(self, run_id) -> dict:
+        record, context = self._checked_run(run_id)
+        return self._run_details(record, context)
+
+    def report_snapshot(self, run_id):
+        """Resolve the record and report rows from one freshly checked inventory."""
+        record, context = self._checked_run(run_id)
+        return self._run_details(record, context), self._overview(run_id, context)
+
+    def _run_details(self, record, context):
         # Read applied selections from the engine inventory covered by the local receipt.
         if record["integrity_required"] and not any(w.get("code") == "archive.integrity" for w in record["warnings"]):
             reviews = {step["id"]: step["locus_reviews"] for document, _, _ in context["documents"]
@@ -1131,7 +1145,10 @@ class ResultsStore:
             raise ValueError("Analisi dei risultati non riconosciuta.")
         if marker is not None and marker not in {"DNP", "SNP"}:
             raise ValueError("Marcatore dei risultati non riconosciuto.")
-        context = self._context(run_id)
+        _, context = self._checked_run(run_id)
+        return self._overview(run_id, context, module, marker)
+
+    def _overview(self, run_id, context, module=None, marker=None):
         artifact_index = index_artifacts(context)
         files = self._file_descriptors(run_id, context, artifact_index=artifact_index)
         return build_overview(run_id, context, files, artifact_index, module, marker,

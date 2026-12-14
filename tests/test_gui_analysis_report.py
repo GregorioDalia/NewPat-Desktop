@@ -350,6 +350,36 @@ def test_postnatal_reports_show_exact_log_cpi_and_consistent_interpretation(tmp_
     assert detail["headline"] == short["headline"] and "log₁₀" in detail["explanation"]
 
 
+@pytest.mark.parametrize("language", ["en", "it"])
+@pytest.mark.parametrize(("raw", "log_value", "category"), [
+    ("0", "-350.8661", "unfavorable"), ("0.0", "-350.8661", "unfavorable"), ("Inf", "420.123", "favorable"),
+])
+def test_postnatal_out_of_range_cpi_uses_the_log_without_rewriting_the_original(tmp_path, language, raw, log_value, category):
+    run = make_run(tmp_path, "cpin", marker="SNP")
+    settings, summary = "output/scientific-settings.json", "output/Summary_Postnatal_CPI.txt"
+    write_json(run / settings, {"schema_version": 1, "workflow": "cpin",
+                                "parameters": {"log_cpi_lower": -4, "log_cpi_upper": 4}})
+    table(run / summary, ["Trio", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
+          [["T", raw, log_value, 130, "0.001"]])
+    validation(run, "cpin", {"summary": artifact(run, summary), "settings": artifact(run, settings)})
+    before = (run / summary).read_bytes()
+    store = ResultsStore(tmp_path, language=language)
+    entry, = store.overview("example")["modules"][0]["entries"]
+    assert entry["row"]["CPI"] == raw
+    for data in (entry, entry["summary"]):
+        cpi, logarithm = data["metrics"][:2]
+        assert cpi["raw_value"] == raw and not cpi["available"] and cpi["value"] is None
+        assert logarithm["value"] == log_value and logarithm["available"]
+    case, = report_cases(store, "example")
+    for detailed in (False, True):
+        report = build_report(store, "example", case["id"], detailed=detailed)
+        assert report["outcome_category"] == category and "log₁₀(CPI)" in report["explanation"]
+        displayed = log_value.replace(".", ",") if language == "it" else log_value
+        assert [m["value"] for m in report["facts"]] == [displayed, "130"]
+        assert all(m["value"] != raw for m in report["metrics"])
+    assert (run / summary).read_bytes() == before
+
+
 @pytest.mark.parametrize(("bounds", "estimate", "expected"), [
     ((-4, 4), "4.001", "favorable"), ((-4, 4), "-4.001", "unfavorable"),
     ((-3, -2), "-1", "inconclusive"), ((2, 3), "1", "inconclusive"), ((-3, -2), "0", "inconclusive"),
@@ -504,6 +534,30 @@ def test_legacy_rounded_prenatal_summary_recovers_only_a_decisive_verified_media
     assert build_report(store, "example", case["id"])["outcome_category"] == category
     table(run / curve, ["Iteration", "log_CPI"], [[1, -8], [2, "4.0003"]])
     assert not report_cases(store, "example")
+
+
+def test_legacy_corrupt_curve_does_not_hide_other_families_in_one_summary(tmp_path):
+    run = make_run(tmp_path, "cpi")
+    settings, summary = "output/scientific-settings.json", "output/Summary_FetalFraction_CPI.csv"
+    write_json(run / settings, {"schema_version": 1, "workflow": "cpi",
+                                "parameters": {"log_cpi_lower": -4, "log_cpi_upper": 4}})
+    families = ("alpha", "beta", "gamma")
+    table(run / summary, ["Pair", "Cutoff", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
+          [[name, "Full", 4, 2, 1] for name in families])
+    pairs = []
+    for name in families:
+        curve = f"output/curves/{name}_panel_1.tsv"
+        table(run / curve, ["Iteration", "log_CPI"], [[1, -8], [2, "4.0004"]])
+        descriptor = artifact(run, curve, cutoff="Full", prenatal_support={"median_fetal_reads": 2, "paternal_used_at_median": 1})
+        pairs.append({"pair": name, "native_pair": name, "curves": [descriptor]})
+    validation(run, "cpi", {"summary": artifact(run, summary), "settings": artifact(run, settings), "cpi-pairs": pairs})
+    store = ResultsStore(tmp_path, language="en")
+    first, _, last = report_cases(store, "example")
+    table(run / "output/curves/beta_panel_1.tsv", ["Iteration", "log_CPI"], [[1, -8], [2, "4.0003"]])
+    options = report_case_options(store, "example")
+    assert options["cases"] == [first, last]
+    assert any("beta_panel_1.tsv" in note for note in options["notes"])
+    assert build_report(store, "example", last["id"])["outcome_category"] == "favorable"
 
 
 def test_revised_prenatal_pdf_uses_valid_sites_and_only_the_selected_hom_panel(tmp_path):

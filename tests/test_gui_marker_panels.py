@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from newpat.desktop import marker_panels, references
+from newpat.desktop import marker_panels, plan as desktop_plan, references
 from newpat.desktop.marker_panels import check_marker_selection, marker_catalog
 from newpat.desktop.plan import prepare_analysis
 from newpat.errors import ValidationError
@@ -213,3 +213,117 @@ def test_regional_and_custom_cpi_lists_cannot_mix_assemblies(tmp_path):
               "dnp_cpi_cutoffs": [("Test", cpi)]}
     with pytest.raises(ValidationError, match="Assembly conflict"):
         check_marker_selection(inputs, None, None, "en")
+
+
+@pytest.mark.parametrize("marker", ("DNP", "SNP"))
+def test_duplicate_markers_do_not_hide_a_complete_preset(tmp_path, marker):
+    source = Path(entry(marker, "autosomes", "0.5")["path"])
+    rows = source.read_text().splitlines()
+    path = tmp_path / "markers.tsv"
+    fields = {marker.lower() + "_panel": path}
+    # More rows than any preset, but exactly the same distinct sites.
+    duplicates = [rows[-1], rows[-1].removeprefix("chr")] * 25
+    path.write_text("\n".join(rows + duplicates))
+    assert check_marker_selection(fields, None, None, "en") == "grch37"
+    with pytest.raises(ValidationError, match="Assembly conflict"):
+        check_marker_selection(fields, None, None, "en", custom_assembly="grch38")
+    if marker == "DNP":
+        path.write_text("\n".join(row.replace("\t", " ", 1) for row in rows + duplicates))
+    else:
+        legacy = [row.replace("\t", ":", 1) for row in rows[1:] + duplicates]
+        path.write_text("\n".join(["pos\tref\talt", *legacy]))
+    assert check_marker_selection(fields, None, None, "en") == "grch37"
+    path.write_text("\n".join(rows[:30] + duplicates))
+    assert check_marker_selection(fields, None, None, "en") is None
+
+
+@pytest.mark.parametrize("marker", ("DNP", "SNP"))
+def test_custom_population_frequency_evidence_is_unambiguous_and_active(tmp_path, marker):
+    source = Path(entry(marker, "frequencies", "0.5", "grch38")["path"])
+    header, *rows = source.read_text().splitlines()
+    path = tmp_path / "hg19_to_hg38.tsv"
+    fields = {marker.lower() + "_popfreq": path}
+    path.write_text("\n".join([header, *reversed(rows)]))
+    assert check_marker_selection(fields, None, None, "en") == "grch38"
+    # No active CPI, hence no frequency table in the plan.
+    assert check_marker_selection(fields, None, None, "en", caller=marker.lower()) is None
+    path.write_text("\n".join([header, *rows[:30]]))
+    assert check_marker_selection(fields, None, None, "en") is None
+    labeled = path.rename(tmp_path / "frequencies.hg19.tsv")
+    fields[marker.lower() + "_popfreq"] = labeled
+    with pytest.raises(ValidationError, match="Assembly incompatibili"):
+        check_marker_selection(fields, None, None, "it", custom_assembly="grch38")
+    shutil.copyfile(source, labeled)
+    with pytest.raises(ValidationError, match="Assembly conflict"):
+        check_marker_selection(fields, None, None, "en")
+
+
+def test_historical_assembly_uses_saved_evidence_only_and_ignores_inactive_panels(tmp_path):
+    source = Path(entry("SNP", "autosomes", "0.5")["path"])
+    archived = "C:\\old\\" + "\\".join(source.parts[-5:])
+    draft = {"caller": "snp", "resources": {"SNP": {"panel": archived, "cpin_panel": "older_hg38.txt"},
+                                              "DNP": {"panel": "unused_hg38.txt"}}}
+    assert marker_panels.historical_calling_build(draft, "en") == "grch37"
+    other = tmp_path / "new_file.tsv"
+    shutil.copyfile(source, other)
+    draft["resources"]["SNP"]["panel"] = str(other)
+    assert marker_panels.historical_calling_build(draft, "en") is None
+    draft["detected_panel_assembly"] = "grch38"
+    assert marker_panels.historical_calling_build(draft, "en") == "grch38"
+    draft["fetal_sex"] = {"source": "bam", "panels": {"x": {"path": "sites_GRCh37.tsv"}}}
+    with pytest.raises(ValidationError, match="conflicting assemblies"):
+        marker_panels.historical_calling_build(draft, "en")
+
+
+class MarkerIntegrityTests(GuiFixture):
+    def test_external_frequency_copy_must_match_the_selected_assembly_for_each_cpi(self):
+        for marker in ("DNP", "SNP"):
+            panel = entry(marker, "autosomes", "0.5")["path"]
+            copy = self.root / "custom.tsv"
+            for module in ("cpi", "cpin"):
+                with self.subTest(marker=marker, module=module):
+                    draft = self.draft("tables", **{marker.lower(): [module]})
+                    choices = {"popfreq": str(copy)}
+                    if module == "cpi":
+                        choices["cpi_cutoffs"] = [{"label": "P37", "path": panel}]
+                    else:
+                        choices["cpin_panel"] = panel
+                    draft["resources"][marker] = choices
+                    shutil.copyfile(entry(marker, "frequencies", "0.5", "grch38")["path"], copy)
+                    with self.assertRaisesRegex(ValidationError, "[Aa]ssembly"):
+                        prepare_analysis(draft, self.layout, language="en")
+                    shutil.copyfile(entry(marker, "frequencies", "0.5")["path"], copy)
+                    prepare_analysis(draft, self.layout).assert_inputs_unchanged()
+
+    def test_panel_replaced_while_preparing_preview(self):
+        draft = self.draft("tables", snp=["contamination"])
+        build = desktop_plan.build_analysis_plan
+
+        def replace_and_build(**kwargs):
+            self.snp_panel.write_bytes(self.snp_panel.read_bytes().replace(b"C\tA", b"C\tT"))
+            return build(**kwargs)
+
+        with patch.object(desktop_plan, "build_analysis_plan", side_effect=replace_and_build):
+            with self.assertRaisesRegex(ValidationError, "snp.tsv has changed"):
+                prepare_analysis(draft, self.layout, language="en")
+
+    def test_frequency_changed_after_preview_even_when_file_stats_match(self):
+        draft = self.draft("tables", dnp=["cpi"])
+        prepared = prepare_analysis(draft, self.layout, language="en")
+        self.dnp_freq.write_bytes(self.dnp_freq.read_bytes().replace(b"0.6\t0.4", b"0.7\t0.3"))
+        with patch.object(desktop_plan, "input_stat_snapshot", side_effect=[s for _, s in prepared.evidence]):
+            with self.assertRaisesRegex(ValidationError, "dnp-pop.tsv has changed"):
+                prepared.assert_inputs_unchanged()
+
+    def test_saved_calling_assembly_is_recomputed_without_changing_user_declarations(self):
+        reads = self.file("reads.pileup", "chr1\t2\tC\t2\t.,\tII\tr1,r2\n")
+        draft = self.draft("snp", snp=["contamination"])
+        draft.update(samples=[{"id": "Plasma", "kind": "snp-pileup", "path": str(reads)}],
+                     reference=None, detected_panel_assembly="grch38")
+        draft["resources"]["SNP"]["panel"] = str(self.file("sites_GRCh37.tsv", self.snp_panel.read_text()))
+        for pause in (False, True):
+            with self.subTest(pause=pause):
+                prepared = prepare_analysis({**draft, "review_after_calling": pause}, self.layout)
+                self.assertEqual(prepared.draft["detected_panel_assembly"], "grch37")
+                self.assertNotIn("custom_panel_assembly", prepared.draft)
+                self.assertNotIn("custom_panel_assembly", prepared.preview)

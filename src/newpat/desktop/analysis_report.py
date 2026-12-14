@@ -244,15 +244,13 @@ def _case_reviews(record, step_id, module, entry):
     return reviews
 
 
-def _cases(store, run_id, *, notes=None, record=None):
-    if record is None:
-        record = store.get_run(run_id)
+def _cases(store, run_id, *, notes=None, snapshot=None):
+    record, overview = snapshot if snapshot is not None else store.report_snapshot(run_id)
     failures = [item["message"] for item in record["warnings"] if item.get("code") == "archive.integrity"]
     if failures:
         if notes is not None:
             notes.extend(failures)
         return
-    overview = store.overview(run_id)
     lang = store.language
     for group in overview["modules"]:
         if notes is not None:
@@ -579,8 +577,9 @@ def build_report(store, run_id, case_id, *, detailed=False):
         return _text(lang, it, en)
 
     notes = []
-    record = store.get_run(run_id)
-    selected = next((row for row in _cases(store, run_id, notes=notes, record=record) if row[0]["id"] == case_id), None)
+    snapshot = store.report_snapshot(run_id)
+    record, _ = snapshot
+    selected = next((row for row in _cases(store, run_id, notes=notes, snapshot=snapshot) if row[0]["id"] == case_id), None)
     if selected is None:
         message = t("Seleziona un risultato completato. Aggiorna l’elenco se l’esperimento è cambiato.",
                     "Select a completed result. Refresh the list if the experiment has changed.")
@@ -611,7 +610,7 @@ def _manual_exclusions(record, case, entry, family):
     return list(sites.values())
 
 
-def _build_selected_report(store, run_id, selected, record, *, detailed, postnatal_sites=None):
+def _build_selected_report(store, run_id, selected, record, *, detailed, postnatal_sites=None, table_digests=None):
     lang = store.language
     def t(it, en):
         return _text(lang, it, en)
@@ -633,6 +632,9 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
              "cpi": ("CPI_medianFF", "paternal_used_at_median", "Median_fetal_fraction_percent"),
              "cpin": ("CPI", "Log10_CPI", "N_sites"), "contamination": ("mean_contamination", "informative_sites"),
              "dnp-call": ("assigned", "site_count", "unassigned"), "snp-call": ("assigned", "site_count", "unassigned")}
+    if (case["module"] == "cpin" and not entry["summary"]["metrics"][0]["available"]
+            and entry["summary"]["metrics"][1]["available"]):
+        facts["cpin"] = ("Log10_CPI", "N_sites")
     if not detailed and case["module"] in {"cpi", "cpin"}:
         facts["cpi"] = ("CPI_medianFF", "paternal_used_at_median") if guide_note else ("paternal_used_at_median",)
         if not guide_note:
@@ -694,11 +696,16 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
     files = {item["id"]: item for item in group["files"]}
 
     def read_table(file_id, *, curve=False):
+        descriptor = files[file_id]
         if case["module"] == "cpin":
             budget = postnatal_sites or PostnatalSiteBudget()
-            return budget.read(store, run_id, files[file_id], record["integrity_required"])
-        return store.report_table(run_id, files[file_id], limit=_PREVIEW_ROWS, curve=curve,
-                                  require_digest=record["integrity_required"])
+            table = budget.read(store, run_id, descriptor, record["integrity_required"])
+        else:
+            table = store.report_table(run_id, descriptor, limit=_PREVIEW_ROWS, curve=curve,
+                                       require_digest=record["integrity_required"])
+        if table_digests is not None and descriptor.get("recorded_sha256"):
+            table_digests[descriptor["relative_path"]] = descriptor["recorded_sha256"]
+        return table
 
     try:
         _details(lang, case, entry, result, read_table)

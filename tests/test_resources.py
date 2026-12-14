@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from newpat.desktop.admission import DesktopAdmission
 from newpat.errors import RuntimeExecutionError, ValidationError
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.transport import DockerTransport, WslDockerTransport
@@ -310,6 +311,61 @@ class WslResourcesTests(unittest.TestCase):
         self.idle.side_effect = RuntimeExecutionError("analisi attive")
         with self.assertRaises(RuntimeExecutionError):
             self.manager.apply(preview, confirmed=True, restart_confirmed=True)
+        self.assertEqual(self.config.read_bytes(), self.original)
+
+    def test_restart_checks_reserved_custom_wsl_distro_after_client_crash(self):
+        custom = DesktopAdmission(WslDockerTransport("Research-Only").metadata, "old", home=self.home)
+        with custom.registration():
+            self.assertIsNotNone(custom.try_admit(4, 3905, ExecutionOptions(), None))
+            custom.unconfirmed_cleanup = True
+        self.running.return_value = ("NEWPAT-DESKTOP", "Ubuntu", "RESEARCH-ONLY")
+        preview = self.manager.preview(8192, 4)
+        with (patch.object(self.manager, "_wsl") as execute,
+              patch.object(ResourceManager, "_docker", autospec=True, return_value="newpat-run-old") as docker):
+            with self.assertRaisesRegex(RuntimeExecutionError, "RESEARCH-ONLY"):
+                self.manager.apply(preview, confirmed=True, restart_confirmed=True)
+        self.idle.assert_called_once()
+        self.assertEqual([call.args[0].transport.distro for call in docker.call_args_list], ["RESEARCH-ONLY"])
+        execute.assert_not_called()
+        self.assertEqual(self.config.read_bytes(), self.original)
+        self.assertTrue(custom.path.is_file())
+
+    def test_restart_ignores_stopped_reserved_and_unrelated_wsl_distributions(self):
+        custom = DesktopAdmission(WslDockerTransport("Research-Only").metadata, "old", home=self.home)
+        with custom.registration():
+            self.assertIsNotNone(custom.try_admit(4, 3905, ExecutionOptions(), None))
+            custom.unconfirmed_cleanup = True
+        preview = self.manager.preview(8192, 4)
+        with (patch.object(self.manager, "_wsl") as execute,
+              patch.object(self.manager, "_effective", return_value={"memory_mib": 8192, "cpus": 4}),
+              patch.object(ResourceManager, "_docker") as docker):
+            result = self.manager.apply(preview, confirmed=True, restart_confirmed=True)
+        self.assertEqual(result["status"], "applied")
+        docker.assert_not_called()
+        self.assertEqual(execute.call_args_list[0].args[0], ["--shutdown"])
+
+    def test_restart_blocks_if_the_running_ticket_lacks_its_wsl_identity(self):
+        ticket = DesktopAdmission(WslDockerTransport("Research-Only").metadata, "old", home=self.home)
+        ticket.directory.mkdir(parents=True)
+        ticket.path.write_text('{"state":"running"}', encoding="utf-8")
+        preview = self.manager.preview(8192, 4)
+        with patch.object(self.manager, "_wsl") as execute, self.assertRaises(RuntimeExecutionError):
+            self.manager.apply(preview, confirmed=True, restart_confirmed=True)
+        execute.assert_not_called()
+        self.assertEqual(self.config.read_bytes(), self.original)
+
+    def test_running_wsl_name_is_case_insensitive_for_snapshot_and_edit_guard(self):
+        self.running.return_value = ("NEWPAT-DESKTOP",)
+        resources = {"memory_mib": 3905, "cpus": 4}
+        with patch.object(self.manager, "_effective", return_value=resources) as probe:
+            snapshot = self.manager.snapshot()
+        self.assertTrue(self.manager.wsl_distribution_running())
+        self.assertTrue(snapshot["runtime"]["running"])
+        self.assertEqual(snapshot["runtime"]["effective"], resources)
+        probe.assert_called_once()
+        self.idle.side_effect = RuntimeExecutionError("active")
+        with self.assertRaisesRegex(RuntimeExecutionError, "active"):
+            self.manager.apply(self.manager.preview(8192, 4), confirmed=True)
         self.assertEqual(self.config.read_bytes(), self.original)
 
     def test_snapshot_distinguishes_actual_vm_from_container_cap(self):

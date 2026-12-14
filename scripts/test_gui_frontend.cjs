@@ -888,6 +888,16 @@ async function checkResultReads(app) {
  const failedSave=app.renderActivity();
  check(failedSave.includes('The analysis was interrupted')&&failedSave.includes('could not save the final status')&&
        failedSave.includes('run.json: disk full'),'A failed save and an interruption remain visible together');
+ for(const [language,label] of [['it','registro tecnico è incompleto'],['en','technical log is incomplete']]){
+  env.NewPatI18n.setLanguage(language);
+  const completed={status:'succeeded',log_error:'execution.log (OSError)'};
+  app.state.jobs=[{id:'logs',...completed}];
+  app.state.run={...run,...completed};
+  for(const markup of [app.renderActivity(),app.renderRun()]){
+   check(markup.includes(label)&&markup.includes('execution.log (OSError)')&&
+      !markup.includes(env.NewPatI18n.t('experimentSaveFailed')),'A final log warning is distinct from a status write failure');
+  }
+ }
  app.state.run={...run,status:'failed',error:diagnostic};
  check(app.renderRun().includes('vendor: cpi &lt;file&gt; &amp; max_depth'),'Uncoded legacy diagnostics remain readable');
  Object.assign(app.state,savedArchive);
@@ -956,7 +966,7 @@ async function checkResultReads(app) {
  const reportBoxes=reportChoices.map(item=>({value:item.id,checked:true,focus(){}}));
  element('report-cases').querySelectorAll=()=>reportBoxes;
  handlers['reports.cases']=()=>({cases:reportChoices,notes:['Limite <DNP>']});
- handlers['reports.prepare']=p=>({kind:p.kind,results:p.case_ids.map(id=>({case_id:id}))});
+ handlers['reports.prepare']=p=>({kind:p.kind,verification:'test-selection',results:p.case_ids.map(id=>({case_id:id}))});
  handlers['reports.igv']=()=>({views:{a:{available:true,site:'chr1:105',build:'hg38'},b:{available:false,reason:'Unverified BAM'}}});
  env.NewPatReportIGV={capture:async()=>({image:'data:image/png;base64,IgV',locus:'chr1:100-150'})};
  let reportModel;
@@ -977,6 +987,7 @@ async function checkResultReads(app) {
  await app.action('save-report',reportData);
  check(requests.at(-3).method==='reports.prepare'&&requests.at(-3).params.case_ids.join(',')==='a,b'&&requests.at(-3).params.language==='it'&&
        requests.at(-2).method==='reports.igv'&&requests.at(-1).method==='reports.save'&&requests.at(-1).params.data_base64==='a-b-combined'&&
+       requests.at(-1).params.verification==='test-selection'&&
        reportModel.results[0].igv.site==='chr1:105'&&reportModel.results[1].igv.reason==='Unverified BAM'&&
        reportDialog.innerHTML.includes('report-kind'),'Single-save combined PDF keeps each case and IGV view associated after native cancellation');
  element('report-combined').checked=false;
@@ -989,7 +1000,7 @@ async function checkResultReads(app) {
   if(url!=='../report-pdf')return fetchApi(url,options);
   binarySaveCount++;
   assert.equal(options.headers['Content-Type'],'application/pdf');
-  assert.deepEqual(JSON.parse(atob(options.headers['X-NewPat-Report'])),{run_id:'run-1',language:'it',kind:'summary',selection:'combined'});
+  assert.deepEqual(JSON.parse(atob(options.headers['X-NewPat-Report'])),{run_id:'run-1',language:'it',kind:'summary',selection:'combined',verification:'test-selection'});
   assert.deepEqual(Buffer.from(await options.body.arrayBuffer()),largePdf);
   return {ok:true,json:async()=>({result:{cancelled:true}})};
  };
@@ -1690,7 +1701,7 @@ async function checkResultReads(app) {
    'Pausing is optional when an analysis follows the caller');
  app.onValue({type:'checkbox',checked:true,dataset:{reviewAfterCalling:'true'}});
  check(app.submittedDraft().review_after_calling===true,'The review choice reaches the planning service');
- const continuation={...app.submittedDraft(),name:'Phase 2',caller:'tables',calling_run:run.id,
+ const continuation={...app.submittedDraft(),name:'Phase 2',caller:'tables',calling_run:run.id,custom_panel_assembly:'grch37',
    samples:[{id:'P',kind:'snp-table',path:'/p/counts.txt'}]};
  delete continuation.review_after_calling;
  app.state.view='archive';app.state.runId=run.id;app.state.run=run;
@@ -1700,5 +1711,9 @@ async function checkResultReads(app) {
  check(app.state.view==='new'&&app.state.step===3&&app.state.preview?.preview_id==='continued'&&
    app.submittedDraft().calling_run===run.id&&app.submittedDraft().samples[0].path==='/p/counts.txt'&&
    !app.renderNew().includes('data-review-after-calling'),'Resuming from the archive reviews the count tables without a second caller');
+ for(const key of ['custom','build'])app.onValue({dataset:{panelChoice:key},value:'grch38'});
+ check(app.submittedDraft().custom_panel_assembly==='grch37'&&
+       app.renderNew().includes(env.NewPatI18n.t('callingAssembly'))&&
+       !app.renderNew().includes('id="custom-panel-assembly"'),'A verified calling assembly is visible and cannot be relabelled');
  console.log(JSON.stringify({status:'passed',assertions:checks.length,rpcCalls:requests.length,scope:'Frontend state/RPC/markup; native rendering tested separately'}));
 })().catch(error=>{console.error(error);process.exitCode=1});

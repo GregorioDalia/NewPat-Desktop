@@ -710,9 +710,14 @@ class Workflows:
             branch_analyses = {marker: [] for marker in branch_analyses}
             producers = [s for s in plan["steps"] if s["workflow"] in {"dnp-call", "snp-call"}]
             plan = validate_plan({**plan, "steps": producers})["plan"]
+        # A later analysis can reuse imported counts alongside the caller outputs.
+        # Record their full identity even when automatic hashing skips large alignments.
+        table_ids = {s["id"] for s in plan["samples"] if s["kind"] in {"dnp-table", "snp-table"}}
+        count_files = frozenset(Path(row["original_path"]) for row in mapping if row["sample_id"] in table_ids)
         run_dir = self.layout.new_run_dir("analysis", run_name)
         with self._record_run(
             run_dir, workflow="analysis", inputs=input_files, mounts=mounts,
+            full_hash_inputs=count_files,
             bundled_workflow="workflow-plan-all", parameters={
                 "caller": caller, "analyses": analyses,
                 "analyses_by_marker": branch_analyses,

@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 
-from newpat.errors import RuntimeInterruptedError, ValidationError, run_error_record
+from newpat.errors import DesktopMessageError, RuntimeInterruptedError, ValidationError, run_error_record
 from newpat.experiments.options import MIN_MEMORY_MIB
 from newpat.experiments.progress import ProgressSnapshot
 from newpat.experiments.recovery import cleanup_confirmed, cleanup_targets, reconcile_run
@@ -55,6 +55,7 @@ class Job:
         self.dnp_acquisitions = {}
         self.error: dict[str, str] | None = None
         self.persistence_error = None
+        self.log_error = None
         self.logs = deque(maxlen=250)
         self.log_revision = 0
         self.events = deque(maxlen=5)
@@ -90,6 +91,7 @@ class Job:
                     "error": error.get("message") or error.get("type") or self.persistence_error,
                     "error_code": error.get("code"), "error_filename": error.get("filename"),
                     "persistence_error": self.persistence_error,
+                    "log_error": self.log_error,
                     "dnp_acquisitions": list(self.dnp_acquisitions.values()),
                     "log_revision": self.log_revision, "event_revision": self.event_revision,
                     "events": list(self.events), "sample_count": len(self.sample_labels),
@@ -138,6 +140,7 @@ class Job:
             self.run_dir = Path(outcome.run_dir)
             self.status = outcome.status
             self.persistence_error = getattr(outcome, "persistence_error", None)
+            self.log_error = getattr(outcome, "log_error", None)
             self.error = getattr(outcome, "error", None)
             self._record_dnp_access()
 
@@ -423,11 +426,19 @@ class JobManager:
                 return job.snapshot()
             if job.cancel_event.is_set():
                 return job.snapshot()
+            # Publish the request only after the stop worker has started.
+            # The worker reads the job under this same lock. A failed start
+            # therefore leaves the running job visible and cancellable.
+            try:
+                threading.Thread(target=self._stop_owned, args=(job,),
+                                 name="newpat-stop-" + job.id[:8], daemon=True).start()
+            except (RuntimeError, OSError) as exc:
+                raise DesktopMessageError(
+                    "stop_start_failed", "Impossibile avviare l’arresto dell’esperimento. Riprova."
+                ) from exc
             job.cancel_event.set()
             job.status = "cancel_requested"
             job.log("Annullamento richiesto: attendo l’arresto sicuro e il salvataggio dei risultati disponibili.")
-        threading.Thread(target=self._stop_owned, args=(job,),
-                         name="newpat-stop-" + job.id[:8], daemon=True).start()
         return job.snapshot()
 
     def _stop_owned(self, job: Job) -> None:

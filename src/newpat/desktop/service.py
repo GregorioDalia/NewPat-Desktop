@@ -21,11 +21,13 @@ from newpat.errors import DesktopMessageError, ValidationError
 from newpat.experiments.options import ExecutionOptions, MAX_CPUS, MAX_MEMORY_MIB, MAX_WORKERS, MIN_MEMORY_MIB
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.tracking import read_run_metadata
-from newpat.desktop.calling_review import resume_calling_review
+from newpat.desktop.calling_review import (
+    draft_digest, legacy_count_snapshot, resume_calling_review, verify_imported_counts,
+)
 from newpat.desktop.fetal_interpretation import RATIO_COMBINATIONS
 from newpat.desktop.frequency_review import review_frequencies
 from newpat.desktop.jobs import JobManager
-from newpat.desktop.marker_panels import marker_catalog
+from newpat.desktop.marker_panels import historical_calling_build, marker_catalog
 from newpat.desktop.plan import prepare_analysis
 from newpat.desktop.result_tables import PageIndexCache
 from newpat.paths import ProjectLayout
@@ -205,21 +207,63 @@ class GuiService:
         language = self.ui_get()["language"]
         prepared = prepare_analysis(draft, preferences.effective_layout(self.base_layout), preferences,
                                     language=language, reference_catalog=self.reference_catalog(language))
-        if parent := prepared.draft.get("calling_run"):
-            # A user can close and reopen the review repeatedly. Check the original
-            # receipt again before accepting a new snapshot of the count tables.
-            prior = self.review_calling(parent)
-            sources = {(s["kind"], s["path"]) for s in prior["samples"]}
-            if any((s["kind"], s["path"]) not in sources for s in prepared.draft["samples"]):
-                raise ValidationError("To add other files, start a new analysis from calling tables."
-                                      if language == "en" else
-                                      "Per aggiungere altri file avvia una nuova analisi dalle tabelle di calling.")
+        self._verify_calling_source(prepared)
         token = uuid.uuid4().hex
         with self._lock:
             self._plans[token] = prepared
             while len(self._plans) > 10:
                 self._plans.popitem(last=False)
         return {"preview_id": token, **deepcopy(prepared.preview)}
+
+    def _verify_calling_source(self, prepared):
+        """Check the parent archive again, independently of this preview's file snapshot."""
+        draft = prepared.draft
+        en = prepared.language == "en"
+        invalid = ("Reopen the original experiment to select its verified count tables." if en else
+                   "Riapri l’esperimento originale per selezionare le tabelle di conteggi verificate.")
+        if "calling_source" in draft:
+            origin = draft["calling_source"]
+            if ("calling_run" in draft or not isinstance(origin, dict)
+                    or not isinstance(origin.get("run_id"), str)
+                    or not isinstance(origin.get("module"), str)):
+                raise ValidationError(invalid)
+            prior = self.run_prepare(origin["run_id"], origin["module"], from_calling_tables=True)
+            if origin != prior.get("calling_source"):
+                raise ValidationError(invalid)
+        elif "calling_run" in draft:
+            prior = self.review_calling(draft["calling_run"])
+        else:
+            return
+        build = prior.get("custom_panel_assembly")
+        if build and draft.get("custom_panel_assembly") != build:
+            raise ValidationError("Keep the reference assembly of the original calling experiment." if en else
+                                  "Mantieni l’assembly del riferimento usato per il calling originale.")
+
+        def identity(row):
+            return row["id"], row["kind"], row["path"], row.get("fetal_only", False)
+
+        sources = {identity(s) for s in prior["samples"]}
+        original = prior.get("fetal_sex")
+        if original and not original.get("source"):
+            # The GUI promotes legacy maternal paths into registered, sex-only
+            # table rows when opening an old two- or three-table configuration.
+            for role in ("dnp", "autosomes", "x", "y"):
+                if path := original.get(role):
+                    kind = "snp-table" if role == "y" else "dnp-table"
+                    sources.add((original["id"], kind, path, True))
+        if draft["caller"] != "tables" or any(identity(s) not in sources for s in draft["samples"]):
+            raise ValidationError("To change sample identities or add files, start a new experiment." if en else
+                                  "Per cambiare gli identificativi dei campioni o aggiungere file avvia un nuovo esperimento.")
+        # A regional assignment can otherwise exchange X and autosomes for
+        # the same sample and marker type without changing any sample row.
+        current = draft.get("fetal_sex")
+        if current:
+            if not current.get("source") and not original:
+                raise ValidationError(invalid)
+            if original and (original.get("regional") or not current.get("source")) and any(
+                    original.get(k) != current.get(k) for k in ("id", "dnp", "autosomes", "x", "y")):
+                raise ValidationError(invalid)
+        prepared.assert_inputs_unchanged()
 
     def _review_target(self, preview_id: str, step: str, sample: str):
         with self._lock:
@@ -296,6 +340,7 @@ class GuiService:
             prepared = self._plans.pop(preview_id, None)
         if prepared is None:
             raise DesktopMessageError("preview_expired", "Il riepilogo non è più disponibile. Verificare di nuovo l’esperimento.")
+        self._verify_calling_source(prepared)
         return self.jobs.start(prepared)
 
     def _derived_name(self, base, module=None):
@@ -327,6 +372,8 @@ class GuiService:
             draft.pop("locus_reviews", None)  # A new analysis starts with the original tables.
             draft.pop("locus_review_families", None)
             draft.pop("calling_run", None)
+            draft.pop("calling_source", None)
+            draft.pop("detected_panel_assembly", None)
             if "scientific_settings" in draft:
                 draft["scientific_settings"] = normalize_config(draft["scientific_settings"])
             draft["name"] = self._derived_name(draft.get("name", run_id))
@@ -427,11 +474,11 @@ class GuiService:
             raise ValidationError("Scegliere un modulo disponibile per le tabelle di conteggi.")
         store = self._results()
         run, metadata = store.get_run(run_id), store.metadata(run_id)
-        if from_calling_tables:
+        linked = from_calling_tables or (run.get("integrity_required") and module != "fetal-sex")
+        if linked:
             failure = next((w for w in run.get("warnings", []) if w.get("code") == "archive.integrity"), None)
             if failure:
                 raise ValidationError(failure["message"])
-        parameters = metadata.get("parameters", {})
         source = run.get("draft")
         if not isinstance(source, dict):
             try:
@@ -439,11 +486,34 @@ class GuiService:
             except (KeyError, TypeError, ValueError):
                 source = {}
         source = deepcopy(source)
+        draft = self._module_draft(store, run_id, run, metadata, source, module, from_calling_tables)
+        if draft["caller"] == "tables" and linked:
+            build = historical_calling_build(source, self.ui_get()["language"])
+            if build:
+                draft["custom_panel_assembly"] = build
+            draft["calling_source"] = {"run_id": run_id, "module": module,
+                                       "identity": metadata.get("run_id"), "assembly": build}
+            if not run.get("integrity_required"):
+                draft["calling_source"]["snapshot"] = legacy_count_snapshot(store, draft)
+        return draft
+
+    def _module_draft(self, store, run_id, run, metadata, source, module, from_calling_tables):
+        parameters = metadata.get("parameters", {})
         previous_fetal = source.get("fetal_sex") or {}
         recorded_fetal = parameters.get("fetal_sex") or {}
-        if module == "fetal-sex" and (previous_fetal or recorded_fetal):
+        fetal = previous_fetal or (self._recorded_fetal_inputs(recorded_fetal) if recorded_fetal else {})
+        checked = (metadata.get("workflow") == "analysis" and run.get("integrity_required")
+                   and (from_calling_tables or module != "fetal-sex"))
+        if checked:
+            pending = parameters.get("calling_review")
+            if pending and pending.get("draft_sha256") != draft_digest(source):
+                raise ValidationError("Reopen the original calling draft." if self.ui_get()["language"] == "en"
+                                      else "Riapri la configurazione originale del calling.")
+            source["samples"] = verify_imported_counts(
+                store, metadata, source.get("samples", []),
+                fetal if module == "fetal-sex" else None, self.ui_get()["language"])
+        if module == "fetal-sex" and fetal:
             settings = source.get("scientific_settings", parameters.get("scientific_settings_effective", {}))
-            fetal = previous_fetal or self._recorded_fetal_inputs(recorded_fetal)
             draft = {"name": self._derived_name(run.get("name") or run_id, module),
                      "caller": "tables", "samples": [], "fetal_sex": fetal,
                      "scientific_settings": effective_config(normalize_config(settings)),
@@ -451,7 +521,7 @@ class GuiService:
             if from_calling_tables and fetal.get("source") == "bam":
                 plan = parameters.get("plan", {})
                 sex_step = next((s for s in plan.get("steps", []) if s["workflow"] == "fetal-sex"), {})
-                roles = sex_step.get("inputs", {})
+                roles = sex_step.get("inputs") or parameters.get("calling_review", {}).get("maternal_tables", {})
                 successful = {s["id"] for s in run.get("steps", []) if s["status"] == "succeeded"}
                 producers = {ref["step"] for ref in roles.values() if isinstance(ref, dict)}
                 mother = fetal["id"]
@@ -534,7 +604,8 @@ class GuiService:
             if key in samples and Path(samples[key]["path"]) != path:
                 raise ValidationError("Conteggi ambigui per un campione. Selezionare esplicitamente i file in un nuovo esperimento.")
             recorded = evidence.get(path, {})
-            store.verify_count_table(path, recorded.get("sha256"), recorded.get("size_bytes"))
+            if not checked:
+                store.verify_count_table(path, recorded.get("sha256"), recorded.get("size_bytes"))
             samples[key] = {"id": identifier, "path": str(path), "kind": row["kind"]}
         if module == "fetal-sex":
             settings = source.get("scientific_settings", parameters.get("scientific_settings_effective", {}))

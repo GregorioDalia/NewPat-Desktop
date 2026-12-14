@@ -120,6 +120,77 @@ class CallingReviewTests(GuiRuntimeFixture):
                 preview = self.service().plan_preview(resumed)
                 self.assertCountEqual([s["workflow"] for s in preview["steps"]], ["cpi", "fetal-sex"])
 
+                service = self.service()
+                separate = service.run_prepare(root.name, "fetal-sex", from_calling_tables=True)
+                for role in ("id", "autosomes", "x", "y"):
+                    self.assertEqual(separate["fetal_sex"][role], sex[role])
+                only_sex = service.plan_preview(separate)
+                self.assertEqual([step["workflow"] for step in only_sex["steps"]], ["fetal-sex"])
+
+    def test_linked_counts_rechecked_between_open_preview_and_launch(self):
+        for caller in ("dnp", "snp"):
+            with self.subTest(caller=caller):
+                root = self.stage(self.draft(caller, **{caller: ["cpi"]}))
+                service = self.service()
+                alternate = service.run_prepare(root.name, "cpi", from_calling_tables=True)
+                table = Path(next(s["path"] for s in alternate["samples"] if s["id"] == "Plasma"))
+                original = table.read_bytes()
+                replacement = original.replace(b"50\t50", b"51\t49")
+                self.assertNotEqual(original, replacement)
+                table.write_bytes(replacement)
+                with self.assertRaises((ValidationError, ValueError)):
+                    service.plan_preview(alternate)
+                table.write_bytes(original)
+                preview = service.plan_preview(alternate)
+                # Change the parent archive without touching any input of the child.
+                gui = root / "gui.json"
+                gui.write_bytes(gui.read_bytes().replace(b"Prenatal", b"Altered"))
+                with patch.object(service.jobs, "start") as launch:
+                    with self.assertRaises((ValidationError, ValueError)):
+                        service.analysis_start(preview["preview_id"])
+                    launch.assert_not_called()
+
+    def test_linked_tables_cannot_exchange_biological_identities(self):
+        root = self.stage(self.draft("dnp", ["cpi"]))
+        service = self.service()
+        for draft in (service.review_calling(root.name),
+                      service.run_prepare(root.name, "cpi", from_calling_tables=True)):
+            first, second = draft["samples"][:2]
+            first["id"], second["id"] = second["id"], first["id"]
+            with self.assertRaisesRegex(ValidationError, "identificativi|identities"):
+                service.plan_preview(draft)
+
+    def test_detected_build_survives_both_routes_even_after_original_files_are_removed(self):
+        draft = self.draft("dnp", ["contamination"])
+        alignment = create_alignment_fixture(self.root / "sample", chromosomes=("chr1",))
+        bam = alignment["tracks"][0]["path"]
+        draft["samples"] = [{"kind": "bam", "id": "Mother", "path": bam}]
+        draft["reference"] = alignment["reference"]["fasta"]
+        panel = self.file("list_GRCh37.tsv", self.dnp_panel.read_text())
+        other = self.file("list_GRCh38.tsv", self.dnp_panel.read_text())
+        draft["resources"]["DNP"] = {"panel": str(panel)}
+        with patch.dict(references._PRIMARY, grch37=(1000,) + references._PRIMARY["grch37"][1:]):
+            root = self.stage(draft)
+        Path(bam).unlink()
+        Path(draft["reference"]).unlink()
+        service = self.service()
+        for resumed in (service.review_calling(root.name),
+                        service.run_prepare(root.name, "contamination", from_calling_tables=True)):
+            self.assertEqual(resumed["custom_panel_assembly"], "grch37")
+            self.assertEqual(service.plan_preview(resumed)["custom_panel_assembly"], "grch37")
+            resource = resumed["resources"]["DNP"]
+            resource["contamination_panel"] = str(other)
+            with self.assertRaises(ValidationError):
+                service.plan_preview(resumed)
+            resource["contamination_panel"] = str(self.dnp_panel)
+            for changed in ("grch38", None):
+                if changed:
+                    resumed["custom_panel_assembly"] = changed
+                else:
+                    resumed.pop("custom_panel_assembly")
+                with self.assertRaises(ValidationError):
+                    service.plan_preview(resumed)
+
     def test_changed_draft_or_caller_output_blocks_resumption(self):
         root = self.stage(self.draft("dnp", ["cpi"]))
         gui = root / "gui.json"

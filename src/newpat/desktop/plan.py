@@ -16,7 +16,7 @@ from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.tracking import input_stat_snapshot
 from newpat.desktop.calling_review import draft_digest
 from newpat.desktop.igv import LocalIGV
-from newpat.desktop.marker_panels import check_marker_selection
+from newpat.desktop.marker_panels import check_marker_selection, marker_digest
 from newpat.desktop.references import identify_assembly, indexed_reference_identity, reference_files
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences
@@ -26,9 +26,10 @@ from newpat_scientific.locus_review import cpi_loci, filter_counts, imported_tab
 from newpat_scientific.panels import read_dnp_list, read_snp_positions
 from newpat_scientific.plan import validate_plan
 
-_DRAFT_FIELDS = {"review_after_calling", "calling_run", "name", "caller", "samples", "branches", "reference", "resources",
-                 "dnp_frequency_acknowledgement", "custom_panel_assembly",
-                 "families", "fetal_sex", "locus_reviews", "locus_review_families", "scientific_settings", "execution", "reference_id", "reference_genome"}
+_DRAFT_FIELDS = {"review_after_calling", "calling_run", "calling_source", "name", "caller", "samples", "branches",
+                 "reference", "resources", "dnp_frequency_acknowledgement", "custom_panel_assembly",
+                 "detected_panel_assembly", "families", "fetal_sex", "locus_reviews", "locus_review_families",
+                 "scientific_settings", "execution", "reference_id", "reference_genome"}
 _RESOURCE_FIELDS = {"panel", "popfreq", "contamination_panel", "cpi_cutoffs", "cpin_panel"}
 _KINDS = {"bam": "samples", "snp-pileup": "pileups", "dnp-table": "dnp_tables",
           "snp-table": "snp_tables"}
@@ -74,7 +75,18 @@ class PreparedAnalysis:
     execution: ExecutionOptions
     preview: dict
     evidence: tuple[tuple[Path, dict[str, int]], ...]
+    marker_digests: dict[Path, str]
     language: str = "it"
+
+    def _input_changed(self, path: Path) -> InputValidationError:
+        message = (f"The file {path.name} has changed. Review it before retrying." if self.language == "en"
+                   else f"Il file {path.name} è cambiato. Controllalo prima di riprovare.")
+        return InputValidationError("input_changed", message, filename=path.name)
+
+    def assert_panels_unchanged(self) -> None:
+        for path, digest in self.marker_digests.items():
+            if marker_digest(path, self.language) != digest:
+                raise self._input_changed(path)
 
     def assert_inputs_unchanged(self) -> None:
         for path, expected in self.evidence:
@@ -86,10 +98,8 @@ class PreparedAnalysis:
                            else f"Input non disponibile. Controlla il file {filename}.")
                 raise InputValidationError("input_unavailable", message, filename=filename) from exc
             if current != expected:
-                filename = path.name
-                message = (f"The file {filename} has changed. Review it before retrying." if self.language == "en"
-                           else f"Il file {filename} è cambiato. Controllalo prima di riprovare.")
-                raise InputValidationError("input_changed", message, filename=filename)
+                raise self._input_changed(path)
+        self.assert_panels_unchanged()
 
 
 def _check_named_reference(entry, inputs, caller, language, panel_build=None):
@@ -273,6 +283,7 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
     # A reopened draft can carry a historical label. Only the selected local
     # entry can establish the identity of the FASTA for this new experiment.
     draft.pop("reference_genome", None)
+    draft.pop("detected_panel_assembly", None)
     reference_id = draft.pop("reference_id", None)
     if reference_id is not None:
         if not inputs["samples"] or reference_catalog is None:
@@ -312,9 +323,11 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
     if draft.get("fetal_sex") is not None:
         inputs["fetal_sex"] = _fetal_inputs(draft["fetal_sex"], language, inputs, registered)
         draft["fetal_sex"]["id"] = inputs["fetal_sex"][0]
+    marker_digests = {}
     panel_build = check_marker_selection(inputs, draft.get("reference_genome"),
                                          draft.get("dnp_frequency_acknowledgement"), language,
-                                         custom_assembly=draft.get("custom_panel_assembly"), caller=caller)
+                                         custom_assembly=draft.get("custom_panel_assembly"), caller=caller,
+                                         digests=marker_digests)
     settings = deepcopy(preferences.scientific_settings)
     for module, values in normalize_config(draft.get("scientific_settings", {})).items():
         settings.setdefault(module, {}).update(values)
@@ -343,6 +356,12 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
     # Store the actual reviewed values, never preferences that can later change.
     normalized_draft = {**draft, "name": name, "scientific_settings": effective_config(settings),
                         "execution": execution.as_dict()}
+    # Keep the effective assembly for subsequent use of these counts, separately
+    # from any user declaration. A fresh calling draft always recomputes it.
+    if caller != "tables":
+        build = panel_build or (reference or {}).get("build")
+        if build in ("grch37", "grch38"):
+            normalized_draft["detected_panel_assembly"] = build
     evidence = tuple((path, input_stat_snapshot(path.stat())) for path in files)
     if any(path in initial_reference and initial_reference[path] != stamp for path, stamp in evidence):
         raise ValidationError("The reference changed during verification." if language == "en" else
@@ -378,4 +397,9 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
         preview["after_review"] = [s["workflow"] for s in deferred]
         preview["steps"] = [s for s in preview["steps"] if s["workflow"] in {"dnp-call", "snp-call"}]
         preview["reviewable_tables"] = []
-    return PreparedAnalysis(normalized_draft, inputs, layout, settings, execution, preview, evidence, language)
+    prepared = PreparedAnalysis(normalized_draft, inputs, layout, settings, execution, preview, evidence,
+                                marker_digests, language)
+    # Marker recognition occurs before sample validation. Pin the bytes of
+    # that check even if a replacement kept the same size and timestamp.
+    prepared.assert_panels_unchanged()
+    return prepared

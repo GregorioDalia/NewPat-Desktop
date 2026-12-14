@@ -9,6 +9,7 @@ from newpat.desktop.analysis_report import report_case_options
 from newpat.desktop.report_bundle import build_bundle
 from newpat.desktop.results import ResultsStore
 from newpat.errors import ValidationError
+from newpat.experiments.result_receipts import receipt_database, record_receipt
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
 from test_gui_results import artifact, make_run, table, validation, write_json
@@ -56,6 +57,11 @@ def test_report_rechecks_the_completed_inventory(tmp_path, damage):
         if damage == "substituted":
             validation(run, "contamination", {"summary": artifact(run, summary), "sites": artifact(run, details)})
     assert any(w["code"] == "archive.integrity" for w in store.get_run("example")["warnings"])
+    overview = store.overview("example")
+    group, = overview["modules"]
+    assert group["entries"] == [] and group["files"]
+    assert any("original files" in message for message in group["warnings"])
+    assert any(w["code"] == "archive.integrity" for w in overview["warnings"])
     options = report_case_options(store, "example")
     assert options["cases"] == [] and any("Report blocked" in m for m in options["notes"])
     with pytest.raises(ValidationError, match="rerun"):
@@ -72,6 +78,35 @@ def test_copied_archive_uses_original_receipt_and_reports_missing_receipt_elsewh
     assert not report_case_options(foreign, target.name)["cases"]
 
 
+def test_overview_rechecks_receipt_even_if_summary_and_inventory_were_replaced_together(tmp_path):
+    run = make_run(tmp_path / "runs", "cpin", marker="SNP")
+    settings, summary = "output/scientific-settings.json", "output/Summary_Postnatal_CPI.txt"
+    write_json(run / settings, {"schema_version": 1, "workflow": "cpin",
+                                "parameters": {"log_cpi_lower": -4, "log_cpi_upper": 4}})
+
+    def replace_results(value, log_value):
+        table(run / summary, ["Trio", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
+              [["family", value, log_value, 130, "0.001"]])
+        validation(run, "cpin", {"summary": artifact(run, summary), "settings": artifact(run, settings)})
+
+    replace_results("0.000001", "-6")
+    metadata = json.loads((run / "run.json").read_bytes())
+    metadata.update(result_receipt=1, run_id="sealed-CPIN")
+    write_json(run / "run.json", metadata)
+    record_receipt(receipt_database(tmp_path), run, metadata)
+    store = ResultsStore(run.parent, language="en", data_dir=tmp_path)
+    entry, = store.overview("example")["modules"][0]["entries"]
+    assert entry["summary"]["conclusion"]["category"] == "unfavorable"
+    replace_results("1000000", "6")
+    overview = store.overview("example", "cpin", "SNP")
+    group, = overview["modules"]
+    assert not group["entries"] and group["warnings"]
+    assert summary in {item["relative_path"] for item in group["files"]}
+    assert "conclusion" not in json.dumps(overview) and "guide_band" not in json.dumps(overview)
+    replace_results("0.000001", "-6")
+    assert store.overview("example")["modules"][0]["entries"] == [entry]
+
+
 def test_active_run_waits_for_receipt_before_reporting(tmp_path):
     run, store, _, _ = sealed_run(tmp_path)
     store.receipts.unlink()
@@ -80,7 +115,26 @@ def test_active_run_waits_for_receipt_before_reporting(tmp_path):
     write_json(run / "run.json", metadata)
     warning, = [item for item in store.get_run("example")["warnings"] if item["code"] == "archive.integrity"]
     assert warning["pending"] and "final result verification" in warning["message"]
+    overview = store.overview("example")
+    group, = overview["modules"]
+    assert not group["entries"] and group["files"] and warning in overview["warnings"]
     assert not report_case_options(store, "example")["cases"]
+
+
+def test_valid_receipt_does_not_authorize_an_unlisted_summary(tmp_path):
+    run = make_run(tmp_path / "runs", "contamination")
+    detail, summary = "output/contamination_one.txt", "output/contamination_summary.txt"
+    table(run / detail, ["chr", "pos", "contamination"], [["chr1", "10", "0.025"]])
+    validation(run, "contamination", {"sites": artifact(run, detail)})
+    metadata = json.loads((run / "run.json").read_bytes())
+    metadata.update(result_receipt=1, run_id="sealed-without-summary")
+    write_json(run / "run.json", metadata)
+    record_receipt(receipt_database(tmp_path), run, metadata)
+    table(run / summary, ["individuo", "informative_sites", "mean_contamination"], [["one", "2", "0.555"]])
+    store = ResultsStore(run.parent, language="en", data_dir=tmp_path)
+    group, = store.overview("example")["modules"]
+    assert not group["entries"] and any("verified inventory" in warning for warning in group["warnings"])
+    assert summary in {item["relative_path"] for item in group["files"]}
 
 
 def test_caller_counts_respect_existing_archive_digest_on_every_view(tmp_path):

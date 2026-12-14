@@ -21,6 +21,7 @@ from newpat.branding import PRODUCT_NAME
 from newpat.errors import DesktopMessageError, ValidationError
 from .host import native_host
 from .reference_downloads import ReferenceDownloads
+from .report_bundle import PreparedReports
 from .server import DesktopServer, MAX_RPC_BYTES
 from .service import GuiService
 
@@ -41,6 +42,7 @@ class DesktopApplication:
     def __init__(self, layout=None, *, host=None, service=None, assets=None):
         self.host = host or native_host()
         self.service = service or GuiService(layout)
+        self._prepared_reports = PreparedReports()
         self.server = DesktopServer(self.call, assets=assets, pdf_export=self.save_report_stream)
         self.reference_downloads = ReferenceDownloads(lambda language: self.service.reference_catalog(language))
 
@@ -145,7 +147,7 @@ class DesktopApplication:
             raise ValidationError("Unknown report format.")
         store = self.service._results()
         ids = selected_ids(params, store.language == "en")
-        bundle = build_bundle(store, params["run_id"], ids, kind)
+        bundle = build_bundle(store, params["run_id"], ids, kind, prepared=self._prepared_reports)
         return bundle if "case_ids" in params or kind == "combined" else bundle["results"][0]
 
     def report_igv(self, params):
@@ -204,12 +206,10 @@ class DesktopApplication:
         if destination.is_relative_to(run) or destination.is_relative_to(store.root):
             raise ValidationError("Save the report outside the experiment archive." if english else
                                   "Salva il rapporto fuori dall’archivio degli esperimenti.")
-        for warning in store.get_run(run_id)["warnings"]:
-            if warning.get("code") == "archive.integrity":
-                raise ValidationError(warning["message"])
         with _export_destination(destination) as temporary:
             with temporary.open("wb") as output:
                 shutil.copyfileobj(stream, output, length=256 * 1024)
+            self._prepared_reports.verify(store, params)
         return {"path": str(destination), "name": destination.name}
 
     def save_examples(self, params):

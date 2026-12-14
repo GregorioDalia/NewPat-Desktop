@@ -5,16 +5,16 @@ A panel cutoff is a property of the supplied list, not a read threshold.
 """
 from __future__ import annotations
 
+import csv
 from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
 import re
 
-from newpat.errors import ValidationError
+from newpat.errors import InputValidationError, ValidationError
 from newpat_scientific.chromosomes import prefix_alias
-from newpat_scientific.files import input_text
-from newpat_scientific.panels import read_position_panel
+from newpat_scientific.files import input_text, locus_key
 
 
 _ROOT = Path(__file__).resolve().with_name("panel_data")
@@ -66,11 +66,85 @@ def _filename_build(path):
     return tokens.pop() if len(tokens) == 1 else None
 
 
-def _coordinates(path, marker):
-    records = read_position_panel(path, marker)
-    if marker == "SNP":
-        return frozenset((prefix_alias(r.chromosome), r.position) for r in records)
-    return frozenset((prefix_alias(r.chromosome), r.pos1, r.pos2) for r in records)
+def historical_calling_build(draft, language):
+    """Recover only saved evidence. Never re-open paths from an older calling run."""
+    def obj(value):
+        return value if isinstance(value, dict) else {}
+
+    reference = obj(draft.get("reference_genome"))
+    builds = {value for value in (draft.get("custom_panel_assembly"), draft.get("detected_panel_assembly"),
+                                  reference.get("build")) if isinstance(value, str) and value in _BUILDS}
+    resources = obj(draft.get("resources"))
+    paths = [obj(resources.get(marker)).get("panel") for marker in ("DNP", "SNP")
+             if draft.get("caller") in (marker.lower(), "both")]
+    fetal = obj(draft.get("fetal_sex"))
+    if fetal.get("source") == "bam":
+        paths.extend(obj(obj(fetal.get("panels")).get(role)).get("path") for role in ("x", "y"))
+    # The application can have moved since the experiment was created.
+    packaged = {Path(row["path"]).parts[-5:]: row["build"] for row in marker_catalog()}
+    for raw in paths:
+        if isinstance(raw, str) and raw:
+            path = Path(raw.replace("\\", "/"))
+            build = packaged.get(path.parts[-5:]) or _filename_build(path)
+            if build:
+                builds.add(build)
+    if len(builds) > 1:
+        raise ValidationError("The original calling experiment records conflicting assemblies." if language == "en"
+                              else "L’esperimento di calling originale indica assembly incompatibili.")
+    return next(iter(builds), None)
+
+
+def marker_digest(path, language):
+    """Fingerprint a selected panel or frequency table without retaining its bytes."""
+    try:
+        if path.is_file():
+            with path.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        pass
+    if path.is_relative_to(_ROOT):
+        raise ValidationError(f"The bundled file {path.name} is missing or has changed." if language == "en" else
+                              f"Il file predefinito {path.name} manca o è stato modificato.")
+    raise InputValidationError("input_unavailable",
+                               f"Input unavailable. Check the file {path.name}." if language == "en" else
+                               f"Input non disponibile. Controlla il file {path.name}.", filename=path.name)
+
+
+def _coordinates(path, marker, *, limit=None, calling=False):
+    """Project coordinates only. Format, alleles and duplicate conflicts are checked by the plan."""
+    sites = set()
+    keys = ("chr", "pos") if marker == "SNP" else ("chr", "pos1", "pos2")
+    columns = range(len(keys))
+    legacy = None
+    with input_text(path) as stream:
+        lines = (line for line in stream if line.strip())
+        # DNPcall allows arbitrary whitespace, including tabs mixed with spaces.
+        rows = ((line.split() for line in lines) if calling and marker == "DNP" else
+                csv.reader(lines, delimiter="\t", strict=True))
+        for number, row in enumerate(rows, 1):
+            if len(row) == 1:
+                row = row[0].split()
+            if number == 1:
+                names = [re.sub(r"[^a-z0-9]", "", field.lower()) for field in row]
+                if all(key in names for key in keys):
+                    columns = [names.index(key) for key in keys]
+                    continue
+                if marker == "SNP" and len(row) == 3:
+                    if set(names) == {"pos", "ref", "alt"}:
+                        legacy = names.index("pos")
+                        continue
+                    if ":" in row[0]:
+                        legacy = 0
+            if legacy is not None:
+                chrom, pos = row[legacy].rsplit(":", 1)
+                fields = {"chr": chrom, "pos": pos}
+            else:
+                fields = {key: row[index] for key, index in zip(keys, columns, strict=True)}
+            chrom, *positions = locus_key(fields, path, number, marker)
+            sites.add((prefix_alias(chrom), *positions))
+            if limit is not None and len(sites) > limit:
+                return None
+    return frozenset(sites)
 
 
 @lru_cache(maxsize=24)
@@ -80,34 +154,31 @@ def _preset_coordinates(path, marker, digest):
     return _coordinates(path, marker)
 
 
-def _coordinate_build(path, marker, catalog):
+def _coordinate_build(path, marker, catalog, digest, key):
     """Recognize only a complete, assembly-specific catalog list, never a subset."""
+    copies = {row["build"] for row in catalog if row["marker"] == marker and row["sha256"] == digest}
+    if copies:
+        return copies.pop() if len(copies) == 1 else None
     candidates = [row for row in catalog if row["marker"] == marker and "loci" in row]
-    if not candidates or not path.is_file():
+    if not candidates:
         return None
-    limit = max(row["loci"] for row in candidates) + 1  # optional header
     try:
-        # Keep the additional work bounded even for whole-genome lists.
-        count = 0
-        with input_text(path) as stream:
-            for line in stream:
-                if line.strip():
-                    count += 1
-                    if count > limit:
-                        return None
-        candidates = [row for row in candidates if row["loci"] in (count, count - 1)]
-        if not candidates:
+        # Bound by distinct sites, not lines. Identical duplicates and aliases
+        # accepted by the ordinary validators do not change a list's assembly.
+        sites = _coordinates(path, marker, limit=max(row["loci"] for row in candidates),
+                             calling=key in {"panel", "x", "y"})
+        if not sites:
             return None
-        sites = _coordinates(path, marker)
         matches = {row["build"] for row in candidates if len(sites) == row["loci"] and
                    _preset_coordinates(Path(row["path"]), marker, row["sha256"]) == sites}
-    except (OSError, ValidationError):
+    except (OSError, ValidationError, ValueError, IndexError):
         # The ordinary input validator reports missing or malformed files.
         return None
     return matches.pop() if len(matches) == 1 else None
 
 
-def check_marker_selection(inputs, reference, acknowledgement, language, *, custom_assembly=None, caller=None):
+def check_marker_selection(inputs, reference, acknowledgement, language, *, custom_assembly=None, caller=None,
+                           digests=None):
     """Compare explicit user declarations with recognizable lists and the selected FASTA."""
     en = language == "en"
     if custom_assembly is not None and (not isinstance(custom_assembly, str) or custom_assembly not in _BUILDS):
@@ -117,13 +188,17 @@ def check_marker_selection(inputs, reference, acknowledgement, language, *, cust
     panel_cutoffs = {}
     frequency_cutoffs = {}
     inspected = set()
+    fingerprints = {}
     for marker, key, path in _selections(inputs, caller):
         if path is None:
             continue
+        if path not in fingerprints:
+            fingerprints[path] = marker_digest(path, language)
         if not path.is_relative_to(_ROOT):
-            if key != "popfreq" and marker in ("DNP", "SNP") and (marker, path) not in inspected:
+            if marker in ("DNP", "SNP") and (marker, path) not in inspected:
                 inspected.add((marker, path))
-                builds.update(filter(None, (_filename_build(path), _coordinate_build(path, marker, catalog.values()))))
+                content_build = _coordinate_build(path, marker, catalog.values(), fingerprints[path], key)
+                builds.update(filter(None, (_filename_build(path), content_build)))
                 if len(builds) > 1:
                     raise ValidationError(
                         f"Assembly conflict for {path.name}. Check its filename, coordinates and declared assembly."
@@ -134,11 +209,7 @@ def check_marker_selection(inputs, reference, acknowledgement, language, *, cust
         if not row or row["marker"] != marker or row["role"] != role:
             raise ValidationError(f"Check the selected {marker} file: {path.name}." if en else
                                   f"Verifica il file selezionato per {marker}: {path.name}.")
-        try:
-            valid = hashlib.sha256(path.read_bytes()).hexdigest() == row["sha256"]
-        except OSError:
-            valid = False
-        if not valid:
+        if fingerprints[path] != row["sha256"]:
             raise ValidationError(f"The bundled file {path.name} is missing or has changed." if en else
                                   f"Il file predefinito {path.name} manca o è stato modificato.")
         builds.add(row["build"])
@@ -154,11 +225,13 @@ def check_marker_selection(inputs, reference, acknowledgement, language, *, cust
         if panel_cutoffs.get(marker, set()) - {cutoff}:
             raise ValidationError(f"Choose {marker} frequencies matching the autosomal panel cutoff." if en else
                                   f"Scegli le frequenze {marker} del cutoff del pannello autosomico.")
+    if digests is not None:
+        digests.update(fingerprints)
     if not builds:
         return None
     if len(builds) > 1:
-        raise ValidationError("Use the same assembly for all marker lists and bundled frequencies." if en else
-                              "Usa lo stesso assembly per tutte le liste e le frequenze predefinite.")
+        raise ValidationError("Use the same assembly for all marker lists and population frequencies." if en else
+                              "Usa lo stesso assembly per tutte le liste e le frequenze di popolazione.")
     build = builds.pop()
     if reference and reference["build"] not in ("custom", build):
         expected = _BUILDS[build]

@@ -3,10 +3,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
-import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import subprocess
 import time
@@ -18,7 +16,12 @@ from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import WslDockerTransport
 from newpat.preferences import settings_file_lock
 from newpat.processes import background_process_options
-from newpat.resources import ResourceLockBusy, ResourceManager, fixed_execution_budget, resource_file_lock
+from newpat.resources import (
+    ResourceLockBusy, ResourceManager, admission_directory, fixed_execution_budget, resource_file_lock,
+)
+
+
+_ORPHAN_INTERVAL = 2.0
 
 
 @dataclass(frozen=True)
@@ -88,24 +91,14 @@ def _allocate(cpus, memory, requested, running, pending, waiting=()):
 
 class DesktopAdmission:
     def __init__(self, runtime, job_id, *, home=None):
-        backend = runtime["backend"]
-        self.wsl_distro = None
-        if backend == "wsl":
-            # WSL2 distributions share the user's utility VM, but each has
-            # its own Docker daemon for checking abandoned containers.
-            target = [backend, "shared-vm"]
-            self.wsl_distro = runtime["wsl_distro"]
-        elif backend == "lima":
-            target = [backend, str(Path(runtime["lima_home"]).resolve()), runtime["lima_instance"]]
-        else:
-            target = [backend, os.environ.get("DOCKER_CONTEXT"), os.environ.get("DOCKER_HOST")]
-        identity = hashlib.sha256(json.dumps(target).encode()).hexdigest()[:24]
-        self.directory = (home or Path.home()) / ".newpat" / "desktop-scheduling" / identity
+        self.wsl_distro = runtime["wsl_distro"] if runtime["backend"] == "wsl" else None
+        self.directory = admission_directory(home or Path.home(), runtime)
         self.id = job_id
         self.path = self.directory / (job_id + ".json")
         self.guard = self.directory / "admission"
         self.unconfirmed_cleanup = False
         self._orphan_checks = {}
+        self._last_orphan_check = None
 
     @staticmethod
     def _write(path, row):
@@ -152,22 +145,25 @@ class DesktopAdmission:
         except ResourceLockBusy:
             return True
 
-    def _check_orphans(self, paths, now, runtime_idle):
+    def _check_orphans(self, paths, recent, runtime_idle):
         # A dead client can still have a running container. Two spaced idle
         # observations cover Docker creates already underway when it exited.
+        observed = {}
         for path, distro in paths:
-            checked, previously_idle = self._orphan_checks.get(path, (None, False))
-            if checked is not None and now - checked < 2:
+            if recent and path in self._orphan_checks:
                 continue
-            try:
-                idle = runtime_idle(path.stem, wsl_distro=distro) if self.wsl_distro else runtime_idle(path.stem)
-            except (OSError, RuntimeExecutionError):
-                self._orphan_checks[path] = (now, False)
-                raise
-            self._orphan_checks[path] = (now, idle)
+            previously_idle = self._orphan_checks.pop(path, False)
+            idle = runtime_idle(path.stem, wsl_distro=distro) if self.wsl_distro else runtime_idle(path.stem)
             if previously_idle and idle:
                 with settings_file_lock(self.guard):
                     self._remove(path)
+            else:
+                observed[path] = idle
+        if observed:
+            # Start the quiet interval after all slow probes finish. Otherwise
+            # the first result may already have expired before the next poll.
+            self._orphan_checks.update(observed)
+            self._last_orphan_check = time.monotonic()
 
     def try_admit(self, cpus, memory, options, runtime_idle, *, queued=0):
         orphans = []
@@ -197,12 +193,11 @@ class DesktopAdmission:
                         earlier = True
             pending = 1 + len(waiting) + queued
             allocation = None if earlier else _allocate(cpus, memory, options, running, pending, waiting)
-            now = time.monotonic() if orphans else 0
+            recent = (self._last_orphan_check is not None
+                      and time.monotonic() - self._last_orphan_check < _ORPHAN_INTERVAL)
             # Reconcile even a partial stale reservation: otherwise solitary
             # future jobs could each inherit the same permanently reduced quota.
-            pending_probe = any(path not in self._orphan_checks
-                                or self._orphan_checks[path][1]
-                                or now - self._orphan_checks[path][0] >= 2 for path, _ in orphans)
+            pending_probe = any(not recent or self._orphan_checks.get(path, True) for path, _ in orphans)
             if allocation is not None and not pending_probe:
                 record = {"state": "running", "cpus": allocation.cpus,
                           "memory_mib": allocation.memory_mib, "participants": allocation.participants}
@@ -210,7 +205,7 @@ class DesktopAdmission:
                     record["wsl_distro"] = self.wsl_distro
                 self._write(self.path, record)
                 return allocation
-        self._check_orphans(orphans, now, runtime_idle)
+        self._check_orphans(orphans, recent, runtime_idle)
         return None
 
 

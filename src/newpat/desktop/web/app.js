@@ -346,13 +346,12 @@ function normalizeDraft(value){const base=blankDraft(''),draft=clone(value.draft
   fetal.source='sample-tables';
  }
  return {...base,...draft,branches:{...base.branches,...draft.branches},resources:{DNP:{...base.resources.DNP,...draft.resources?.DNP},SNP:{...base.resources.SNP,...draft.resources?.SNP}},families:{...base.families,...draft.families},scientific_settings:Object.fromEntries(Object.entries(base.scientific_settings).map(([module,values])=>[module,{...values,...draft.scientific_settings?.[module]}])),execution:{...base.execution,...draft.execution}}}
-function applyDraft(value){state.profileChoice='';++draftLoadVersion;state.draft=normalizeDraft(value);state.source=state.draft.caller==='tables'?'tables':state.draft.samples.some(sample=>sample.kind.endsWith('-table'))?'mixed':'bam';state.sampleKind=state.source==='tables'?(state.draft.samples.find(s=>s.kind.endsWith('-table'))?.kind||'dnp-table'):'bam';state.step=0;invalidate()}
+function applyDraft(value){state.profileChoice='';++draftLoadVersion;state.draft=normalizeDraft(value);markerPanels.rememberSource(state.draft);state.source=state.draft.caller==='tables'?'tables':state.draft.samples.some(sample=>sample.kind.endsWith('-table'))?'mixed':'bam';state.sampleKind=state.source==='tables'?(state.draft.samples.find(s=>s.kind.endsWith('-table'))?.kind||'dnp-table'):'bam';state.step=0;invalidate()}
 function newExperiment(){applyDraft(blankDraft());state.profileChoice=state.baseline?.default_profile||'';closeModal();return navigate('new')}
 function submittedDraft(){
  const draft=clone({...state.draft,scientific_settings:draftSettings()}),markers=activeMarkers();
  if(!canPauseCalling())delete draft.review_after_calling;
- if(draft.caller!=='tables')delete draft.calling_run;
- if(!draft.calling_run&&!markerPanels.hasCustomLists())delete draft.custom_panel_assembly;
+ if(!draft.calling_run&&!draft.calling_source&&!markerPanels.hasCustomLists())delete draft.custom_panel_assembly;
  for(const marker of ['DNP','SNP'])if(!markers.includes(marker))draft.branches[marker]=[];const selected=markers.flatMap(marker=>draft.branches[marker]||[]);if(!draft.samples.some(sample=>sample.kind==='bam')){draft.reference=null;delete draft.reference_id;delete draft.reference_genome}for(const module of ['cpi','cpin'])if(!selected.includes(module))draft.families[module]=[];for(const marker of ['DNP','SNP']){const branch=draft.branches[marker],resources=draft.resources[marker];if(!callerRuns(marker)&&!branch.includes('contamination'))delete resources.panel;if(!branch.some(module=>module==='cpi'||module==='cpin'))delete resources.popfreq;if(marker==='DNP'&&!resources.popfreq)delete draft.dnp_frequency_acknowledgement;if(!branch.includes('contamination'))delete resources.contamination_panel;if(!branch.includes('cpi'))delete resources.cpi_cutoffs;if(!branch.includes('cpin'))delete resources.cpin_panel;}return draft}
 function sexChromosomeTable(row){
  const fetal=state.draft.fetal_sex;
@@ -1072,8 +1071,8 @@ function dnpAcquisitionMarkup(decisions,showAll=false,reductions=[]){
  }).join('');
 }
 function experimentErrorMarkup(item){
- const {error,status,persistence_error:storage}=item;
- if(!error&&!storage)return '';
+ const {error,status,persistence_error:storage,log_error:logError}=item;
+ if(!error&&!storage&&!logError)return '';
  const message=experimentMessage(item.error_code??error?.code,item.error_filename??error?.filename);
  const diagnostic=typeof error==='string'?error:error?.message??JSON.stringify(error);
  const interrupted=status==='interrupted'||status==='cancelled';
@@ -1083,7 +1082,8 @@ function experimentErrorMarkup(item){
   content=notice(summary,interrupted?'warning':'error');
  }
  if(storage)content+=notice(t('experimentSaveFailed'),'error');
- const details=[...new Set([error&&diagnostic,storage])].filter(Boolean).join('\n');
+ if(logError)content+=notice(t('experimentLogIncomplete'),'warning');
+ const details=[...new Set([error&&diagnostic,storage,logError])].filter(Boolean).join('\n');
  if(details&&details!==message){
   const expanded=!message&&!storage?' open':'';
   content+=`<details class="disclosure"${expanded}><summary>${t('experimentDiagnostic')}</summary><div class="details-body"><pre class="original-text">${esc(details)}</pre></div></details>`;
@@ -1614,7 +1614,7 @@ async function saveReport(data){
   const pdf=await window.NewPatReports.render(model,selection.kind);
   if(!current())return;
   status.textContent='';
-  const result=await storeReportPdf(selection,pdf);
+  const result=await storeReportPdf(model.verification?{...selection,verification:model.verification}:selection,pdf);
   if(current()&&!result.cancelled){closeModal();toast(t('reportSaved'))}
  }catch(error){if(current())throw error}
  finally{

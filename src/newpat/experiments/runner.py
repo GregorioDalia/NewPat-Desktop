@@ -11,7 +11,7 @@ import sys
 import threading
 import sqlite3
 import uuid
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Iterator, TextIO
 
@@ -114,6 +114,37 @@ class DockerComposeRunner:
         )
         self._record.save()
 
+    def _log_failure(self, record: RunRecord, error: OSError) -> None:
+        if "log_error" in record.data:
+            return
+        # A file exception may include a private path. Only retain its type and code.
+        code = f", errno {error.errno}" if error.errno is not None else ""
+        diagnostic = f"execution.log ({type(error).__name__}{code})"
+        record.data["log_error"] = diagnostic
+        with suppress(OSError):
+            self._write(f"Registro tecnico incompleto: {diagnostic}.\n", log=False)
+
+    @contextmanager
+    def _execution_log(self, record: RunRecord) -> Iterator[None]:
+        log = record.log_path.open("x", encoding="utf-8", newline="\n")
+        self._log = log
+        try:
+            yield
+        finally:
+            self._log = None
+            try:
+                log.close()
+            except OSError as exc:
+                # A deferred flush must not replace a persisted result or its cause.
+                self._log_failure(record, exc)
+
+    def _final_message(self, record: RunRecord, text: str) -> None:
+        """Only terminal diagnostics are optional. Earlier log errors still fail the run."""
+        try:
+            self._write(text)
+        except OSError as exc:
+            self._log_failure(record, exc)
+
     def _finalize_status(self, record: RunRecord, status: str) -> None:
         """Set the terminal status before saving run metadata and its report."""
         record.data["status"] = status
@@ -125,26 +156,29 @@ class DockerComposeRunner:
             try:
                 record_receipt(receipt_database(self.layout.data_dir), record.run_dir, record.data)
             except (OSError, ValueError, sqlite3.Error) as exc:
-                self._write(f"Ricevuta di integrità non disponibile ({exc}). Il referto richiede una nuova verifica.\n")
+                self._final_message(record, f"Ricevuta di integrità non disponibile ({exc}). "
+                                    "Il referto richiede una nuova verifica.\n")
 
     def _write_run_report(self, record: RunRecord) -> None:
         try:
             from newpat.run_report import write_run_report
             record.data["report"] = write_run_report(record.run_dir)
-            self._write(f"Resoconto: {record.run_dir / record.data['report']['summary']}\n")
+            self._final_message(record, f"Resoconto: {record.run_dir / record.data['report']['summary']}\n")
         except Exception as exc:
             # A report failure must be visible, but must not change the outcome
             # of a completed scientific computation or replace its exception.
             record.data["report_error"] = {"type": type(exc).__name__, "message": str(exc)}
-            self._write("Resoconto leggibile non creato; risultati, execution.log e run.json "
-                        "restano disponibili.\n")
+            self._final_message(record, "Resoconto leggibile non creato. "
+                                "Risultati e run.json restano disponibili.\n")
+
+    def _save_report_metadata(self, record: RunRecord) -> None:
         try:
             record.save()
         except (OSError, ValueError, TypeError) as exc:
             # The final scientific status was saved before this optional report
             # hook. A second metadata write must not replace that outcome.
-            self._write(f"Metadati del resoconto non salvati ({type(exc).__name__}); "
-                        "consultare il run.json gia' presente.\n")
+            self._final_message(record, f"Metadati del resoconto non salvati ({type(exc).__name__}). "
+                                "Consultare il run.json già presente.\n")
 
     def _write_sample_mapping(self, parameters: dict[str, Any]) -> None:
         from newpat.run_report import sample_rows
@@ -500,26 +534,25 @@ class DockerComposeRunner:
         self, run_dir: Path, *, workflow: str, inputs: list[Path], parameters: dict[str, Any],
         mounts: InputMounts | None = None,
         bundled_workflow: str | None = None,
+        full_hash_inputs: frozenset[Path] = frozenset(),
     ) -> Iterator[RunRecord]:
         if self._record is not None:
             raise RuntimeExecutionError("Questo runner sta già registrando un'esecuzione.")
         if (bundled_workflow is not None and bundled_workflow not in BUNDLED_WORKFLOW_INTERFACES
                 and bundled_workflow not in PLAN_WORKFLOWS):
             raise ValidationError(f"Workflow incorporato non supportato: {bundled_workflow}")
-        record = RunRecord(run_dir, workflow, parameters)
+        record = RunRecord(run_dir, workflow, parameters, transport=self._transport.metadata)
         self.last_run_dir = run_dir
         self._record = record
         self._bundled_workflow = bundled_workflow
         # A wizard can reuse this runner after WSL has stopped between analyses.
         self._backend_ready = False
-        record.data["transport"] = self._transport.metadata
         lifetime = ExitStack()
         finalized = False
         persistence_error = None
         execution_error = None
         try:
-            with record.log_path.open("x", encoding="utf-8", newline="\n") as log:
-                self._log = log
+            with self._execution_log(record):
                 try:
                     lifetime.enter_context(self._analysis_session())
                     self._write(f"NewPat {workflow}: {run_dir}\n")
@@ -528,7 +561,8 @@ class DockerComposeRunner:
                     record.data["execution_options"] = self.options.as_dict()
                     self._hash_progress_key = None
                     record.data["inputs"] = [file_evidence(
-                        path, mode=self.options.input_hashes, progress=self._hash_progress,
+                        path, mode="full" if path in full_hash_inputs else self.options.input_hashes,
+                        progress=self._hash_progress,
                     ) for path in inputs]
                     record.data["input_hash_limit_bytes"] = (
                         None if self.options.input_hashes == "full" else record.data["input_hash_limit_bytes"]
@@ -583,13 +617,12 @@ class DockerComposeRunner:
                         status = "interrupted" if isinstance(exc, (KeyboardInterrupt, SystemExit, RuntimeInterruptedError)) else "failed"
                         self._finalize_status(record, status)
                         record.data["error"] = run_error_record(exc)
-                        try:
-                            self._write(f"{record.data['status']}: {type(exc).__name__}: {exc}\n")
-                        except OSError as log_error:
-                            exc.add_note(f"execution.log: {log_error}")
+                        self._final_message(record, f"{record.data['status']}: {type(exc).__name__}: {exc}\n")
+                        if log_error := record.data.get("log_error"):
+                            exc.add_note(log_error)
                     raise
                 else:
-                    self._write(f"{record.data['status']}: {workflow}\n")
+                    self._final_message(record, f"{record.data['status']}: {workflow}\n")
                 finally:
                     with _finish_cleanup():
                         record.data["finished_at"] = utc_now()
@@ -608,10 +641,11 @@ class DockerComposeRunner:
                             self._write_run_report(record)
         finally:
             try:
-                with _finish_cleanup():
-                    lifetime.close()
+                with _finish_cleanup(), lifetime:
+                    if finalized:
+                        # Include the log close diagnostic in the optional metadata write.
+                        self._save_report_metadata(record)
             finally:
-                self._log = None
                 self._record = None
                 self._image_id = None
                 self._input_mounts_file = None
@@ -621,7 +655,8 @@ class DockerComposeRunner:
             if (finalized or persistence_error) and self._run_finished_callback is not None:
                 status = read_run_status(run_dir) if finalized else (
                     "interrupted" if record.data["status"] == "interrupted" else "failed")
-                outcome = RunOutcome(run_dir, record.data["run_id"], status, persistence_error, record.data["error"])
+                outcome = RunOutcome(run_dir, record.data["run_id"], status, persistence_error,
+                                     record.data["error"], record.data.get("log_error"))
                 try:
                     self._run_finished_callback(outcome)
                 except Exception:

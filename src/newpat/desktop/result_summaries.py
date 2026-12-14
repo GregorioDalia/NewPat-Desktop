@@ -155,17 +155,24 @@ def _cpi_result(row, workflow, marker, guides, guide_note, language, *, summary_
                     "The genetic comparison neither establishes nor excludes paternity under the selected thresholds."), band=band)
 
 
+class _LegacyCurveError(ValueError):
+    """Only the row using this archived curve is affected."""
+
+
 def _archived_median_log(run, curve, language):
     """Read the recorded median iteration from the same curve bytes that are verified."""
     if not curve or "median_fetal_reads" not in curve or not curve.get("recorded_sha256"):
         return None
-    path = scoped_path(run, curve["relative_path"], file=True)
-    message = f"{path.name}: " + translation(("La curva è cambiata dopo la verifica dell’esperimento.",
-                                              "The curve has changed since the experiment was verified."), language)
-    with open_table(path, digest=curve["recorded_sha256"], mismatch=message) as (columns, records):
-        points = (dict(zip(columns, cells)) for cells in records)
-        selected = next((point for point in points
-                         if read_count(point.get("Iteration")) == curve["median_fetal_reads"]), {})
+    message = translation(("La curva è cambiata dopo la verifica dell’esperimento.",
+                           "The curve has changed since the experiment was verified."), language)
+    try:
+        path = scoped_path(run, curve["relative_path"], file=True)
+        with open_table(path, digest=curve["recorded_sha256"], mismatch=message) as (columns, records):
+            points = (dict(zip(columns, cells)) for cells in records)
+            selected = next((point for point in points
+                             if read_count(point.get("Iteration")) == curve["median_fetal_reads"]), {})
+    except (OSError, ValueError) as exc:
+        raise _LegacyCurveError(f"{curve['name']}: {exc}") from exc
     return _finite_log(selected.get("log_CPI"))
 
 
@@ -245,7 +252,16 @@ def _scope_contamination(group, context, families, native_samples, language):
     group["entries"] = selected
 
 
-def _add_genotypes(group, run, step_status, language, calling_stats):
+def _missing_receipt_entry(group, source, context, language):
+    if context["metadata"].get("result_receipt") != 1 or source.get("recorded_sha256"):
+        return False
+    group["warnings"].append(translation((
+        "File assente dall’inventario verificato: ", "File absent from the verified inventory: ",
+    ), language) + source["name"])
+    return True
+
+
+def _add_genotypes(group, context, step_status, language, calling_stats):
     relevant = group["files"]
     # Keep shared plots interleaved with sample plots in archive order.
     shared, plots = [], {}
@@ -257,8 +273,10 @@ def _add_genotypes(group, run, step_status, language, calling_stats):
     for f in relevant:
         if not (f["name"].startswith("full_output_") or f["name"] == "SNPcall_output.txt"):
             continue
+        if _missing_receipt_entry(group, f, context, language):
+            continue
         try:
-            stats = calling_stats(scoped_path(run, f["relative_path"], file=True), f.get("recorded_sha256"))
+            stats = calling_stats(scoped_path(context["run"], f["relative_path"], file=True), f.get("recorded_sha256"))
             metrics = [display_metric(k, None if stats[k] is None else str(stats[k]), language)
                        for k in ("site_count", "assigned", "unassigned", "read_observations")]
             genotype_counts = stats["genotype_counts"]
@@ -397,6 +415,27 @@ def _family_entry(entry, module, files, by_native, samples):
     return metric_keys, curves[0] if len(curves) == 1 else None
 
 
+def _check_postnatal_scale(entry, language):
+    """Keep the original cell, but never present binary64 underflow as an exact zero."""
+    summary = entry["summary"]
+    cpi, logarithm = summary["metrics"][:2]
+    if not logarithm["available"] or _finite_log(logarithm["value"]) is None:
+        return
+    try:
+        value = Decimal(cpi["raw_value"])
+    except (TypeError, InvalidOperation):
+        return
+    if not (value.is_zero() or value.is_infinite()):
+        return
+    for metric in (cpi, entry["metrics"][0]):
+        metric.update(value=None, available=False)
+    if "conclusion" in summary:
+        summary["conclusion"]["explanation"] += translation((
+            " Il CPI nella scala originale non è rappresentato con precisione. È riportato il log₁₀(CPI).",
+            " The original scale does not represent the CPI accurately. The reported value is log₁₀(CPI).",
+        ), language)
+
+
 def _add_conclusion(entry, group, run, guides, guide_note, language, summary_note, curve):
     row = entry["row"]
     result = entry["summary"]
@@ -485,7 +524,13 @@ def _add_table(group, summary, files, ctx):
         if fetal_policy is not None:
             _assess_fetal(entry, fetal_policy, ctx.run, files, language)
         if module == "cpi" or (module == "cpin" and "Mismatch_probability" in row):
-            _add_conclusion(entry, group, ctx.run, guides, guide_note, language, summary.get("verification_note"), curve)
+            try:
+                _add_conclusion(entry, group, ctx.run, guides, guide_note, language, summary.get("verification_note"), curve)
+            except _LegacyCurveError as exc:
+                group["warnings"].append(f"{entry['label']} — {exc}")
+                continue
+        if module == "cpin":
+            _check_postnatal_scale(entry, language)
         group["entries"].append(entry)
 
 
@@ -510,6 +555,8 @@ def _add_tables(group, context, artifact_index, language, max_rows):
             if files.status == "succeeded":
                 group["warnings"].append(f"{files.prefix}{name}: " + translation((
                     "Il riepilogo non è disponibile.", "The summary is unavailable."), language))
+            continue
+        if _missing_receipt_entry(group, summary, context, language):
             continue
         try:
             _add_table(group, summary, files, ctx)
@@ -540,9 +587,16 @@ def build_overview(run_id, context, files, artifact_index, module, marker, *, la
         key = descriptor.get("module"), descriptor.get("marker")
         if descriptor["canonical"] and key in groups:
             groups[key]["files"].append(descriptor)
+    blocked = any(w.get("code") == "archive.integrity" for w in context["warnings"])
     for group in groups.values():
-        if group["module"] in {"dnp-call", "snp-call"}:
-            _add_genotypes(group, context["run"], step_status, language, calling_stats)
+        if blocked:
+            # Keep raw files reachable even when the archive cannot support a conclusion.
+            group["warnings"].append(translation((
+                "Il riepilogo richiede la verifica dei risultati. I file originali restano consultabili.",
+                "The summary requires verified results. The original files remain available.",
+            ), language))
+        elif group["module"] in {"dnp-call", "snp-call"}:
+            _add_genotypes(group, context, step_status, language, calling_stats)
         else:
             _add_tables(group, context, artifact_index, language, max_rows)
     return {"run_id": run_id, "modules": list(groups.values()), "warnings": context["warnings"],

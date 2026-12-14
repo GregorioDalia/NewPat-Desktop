@@ -43,6 +43,17 @@ def make_run(root, module="contamination", name="example", marker="DNP", mapping
     return run
 
 
+def test_archived_experiment_keeps_logging_failure_separate_from_run_status(archive):
+    run = make_run(archive)
+    metadata = json.loads((run / "run.json").read_bytes())
+    store = ResultsStore(archive)
+    for reason in ("disk full", "", None, {"error": 1}):
+        write_json(run / "run.json", {**metadata, "log_error": reason})
+        record = store.get_run("example")
+        assert record["status"] == "succeeded" and record["error"] is None
+        assert record.get("log_error") == ("disk full" if reason == "disk full" else None)
+
+
 def test_archived_experiment_only_recovers_a_matching_terminal_diagnosis(archive):
     run = make_run(archive)
     store = ResultsStore(archive)

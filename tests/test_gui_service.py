@@ -1056,13 +1056,13 @@ with ticket.registration():
             try:
                 self.assertEqual(child.stdout.readline().strip(), "running")
                 with waiting.registration(), patch("newpat.desktop.admission.time", wraps=time) as clock:
-                    clock.monotonic.side_effect = [1, 4, 7]
                     clock.monotonic_ns.side_effect = time.monotonic_ns
                     self.assertIsNone(waiting.try_admit(4, 3905, ExecutionOptions(), idle))
                     idle.assert_not_called()
                     child.communicate("\n", timeout=10)
                     self.assertEqual(child.returncode, 0)
-                    for _ in range(3):
+                    for instant in (1, 4, 7):
+                        clock.monotonic.return_value = instant
                         self.assertIsNone(waiting.try_admit(4, 3905, ExecutionOptions(), idle))
                     allocation = waiting.try_admit(4, 3905, ExecutionOptions(), idle)
                     self.assertEqual((allocation.cpus, allocation.memory_mib), (4, 3905))
@@ -1080,10 +1080,10 @@ with ticket.registration():
             first.unconfirmed_cleanup = True
         idle = Mock(return_value=True)
         with next_job.registration(), patch("newpat.desktop.admission.time", wraps=time) as clock:
-            clock.monotonic.side_effect = [1, 4]
             clock.monotonic_ns.side_effect = time.monotonic_ns
-            self.assertIsNone(next_job.try_admit(4, 4096, ExecutionOptions(), idle))
-            self.assertIsNone(next_job.try_admit(4, 4096, ExecutionOptions(), idle))
+            for instant in (1, 4):
+                clock.monotonic.return_value = instant
+                self.assertIsNone(next_job.try_admit(4, 4096, ExecutionOptions(), idle))
             allocation = next_job.try_admit(4, 4096, ExecutionOptions(), idle)
             self.assertEqual((allocation.cpus, allocation.memory_mib), (4, 4096))
 
@@ -1558,6 +1558,28 @@ class GuiPrepareTests(GuiRuntimeFixture):
         table.write_text(changed, encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "tabella dei conteggi"):
             self.service().run_prepare(previous["run_id"], "contamination")
+
+    def test_explicit_followup_pins_legacy_counts_from_draft_opening(self):
+        directory = self.completed_caller(gui=True)
+        inventory = directory / "work/scientific-validation.json"
+        validation = json.loads(inventory.read_bytes())
+        for entry in validation["artifacts"]["dnp-tables"]:
+            del entry["sha256"]
+        inventory.write_text(json.dumps(validation), encoding="utf-8")
+        service = self.service()
+        linked = service.run_prepare("previous", "cpi", from_calling_tables=True)
+        self.assertIn("snapshot", linked["calling_source"])
+        service.plan_preview(linked)
+        table = Path(next(s["path"] for s in linked["samples"] if s["id"] == "Plasma"))
+        original = table.read_bytes()
+        table.write_bytes(original.replace(b"50\t50", b"51\t49"))
+        self.assertNotEqual(original, table.read_bytes())
+        with self.assertRaises(ValidationError):
+            service.plan_preview(linked)
+        # An independent import explicitly accepts the current files.
+        independent = self.draft("tables", dnp=["cpi"])
+        independent["samples"] = linked["samples"]
+        self.assertEqual(service.plan_preview(independent)["steps"][0]["workflow"], "cpi")
 
     def test_followup_checks_archived_counts_in_one_inventory_and_accepts_older_unhashed_records(self):
         directory = self.completed_caller()

@@ -3,10 +3,16 @@
 window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers, callerRuns,
                               t, esc, select, button, notice}) => {
  const forms = new WeakMap();
+ const inherited = new WeakMap();
+ function rememberSource(draft) {
+  if ((draft.calling_run || draft.calling_source) && draft.custom_panel_assembly) {
+   inherited.set(draft, draft.custom_panel_assembly);
+  }
+ }
  const catalog = () => state.boot?.marker_panels || [];
  const bundled = path => path && catalog().find(row => row.path === path);
  const namedReference = () => {
-  const build = state.draft.caller === 'tables' ? '' : referenceForm('new').build;
+  const build = inherited.get(state.draft) || (state.draft.caller === 'tables' ? '' : referenceForm('new').build);
   return ['grch37', 'grch38'].includes(build) ? build : '';
  };
  function form() {
@@ -93,6 +99,8 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
   });
  }
  function customAssembly(review = false) {
+  const original = inherited.get(state.draft);
+  if (original) return '<p>' + esc(t('callingAssembly') + ' · ' + assemblyLabel(original)) + '</p>';
   const declared = state.draft.custom_panel_assembly || '';
   if (!hasCustomLists() && !(state.draft.calling_run && declared)) return '';
   const label = t('customPanelAssembly'), fixed = namedReference();
@@ -104,6 +112,7 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
   return field + (review && declared ? '' : '<p class="help">' + esc(t('customAssemblyHelp')) + '</p>');
  }
  function change(key, value) {
+  if (inherited.has(state.draft) && (key === 'custom' || key === 'build')) return;
   if (key === 'custom') {
    if (value) state.draft.custom_panel_assembly = value;
    else delete state.draft.custom_panel_assembly;
@@ -194,5 +203,5 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
    '<label class="check-row"><input type="checkbox" data-panel-choice="acknowledge" ' +
    (checked ? 'checked' : '') + '><span>' + esc(t('confirmDnpFrequencies')) + '</span></label>');
  }
- return {picker, change, hasCustomLists, customAssembly, hint, restore, replaceCutoff, sync, warning, needsConfirmation};
+ return {picker, change, hasCustomLists, customAssembly, hint, restore, replaceCutoff, sync, warning, needsConfirmation, rememberSource};
 };

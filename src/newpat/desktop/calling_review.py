@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from newpat.desktop.marker_panels import historical_calling_build
 from newpat.errors import ValidationError
 
 
@@ -13,6 +14,75 @@ def draft_digest(draft):
     # The receipt protects run parameters. Bind the separate GUI draft to them.
     data = json.dumps(draft, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def legacy_count_snapshot(store, draft):
+    """Pin older tables from draft opening, without claiming their original provenance."""
+    paths = {row["path"] for row in draft["samples"]}
+    fetal = draft.get("fetal_sex") or {}
+    paths.update(fetal[key] for key in ("autosomes", "x", "dnp", "y") if fetal.get(key))
+    digests = {}
+    for raw in sorted(paths):
+        path = Path(raw).expanduser()
+        store.require_count_table(path)
+        with path.open("rb") as stream:
+            digests[raw] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return draft_digest(digests)
+
+
+def verify_imported_counts(store, metadata, samples, fetal, language):
+    """Keep only imported tables actually bound by the archived analysis plan.
+
+    Compare against the recorded, already resolved paths. Re-resolving those
+    paths now would silently follow a new link at the old location.
+    """
+    params = metadata["parameters"]
+    kinds = {s["id"]: s["kind"] for s in params["plan"]["samples"]
+             if s["kind"] in {"dnp-table", "snp-table"}}
+    sources = {}
+    roles = {}
+    for row in params["sample_mapping"]:
+        sid = row["sample_id"]
+        if sid not in kinds:
+            continue
+        path = Path(row["original_path"])
+        identifier = row.get("biological_id", sid)
+        sources.setdefault((identifier, kinds[sid]), set()).add(path)
+        if role := row.get("fetal_sex_role"):
+            roles[identifier, role] = path
+    inputs = {Path(item["path"]): item for item in metadata.get("inputs", [])}
+    checked = set()
+
+    def verify(raw, expected):
+        source = Path(raw.strip()).expanduser()
+        store.require_count_table(source)
+        path = source.resolve()
+        evidence = inputs.get(path, {})
+        if path not in expected or not evidence.get("sha256"):
+            raise ValidationError(
+                f"Cannot verify the original count table {source.name}. Import the tables in a new experiment."
+                if language == "en" else
+                f"Impossibile verificare la tabella di conteggi originale {source.name}. "
+                "Importa le tabelle in un nuovo esperimento.")
+        if path not in checked:
+            store.verify_count_table(path, evidence["sha256"], evidence.get("size_bytes"))
+            checked.add(path)
+
+    selected = []
+    for sample in samples:
+        if not isinstance(sample, dict) or sample.get("kind") not in ("dnp-table", "snp-table"):
+            continue
+        expected = sources.get((sample["id"].strip(), sample["kind"]))
+        if expected:
+            verify(sample["path"], expected)
+            selected.append(sample)
+    if fetal and fetal.get("source") != "bam":
+        # A maternal table can be used solely by one region, without a
+        # separate sample row, or shared with a family calculation.
+        for role in ("autosomes", "x", "dnp", "y"):
+            if fetal.get(role):
+                verify(fetal[role], {roles.get((fetal["id"], role))})
+    return selected
 
 
 def resume_calling_review(store, run_id, language):
@@ -32,6 +102,12 @@ def resume_calling_review(store, run_id, language):
         if warning.get("code") == "archive.integrity":
             raise ValidationError(warning["message"])
 
+    # Read the original X/Y panel selections before replacing maternal BAMs.
+    build = historical_calling_build(draft, language)
+    draft.pop("detected_panel_assembly", None)
+    if build:
+        draft["custom_panel_assembly"] = build
+
     steps = params["plan"]["steps"]
     completed = {s["id"] for s in run["steps"] if s["status"] == "succeeded"}
     if not steps or completed != {s["id"] for s in steps}:
@@ -40,21 +116,14 @@ def resume_calling_review(store, run_id, language):
     outputs = {}
     for entry, path in store.caller_count_tables(run_id, completed, labels):
         key = (entry["step_id"], entry["sample_id"])
-        if key in outputs:
+        if key in outputs or not entry.get("recorded_sha256"):
             raise ValidationError(invalid)
         outputs[key] = (entry["marker"], str(path))
 
     # Mixed runs can also use tables supplied before calling. They retain their
     # original IDs and any separate X/Y assignment. Never rerun BAMs or pileups.
-    samples = [s for s in draft.get("samples", []) if s["kind"].endswith("-table")]
-    if samples:
-        inputs = {Path(item["path"]): item for item in store.metadata(run_id).get("inputs", [])}
-        for sample in samples:
-            path = Path(sample["path"]).resolve()
-            evidence = inputs.get(path)
-            if evidence:
-                store.require_count_table(path)
-                store.verify_count_table(path, evidence.get("sha256"), evidence.get("size_bytes"))
+    samples = verify_imported_counts(store, store.metadata(run_id), draft.get("samples", []),
+                                     draft.get("fetal_sex"), language)
     roles = pending.get("maternal_tables", {})
     by_output = {(ref["step"], ref["sample"]): role for role, ref in roles.items()}
     for step in steps:

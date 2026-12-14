@@ -340,10 +340,12 @@ class RunOutcome:
     status: str
     persistence_error: str | None = None
     error: dict[str, str] | None = None
+    log_error: str | None = None
 
 
 class RunRecord:
-    def __init__(self, run_dir: Path, workflow: str, parameters: dict[str, Any]):
+    def __init__(self, run_dir: Path, workflow: str, parameters: dict[str, Any], *,
+                 transport: dict[str, str]):
         self.run_dir = run_dir
         self.path = run_dir / "run.json"
         self.log_path = run_dir / "execution.log"
@@ -358,6 +360,9 @@ class RunRecord:
             "started_at": utc_now(),
             "finished_at": None,
             "parameters": parameters,
+            # Recovery must identify the backend even if the client exits
+            # during the initial input checks, before any container is created.
+            "transport": transport,
             "inputs": [],
             "input_hash_limit_bytes": HASH_LIMIT_BYTES,
             "host": {"system": platform.platform(), "python": sys.version,

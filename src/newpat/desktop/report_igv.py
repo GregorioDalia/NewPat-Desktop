@@ -168,7 +168,8 @@ def report_igv_views(store, run_id, case_ids, register, *, bam_indexes=None):
         return en if store.language == "en" else it
 
     views = dict.fromkeys(case_ids)
-    record = store.get_run(run_id)
+    snapshot = store.report_snapshot(run_id)
+    record, _ = snapshot
     metadata = store.metadata(run_id)
     mapping = record["recorded_parameters"].get("sample_mapping") or []
     evidence = {r["path"]: r for r in metadata.get("inputs", []) if isinstance(r, dict) and isinstance(r.get("path"), str)}
@@ -177,7 +178,7 @@ def report_igv_views(store, run_id, case_ids, register, *, bam_indexes=None):
     reference_cache = {}
     no_files = t("Riferimento o allineamenti BAM/CRAM non disponibili o non verificabili per questi campioni.",
                  "The reference or the BAM/CRAM alignments are unavailable or cannot be verified for these samples.")
-    for case, group, entry, _ in _cases(store, run_id, record=record):
+    for case, group, entry, _ in _cases(store, run_id, snapshot=snapshot):
         if case["id"] not in views:
             continue
         view = views[case["id"]] = {"available": False}

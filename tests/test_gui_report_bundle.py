@@ -1,6 +1,7 @@
 """A selection from one experiment stays ordered, complete and in a single export."""
 import base64
 import http.client
+import io
 import json
 from pathlib import Path
 from unittest.mock import Mock
@@ -23,8 +24,8 @@ def test_bundle_resolves_selection_once_and_keeps_the_same_case_order_in_both_fo
           [["first", "3", "0"], ["second", "0", "NA"]])
     store = ResultsStore(tmp_path, language="en")
     ids = [case["id"] for case in reversed(report_cases(store, "example"))]
-    calls = Mock(wraps=store.overview)
-    monkeypatch.setattr(store, "overview", calls)
+    calls = Mock(wraps=store.report_snapshot)
+    monkeypatch.setattr(store, "report_snapshot", calls)
     bundle = build_bundle(store, "example", ids, "combined")
     calls.assert_called_once_with("example")
     for name in ("results", "summary_results"):
@@ -149,6 +150,72 @@ def test_site_digest_requirement_follows_the_archive_receipt(tmp_path, sealed):
     else:
         (report,) = build_bundle(store, "example", [case_id], "detailed")["results"]
         assert report["table"]["rows"][0] == ["chr1", "1", "2 %"]
+
+
+@pytest.mark.parametrize("damage", ["summary", "summary_inventory", "detail", "missing_detail", "old_client"])
+def test_legacy_pdf_rechecks_sources_after_the_dialog_before_replacing_an_existing_file(app, tmp_path, damage):
+    store, case_id, detail = contamination_archive(tmp_path, sealed=False)
+    app.service._results = lambda: store
+    run = detail.parents[1]
+    target = tmp_path / "report.pdf"
+    target.write_bytes(b"previous PDF")
+    previous_files = set(tmp_path.iterdir())
+
+    def restore_different_files(*args):
+        if damage == "missing_detail":
+            detail.unlink()
+        else:
+            path = detail if damage == "detail" else run / "output/contamination_summary.txt"
+            path.write_bytes(path.read_bytes().replace(b"0.02", b"0.03"))
+            if damage == "summary_inventory":
+                validation(run, "contamination", {"summary": artifact(run, "output/contamination_summary.txt")})
+        return target
+
+    app.host.save_file = restore_different_files
+    params = {"run_id": "example", "case_ids": [case_id], "kind": "combined", "language": "en"}
+    model = app.prepare_report(params)
+    if damage == "old_client":
+        params.pop("case_ids")
+        params["case_id"] = case_id
+    else:
+        params["verification"] = model["verification"]
+    with pytest.raises(ValidationError, match="changed"):
+        app.save_report({**params, "data_base64": base64.b64encode(b"%PDF-1.6\n%%EOF").decode()})
+    assert target.read_bytes() == b"previous PDF"
+    assert set(tmp_path.iterdir()) == previous_files
+
+
+@pytest.mark.parametrize("damage", [False, True])
+def test_legacy_multicase_stream_binds_the_original_selection_without_requiring_archived_hashes(app, tmp_path, damage):
+    run = make_run(tmp_path / "runs")
+    path = run / "output/contamination_summary.txt"
+    table(path, ["individuo", "informative_sites", "mean_contamination"],
+          [["first", 3, "0.01"], ["second", 2, "0.02"], ["third", 1, "0.03"]])
+    store = ResultsStore(run.parent, language="en")
+    app.service._results = lambda: store
+    first, second, third = [case["id"] for case in report_cases(store, "example")]
+    params = {"run_id": "example", "kind": "summary", "language": "en"}
+    model = app.prepare_report({**params, "case_ids": [second, first]})
+    assert all(any("no SHA-256" in note for note in row["notes"]) for row in model["results"])
+    # Another chooser must not overwrite the selection of the PDF being saved.
+    app.prepare_report({**params, "case_ids": [first, third]})
+    target = tmp_path / "report.pdf"
+
+    def restore_one_row(*args):
+        old = b"0.02" if damage else b"0.03"
+        path.write_bytes(path.read_bytes().replace(old, b"0.04"))
+        return target
+
+    app.host.save_file = restore_one_row
+    request = {**params, "selection": "combined", "verification": model["verification"]}
+    pdf = b"%PDF-1.6\n%%EOF"
+    if damage:
+        with pytest.raises(ValidationError, match="selection changed"):
+            app.save_report_stream(request, io.BytesIO(pdf))
+        assert not target.exists()
+    else:
+        app.save_report_stream(request, io.BytesIO(pdf))
+        assert target.read_bytes() == pdf
 
 
 def test_large_combined_pdf_streams_through_one_native_dialog(app, tmp_path):

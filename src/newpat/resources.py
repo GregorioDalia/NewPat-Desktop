@@ -31,6 +31,7 @@ _MIB = 1024 * 1024
 _EMPTY = {"memory_mib": None, "cpus": None}
 _LOCAL = threading.local()
 _MAX_CONFIG_BYTES = 1024 * 1024
+_LOCAL_DOCKER_HOST = "unix:///var/run/docker.sock"
 
 
 def _decode_output(value: bytes | str) -> str:
@@ -373,6 +374,66 @@ def _config_bytes(path: Path) -> bytes | None:
         return contents
 
 
+def _native_queue_target(home: Path) -> list:
+    """Match the installed Linux socket without grouping unrelated Docker contexts."""
+    host = os.environ.get("DOCKER_HOST")
+    context = os.environ.get("DOCKER_CONTEXT")
+    config = Path(os.environ.get("DOCKER_CONFIG") or home / ".docker")
+    if not context and not host:
+        # A CLI without overrides may still select a named context. Only the
+        # context name and configuration directory contribute to its identity.
+        try:
+            data = json.loads(_config_bytes(config / "config.json") or b"{}")
+            if not isinstance(data, dict) or not isinstance(data.get("currentContext", ""), str):
+                raise ValueError
+            context = data.get("currentContext")
+        except (OSError, ValueError, RecursionError, ValidationError):
+            return ["native", "unresolved-config", str(config.absolute()), None]
+    if context and context != "default":
+        return ["native", context, str(config.absolute())]
+    return ["native", None, host or _LOCAL_DOCKER_HOST]
+
+
+def admission_directory(home: Path, runtime: dict) -> Path:
+    """Use one queue per shared resource pool, including one for all WSL2 distributions."""
+    backend = runtime["backend"]
+    if backend == "wsl":
+        target = [backend, "shared-vm"]
+    elif backend == "lima":
+        target = [backend, str(Path(runtime["lima_home"]).resolve()), runtime["lima_instance"]]
+    else:
+        target = _native_queue_target(home)
+    identity = hashlib.sha256(json.dumps(target).encode()).hexdigest()[:24]
+    return home / ".newpat" / "desktop-scheduling" / identity
+
+
+def _reserved_wsl_distributions(home: Path) -> set[str]:
+    """Read running reservations under the same queue lock used for admission."""
+    from newpat.experiments.transport import WslDockerTransport
+    from newpat.preferences import settings_file_lock
+
+    directory = admission_directory(home, {"backend": "wsl"})
+    reserved = set()
+    try:
+        with settings_file_lock(directory / "admission"):
+            for path in directory.iterdir():
+                if path.suffix != ".json":
+                    continue
+                ticket = json.loads(_config_bytes(path) or b"")
+                if not isinstance(ticket, dict) or ticket.get("state") not in ("preparing", "ready", "running"):
+                    raise ValueError
+                if ticket["state"] == "running":
+                    distro = ticket.get("wsl_distro")
+                    if not isinstance(distro, str):
+                        raise ValueError
+                    reserved.add(WslDockerTransport(distro).distro.casefold())
+    except (OSError, ValueError, RecursionError, ValidationError) as exc:
+        raise RuntimeExecutionError(
+            "Impossibile identificare le distribuzioni WSL con risorse prenotate. Riavvio interrotto."
+        ) from exc
+    return reserved
+
+
 def _fingerprint(contents: bytes | None) -> str | None:
     return hashlib.sha256(contents).hexdigest() if contents is not None else None
 
@@ -513,8 +574,12 @@ class ResourceManager:
         return _run([str(executable), *arguments], timeout=180 if "--shutdown" in arguments else 30)
 
     def wsl_distribution_running(self) -> bool:
-        return self.backend == "wsl" and any(name.casefold() == self.transport.distro.casefold()
-                                            for name in self._running())
+        return self.backend == "wsl" and self._target_running(self._running())
+
+    def _target_running(self, instances: tuple[str, ...]) -> bool:
+        if self.backend == "wsl":
+            return any(name.casefold() == self.transport.distro.casefold() for name in instances)
+        return bool(instances) if self.backend == "lima" else True
 
     def _running(self) -> tuple[str, ...]:
         if self.backend == "wsl":
@@ -557,7 +622,7 @@ class ResourceManager:
         argv = ["docker", *arguments]
         if self.backend == "native":
             # Match the installed Linux launcher; never probe an inherited remote context.
-            argv = ["docker", "--host", "unix:///var/run/docker.sock", *arguments]
+            argv = ["docker", "--host", _LOCAL_DOCKER_HOST, *arguments]
         return _run(self.transport.command(argv, {}), timeout=20)
 
     def _effective(self) -> dict:
@@ -583,8 +648,7 @@ class ResourceManager:
             instances = self._running()
             # WSL2 shares one VM, even when only another distribution is running.
             guest_active = self.backend in {"wsl", "lima"} and bool(instances)
-            running = (self.transport.distro in instances if self.backend == "wsl" else
-                       bool(instances) if self.backend == "lima" else True)
+            running = self._target_running(instances)
             if running:
                 effective = self._effective()
         except (OSError, ValidationError, RuntimeExecutionError) as exc:
@@ -646,8 +710,10 @@ class ResourceManager:
     def _assert_other_wsl_idle(self, instances: tuple[str, ...]) -> None:
         """Check other NewPat environments before a system-wide WSL restart."""
         from newpat.experiments.transport import WslDockerTransport
+        reserved = _reserved_wsl_distributions(self.home)
         for name in instances:
-            if name == self.transport.distro or not name.casefold().startswith("newpat"):
+            key = name.casefold()
+            if key == self.transport.distro.casefold() or not (key.startswith("newpat") or key in reserved):
                 continue
             other = ResourceManager(WslDockerTransport(name), home=self.home)
             try:
@@ -705,7 +771,7 @@ class ResourceManager:
                 raise ValidationError("Le VM attive sono cambiate dopo l'anteprima. Richiedere una nuova conferma del riavvio.")
             if self.backend == "lima" and current.affected_running and not restart_confirmed:
                 raise ValidationError("Per modificare la VM Lima in esecuzione occorre confermare il suo riavvio.")
-            target_running = (self.transport.distro in current.affected_running if self.backend == "wsl" else bool(current.affected_running))
+            target_running = self._target_running(current.affected_running)
             if target_running:
                 self._assert_idle()
             if self.backend == "wsl" and restart_confirmed:
