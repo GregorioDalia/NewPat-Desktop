@@ -41,6 +41,10 @@ for (const file of localScripts) {
   vm.runInContext(fs.readFileSync(path.join(web, file), 'utf8'), env, {filename: file});
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(condition,label)=>{assert(condition,label);checks.push(label)};
+async function startFresh(app){
+ await app.action('navigate',{view:'new'});
+ if(element('modal-root').innerHTML.includes('data-action="new-experiment"'))await app.action('new-experiment',{});
+}
 async function checkSampleAssignments(app) {
  await app.action('new-experiment',{});
  app.onValue({type:'select-one',value:'tables',dataset:{field:'source'}});
@@ -1433,6 +1437,18 @@ async function checkResultReads(app) {
  app.state.igv.tracks[0].path=viewedAlignment;app.render();
  check(!/(?:src|href)=["']https?:/.test(htmlSource),'All frontend scripts/styles packaged offline');
 
+ await app.action('new-experiment',{});
+ await app.action('navigate',{view:'new'});
+ check(!element('modal-root').innerHTML,'Untouched drafts do not prompt');
+ app.onValue({dataset:{draft:'name'},type:'text',value:'Keep my experiment'});
+ const inProgress=app.state.draft;
+ await app.action('navigate',{view:'new'});
+ check(app.state.draft===inProgress&&element('modal-root').innerHTML.includes('data-action="new-experiment"'),
+       'A second click on New experiment asks before discarding edited inputs');
+ await app.action('close-modal',{});
+ check(app.state.draft.name==='Keep my experiment','Cancelling keeps the draft intact');
+ await startFresh(app);
+ check(app.state.draft!==inProgress&&app.state.draft.name==='','Confirmation replaces the draft');
  // A new experiment starts from saved defaults after any previous job outcome.
  const savedPreferences=JSON.parse(JSON.stringify(app.state.preferences)),savedBaseline=JSON.parse(JSON.stringify(app.state.baseline));
  app.state.preferences.scientific_settings={'snp-call':{max_depth:250}};app.state.preferences.execution={max_workers:2};await app.action('save-preferences',{});
@@ -1441,12 +1457,12 @@ async function checkResultReads(app) {
   app.state.jobs=[{id:'previous-'+status,status}];app.state.draft={...app.blankDraft(),name:'Previous '+status,caller:'tables',samples:[{id:'Previous',path:'/old/counts.txt',kind:'dnp-table'}],reference:'/old/ref.fa',branches:{DNP:['cpin'],SNP:['contamination']},resources:{DNP:{panel:'/old/panel.txt'},SNP:{panel:'/old/snps.txt'}},families:{cpin:[{id:'F',mother:'Previous',father:'Other',child:'Child'}],cpi:[]}};
   app.state.draft.scientific_settings['snp-call'].max_depth=42;app.state.draft.execution.max_workers=8;
   app.state.step=3;app.state.source='tables';app.state.sampleKind='dnp-table';app.state.preview={preview_id:'old'};app.state.error='old error';element('modal-root').innerHTML='old modal';
-  await app.action('navigate',{view:'new'});
+  await startFresh(app);
   check(app.state.view==='new'&&JSON.stringify(app.state.draft)===JSON.stringify(app.blankDraft()),'New experiment clears all experiment inputs after '+status);
   check(app.state.step===0&&app.state.source==='bam'&&app.state.sampleKind==='bam'&&app.state.preview===null&&app.state.error===''&&element('modal-root').innerHTML==='','New experiment clears wizard and modal state after '+status);
   check(app.state.draft.scientific_settings['snp-call'].max_depth===250&&app.state.draft.execution.max_workers===2,'New experiment retains saved defaults, not last run or unsaved overrides after '+status);
  }
- app.state.preferences=savedPreferences;app.state.baseline=savedBaseline;await app.action('navigate',{view:'new'});
+ app.state.preferences=savedPreferences;app.state.baseline=savedBaseline;await startFresh(app);
  // Named profiles contain scientific and execution settings, and never the experiment inputs.
  const personalDepth=app.state.draft.scientific_settings['snp-call'].max_depth;
  const profileName='Profilo <A>';
@@ -1479,22 +1495,22 @@ async function checkResultReads(app) {
  for(const picker of ['samples','reference','resource.DNP.panel']){
   const pending=defer();handlers['dialog.open']=()=>pending.promise;
   const choosing=app.action(picker==='samples'?'add-samples':'choose-path',picker==='samples'?{}:{key:picker,filter:'fasta'});await tick();
-  await app.action('navigate',{view:'new'});const fresh=app.state.draft;pending.resolve({paths:['/old/late.bam']});await choosing;
+  await startFresh(app);const fresh=app.state.draft;pending.resolve({paths:['/old/late.bam']});await choosing;
   check(app.state.draft===fresh&&JSON.stringify(fresh)===JSON.stringify(app.blankDraft()),'Late '+picker+' picker cannot repopulate a new experiment');
  }
- const cancelledDialog=defer();handlers['dialog.open']=()=>cancelledDialog.promise;const choosingCancelled=app.action('add-samples',{});await tick();await app.action('navigate',{view:'new'});cancelledDialog.reject(new Error('Old picker failed'));await choosingCancelled;check(app.state.error==='','Late dialog failure does not contaminate the new experiment');handlers['dialog.open']=originalDialog;
+ const cancelledDialog=defer();handlers['dialog.open']=()=>cancelledDialog.promise;const choosingCancelled=app.action('add-samples',{});await tick();await startFresh(app);cancelledDialog.reject(new Error('Old picker failed'));await choosingCancelled;check(app.state.error==='','Late dialog failure does not contaminate the new experiment');handlers['dialog.open']=originalDialog;
  for(const fails of [false,true]){
-  const pending=defer();handlers['plan.preview']=()=>pending.promise;const validating=app.action('validate-plan',{});await tick();await app.action('navigate',{view:'new'});
+  const pending=defer();handlers['plan.preview']=()=>pending.promise;const validating=app.action('validate-plan',{});await tick();await startFresh(app);
   if(fails)pending.reject(new Error('Old validation failed'));else pending.resolve({preview_id:'old-preview'});await validating;
   check(app.state.preview===null&&app.state.error==='','Late validation '+(fails?'failure':'success')+' is discarded after a new experiment');
  }
  handlers['plan.preview']=originalPreview;
  for(const operation of ['reuse-run','prepare-module']){
   const method=operation==='reuse-run'?'run.reuse':'run.prepare',previousHandler=handlers[method],pending=defer();handlers[method]=()=>pending.promise;
-  const loading=app.action(operation,{id:'run-1',module:'cpin'});await tick();await app.action('navigate',{view:'new'});pending.resolve({name:'Old restored run',samples:[{id:'Old',path:'/old.bam',kind:'bam'}]});await loading;
+  const loading=app.action(operation,{id:'run-1',module:'cpin'});await tick();await startFresh(app);pending.resolve({name:'Old restored run',samples:[{id:'Old',path:'/old.bam',kind:'bam'}]});await loading;
   check(app.state.view==='new'&&app.state.draft.name===''&&app.state.draft.samples.length===0,'Late '+operation+' cannot replace an explicitly new experiment');handlers[method]=previousHandler;
  }
- const originalStart=handlers['analysis.start'],pendingStart=defer();handlers['analysis.start']=()=>pendingStart.promise;app.state.preview={preview_id:'starting'};const starting=app.action('start-analysis',{});await tick();await app.action('navigate',{view:'new'});pendingStart.resolve({id:'accepted-old',status:'running',run_id:'run-1'});await starting;
+ const originalStart=handlers['analysis.start'],pendingStart=defer();handlers['analysis.start']=()=>pendingStart.promise;app.state.preview={preview_id:'starting'};const starting=app.action('start-analysis',{});await tick();await startFresh(app);pendingStart.resolve({id:'accepted-old',status:'running',run_id:'run-1'});await starting;
  check(app.state.view==='new'&&app.state.draft.name===''&&app.state.jobs.some(job=>job.id==='accepted-old'),'Late accepted start records the job without replacing the new experiment');handlers['analysis.start']=originalStart;
  await app.action('reuse-run',{id:'run-1'});check(app.state.draft.name==='Copy'&&app.state.draft.reference==='/ref.fa'&&app.state.draft.samples[0].id==='A','Deliberate rerun still retains the recorded configuration');
  await app.action('prepare-module',{module:'cpin'});check(app.state.draft.name==='Additional analysis'&&app.state.draft.families.cpin[0].id==='F'&&app.state.step===1,'Deliberate additional analysis still retains input and family configuration');
@@ -1614,7 +1630,7 @@ async function checkResultReads(app) {
  await app.action('close-modal',{});await app.action('page-back',{});check(app.state.run?.id==='run-1'&&app.state.module===null,'Back from module returns to this experiment overview');
  await app.action('page-back',{});check(app.state.view==='archive'&&!app.state.run,'Back from overview returns to the archive list');
  await app.action('page-back',{});check(app.state.view==='home','Back from archive returns to workspace');
- await app.action('navigate',{view:'new'});const wizard=app.state.draft;wizard.name='Draft to keep';wizard.samples=[{id:'A',kind:'snp-pileup',path:'/reads.txt'}];wizard.caller='snp';await app.action('step',{index:2});
+ await startFresh(app);const wizard=app.state.draft;wizard.name='Draft to keep';wizard.samples=[{id:'A',kind:'snp-pileup',path:'/reads.txt'}];wizard.caller='snp';await app.action('step',{index:2});
  await app.navigate('settings');await app.action('edit-defaults',{});app.state.catalogSearch='deliberately unmatched';await app.action('page-back',{});await app.action('page-back',{});
  check(app.renderNew().includes('data-parameter="snp-call|other_fraction_max|draft"'),'Catalog search leaves wizard parameters visible');
  check(app.state.draft===wizard&&app.state.step===2&&!app.renderNew().includes('data-execution="dnp_block_mib|draft"'),'Returning to the wizard preserves its SNP draft and omits inapplicable DNP-only execution settings');
@@ -1732,7 +1748,7 @@ async function checkResultReads(app) {
   cpi_cutoffs: [{label: 'cutoff', path: marker+'-cutoff.tsv'}], cpin_panel: marker+'-post.tsv'
  });
  for (const caller of ['both', 'snp']) {
-  await app.action('navigate', {view: 'new'});
+  await startFresh(app);
   Object.assign(app.state.draft, {
    name: 'Families', caller, samples: ['M','F','C'].map(id=>({id, kind:'bam', path:'/bam/'+id+'.bam'})),
    reference: '/ref/family.fa', reference_id: 'registered-fasta',

@@ -349,9 +349,16 @@ def verify_single_start(page, probe, service, methods, check):
     observed = [method for method, _ in methods[start:] if method in {"plan.preview", "analysis.start"}]
     check(observed == ["plan.preview", "analysis.start"],
           "One automatic preview leads to one start and displays the runner's actionable error")
-    page.locator('nav [data-view="new"]').click()
+    start_new_experiment(page)
     check(probe.evaluate("NewPatApp.state.draft.samples.length===0 && !NewPatApp.state.draft.reference"),
           "New experiment opens a clean input sheet after an attempted run")
+
+
+def start_new_experiment(page):
+    page.locator('nav [data-view="new"]').click()
+    confirm = page.locator('[data-action="new-experiment"]')
+    if confirm.is_visible():
+        confirm.click()
 
 
 def verify_archive_pages(page, probe, service, methods, check):
@@ -577,7 +584,7 @@ def fetal_option_help(page):
 
 
 def verify_fetal_sex_form(page, probe, picker, check, directory):
-    page.locator('nav [data-view="new"]').click()
+    start_new_experiment(page)
     for language, label, options, marker_question in (
         ("en", "Input files", ["BAM, CRAM or pileup files", "Calling tables", "Mixed inputs"],
          "Which markers do you want to analyse?"),
@@ -612,7 +619,7 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         regional[role].write_text(split_files["y"].read_text().replace("chrY", chrom))
     for mode, paths in (("regional", regional), ("combined", {"dnp": combined, "y": split_files["y"]}),
                         ("separate", split_files)):
-        page.locator('nav [data-view="new"]').click()
+        start_new_experiment(page)
         page.locator("#source").select_option("tables")
         for role, path in paths.items():
             snp = mode == "regional" or role == "y"
@@ -777,8 +784,13 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir,
     x_panel = folder / "x.tsv"
     x_panel.write_text("X\t151\t152\tGT\tAT\n")
     snp.write_text("chr\tpos\tref\talt\nY\t151\tG\tA\n")
-    page.locator('nav [data-view="new"]').click()
+    start_new_experiment(page)
     page.locator("#experiment-name").fill("Maternal BAM")
+    page.locator('nav [data-view="new"]').click()
+    page.locator('[data-action="new-experiment"]').wait_for()
+    page.keyboard.press("Escape")
+    check(page.locator("#experiment-name").input_value() == "Maternal BAM",
+          "Cancelling a second New experiment click preserves the edited draft")
     picker.paths = [Path(alignment["tracks"][0]["path"])]
     page.locator('[data-action="add-samples"]').click()
     page.locator('[data-sample="0"]').fill("Mother")
@@ -1021,7 +1033,7 @@ def run_verification(report_path, executable):
                 check(page.locator("#igv-registered-fasta").input_value() != "" and
                       probe.evaluate("NewPatApp.state.igv.reference.fasta") == selection["reference"]["fasta"],
                       "The registered local genome opens in IGV with the exact selected path")
-                page.locator('nav [data-view="new"]').click()
+                start_new_experiment(page)
                 page.locator("#new-reference-assembly").select_option("custom")
                 probe.wait("!!NewPatApp.state.draft.reference_id")
                 check(probe.evaluate("NewPatApp.state.draft.reference") == selection["reference"]["fasta"],

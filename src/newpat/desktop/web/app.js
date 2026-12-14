@@ -18,7 +18,7 @@ const resultCurves=window.NewPatResultCurves({
  t,esc,absent,number,format,notice,empty,button,tableView,
 });
 const {curveDefinition,curvePointDetails,combinedCurveScale,curveChart,showCurvePoint,curveKey}=resultCurves;
-let startingDraft=null,demoRevision=null;
+let startingDraft=null,demoRevision=null,cleanDraft=null;
 const visibleLogs=new Map();
 const pageTrail=[];
 const resultSession=window.NewPatResultSession({
@@ -350,7 +350,19 @@ function applyDraft(value){state.profileChoice='';++draftLoadVersion;state.draft
  const fetal=state.draft.fetal_sex;
  if(fetal?.source==='bam')selectMaternalBam(fetal,fetal.id);
  markerPanels.rememberSource(state.draft);state.source=state.draft.caller==='tables'?'tables':state.draft.samples.some(sample=>sample.kind.endsWith('-table'))?'mixed':'bam';state.sampleKind=state.source==='tables'?(state.draft.samples.find(s=>s.kind.endsWith('-table'))?.kind||'dnp-table'):'bam';state.step=0;invalidate()}
-function newExperiment(){applyDraft(blankDraft());state.profileChoice=state.baseline?.default_profile||'';closeModal();return navigate('new')}
+function editedDraft(){
+ if(!state.draft)return false;
+ const current=JSON.stringify(state.draft);
+ return current!==cleanDraft&&current!==JSON.stringify(blankDraft());
+}
+function resetDraft(){
+ applyDraft(blankDraft());
+ cleanDraft=JSON.stringify(state.draft);
+ state.profileChoice=state.baseline?.default_profile||'';
+}
+function newExperiment(){
+ resetDraft();closeModal();return navigate('new');
+}
 function submittedDraft(){
  const draft=clone({...state.draft,scientific_settings:draftSettings()}),markers=activeMarkers();
  if(!canPauseCalling())delete draft.review_after_calling;
@@ -1897,6 +1909,9 @@ async function action(name,data,element){
  if(name==='back-to-table'&&state.modalTable)return showTableDialog(state.modalTable);
  if(name==='navigate'){
   if(data.view==='catalog')state.catalogDefaults=false;
+  if(data.view==='new'&&editedDraft()){
+   showConfirmation(t('new'),t('replaceDraft'),'new-experiment');return;
+  }
   return data.view==='new'?newExperiment():navigate(data.view);
  }
  if(name==='new-experiment')return newExperiment();
@@ -1975,6 +1990,7 @@ async function action(name,data,element){
    const job=await rpc('analysis.start',{preview_id:preview.preview_id});
    ++jobListVersion;
    state.jobs=[job,...state.jobs.filter(item=>item.id!==job.id)];
+   if(current())cleanDraft=JSON.stringify(draft);
    if(current()&&state.view==='new'){rememberPage();state.view='activity';render();$('main').focus()}
    await refreshVisibleRuns();
   }catch(error){if(current())throw error}
@@ -2045,7 +2061,7 @@ async function action(name,data,element){
  if(name==='export-run'){await rpc('runs.export',{run_id:state.runId});return}
  if(name==='open-run-directory'){await rpc('runs.open_directory',{run_id:data.id});return}
  if(name==='open-demo'||name==='confirm-open-demo'){
-  if(name==='open-demo'&&demoRevision!==draftRevision&&JSON.stringify(state.draft)!==JSON.stringify(blankDraft())){
+  if(name==='open-demo'&&editedDraft()){
    showConfirmation(t('openDemo'),t('demoReplace'),'confirm-open-demo');return;
   }
   closeModal();
@@ -2057,7 +2073,7 @@ async function action(name,data,element){
    const preview=await rpc('plan.preview',{draft});
    if(!current())return;
    applyDraft(draft);
-   demoRevision=draftRevision;state.preview=preview;state.step=3;
+   demoRevision=draftRevision;cleanDraft=JSON.stringify(state.draft);state.preview=preview;state.step=3;
    return navigate('new');
   }catch(error){if(current())throw error}
   return;
@@ -2365,7 +2381,7 @@ async function poll(){
  }catch{/* A transient poll error must not replace work in progress. */}
  finally{pollTimer=setTimeout(poll,state.jobs.some(j=>!terminal(j))||[...referenceDownloads.values()].some(activeTransfer)?1500:5000)}
 }
-async function boot(){delete document.documentElement.dataset.newpatReady;try{const data=await rpc('bootstrap');state.view='home';state.boot=data;state.settings=data.settings?.workflows||data.settings||{};state.preferences=clone(data.preferences);state.preferences.scientific_settings??={};state.preferences.execution??={};state.baseline=clone(data.preferences);state.jobs=data.jobs||[];state.motion=!data.ui?.reduce_motion;L.setLanguage(data.ui?.language||'it');applyDraft(blankDraft());state.profileChoice=state.baseline?.default_profile||'';await loadRuns();render();document.documentElement.dataset.newpatReady='true';clearTimeout(pollTimer);pollTimer=setTimeout(poll,1500);if(state.preferences.check_updates_on_startup)checkUpdates(true).catch(()=>{})}catch(error){$('main').innerHTML=heading(t('loadingFailed'))+notice(humanError(error),'error')+`<div class="actions section-gap">${button(t('retry'),'retry-boot',{},'primary')}</div>`}}
+async function boot(){delete document.documentElement.dataset.newpatReady;try{const data=await rpc('bootstrap');state.view='home';state.boot=data;state.settings=data.settings?.workflows||data.settings||{};state.preferences=clone(data.preferences);state.preferences.scientific_settings??={};state.preferences.execution??={};state.baseline=clone(data.preferences);state.jobs=data.jobs||[];state.motion=!data.ui?.reduce_motion;L.setLanguage(data.ui?.language||'it');resetDraft();await loadRuns();render();document.documentElement.dataset.newpatReady='true';clearTimeout(pollTimer);pollTimer=setTimeout(poll,1500);if(state.preferences.check_updates_on_startup)checkUpdates(true).catch(()=>{})}catch(error){$('main').innerHTML=heading(t('loadingFailed'))+notice(humanError(error),'error')+`<div class="actions section-gap">${button(t('retry'),'retry-boot',{},'primary')}</div>`}}
 window.NewPatApp={state,rpc,boot,render,navigate,action,onValue,activeMarkers,selectedModules,blankDraft,normalizeDraft,submittedDraft,loadRuns,parameterVisible,range,choiceLabel,metricValue,resultCell,shownColumns,curveChart,curvePointDetails,curveDefinition,combinedCurveScale,renderCurve,constantValue,genotypeBars,jobProgress,terminal,safeSampleId,missing:absent,number,esc,changeLanguage,loadRun,loadEntry,loadTable,renderRun,renderNew,renderActivity,updateActivity,elapsedTime,rowLocus,renderIGV,renderIgvNavigation,syncIgvNavigation,refreshOpenedRun,poll};
 bind();boot();
 })();

@@ -70,7 +70,7 @@ If a panel or table is missing, complete the selection or choose **Continue othe
 
 ### Run more experiments
 
-**New experiment** starts with the defaults in Preferences. **Run again** opens a fresh draft with an existing run's input files and settings. Review those paths and reapply any manual locus exclusions before starting it. See the [input and command reference](USER_GUIDE.md) for panel formats and sample roles.
+**New experiment** starts with the defaults in Preferences. If you have edited a draft, confirm before replacing it or cancel to keep your selections. **Run again** opens a fresh draft with an existing run's input files and settings. Review those paths and reapply any manual locus exclusions before starting it. See the [input and command reference](USER_GUIDE.md) for panel formats and sample roles.
 
 You can submit another experiment while one is running. Each has its own progress, stop control and output directory. The desktop uses measured CPU and memory capacity to decide how many experiments it can prepare together. Additional experiments appear as **Queued** and can be cancelled from **Activity**. When inputs are ready, NewPat starts the calculation once both CPU and memory are available. An experiment can also wait specifically for those resources.
 
