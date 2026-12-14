@@ -1328,7 +1328,8 @@ function renderResultsSummary(){
   const notices=warnings.map(w=>notice(typeof w==='string'?w:w.message,'warning')).join('');
   return `<article class="module-card"><div><h3>${esc(title)}</h3><p>${esc(status)}</p></div><div>${previews?'':`<span class="help">${t(available?'available':'noResults')}</span>`}${button(t(available?'openResults':'details'),'result-module',{module:group.module+'|'+group.marker},'primary small','arrow')}</div>${previews||notices?`<div class="outcome-previews">${notices}${previews}${more}</div>`:''}</article>`;
  }).join('');
- const missing=Object.keys(state.settings).filter(module=>!groups.some(group=>group.module===module)&&
+ const unverifiedInputs=state.run?.warnings?.some(w=>w.code==='archive.integrity'&&w.source==='inputs');
+ const missing=Object.keys(state.settings).filter(module=>!unverifiedInputs&&!groups.some(group=>group.module===module)&&
   !(archiveBlocked()&&state.run.integrity_required&&module!=='fetal-sex'));
  const additional=missing.map(module=>`<div class="section-title"><h3>${esc(moduleName(module))}</h3>${button(t('prepareAnalysis'),'prepare-module',{module},'small','plus')}</div>`).join('');
  return review+`<div class="section-title"><h2>${t('results')}</h2><div class="actions">${hasCounts?button(t('fromPreviousCalls'),'choose-count-analysis',{},'small','plus'):''}${groups.some(group=>group.entries?.length)?reportButton():''}${button(t('downloadAll'),'export-run',{},'','download')}</div></div>${cards?`<div class="module-grid">${cards}</div>`:empty(t('noResults'))}${additional?`<details class="disclosure"><summary>${t('notRun')}</summary><div class="details-body">${additional}</div></details>`:''}${resultHelp()}`;

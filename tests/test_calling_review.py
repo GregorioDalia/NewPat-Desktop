@@ -2,13 +2,17 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 from unittest.mock import patch
 
 from newpat.desktop import references
+from newpat.desktop.analysis_report import report_cases
 from newpat.desktop.jobs import GuiRunner, JobManager
 from newpat.desktop.plan import prepare_analysis
-from newpat.errors import ValidationError
+from newpat.errors import InputValidationError, RuntimeExecutionError, ValidationError
 from newpat.experiments.result_receipts import receipt_database, record_receipt
+from newpat.experiments.runner import DockerComposeRunner
+from newpat.experiments.transport import DockerTransport
 from test_gui_igv import create_alignment_fixture
 from test_gui_service import GuiRuntimeFixture
 
@@ -62,6 +66,57 @@ class CallingReviewTests(GuiRuntimeFixture):
         (root / "run.json").write_text(json.dumps(metadata), encoding="utf-8")
         record_receipt(receipt_database(self.layout.data_dir), root, metadata)
         return root
+
+    def test_partial_calling_requires_verified_inputs_even_after_other_failures(self):
+        source = self.stage(self.draft("dnp", ["contamination"]))
+        template = json.loads((source / "run.json").read_bytes())
+        path = Path(self.samples[0]["path"])
+        original = path.read_bytes()
+        service = self.service()
+        store = service._results()
+        for case in ("changed", "missing", "later-error", "changed-and-error"):
+            with self.subTest(case=case):
+                path.write_bytes(original)
+                run = self.layout.new_run_dir("test", case)
+                runner = DockerComposeRunner(self.layout, transport=DockerTransport())
+                runner._image_id = "sha256:" + "a" * 64
+                later_failure = case.endswith("error")
+                with (patch.object(runner, "_prepare_runtime"), patch.object(runner, "_record_resource_snapshot"),
+                      patch.object(runner, "_describe_bundled_engine"),
+                      self.assertRaises(RuntimeExecutionError if later_failure else InputValidationError),
+                      runner.record_run(run, workflow=template["workflow"], parameters=template["parameters"],
+                                        inputs=[Path(row["path"]) for row in template["inputs"]],
+                                        bundled_workflow=template["bundled_workflow"])):
+                    runner._verify_inputs("before_execution")
+                    shutil.copytree(source / "output", run / "output", dirs_exist_ok=True)
+                    shutil.copy(source / "gui.json", run / "gui.json")
+                    if case == "missing":
+                        path.unlink()
+                    elif case.startswith("changed"):
+                        path.write_bytes(b"changed")
+                    if later_failure:
+                        raise RuntimeExecutionError("independent step failed")
+                record = store.get_run(case)
+                self.assertEqual(record["status"], "failed")
+                if later_failure:
+                    self.assertIn("independent step", record["error"]["message"])
+                if case == "later-error":
+                    self.assertEqual(len(service.run_prepare(case, "contamination")["samples"]), 4)
+                    self.assertFalse(any(w["code"] == "archive.integrity" for w in record["warnings"]))
+                    continue
+                self.assertTrue(any(w.get("source") == "inputs" for w in record["warnings"]))
+                self.assertEqual(report_cases(store, case), [])
+                for module in ("cpi", "cpin", "contamination", "fetal-sex"):
+                    with self.assertRaisesRegex(ValidationError, "input"):
+                        service.run_prepare(case, module)
+                # The raw results remain available, but deleting the diagnostics
+                # from run.json cannot turn them into verified results.
+                self.assertTrue(store.files(case))
+                metadata = store.metadata(case)
+                self.assertIn("input_verification_error", metadata)
+                del metadata["input_verification_error"], metadata["error"]
+                (run / "run.json").write_text(json.dumps(metadata), encoding="utf-8")
+                self.assertTrue(any(w["code"] == "archive.integrity" for w in store.get_run(case)["warnings"]))
 
     def test_declared_list_assembly_survives_review_without_the_alignment_or_fasta(self):
         draft = self.draft("dnp", ["contamination"])

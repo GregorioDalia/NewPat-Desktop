@@ -296,8 +296,11 @@ class DockerComposeRunner:
         if self._record is None:
             return
         self._hash_progress_key = None
+        # A stopped job's progress callback would immediately raise cancellation
+        # again, even for an intact input of a completed step.
+        progress = None if phase == "after_failure" else self._hash_progress
         for evidence in self._record.data["inputs"]:
-            verify_input_evidence(evidence, progress=self._hash_progress)
+            verify_input_evidence(evidence, progress=progress)
         self._record.data.setdefault("input_verifications", []).append({
             "phase": phase, "verified_at": utc_now(),
             "hashed_inputs": sum(item.get("sha256") is not None
@@ -305,7 +308,25 @@ class DockerComposeRunner:
             "metadata_only_inputs": sum(item.get("sha256") is None
                                         for item in self._record.data["inputs"]),
         })
-        self._record.save()
+        if phase != "after_failure":
+            self._record.save()
+
+    def _check_partial_results(self, record: RunRecord) -> None:
+        """Check provenance before sealing completed steps of a failed workflow."""
+        error = record.data["error"]
+        if error.get("code") in ("input_changed", "input_unavailable"):
+            record.data["input_verification_error"] = error
+            return
+        if (not self._bundled_workflow or self.dry_run
+                or not (record.run_dir / "output/workflow/workflow-state.json").is_file()
+                or any(item["phase"] == "after_execution" for item in record.data.get("input_verifications", []))):
+            return
+        try:
+            self._verify_inputs("after_failure")
+        except Exception as exc:
+            # Keep the original execution error and the provenance failure separately.
+            record.data["input_verification_error"] = run_error_record(exc)
+            self._final_message(record, f"Verifica finale degli input non riuscita: {exc}\n")
 
     def reconcile_run(self, run_dir: Path, *, stop: bool = False) -> dict[str, Any]:
         if self.dry_run:
@@ -615,8 +636,9 @@ class DockerComposeRunner:
                     execution_error = exc
                     with _finish_cleanup():
                         status = "interrupted" if isinstance(exc, (KeyboardInterrupt, SystemExit, RuntimeInterruptedError)) else "failed"
-                        self._finalize_status(record, status)
                         record.data["error"] = run_error_record(exc)
+                        self._check_partial_results(record)
+                        self._finalize_status(record, status)
                         self._final_message(record, f"{record.data['status']}: {type(exc).__name__}: {exc}\n")
                         if log_error := record.data.get("log_error"):
                             exc.add_note(log_error)

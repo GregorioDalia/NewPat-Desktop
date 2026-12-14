@@ -770,6 +770,14 @@ class ResultsStore:
         sealed, failure = check_receipt(self.receipts, run, context["metadata"])
         if not sealed:
             return []
+        if failure == "inputs":
+            message = translation((
+                "Impossibile confermare gli input usati nel calcolo. Referto e riuso dei risultati bloccati. "
+                "Controlla i file originali e ripeti l’analisi.",
+                "The inputs used for this calculation could not be verified. Reports and result reuse are blocked. "
+                "Check the original files and rerun the analysis.",
+            ), self.language)
+            return [{"code": "archive.integrity", "source": "inputs", "message": message}]
         if failure == "receipt" and status in {"preparing", "running"}:
             message = translation((
                 "Analisi in corso. Il referto sarà disponibile dopo la verifica finale dei risultati.",

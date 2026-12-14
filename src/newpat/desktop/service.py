@@ -476,10 +476,9 @@ class GuiService:
         store = self._results()
         run, metadata = store.get_run(run_id), store.metadata(run_id)
         linked = from_calling_tables or (run.get("integrity_required") and module != "fetal-sex")
-        if linked:
-            failure = next((w for w in run.get("warnings", []) if w.get("code") == "archive.integrity"), None)
-            if failure:
-                raise ValidationError(failure["message"])
+        for warning in run.get("warnings", []):
+            if warning.get("code") == "archive.integrity" and (linked or warning.get("source") == "inputs"):
+                raise ValidationError(warning["message"])
         source = run.get("draft")
         if not isinstance(source, dict):
             try:

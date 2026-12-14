@@ -16,6 +16,9 @@ def receipt_database(data_dir: Path) -> Path:
 
 def _identity(metadata: dict) -> str:
     fields = ("run_id", "workflow", "started_at", "parameters", "source", "inputs")
+    # Removing a failed provenance check must also invalidate the receipt.
+    if "input_verification_error" in metadata:
+        fields += ("input_verification_error",)
     content = json.dumps({key: metadata.get(key) for key in fields}, ensure_ascii=False,
                          sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(content).hexdigest()
@@ -45,6 +48,10 @@ def record_receipt(db: Path, run: Path, metadata: dict) -> None:
 
 def check_receipt(db: Path | None, run: Path, metadata: dict) -> tuple[bool, str | None]:
     """Return whether a receipt is expected and the unverified component, if any."""
+    error = metadata.get("error")
+    if "input_verification_error" in metadata or (
+            isinstance(error, dict) and error.get("code") in ("input_changed", "input_unavailable")):
+        return True, "inputs"
     expected = metadata.get("result_receipt") == 1
     try:
         if db is None or not db.is_file():
