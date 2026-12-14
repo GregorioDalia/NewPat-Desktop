@@ -448,23 +448,23 @@
       "applies_to": "all",
       "origin": "NewPat scientific runtime",
       "description": {
-        "it": "NewPat richiede REF e ALT direttamente in ciascuna tabella dei conteggi. Prima delle copie verifica che ogni tabella corrisponda a un individuo distinto. Nei piani con CPI prenatale seleziona il presunto padre di ogni coppia. Con CPI postnatale seleziona madre, presunto padre e figlio di ciascun trio. I piani misti usano l’unione dei campioni selezionati. Senza famiglie CPI si usano i campioni indicati nel ramo.",
-        "en": "NewPat requires REF and ALT in each count table. Before staging it checks that each table represents a distinct individual. Plans with prenatal CPI select the alleged father of each pair. With postnatal CPI they select the mother, alleged father and child of each trio. Mixed plans use the union of eligible samples. Without CPI families the branch uses the selected samples."
+        "it": "NewPat richiede REF e ALT direttamente in ciascuna tabella dei conteggi. Prima delle copie verifica che ogni tabella corrisponda a un individuo distinto. Nei piani con CPI prenatale seleziona il presunto padre di ogni coppia. Con CPI postnatale seleziona madre, presunto padre e figlio di ciascun trio. I piani misti usano l’unione dei campioni selezionati. Senza famiglie CPI si usano i campioni indicati nel ramo. I nomi interni non possono iniziare con un punto o coincidere con summary.txt.",
+        "en": "NewPat requires REF and ALT in each count table. Before staging it checks that each table represents a distinct individual. Plans with prenatal CPI select the alleged father of each pair. With postnatal CPI they select the mother, alleged father and child of each trio. Mixed plans use the union of eligible samples. Without CPI families the branch uses the selected samples. Staged filenames cannot start with a dot or match summary.txt."
       },
       "evidence": {
         "path": "src/newpat_scientific/contamination.py",
-        "sha256": "547720bf72b36283279a32cddbab7c61d0712b5d0f38a4d9c80769980994cbb3",
+        "sha256": "a1bff008b75d044ac5c4ed00dd867f51c92a6e34c160fa921911d0b51ae3ed9f",
         "source_lines": [
           1,
-          120
+          123
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "5d0b17a062294ee36202b786b1d5c71251d8a41ea9f0171ca4a622bc3c8047f8",
+            "sha256": "a8cd11bd54cbcfb6b89bc52bcd894e3472b3b5cdc6b1ba2a7a13403e70b99edd",
             "source_lines": [
               1,
-              444
+              460
             ]
           },
           {
@@ -477,10 +477,10 @@
           },
           {
             "path": "src/newpat/experiments/analysis_plan.py",
-            "sha256": "c2c9cfdfbe7e78ab6a23eccb6329edc2ab615178e325317e7b47f27ca4456100",
+            "sha256": "96c0e3807336e317cf1ca8edbe16de8d72318981fe09f768afb4d5ad193d5b20",
             "source_lines": [
-              323,
-              357
+              330,
+              364
             ]
           }
         ]
@@ -533,7 +533,7 @@
               218,
               271
             ],
-            "sha256": "5b9365177fb604a4ab087dc2cc945ae61998c8606f17899385481a59f4a285a7"
+            "sha256": "807fdf643ea221ab36011dca6ede76d5909d39baf0f5506bdf8cd9303ee3d80c"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -541,7 +541,7 @@
               97,
               115
             ],
-            "sha256": "e4621ac7a24155b29d0336ffc1dddc63f86f39c0c853e17d5b284cdc9f7c2b05"
+            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -549,7 +549,7 @@
               241,
               271
             ],
-            "sha256": "e4621ac7a24155b29d0336ffc1dddc63f86f39c0c853e17d5b284cdc9f7c2b05"
+            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
           },
           {
             "path": "scientific/vendor/NEWPAT/contamination/detect_contamination.R",
@@ -583,21 +583,30 @@
       "value": {
         "missing_output": "failure",
         "invalid_output": "failure",
-        "nonfinite_estimates": "warnings",
-        "zero": "distinct from NA"
+        "nonfinite_estimates": "failure",
+        "zero": "distinct from NA",
+        "site_fraction": [
+          0,
+          1
+        ],
+        "verify_summary": [
+          "informative_sites",
+          "mean_contamination",
+          "sd_contamination"
+        ]
       },
       "applies_to": "all",
       "origin": "NewPat scientific runtime",
       "description": {
-        "it": "Il contratto verifica file, campioni, colonne e conteggi; gli output mancanti o malformati bloccano il successo. NA previsto rimane distinto da zero.",
-        "en": "The contract verifies files, samples, columns and counts; missing or malformed outputs prevent success. Expected NA remains distinct from zero."
+        "it": "Ogni frazione deve essere finita e compresa tra 0 e 1. Per ogni campione, il numero di siti, la media e la deviazione standard campionaria devono corrispondere alla tabella dei siti. Le statistiche non definite richiedono NA.",
+        "en": "Each fraction must be finite and between 0 and 1. For each sample the site count, mean and sample standard deviation must agree with the site table. Undefined statistics require NA."
       },
       "evidence": {
         "path": "src/newpat_scientific/outputs.py",
-        "sha256": "06bda8f2f62869473796f4d784df9dfe63ed827338d730815fe1adc1c598dbe9",
+        "sha256": "8fd67d323a4e2cbfe3a82cc964fbec67b5e0867e87469a3e54147f7e9bf63b49",
         "source_lines": [
           1,
-          798
+          830
         ]
       }
     },

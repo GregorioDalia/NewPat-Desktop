@@ -27,8 +27,8 @@
         "mapping": "adapted"
       },
       "description": {
-        "it": "Cartella delle tabelle di conteggi: il client seleziona i file richiesti dalle terne e il motore ne prepara copie identiche. Non è un pileup grezzo.",
-        "en": "Directory of count tables: the client selects the files required by the trios and the engine stages byte-identical copies. This is not a raw pileup."
+        "it": "Cartella delle tabelle di conteggio. Il motore seleziona i file richiesti dalle terne e allinea i nomi degli autosomi in copie di lavoro.",
+        "en": "Count table directory. The engine stages the files required by each trio and aligns autosomal names in working copies."
       },
       "source_lines": [
         15,
@@ -611,26 +611,27 @@
       "value": {
         "copies": "unique required sample files",
         "input_mutation": false,
-        "marker_type": "inferred from population"
+        "marker_type": "inferred from population",
+        "staging": "working copies with aligned autosomal names"
       },
       "description": {
-        "it": "Validazione completa prima di creare le cartelle: schema, frequenze, tabelle, terne, collisioni, presentazione e destinazioni. Pannelli normalizzati preservando REF/ALT.",
-        "en": "Complete validation before directory creation: schema, frequencies, counts, trios, collisions, presentation and destinations. Normalized panels preserve REF/ALT."
+        "it": "Validazione completa prima di creare le cartelle: schema, frequenze, tabelle, terne, collisioni, presentazione e destinazioni. Pannelli normalizzati preservando REF/ALT. Le copie di lavoro allineano i nomi degli autosomi fra campioni, frequenze e pannelli. Un locus ripetuto nella stessa tabella di conteggi o frequenze blocca il calcolo anche se cambia il prefisso chr.",
+        "en": "Complete validation before directory creation: schema, frequencies, counts, trios, collisions, presentation and destinations. Normalized panels preserve REF/ALT. Working copies align autosomal names across samples, frequencies and panels. Duplicate loci within one count or frequency table stop the calculation even when the chr prefix differs."
       },
       "evidence": {
         "path": "src/newpat_scientific/cpin.py",
-        "sha256": "2b91416aefecffa21c1daabf37efe4e29755bf364c07eb4348ceccfde831d996",
+        "sha256": "2da5ea459502ef1695085bf8c95275462486d0d6832c1f99c299c379b3879c38",
         "source_lines": [
           1,
-          161
+          163
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "5d0b17a062294ee36202b786b1d5c71251d8a41ea9f0171ca4a622bc3c8047f8",
+            "sha256": "a8cd11bd54cbcfb6b89bc52bcd894e3472b3b5cdc6b1ba2a7a13403e70b99edd",
             "source_lines": [
               1,
-              444
+              460
             ]
           },
           {
@@ -639,6 +640,14 @@
             "source_lines": [
               1,
               367
+            ]
+          },
+          {
+            "path": "src/newpat_scientific/cpi_staging.py",
+            "sha256": "0ebd8b8cff1b412fae19379209c0ec5c7d30b4695ada4ca1f3067d00ddc64823",
+            "source_lines": [
+              1,
+              61
             ]
           }
         ]
@@ -879,7 +888,7 @@
               218,
               271
             ],
-            "sha256": "5b9365177fb604a4ab087dc2cc945ae61998c8606f17899385481a59f4a285a7"
+            "sha256": "807fdf643ea221ab36011dca6ede76d5909d39baf0f5506bdf8cd9303ee3d80c"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -887,7 +896,7 @@
               97,
               115
             ],
-            "sha256": "e4621ac7a24155b29d0336ffc1dddc63f86f39c0c853e17d5b284cdc9f7c2b05"
+            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -895,7 +904,7 @@
               241,
               271
             ],
-            "sha256": "e4621ac7a24155b29d0336ffc1dddc63f86f39c0c853e17d5b284cdc9f7c2b05"
+            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
           },
           {
             "path": "src/newpat/desktop/jobs.py",

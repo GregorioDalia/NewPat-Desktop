@@ -184,12 +184,11 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
         key = locus_key(row, path, number, language=language)
         if contigs is not None:
             contigs.add(key[0])
-        if cpi:
-            key = (prefix_alias(key[0]), *key[1:])
-        if key in seen:
+        identity = (prefix_alias(key[0]), *key[1:]) if cpi else key
+        if identity in seen:
             raise ValidationError(f"{path.name}: row {number}, duplicate coordinates: {key}." if language == "en" else
                                   f"{path.name}: riga {number}, coordinate duplicate: {key}.")
-        seen.add(key)
+        seen.add(identity)
         counts = [nonnegative_integer(row[name], path, number, name, language=language)
                   for name in ("N_REF", "N_ALT", "N_Other")]
         if "total_count" in row:
@@ -264,12 +263,12 @@ def require_population_frequencies(path: Path, marker_type: str | None = None, *
         key = locus_key(row, path, number, language=language)
         if contigs is not None:
             contigs.add(row["chr"])
-        key = (prefix_alias(key[0]), *key[1:])
-        if key in seen:
+        identity = (prefix_alias(key[0]), *key[1:])
+        if identity in seen:
             raise ValidationError(f"{path.name}: row {number}, duplicate frequency coordinates: {key}."
                                   if language == "en" else
                                   f"{path.name}: riga {number}, coordinate duplicate nelle frequenze: {key}.")
-        seen.add(key)
+        seen.add(identity)
         values = []
         for column in ("Ref_f.pop", "Alt_f.pop"):
             try:

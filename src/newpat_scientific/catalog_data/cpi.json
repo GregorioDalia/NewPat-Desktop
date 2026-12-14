@@ -981,30 +981,30 @@
           "DNP"
         ],
         "originals": "unchanged",
-        "staging": "byte-preserving copies",
+        "staging": "working copies with aligned autosomal names",
         "output": "new empty directory",
         "validation": "before copying"
       },
       "applies_to": "all",
       "origin": "NewPat scientific runtime",
       "description": {
-        "it": "Gli input sono validati prima delle copie. I tipi SNP/DNP non si mescolano; gli originali restano invariati. Cartelle sovrapposte, collisioni e risultati preesistenti sono rifiutati.",
-        "en": "Inputs are validated before staging. SNP/DNP types cannot be mixed; originals remain unchanged. Overlapping directories, collisions and existing outputs are rejected."
+        "it": "Gli input sono validati prima delle copie. I tipi SNP/DNP non si mescolano; gli originali restano invariati. Cartelle sovrapposte, collisioni e risultati preesistenti sono rifiutati. Le copie di lavoro allineano i nomi degli autosomi fra campioni, frequenze e pannelli. Un locus ripetuto nella stessa tabella di conteggi o frequenze blocca il calcolo anche se cambia il prefisso chr.",
+        "en": "Inputs are validated before staging. SNP/DNP types cannot be mixed; originals remain unchanged. Overlapping directories, collisions and existing outputs are rejected. Working copies align autosomal names across samples, frequencies and panels. Duplicate loci within one count or frequency table stop the calculation even when the chr prefix differs."
       },
       "evidence": {
         "path": "src/newpat_scientific/cpi.py",
-        "sha256": "a38096b643115423358744c6b51daf9df636b255a22a3b261c8cbb642905dbc1",
+        "sha256": "0023e63de148152f5275433f31b9c0f2e7c66b26fda00deaf63ecc9525417e23",
         "source_lines": [
           1,
-          214
+          216
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "5d0b17a062294ee36202b786b1d5c71251d8a41ea9f0171ca4a622bc3c8047f8",
+            "sha256": "a8cd11bd54cbcfb6b89bc52bcd894e3472b3b5cdc6b1ba2a7a13403e70b99edd",
             "source_lines": [
               1,
-              444
+              460
             ]
           },
           {
@@ -1013,6 +1013,14 @@
             "source_lines": [
               1,
               367
+            ]
+          },
+          {
+            "path": "src/newpat_scientific/cpi_staging.py",
+            "sha256": "0ebd8b8cff1b412fae19379209c0ec5c7d30b4695ada4ca1f3067d00ddc64823",
+            "source_lines": [
+              1,
+              61
             ]
           }
         ]
@@ -1064,7 +1072,7 @@
               218,
               271
             ],
-            "sha256": "5b9365177fb604a4ab087dc2cc945ae61998c8606f17899385481a59f4a285a7"
+            "sha256": "807fdf643ea221ab36011dca6ede76d5909d39baf0f5506bdf8cd9303ee3d80c"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1072,7 +1080,7 @@
               97,
               115
             ],
-            "sha256": "e4621ac7a24155b29d0336ffc1dddc63f86f39c0c853e17d5b284cdc9f7c2b05"
+            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1080,7 +1088,7 @@
               241,
               271
             ],
-            "sha256": "e4621ac7a24155b29d0336ffc1dddc63f86f39c0c853e17d5b284cdc9f7c2b05"
+            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
@@ -1121,10 +1129,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/outputs.py",
-        "sha256": "06bda8f2f62869473796f4d784df9dfe63ed827338d730815fe1adc1c598dbe9",
+        "sha256": "8fd67d323a4e2cbfe3a82cc964fbec67b5e0867e87469a3e54147f7e9bf63b49",
         "source_lines": [
           1,
-          798
+          830
         ]
       }
     },
