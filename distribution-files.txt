@@ -391,6 +391,7 @@ src/newpat_scientific/catalog_data/fetal-sex.json
 src/newpat_scientific/catalog_data/snp-call.json
 src/newpat_scientific/contamination.py
 src/newpat_scientific/cpi.py
+src/newpat_scientific/cpi_staging.py
 src/newpat_scientific/cpin.py
 src/newpat_scientific/desktop_scheduling.py
 src/newpat_scientific/dnp.py
@@ -413,6 +414,7 @@ src/newpat_scientific/presentation.R
 src/newpat_scientific/presentation.py
 src/newpat_scientific/progress.R
 src/newpat_scientific/progress.py
+src/newpat_scientific/reference_index.py
 src/newpat_scientific/scratch.py
 src/newpat_scientific/settings.R
 src/newpat_scientific/settings.py

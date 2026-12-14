@@ -200,7 +200,8 @@ def check_metadata(identifier: str) -> dict:
     for name in (
         "__init__.py", "errors.py", "chromosomes.py", "locus_review.py", "panels.py", "files.py", "contamination.py", "snp.py", "snp_summary.py", "snp_parallel.py", "caller_budget.py",
         "dnp.py", "cpi.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "settings_data.json", "catalog.py", "plan.py", "executor.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "plots.R", "performance.py",
-        "scratch.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R", "parallel.py", "parallel.R", "catalog_data/dnp-call.json",
+        "scratch.py", "reference_index.py", "cpi_staging.py", "dnp_pileup.py", "dnp_blocks.R",
+        "progress.py", "progress.R", "parallel.py", "parallel.R", "catalog_data/dnp-call.json",
         "catalog_data/snp-call.json", "catalog_data/contamination.json", "catalog_data/cpi.json", "catalog_data/cpin.json", "catalog_data/fetal-sex.json",
     ):
         source_files[f"lib/newpat_scientific/{name}"] = PROJECT / "src/newpat_scientific" / name

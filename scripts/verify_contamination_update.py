@@ -124,7 +124,7 @@ def check_bundled_run(run_dir: Path, layout: ProjectLayout, *, workflow: str = "
     hashes = engine["preparation"].get("file_sha256", {})
     required = {"engine/main.py", *(f"lib/newpat_scientific/{name}.py" for name in (
         "__init__", "errors", "panels", "files", "contamination", "snp", "snp_summary", "snp_parallel", "dnp", "cpi",
-        "catalog", "plan", "executor", "outputs", "presentation", "performance",
+        "catalog", "plan", "executor", "outputs", "presentation", "performance", "cpi_staging", "reference_index",
         "scratch", "dnp_pileup", "progress", "parallel", "cpin", "fetal_sex", "settings",
     )), "lib/newpat_scientific/presentation.R", "lib/newpat_scientific/progress.R",
         "lib/newpat_scientific/dnp_blocks.R", "lib/newpat_scientific/parallel.R", "lib/newpat_scientific/plots.R",

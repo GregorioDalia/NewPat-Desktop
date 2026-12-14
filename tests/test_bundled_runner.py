@@ -53,6 +53,7 @@ def engine_metadata():
                 "lib/newpat_scientific/fetal_sex.py",
                 "lib/newpat_scientific/snp.py", "lib/newpat_scientific/dnp.py",
                 "lib/newpat_scientific/cpi.py", "lib/newpat_scientific/cpin.py",
+                "lib/newpat_scientific/cpi_staging.py", "lib/newpat_scientific/reference_index.py",
                 "lib/newpat_scientific/settings.py", "lib/newpat_scientific/settings.R",
                 "lib/newpat_scientific/settings_data.json", "lib/newpat_scientific/outputs.py",
                 "lib/newpat_scientific/presentation.py", "lib/newpat_scientific/presentation.R",
@@ -326,6 +327,11 @@ class BundledRunnerTests(unittest.TestCase):
                 description[key]["cpi"] = "cpi-v4"
             else:
                 del description[key]["file_sha256"]["lib/newpat_scientific/cpi.py"]
+            variants.append(description)
+        for module in ("cpi_staging.py", "reference_index.py"):
+            description = self.plan_metadata()
+            description["plan_execution"]["workflows"].append("cpi")
+            del description["preparation"]["file_sha256"]["lib/newpat_scientific/" + module]
             variants.append(description)
         for index, description in enumerate(variants):
             with self.subTest(index=index):

@@ -89,6 +89,7 @@ COPY src/newpat_scientific/__init__.py src/newpat_scientific/errors.py src/newpa
 COPY src/newpat_scientific/catalog_data/ /opt/newpat/lib/newpat_scientific/catalog_data/
 COPY src/newpat_scientific/scratch.py src/newpat_scientific/dnp_pileup.py src/newpat_scientific/dnp_blocks.R src/newpat_scientific/progress.py src/newpat_scientific/progress.R /opt/newpat/lib/newpat_scientific/
 COPY src/newpat_scientific/parallel.py src/newpat_scientific/parallel.R /opt/newpat/lib/newpat_scientific/
+COPY src/newpat_scientific/cpi_staging.py src/newpat_scientific/reference_index.py /opt/newpat/lib/newpat_scientific/
 RUN python3 /opt/newpat/engine/main.py verify \
     && python3 /opt/newpat/engine/main.py catalog --json > /tmp/newpat-catalog-check.json \
     && rm /tmp/newpat-catalog-check.json

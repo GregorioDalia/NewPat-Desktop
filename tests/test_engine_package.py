@@ -27,6 +27,37 @@ engine = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(engine)
 
 
+class EngineInventoryTests(unittest.TestCase):
+    def test_scientific_modules_ship_in_the_installer_and_the_runtime(self):
+        source = PROJECT_ROOT / "src" / "newpat_scientific"
+        required = {path.relative_to(PROJECT_ROOT).as_posix()
+                    for pattern in ("*.py", "*.R", "*.json", "catalog_data/*.json")
+                    for path in source.glob(pattern)}
+        shipped = set((PROJECT_ROOT / "distribution-files.txt").read_text(encoding="utf-8").splitlines())
+        dockerfile = PROJECT_ROOT / "docker/scientific-runtime/Dockerfile"
+        runtime = set()
+        for line in dockerfile.read_text(encoding="utf-8").splitlines():
+            if not line.startswith("COPY src/newpat_scientific/"):
+                continue
+            *sources, destination = line.split()[1:]
+            for path in sources:
+                target = "/opt/newpat/lib/" + path.removeprefix("src/")
+                if path.endswith("/"):
+                    self.assertEqual(destination, target)
+                    runtime.update(item for item in required if item.startswith(path))
+                else:
+                    self.assertEqual(destination + Path(path).name, target)
+                    runtime.add(path)
+        with self.subTest(bundle="installer"):
+            self.assertEqual(required - shipped, set())
+        with self.subTest(bundle="scientific runtime"):
+            self.assertEqual(required - runtime, set())
+        with self.subTest(bundle="engine verification"):
+            inventory = {f"src/newpat_scientific/{name}"
+                         for name in (*engine.PREPARATION_FILES, *engine.CATALOG_FILES)}
+            self.assertEqual(inventory, required)
+
+
 class EnginePackageTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="newpat engine ")
