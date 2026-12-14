@@ -1178,6 +1178,18 @@ async function checkResultReads(app) {
   }
  }
 
+ app.state.environmentCheck={status:'passed',runtime_checked:true,logs:[]};
+ env.fetch=async(url,options)=>JSON.parse(options.body).method==='resources.apply'
+  ?{ok:true,json:async()=>({error:{code:'vm_stopped',message:'VM stopped'}})}:updateTransport(url,options);
+ await app.action('preview-resources',{});
+ const beforeFailure=requests.length;
+ try{await app.action('apply-resources',{});check(false,'Failed VM edit should reject')}
+ catch(error){check(error.message==='VM stopped','The original VM error remains visible')}
+ env.fetch=updateTransport;
+ check(!app.state.environmentCheck&&!app.state.resourcePreview&&requests.slice(beforeFailure).some(r=>r.method==='resources.get'),
+       'A failed VM change invalidates both preview and previous check and refreshes the snapshot');
+ await app.action('save-preferences',{});
+ check(requests.at(-1).method==='resources.get','Saving limits refreshes the environment summary');
  for(const [language,architecture,caption] of [['it','arm64','Mostra nel Finder'],['en','x86_64','Show in Finder']]){
   env.NewPatI18n.setLanguage(language);
   handlers['updates.check']=()=>({status:'available',offer_id:architecture,offer:{version:'0.9.11',channel:'stable',asset:{platform:'darwin-'+architecture}}});

@@ -453,6 +453,15 @@ class LimaResourcesTests(unittest.TestCase):
         arguments = [call.args[0] for call in self.runtime._run.call_args_list]
         self.assertLess(next(i for i, argv in enumerate(arguments) if "stop" in argv), next(i for i, argv in enumerate(arguments) if "edit" in argv))
 
+    def test_fractional_gib_edit_preserves_every_mib(self):
+        for memory in (4097, 4099, 6143):
+            with self.subTest(memory=memory), patch.object(
+                    self.manager, "_effective", return_value={"memory_mib": memory, "cpus": 4}):
+                result = self.manager.apply(self.manager.preview(memory, 4), confirmed=True, restart_confirmed=True)
+                self.assertEqual(result["status"], "applied")
+                written = json.loads(self.config.read_text())["memory"]
+                self.assertEqual(float(written.removesuffix("GiB")) * 1024, memory)
+
     def test_unsuccessful_lima_edit_restores_exact_configuration(self):
         preview = self.manager.preview(8192, 4)
         raw = self.config.read_bytes()

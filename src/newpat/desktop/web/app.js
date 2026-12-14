@@ -1511,6 +1511,18 @@ function renderEnvironmentCheck(){
    <div class="details-body"><pre class="job-log">${esc(result.logs.join('\n'))}</pre></div></details>`:'';
  return `<div class="section-gap" data-environment-result>${notice(t(key),failed?'error':'')}${logs}</div>`;
 }
+let resourceRead=0;
+async function reloadResources(){
+ const revision=++resourceRead;
+ try{
+  const snapshot=await rpc('resources.get');
+  if(revision===resourceRead)state.environment=snapshot;
+ }catch(error){
+  if(revision!==resourceRead)return;
+  state.environment=null;
+  throw error;
+ }
+}
 async function checkEnvironment(){
  if(state.environmentCheck?.status==='checking')return;
  const pending={status:'checking'};
@@ -1528,8 +1540,7 @@ async function checkEnvironment(){
  // Applying a VM change invalidates the result of a check started before it.
  try{
   if(state.environmentCheck===pending&&result.status==='passed'){
-   const resources=await rpc('resources.get');
-   if(state.environmentCheck===pending)state.environment=resources;
+   await reloadResources();
   }
  }finally{
   if(state.environmentCheck===pending){
@@ -1823,23 +1834,33 @@ async function navigate(view,{remember=true,keepRun=false}={}){
   else if(['new','settings','igv'].includes(view)){
    const reads=[];
    if(view!=='settings')reads.push(loadReferenceEntries());
-   if(view!=='igv')reads.push(rpc('resources.get').then(snapshot=>{
-    if(state.view===view)state.environment=snapshot
-   }).catch(()=>{if(state.view===view)state.environment=null}));
+   if(view!=='igv')reads.push(reloadResources().catch(()=>{}));
    await Promise.all(reads);
    // The initial sample form with a local FASTA uses neither of these responses.
    // Replacing its inputs here can interrupt typing or discard a pending input event.
    if(state.view===view&&!(view==='new'&&state.step===0&&referenceForm('new').build==='file'))render();
   }else if(view==='environment'){
-   const results=await Promise.allSettled([rpc('resources.get'),rpc('installation.get')]);
-   if(results[0].status==='fulfilled')state.environment=results[0].value;
-   else showError(results[0].reason);
+   const results=await Promise.allSettled([reloadResources(),rpc('installation.get')]);
+   if(results[0].status==='rejected'&&state.view===view)showError(results[0].reason);
    if(results[1].status==='fulfilled')state.installation=results[1].value;
    if(state.view===view)render()
   }
  }catch(error){showError(error)}
 }
-async function savePreferences(){const saved=await rpc('preferences.save',{preferences:state.preferences,baseline:state.baseline});if(saved.runs_dir!==state.baseline.runs_dir){++archiveListVersion;state.recentRuns=[];state.archiveListing=null;state.archivePage=0}state.preferences=clone(saved);state.baseline=clone(saved);await rpc('ui.save',{preferences:{language:L.language,reduce_motion:!state.motion}});toast(t('saved'))}
+async function savePreferences(){
+ const saved=await rpc('preferences.save',{preferences:state.preferences,baseline:state.baseline});
+ if(saved.runs_dir!==state.baseline.runs_dir){
+  ++archiveListVersion;state.recentRuns=[];state.archiveListing=null;state.archivePage=0;
+ }
+ state.preferences=clone(saved);state.baseline=clone(saved);
+ state.environmentCheck=null;
+ await rpc('ui.save',{preferences:{language:L.language,reduce_motion:!state.motion}});
+ toast(t('saved'));
+ if(['settings','environment'].includes(state.view)){
+  await reloadResources();
+  if(['settings','environment'].includes(state.view))render();
+ }
+}
 async function persistProfile(name,remove=false){
  const baseline=state.baseline;
  let profiles={...baseline.parameter_profiles};
@@ -2111,23 +2132,35 @@ async function action(name,data,element){
  }
  if(name==='confirm-remove-profile')return persistProfile(data.name,true);
  if(name==='save-preferences')return savePreferences();
- if(name==='load-resources'){state.environment=await rpc('resources.get');render();return}
+ if(name==='load-resources'){try{await reloadResources()}finally{render()}return}
  if(name==='check-environment')return checkEnvironment();
  if(name==='preview-resources'){state.resourcePreview=await rpc('resources.preview',{memory_mib:Number(state.runtimeMemory??state.environment.runtime.configured?.memory_mib??state.environment.runtime.effective?.memory_mib),cpus:Number(state.runtimeCpus??state.environment.runtime.configured?.cpus??state.environment.runtime.effective?.cpus)});const r=state.resourcePreview;modal(t('resourceConfirm'),`<dl class="review-list"><dt>RAM · MiB</dt><dd>${format(r.before?.memory_mib,0)} → ${format(r.after.memory_mib,0)}</dd><dt>CPU</dt><dd>${format(r.before?.cpus,0)} → ${format(r.after.cpus,0)}</dd></dl>${(r.warnings||[]).map(w=>notice(w,'warning')).join('')}${r.affected_running?.length?`${notice(t('resourceRestart'),'warning')}<p class="section-gap">${esc(r.affected_running.join(', '))}</p><label class="check-row"><input type="checkbox" id="confirm-resource-restart"><span>${L.language==='it'?'Confermo il riavvio degli ambienti indicati':'I confirm restarting the listed environments'}</span></label>`:''}`,button(t('cancel'),'close-modal')+button(t('applyResources'),'apply-resources',{},'primary'));return}
  if(name==='apply-resources'){
   const restart=!!$('confirm-resource-restart')?.checked;
-  const result=await rpc('resources.apply',{preview_id:state.resourcePreview.preview_id,confirmed:true,restart_confirmed:restart});
-  state.environmentCheck=null;
-  closeModal();
+  const preview=state.resourcePreview;
+  if(!preview)return;
   state.resourcePreview=null;
+  state.environmentCheck=null;
+  ++resourceRead;
+  closeModal();
+  render();
+  let result;
+  try{
+   result=await rpc('resources.apply',{preview_id:preview.preview_id,confirmed:true,restart_confirmed:restart});
+  }finally{
+   // A failed edit can still stop the VM. Never retain a previous green check.
+   state.environmentCheck=null;
+   delete state.runtimeMemory;delete state.runtimeCpus;
+   try{await reloadResources()}catch(error){if(result)showError(error)}
+   if(state.view==='environment')render();
+  }
   const verification=result.status==='verification-required';
   const message=t(verification?'resourceVerification':result.status==='saved-restart-required'?'resourceRestart':'saved');
   const warnings=result.warnings||[];
   if(verification||warnings.length){
    modal(t('resourceSettings'),notice(message,'warning')+warnings.map(warning=>notice(warning,'warning')).join(''));
   }else toast(message);
-  state.environment=await rpc('resources.get');
-  render();return
+  return
  }
  if(name==='check-updates')return checkUpdates();
  if(name==='download-update')return downloadUpdate();

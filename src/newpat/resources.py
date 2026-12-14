@@ -815,7 +815,7 @@ class ResourceManager:
                         runtime._run(runtime.host_prefix() + ["stop", INSTANCE], timeout=180)
                     try:
                         runtime._run(runtime.host_prefix() + ["edit", "--tty=false", "--cpus", str(current.after["cpus"]),
-                                     "--memory", format(current.after["memory_mib"] / 1024, ".10g"), INSTANCE])
+                                     "--memory", str(current.after["memory_mib"] / 1024), INSTANCE])
                         runtime._assert_owned()
                         if _lima_configuration(_config_bytes(path)) != current.after:
                             raise RuntimeExecutionError("Lima non ha applicato le risorse richieste.")
