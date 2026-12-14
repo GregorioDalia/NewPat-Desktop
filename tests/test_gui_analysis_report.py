@@ -210,6 +210,8 @@ def test_callers_and_summaries_report_only_completed_steps(tmp_path, module, fil
     (case,) = report_cases(store, "example")
     report = build_report(store, "example", case["id"], detailed=True)
     assert "1 of 2 sites" in report["headline"]
+    italian = ResultsStore(tmp_path, language="it")
+    assert "1 sito su 2" in build_report(italian, "example", case["id"])["headline"]
     assert "5 observations in total" in report["result_basis"]
     assert ("pairs of bases" if module == "dnp-call" else "individual bases") in report["result_basis"]
     assert [p["y"] for p in report["chart"]["points"]] == [1, 0, 0, 1]
@@ -487,6 +489,35 @@ def test_exact_cpi_bounds_cannot_reverse_evidence_or_classify_zero(tmp_path, low
     assert outcome["conclusion"]["category"] == "inconclusive"
     assert outcome["guide_band"]["exclude_at_lower"] is (lower < 0)
     assert outcome["guide_band"]["include_at_upper"] is (upper > 0)
+    case, = report_cases(store, "example")
+    report = build_report(store, "example", case["id"], detailed=True)
+    interval = "-3 < log₁₀(CPI) ≤ 0" if lower < 0 else "0 ≤ log₁₀(CPI) < 3"
+    assert interval in report["explanation"]
+
+
+@pytest.mark.parametrize("module", ["cpi", "cpin"])
+@pytest.mark.parametrize("lower,upper,estimate,interval", [(2, 3, 1, "[0, 3]"), (-3, -2, -1, "[-3, 0]")])
+def test_report_inconclusive_interval_includes_the_sign_rule(tmp_path, module, lower, upper, estimate, interval):
+    run = make_run(tmp_path, module)
+    settings = "output/scientific-settings.json"
+    write_json(run / settings, {"schema_version": 1, "workflow": module, "parameters": {
+        "log_cpi_lower": lower, "log_cpi_upper": upper,
+        "log_cpi_exclude_at_lower": False, "log_cpi_include_at_upper": False}})
+    if module == "cpi":
+        summary = "output/Summary_FetalFraction_CPI.csv"
+        table(run / summary, ["Pair", "N_sites_mother", "N_sites_father", "CPI_medianFF", "Log10_CPI_medianFF"],
+              [["family", 2, 1, estimate, estimate]])
+    else:
+        summary = "output/Summary_Postnatal_CPI.txt"
+        table(run / summary, ["Trio", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
+              [["family", 10 ** estimate, estimate, 2, 0.001]])
+    validation(run, module, {"summary": artifact(run, summary), "settings": artifact(run, settings)})
+    for language in ("it", "en"):
+        store = ResultsStore(tmp_path, language=language)
+        case, = report_cases(store, "example")
+        report = build_report(store, "example", case["id"], detailed=True)
+        assert report["outcome_category"] == "inconclusive"
+        assert interval in report["explanation"]
 
 
 @pytest.mark.parametrize("flags", [

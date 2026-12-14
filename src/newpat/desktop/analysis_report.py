@@ -365,8 +365,11 @@ def _outcome(entry, module, language, *, concise):
         explanation = verdict["explanation"]
         band = summary.get("guide_band")
         if band and not concise:
-            lower = _display(band["lower"], {}, language)
-            upper = _display(band["upper"], {}, language)
+            # The decision also requires a negative or positive log index.
+            # Zero always belongs to the inconclusive range, even if both
+            # configured thresholds are on the same side of it.
+            lower = _display(min(Decimal(0), Decimal(band["lower"])), {}, language)
+            upper = _display(max(Decimal(0), Decimal(band["upper"])), {}, language)
             if band.get("exclude_at_lower") or band.get("include_at_upper"):
                 left = "<" if band["exclude_at_lower"] else "≤"
                 right = "<" if band["include_at_upper"] else "≤"
@@ -391,7 +394,10 @@ def _outcome(entry, module, language, *, concise):
             "The data recorded for this analysis do not provide a usable estimate.")
     if primary == "assigned":
         total = measures["site_count"]["value"]
-        return "descriptive", t(f"Genotipo determinato in {value} siti su {total}", f"Genotype determined at {value} of {total} sites"), t(
+        site_it = "sito" if value == "1" else "siti"
+        site_en = "site" if str(total) == "1" else "sites"
+        return "descriptive", t(f"Genotipo determinato in {value} {site_it} su {total}",
+                                f"Genotype determined at {value} of {total} {site_en}"), t(
             "Il genotipo descrive la combinazione di alleli osservata nel campione in una posizione del DNA.",
             "The genotype describes the combination of alleles observed in the sample at a position in its DNA.")
     if primary == "mean_contamination":
