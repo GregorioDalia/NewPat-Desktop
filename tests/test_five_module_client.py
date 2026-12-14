@@ -60,7 +60,7 @@ class FiveModuleClientTests(unittest.TestCase):
 
     def file(self, name, text):
         path = self.root / name
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
     def test_direct_cpi_rejects_cross_pair_role_conflicts_before_creating_a_run(self):
