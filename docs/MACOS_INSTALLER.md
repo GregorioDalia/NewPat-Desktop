@@ -51,6 +51,8 @@ After an update under the same application path, a running VM can still see the 
 
 ## Command line and diagnostics
 
+The installed launcher starts the client in `~/Library/Application Support/NewPat-Desktop/data`. Use absolute paths for files and directories. To refer to a file in the current Terminal folder, pass `"$PWD/sample.bam"`. The [example with the bundled trio](USER_GUIDE.md#plan-an-analysis-with-the-example-tables) uses this form for every input.
+
 ```bash
 newpat_cli="/Applications/NewPat.app/Contents/Resources/NewPat.command"
 "$newpat_cli" --runtime status

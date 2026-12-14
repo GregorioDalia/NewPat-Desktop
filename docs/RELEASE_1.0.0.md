@@ -1,16 +1,19 @@
 # NewPat 1.0.0
 
-**Draft for review.** These notes describe the 1.0 development branch. The published installers still deliver [0.9.100](RELEASE_0.9.100.md). The working tree can report that same version during development. Identify a review build by its source commit and package checksum.
+**Draft for review.** [0.9.100](RELEASE_0.9.100.md) remains the published version. This branch can display the same version during development. [Identify a review build](DISTRIBUTION.md#identify-an-installed-build) by its source commit and package checksum.
+
+In 1.0 you can pause after DNPcall or SNPcall, review individual sites and use the same counts for different analyses. Each calculation records its own sample roles, exclusions and settings. The desktop supports both GRCh37 and GRCh38, shows how the resources were allocated and checks archived results again before preparing a report.
 
 ## Moving from 0.9.100
 
 | If you use… | What to check in 1.0 |
 | --- | --- |
-| The guided demo | Save a fresh copy of the bundled examples in an empty location. The trio now uses `chr1` so all three sites are eligible for CPI. Keep the v2 alignments, reference, panels, frequencies and counts together. The separate timing workload is unchanged. |
+| The guided demo | Save `synthetic-trio-v2` in a fresh folder. Keep its alignments, reference, panels, frequencies and counts together. All three sites on its synthetic `chr1` are eligible for CPI. The separate timing workload is unchanged. [Check the examples](README.md#check-the-examples-in-10) |
 | BAM or CRAM alignments | Select the exact reference used for your alignments. NewPat builds private alignment indexes and leaves adjacent indexes untouched. The desktop can prepare a local FASTA from gzip or a ZIP with one FASTA. The CLI takes an indexed sequence file. [Reference guide](GUI.md#choose-a-reference-genome) |
 | Previously generated counts | Choose **New analysis from calling tables**. Check sample IDs, family roles and the sites selected for each calculation. The original counts remain available. **Run again** starts with all sites included. [Review loci](GUI.md#review-loci-after-calling) |
 | Imported Contamination tables | Each SNP or DNP count table must contain both `REF` and `ALT`. If either column is missing, obtain a complete table from the original caller. The panel only selects sites. [Input requirements](INPUT_VALIDATION.md#file-requirements) |
-| Saved results | Preserve the experiment folder and the installation's data directory. Some checks on reopening and PDF export require a separate receipt. A results ZIP alone does not include that receipt. [Run records](RUNS.md#manual-exclusions) |
+| Saved results | Preserve the experiment folder, original inputs and installation data directory. New experiments keep a separate integrity receipt outside the results ZIP. [Backup and reopening](RUNS.md#back-up-and-reopen-an-experiment) |
+| macOS Terminal | Pass absolute paths to the installed launcher. The [example command](USER_GUIDE.md#plan-an-analysis-with-the-example-tables) expands paths before the launcher changes directory. |
 
 ## Reading the results
 
@@ -20,14 +23,20 @@
 - **Fetal sex** in the desktop wizard uses DNP/DNP/SNP or SNP/SNP/SNP in autosomes/X/Y order. The default minimum counts after filtering are 30 informative autosomal sites, 10 informative X sites and 10 included Y sites. The median autosomal fetal fraction must reach 0.5% for DNP or 2% for SNP by default. Change these thresholds independently. They apply only to fetal sex. [Regional inputs](GUI.md#select-fetal-sex-inputs)
 - **Interactive HTML** combines three prenatal curves and marks median fetal reads with a red vertical line. Only prenatal CPI supports interactive HTML export. For postnatal CPI the report shows the final log₁₀(CPI) and its interpretation per trio. The detailed PDF includes individual locus contributions.
 
+When checking fetal sex, compare the [native output and desktop assessment](../tests/fixtures/fetal_sex/README.md) separately. For both reference cases, the default site minima lead to **Not assessable**. The original measurements and native classification remain in the output files.
+
 ## Running and reviewing experiments
 
-The desktop includes panels for GRCh37 and GRCh38. Each regional list can be replaced independently. Bundled DNP population frequencies remain under review and require confirmation. Inspect rows highlighted in red to see the difference between the sum of the two allele frequencies and one. Choose **Review loci after calling** to pause and reopen a saved calculation. Exclusions apply to one pair or trio for CPI and to the chosen sample and analysis otherwise. The detailed report includes optional reasons.
+**Panels and frequencies.** The desktop includes 30 panel and frequency files for GRCh37 and GRCh38. Replace individual files as needed. For custom lists, declare the assembly and use the matching FASTA. Bundled DNP population frequencies remain under review and require confirmation. [Check the highlighted rows](GUI.md#choose-bundled-panels) for signed differences from one. The application preserves the supplied values.
 
-The desktop and CLI coordinate CPU and memory across experiments. Automatic mode can use several workers within a module. Running DNPcall and SNPcall simultaneously in one experiment remains experimental. Check the [resource limits](RESOURCES.md) and [measured performance](PERFORMANCE.md) for the actual workload.
+**Review after calling.** Open the saved calling experiment and choose **Review loci and continue** to restore its planned analyses. Exclusions apply to one pair or trio for CPI and to the chosen sample and analysis otherwise. The detailed report includes optional reasons.
 
-The archive distinguishes active, completed and interrupted experiments. [Recovery instructions](RUNS.md#inspect-an-incomplete-run) explain how to inspect a run before stopping it. For scripted work, [try the example with existing counts](USER_GUIDE.md#plan-an-analysis-with-the-example-tables). Named prenatal site selections now work in both marker branches of `workflow analyze`.
+**Resources.** The desktop and CLI coordinate CPU and memory across experiments. Automatic mode can use several workers within a module. Running DNPcall and SNPcall simultaneously in one experiment remains experimental. Check the [resource limits](RESOURCES.md) and [measured performance](PERFORMANCE.md) for the actual workload.
+
+**Recovery and reporting.** [Inspect an interrupted experiment](RUNS.md#inspect-an-incomplete-run) before starting a replacement. If an archive fails verification, the desktop keeps readable originals accessible and withholds report and calling-table reuse actions. A PDF save error leaves the selection and format in the open dialog for another attempt. Runtime and update errors include guidance in the selected language.
+
+**Scripted analyses.** Named prenatal site selections now work in both marker branches of `workflow analyze`. [Try the example with existing counts](USER_GUIDE.md#plan-an-analysis-with-the-example-tables).
 
 ## Qualification still open
 
-The [verification plan](ROADMAP.md#follow-up-verification) separates installed trials from scientific review. Outstanding work includes testing the final packages on target machines, measuring simultaneous callers there and validating representative datasets. The [acceptance record](INSTALLER_ACCEPTANCE.md#candidate-observations) records each outcome for the specific build. These notes confer no release approval.
+Before selecting the build for testing, complete the [candidate checklist](ROADMAP.md#select-the-build-for-testing). The [acceptance record](INSTALLER_ACCEPTANCE.md#candidate-observations) separates 15 installed desktop scenarios from the six module reviews. The final installer tests, performance comparisons on target machines and validation on representative data remain open.

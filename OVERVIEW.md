@@ -15,10 +15,10 @@ To try NewPat with the bundled samples, open **Environment and help → Open dem
 
 Both callers can share BAM or CRAM files and the exact local FASTA. Use the bundled GRCh37 or GRCh38 panels or supply your own. The bundled DNP frequencies require explicit confirmation pending review. To calculate a CPI, choose the analysis, assign the family roles and supply matching frequencies.
 
-For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), choose DNP/DNP/SNP or SNP/SNP/SNP for autosomes, X and Y in the desktop wizard. A combined autosomal/X DNP table plus a Y SNP table also works. The desktop checks the filtered site counts and the median autosomal fetal fraction before interpreting the three ratios. The default minimum fraction is 0.5% for DNP and 2% for SNP.
+For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), choose DNP/DNP/SNP or SNP/SNP/SNP for autosomes, X and Y in that order. A combined autosomal/X DNP table plus a Y SNP table also works. The desktop checks the filtered site counts and median autosomal fetal fraction before interpreting the three ratios. [Compare the two worked cases](tests/fixtures/fetal_sex/README.md) with their original tables.
 
 Choose **Review loci after calling** to save counts and pause before downstream analyses. To reuse counts, open a completed experiment and select **New analysis from calling tables**. [Review the loci](docs/GUI.md#review-loci-after-calling) before starting. Exclusions affect the selected calculation and leave the source tables intact.
 
 To compare runs, save a named parameter profile and reuse it when setting up another experiment. Each experiment keeps its own input selection, progress and results. Open **Experiments and results** for the tables, or use **View in IGV** on a covered site to inspect its reads when the BAM or CRAM and reference are available. [Results and run records](docs/RUNS.md)
 
-[Installation](docs/DISTRIBUTION.md) · [Input formats and command-line examples](docs/USER_GUIDE.md) · [All guides](docs/README.md)
+[Check example results](docs/USER_GUIDE.md#check-the-plan-and-the-results) · [Installation](docs/DISTRIBUTION.md) · [Input formats and command-line examples](docs/USER_GUIDE.md) · [All guides](docs/README.md)

@@ -38,6 +38,23 @@ Nella cartella `synthetic-trio`, il `README.md` spiega come provare anche **Cont
 
 La 0.9.100 include `synthetic-trio-v1`. Nello [ZIP di esempio della 1.0](../examples/newpat-synthetic-trio.zip) trovi `synthetic-trio-v2`. I tre siti della nuova demo si trovano sul cromosoma sintetico `chr1`, così rientrano nell’analisi autosomica del CPI. Estrai i due esempi in cartelle distinte. Per ogni prova usa insieme riferimento, allineamenti, pannelli, frequenze e tabelle della stessa cartella.
 
+## Provare Contaminazione e CPI
+
+Per questa prova usa le tabelle di `synthetic-trio-v2` nella **1.0 in sviluppo**. Puoi controllare i risultati delle tre analisi senza ripetere il calling. Parti dai DNP.
+
+1. In **Nuovo esperimento → File di input → Tabelle di calling**, scegli **Tabella DNP**. Carica i tre file in `counts/dnp` e verifica che gli identificativi siano `mother`, `father` e `child`.
+2. In **Analisi**, attiva **Contaminazione**, **CPI prenatale** e **CPI postnatale**. Per la coppia `pair1` assegna `mother` al cfDNA materno e `father` al padre. Per il trio `trio1` assegna `mother`, `father` e `child` rispettivamente a madre, padre e figlio.
+3. Usa `frequencies/dnp.tsv` per le frequenze di popolazione. In **Pannelli aggiuntivi e selezione dei siti**, scegli `panels/dnp-full.tsv` per la contaminazione. Per il CPI prenatale aggiungi due selezioni, `Full` con `panels/dnp-full.tsv` e `First` con `panels/dnp-first.tsv`. Lascia vuoto il pannello postnatale facoltativo.
+4. Verifica di usare i parametri iniziali, senza esclusioni manuali. Avvia l’esperimento e confronta i risultati con la tabella.
+
+| Analisi | Risultato atteso |
+| --- | --- |
+| Contaminazione | Per `mother`, 3 siti informativi e media del 4%. Per `father` e `child`, nessun sito informativo e media non disponibile. |
+| CPI prenatale | Frazione fetale mediana dell’8% per entrambe le selezioni. Il log₁₀(CPI) arrotondato è 0,903 per `Full` (3 siti) e 0,301 per `First` (1 sito). |
+| CPI postnatale | I 3 siti contribuiscono con un indice di 2 ciascuno. Il CPI è 8 e il log₁₀(CPI) è circa 0,903090. |
+
+Con le soglie iniziali, i tre valori di log₁₀(CPI) ricadono nell’intervallo inconclusivo. Il sito di `First` è già compreso in `Full`. Confronta le selezioni separatamente. Per ripetere la prova con gli SNP, scegli **Tabella SNP** e sostituisci `dnp` con `snp` nei percorsi. I valori attesi restano gli stessi.
+
 ## Per gli esperimenti successivi
 
 Le indicazioni da qui in avanti riguardano la **1.0 in sviluppo**. In **Nuovo esperimento** trovi **Indietro** e **Continua** in alto, accanto ai passaggi.
@@ -93,6 +110,8 @@ La frazione fetale autosomica minima è **0,5% per DNP** e **2% per SNP**. Puoi 
 
 Se la percentuale non è calcolabile o un minimo non è raggiunto, nel riepilogo e nel PDF trovi **Non valutabile** con le motivazioni. Se tutti i requisiti sono soddisfatti, l’esito dipende dai rapporti A, B e C. Con rapporti mancanti o discordanti l’esito è **Indeterminato**. Le soglie della stima del sesso non modificano il CPI prenatale.
 
+**Come leggere i due esempi materni.** Nei [file di riferimento](../tests/fixtures/fetal_sex/README.md), il motore R riporta `F` per `Female_fetus` e `M` per `Male_fetus`. Avviando nuove analisi nella 1.0 con i parametri iniziali, il desktop e il PDF riportano **Non valutabile** per entrambi. La frazione fetale autosomica del 4% supera il minimo DNP, ma restano solo 16 siti informativi sugli autosomi e rispettivamente 6 e 4 su X. I minimi richiesti sono 30 e 10. I file originali conservano i risultati del motore.
+
 ### Riutilizzare le tabelle ed escludere siti
 
 Se stai impostando un esperimento con calling e analisi successive, in **Riepilogo** puoi attivare **Rivedi i loci dopo il calling**. NewPat verifica l’intero piano e salva i conteggi. Puoi chiudere il programma e riaprirlo in seguito. Senza questa opzione le analisi proseguono automaticamente.
@@ -107,9 +126,22 @@ Se stai impostando un esperimento con calling e analisi successive, in **Riepilo
 
 Per esportare i risultati, apri l’esperimento e scegli **Esporta report PDF**. Spunta le analisi da includere e controlla campione o famiglia, marcatori e pannello. Con **Report sintetico** ogni risultato ha una pagina propria. Con **Report dettagliato** ogni risultato inizia su una nuova pagina, con lo spazio necessario per grafici e tabelle. **Sintesi e dettagli** inserisce ogni sintesi subito prima dei relativi dettagli. Premi **Salva PDF** una volta. Con **Report sintetico** e un risultato per ciascuna delle tre analisi DNP, Contaminazione e CPI prenatale ottieni un unico PDF di tre pagine.
 
+Se il salvataggio fallisce, mantieni aperta la finestra del report. I risultati selezionati e il formato rimangono impostati. Controlla il messaggio, scegli una destinazione scrivibile e riprova con **Salva PDF**. Se invece compare un avviso di integrità, segui le indicazioni qui sotto.
+
 - **Riferimento.** Per BAM o CRAM allineati a un genoma umano puoi registrare il FASTA locale con **Aggiungi FASTA locale**. Il download facoltativo da UCSC richiede Internet al primo utilizzo e fornisce hg19 o hg38. Controlla che sequenze e nomi dei cromosomi corrispondano al riferimento dei tuoi allineamenti. Per visualizzare i CRAM ordinati per coordinate in IGV, NewPat prepara un proprio indice CRAI. [Scelta del riferimento](GUI.md#choose-a-reference-genome)
 - **Stessi parametri su nuovi campioni.** In **Parametri → Salva come profilo**, assegna un nome alle impostazioni. In **Preferenze** puoi sceglierle come valori predefiniti per i nuovi esperimenti. Per riutilizzare anche i file di un esperimento usa **Ripeti**.
 - **Più esperimenti.** Puoi avviare altri esperimenti mentre il primo è in corso. In **Attività** ogni esperimento ha il proprio stato. Uno può rimanere **In attesa** finché si liberano CPU e memoria. Più esperimenti contemporanei possono impiegare più tempo sullo stesso computer.
-- **Esperimento interrotto.** Attendi che lo stato diventi **Interrotto**, poi scegli **Rimuovi dalla lista**. I file restano sul disco. Puoi riaprire la cartella con **Esperimenti e risultati → Apri risultati esistenti**.
+
+### Conservare e recuperare un esperimento
+
+Per un backup conserva la cartella completa dell’esperimento, la cartella dati dell’installazione e i file originali. Per le nuove analisi la cartella dati contiene la ricevuta di integrità, separata dai risultati. Lo ZIP esportato da solo non consente di ripristinare questa verifica. [Dettagli sul backup](RUNS.md#back-up-and-reopen-an-experiment)
+
+| Cosa vedi | Come procedere |
+| --- | --- |
+| Esperimento **Da verificare** dopo una chiusura imprevista | In **Ambiente e guida** scegli **Verifica ambiente**. Controlla se l’analisi è ancora attiva prima di rilanciarla. |
+| Esperimento **Interrotto** | Controlla i passaggi completati. **Rimuovi dalla lista** conserva i file sul disco. Per riaprire la cartella scegli **Esperimenti e risultati → Apri risultati esistenti** e indica la cartella che contiene `run.json`. |
+| Risultati importati non accessibili | Controlla il disco, la cartella e i permessi di lettura. Riapri l’archivio quando i file sono di nuovo disponibili. |
+| Verifica di integrità fallita | Controlla il file indicato e la cartella dati attiva. Le azioni per riutilizzare i conteggi e generare il PDF possono mancare. Riapri la copia originale verificata oppure ripeti l’analisi dagli ingressi originali. |
+| Controllo degli aggiornamenti incompleto | Apri **Dettagli tecnici**. Se GitHub limita le richieste, riprova più tardi con **Controlla aggiornamenti**. |
 
 [Guida completa al desktop](GUI.md) · [Installazione Windows](WINDOWS_INSTALLER.md) · [Installazione macOS](MACOS_INSTALLER.md) · [Installazione Ubuntu](LINUX_INSTALLER.md)

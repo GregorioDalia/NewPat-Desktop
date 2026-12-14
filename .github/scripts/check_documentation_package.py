@@ -30,7 +30,7 @@ GUIDES = ("README.md", "OVERVIEW.md", "docs/README.md", "docs/QUICKSTART_IT.md",
           "docs/VALIDATION.md", "docs/WORKFLOW_CONTRACT.md", "docs/INSTALLER_ACCEPTANCE.md",
           ".github/RELEASE.md", "scientific/README.md", "scientific/vendor/NEWPAT/SNPcall/README.md",
           "engine/README.md", f"docs/RELEASE_{__version__}.md")
-LAUNCH = re.compile(r"^(?:newpat|\.\\newpat\.cmd|python -m (?:newpat|newpat)|& \$newpat)(?:\s+|$)")
+LAUNCH = re.compile(r'^(?:newpat|\.\\newpat\.cmd|python -m newpat|& \$newpat|"\$newpat_cli")(?:\s+|$)')
 
 
 def commands(text):
@@ -53,6 +53,9 @@ def commands(text):
         if not start:
             continue
         argument_text = line[start.end():]
+        # NewPat.command handles VM management before starting the Python CLI.
+        if start[0].strip() == '"$newpat_cli"' and argument_text.startswith("--runtime "):
+            continue
         continuation = "`" if language == "powershell" else "\\"
         j = i
         while argument_text.endswith(continuation):

@@ -59,29 +59,50 @@ newpat fictional-command
         with self.assertRaisesRegex(ValueError, "Unfinished command"):
             list(docs.commands("```powershell\n& $newpat doctor `\n```\n"))
 
+    def test_macos_launcher_separates_runtime_management_from_cli_options(self):
+        guide = '''```bash
+"$newpat_cli" --runtime status
+"$newpat_cli" doctor --runtime
+```'''
+        self.assertEqual(list(docs.commands(guide)), [(3, ["doctor", "--runtime"])])
+
     def test_documented_example_plans_the_shipped_trio_without_a_runtime(self):
         guide = (docs.ROOT / "docs/USER_GUIDE.md").read_text(encoding="utf-8")
         prefix = ["--dry-run", "workflow", "analyze", "--caller", "tables"]
         examples = [args for _, args in docs.commands(guide) if args[:len(prefix)] == prefix]
         self.assertEqual(len(examples), 2)
-        self.assertEqual(examples[0], examples[1])
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            app = root / "app"
-            app.mkdir()
-            layout = ProjectLayout(app, root, root / "data", root / "runs", app / "compose.yaml")
-            with ZipFile(docs.ROOT / "examples/newpat-synthetic-trio.zip") as archive:
-                archive.extractall(root / "example folder")
-            with chdir(root / "example folder/synthetic-trio"), redirect_stdout(StringIO()), \
-                    patch.object(ProjectLayout, "discover", return_value=layout), \
-                    patch.object(DockerTransport, "from_environment", return_value=DockerTransport(dry_run=True)):
-                self.assertEqual(main(examples[0]), 0)
-            run, = layout.runs_dir.iterdir()
-            self.assertEqual(json.loads((run / "run.json").read_bytes())["status"], "planned")
-            steps = json.loads((run / "work/engine-plan.json").read_bytes())["steps"]
-            self.assertEqual([step["id"] for step in steps], ["dnp_contamination", "dnp_cpi", "dnp_cpin"])
-            self.assertEqual([cutoff["label"] for cutoff in steps[1]["inputs"]["cutoffs"]], ["Full", "First"])
-            self.assertFalse((run / "output/workflow").exists())
+        powershell, unix = examples
+        self.assertEqual(powershell, [arg.removeprefix("$PWD/") for arg in unix])
+        # A quoted expansion must remain one argument even in a folder with spaces.
+        expanded = guide.replace("$PWD", "/example folder")
+        self.assertIn([arg.replace("$PWD", "/example folder") for arg in unix],
+                      [args for _, args in docs.commands(expanded)])
+        for launcher, args in (("Windows", powershell), ("macOS", unix)):
+            for marker in ("dnp", "snp"):
+                with self.subTest(launcher=launcher, marker=marker), tempfile.TemporaryDirectory() as tmp:
+                    self.check_trio_plan(Path(tmp).resolve(), launcher, marker, args)
+
+    def check_trio_plan(self, root, launcher, marker, args):
+        app = root / "app"
+        app.mkdir()
+        layout = ProjectLayout(app, root, root / "data", root / "runs", app / "compose.yaml")
+        with ZipFile(docs.ROOT / "examples/newpat-synthetic-trio.zip") as archive:
+            archive.extractall(root / "example folder")
+        trio = root / "example folder/synthetic-trio"
+        # Expand the documented paths before the installed Mac launcher changes directory.
+        args = [arg.replace("dnp", marker).replace("$PWD", str(trio)) for arg in args]
+        layout.data_dir.mkdir()
+        cwd = layout.data_dir if launcher == "macOS" else trio
+        with chdir(cwd), redirect_stdout(StringIO()), \
+                patch.object(ProjectLayout, "discover", return_value=layout), \
+                patch.object(DockerTransport, "from_environment", return_value=DockerTransport(dry_run=True)):
+            self.assertEqual(main(args), 0)
+        run, = layout.runs_dir.iterdir()
+        self.assertEqual(json.loads((run / "run.json").read_bytes())["status"], "planned")
+        steps = json.loads((run / "work/engine-plan.json").read_bytes())["steps"]
+        self.assertEqual([step["id"] for step in steps], [f"{marker}_{m}" for m in ("contamination", "cpi", "cpin")])
+        self.assertEqual([cutoff["label"] for cutoff in steps[1]["inputs"]["cutoffs"]], ["Full", "First"])
+        self.assertFalse((run / "output/workflow").exists())
 
     def test_invalid_option_fails_with_guide_and_line(self):
         with tempfile.TemporaryDirectory() as tmp:

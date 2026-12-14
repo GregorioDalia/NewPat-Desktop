@@ -52,6 +52,16 @@ For a representative case with your own inputs, follow these steps.
 
 `--dry-run` exercises request preparation. Record it as a simulation. A scientific comparison requires an executed run and actual outputs.
 
+### Check all six modules with the examples
+
+Record the build, example version, settings, run IDs and observed values for each check. Use fresh experiments with default parameters and no manual exclusions. Compare the table-only route with the alignment route before changing settings.
+
+| Inputs | Checks |
+| --- | --- |
+| [Three simulated samples](GUI.md#try-the-shared-example) | Across both callers, check 18 sample–marker–site combinations. Each has 100 reads. Expect 96 REF, 4 ALT and genotype `0/0` for `mother`, 50 REF, 50 ALT and `0/1` for `father` and `child`. |
+| [Trio v2 tables](USER_GUIDE.md#check-the-plan-and-the-results) | Test DNP and SNP separately. Check the mean contamination and number of informative sites per sample, both prenatal selections and the three postnatal contributions. Compare the full-precision log index before checking the rounded display. |
+| [Two maternal cases](../tests/fixtures/fetal_sex/README.md) | Compare all four native output tables for each case. Record F and M in the native summaries. Check that the desktop and both PDF formats explain why neither case meets the default site minima. Verify included and covered Y sites separately. |
+
 ### Composite plans
 
 Check both the plan outcome and its individual steps. Compare every DNP or SNP table with the one consumed downstream. Keep marker types distinct. Verify the original BAM or CRAM to table mapping, roles and IDs for pairs or trios, including families sharing a parent. Compare single-module results with the same steps inside a plan at identical settings. For SNPcall compare the BAM and imported-pileup routes from the same case and test same-named files in separate directories. Exercise invalid input and cancellation. Pending dependants should stay blocked and existing evidence should remain available. A repeated experiment gets a new folder.

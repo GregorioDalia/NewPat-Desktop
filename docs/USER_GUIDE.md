@@ -33,8 +33,9 @@ Keep this PowerShell window open. The variable `$newpat` now points to the insta
 
 ## Plan an analysis with the example tables
 
-1. In the 1.0 desktop, choose **Environment and help → Save example data** and select an empty parent folder. Open the resulting `synthetic-trio/README.md` and check for `synthetic-trio-v2`. This example uses the three sites on `chr1`. The timing dataset and the earlier v1 trio use different references.
-2. In PowerShell, use `Set-Location -LiteralPath` with the full path to that `synthetic-trio` folder. You should see `counts`, `panels` and `frequencies` there. Run the following command after [setting the launcher](#choose-your-launcher).
+This example checks a plan for Contamination, prenatal CPI and postnatal CPI using the same DNP counts. In the 1.0 desktop, choose **Environment and help → Save example data**. In the resulting `synthetic-trio` folder, look for `synthetic-trio-v2` in the README and the three directories `counts`, `panels` and `frequencies`. The v2 trio uses three sites on an artificial `chr1`. The timing dataset and the earlier v1 trio use different references.
+
+**Windows PowerShell.** After [setting the launcher](#choose-your-launcher), use `Set-Location -LiteralPath` with the full path to that `synthetic-trio` folder. Run this command in the same window.
 
 ```powershell
 & $newpat --dry-run workflow analyze --caller tables `
@@ -45,16 +46,22 @@ Keep this PowerShell window open. The variable `$newpat` now points to the insta
   --pair pair1 mother father --trio trio1 mother father child
 ```
 
-On Ubuntu, change to the same folder and run this equivalent command. On macOS replace the initial `newpat` with `"/Applications/NewPat.app/Contents/Resources/NewPat.command"`.
+**macOS and Ubuntu.** In Terminal, change to the extracted `synthetic-trio` directory. Run the following block in Bash or Zsh. The shell expands `$PWD` before the macOS launcher switches to its own data directory. Keep the quotes around paths, including when a folder name contains spaces.
 
 ```bash
-newpat --dry-run workflow analyze --caller tables \
-  --dnp-table mother counts/dnp/mother.txt --dnp-table father counts/dnp/father.txt \
-  --dnp-table child counts/dnp/child.txt --analyses contamination,cpi,cpin \
-  --dnp-contamination-panel panels/dnp-full.tsv --dnp-popfreq frequencies/dnp.tsv \
-  --dnp-cpi-cutoff Full panels/dnp-full.tsv --dnp-cpi-cutoff First panels/dnp-first.tsv \
+newpat_cli=newpat
+if [ "$(uname -s)" = Darwin ]; then
+  newpat_cli="/Applications/NewPat.app/Contents/Resources/NewPat.command"
+fi
+"$newpat_cli" --dry-run workflow analyze --caller tables \
+  --dnp-table mother "$PWD/counts/dnp/mother.txt" --dnp-table father "$PWD/counts/dnp/father.txt" \
+  --dnp-table child "$PWD/counts/dnp/child.txt" --analyses contamination,cpi,cpin \
+  --dnp-contamination-panel "$PWD/panels/dnp-full.tsv" --dnp-popfreq "$PWD/frequencies/dnp.tsv" \
+  --dnp-cpi-cutoff Full "$PWD/panels/dnp-full.tsv" --dnp-cpi-cutoff First "$PWD/panels/dnp-first.tsv" \
   --pair pair1 mother father --trio trio1 mother father child
 ```
+
+### Check the plan and the results
 
 Open the printed run folder. Expect `planned` in `run.json` and three steps in `work/engine-plan.json` in the order `dnp_contamination`, `dnp_cpi`, `dnp_cpin`. Only the prenatal step uses the two named selections. The plan creates no scientific results.
 
@@ -63,10 +70,12 @@ To calculate the results, remove `--dry-run` and repeat the command. With the bu
 | Analysis | Expected result for these synthetic tables |
 | --- | --- |
 | Contamination | Three informative maternal sites and a mean of 4%. The father and child each have zero informative sites and an unavailable mean. |
-| Prenatal CPI | For `pair1`, `Full` uses three sites and `First` uses one. Both yield 8% median fetal fraction. The rounded `CPI_medianFF` values on the log₁₀ scale are 0.903 and 0.301 respectively. |
+| Prenatal CPI | For `pair1`, `Full` uses three sites and `First` uses one. Both yield 8% median fetal fraction. The rounded `CPI_medianFF` values on the log₁₀ scale are 0.903 and 0.301 respectively. Use `Log10_CPI_medianFF` for the value before display rounding. |
 | Postnatal CPI | For `trio1`, three sites give CPI 8 and log₁₀(CPI) about 0.903090. |
 
-For SNP counts use `--snp-table`, `--snp-contamination-panel`, `--snp-popfreq` and `--snp-cpi-cutoff` with the corresponding SNP files. Use each option once per table or selection. Keep the same sample IDs and roles.
+Both prenatal selections and the postnatal trio fall inside the default inconclusive interval. The first site also belongs to `Full`. Compare the two selections separately. The contamination mean of 4% and median fetal fraction of 8% are different measurements.
+
+For SNP counts, replace `dnp` with `snp` in the option names **and** file paths above. Keep the same IDs and roles. Expect the same values and the step IDs `snp_contamination`, `snp_cpi` and `snp_cpin`. For the sixth module, use the [separate fetal sex cases](../tests/fixtures/fetal_sex/README.md).
 
 <a id="percorsi-e-cartelle"></a>
 
@@ -80,7 +89,9 @@ For SNP counts use `--snp-table`, `--snp-contamination-panel`, `--snp-popfreq` a
 | Ubuntu | `$XDG_DATA_HOME/newpat-desktop/runs`, or `~/.local/share/newpat-desktop/runs` when the variable is unset |
 | Source checkout | A `runs` directory next to the checkout, unless the workspace or results directory is overridden |
 
-Use the run's open-folder action to find an experiment if a custom directory was selected. Keep data and results in writable locations separate from the installed program. On Windows the runtime uses fixed local drives. On macOS the paths must be accessible to Lima. On Ubuntu they must be accessible to the local Docker Engine. Relative paths on the command line resolve from the current directory. Relative paths inside a BAM list resolve from the list file's directory.
+Use the run's open-folder action to find an experiment if a custom directory was selected. Keep data and results in writable locations separate from the installed program. On Windows the runtime uses fixed local drives. On macOS the paths must be accessible to Lima. On Ubuntu they must be accessible to the local Docker Engine.
+
+On Windows and Ubuntu, relative CLI paths resolve from the current directory. The [macOS launcher](MACOS_INSTALLER.md#command-line-and-diagnostics) starts the client in its own `data` directory. Pass absolute paths on macOS, including for configuration and output locations. On all platforms, paths **inside** a BAM list resolve from the directory containing the list.
 
 <a id="input-dei-cinque-moduli"></a>
 
@@ -266,7 +277,7 @@ In new DNP/DNP/SNP and SNP/SNP/SNP experiments the desktop checks the [three sit
 
 `MFF_A` remains the arithmetic mean of non-maternal reads per informative autosomal site. The three ratios are `A = MFF_X / MFF_A`, `B = MFF_Y / MFF_A` and `C = MFF_Y / MFF_X`. With the default thresholds, the female pattern requires A ≥ 0.5, B ≤ 0.1 and C ≤ 0.1. The male pattern requires A < 0.5, B ≥ 1 and C ≥ 2. A missing ratio or disagreement gives **Undetermined**.
 
-The raw engine summary retains its historical behavior. It records F, M or Undetermined for DNP/DNP/SNP and **Not classified** for the other combinations, including SNP/SNP/SNP. Three site tables document the underlying observations. The published [inputs and expected outputs](https://github.com/lpistacchia/NEWPAT/tree/dde1a759e4b994a42ec9c9651f896394c546b109/Fetal_sex/examples) can be used to check an installation.
+Read `Fetal_sex_summary.txt` as the **native engine output**. It records F, M or Undetermined for DNP/DNP/SNP and **Not classified** for the other combinations, including SNP/SNP/SNP. The 1.0 desktop and PDF apply the recorded minima and ratio thresholds for both supported combinations. The [two worked cases](../tests/fixtures/fetal_sex/README.md) show how to check the native tables and the desktop assessment separately.
 
 ## Text wizard and troubleshooting
 

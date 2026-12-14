@@ -17,7 +17,7 @@ EXAMPLES = Path(__file__).parent / "fixtures/fetal_sex/outputs"
 @pytest.mark.parametrize(("example", "expected", "means"), [
     ("Female_fetus", "Female", [20, 20, 0]), ("Male_fetus", "Male", [20, 2.5, 30]),
 ])
-def test_archive_and_pdf_show_the_recorded_classification(tmp_path, example, expected, means):
+def test_legacy_archive_and_pdf_show_the_recorded_classification(tmp_path, example, expected, means):
     mapping = [{"sample_id": role, "biological_id": "maternal", "original_path": role + ".txt"}
                for role in ("autosomes", "x", "y")]
     run = make_run(tmp_path, "fetal-sex", mapping=mapping)
@@ -200,9 +200,14 @@ def _record_fetal_settings(run, **overrides):
     return run / settings
 
 
-def test_new_report_checks_informative_counts_and_included_y_without_rewriting_native_result(tmp_path):
+@pytest.mark.parametrize(("example", "native", "x_sites", "means", "label"), [
+    ("Female_fetus", "F", 6, [20, 20, 0], "female"),
+    ("Male_fetus", "M", 4, [20, 2.5, 30], "male"),
+])
+def test_new_report_checks_informative_counts_and_included_y_without_rewriting_native_result(
+        tmp_path, example, native, x_sites, means, label):
     run = make_run(tmp_path, "fetal-sex")
-    copytree(EXAMPLES / "Female_fetus", run / "output", dirs_exist_ok=True)
+    copytree(EXAMPLES / example, run / "output", dirs_exist_ok=True)
     original = (run / "output/Fetal_sex_summary.txt").read_bytes()
     _record_fetal_settings(run)
     store = ResultsStore(tmp_path, language="en")
@@ -218,16 +223,16 @@ def test_new_report_checks_informative_counts_and_included_y_without_rewriting_n
 
     detail = report()
     assert detail["headline"] == "Fetal sex cannot be assessed"
-    assert "Autosomes 16 (minimum 30), X 6 (minimum 10)" in detail["explanation"]
-    assert "Y included" not in detail["explanation"]  # Ten included sites, none covered.
-    assert [point["y"] for point in detail["charts"][0]["points"]] == [20, 20, 0]
+    assert f"Autosomes 16 (minimum 30), X {x_sites} (minimum 10)" in detail["explanation"]
+    assert "Y included" not in detail["explanation"]  # Both have ten retained Y sites.
+    assert [point["y"] for point in detail["charts"][0]["points"]] == means
     entry, = store.overview("example")["modules"][0]["entries"]
-    assert entry["row"]["Fetal_sex"] == entry["metrics"][0]["raw_value"] == "F"
+    assert entry["row"]["Fetal_sex"] == entry["metrics"][0]["raw_value"] == native
     assert entry["metrics"][0]["value"] == entry["summary"]["metrics"][0]["value"] == "Not assessable"
 
-    settings = _record_fetal_settings(run, min_autosomal_sites=16, min_x_sites=6)
+    settings = _record_fetal_settings(run, min_autosomal_sites=16, min_x_sites=x_sites)
     detail = report()
-    assert detail["headline"] == "Estimated fetal sex: female"
+    assert detail["headline"] == "Estimated fetal sex: " + label
     assert "4 % ≥ 0.5 %" in detail["explanation"]
     assert detail["facts"][0] == {"label": "Autosomal fetal fraction", "value": "4 %"}
     assert "200 × non-maternal reads / (N_REF + N_ALT)" in detail["result_basis"]

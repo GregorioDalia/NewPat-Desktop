@@ -2,6 +2,13 @@
 
 Use the trio to check DNP and SNP calling, prenatal CPI, postnatal CPI and Contamination from the same three indexed BAMs. The reads cover three loci at a depth of 100 reads per sample at each locus. For a timing comparison across computers, use the single, larger sample in [the timing experiment](#run-the-timing-experiment). All reads, roles and population frequencies are synthetic. These instructions follow the 1.0 development interface. The trio has no X or Y loci for fetal sex.
 
+| Goal | Start here |
+| --- | --- |
+| Check DNPcall, SNPcall and all three downstream analyses | [Run from BAMs](#run-from-bams) |
+| Check Contamination and both CPI modules without calling again | [Start from existing counts](#start-from-existing-counts) |
+| Check the numbers after either route | [Expected results](#check-the-results) |
+| Compare serial and automatic execution on a larger sample | [Timing example](#run-the-timing-experiment) |
+
 ## Run from BAMs
 
 This dataset is `synthetic-trio-v2`. Both calling panels use `chr1` on a 300-base artificial sequence so all three loci are eligible for autosomal CPI. Their positions, alleles and read counts follow the v1 design. The independent timing dataset is still `synthetic-timing-v1`. The ZIP has a companion `.sha256` file and the extracted folder contains `SHA256SUMS` for all its inputs. In NewPat Desktop, select **Environment and help → Save example data** and choose a local folder. Alternatively, download and extract the complete example ZIP from GitHub. Keep the extracted directory intact, including the reference index. NewPat builds private alignment indexes. All paths below are relative to this folder.
@@ -25,7 +32,7 @@ This dataset is `synthetic-trio-v2`. Both calling panels use `chr1` on a 300-bas
    | Prenatal CPI selection `Full` | `panels/dnp-full.tsv` | `panels/snp-full.tsv` |
    | Prenatal CPI selection `First` | `panels/dnp-first.tsv` | `panels/snp-first.tsv` |
 
-   The frequency tables supply artificial per-site proportions of 0.75 for REF and 0.25 for ALT. Leave the optional postnatal marker panel empty so the trio uses all sites in the population table. The full panels select all three loci. The first-site panels select one. DNP coordinates use `chr, pos1, pos2` and SNP coordinates use `chr, pos`.
+   Use the files in this folder for both marker types. The bundled human genome panels use different coordinates. The frequency tables supply artificial per-site proportions of 0.75 for REF and 0.25 for ALT. Leave the optional postnatal marker panel empty so the trio uses all sites in the population table. The full panels select all three loci. The first-site panels select one. DNP coordinates use `chr, pos1, pos2` and SNP coordinates use `chr, pos`.
 
 5. Under **Parameters**, use the application's default scientific parameters and automatic execution. Check for any saved personal overrides. In **Review**, verify the three sample IDs, both marker branches and the selected analyses, then start the experiment. In the results, compare the per-sample `N_REF` and `N_ALT` columns with the table above.
 
@@ -35,12 +42,14 @@ With the standard scientific settings, the three loci have the same read proport
 
 | Analysis | Checkpoint |
 | --- | --- |
-| DNP and SNP calls | Three assigned genotypes per sample. Each locus has 100 observations, zero Other reads and the REF/ALT counts listed above. |
+| DNP and SNP calls | Three assigned genotypes per sample in each branch. Expect `0/0` for `mother` and `0/1` for both `father` and `child` at every locus. Each locus has 100 observations, zero Other reads and the REF/ALT counts listed above. |
 | Contamination | The mother has three informative sites and mean 4%. Father and child each have zero informative sites and an unavailable mean. |
 | Prenatal CPI | `Full` has three informative sites and `First` has one. The reported median fetal fraction is 8% in both. The expected `CPI_medianFF` values, already on the log₁₀ scale, are 0.903 and 0.301, respectively. |
 | Postnatal CPI | With all four mother–child genotype combinations enabled and minimum coverage left blank, each marker branch reports one row for `trio1`. All 3 sites have a homozygous mother and a heterozygous child. All 3 match the father. Each site contributes PI = 0.5 / 0.25 = 2, giving CPI = 8 and log₁₀(CPI) ≈ 0.903090. Open the site table to check each contribution. |
 
-The expected postnatal values above refer to the current script and these synthetic inputs. The two prenatal rows use overlapping selections of the same loci. Compare each selection separately. No clinical or individual-level verdict forms part of this exercise.
+The contamination mean (4%) and median fetal fraction (8%) measure different quantities. A missing contamination mean for the other two samples is expected. Neither has an informative site for that estimate.
+
+For prenatal CPI, compare the unrounded `Log10_CPI_medianFF` values before checking the rounded `CPI_medianFF` column. The first site belongs to both selections. Read each selection separately. With the default limits, the two prenatal log indices and the postnatal log index all fall within the inconclusive interval. This exercise checks the example calculations.
 
 ## Run the timing experiment
 

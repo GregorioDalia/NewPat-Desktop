@@ -36,6 +36,8 @@ Prenatal and postnatal CPI distinguish physical files, including aliases and har
 
 Contamination computes the REF fraction from `N_REF` and `N_ALT`. A supplied numeric `ratio_REF_ALT` must be finite and within [0, 1]. A discrepancy from the count-derived value generates a warning. Sites with neither REF nor ALT reads are excluded. Prenatal and postnatal CPI require positive frequencies and a `total_count` equal to `N_REF + N_ALT + N_Other`. They accept an `NA` total at a locus where all counts are zero. For Contamination a discordant total produces a warning. A REF/ALT population-frequency sum that differs from one by more than the absolute tolerance of `1e-6` generates a warning. The frequencies retain their supplied values.
 
+The [desktop DNP frequency review](GUI.md#choose-bundled-panels) shows every nonzero deviation from one, including differences within the warning tolerance. The signed difference is `REF + ALT − 1` for the two population frequencies. This value and the proportion of Other reads in an individual sample are separate checks.
+
 `work/input-validation.json` records warnings, normalizations and checksums of the original and normalized panels. In a plan, each step owns its `work` directory. Warnings also appear in the log. Errors identify the file and, where possible, the row or column. After correcting an input, start a new run so the failed run remains available.
 
 ## Output checks and numerical quality

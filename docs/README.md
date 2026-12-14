@@ -1,6 +1,6 @@
 # NewPat documentation
 
-For a first run, open the guided demo with the three bundled samples. [Guida rapida in italiano](QUICKSTART_IT.md) · [English demo instructions](GUI.md#try-the-shared-example)
+Use the guides for the build you have installed. The demo checks the same DNP and SNP counts in both versions.
 
 | Version | Where to start |
 | --- | --- |
@@ -21,6 +21,14 @@ Choose your file in the [installer download table](../README.md#installers-by-pl
 
 [System requirements and package formats](DISTRIBUTION.md) · [Check a Windows installation with synthetic data](WINDOWS_INSTALLATION_TEST.md)
 
+## Check the examples in 1.0
+
+| What to try | Instructions | What to expect |
+| --- | --- | --- |
+| DNPcall and SNPcall | [Open demo](GUI.md#try-the-shared-example) · [Apri demo](QUICKSTART_IT.md#apri-la-demo) | Three sites per sample and marker type, 100 reads per site |
+| Contamination and both CPI modules | [Use the v2 trio](USER_GUIDE.md#plan-an-analysis-with-the-example-tables) · [Contaminazione e CPI](QUICKSTART_IT.md#provare-contaminazione-e-cpi) | Maternal mean 4%, median fetal fraction 8%, postnatal CPI 8 |
+| Fetal sex | [Two separate maternal cases](../tests/fixtures/fetal_sex/README.md) · [Sesso fetale](QUICKSTART_IT.md#sesso-fetale) | Both have too few informative autosomal and X sites for the default desktop thresholds |
+
 ## Analyze samples
 
 | To do this | Read |
@@ -33,6 +41,7 @@ Choose your file in the [installer download table](../README.md#installers-by-pl
 | Understand a rejected input or an output warning | [Input and output validation](INPUT_VALIDATION.md) |
 | Check a formula, default, constant or allowed parameter range | [Scientific catalog](SCIENTIFIC_CATALOG.md) |
 | Locate a result, log, sample mapping or incomplete run | [Run folders and records](RUNS.md) |
+| Preserve an experiment or investigate an unavailable PDF | [Backup and reopening](RUNS.md#back-up-and-reopen-an-experiment) · [Export a report](GUI.md#export-a-pdf-report) |
 | Check CPU and memory allocations or investigate an interrupted process | [Resources and memory](RESOURCES.md) |
 | Measure execution time and resource use | [Performance diagnostics](PERFORMANCE.md) |
 

@@ -43,6 +43,20 @@ Scientific reference implementations, analytical test cases and domain review se
 
 [Scientific components](../scientific/README.md) · [Technical and domain validation](VALIDATION.md) · [Performance measurements](PERFORMANCE.md) · [Installer acceptance](INSTALLER_ACCEPTANCE.md)
 
+### Select the build for testing
+
+Before starting the full installer build, record the decisions and evidence for the same source revision.
+
+| Item | Evidence to retain |
+| --- | --- |
+| Panel and frequency review | Confirm the original DNP files or record the replacements. If an input changes, update the catalog hashes, recheck all three cutoffs in both assemblies and reconcile the [English](GUI.md#choose-bundled-panels) and [Italian](QUICKSTART_IT.md#scegliere-i-pannelli-predefiniti) counts. |
+| Scientific comparisons | Agree on the expected results and acceptance criteria for each [representative condition](VALIDATION.md#reproducible-comparisons-for-family-wgs-cases). Record results only after the actual run. |
+| Application identity | Confirm the icon and the numeric version in both the client and package metadata. Match the versioned release notes and distribution inventory to the chosen source. Keep stable download links on the published release. |
+| Examples and guides | [Check the six modules](VALIDATION.md#check-all-six-modules-with-the-examples) and run the [documentation and package checks](../.github/RELEASE.md#finalize-documentation-for-each-release). |
+| CI and source revision | Record the full commit and successful required check, including both macOS client architectures. Linux ARM64 scientific checks and the macOS ARM64 client cover different execution environments. |
+
+Use the [review build procedure](../.github/RELEASE.md#1-build-the-candidate) to identify the installer run, attempt and package digests. If the source changes, review the affected evidence before selecting the replacement build.
+
 ## Final installer checks
 
 Install on a fresh account, launch through the normal shortcut, complete the demo, reopen it and verify its counts. Record the application, data and runtime paths locally. Record the package checksum and source commit in the review. Exercise the ZIP and EXE separately on Windows 10 and 11. Check the payload the EXE actually downloaded. On Ubuntu check the regular account's access to Docker and the saved files. On each Mac architecture record the native guest and scientific image. Repeat the checks against the downloadable release assets when publishing.

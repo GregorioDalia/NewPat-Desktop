@@ -14,6 +14,15 @@ To try contamination and the two CPI analyses, select **Environment and help →
 
 The trio contains no X or Y sites. For fetal sex, use the [separate maternal examples](../tests/fixtures/fetal_sex/README.md). The `timing/` folder in the [example ZIP](../examples/newpat-synthetic-trio.zip) has a different purpose. It contains four contigs and 128 loci for comparing DNP and SNP timings.
 
+### Check the downstream results
+
+1. In a new experiment choose **Input files → Calling tables → DNP table**. Add the three files from `counts/dnp` with IDs `mother`, `father` and `child`.
+2. Select **Contamination**, **Prenatal CPI** and **Postnatal CPI**. For `pair1`, assign `mother` as maternal cfDNA and `father` as father. For `trio1`, assign `mother`, `father` and `child` to their respective roles.
+3. Use `frequencies/dnp.tsv` for population frequencies. Open **Additional panels and site selection**. For Contamination use `panels/dnp-full.tsv`. For prenatal CPI add `Full` with `panels/dnp-full.tsv` and `First` with `panels/dnp-first.tsv`. Leave the optional postnatal panel empty.
+4. With the default settings and all loci included, start the experiment. Check the [expected values](USER_GUIDE.md#check-the-plan-and-the-results) for each family and selection. Repeat with **SNP table** and the corresponding `snp` paths.
+
+The two prenatal selections overlap. The trio has three contributing sites, each with a paternity index of 2. Compare the postnatal CPI of 8 with the log₁₀(CPI) of about 0.903090 on the correct scale.
+
 ## Set up an experiment
 
 1. Choose **New experiment** and give the experiment a name. Under **Input files**, choose BAM, CRAM or pileup files, calling tables, or a mix of these. For CRAM, select the local FASTA used when encoding the reads. NewPat builds a private CRAI for analysis. [IGV](#inspect-alignments-in-igv) prepares its own index for a coordinate-sorted CRAM. You can leave any existing index in place. When calling markers, select DNP, SNP or both in the marker section below. For BAM or CRAM inputs, supply the reference FASTA, the marker panel for each caller and a sample ID for each file. A multi-sample DNP step makes a separate pileup for each alignment.
@@ -56,6 +65,8 @@ If you already have counts, choose **Calling tables** under **Input files**. Add
 Check the minimum autosomal fetal fraction for each marker type in **Parameters**. The defaults are 0.5% for DNP and 2% for SNP. For each informative autosomal site, the desktop calculates `200 × fetal_reads / (N_REF + N_ALT)` and takes the median of those percentages. Equality meets the minimum. The mean read count per site, `MFF_A`, still supplies the denominator for ratios A and B. These minima apply only to fetal sex.
 
 If a panel or table is missing, complete the selection or choose **Continue other analyses without fetal sex** when other analyses are selected. No missing region is interpreted as zero coverage. The fetal sex assessment does not change prenatal CPI.
+
+**Reading the examples.** The two [maternal cases](../tests/fixtures/fetal_sex/README.md) have 16 informative autosomal sites each and only 6 or 4 informative X sites. Both give **Not assessable** with the 1.0 defaults, even though the native summary contains F or M. For SNP/SNP/SNP the native file always says **Not classified**. Read the desktop assessment with its saved criteria and check the original measurements in the [regional tables](RUNS.md#fetal-sex-records).
 
 ### Run more experiments
 
@@ -109,7 +120,9 @@ Open an experiment and choose **Export PDF report**. Select the results to inclu
 - **Detailed report** starts each result on a fresh page and includes its recorded measurements, available graphs and source table excerpts. Each section takes the pages it needs. When NewPat can link an informative site to the archived marker, original BAM or CRAM alignments and reference, the section can also include a local IGV view with genomic coordinates. Output tables alone cannot reconstruct aligned reads. Original tables in the archive contain all rows.
 - **Summary and details** places each result’s summary immediately before its detailed section.
 
-Choose **Save PDF** once. Reports use the local archive and the current interface language. The detailed CPI report retains the recorded index and the reference limits available for the run. The summary distinguishes evidence in favour of or against paternity, an inconclusive comparison and information missing from the archive. Genotype and contamination analyses report their own measurements.
+Choose **Save PDF** once. If saving fails, keep the report dialog open. It preserves the selection and report format. Check the error, then retry with a writable destination. For a failed [integrity check](#result-integrity-on-reopening-and-export), first recover the verified original.
+
+Reports use the local archive and the current interface language. The detailed CPI report retains the recorded index and the reference limits available for the run. The summary distinguishes evidence in favour of or against paternity, an inconclusive comparison and information missing from the archive. Genotype and contamination analyses report their own measurements.
 
 For prenatal and postnatal CPI, Contamination and Fetal Sex, NewPat checks the summary against the fingerprint recorded when the run finished. If a summary has changed or is missing, the results view names the affected file and the corresponding case cannot be exported. Older archives that lack a fingerprint remain readable, with a verification notice in both the results view and the PDF.
 
@@ -145,7 +158,9 @@ If the CPI summary is missing or differs from its archived SHA-256 digest, the c
 
 ### Result integrity on reopening and export
 
-For new experiments completed by the desktop or CLI, NewPat keeps a receipt in the installation’s data directory, separate from the experiment folder. It binds the experiment identity and parameters to the engine inventory, which contains SHA-256 digests of the scientific outputs. On reopening an experiment, when preparing a report and before saving the PDF, NewPat checks the recorded output bytes. When verification fails, the desktop shows the warning and keeps the original files accessible. It withholds result summaries and interpretations and blocks the report. Reopen a verified copy or rerun the analysis. Back up the data directory as well as the results. A copy opened against a different data directory needs the original receipt to generate a verified report. Access to both local directories uses the operating system account’s permissions.
+For new experiments completed by the desktop or CLI, NewPat keeps a receipt in the installation’s data directory. It links the experiment identity and parameters to the engine inventory, which contains SHA-256 digests of the scientific outputs. NewPat checks the recorded output bytes on reopening, when preparing a report and before saving the PDF.
+
+If verification fails, check the warning and the file it identifies. Original files that are still readable remain accessible. **Export PDF report**, **Review loci and continue** and **New analysis from calling tables** are unavailable while the archive has an integrity warning. Reopen the verified original with its data directory or rerun the analysis from the inputs. [What to back up](RUNS.md#back-up-and-reopen-an-experiment)
 
 Archives created before receipts were introduced retain their existing verification information. NewPat checks recorded genotype-table digests before showing the caller’s counts. If a stored prenatal curve fails verification, other readable cases remain available. When saving a PDF, the desktop checks the selected cases again and verifies the recorded digests of the detail tables used in the report. A historical archive with no receipt cannot establish independent provenance for its inventory.
 
@@ -192,6 +207,8 @@ The whole-genome overview shows the chromosomes. Use **Zoom in** on a covered re
 **Preferences** covers language, reduced motion, folders, scientific defaults and resource settings. The catalog explains scientific parameters, constants and formulas. **Environment and help** provides checks and diagnostic export, even when an experiment fails before producing results. To locate a run, use its open-folder action.
 
 Select **Check environment** to run a fresh check. The previous result clears while the check runs. If the check fails, NewPat shows guidance in the selected language and retains the technical details. After changing the virtual machine settings, run the check again.
+
+**Check for updates** checks the selected channel separately. If the request fails, expand **Technical details**. Check your connection if GitHub is unreachable. If GitHub limits requests, try again later. An incomplete check leaves the availability of an update unknown. [Installation and updates](DISTRIBUTION.md#operation-and-updates)
 
 A diagnostic export contains selected metadata and size-limited logs. Logs can include sample names and local paths. Review the archive before sharing. Keep the original data files at their recorded locations if you plan to reopen them in NewPat.
 

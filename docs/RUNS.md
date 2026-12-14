@@ -60,6 +60,8 @@ SNP processing from BAM or CRAM keeps `work/snp_regions.bed`, `work/pileup.txt` 
 
 ### Fetal sex records
 
+For the [two maternal examples](../tests/fixtures/fetal_sex/README.md), the native column contains F or M. In a new 1.0 analysis the desktop and report both say **Not assessable** at the default settings because the autosomal and X counts fall below their minima.
+
 Check the marker choices for autosomes, X and Y in the experiment settings. In the native engine output, DNP/DNP/SNP keeps the original summary columns and can return F, M or Undetermined in `Fetal_sex`. The other seven combinations add `Marker_autosomes`, `Marker_x`, `Marker_y` and `Classification_status`. The status is `unqualified_marker_combination`, `Fetal_sex` is `Not classified` and the five classification thresholds are `NA`. Read the available ratios alongside the regional site tables. Distinguish Y sites supplied (`N_Y_sites`), covered (`N_Y_covered_sites`) and used (`N_Y_sites_used`).
 
 For new DNP/DNP/SNP and SNP/SNP/SNP runs, compare the [desktop result](GUI.md#select-fetal-sex-inputs) and PDF with the saved thresholds in `scientific-settings.json`. Both check `N_A_sites`, `N_X_sites` and `N_Y_sites_used` after exclusions and filtering. The percentage comes from the median of `200 × fetal_reads / (N_REF + N_ALT)` across the retained rows in `Autosomal_informative_sites.txt`. A missed minimum or an unavailable percentage gives **Not assessable**. When all minima are met, missing or discordant ratios give **Undetermined**. `MFF_A` measures mean reads per site. The original measurements and native classification stay in the summary table. Experiments predating the three minimum settings retain their recorded interpretation.
@@ -77,6 +79,18 @@ For each reviewed step, `output/workflow/workflow-state.json` records `locus_rev
 For a CPI, inspect the tables for the reviewed pair or trio together. A locus may be absent from one table or present in all of them. The PDF summary counts a manually excluded coordinate once per family result. For Contamination and Fetal Sex the count refers to the selected sample. If there are exclusions, the detailed PDF lists their coordinates, marker type, family or sample, and any recorded reasons under the relevant analysis.
 
 [Settings used](GUI.md#review-loci-after-calling) shows verified exclusions on reopening. Keep the installation's data directory with the original experiment. A results ZIP contains no copy of the independent receipt. For a run that requires one, a missing or mismatched receipt prevents verified review and PDF generation. [Archive verification](GUI.md#result-integrity-on-reopening-and-export)
+
+## Back up and reopen an experiment
+
+After the experiment finishes, close NewPat before copying the files. Keep these items together in your backup.
+
+| What to keep | Why |
+| --- | --- |
+| Complete experiment directory, including `run.json`, `work/` and `output/` | The run record, inventories and original outputs are used together. For a paused calculation, preserve both the calling experiment and the later analysis. |
+| Installation data directory, including `result-integrity/receipts.sqlite3` when present | This is where NewPat keeps the independent receipts for new runs. The exported results ZIP omits them. |
+| Original inputs, including imported tables, reference and alignments | New analyses and IGV can require these files at their recorded paths. |
+
+Use **Experiments and results → Open existing results** and choose the folder containing `run.json`. This registers its location. For a verified restore, use the data directory that holds the original receipt. Check the experiment status and any warnings before exporting a PDF or reusing counts. If the disk is unavailable, restore access and reopen the archive. A new copy of the results alone cannot replace a missing receipt. [Integrity checks](GUI.md#result-integrity-on-reopening-and-export)
 
 ## Reproduce a run
 

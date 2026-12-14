@@ -61,7 +61,11 @@ Postnatal CPI takes mother–father–child trios and SNP/DNP frequencies. The m
 
 ## Fetal sex
 
-The bundled R script is based on [NEWPAT revision dde1a75](https://github.com/lpistacchia/NEWPAT/tree/dde1a759e4b994a42ec9c9651f896394c546b109/Fetal_sex). All counts come from one maternal cfDNA sample. Each of the three regional tables can hold SNP or DNP counts. The adapter can also split a combined autosomal and X DNP table when the Y table contains SNPs. Both the adapter and the R reader check that REF and ALT differ ignoring case and contain only A/C/G/T, with one base per SNP allele or two per DNP allele. They reject duplicate regional coordinates. Use X and Y panels previously validated for specificity. For the two published examples the expected ratios (A, B, C) are (1, 0, 0) with outcome F and (0.125, 1.5, 12) with outcome M. For autosomal DNPs, X DNPs and Y SNPs, missing ratios or ratios outside both sets of thresholds give Undetermined. The other seven marker combinations yield counts and ratios with the status `Not classified`. The author describes the thresholds as preliminary.
+The bundled R script is based on [NEWPAT revision dde1a75](https://github.com/lpistacchia/NEWPAT/tree/dde1a759e4b994a42ec9c9651f896394c546b109/Fetal_sex). All counts come from one maternal cfDNA sample. Each of the three regional tables can hold SNP or DNP counts. The adapter can also split a combined autosomal and X DNP table when the Y table contains SNPs. Both the adapter and the R reader check that REF and ALT differ ignoring case and contain only A/C/G/T, with one base per SNP allele or two per DNP allele. They reject duplicate regional coordinates. Use X and Y panels previously validated for specificity. The author describes the thresholds as preliminary.
+
+**Native output.** With autosomal DNPs, X DNPs and Y SNPs, the R summary records F or M when the ratios meet one of the two patterns. Missing or discordant ratios give Undetermined. The other seven combinations yield counts and ratios with the native status `Not classified`.
+
+**Desktop and PDF.** For new DNP/DNP/SNP and SNP/SNP/SNP experiments the client verifies the recorded site minima, autosomal fetal fraction and ratio thresholds. In the [two reference cases](../tests/fixtures/fetal_sex/README.md), the native ratios (1, 0, 0) and (0.125, 1.5, 12) yield F and M respectively. Both cases have too few informative autosomal and X sites for the default desktop thresholds. [How to compare the results](../docs/RUNS.md#fetal-sex-records)
 
 ## Configuration and verification
 
