@@ -2,6 +2,8 @@
 
 Record installation, execution and scientific agreement separately. Identify the exact package, commit, platform and data used. Use **not run** or **not assessable** where appropriate. The installed self-test covers its fixtures. Scientific suitability on representative data requires independent domain review. [Installed synthetic suite](WINDOWS_INSTALLATION_TEST.md) · [Installer acceptance](INSTALLER_ACCEPTANCE.md)
 
+For 1.0.x the maintainer records [candidate observations](INSTALLER_ACCEPTANCE.md#candidate-observations) per installed scenario and per module. Keep each claim tied to the reviewed build, report and data scope. A pending domain review or deferred device trial remains outstanding on either distribution channel.
+
 ## Environment and installation
 
 Use a separate record for Windows 10 22H2 x64 build 19045, Windows 11 x64, macOS 14+ Intel, macOS 14+ Apple Silicon and Ubuntu 24.04 x86_64 as applicable. Windows uses WSL2. The Mac uses Lima and a scientific image built for the host architecture. Ubuntu uses its local Docker daemon. Distinguish installed packages from source checkouts.

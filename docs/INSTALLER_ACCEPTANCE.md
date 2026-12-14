@@ -4,11 +4,13 @@ Acceptance identifies a specific source commit, installer build and set of packa
 
 ## Research distribution
 
-A pre-1.0 research release requires successful applicable CI and installer checks, matching package identities and a reviewed account of source changes and evidence. Extended desktop scenarios can be explicitly deferred. A stable release is the official distribution channel. It does not, by itself, establish fitness for any specific scientific or clinical use.
+A research release requires successful applicable CI and installer checks, matching package identities and a reviewed account of source changes and evidence. Desktop scenarios can be explicitly deferred. A stable release is the official distribution channel. It does not, by itself, establish fitness for any specific scientific or clinical use.
 
 Use a successful **Installers (review build)** with a passing `installer-required` job. Build the integrated source commit or merge its release branch so that the exact built commit remains an ancestor of `main`. Collect the EXE, DEB, both PKGs, installer set evidence and scientific archive identities from the same run. Keep the build ID and checksums. See the [release procedure](../.github/RELEASE.md) for verifying and publishing the reviewed bytes.
 
-| Schema 7 field | Evidence to record |
+Numeric 1.0.x builds require **schema 8** on both distribution channels. Keep historical records in their original schema. The [candidate observations](#candidate-observations) below replace the two Mac status fields, the fixed list of six deferrals and the single pending domain status of schema 7.
+
+| Acceptance field | Evidence to record |
 | --- | --- |
 | `version`, `source_commit`, `build_run_id`, `publication_channel` | Candidate version, exact commit, build and intended channel. |
 | `installer_manifest_sha256`, `scientific_archive_sha256` | Installer manifest and common scientific archive digests. |
@@ -18,14 +20,68 @@ Use a successful **Installers (review build)** with a passing `installer-require
 | `observed_baseline` | Actual observed commit and evidence, labeled `historical-platform-evidence`. |
 | `observed_baseline.source_comparison_scope`, `reviewed_source_changes` | `reviewed-operative-changes-with-versioned-scientific-models-v1` and ordered path plus before/after hashes, using null for additions/removals. |
 | `qualification_evidence_sha256`, `linux_clean_install_check_sha256` | Permanent candidate evidence and the Ubuntu clean-install report for 0.9.99 onward, including 1.0.x. Earlier records with an Ubuntu upgrade check use `linux_upgrade_check_sha256`. |
-| `macos_validation` | Separate `arm64` and `x86_64` results. Use `passed` with supporting HTTPS evidence or `not-performed` with an empty list. |
+| `macos_arm64_scientific_archive_sha256`, `macos_arm64_runtime_image` | In schema 8, the native archive and immutable image from the Apple Silicon installer. The shared archive describes AMD64. |
 | `scientific_equivalence` | Caller reference commit, report path, report digest and immutable image ID. |
 | `scientific_analysis_qualification` | Upstream NEWPAT commit, path/hash for `five-module-qualification.json` and the same immutable image ID. |
-| `deferred_desktop_scenarios`, `domain_validation` | Outstanding desktop scenarios and `pending-domain-researchers` status. |
+| `desktop_validation`, `domain_validation` | In schema 8, separate lists of observations for each device scenario and each scientific module. |
 
 The caller report covers 17 cases against the frozen 0.8.5 DNP implementation and SNPcall 2.0 for SNP. It compares exported tables, unrounded R values and plot checks, including serial/parallel rendering. For 0.9.10 the downstream report uses frozen NEWPAT commit `c753afc4be62dfc0b81b8cb683a6e850516f5ffd`, independent analytical fixtures and explicit numerical tolerances. Its 86 R runs include 16 upstream comparisons and 54 batch runs for 2/3/5 families or samples, both marker types and serial/auto/two-worker configurations. Verify included sources, helpers, fixtures, sample identities, effective settings, preserved inputs and worker budgets. The aggregate result is in `scientific-equivalence-check.json`. The two report identities also appear in `release-provenance.json`.
 
 Starting with 0.9.10, acceptance also verifies the archived `native-r.json` against the suite sources and scientific manifest at the build commit. A missing report, an incomplete or failed suite, or mismatched source digests blocks acceptance.
+
+## Candidate observations
+
+Start from the installer set and numeric run ID of one full 1.0.x review build. Use a separate form for each machine, scenario or scientific review. Keep working files outside the repository. The maintainer can assemble these forms from the testers' reports.
+
+| Desktop scenario | Installation to exercise |
+| --- | --- |
+| `windows_10_zip_first_launch`, `windows_11_zip_first_launch` | Complete ZIP on Windows 10 22H2 x64 and Windows 11 x64, respectively. |
+| `windows_10_bootstrap_first_launch`, `windows_11_bootstrap_first_launch` | Online EXE on each Windows version. Check the actual downloaded payload. A reused EXE may have selected an earlier stable release. |
+| `ubuntu_first_launch` | Ubuntu Desktop 24.04 x86_64 with the reviewed DEB. |
+| `macos_arm64_first_launch`, `macos_x86_64_first_launch` | macOS 14 or later with the native Apple Silicon or Intel PKG. Record the guest and R architectures and the Rosetta setting in the report. |
+| `macos_arm64_reinstall_removal`, `macos_x86_64_reinstall_removal` | Reinstall and remove each native package. Verify retained runs, data and unrelated resources. |
+| Six [Windows and Ubuntu scenarios](#recording-desktop-tests) | Windows 11 guided setup and Ubuntu 24.04 DEB, including clean setup, coexistence, repair and removal. |
+
+For each first launch, record the initial environment, installation, ordinary account launch, runtime preparation, diagnostics, self-tests, known outputs and reopening. Use the procedures below. Keep CI fixtures, preview packages, earlier installations and source runs separate from these observations.
+
+For a domain review use the module key `dnp-call`, `snp-call`, `contamination`, `cpi` (prenatal), `cpin` (postnatal) or `fetal-sex`. Record the reviewer, protocol, data scope, criteria, expected and observed results. Only the domain reviewers can supply the scientific judgment. Automated comparisons never fill these entries.
+
+### Collect and check forms
+
+Run the following commands from the source checkout using Python 3.12. Replace `BUILD_RUN_ID` and the paths with the actual values. This example measures the Windows ZIP and reads the manifest from the installed application.
+
+```bash
+python .github/scripts/release_acceptance.py \
+  --installer-set /path/to/installer-set-check.json --run-id BUILD_RUN_ID \
+  --form windows_11_zip_first_launch --package-file /path/to/candidate.zip \
+  --installed-manifest /path/to/app/.distribution/installer-manifest.json \
+  --output /path/to/windows-trial.json
+```
+
+The file options are optional. For guided Windows setup use the EXE with `--package-file` and the downloaded payload with `--payload-file`. Ubuntu uses the same manifest name as Windows. For a Mac use the PKG and the installed `.distribution/macos-manifest.json`. A mismatch stops the command. To document an unsuccessful installation, generate the form without the mismatched file options and enter the actual values, leaving unavailable identifiers empty. For a pass, every measured identifier must match the candidate. Never copy expected hashes into observation fields.
+
+Complete the empty fields, including physical RAM in MiB, logical CPU count and OS build for desktop trials. Use UTC timestamps in `YYYY-MM-DDTHH:MM:SSZ` format between build creation and acceptance review. Set the result to `passed`, `failed` or `not-assessable`. Supply a durable HTTPS reference to a reviewed, sanitized report without credentials or a query string. Keep personal data, local paths, private logs, genomic data and access tokens out of all public fields.
+
+Assemble a new pending draft with one `--attach FORM REPORT` per observation in the same command. Each report must be a nonempty regular file. The tool records the SHA-256 of those bytes without uploading the file or copying its path. Verify that each link identifies the same bytes and supports the stated outcome. The tool does not retrieve the links or assess report content.
+
+```bash
+python .github/scripts/release_acceptance.py \
+  --installer-set /path/to/installer-set-check.json --run-id BUILD_RUN_ID \
+  --attach /path/to/windows-trial.json /path/to/reviewed-report.pdf \
+  --output /path/to/candidate-acceptance.json
+python .github/scripts/release_acceptance.py \
+  --installer-set /path/to/installer-set-check.json --run-id BUILD_RUN_ID \
+  --check-observations /path/to/candidate-acceptance.json
+```
+
+The second command checks the observation fields and build identity and prints statuses only. It accepts incomplete work and cannot authorize publication. Commands that write files refuse to overwrite an existing file.
+
+### Review the decision
+
+- Each desktop scenario starts as `[{"status":"not-performed"}]`. A research decision requires passing observations or an explicit deferral such as `[{"status":"deferred","reason":"Online setup still selects the previous stable release"}]`. A deferral carries no evidence and leaves the scenario outstanding.
+- Each module starts as `[{"status":"pending-domain-researchers"}]`. Pending reviews may remain open for research distribution. A reviewed result applies only to its stated protocol and data.
+- For a given check, retain distinct reports for separate observations. A failed or unassessable result blocks acceptance even alongside a pass. Preserve the history, investigate the discrepancy and review the resolution before submitting a fresh decision. A new build needs its own record.
+- Complete the remaining release fields separately. The publisher includes the observation statuses in `release-provenance.json`. Report details and reasons for deferral remain in the reviewed acceptance record.
 
 ## Recording desktop tests
 
@@ -40,7 +96,7 @@ For each actual test record UTC time, tester, OS/build, CPU architecture, accoun
 | `ubuntu_existing_docker` | With a preconfigured system Docker and unrelated workloads, record before/after endpoint, versions and configuration. Preparation reuses the compatible local daemon and leaves repositories, global context and unrelated containers/images intact. |
 | `ubuntu_reinstall_removal` | Save a run and sentinel file, reinstall the same DEB, repeat launch/diagnostics, and remove `newpat-desktop` with APT. Check that app and shortcut are removed while data, runs, preferences and unrelated Docker resources remain. |
 
-Schema 1 required all six scenarios. Schema 7 explicitly defers all six Windows and Ubuntu scenarios and records domain validation as pending. Keep actual desktop results separately with the matching build and package identities. The two macOS observations have their own fields. An individual automated check establishes only the specific behavior it exercised.
+Schema 1 required all six scenarios. Historical schema 7 records explicitly defer all six, record domain validation as pending and keep separate `macos_validation` entries for the two architectures. An individual automated check establishes only the specific behavior it exercised.
 
 The Windows Server 2022 fixture has its own report, `windows-installer-fixture-check.json`. Version 2 of this report is required for 1.0.x. A single compiled setup processes synthetic payloads in sequence (0.9.99 → 0.9.100 → 1.0.0). Both replaced versions must appear in repair backups. Separate tests check the update handoff, retention of the active ZIP after a failed preparation, resumption and refusal of a downgrade. These checks use test doubles for system prerequisites and runtime preparation. Record production setup, WSL and Smart App Control observations only on the target systems.
 

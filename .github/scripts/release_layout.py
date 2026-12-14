@@ -32,3 +32,9 @@ def source_path(path, version):
     return {"installer/runtime/nipat-engine": "installer/runtime/newpat-engine",
             "src/nipat/cli.py": "src/newpat/cli.py",
             "installer/windows/NIPAT.iss": "installer/windows/NewPat.iss"}.get(path, path)
+
+
+def research_schema(record, minimum=2):
+    """Select cumulative research checks consistently in acceptance CI and publication."""
+    schema = record.get("schema_version") if isinstance(record, dict) else None
+    return type(schema) is int and minimum <= schema <= 8

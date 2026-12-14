@@ -228,7 +228,8 @@ class ScientificSelection(unittest.TestCase):
     def test_scientific_validator_and_its_evidence_dependencies_request_real_execution(self):
         for path in (".github/scripts/check_native_r.py", ".github/scripts/qualification_evidence.py",
                      ".github/scripts/native_evidence.py", ".github/scripts/test_native_evidence.py",
-                     ".github/scripts/release_acceptance.py"):
+                     ".github/scripts/release_acceptance.py", ".github/scripts/candidate_evidence.py",
+                     ".github/scripts/test_candidate_evidence.py"):
             self.assertIn("scientific", changes.layers_for_path(path), path)
 
     def test_publisher_workflow_requires_packaging_without_scientific_or_runtime_checks(self):

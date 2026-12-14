@@ -13,13 +13,12 @@ import subprocess
 import zipfile
 from urllib.parse import urlsplit
 
+import candidate_evidence as candidate
+from candidate_evidence import require, review_evidence, review_timestamp
 import native_evidence
-from release_layout import gui_contract, is_release_1_0, source_path, uses_newpat_layout
+from release_layout import gui_contract, is_release_1_0, research_schema, source_path, uses_newpat_layout
 
-SCENARIOS = {
-    "windows_clean_wsl", "windows_stable_coexistence", "windows_reinstall_removal",
-    "ubuntu_clean_dependencies", "ubuntu_existing_docker", "ubuntu_reinstall_removal",
-}
+SCENARIOS = set(candidate.WINDOWS + candidate.UBUNTU)
 DIGESTS = {
     "installer_manifest_sha256", "scientific_archive_sha256",
     "windows_installer_sha256", "linux_installer_sha256",
@@ -155,11 +154,6 @@ REQUIRED_OPERATIVE_PATHS = {
     "installer/runtime/Dockerfile", "installer/runtime/nipat-engine", "installer/windows/NIPAT.iss",
     "scripts/build_windows_installer_assets.py", "scripts/build_linux_installer.py",
 }
-
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
 
 
 def gui_prerelease_contract(version):
@@ -376,7 +370,7 @@ def reviewable_path(path, *, reliability=False, multiplatform=False, revised_r=F
         if match and tuple(map(int, match.groups())) >= minimum:
             return True
     # This known development report is distributed as readable provenance. It
-    # does not qualify the image; schema 7 still requires fresh installed-image
+    # does not qualify the image; schemas 7 and 8 require fresh installed-image
     # evidence. Other reports require their own version-scoped exception.
     if revised_r and five_module_contract(version) and path == "docs/validation/0.8.50-development.json":
         return True
@@ -425,6 +419,11 @@ def identity(installer_set):
             require(isinstance(installer_set.get(f"macos_{architecture}"), dict),
                     "Acceptance requires both native macOS packages")
             result[f"macos_{architecture}_installer_sha256"] = installer_set[f"macos_{architecture}"]["sha256"]
+    if is_release_1_0(installer_set["version"]):
+        arm = installer_set["macos_arm64"]
+        result["macos_arm64_scientific_archive_sha256"] = arm.get("scientific_archive_sha256")
+        result["macos_arm64_runtime_image"] = arm.get("runtime_image")
+        validate_arm_identity(result)
     if zip_fields(installer_set["version"]):
         require(isinstance(installer_set.get("windows_zip"), dict), "Acceptance requires the complete Windows ZIP")
         result["windows_zip_sha256"] = installer_set["windows_zip"]["sha256"]
@@ -437,6 +436,14 @@ def identity(installer_set):
                 "Acceptance requires the release-specific Windows testing entrypoint")
         result["windows_testing_sha256"] = installer_set["windows_testing"]["sha256"]
     return result
+
+
+def validate_arm_identity(record):
+    archive = record["macos_arm64_scientific_archive_sha256"]
+    image = record["macos_arm64_runtime_image"]
+    require(valid_digest(archive) and archive != record["scientific_archive_sha256"]
+            and isinstance(image, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", image),
+            "Missing or invalid native ARM64 scientific identity")
 
 
 def linux_evidence_key(version):
@@ -483,6 +490,10 @@ def template(installer_set, run_id):
                 "reference_source_commit": downstream_reference(fields["version"])[0],
                 "report_path": "", "report_sha256": "", "runtime_image": "",
             }
+        if is_release_1_0(fields["version"]):
+            record["schema_version"] = 8
+            del record["deferred_desktop_scenarios"], record["macos_validation"]
+            record.update(candidate.empty())
         if explicit_publication_contract(fields["version"]):
             record["publication_channel"] = None
         return record
@@ -496,11 +507,12 @@ def template(installer_set, run_id):
 def validate(record, version, commit, run_id, installer_set=None):
     """Require a committed review under the record's explicit acceptance policy."""
     acceptance_path(version)
-    require(not revised_r_contract(version) or isinstance(record, dict)
-            and type(record.get("schema_version")) is int
-            and record["schema_version"] == (7 if five_module_contract(version) else 6),
-            "Releases from 0.8.9 require scientific equivalence acceptance schema 6; from 0.8.50 require five-module schema 7")
-    if isinstance(record, dict) and type(record.get("schema_version")) is int and record["schema_version"] in (2, 3, 4, 5, 6, 7):
+    if is_release_1_0(version):
+        require(research_schema(record, 8), "NewPat 1.0.x requires installed evidence schema 8")
+    elif revised_r_contract(version):
+        require(research_schema(record) and record["schema_version"] == (7 if five_module_contract(version) else 6),
+                "Releases from 0.8.9 require scientific equivalence acceptance schema 6; from 0.8.50 require five-module schema 7")
+    if research_schema(record):
         validate_research(record, version, commit, run_id, installer_set)
         return
     require(not multiplatform_contract(version), "Official 0.8.2+ releases require four-platform acceptance schema 5")
@@ -545,35 +557,13 @@ def validate(record, version, commit, run_id, installer_set=None):
                 "Acceptance hashes do not identify these verified installers")
 
 
-def review_timestamp(value, label):
-    require(isinstance(value, str)
-            and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value),
-            f"{label} must be a UTC date and time")
-    try:
-        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    except ValueError as error:
-        raise ValueError(f"Invalid {label}") from error
-    require(parsed <= datetime.now(timezone.utc), f"{label} is in the future")
-
-
-def review_evidence(value, label):
-    require(isinstance(value, list) and value and all(isinstance(link, str) for link in value),
-            f"Missing {label}")
-    for link in value:
-        parsed = urlsplit(link)
-        require(parsed.scheme == "https" and parsed.hostname and parsed.path not in ("", "/")
-                and not parsed.username and not parsed.password and not any(c.isspace() for c in link),
-                f"{label} must identify an HTTPS resource")
-
-
 def validate_research(record, version, commit, run_id, installer_set=None):
-    """A limited research decision records deferred qualification, never fictitious passes."""
-    five_modules = isinstance(record, dict) and type(record.get("schema_version")) is int and record["schema_version"] == 7
-    revised_r = isinstance(record, dict) and type(record.get("schema_version")) is int and record["schema_version"] in (6, 7)
-    multiplatform = isinstance(record, dict) and type(record.get("schema_version")) is int and record["schema_version"] in (5, 6, 7)
-    reliability = isinstance(record, dict) and type(record.get("schema_version")) is int and record["schema_version"] in (4, 5, 6, 7)
-    reviewed_delta = isinstance(record, dict) and type(record.get("schema_version")) is int and record["schema_version"] in (3, 4, 5, 6, 7)
-    schema = 7 if five_modules else 6 if revised_r else 5 if multiplatform else (4 if reliability else (3 if reviewed_delta else 2))
+    """Keep package review, installed observations and domain review distinct."""
+    require(research_schema(record), "Unsupported research acceptance schema")
+    schema = record["schema_version"]
+    require((schema == 8) == is_release_1_0(version), "Acceptance schema 8 applies only to 1.0.x")
+    five_modules, revised_r, multiplatform = schema >= 7, schema >= 6, schema >= 5
+    reliability, reviewed_delta = schema >= 4, schema >= 3
     require(not five_modules or five_module_contract(version), "Five-module acceptance is available from 0.8.50 only")
     require(not revised_r or revised_r_contract(version), "Revised R acceptance is available from 0.8.9 only")
     minor = "7" if reviewed_delta else "6"
@@ -587,6 +577,9 @@ def validate_research(record, version, commit, run_id, installer_set=None):
                 "Research releases from 0.7.2 require reliability acceptance schema 4")
     expected_fields = (FIVE_MODULE_RESEARCH_FIELDS if five_modules else SCIENTIFIC_RESEARCH_FIELDS if revised_r else MULTIPLATFORM_RESEARCH_FIELDS if multiplatform else RELIABILITY_RESEARCH_FIELDS if reliability else
                        REVIEWED_RESEARCH_FIELDS if reviewed_delta else RESEARCH_FIELDS)
+    if schema == 8:
+        expected_fields = ((expected_fields - {"macos_validation", "deferred_desktop_scenarios"})
+                           | {"desktop_validation"} | candidate.ARM_FIELDS)
     reliability_digests = RELIABILITY_DIGESTS
     if reliability and uses_newpat_layout(version):
         clean_digest = linux_evidence_key(version) + "_sha256"
@@ -642,13 +635,17 @@ def validate_research(record, version, commit, run_id, installer_set=None):
     require(baseline[scope_field] == expected_scope,
             "Unsupported baseline source equivalence scope")
     review_evidence(baseline["evidence"], "Observed baseline evidence")
-    deferred = record["deferred_desktop_scenarios"]
-    require(isinstance(deferred, list) and all(isinstance(item, str) for item in deferred)
-            and len(deferred) == len(SCENARIOS) and set(deferred) == SCENARIOS,
-            "Research acceptance must explicitly defer all six desktop scenarios")
-    require(record["domain_validation"] == ("pending-domain-researchers" if reviewed_delta else "planned-for-0.7"),
-            "Research acceptance cannot claim completed domain validation")
-    if multiplatform:
+    if schema == 8:
+        validate_arm_identity(record)
+        candidate.validate(record, final=True)
+    else:
+        deferred = record["deferred_desktop_scenarios"]
+        require(isinstance(deferred, list) and all(isinstance(item, str) for item in deferred)
+                and len(deferred) == len(SCENARIOS) and set(deferred) == SCENARIOS,
+                "Research acceptance must explicitly defer all six desktop scenarios")
+        require(record["domain_validation"] == ("pending-domain-researchers" if reviewed_delta else "planned-for-0.7"),
+                "Research acceptance cannot claim completed domain validation")
+    if multiplatform and schema < 8:
         platforms = record["macos_validation"]
         require(isinstance(platforms, dict) and set(platforms) == {"arm64", "x86_64"},
                 "Both macOS runtime validation statuses must be explicit")
@@ -667,6 +664,9 @@ def validate_research(record, version, commit, run_id, installer_set=None):
         require(record["scientific_equivalence"]["runtime_image"] ==
                 record["scientific_analysis_qualification"]["runtime_image"],
                 "All five modules must be qualified in the same packaged image")
+    if schema == 8:
+        require(record["macos_arm64_runtime_image"] != record["scientific_equivalence"]["runtime_image"],
+                "Apple Silicon must identify its native ARM64 image")
     if reviewed_delta:
         changes = record["reviewed_source_changes"]
         require(isinstance(changes, list), "Reviewed source changes must be an explicit list")
@@ -1183,7 +1183,7 @@ def verify_scientific_equivalence(record, evidence_directory, manifest, read_sou
     This check adds scientific content validation; it does not turn synthetic
     equivalence into domain validation or claim execution on users' desktops.
     """
-    require(record.get("schema_version") in (6, 7), "Scientific evidence requires acceptance schema 6 or 7")
+    require(research_schema(record, 6), "Scientific evidence requires acceptance schema 6, 7 or 8")
     validate(record, record["version"], record["source_commit"], record["build_run_id"])
     evidence = record["scientific_equivalence"]
     require(manifest.get("source_commit") == record["source_commit"]
@@ -1428,17 +1428,16 @@ def verify_baseline(record, read_source):
     evidence verification is mandatory before publication.
     """
     require(isinstance(record, dict) and type(record.get("schema_version")) is int
-            and record["schema_version"] in (1, 2, 3, 4, 5, 6, 7), "Unsupported acceptance schema")
-    if record["schema_version"] == 1:
-        return None
-    five_modules = record["schema_version"] == 7
-    revised_r = record["schema_version"] in (6, 7)
-    multiplatform = record["schema_version"] in (5, 6, 7)
-    reliability = record["schema_version"] in (4, 5, 6, 7)
-    reviewed_delta = record["schema_version"] in (3, 4, 5, 6, 7)
+            and (record["schema_version"] == 1 or research_schema(record)), "Unsupported acceptance schema")
     version = record.get("version")
+    if record["schema_version"] == 1:
+        require(not is_release_1_0(version), "NewPat 1.0.x requires installed evidence schema 8")
+        return None
+    schema = record["schema_version"]
+    five_modules, revised_r, multiplatform = schema >= 7, schema >= 6, schema >= 5
+    reliability, reviewed_delta = schema >= 4, schema >= 3
     require(isinstance(version, str), "Research acceptance record fields are invalid")
-    validate_research(record, version, record.get("source_commit"), record.get("build_run_id"))
+    validate(record, version, record.get("source_commit"), record.get("build_run_id"))
     baseline = record["observed_baseline"]["source_commit"]
     candidate = record["source_commit"]
 
@@ -1493,24 +1492,70 @@ def load(version, commit, run_id, publication_commit, read_source):
     except (OSError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
         raise ValueError(f"Missing committed desktop acceptance: {path}") from error
     try:
-        record = json.loads(raw)
+        record = candidate.parse_record(raw)
     except (ValueError, UnicodeError) as error:
         raise ValueError(f"Invalid committed desktop acceptance: {path}") from error
     validate(record, version, commit, run_id)
     return record, raw
 
 
+def check_observations(record, pending):
+    """Review a work in progress without accepting a release or requiring external reports."""
+    require(set(record) == set(pending), "Unexpected or missing candidate record fields")
+    for field in (*candidate.BUILD_FIELDS, *candidate.ARM_FIELDS, *DIGESTS, *MACOS_DIGESTS,
+                  "windows_zip_sha256", "windows_payload_sha256", "linux_clean_install_check_sha256",
+                  "scope", "schema_version"):
+        require(type(record[field]) is type(pending[field]) and record[field] == pending[field],
+                f"Candidate differs from the installer set or run ID: {field}")
+    return candidate.validate(record, final=False)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installer-set", type=Path, required=True)
     parser.add_argument("--run-id", type=int, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path, help="Create a new file without overwriting existing evidence")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--form", choices=(*candidate.DESKTOP, *candidate.MODULES),
+                      help="Create a blank observation form bound to this build")
+    parser.add_argument("--package-file", type=Path, help="Measure the package used for a desktop --form")
+    parser.add_argument("--payload-file", type=Path, help="Measure the download used by the Windows bootstrap")
+    parser.add_argument("--installed-manifest", type=Path, help="Check the installed manifest for a desktop --form")
+    mode.add_argument("--attach", type=Path, action="append", nargs=2, metavar=("FORM", "REPORT"),
+                      help="Include a completed form and the SHA-256 of its local report. Repeat per observation")
+    mode.add_argument("--check-observations", type=Path, metavar="RECORD",
+                      help="Check a local record against this installer set and print only observation statuses")
     args = parser.parse_args()
-    record = template(json.loads(args.installer_set.read_text(encoding="utf-8")), args.run_id)
-    # Never replace an existing acceptance record or represent this template as approval.
+    if (args.output is None) != (args.check_observations is not None):
+        parser.error("--output is required except with --check-observations")
+    files = (args.package_file, args.payload_file, args.installed_manifest)
+    if any(files) and args.form not in candidate.DESKTOP:
+        parser.error("Installation files require a desktop --form")
+    try:
+        record = template(candidate.parse_record(args.installer_set.read_bytes()), args.run_id)
+        if (args.form or args.attach or args.check_observations) and record["schema_version"] != 8:
+            parser.error("Observation forms require a numeric 1.0.x candidate")
+        if args.check_observations:
+            current = candidate.parse_record(args.check_observations.read_bytes())
+            summary = check_observations(current, record)
+            print(json.dumps({"scope": "observations-only", "publication_authorized": False, **summary}, indent=2))
+            return
+        if args.form:
+            observation = candidate.form(record, args.form)
+            if any(files):
+                candidate.read_installation(record, observation, *files)
+            record = observation
+        if args.attach:
+            for form, report in args.attach:
+                candidate.attach(record, candidate.parse_record(form.read_bytes()), report)
+            candidate.validate(record, final=False)
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        parser.error(str(error))
+    # A form or assembled draft cannot approve a release or replace an existing review.
     with args.output.open("x", encoding="utf-8") as stream:
         stream.write(json.dumps(record, indent=2) + "\n")
-    print("Pending acceptance template written; no publication is authorized.")
+    print("Pending observation form written." if args.form else
+          "Pending acceptance template written; no publication is authorized.")
 
 
 if __name__ == "__main__":

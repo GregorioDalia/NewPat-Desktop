@@ -9,6 +9,7 @@ import tempfile
 import zipfile
 
 from ci_changes import ACCEPTANCE_PATH
+import candidate_evidence as candidate
 import publish_windows_release as publisher
 import qualification_evidence as qualification
 import release_acceptance as acceptance
@@ -25,8 +26,7 @@ def read_record(path, revision):
     publisher.require(entry.startswith("100644 blob "), "Acceptance must be a committed regular JSON file")
     raw = publisher.source_bytes(revision, path)
     publisher.require(len(raw) <= 1024 * 1024, "Acceptance record exceeds its size bound")
-    record = json.loads(raw)
-    publisher.require(isinstance(record, dict), "Acceptance must be an object")
+    record = candidate.parse_record(raw)
     source = record.get("source_commit", "")
     publisher.require(isinstance(source, str) and re.fullmatch(r"[0-9a-f]{40}", source), "Invalid accepted source")
     version = publisher.committed_version(source)
@@ -42,6 +42,7 @@ def validate_build(record, run, jobs):
                           "NewPat GUI preview acceptance requires the explicit testing channel")
     publisher.validate_run(run, record["source_commit"], record["build_run_id"])
     publisher.require(run["event"] == "workflow_dispatch", "Accepted installer build must be manually dispatched")
+    candidate.validate_build_time(record, run)
     for name in publisher.required_build_jobs(record["version"]):
         matches = [job for job in jobs if job.get("name") == name]
         publisher.require(len(matches) == 1 and matches[0].get("conclusion") == "success",
@@ -79,7 +80,7 @@ def verify_evidence(record, directory):
                       and manifest["assets"]["scientific_image"]["sha256"] == record["scientific_archive_sha256"],
                       "Scientific manifest identity differs from acceptance")
     publisher.verify_research_baseline(record, acceptance)
-    if record.get("schema_version") in (6, 7):
+    if acceptance.research_schema(record, 6):
         acceptance.verify_scientific_equivalence(record, directory, manifest, publisher.source_bytes)
     return installer_set
 

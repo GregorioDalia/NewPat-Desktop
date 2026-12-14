@@ -1,6 +1,7 @@
 """Prepare a verified draft, or explicitly prepare and publish without rebuilding."""
 
-from release_layout import gui_contract as requires_gui_contract, is_release_1_0, source_path
+import candidate_evidence as candidate
+from release_layout import gui_contract as requires_gui_contract, is_release_1_0, research_schema, source_path
 
 import argparse
 import hashlib
@@ -286,7 +287,7 @@ def require_publication_supported(version, acceptance=None, commit=None, run_id=
 
 def verify_research_baseline(record, validator):
     """Fetch an observed PR checkout if necessary, then compare actual source bytes."""
-    if record.get("schema_version") not in (2, 3, 4, 5, 6, 7):
+    if not research_schema(record):
         return None
     baseline = record["observed_baseline"]["source_commit"]
     require(re.fullmatch(r"[0-9a-f]{40}", baseline), "Invalid baseline source commit")
@@ -301,7 +302,7 @@ def verify_research_baseline(record, validator):
 def release_notes(commit, publication_commit, version, acceptance):
     # Research acceptance can be reviewed after the immutable installers were built.
     # Pin its explanatory documentation to the same preparation commit in both phases.
-    notes_commit = publication_commit if acceptance and acceptance.get("schema_version") in (2, 3, 4, 5, 6, 7) else commit
+    notes_commit = publication_commit if research_schema(acceptance) else commit
     notes = source_bytes(notes_commit, f"docs/RELEASE_{version}.md").decode("utf-8").strip()
     return re.sub(r"\]\(([^)\s]+)\)", lambda m: "](" + urljoin(
         f"https://github.com/{REPO}/blob/{notes_commit}/docs/", m[1]) + ")", notes)
@@ -337,18 +338,18 @@ def prepare_installer_set(setup, runtime, linux, evidence, output, commit, accep
     require(json.loads(recorded_path.read_text(encoding="utf-8")) == actual,
             "Installer-set build evidence differs from the verified packages")
     validator.validate(acceptance, actual["version"], commit, run_id, installer_set=actual)
-    require(json.loads(acceptance_bytes) == acceptance, "Acceptance bytes differ from the validated record")
+    require(candidate.parse_record(acceptance_bytes) == acceptance, "Acceptance bytes differ from the validated record")
     baseline_check = validator.verify_baseline(acceptance, source_bytes) \
-        if acceptance.get("schema_version") in (2, 3, 4, 5, 6, 7) else None
+        if research_schema(acceptance) else None
     reliability = validator.reliability_contract(actual["version"])
     if reliability:
         qualification = load_module("newpat_qualification_evidence", PROJECT / ".github/scripts/qualification_evidence.py")
         qualification.verify(evidence, actual)
-        if acceptance.get("schema_version") in (4, 5, 6, 7):
+        if research_schema(acceptance, 4):
             require(sha256(evidence / "qualification-evidence.zip") == acceptance["qualification_evidence_sha256"],
                     "Qualification evidence differs from the accepted build")
     scientific_check = None
-    if acceptance.get("schema_version") in (6, 7):
+    if research_schema(acceptance, 6):
         scientific_check = validator.verify_scientific_equivalence(
             acceptance, evidence, json.loads((runtime / MANIFEST).read_text(encoding="utf-8")), source_bytes,
         )
@@ -402,6 +403,9 @@ def prepare_installer_set(setup, runtime, linux, evidence, output, commit, accep
             json.dumps(baseline_check, indent=2) + "\n", encoding="utf-8")
         provenance["release_notes_commit"] = publication_commit
         provenance["acceptance_scope"] = acceptance["scope"]
+    if research_schema(acceptance, 8):
+        provenance["acceptance_schema"] = 8
+        provenance["observations"] = candidate.validate(acceptance, final=True)
     if scientific_check is not None:
         (output / "scientific-equivalence-check.json").write_text(
             json.dumps(scientific_check, indent=2) + "\n", encoding="utf-8")
@@ -930,6 +934,8 @@ def main(argv=None):
         verify_research_baseline(acceptance, validator)
     run = api(f"actions/runs/{args.run_id}")
     validate_run(run, commit, int(args.run_id))
+    if research_schema(acceptance, 8):
+        candidate.validate_build_time(acceptance, run)
     if requires_installation_profile(version):
         require(run.get("event") == "workflow_dispatch", "Joint publication requires a manually dispatched installer build")
     jobs = api(f"actions/runs/{args.run_id}/jobs?per_page=100")["jobs"]

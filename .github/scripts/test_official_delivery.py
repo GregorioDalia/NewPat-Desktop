@@ -14,6 +14,8 @@ import tomllib
 import unittest
 from unittest import mock
 
+from test_candidate_evidence import installer_set, reviewed_candidate
+
 
 def load(name):
     spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
@@ -147,13 +149,17 @@ class OfficialDeliveryTests(unittest.TestCase):
             self.assertNotIn("authorized", result.stdout)
             changes = [{"path": p, "before_sha256": None, "after_sha256": contract.PINNED_REPORT_SHA256[p]}
                        for p in reports]
-            record.update(version="1.0.0", scope="research-use", source_commit=candidate, reviewed_source_changes=changes)
+            record = reviewed_candidate(installer_set(commit=candidate))
+            record["observed_baseline"]["source_commit"] = baseline
+            record["reviewed_source_changes"] = changes
             self.assertEqual(contract.verify_baseline(record, read_source)["reviewed_source_changes"], changes)
 
             # A different valid report at this path must fail even with a clean copy restored locally.
             target = reports[-1]
             (repository / target).write_bytes((project / reports[-2]).read_bytes())
-            record["source_commit"] = commit()
+            record = reviewed_candidate(installer_set(commit=commit()))
+            record["observed_baseline"]["source_commit"] = baseline
+            record["reviewed_source_changes"] = changes
             (repository / target).write_bytes((project / target).read_bytes())
             rejected = preflight()
             self.assertNotEqual(rejected.returncode, 0)
@@ -234,8 +240,6 @@ class OfficialDeliveryTests(unittest.TestCase):
                 source.validate_dispatch("workflow_dispatch", ref, "0.9.100", source.PROFILE)
 
     def test_numeric_10_candidate_uses_the_same_preflight_and_acceptance_on_both_channels(self):
-        project = Path(__file__).resolve().parents[2]
-        baseline = json.loads((project / ".github/release-acceptance/v0.9.100.json").read_bytes())
         for version, channel in (("1.0.0", "testing"), ("1.0.0", "stable"), ("1.0.1", "stable")):
             with self.subTest(version=version, channel=channel):
                 source.validate_dispatch("workflow_dispatch", "refs/heads/main", version, source.PROFILE)
@@ -244,22 +248,23 @@ class OfficialDeliveryTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "matching the package version"):
                     source.validate_dispatch("workflow_dispatch", "refs/heads/release/0.9.100",
                                              version, source.PROFILE)
-                record = dict(baseline, version=version, scope="research-use", publication_channel=channel)
+                record = reviewed_candidate(installer_set(version), channel)
                 args = (record["source_commit"], record["build_run_id"])
                 publisher.require_publication_supported(version, record, *args)
                 self.assertEqual(publisher.publication_channel(version, channel), channel)
                 self.assertEqual(publisher.required_build_jobs(version), publisher.required_build_jobs("0.9.100"))
                 self.assertEqual(source.acceptance.acceptance_path(version), f".github/release-acceptance/v{version}.json")
                 for field in ("macos_arm64_installer_sha256", "macos_x86_64_installer_sha256",
-                              "windows_zip_sha256", "windows_payload_sha256", "macos_validation"):
+                              "windows_zip_sha256", "windows_payload_sha256", "desktop_validation", "domain_validation",
+                              "macos_arm64_runtime_image", "macos_arm64_scientific_archive_sha256"):
                     incomplete = record.copy()
                     del incomplete[field]
                     with self.subTest(missing=field), self.assertRaises(ValueError):
                         publisher.require_publication_supported(version, incomplete, *args)
-                observations = record["macos_validation"].copy()
-                del observations["x86_64"]
-                with self.assertRaisesRegex(ValueError, "Both macOS"):
-                    publisher.require_publication_supported(version, dict(record, macos_validation=observations), *args)
+                observations = record["desktop_validation"].copy()
+                del observations["macos_x86_64_first_launch"]
+                with self.assertRaisesRegex(ValueError, "desktop_validation"):
+                    publisher.require_publication_supported(version, dict(record, desktop_validation=observations), *args)
         for version in ("1.0.0rc1", "1.0.0a1", "1.0.01", "1.1.0"):
             with self.subTest(unsupported=version), self.assertRaisesRegex(ValueError, "numeric 1.0.x"):
                 source.validate_dispatch("workflow_dispatch", "refs/heads/main", version, source.PROFILE)

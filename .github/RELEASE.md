@@ -59,9 +59,12 @@ The `publication_channel` is explicit. Use `stable` for an authorized numeric `M
 
 For 1.0.x the official installer set takes a numeric version on both channels. The distributed Windows bootstrap expects this format and installs the latest stable release on a fresh machine. Use the complete Windows ZIP for a particular testing candidate. To test the exact packages intended for a stable `1.0.0`, use the unpublished installer artifacts for that version. A published numeric testing release already owns its tag. A suffixed version such as `1.0.0rc1` is rejected at preflight.
 
-<a id="contratto-scientifico-della-0850"></a>
+For numeric 1.0.x use [schema 8 candidate observations](../docs/INSTALLER_ACCEPTANCE.md#candidate-observations). Match the native ARM64 image and archive to the Apple Silicon package in addition to the shared AMD64 manifest. Collect the installed trials and domain reviews before completing the decision. An untested desktop scenario requires a reason for deferral. Domain reviews may remain pending by module. Failed and unassessable results block acceptance. Keep drafts and working forms out of the acceptance directory.
 
-### Scientific evidence in schema 7
+<a id="contratto-scientifico-della-0850"></a>
+<a id="scientific-evidence-in-schema-7"></a>
+
+### Scientific evidence in schemas 7 and 8
 
 The `scientific_equivalence` and `scientific_analysis_qualification` entries each record `reference_source_commit`, `report_path`, `report_sha256` and `runtime_image`. Use the normalized paths and digests from the verified `qualification-evidence.zip`. Both reports identify the qualified AMD64 image. Apple Silicon has a dedicated immutable ARM64 image and native parity evidence.
 
@@ -69,7 +72,7 @@ The `scientific_equivalence` and `scientific_analysis_qualification` entries eac
 - **Contamination, Prenatal CPI and Postnatal CPI.** For 0.9.99 the checked-in reference manifest pins the revised scripts and corresponding upstream commit. `five-module-qualification.json` covers 86 executions, including 16 upstream comparisons and 54 batch cases across both marker types, 2/3/5 samples or families and serial, automatic and two-worker modes. Check analytical expectations, numerical tolerances, fixture and source identity, data integrity, effective settings and worker completion.
 - **Distributed image.** The final image must pass native regressions for empty and zero-coverage inputs and settings, as well as the three-BAM composed workflow. A missing required R dependency, skipped required test or failed case blocks qualification. The publisher verifies sources against Git and compares report and bundle digests. Individual output/log digests describe original run bytes; path sanitization in the public evidence bundle can change those individual files.
 
-Use `reviewed-operative-changes-with-versioned-scientific-models-v1` for the schema 7 source review. List actual before/after digests, including reviewed changes to pinned scientific sources. The caller and downstream decisions are both recorded in `scientific-equivalence-check.json` and their report hashes in `release-provenance.json`. Older accepted records retain their original schema, protected source files and equivalence rules.
+Use `reviewed-operative-changes-with-versioned-scientific-models-v1` for the source review in both schemas. List actual before/after digests, including reviewed changes to pinned scientific sources. The caller and downstream decisions are both recorded in `scientific-equivalence-check.json` and their report hashes in `release-provenance.json`. Older accepted records retain their original schema, protected source files and equivalence rules.
 
 ## 3. Publish the accepted build
 
