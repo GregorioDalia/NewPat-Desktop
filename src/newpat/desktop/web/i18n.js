@@ -126,6 +126,8 @@ const strings = {
  "error.environment_request":["Verifica dell’ambiente non valida.", "Invalid environment check."],
  "error.maintenance_busy":["Attendere il termine dell’analisi prima della manutenzione.", "Wait for the analysis to finish before performing maintenance."],
  "error.update_channel":["Canale aggiornamenti non valido.", "Invalid update channel."],
+ "error.handoff_pending":["Chiudi e riapri NewPat prima di riprovare.", "Close and reopen NewPat before trying again."],
+ "error.close_failed":["Chiusura non riuscita. Chiudi e riapri NewPat.", "Could not close the app. Close and reopen NewPat."],
  "error.update_package":["Il pacchetto macOS scaricato non è disponibile.", "The downloaded macOS package is unavailable."],
  "error.update_finder":["Impossibile mostrare il pacchetto nel Finder.", "Could not show the package in Finder."],
  "error.diagnostics_link":["L’archivio diagnostico non può sostituire un collegamento.", "The diagnostics archive cannot replace a link."],

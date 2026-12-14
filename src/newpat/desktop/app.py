@@ -13,12 +13,14 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import webbrowser
 import zipfile
 
 from newpat import __version__
 from newpat.branding import PRODUCT_NAME
 from newpat.errors import DesktopMessageError, ValidationError
+from newpat.update_handoff import HANDOFF_EXIT_CODE
 from .host import native_host
 from .reference_downloads import ReferenceDownloads
 from .report_bundle import PreparedReports
@@ -42,6 +44,8 @@ class DesktopApplication:
     def __init__(self, layout=None, *, host=None, service=None, assets=None):
         self.host = host or native_host()
         self.service = service or GuiService(layout)
+        self._handoff_lock = threading.Lock()
+        self._windows_handoff = None
         self._prepared_reports = PreparedReports()
         self.server = DesktopServer(self.call, assets=assets, pdf_export=self.save_report_stream)
         self.reference_downloads = ReferenceDownloads(lambda language: self.service.reference_catalog(language))
@@ -373,12 +377,40 @@ class DesktopApplication:
                      "diagnostics.export": self.export_diagnostics, "examples.save": self.save_examples,
                      "examples.demo": self.open_demo,
                      "igv.about": self.open_igv_guide, "igv.session.save": self.save_igv_session,
-                     "app.close": lambda _p: (self.host.request_close(), {"closing": True})[1]}
+                     "app.close": self._request_close}
         if method in callbacks:
             return callbacks[method](params)
+        if sys.platform == "win32" and method in ("updates.install", "installation.maintain"):
+            # Both Windows workers wait for the same PID and exit code. Never
+            # let one close authorize two workers, even after a declined close.
+            with self._handoff_lock:
+                if self._windows_handoff is not None:
+                    raise DesktopMessageError("handoff_pending", "Chiudi e riapri NewPat prima di riprovare.")
+                result = self.service.call(method, params)
+                if result.get("status") == "handoff_started" and result.get("close_required") is True:
+                    self._windows_handoff = "ready"
+                return result
         return self.service.call(method, params)
 
+    def _request_close(self, _params):
+        if self._windows_handoff == "ready":
+            self._windows_handoff = "closing"
+        try:
+            if self.host.request_close() is False:
+                raise DesktopMessageError("close_failed", "Chiusura non riuscita. Chiudi e riapri NewPat.")
+        except Exception:
+            if self._windows_handoff == "closing":
+                self._windows_handoff = "cancelled"
+            raise
+        return {"closing": True}
+
     def on_close(self):
+        accepted = self._can_close()
+        if self._windows_handoff == "closing":
+            self._windows_handoff = "approved" if accepted else "cancelled"
+        return accepted
+
+    def _can_close(self):
         status = self.service.call("close_status")
         if not status["active"]:
             return True
@@ -407,11 +439,14 @@ class DesktopApplication:
         logger.setLevel(logging.INFO)
         try:
             with self.server:
-                return self.host.run_window(self.server.url, title=f"{PRODUCT_NAME} {__version__}",
-                                            on_close=self.on_close,
-                                            user_data_dir=layout.workspace_dir / ".gui" / "webview",
-                                            smoke_test=smoke_test, smoke_report=smoke_report, timeout=timeout,
-                                            screenshot_path=smoke_screenshot)
+                code = self.host.run_window(self.server.url, title=f"{PRODUCT_NAME} {__version__}",
+                                             on_close=self.on_close,
+                                             user_data_dir=layout.workspace_dir / ".gui" / "webview",
+                                             smoke_test=smoke_test, smoke_report=smoke_report, timeout=timeout,
+                                             screenshot_path=smoke_screenshot)
+            if code == 0 and self._windows_handoff == "approved":
+                return HANDOFF_EXIT_CODE
+            return code
         finally:
             self.reference_downloads.close()
             logger.removeHandler(handler)

@@ -171,6 +171,50 @@ def test_cancel_dialogs_and_active_close(app, tmp_path):
     assert app.host.closed
 
 
+@pytest.mark.parametrize("operation", ["updates.install", "installation.maintain"])
+@pytest.mark.parametrize("scenario,expected", [
+    ("accepted", 85), ("not_started", 0), ("ordinary_close", 0), ("no_callback", 0),
+    ("declined", 0), ("post_failed", 0), ("window_failed", 1), ("linux", 0),
+])
+def test_handoff_requires_acknowledgement_and_completed_windows_close(
+        app, tmp_path, monkeypatch, operation, scenario, expected):
+    from newpat.desktop import app as desktop
+
+    monkeypatch.setattr(desktop, "sys", SimpleNamespace(platform="linux" if scenario == "linux" else "win32"))
+    app.service.layout = SimpleNamespace(workspace_dir=tmp_path)
+    active = scenario == "declined"
+
+    def service_call(method, params=None):
+        if method == "close_status":
+            return {"active": active, "jobs": []}
+        assert method == operation and params == {"confirmed": True}
+        if scenario == "not_started":
+            return {"status": "not_started", "close_required": False}
+        return {"status": "handoff_started", "close_required": True}
+
+    def window(url, on_close, **kwargs):
+        nonlocal active
+        result = app.call(operation, {"confirmed": True})
+        if scenario == "post_failed":
+            app.host.request_close = lambda: False
+            with pytest.raises(ValidationError):
+                app.call("app.close", {})
+        elif result["close_required"] and scenario != "ordinary_close":
+            app.call("app.close", {})
+        if scenario == "declined":
+            assert not on_close()
+            active = False
+            with pytest.raises(ValidationError, match="riapri"):
+                app.call(operation, {"confirmed": True})
+        if scenario != "no_callback":
+            assert on_close()
+        return 1 if scenario == "window_failed" else 0
+
+    app.host.run_window = window
+    app.service.call = service_call
+    assert app.run() == expected
+
+
 def test_sessions_export_durable_paths_not_capabilities(app, tmp_path, monkeypatch):
     app.host.destination = str(tmp_path / "session.json")
     with pytest.raises(ValidationError, match="temporanei"):

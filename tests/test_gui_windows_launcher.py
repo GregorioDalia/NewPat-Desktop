@@ -25,6 +25,15 @@ def load_launcher():
     return module
 
 
+def test_handoff_exit_is_preserved_without_startup_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("NEWPAT_WORKSPACE_DIR", str(tmp_path))
+    notices = []
+    monkeypatch.setattr(windows_host, "notify", lambda *args: notices.append(args))
+    monkeypatch.setattr(cli, "main", lambda args: 85)
+    assert load_launcher().main() == 85
+    assert not notices
+
+
 def test_gui_launch_logs_streams_and_restores_them(tmp_path, monkeypatch):
     monkeypatch.setenv("NEWPAT_WORKSPACE_DIR", str(tmp_path / "User files & è"))
     original = sys.stdout, sys.stderr
@@ -67,6 +76,40 @@ def test_native_window_uses_packaged_newpat_identity_and_icon():
     icon = windows_host.application_icon()
     assert icon == ROOT / "assets/branding/newpat-icon.ico"
     assert icon.read_bytes().startswith(b"\x00\x00\x01\x00")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires real Windows pythonw and process leases")
+@pytest.mark.parametrize("operation", ["updates.install", "installation.maintain"])
+def test_pythonw_handoff_reaches_parent_as_85(tmp_path, operation):
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    env = dict(os.environ, LOCALAPPDATA=str(tmp_path / "local"), NEWPAT_PROJECT_DIR=str(ROOT),
+               NEWPAT_WORKSPACE_DIR=str(tmp_path / "Workspace"), PYTHONPATH=str(ROOT / "src"))
+    for name in ("NEWPAT_DATA_DIR", "NEWPAT_RUNS_DIR", "NEWPAT_SETUP_ACTIVITY_TOKEN"):
+        env.pop(name, None)
+    child = tmp_path / "handoff.py"
+    child.write_text(f'''
+import runpy
+from pathlib import Path
+from newpat.desktop import app, windows_host
+windows_host.notify = lambda *args: Path("notice").write_text(str(args), encoding="utf-8")
+class Window:
+    def request_close(self):
+        return True
+    def run_window(self, url, on_close, **kwargs):
+        client = on_close.__self__
+        client.service.call = lambda method, params=None: (
+            {{"active": False}} if method == "close_status" else
+            {{"status": "handoff_started", "close_required": True}})
+        client.call({operation!r}, {{"confirmed": True}})
+        client.call("app.close", {{}})
+        assert on_close()
+        return 0
+app.native_host = Window
+runpy.run_path({str(LAUNCHER)!r}, run_name="__main__")
+''', encoding="utf-8")
+    result = subprocess.run([str(pythonw), str(child)], cwd=tmp_path, env=env, timeout=30)
+    assert result.returncode == 85
+    assert not (tmp_path / "notice").exists()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires real Windows pythonw and process leases")
