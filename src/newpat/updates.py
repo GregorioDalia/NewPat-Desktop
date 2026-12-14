@@ -360,6 +360,7 @@ class UpdateClient:
             deadline = self.clock() + self.check_budget
             candidates = []
             had_managed_release = False
+            newer_published = False
             repository = self._repository(deadline)
             for release in self._releases(f"https://api.github.com/repos/{repository}", deadline):
                 if release.get("draft") is True or not release.get("published_at"):
@@ -373,13 +374,18 @@ class UpdateClient:
                 if channel == "stable" and release["prerelease"]:
                     continue
                 _required(release.get("html_url") == f"https://github.com/{repository}/releases/tag/{tag}", "Release appartenente a un altro progetto.")
+                # A published version may lack the feed for this installation.
+                # Its existence still rules out reporting this client as current.
+                key = version_key(tag[1:])
+                if key > current:
+                    newer_published = True
                 has_manifest = isinstance(release.get("assets"), list) and any(
                     isinstance(asset, dict) and asset.get("name") == feed for asset in release["assets"])
                 if not has_manifest:
                     continue
                 had_managed_release = True
-                if version_key(tag[1:]) > current:
-                    candidates.append((version_key(tag[1:]), tag[1:], release))
+                if key > current:
+                    candidates.append((key, tag[1:], release))
             candidates.sort(key=lambda item: item[0], reverse=True)
             for index, (_, version, release) in enumerate(candidates):
                 if index >= self.max_manifests:
@@ -387,7 +393,7 @@ class UpdateClient:
                 offer = self._manifest(release, version, platform, repository, deadline)
                 if offer:
                     return UpdateCheck("available", f"{PRODUCT_NAME} {offer.version} disponibile nel canale {offer.channel}.", offer)
-            if had_managed_release and not candidates:
+            if had_managed_release and not newer_published:
                 return UpdateCheck("up_to_date", "Non risultano versioni piu' recenti nel canale selezionato.")
             return UpdateCheck("no_eligible_release", "Nessuna release con aggiornamento compatibile per questo sistema nel canale selezionato.")
         except UpdateError as exc:

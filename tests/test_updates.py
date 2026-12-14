@@ -154,6 +154,36 @@ class UpdateDiscoveryTests(unittest.TestCase):
                              if "/releases/download/" in url]
                 self.assertEqual(requested, [feed])
 
+    def test_installed_channel_does_not_claim_to_be_current_when_only_other_feeds_advance(self):
+        for platform, other in (
+            ("windows-zip-x86_64", "windows-x86_64"),
+            ("windows-bootstrap-x86_64", "windows-x86_64"),
+            ("darwin-arm64", "linux-x86_64"),
+            ("darwin-x86_64", "windows-x86_64"),
+            ("windows-x86_64", "darwin-arm64"),
+            ("linux-x86_64", "windows-zip-x86_64"),
+        ):
+            with self.subTest(platform=platform):
+                self.setUp()
+                current = release_fixture("1.0.0", platform=platform)
+                newer = release_fixture("1.1.0", platform=other)
+                self.install(newer, current)
+                result = self.check("stable", "1.0.0", platform)
+                self.assertEqual(result.status, "no_eligible_release")
+                self.assertIsNone(result.offer)
+                self.assertEqual(len(self.network.calls), 2)
+
+                self.install(current, release_fixture("1.1.0", platform=other, prerelease=True))
+                self.assertEqual(self.check("stable", "1.0.0", platform).status, "up_to_date")
+                self.assertEqual(self.check("testing", "1.0.0", platform).status, "no_eligible_release")
+
+                self.install(newer, current, release_fixture("1.0.10", platform=platform))
+                patch = self.check("stable", "1.0.0", platform)
+                self.assertEqual((patch.offer.version, patch.offer.asset.platform), ("1.0.10", platform))
+                self.install(release_fixture("1.1.0", platform=platform), current)
+                minor = self.check("stable", "1.0.0", platform)
+                self.assertEqual((minor.offer.version, minor.offer.asset.platform), ("1.1.0", platform))
+
     def test_bootstrap_payload_cannot_be_substituted_with_exe_or_full_zip(self):
         for name in ("NewPat-Setup.exe", "NewPat-0.8.99-Windows-complete.zip"):
             with self.subTest(name=name):

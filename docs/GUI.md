@@ -208,7 +208,11 @@ The whole-genome overview shows the chromosomes. Use **Zoom in** on a covered re
 
 Select **Check environment** to run a fresh check. The previous result clears while the check runs. If the check fails, NewPat shows guidance in the selected language and retains the technical details. After changing the virtual machine settings, run the check again.
 
-**Check for updates** checks the selected channel separately. If the request fails, expand **Technical details**. Check your connection if GitHub is unreachable. If GitHub limits requests, try again later. An incomplete check leaves the availability of an update unknown. [Installation and updates](DISTRIBUTION.md#operation-and-updates)
+**Check for updates** checks the selected channel separately. A newer release may lack a package for your system or installation method. NewPat then looks for another compatible release newer than your installed version. If none is available, it reports that the channel has no compatible update.
+
+If NewPat cannot verify an update manifest or requires a newer updater, it stops the check. An incomplete check leaves availability unknown.
+
+If the request fails, expand **Technical details**. Check your connection if GitHub is unreachable. If GitHub limits requests, try again later. [Installation and updates](DISTRIBUTION.md#operation-and-updates)
 
 A diagnostic export contains selected metadata and size-limited logs. Logs can include sample names and local paths. Review the archive before sharing. Keep the original data files at their recorded locations if you plan to reopen them in NewPat.
 
