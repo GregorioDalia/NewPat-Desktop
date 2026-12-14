@@ -539,9 +539,9 @@
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
           232,
-          334
+          337
         ],
-        "sha256": "a6276c8c29a29f3dce47dd8d241087978bfe66e0a9091e213c754ad1191789d9"
+        "sha256": "8bd757ee6a252483a8e6ded5d8a3e9a1300e7028a04b348a93ac7d02287a5d7f"
       }
     },
     {
@@ -634,16 +634,16 @@
       "applies_to": "bam",
       "origin": "newpat_engine",
       "description": {
-        "it": "Il riferimento FASTA richiede .fai e, se compresso con BGZF, .gzi. La GUI ricostruisce FAI/GZI mancanti o non validi di un BGZF nella cache privata. Il primo caller indicizza l’intero allineamento nello spazio privato dell’esperimento, con BAI o CSI per BAM e CRAI per CRAM. Gli altri passaggi riusano lo stesso indice. Per ogni tag M5 presente, il caller controlla la sequenza del FASTA locale tramite MD5. Tutte le finestre devono rientrare nel riferimento. I contig condivisi devono avere uguali nomi e lunghezze e tutti i contig CRAM devono essere presenti nel FASTA locale, passato esplicitamente a samtools anche per la selezione dei target. Il visualizzatore crea un indice CRAI privato dal CRAM corrente e lo riusa nella stessa sessione finché il file e l’indice corrispondono alle identità registrate.",
-        "en": "The FASTA reference requires .fai and, for BGZF compression, .gzi. The desktop rebuilds missing or invalid BGZF FAI/GZI indexes in its private cache. The first caller indexes the entire alignment in experiment scratch using BAI or CSI for BAM and CRAI for CRAM. Other steps reuse the same index. For every M5 tag present, the caller checks the MD5 of the corresponding local FASTA sequence. All windows must fit the reference. Shared contigs must match in name and length and every CRAM contig must exist in the local FASTA, explicitly passed to samtools during target selection. The viewer builds a private CRAI from the current CRAM and reuses it in the same session while the file and index match their recorded identities."
+        "it": "Il riferimento FASTA richiede .fai e, se compresso con BGZF, .gzi. La GUI ricostruisce FAI/GZI mancanti o non validi di un BGZF nella cache privata. Il primo caller indicizza l’intero allineamento nello spazio privato dell’esperimento, con BAI o CSI per BAM e CRAI per CRAM. Gli altri passaggi riusano lo stesso indice. Per ogni tag M5 presente, il caller controlla la sequenza del FASTA locale tramite MD5. Tutte le finestre devono rientrare nel riferimento. I contig condivisi devono avere uguali nomi e lunghezze e tutti i contig CRAM devono essere presenti nel FASTA locale, passato esplicitamente a samtools anche per la selezione dei target. Il visualizzatore crea un indice CRAI privato dal CRAM corrente e lo riusa nella stessa sessione finché il file e l’indice corrispondono alle identità registrate. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA.",
+        "en": "The FASTA reference requires .fai and, for BGZF compression, .gzi. The desktop rebuilds missing or invalid BGZF FAI/GZI indexes in its private cache. The first caller indexes the entire alignment in experiment scratch using BAI or CSI for BAM and CRAI for CRAM. Other steps reuse the same index. For every M5 tag present, the caller checks the MD5 of the corresponding local FASTA sequence. All windows must fit the reference. Shared contigs must match in name and length and every CRAM contig must exist in the local FASTA, explicitly passed to samtools during target selection. The viewer builds a private CRAI from the current CRAM and reuses it in the same session while the file and index match their recorded identities. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
           232,
-          334
+          337
         ],
-        "sha256": "a6276c8c29a29f3dce47dd8d241087978bfe66e0a9091e213c754ad1191789d9",
+        "sha256": "8bd757ee6a252483a8e6ded5d8a3e9a1300e7028a04b348a93ac7d02287a5d7f",
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
@@ -688,26 +688,34 @@
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
-              132,
-              171
+              156,
+              195
             ],
-            "sha256": "7d78e18a61a204042fc94bb7b88705c0498cd07ffd7d9b160ce683683952c0fa"
+            "sha256": "c4c4c7d529e0c70d1a47ec25e4102dd24c3ad065c776831eade04be81514c6d1"
           },
           {
             "path": "src/newpat/desktop/references.py",
             "source_lines": [
-              261,
-              279
+              194,
+              212
             ],
-            "sha256": "73e60f87dcdf060ce5c66841d8f407e09cbd12162a8fb79a4a3789c86685c07e"
+            "sha256": "febedfa851f80166efc0e52ac28e5ea4c13f474de9c1dea78be035bde43d9f40"
           },
           {
             "path": "src/newpat/desktop/references.py",
             "source_lines": [
-              351,
-              380
+              215,
+              231
             ],
-            "sha256": "73e60f87dcdf060ce5c66841d8f407e09cbd12162a8fb79a4a3789c86685c07e"
+            "sha256": "febedfa851f80166efc0e52ac28e5ea4c13f474de9c1dea78be035bde43d9f40"
+          },
+          {
+            "path": "src/newpat_scientific/reference_index.py",
+            "sha256": "44ae36c81bb5f97f4795cb768b77ed3286d1f099f79d8b6aeeae48c344102371",
+            "source_lines": [
+              1,
+              168
+            ]
           }
         ]
       }
@@ -734,9 +742,9 @@
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
           232,
-          334
+          337
         ],
-        "sha256": "a6276c8c29a29f3dce47dd8d241087978bfe66e0a9091e213c754ad1191789d9",
+        "sha256": "8bd757ee6a252483a8e6ded5d8a3e9a1300e7028a04b348a93ac7d02287a5d7f",
         "dependencies": [
           {
             "path": "src/newpat_scientific/snp.py",
@@ -744,7 +752,7 @@
               50,
               218
             ],
-            "sha256": "a6276c8c29a29f3dce47dd8d241087978bfe66e0a9091e213c754ad1191789d9"
+            "sha256": "8bd757ee6a252483a8e6ded5d8a3e9a1300e7028a04b348a93ac7d02287a5d7f"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -785,10 +793,10 @@
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
           232,
-          334
+          337
         ],
         "url": "https://www.htslib.org/doc/1.25/samtools-mpileup.html",
-        "sha256": "a6276c8c29a29f3dce47dd8d241087978bfe66e0a9091e213c754ad1191789d9",
+        "sha256": "8bd757ee6a252483a8e6ded5d8a3e9a1300e7028a04b348a93ac7d02287a5d7f",
         "dependencies": [
           {
             "path": "docker/scientific-runtime/Dockerfile",
@@ -857,9 +865,9 @@
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
           232,
-          334
+          337
         ],
-        "sha256": "a6276c8c29a29f3dce47dd8d241087978bfe66e0a9091e213c754ad1191789d9"
+        "sha256": "8bd757ee6a252483a8e6ded5d8a3e9a1300e7028a04b348a93ac7d02287a5d7f"
       }
     },
     {
@@ -1186,9 +1194,9 @@
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
               57,
-              129
+              134
             ],
-            "sha256": "7d78e18a61a204042fc94bb7b88705c0498cd07ffd7d9b160ce683683952c0fa"
+            "sha256": "c4c4c7d529e0c70d1a47ec25e4102dd24c3ad065c776831eade04be81514c6d1"
           }
         ]
       }

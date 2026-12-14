@@ -8,6 +8,7 @@ from newpat.experiments.mounts import INPUT_ROOT, InputMounts
 from newpat.validation.files import FileIdentities, require_file, require_sidecar
 from newpat_scientific.files import alignment_index_suffixes, alignment_suffix
 from newpat_scientific.panels import read_position_panel
+from newpat_scientific.reference_index import verify_layout
 
 
 def bind_alignment(mounts: InputMounts, bam: Path, target: PurePosixPath) -> list[Path]:
@@ -30,7 +31,7 @@ def bind_alignment(mounts: InputMounts, bam: Path, target: PurePosixPath) -> lis
     return inputs
 
 
-def bind_reference(mounts: InputMounts, reference: Path) -> tuple[PurePosixPath, list[Path]]:
+def bind_reference(mounts: InputMounts, reference: Path, *, language="it") -> tuple[PurePosixPath, list[Path]]:
     reference = require_file(reference, "FASTA")
     index = require_sidecar(reference, ".fai", "Indice FASTA")
     compressed = reference.suffix.lower() in {".gz", ".bgz", ".bgzf"}
@@ -38,10 +39,12 @@ def bind_reference(mounts: InputMounts, reference: Path) -> tuple[PurePosixPath,
     mounts.bind_file(reference, target=target)
     mounts.bind_file(index, target=PurePosixPath(str(target) + ".fai"))
     inputs = [reference, index]
+    gzi = None
     if compressed:
         gzi = require_sidecar(reference, ".gzi", "Indice FASTA BGZF")
         mounts.bind_file(gzi, target=PurePosixPath(str(target) + ".gzi"))
         inputs.append(gzi)
+    mounts.fasta_sha256 = verify_layout(reference, index, compressed, language, gzi)
     return target, inputs
 
 

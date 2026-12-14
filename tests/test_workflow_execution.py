@@ -45,8 +45,9 @@ class WorkflowExecutionTests(unittest.TestCase):
         self.root = Path(self.temporary.name).resolve()
         self.inputs = self.root / "inputs"
         self.inputs.mkdir()
-        for name in ("sample_0001.bam", "sample_0002.bam", "reference.fa", "reference.fa.fai"):
+        for name in ("sample_0001.bam", "sample_0002.bam"):
             (self.inputs / name).write_text(name, encoding="utf-8")
+        (self.inputs / "reference.fa").write_bytes(b">chr1\n" + b"A" * 200 + b"\n")
         (self.inputs / "reference.fa.fai").write_text("chr1\t200\t6\t200\t201\n", encoding="utf-8")
         (self.inputs / "panel.tsv").write_text("chr1\t10\t11\tAA\tGG\n", encoding="utf-8")
         self.scripts = {}

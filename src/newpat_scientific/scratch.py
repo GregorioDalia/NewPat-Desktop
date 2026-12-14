@@ -100,8 +100,13 @@ def existing_alignment_index(source):
     yield None
 
 
-def _cached_index(source, directory, suffix, build, cancelled):
-    stamp = _identity(source)
+def _cached_index(source, directory, suffix, build, cancelled, *, sidecars=()):
+    def identity():
+        if sidecars:
+            return tuple(_identity(item) for item in (source, *sidecars))
+        return _identity(source)
+
+    stamp = identity()
     cached = _cache_path(directory, stamp, suffix)
     with cached.with_suffix(suffix + ".lock").open("a+b") as lock:
         if os.name == "posix":
@@ -121,12 +126,31 @@ def _cached_index(source, directory, suffix, build, cancelled):
                 build(generated)
                 if not generated.is_file() or not generated.stat().st_size:
                     raise ValidationError(f"{source.name}: indice {suffix} assente o vuoto.")
-                if _identity(source) != stamp:
+                if identity() != stamp:
                     raise ValidationError(f"{source.name}: file modificato durante la preparazione di {suffix}.")
                 generated.replace(cached)
-        if _identity(source) != stamp:
+        if identity() != stamp:
             raise ValidationError(f"{source.name}: file modificato durante la verifica di {suffix}.")
     return cached, reused
+
+
+def verify_reference_indexes(reference, fai, gzi=None):
+    """Reuse a full verification only inside this engine invocation and for unchanged files."""
+    from newpat_scientific.reference_index import verify_layout
+
+    def check():
+        return verify_layout(reference, fai, gzi is not None, "it", gzi)
+
+    directory = os.getenv("NEWPAT_INPUT_INDEX_DIR")
+    if os.name != "posix" or not directory:
+        check()
+        return
+
+    def build(destination):
+        destination.write_text(check(), encoding="ascii")
+
+    indexes = (fai, gzi) if gzi else (fai,)
+    _cached_index(reference, Path(directory), ".verified-fasta", build, None, sidecars=indexes)
 
 
 def verify_reference_md5(bam, expected, reference, staging, run_command, *, samtools="samtools", cancelled=None):

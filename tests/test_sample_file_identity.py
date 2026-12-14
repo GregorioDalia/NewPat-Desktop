@@ -44,7 +44,7 @@ def test_two_plan_builds_recheck_current_bam_identities(tmp_path):
     first.touch()
     second.touch()
     ref = tmp_path / "reference.fa"
-    ref.write_text(">chr1\nACCT\n")
+    ref.write_text(">chr1\nACCT\n", newline="\n")
     (tmp_path / "reference.fa.fai").write_text("chr1\t4\t6\t4\t5\n")
     panel = tmp_path / "dnp.tsv"
     panel.write_text("chr1\t2\t3\tAC\tCA\n")

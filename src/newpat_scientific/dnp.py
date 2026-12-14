@@ -14,6 +14,7 @@ import unicodedata
 
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
+from newpat_scientific.scratch import verify_reference_indexes
 from newpat_scientific.files import alignment_index_suffixes, require_file, require_sidecar, write_input_report
 from newpat_scientific.panels import read_dnp_list, reference_lengths, require_reference_windows, write_dnp_list
 from newpat_scientific.settings import normalize_settings, validate_call_acquisition
@@ -89,8 +90,11 @@ def prepare_dnp(request: object) -> DnpPreparation:
         (row.chromosome, row.pos1 - 1, row.pos2 + 1) for row in records
     ))
     sources = [panel, reference, fasta_index]
+    gzi = None
     if reference.suffix.lower() in {".gz", ".bgz", ".bgzf"}:
-        sources.append(require_sidecar(reference, ".gzi", "Indice FASTA BGZF").resolve())
+        gzi = require_sidecar(reference, ".gzi", "Indice FASTA BGZF").resolve()
+        sources.append(gzi)
+    verify_reference_indexes(reference, fasta_index, gzi)
 
     bams: list[str] = []
     seen: set[tuple[int, int]] = set()

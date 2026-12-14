@@ -4,6 +4,7 @@ import unittest
 from contextlib import nullcontext
 from pathlib import Path
 
+from reference_fixtures import bgzf_block
 from newpat.errors import ValidationError
 from newpat.experiments.workflows import Workflows
 from newpat.paths import ProjectLayout
@@ -40,7 +41,7 @@ class DnpWorkflowTests(unittest.TestCase):
         self.reference = self.write_file(
             self.external / "reference $x,= (genome).fa", b">chr1\nACGT\n",
         )
-        self.fai = self.write_file(Path(str(self.reference) + ".fai"), b"FAI fixture\n")
+        self.fai = self.write_file(Path(str(self.reference) + ".fai"), b"chr1\t4\t6\t4\t5\n")
         self.panel = self.write_file(
             self.external / "DNP panel $x,= (draft).txt", b"chr1\t100\t101\tAA\tCC\n",
         )
@@ -200,9 +201,9 @@ class DnpWorkflowTests(unittest.TestCase):
         self.assert_not_started()
 
     def test_compressed_reference_and_available_bam_indexes_keep_safe_aliases(self):
-        reference = self.write_file(self.external / "genome $ compressed.bgz", b"BGZF fixture\n")
-        fai = self.write_file(Path(str(reference) + ".fai"), b"FAI fixture\n")
-        gzi = self.write_file(Path(str(reference) + ".gzi"), b"GZI fixture\n")
+        reference = self.write_file(self.external / "genome $ compressed.bgz", bgzf_block(b">chr1\nACGT\n") + bgzf_block(b""))
+        fai = self.write_file(Path(str(reference) + ".fai"), b"chr1\t4\t6\t4\t5\n")
+        gzi = self.write_file(Path(str(reference) + ".gzi"), bytes(8))
         bai = self.write_file(self.bam.with_suffix(".bai"), b"BAI fixture\n")
         csi = self.write_file(Path(str(self.bam) + ".csi"), b"CSI fixture\n")
         run = self.invoke(reference=reference)
@@ -221,8 +222,8 @@ class DnpWorkflowTests(unittest.TestCase):
             self.assertIn(path, record["inputs"])
 
     def test_missing_compressed_reference_index_is_rejected_before_run_creation(self):
-        reference = self.write_file(self.external / "genome.fa.gz", b"BGZF fixture\n")
-        self.write_file(Path(str(reference) + ".fai"), b"FAI fixture\n")
+        reference = self.write_file(self.external / "genome.fa.gz", bgzf_block(b">chr1\nACGT\n") + bgzf_block(b""))
+        self.write_file(Path(str(reference) + ".fai"), b"chr1\t4\t6\t4\t5\n")
         with self.assertRaisesRegex(ValidationError, "Indice FASTA BGZF"):
             self.invoke(reference=reference)
         self.assert_not_started()

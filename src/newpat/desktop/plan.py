@@ -17,7 +17,7 @@ from newpat.experiments.tracking import input_stat_snapshot
 from newpat.desktop.calling_review import draft_digest
 from newpat.desktop.igv import LocalIGV
 from newpat.desktop.marker_panels import check_marker_selection, marker_digest
-from newpat.desktop.references import identify_assembly, indexed_reference_identity, reference_files
+from newpat.desktop.references import identify_assembly, reference_files, reference_identity
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences
 from newpat.scientific_options import effective_config, normalize_config
@@ -366,14 +366,14 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
     execution = ExecutionOptions(**execution_values)
     if "locus_reviews" in draft:
         inputs["locus_reviews"] = form.object(draft["locus_reviews"], "Loci")
-    plan, _mounts, files, mapping, analyses = build_analysis_plan(
+    plan, mounts, files, mapping, analyses = build_analysis_plan(
         layout=layout, caller=caller, analyses=[], language=language, **inputs)
     if inputs["samples"] and inputs["reference"] and not reference_id:
         fasta = inputs["reference"]
         fai = Path(str(fasta) + ".fai")
         gzi = Path(str(fasta) + ".gzi") if fasta.suffix.lower() in (".gz", ".bgz", ".bgzf") else None
         draft["reference_genome"] = {"fasta": str(fasta), "index": str(fai), "build": "custom",
-                                     **indexed_reference_identity(fasta, fai, gzi=gzi, language=language)}
+                                     **reference_identity(mounts.fasta_sha256, fai, gzi)}
     reference = draft.get("reference_genome")
     if reference and (panel_build or reference["build"] in ("grch37", "grch38")):
         _check_named_reference(reference, inputs, caller, language, panel_build)

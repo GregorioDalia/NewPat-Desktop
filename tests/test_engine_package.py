@@ -722,7 +722,7 @@ class EnginePackageTests(unittest.TestCase):
             bam.write_bytes(f"BAM fixture {number}".encode())
             samples.append({"path": str(bam), "sample_id": sample_id})
         reference = inputs / "genome.fa"
-        reference.write_text(">chr1\n" + "ACGT" * 50 + "\n", encoding="utf-8")
+        reference.write_text(">chr1\n" + "ACGT" * 50 + "\n", encoding="utf-8", newline="\n")
         Path(str(reference) + ".fai").write_text("chr1\t200\t6\t200\t201\n", encoding="utf-8")
         run = self.root / "run with spaces = à"
         request = {
@@ -802,7 +802,7 @@ class EnginePackageTests(unittest.TestCase):
         bam = inputs / "sample.bam"
         bam.write_bytes(b"samtools fixture")
         reference = inputs / "genome.fa"
-        reference.write_text(">chr1\n" + "A" * 200 + "\n", encoding="utf-8")
+        reference.write_text(">chr1\n" + "A" * 200 + "\n", encoding="utf-8", newline="\n")
         Path(str(reference) + ".fai").write_text("chr1\t200\t6\t200\t201\n", encoding="utf-8")
         pileup = inputs / "pileup.txt"
         pileup.write_text("chr1\t100\tA\t1\t.\tI\tread1\n", encoding="utf-8")

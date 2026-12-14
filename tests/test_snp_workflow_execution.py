@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from reference_fixtures import bgzf_block
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.executor import PlanExecutionError, execute_plan
 from snp_output_helpers import write_snp_auxiliary
@@ -161,8 +162,9 @@ class SnpWorkflowExecutionTests(unittest.TestCase):
             with self.subTest(mutation=mutation):
                 self.plan = copy.deepcopy(original)
                 self.run = self.root / mutation
-                self.reference.write_text(">chr1\nAAAA\n", encoding="utf-8")
-                Path(str(self.reference) + ".fai").write_text("index", encoding="utf-8")
+                self.reference.write_bytes(b">chr1\nAAAAAAAAAAAAAAAAAAAA\n")
+                index = Path(str(self.reference) + ".fai")
+                index.write_bytes(b"chr1\t20\t6\t20\t21\n")
                 self.panel.write_text("pos\tref\talt\nchr1:10\tA\tG\n", encoding="utf-8")
                 if mutation == "reference_missing":
                     self.reference.unlink()
@@ -170,8 +172,8 @@ class SnpWorkflowExecutionTests(unittest.TestCase):
                     Path(str(self.reference) + ".fai").unlink()
                 elif mutation == "bgzf_index_missing":
                     reference = self.inputs / "reference.fa.gz"
-                    reference.write_bytes(b"compressed")
-                    Path(str(reference) + ".fai").write_text("index", encoding="utf-8")
+                    reference.write_bytes(bgzf_block(self.reference.read_bytes()) + bgzf_block(b""))
+                    Path(str(reference) + ".fai").write_bytes(index.read_bytes())
                     self.plan["steps"][0]["inputs"]["reference"] = str(reference)
                 elif mutation == "bad_panel":
                     self.panel.write_text("pos\tref\talt\nchr1:1\tA\tG\n", encoding="utf-8")

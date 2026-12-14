@@ -19,7 +19,7 @@ if __package__ in {None, ""}:
 from newpat_scientific import dnp_pileup as pileup_pool
 from newpat_scientific import progress
 
-from newpat_scientific.scratch import prepare_alignment_index, verify_reference_md5
+from newpat_scientific.scratch import prepare_alignment_index, verify_reference_indexes, verify_reference_md5
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
 from newpat_scientific.files import alignment_index_suffixes, cram_reference_options, require_file, require_sidecar, require_snp_pileup, write_input_report
@@ -267,8 +267,11 @@ def prepare_snp(request: object) -> SnpPreparation:
         reference = require_file(_absolute_path(request["reference"], "FASTA"), "FASTA")
         fasta_index = require_sidecar(reference, ".fai", "Indice FASTA").resolve()
         sources.extend([bam, reference, fasta_index])
+        gzi = None
         if reference.suffix.lower() in {".gz", ".bgz", ".bgzf"}:
-            sources.append(require_sidecar(reference, ".gzi", "Indice FASTA BGZF").resolve())
+            gzi = require_sidecar(reference, ".gzi", "Indice FASTA BGZF").resolve()
+            sources.append(gzi)
+        verify_reference_indexes(reference, fasta_index, gzi)
         lengths = reference_lengths(fasta_index)
         contigs = lengths.keys()
         for suffix in alignment_index_suffixes(bam):

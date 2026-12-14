@@ -288,7 +288,7 @@ def _caller_steps(inputs, branches, caller, bam_ids, pileup_ids, reference):
     references = inputs.references
     reference_target = None
     if bam_ids:
-        reference_target, reference_inputs = bind_reference(inputs.mounts, Path(reference))
+        reference_target, reference_inputs = bind_reference(inputs.mounts, Path(reference), language=inputs.language)
         inputs.files.extend(reference_inputs)
     if caller in {"dnp", "both"}:
         if branches["DNP"].panel is None:

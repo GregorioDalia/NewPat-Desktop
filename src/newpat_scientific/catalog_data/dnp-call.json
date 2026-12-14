@@ -859,40 +859,48 @@
       "applies_to": "dnp-call",
       "origin": "NEWPAT",
       "description": {
-        "it": "Il FASTA richiede l’indice .fai; i riferimenti compressi con estensione riconosciuta richiedono anche .gzi. La GUI verifica gli indici dei riferimenti BGZF e genera quelli mancanti o non validi nella cache privata. Per ogni tag M5 presente nell’allineamento, il caller controlla la sequenza del FASTA locale tramite MD5. Le intere finestre devono rientrare nel contig secondo il file .fai.",
-        "en": "The FASTA requires a .fai index; references with a recognized compressed extension also require .gzi. The desktop verifies BGZF indexes and rebuilds any missing or invalid pair in its private cache. For every M5 tag present in an alignment, the caller checks the MD5 of the corresponding local FASTA sequence. Each complete window must fit within its contig in the .fai file."
+        "it": "Il FASTA richiede l’indice .fai; i riferimenti compressi con estensione riconosciuta richiedono anche .gzi. La GUI verifica gli indici dei riferimenti BGZF e genera quelli mancanti o non validi nella cache privata. Per ogni tag M5 presente nell’allineamento, il caller controlla la sequenza del FASTA locale tramite MD5. Le intere finestre devono rientrare nel contig secondo il file .fai. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA.",
+        "en": "The FASTA requires a .fai index; references with a recognized compressed extension also require .gzi. The desktop verifies BGZF indexes and rebuilds any missing or invalid pair in its private cache. For every M5 tag present in an alignment, the caller checks the MD5 of the corresponding local FASTA sequence. Each complete window must fit within its contig in the .fai file. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA."
       },
       "evidence": {
         "path": "src/newpat_scientific/dnp.py",
         "source_lines": [
-          64,
-          157
+          65,
+          161
         ],
-        "sha256": "7074bd3c5d32e7fca1e5cfef1a93488c6c3ab52628d9c94a4b831d08ec2c63db",
+        "sha256": "927140242d7798530374b28c0f921a9b8ec941755c4f80c0c4f499f3ced44e94",
         "dependencies": [
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
-              132,
-              171
+              156,
+              195
             ],
-            "sha256": "7d78e18a61a204042fc94bb7b88705c0498cd07ffd7d9b160ce683683952c0fa"
+            "sha256": "c4c4c7d529e0c70d1a47ec25e4102dd24c3ad065c776831eade04be81514c6d1"
           },
           {
             "path": "src/newpat/desktop/references.py",
             "source_lines": [
-              261,
-              279
+              194,
+              212
             ],
-            "sha256": "73e60f87dcdf060ce5c66841d8f407e09cbd12162a8fb79a4a3789c86685c07e"
+            "sha256": "febedfa851f80166efc0e52ac28e5ea4c13f474de9c1dea78be035bde43d9f40"
           },
           {
             "path": "src/newpat/desktop/references.py",
             "source_lines": [
-              351,
-              380
+              215,
+              231
             ],
-            "sha256": "73e60f87dcdf060ce5c66841d8f407e09cbd12162a8fb79a4a3789c86685c07e"
+            "sha256": "febedfa851f80166efc0e52ac28e5ea4c13f474de9c1dea78be035bde43d9f40"
+          },
+          {
+            "path": "src/newpat_scientific/reference_index.py",
+            "sha256": "44ae36c81bb5f97f4795cb768b77ed3286d1f099f79d8b6aeeae48c344102371",
+            "source_lines": [
+              1,
+              168
+            ]
           }
         ]
       }
@@ -921,10 +929,10 @@
       "evidence": {
         "path": "src/newpat_scientific/dnp.py",
         "source_lines": [
-          64,
-          157
+          65,
+          161
         ],
-        "sha256": "7074bd3c5d32e7fca1e5cfef1a93488c6c3ab52628d9c94a4b831d08ec2c63db",
+        "sha256": "927140242d7798530374b28c0f921a9b8ec941755c4f80c0c4f499f3ced44e94",
         "dependencies": [
           {
             "path": "src/newpat/experiments/workflows.py",
@@ -937,10 +945,10 @@
           {
             "path": "src/newpat/experiments/workflow_inputs.py",
             "source_lines": [
-              13,
-              90
+              14,
+              93
             ],
-            "sha256": "f23865bb1b35c5d66762e71db0f3fe597c3a9e695b3d009368404f64c3bc5d27"
+            "sha256": "aaccccb7c78ecf77acc5f2534f9a3f1a17422530d27b31187788edc2fd3c270d"
           },
           {
             "path": "src/newpat_scientific/files.py",
@@ -979,10 +987,10 @@
       "evidence": {
         "path": "src/newpat_scientific/dnp.py",
         "source_lines": [
-          64,
-          157
+          65,
+          161
         ],
-        "sha256": "7074bd3c5d32e7fca1e5cfef1a93488c6c3ab52628d9c94a4b831d08ec2c63db"
+        "sha256": "927140242d7798530374b28c0f921a9b8ec941755c4f80c0c4f499f3ced44e94"
       }
     },
     {
@@ -1012,10 +1020,10 @@
           {
             "path": "src/newpat/experiments/workflow_inputs.py",
             "source_lines": [
-              48,
-              53
+              51,
+              56
             ],
-            "sha256": "f23865bb1b35c5d66762e71db0f3fe597c3a9e695b3d009368404f64c3bc5d27"
+            "sha256": "aaccccb7c78ecf77acc5f2534f9a3f1a17422530d27b31187788edc2fd3c270d"
           }
         ]
       }
@@ -1318,10 +1326,10 @@
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
-              132,
-              171
+              156,
+              195
             ],
-            "sha256": "7d78e18a61a204042fc94bb7b88705c0498cd07ffd7d9b160ce683683952c0fa"
+            "sha256": "c4c4c7d529e0c70d1a47ec25e4102dd24c3ad065c776831eade04be81514c6d1"
           }
         ]
       }
@@ -1428,9 +1436,9 @@
         "path": "src/newpat_scientific/scratch.py",
         "source_lines": [
           21,
-          171
+          195
         ],
-        "sha256": "7d78e18a61a204042fc94bb7b88705c0498cd07ffd7d9b160ce683683952c0fa",
+        "sha256": "c4c4c7d529e0c70d1a47ec25e4102dd24c3ad065c776831eade04be81514c6d1",
         "dependencies": [
           {
             "path": "src/newpat/experiments/runner.py",

@@ -8,9 +8,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from reference_fixtures import bgzf_block
 from newpat_scientific.errors import ValidationError
+from newpat_scientific.reference_index import verify_layout
 from newpat_scientific.scratch import (
-    dnp_environment, existing_alignment_index, prepare_alignment_index, shared_input_indexes, verify_reference_md5,
+    dnp_environment, existing_alignment_index, prepare_alignment_index, shared_input_indexes,
+    verify_reference_indexes, verify_reference_md5,
 )
 
 
@@ -23,6 +26,30 @@ class ScientificScratchTests(unittest.TestCase):
         self.work = self.root / "work"
         self.work.mkdir()
         self.enterContext(patch.dict(os.environ, {}, clear=True))
+
+    @unittest.skipUnless(os.name == "posix", "Shared reference checks serve the Linux runtime")
+    def test_reference_layout_reused_only_for_the_same_files_within_one_invocation(self):
+        ref = self.work / "genome.fa.gz"
+        fai, gzi = Path(str(ref) + ".fai"), Path(str(ref) + ".gzi")
+        ref.write_bytes(bgzf_block(b">chr1\nACGT\n") + bgzf_block(b""))
+        fai.write_bytes(b"chr1\t4\t6\t4\t5\n")
+        gzi.write_bytes(bytes(8))
+        with patch("newpat_scientific.reference_index.verify_layout", wraps=verify_layout) as check:
+            with shared_input_indexes(self.work):
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    list(pool.map(lambda _: verify_reference_indexes(ref, fai, gzi), range(4)))
+                self.assertEqual(check.call_count, 1)
+            with shared_input_indexes(self.work):
+                verify_reference_indexes(ref, fai, gzi)
+                self.assertEqual(check.call_count, 2)
+                for path in (gzi, fai, ref):
+                    with self.subTest(path=path.name):
+                        before = path.read_bytes()
+                        path.write_bytes(b"invalid")
+                        with self.assertRaises(ValidationError):
+                            verify_reference_indexes(ref, fai, gzi)
+                        path.write_bytes(before)
+                        verify_reference_indexes(ref, fai, gzi)
 
     @unittest.skipUnless(os.name == "posix", "Shared reference dictionaries serve the Linux runtime")
     def test_reference_dictionary_is_built_once_and_invalidated_on_sequence_change(self):

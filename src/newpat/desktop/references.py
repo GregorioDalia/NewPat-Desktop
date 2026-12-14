@@ -1,10 +1,8 @@
 """Persistent selections of local, indexed human and custom reference genomes."""
 from __future__ import annotations
 
-from contextlib import nullcontext
 import gzip
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -16,6 +14,7 @@ import zlib
 from uuid import uuid4
 
 from newpat.errors import ValidationError
+from newpat_scientific.reference_index import gzi_blocks, verify_layout
 from newpat.preferences import settings_file_lock
 from .igv import LocalIGV
 from .reference_imports import reference_format, unpack_reference
@@ -188,74 +187,8 @@ def build_fasta_index(fasta: Path, *, language="it", check_cancel=None, progress
             temporary.unlink(missing_ok=True)
 
 
-class _HashedReader(io.RawIOBase):
-    """Hash the on-disk representation while validating the FASTA sequence."""
-    def __init__(self, source, digest):
-        self.source = source
-        self.digest = digest
-
-    def readable(self):
-        return True
-
-    def readinto(self, buffer):
-        count = self.source.readinto(buffer)
-        self.digest.update(memoryview(buffer)[:count])
-        return count
-
-
 class _InvalidReferenceIndex(ValidationError):
     """The original FASTA can be retried with freshly derived indexes."""
-
-
-def _gzi_blocks(source, error):
-    """Yield the BGZF directory and flag an optional terminal empty block."""
-    size = os.fstat(source.fileno()).st_size
-    if not size:
-        raise ValidationError(error)
-    compressed = uncompressed = 0
-    while compressed < size:
-        source.seek(compressed)
-        header = source.read(12)
-        if len(header) != 12 or header[:4] != b"\x1f\x8b\x08\x04":
-            raise ValidationError(error)
-        extra = source.read(int.from_bytes(header[10:12], "little"))
-        pos = 0
-        while pos + 4 <= len(extra):
-            length = int.from_bytes(extra[pos + 2:pos + 4], "little")
-            if pos + 4 + length > len(extra):
-                raise ValidationError(error)
-            if extra[pos:pos + 4] == b"BC\x02\x00":
-                break
-            pos += 4 + length
-        else:
-            raise ValidationError(error)
-        block_size = int.from_bytes(extra[pos + 4:pos + 6], "little") + 1
-        end = compressed + block_size
-        if block_size < 12 + len(extra) + 8 or end > size:
-            raise ValidationError(error)
-        source.seek(end - 4)
-        length = int.from_bytes(source.read(4), "little")
-        if length > 65536:
-            raise ValidationError(error)
-        if compressed:
-            yield compressed, uncompressed, not length and end == size
-        compressed = end
-        uncompressed += length
-    source.seek(0)
-
-
-def _verify_gzi(source, gzi, error):
-    with gzi.open("rb") as index:
-        count = index.read(8)
-        if (len(count) != 8 or gzi.stat().st_size > 32 * 1024 * 1024
-                or gzi.stat().st_size != 8 + 16 * int.from_bytes(count, "little")):
-            raise ValidationError(error)
-        for compressed, uncompressed, terminal in _gzi_blocks(source, error):
-            entry = index.read(16)
-            if (entry or not terminal) and entry != struct.pack("<QQ", compressed, uncompressed):
-                raise ValidationError(error)
-        if index.read(1):
-            raise ValidationError(error)
 
 
 def _build_bgzf_indexes(fasta, language):
@@ -263,7 +196,7 @@ def _build_bgzf_indexes(fasta, language):
     with fasta.open("rb") as source, Path(str(fasta) + ".gzi").open("xb") as index:
         index.write(bytes(8))
         count = 0
-        for compressed, uncompressed, terminal in _gzi_blocks(source, str(_fail_fasta(language))):
+        for compressed, uncompressed, terminal in gzi_blocks(source, str(_fail_fasta(language))):
             if not terminal:
                 count += 1
                 if 8 + 16 * count > 32 * 1024 * 1024:
@@ -279,101 +212,19 @@ def _build_bgzf_indexes(fasta, language):
         raise _fail_fasta(language) from exc
 
 
-def _verify_indexed_rows(sequences, index, error):
-    """Read regular lines in batches, so a human genome needs no Python loop per line."""
-    chunk = 1024 * 1024
-    # FAI describes byte geometry. Leave scientific alphabet and IGV locus
-    # restrictions to their respective consumers; a SAM contig may include "|".
-    symbols = rb"[!-=?-~]"
-    symbol_run = re.compile(symbols + b"+")
-    names = set()
-    position = 0
-
-    def read_bases(count):
-        while count:
-            length = min(chunk, count)
-            data = sequences.read(length)
-            if len(data) != length or not symbol_run.fullmatch(data):
-                raise ValidationError(error)
-            count -= length
-
-    while raw := index.readline(8193):
-        row = raw.rstrip(b"\r\n").split(b"\t")
-        if len(raw) > 8192 or len(row) != 5 or not all(part.isdigit() for part in row[1:]):
-            raise ValidationError(error)
-        name = row[0]
-        total, offset, bases, width = map(int, row[1:])
-        if (not name or name in names or len(names) >= 100_000 or not 1 <= bases <= total
-                or width - bases not in (0, 1, 2)):
-            raise ValidationError(error)
-        header = sequences.readline(8193)
-        while names and header in (b"\n", b"\r\n"):
-            position += len(header)
-            header = sequences.readline(8193)
-        position += len(header)
-        if (len(header) > 8192 or not header.startswith(b">") or not header.endswith(b"\n")
-                or header[1:].split(maxsplit=1)[:1] != [name] or position != offset):
-            raise ValidationError(error)
-        names.add(name)
-        complete, remaining = divmod(total - 1, bases)
-        last = remaining + 1
-        if complete:
-            if width == bases:
-                raise ValidationError(error)
-            sep = b"\r\n" if width - bases == 2 else b"\n"
-            if width <= chunk:
-                lines = re.compile(b"(?:" + symbols + b"{%d}" % bases + sep + b")+")
-                while complete:
-                    count = min(complete, chunk // width)
-                    data = sequences.read(count * width)
-                    if len(data) != count * width or not lines.fullmatch(data):
-                        raise ValidationError(error)
-                    complete -= count
-            else:
-                for _ in range(complete):
-                    read_bases(bases)
-                    if sequences.read(len(sep)) != sep:
-                        raise ValidationError(error)
-        read_bases(last)
-        ending = sequences.readline(3)
-        # faidx reports an implicit LF for a single unterminated line. Its
-        # stride is never used to cross a row in a one-line contig.
-        if ending not in (b"", b"\n", b"\r\n") or (total == bases and ending and width != bases + len(ending)):
-            raise ValidationError(error)
-        position += ((total - 1) // bases) * width + last + len(ending)
-    if not names:
-        raise ValidationError(error)
-    while data := sequences.read(chunk):
-        if data.strip(b"\r\n"):
-            raise ValidationError(error)
-
-
-def _verify_layout(fasta, fai, compressed, language, gzi=None):
-    """Check every FASTA line and return the digest of the validated file."""
-    error = _text(language, "Gli indici del riferimento non corrispondono al FASTA. Seleziona gli indici corretti o rigenerali.",
-                  "The reference indexes do not match the FASTA. Select the matching indexes or regenerate them.")
-    digest = hashlib.sha256()
-    try:
-        with fasta.open("rb") as source, fai.open("rb") as index:
-            if compressed:
-                _verify_gzi(source, gzi or Path(str(fasta) + ".gzi"), error)
-            with io.BufferedReader(_HashedReader(source, digest), buffer_size=1024 * 1024) as raw:
-                decoder = gzip.GzipFile(fileobj=raw) if compressed else nullcontext(raw)
-                with decoder as sequences:
-                    _verify_indexed_rows(sequences, index, error)
-    except (ValidationError, ValueError, OSError, EOFError, zlib.error) as exc:
-        raise ValidationError(error) from exc
-    return digest.hexdigest()
+def reference_identity(fasta_sha256, fai, gzi=None):
+    """Pin the indexes alongside the hash returned by the full FASTA check."""
+    result = {"fasta_sha256": fasta_sha256, "index_sha256": _file_sha256(fai)}
+    if gzi:
+        result["gzi_sha256"] = _file_sha256(gzi)
+    return result
 
 
 def indexed_reference_identity(fasta, fai, *, gzi=None, language="it"):
     """Validate the supplied index files and pin the exact on-disk contents."""
     files = [fasta, fai] + ([gzi] if gzi else [])
     stamps = [_stamp(p) for p in files]
-    result = {"fasta_sha256": _verify_layout(fasta, fai, gzi is not None, language, gzi),
-              "index_sha256": _file_sha256(fai)}
-    if gzi:
-        result["gzi_sha256"] = _file_sha256(gzi)
+    result = reference_identity(verify_layout(fasta, fai, gzi is not None, language, gzi), fai, gzi)
     if stamps != [_stamp(p) for p in files]:
         raise ValidationError(_text(language, "Il riferimento è cambiato durante il controllo.",
                                     "The reference changed during verification."))
@@ -479,7 +330,7 @@ class ReferenceCatalog:
                 expected = hashes if exact else {**hashes, path.name: preview}
                 if exact and not validated:
                     # Catalogs created before full line verification must also check their indexes.
-                    fasta_hash = _verify_layout(path, Path(result["index"]), path.suffix.lower() in _COMPRESSED,
+                    fasta_hash = verify_layout(path, Path(result["index"]), path.suffix.lower() in _COMPRESSED,
                                                 self.language)
                     actual = {p.name: fasta_hash if p == path else _file_sha256(p) for p in required}
                 else:
@@ -588,7 +439,7 @@ class ReferenceCatalog:
             raise ValidationError(_text(self.language, "File FASTA o indici mancanti.", "Missing FASTA file or indexes.")) from exc
         try:
             chromosomes = check.fasta_index(path, index)
-            fasta_hash = _verify_layout(path, index, compressed, self.language)
+            fasta_hash = verify_layout(path, index, compressed, self.language)
         except ValidationError as exc:
             raise _InvalidReferenceIndex(str(exc)) from exc
         naming = identify_assembly(chromosomes, build, self.language)

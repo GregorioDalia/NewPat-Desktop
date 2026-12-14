@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from reference_fixtures import bgzf_block
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.files import require_snp_pileup
 from newpat_scientific.snp import prepare_snp
@@ -23,7 +24,7 @@ class SnpEngineTests(unittest.TestCase):
         self.bam = self.inputs / "sample.bam"
         self.bam.write_bytes(b"BAM fixture, parsed by samtools only")
         self.reference = self.inputs / "genome.fa"
-        self.reference.write_text(">chr1\n" + "A" * 200 + "\n", encoding="utf-8")
+        self.reference.write_text(">chr1\n" + "A" * 200 + "\n", encoding="utf-8", newline="\n")
         Path(str(self.reference) + ".fai").write_text("chr1\t200\t6\t200\t201\n", encoding="utf-8")
         self.work = self.root / "results/work"
         self.output = self.root / "results/output"
@@ -185,13 +186,17 @@ class SnpEngineTests(unittest.TestCase):
             prepare_snp(self.bam_request())
         self.assert_no_preparation()
         compressed = self.inputs / "genome.fa.gz"
-        compressed.write_bytes(b"BGZF content is read by samtools")
+        compressed.write_bytes(bgzf_block(self.reference.read_bytes()) + bgzf_block(b""))
         Path(str(compressed) + ".fai").write_bytes(index_bytes)
         request = {**self.bam_request(), "reference": str(compressed)}
         with self.assertRaisesRegex(ValidationError, "Indice FASTA BGZF non trovato"):
             prepare_snp(request)
         self.assert_no_preparation()
-        Path(str(compressed) + ".gzi").write_bytes(b"gzi")
+        Path(str(compressed) + ".gzi").write_bytes(b"stale")
+        with self.assertRaisesRegex(ValidationError, "non corrispondono al FASTA"):
+            prepare_snp(request)
+        self.assert_no_preparation()
+        Path(str(compressed) + ".gzi").write_bytes(bytes(8))
         prepared = prepare_snp(request)
         self.assertEqual(prepared.preparation_command[3], str(compressed))
 

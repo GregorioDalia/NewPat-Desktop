@@ -5,6 +5,7 @@ import unittest
 from contextlib import nullcontext
 from pathlib import Path
 
+from reference_fixtures import bgzf_block
 from newpat.adapters.panels import read_position_panel
 from newpat.errors import ValidationError
 from newpat.experiments.workflows import Workflows
@@ -44,7 +45,7 @@ class InputModeTests(unittest.TestCase):
     def write(self, name, content):
         path = self.external / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        path.write_text(content, encoding="utf-8", newline="\n")
         return path
 
     def test_direct_call_rejects_unsafe_acquisition_before_the_runtime(self):
@@ -130,6 +131,23 @@ class InputModeTests(unittest.TestCase):
         self.assertEqual(self.runner.calls, [])
         self.assertFalse(self.layout.runs_dir.exists())
 
+    def test_reference_offsets_and_line_endings_must_match_before_launch(self):
+        panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:2\tC\tA\n")
+        bam = self.write("sample.bam", "fixture")
+        reference = self.write("genome.fa", ">chr1\nACGT\nACGT\n")
+        index = self.write("genome.fa.fai", "chr1\t8\t7\t4\t5\n")
+        for offset, width, eol in ((7, 5, b"\n"), (6, 6, b"\n"), (6, 5, b"\r\n")):
+            with self.subTest(offset=offset, width=width, eol=eol):
+                reference.write_bytes(b">chr1\nACGT\nACGT\n".replace(b"\n", eol))
+                index.write_text(f"chr1\t8\t{offset}\t4\t{width}\n", encoding="ascii")
+                with self.assertRaisesRegex(ValidationError, "non corrispondono al FASTA"):
+                    self.workflows.snp_call(bam=bam, reference=reference, panel=panel)
+                self.assertEqual(self.runner.calls, [])
+                self.assertEqual(self.runner.records, [])
+        index.write_text("chr1\t8\t7\t4\t6\n", encoding="ascii")
+        self.workflows.snp_call(bam=bam, reference=reference, panel=panel)
+        self.assertEqual(len(self.runner.calls), 1)
+
     def test_snp_bam_without_optional_bam_index_delegates_preparation_to_engine(self):
         panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:100\tA\tC\n")
         bam = self.write("sample.bam", "fixture")
@@ -159,9 +177,10 @@ class InputModeTests(unittest.TestCase):
         bam = self.write("sample $ ,=.bam", "fixture")
         self.write("sample $ ,=.bai", "index")
         self.write("sample $ ,=.bam.csi", "index")
-        reference = self.write("genome $ ,=.fa.bgz", "compressed fixture")
+        reference = self.external / "genome $ ,=.fa.bgz"
+        reference.write_bytes(bgzf_block(b">chr1\nACGT\n") + bgzf_block(b""))
         self.write("genome $ ,=.fa.bgz.fai", "chr1\t4\t6\t4\t5\n")
-        self.write("genome $ ,=.fa.bgz.gzi", "index")
+        Path(str(reference) + ".gzi").write_bytes(bytes(8))
         run = self.workflows.snp_call(bam=bam, reference=reference, panel=panel)
         request = json.loads((run / "work/engine-request.json").read_text(encoding="utf-8"))
         self.assertEqual(request["reference"], "/workspace/inputs/reference/genome.fa.gz")

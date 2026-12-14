@@ -43,7 +43,7 @@ class WorkflowWizardTests(unittest.TestCase):
 
     def file(self, name, contents):
         result = self.root / name
-        result.write_text(contents, encoding="utf-8")
+        result.write_text(contents, encoding="utf-8", newline="\n")
         return result
 
     def invoke(self, answers, **kwargs):

@@ -137,8 +137,10 @@ class RunTrackingTests(unittest.TestCase):
     def bam_inputs(self):
         bam = self.layout.data_dir / "sample.bam"
         reference = self.layout.data_dir / "reference.fa"
-        for path in (bam, Path(str(bam) + ".bai"), reference, Path(str(reference) + ".fai")):
+        for path in (bam, Path(str(bam) + ".bai")):
             path.write_text("fixture\n", encoding="utf-8")
+        reference.write_bytes(b">chr1\n" + b"A" * 200 + b"\n")
+        Path(str(reference) + ".fai").write_bytes(b"chr1\t200\t6\t200\t201\n")
         panel = self.layout.data_dir / "snp.tsv"
         panel.write_text("pos\tref\talt\nchr1:100\tA\tC\n", encoding="utf-8")
         return bam, reference, panel

@@ -9,11 +9,11 @@ import shutil
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock
-import zlib
 import zipfile
 
 import pytest
 
+from reference_fixtures import bgzf_block
 from newpat.errors import ValidationError
 from newpat.desktop.app import DesktopApplication
 from newpat.desktop import references
@@ -166,13 +166,6 @@ def test_bad_registry_not_overwritten_by_new_import(tmp_path, catalog):
     with pytest.raises(ValidationError, match="Cannot read"):
         catalog.register("custom", fasta(tmp_path))
     assert catalog.path.read_text() == invalid
-
-
-def bgzf_block(data):
-    payload = zlib.compress(data)[2:-4]
-    size = 18 + len(payload) + 8
-    return (b"\x1f\x8b\x08\x04" + bytes(6) + b"\x06\x00BC\x02\x00" + struct.pack("<H", size - 1)
-            + payload + struct.pack("<II", zlib.crc32(data), len(data)))
 
 
 def test_bgzf_seeks_and_checks_real_dictionary_across_blocks(tmp_path, catalog, monkeypatch):
