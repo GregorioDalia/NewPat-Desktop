@@ -31,6 +31,11 @@ def _path(value: str) -> Path:
     return Path(value)
 
 
+def _cutoff_paths(entries: list[list[str]] | None) -> list[tuple[str, Path]] | None:
+    """Keep the CLI labels as text and convert only their associated filenames."""
+    return [(label, _path(path)) for label, path in entries] if entries is not None else None
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=CLI_NAME,
@@ -498,7 +503,8 @@ def main(argv: list[str] | None = None) -> int:
                     **{key: getattr(args, key) for key in (
                         "dnp_panel", "snp_panel", "dnp_popfreq", "snp_popfreq",
                         "dnp_contamination_panel", "snp_contamination_panel", "dnp_cpin_panel", "snp_cpin_panel")},
-                    dnp_cpi_cutoffs=args.dnp_cpi_cutoff, snp_cpi_cutoffs=args.snp_cpi_cutoff,
+                    dnp_cpi_cutoffs=_cutoff_paths(args.dnp_cpi_cutoff),
+                    snp_cpi_cutoffs=_cutoff_paths(args.snp_cpi_cutoff),
                     dnp_analyses=[x.strip().lower() for x in args.dnp_analyses.split(",") if x.strip()] if args.dnp_analyses is not None else None,
                     snp_analyses=[x.strip().lower() for x in args.snp_analyses.split(",") if x.strip()] if args.snp_analyses is not None else None,
                     run_name=args.run_name,
@@ -520,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
                            for pair_id, mother, father in args.pair],
                     reference=args.reference, panel=args.panel, popfreq=args.popfreq,
                     err_const=args.err_const, cpi_panel=args.cpi_panel,
-                    cutoffs=[(label, _path(path)) for label, path in args.cutoff] if args.cutoff else None,
+                    cutoffs=_cutoff_paths(args.cutoff),
                     cutoff_map=args.cutoff_map, include_contamination=args.preset == "dnp-contamination-cpi",
                     contamination_panel=getattr(args, "contamination_panel", None),
                     parallel=args.parallel, run_name=args.run_name, snp_panel=args.snp_panel,
@@ -561,8 +567,7 @@ def main(argv: list[str] | None = None) -> int:
                 father_prefix=args.father_prefix,
                 popfreq=args.popfreq,
                 panel=args.panel,
-                cutoffs=[(label, _path(path)) for label, path in args.cutoff]
-                if args.cutoff else None,
+                cutoffs=_cutoff_paths(args.cutoff),
                 cutoff_map=args.cutoff_map,
                 err_const=args.err_const,
                 run_name=args.run_name,

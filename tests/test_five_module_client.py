@@ -1,5 +1,5 @@
 """Client contracts and guided flows for all five scientific modules."""
-from contextlib import nullcontext, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from itertools import combinations
 import io
 import json
@@ -451,6 +451,43 @@ class FiveModuleClientTests(unittest.TestCase):
         call = workflows.return_value.analyze.call_args.kwargs
         self.assertEqual(call["pairs"], [["P", "M", "F"]])
         self.assertEqual(call["trios"], [["T", "M", "F", "C"]])
+
+    def test_cli_analyze_preserves_named_cpi_panels_in_each_branch(self):
+        argv = ["workflow", "analyze", "--caller", "tables", "--analyses", "cpi",
+                "--pair", "Family", "Mother", "Father", "--run-name", "panels"]
+        for marker in ("dnp", "snp"):
+            for name, path in getattr(self, marker + "_tables")[1:3]:
+                argv.extend([f"--{marker}-table", name, str(path)])
+            argv.extend([f"--{marker}-popfreq", str(getattr(self, marker + "_freq"))])
+            for index, label in enumerate(("Full panel", "First"), 1):
+                position = "chr1\t2" + ("\t3" if marker == "dnp" else "")
+                panel = self.file(f"{marker} panel,part={index}.tsv", position + "\n")
+                argv.extend([f"--{marker}-cpi-cutoff", label, str(panel)])
+        with patch("newpat.cli.ProjectLayout.discover", return_value=self.layout), \
+                patch("newpat.cli.DockerComposeRunner", return_value=self.runner), redirect_stdout(io.StringIO()):
+            self.assertEqual(main(argv), 0)
+        steps = self.plan(self.layout.runs_dir / "panels")["steps"]
+        self.assertEqual([step["id"] for step in steps], ["dnp_cpi", "snp_cpi"])
+        sources = {item["container_path"]: Path(item["host_path"])
+                   for item in self.runner.records[-1][1]["mounts"].mappings}
+        for marker, step in zip(("dnp", "snp"), steps, strict=True):
+            self.assertEqual(step["parameters"]["cutoff_mode"], "named")
+            self.assertEqual([(panel["label"], sources[panel["path"]]) for panel in step["inputs"]["cutoffs"]],
+                             [(label, self.root.resolve() / f"{marker} panel,part={index}.tsv")
+                              for index, label in enumerate(("Full panel", "First"), 1)])
+
+    def test_cli_missing_cpi_panel_reports_input_error_before_starting_a_run(self):
+        argv = ["workflow", "analyze", "--caller", "tables", "--analyses", "cpi",
+                "--pair", "Family", "Mother", "Father", "--snp-popfreq", str(self.snp_freq),
+                "--snp-cpi-cutoff", "Missing", str(self.root / "missing panel.tsv")]
+        for name, path in self.snp_tables[1:3]:
+            argv.extend(["--snp-table", name, str(path)])
+        errors = io.StringIO()
+        with patch("newpat.cli.ProjectLayout.discover", return_value=self.layout), \
+                patch("newpat.cli.DockerComposeRunner", return_value=self.runner), redirect_stderr(errors):
+            self.assertEqual(main(argv), 2)
+        self.assertIn("missing panel.tsv", errors.getvalue())
+        self.assertFalse(self.layout.runs_dir.exists() or self.runner.calls or self.runner.records)
 
     def test_invalid_scientific_overrides_fail_before_runtime(self):
         for override in ("cpin.unknown=2", "cpi.err_const_snp=0", "snp-call.min_base_quality=true"):
