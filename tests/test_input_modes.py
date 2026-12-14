@@ -105,6 +105,17 @@ class InputModeTests(unittest.TestCase):
         self.assertEqual(self.runner.calls, [])
         self.assertFalse(self.layout.runs_dir.exists())
 
+    def test_repeated_pileup_position_cannot_substitute_for_the_target(self):
+        panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:50\tA\tC\n")
+        for coords in (("chr1", 49, 49, 51), ("chr1", 49, 51, 49), ("1", 49, 51, "049")):
+            chrom, first, second, third = coords
+            text = (f"chr1\t{first}\tA\t1\t.\tI\tr1\nchr1\t{second}\tA\t1\t.\tI\tr1\n"
+                    f"{chrom}\t{third}\tA\t1\t.\tI\tr1\n")
+            pileup = self.write("duplicate.txt", text)
+            with self.subTest(coords=coords), self.assertRaisesRegex(ValidationError, "posizione pileup duplicata"):
+                self.workflows.snp_call(pileup=pileup, panel=panel)
+        self.assertFalse(self.layout.runs_dir.exists())
+
     def test_snp_accepts_columns_after_the_seventh_qname_column(self):
         panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:100\tA\tC\n")
         pileup = self.write("extra.txt", "chr1\t100\tA\t1\t.\tI\tread1\toptional\n")
@@ -163,6 +174,14 @@ class InputModeTests(unittest.TestCase):
             "/workspace/inputs/reference/genome.fa.gz.gzi",
         })
         self.assertTrue(all(item["read_only"] for item in mappings))
+
+    def test_contamination_rejects_hidden_and_summary_aliases_before_staging(self):
+        panel = self.write("panel.txt", "chr\tpos1\tpos2\nchr1\t100\t101\n")
+        for name in ("summary.tsv", "Summary.txt", ".sample.txt"):
+            source = self.write(name, (FIXTURES / "contamination/samples/NoRatio.tsv").read_text())
+            with self.subTest(name=name), self.assertRaisesRegex(ValidationError, "nascosti o riservati"):
+                self.workflows.contamination(inputs=[source], panel=panel)
+        self.assertFalse(self.layout.runs_dir.exists())
 
     def test_contamination_recursive_folder_excludes_panel_and_preserves_inputs(self):
         folder = self.external / "recursive"

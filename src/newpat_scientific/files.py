@@ -404,6 +404,7 @@ def require_snp_pileup(path: Path, *, allow_empty: bool = False, generated: bool
     also need template identifiers consistent with the number of observations.
     """
     expected_width = None
+    positions: dict[str, set[int]] = {}
     with input_text(path) as handle:
         for number, line in enumerate(handle, 1):
             if not line.strip():
@@ -433,13 +434,23 @@ def require_snp_pileup(path: Path, *, allow_empty: bool = False, generated: bool
                 )
             try:
                 depth = int(fields[3])
-                if not fields[0] or int(fields[1]) < 1 or depth < 0:
+                position = int(fields[1])
+                if not fields[0] or position < 1 or depth < 0:
                     raise ValueError
             except ValueError as exc:
                 raise ValidationError(f"Pileup SNP: riga {number} non valida o intestazione presente.") from exc
             if contigs is not None:
                 contigs.add(fields[0])
             if not generated:
+                chrom = prefix_alias(fields[0])
+                if chrom not in positions:
+                    positions[chrom] = set()
+                if position in positions[chrom]:
+                    raise ValidationError(
+                        f"{path.name}: riga {number}, posizione pileup duplicata {fields[0]}:{position}. "
+                        "Fornire una sola riga per posizione."
+                    )
+                positions[chrom].add(position)
                 _require_pileup_qnames(path, number, fields[6], depth)
                 if depth and len(fields[5]) != depth:
                     raise ValidationError(

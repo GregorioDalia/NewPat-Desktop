@@ -86,6 +86,16 @@ class MarkerAwareAdaptersTests(unittest.TestCase):
             self.assertEqual(argv[-1], "--include_zero" if include else "--exclude_zero")
             self.assertEqual(Path(argv[0]).name, f"{marker}panel.txt")
 
+    def test_contamination_rejects_hidden_and_reserved_aliases_at_engine_boundary(self):
+        source, panel = self.fixture("SNP")
+        for alias in ("summary.txt", "SUMMARY.txt", ".sample.txt"):
+            request = {key: deepcopy(source[key]) for key in ("schema_version", "samples", "work_dir", "out_dir")}
+            request.update(workflow="contamination", panel=str(panel))
+            request["samples"][0]["name"] = alias
+            with self.subTest(alias=alias), self.assertRaisesRegex(ValidationError, "nascosti o riservati"):
+                prepare_contamination(request)
+            self.assertFalse(Path(request["work_dir"]).exists())
+
     def test_contamination_rejects_mixed_types_and_malformed_sample_before_writes(self):
         source, panel = self.fixture("SNP")
         other, _ = self.fixture("DNP")

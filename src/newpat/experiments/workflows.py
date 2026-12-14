@@ -24,6 +24,7 @@ from newpat.validation.files import (
     require_file,
     require_snp_pileup,
 )
+from newpat_scientific.contamination import contamination_sample_name
 from newpat_scientific.cpi import normalize_pairs
 from newpat_scientific.files import (
     alignment_suffix, detect_marker_type, require_count_input, require_population_frequencies,
@@ -556,7 +557,7 @@ class Workflows:
                 raise ValidationError(f"I campioni {seen[key]} e {input_path} usano la stessa tabella di conteggi.")
             seen[key] = input_path
             require_contamination_input(checked)
-            name = (checked.stem + ".txt").casefold()
+            name = contamination_sample_name(checked.stem + ".txt").casefold()
             if name in names:
                 raise ValidationError(f"Nome file duplicato nello staging: {checked.stem}.txt")
             names.add(name)

@@ -30,6 +30,7 @@ from newpat.errors import ValidationError
 from newpat.experiments.tracking import (
     WORKFLOW_STEPS, read_run_metadata, read_run_status, read_workflow_state, recorded_client_version, workflow_steps,
 )
+from newpat.paths import ARCHIVE_INTERNAL_DIRECTORIES, IMPORTED_RUN_PREFIX
 from newpat.preferences import settings_file_lock
 from newpat.experiments.result_receipts import check_receipt, receipt_database
 from newpat.run_report import original_basename, phase_resource_summary, read_dnp_access, sample_rows
@@ -303,7 +304,7 @@ class ResultsStore:
         self._lock = threading.RLock()
 
     def _run(self, run_id: str, imports=None) -> Path:
-        if isinstance(run_id, str) and run_id.startswith("imported-"):
+        if isinstance(run_id, str) and run_id.startswith(IMPORTED_RUN_PREFIX):
             records = self._imports() if imports is None else imports
             if run_id not in records:
                 raise ValueError(translation((
@@ -387,7 +388,7 @@ class ResultsStore:
 
     def forget_missing_import(self, run_id):
         """Allow dismissal of a registered location after its data was moved."""
-        if not isinstance(run_id, str) or not run_id.startswith("imported-"):
+        if not isinstance(run_id, str) or not run_id.startswith(IMPORTED_RUN_PREFIX):
             return False
         with settings_file_lock(self.registry_path):
             registry = self._registry()
@@ -401,7 +402,7 @@ class ResultsStore:
     def identifier_for_path(self, path: Path) -> str:
         if path.is_relative_to(self.root):
             return path.relative_to(self.root).as_posix()
-        return "imported-" + hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:32]
+        return IMPORTED_RUN_PREFIX + hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:32]
 
     def session_run_id(self, path: Path) -> str:
         """Resolve the exact directory recorded by a desktop job, even after an archive change."""
@@ -438,7 +439,7 @@ class ResultsStore:
         for directory, directories, files in os.walk(selected, followlinks=False):
             current = Path(directory)
             directories[:] = [name for name in sorted(directories) if not is_link(current / name)
-                              and name not in {"output", "work", "inputs", ".git"}]
+                              and name not in ARCHIVE_INTERNAL_DIRECTORIES]
             if "run.json" not in files:
                 continue
             directories[:] = []
@@ -483,7 +484,7 @@ class ResultsStore:
                     yield path.relative_to(self.root).as_posix(), path, False
             else:
                 directories[:] = [name for name in directories
-                                  if name not in {"output", "inputs", "work", ".git"} and not is_link(path / name)]
+                                  if name not in ARCHIVE_INTERNAL_DIRECTORIES and not is_link(path / name)]
         for path, identifier in imports.items():
             if str(path) not in hidden:
                 yield identifier, path, True

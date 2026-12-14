@@ -11,6 +11,8 @@ from newpat.storage import resolve_storage_path, validate_managed_directories
 
 
 _SAFE_RUN_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+ARCHIVE_INTERNAL_DIRECTORIES = frozenset({"output", "work", "inputs", ".git"})
+IMPORTED_RUN_PREFIX = "imported-"
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,9 @@ class ProjectLayout:
             clean_name = _SAFE_RUN_NAME.sub("-", requested_name.strip()).strip("-.")
             if not clean_name:
                 raise ValidationError("Il nome dell'esecuzione non contiene caratteri validi.")
+            if (clean_name.casefold() in ARCHIVE_INTERNAL_DIRECTORIES
+                    or clean_name.casefold().startswith(IMPORTED_RUN_PREFIX)):
+                raise ValidationError(f"Nome riservato all'archivio: {clean_name}. Scegliere un altro nome.")
         else:
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
             clean_name = f"{workflow}-{stamp}"

@@ -32,11 +32,14 @@ def _absolute_path(value: object, label: str) -> Path:
     return path.resolve()
 
 
-def _sample_name(value: object) -> str:
+def contamination_sample_name(value: object) -> str:
     if not isinstance(value, str) or not value or not value.endswith(".txt") or any(
         char in "/\\" or unicodedata.category(char) == "Cc" for char in value
     ) or value in {".txt", "..txt"}:
         raise ValidationError("Nome campione non valido: atteso un nome file .txt senza separatori.")
+    if value.startswith(".") or value.casefold() == "summary.txt":
+        raise ValidationError(f"Nome campione non valido per Contamination: {value}. "
+                              "Evitare nomi nascosti o riservati al riepilogo (summary).")
     return value
 
 
@@ -72,7 +75,7 @@ def prepare_contamination(request: object) -> list[str]:
     for item in selected:
         if not isinstance(item, dict) or set(item) != {"path", "name"}:
             raise ValidationError("Descrizione campione Contamination non valida.")
-        name = _sample_name(item["name"])
+        name = contamination_sample_name(item["name"])
         if name.casefold() in names:
             raise ValidationError(f"Nome file duplicato nello staging: {name}")
         names.add(name.casefold())

@@ -120,6 +120,15 @@ class PathTests(unittest.TestCase):
             with self.assertRaisesRegex(ValidationError, "esiste già"):
                 layout.new_run_dir("dnp-call", "test-run")
 
+    def test_reserved_names_are_rejected_after_normalization(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = _layout(Path(directory))
+            for name in ("work", "output", "inputs", "WORK", "imported-test", " imported test ", "...output."):
+                with self.subTest(name=name), self.assertRaisesRegex(ValidationError, "riservato"):
+                    layout.new_run_dir("dnp-call", name)
+            self.assertEqual(list(layout.runs_dir.iterdir()), [])
+            self.assertEqual(layout.new_run_dir("dnp-call", "work sample").name, "work-sample")
+
 
 if __name__ == "__main__":
     unittest.main()
