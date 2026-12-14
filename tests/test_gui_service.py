@@ -82,6 +82,18 @@ class GuiFixture(unittest.TestCase):
 
 
 class GuiPlanTests(GuiFixture):
+    def test_empty_sam_mask_is_not_the_default_or_zero(self):
+        for marker in ("dnp", "snp"):
+            draft = self.draft(marker)
+            settings = {"excluded_flags": None}
+            draft["scientific_settings"] = {marker + "-call": settings}
+            for language, text in (("en", "flag mask"), ("it", "maschera dei flag")):
+                with self.assertRaisesRegex(ValidationError, text):
+                    prepare_analysis(draft, self.layout, language=language)
+            settings["excluded_flags"] = 0
+            result = prepare_analysis(draft, self.layout)
+            self.assertEqual(result.preview["steps"][0]["parameters"]["scientific_settings"]["excluded_flags"], 0)
+
     def test_preview_identifies_invalid_fields_in_the_selected_language(self):
         for language, sample, father, panel, fetal in (
                 ("it", "Nome campione", "Padre", "file di ogni pannello CPI", "regionali"),

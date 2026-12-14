@@ -816,6 +816,15 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir,
     parameters = report_dir / "wizard-parameters.png"
     page.screenshot(path=str(parameters))
     evidence["screenshots"].append(parameters.name)
+    for caller in ("dnp-call", "snp-call"):
+        mask = page.locator(f'[data-parameter="{caller}|excluded_flags|draft"]')
+        flags = page.locator(f'[data-flag^="{caller}|"][data-flag$="|draft"]:checked')
+        mask.fill("0")
+        check(flags.count() == 0, f"{caller} clears checked SAM flags immediately for mask 0")
+        mask.fill("260")
+        check(flags.evaluate_all("xs => xs.map(x => x.dataset.flag.split('|')[1])") == ["4", "256"],
+              f"{caller} updates SAM flags without leaving the parameter editor")
+        mask.fill("1796")
     viewport = page.viewport_size
     for width in (1280, 800):
         page.set_viewport_size({"width": width, "height": 720})

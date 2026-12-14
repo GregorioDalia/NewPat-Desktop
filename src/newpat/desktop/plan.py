@@ -351,7 +351,13 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
                                          custom_assembly=draft.get("custom_panel_assembly"), caller=caller,
                                          digests=marker_digests)
     settings = deepcopy(preferences.scientific_settings)
-    for module, values in normalize_config(draft.get("scientific_settings", {})).items():
+    requested = form.object(draft.get("scientific_settings", {}), ("Parametri", "Parameters"))
+    for caller_name in ("dnp-call", "snp-call"):
+        options = requested.get(caller_name, {})
+        if isinstance(options, dict) and "excluded_flags" in options and options["excluded_flags"] is None:
+            raise form.error(f"{caller_name} · SAM", "inserire la maschera dei flag o ripristinare il valore predefinito.",
+                             "enter the flag mask or restore the default value.")
+    for module, values in normalize_config(requested).items():
         settings.setdefault(module, {}).update(values)
     settings = normalize_config(settings)
     execution_values = {**preferences.execution,

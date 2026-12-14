@@ -41,6 +41,35 @@ for (const file of localScripts) {
   vm.runInContext(fs.readFileSync(path.join(web, file), 'utf8'), env, {filename: file});
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));const check=(condition,label)=>{assert(condition,label);checks.push(label)};
+async function checkSampleAssignments(app) {
+ await app.action('new-experiment',{});
+ app.onValue({type:'select-one',value:'tables',dataset:{field:'source'}});
+ const draft=app.state.draft;
+ draft.name='Trio';
+ draft.samples=['Mother','Father','Child'].map(id=>({id,kind:'dnp-table',path:'/first/'+id+'.txt'}));
+ draft.branches.DNP=['cpi','cpin'];
+ draft.families.cpi=[{id:'P',mother:'Mother',father:'Father'}];
+ draft.families.cpin=[{id:'T',mother:'Mother',father:'Father',child:'Child'}];
+ await app.action('step',{index:3});
+ check(app.renderNew().includes('/first/Mother.txt'),'Family review shows the source file');
+ await app.action('step',{index:0});
+ await app.action('remove-sample',{index:0});
+ dialogPaths=['/second/Mother.txt'];
+ await app.action('add-samples',{});
+ dialogPaths=[];
+ check(draft.samples[2].id==='Mother','Replacement reuses the visible name');
+ for(const module of ['cpi','cpin']){
+  const row=draft.families[module][0];
+  check(!row.mother&&row.father==='Father','Replacement needs a new mother in '+module);
+  app.onValue({dataset:{family:module+'|0|mother'},value:'Mother'});
+ }
+ app.onValue({dataset:{sample:'0'},value:'Child'});
+ app.onValue({dataset:{sample:'1'},value:'Father'});
+ const trio=draft.families.cpin[0];
+ check(!trio.father&&!trio.child&&trio.mother==='Mother','Exchanging names cannot transfer family roles');
+ app.onValue({type:'select-one',value:'bam',dataset:{field:'source'}});
+ check(!trio.mother&&!draft.families.cpi[0].mother,'Filtering out the selected tables invalidates both families');
+}
 async function checkBundledPanels(app) {
  const rows=JSON.parse(fs.readFileSync(path.join(web,'../panel_data/catalog.json'),'utf8'));
  app.state.boot.marker_panels=rows.map(row=>({...row,path:'/offline/'+row.build+'/'+row.source}));
@@ -576,6 +605,7 @@ async function checkResultReads(app) {
  check(app.state.preferences.execution.dnp_block_loci===64,'Clearing a required block field restores the execution default');
  resourceMode('auto');
  check(app.state.preferences.execution.dnp_pileup_workers===null&&app.state.preferences.execution.dnp_r_workers===null&&app.state.preferences.execution.cpus===null,'Automatic clears explicit caps for the next run');
+ await checkSampleAssignments(app);
  await checkBundledPanels(app);
  await checkFrequencyReview(app);
  await app.action('new-experiment',{});
@@ -642,10 +672,19 @@ async function checkResultReads(app) {
  check(!fetal().id,'Two BAMs require an explicit maternal assignment');
  await app.action('step',{index:2});check(app.state.step===1&&app.state.error,'Missing maternal assignment blocks the BAM route');
  app.onValue({value:'Plasma',dataset:{fetalId:'true'}});
+ for(const name of ['', 'P','Plasma','Plasma2']){
+  app.onValue({value:name,dataset:{sample:'1'}});
+  check(fetal().id==='Plasma','A temporary ID collision cannot move the maternal selection');
+ }
+ app.onValue({value:'Father',dataset:{sample:'1'}});
  app.onValue({value:'Maternal',dataset:{sample:'0'}});
  check(fetal().id==='Maternal','Renaming the selected BAM preserves the maternal assignment');
+ app.onValue({value:'Maternal',dataset:{sample:'1'}});
  await app.action('remove-sample',{index:0});
  check(!fetal().id,'Removing the selected BAM never assigns a different sample as maternal');
+ app.onValue({value:'',dataset:{sample:'0'}});
+ app.onValue({value:'Father',dataset:{sample:'0'}});
+ check(!fetal().id,'An empty field cannot adopt an unassigned maternal role');
  app.onValue({type:'select-one',value:'mixed',dataset:{field:'source'}});
  app.state.draft.samples.push({kind:'dnp-table',id:'Mother',path:'/counts/dnp.txt'},
                               {kind:'snp-table',id:'Mother',path:'/counts/y.txt'});
