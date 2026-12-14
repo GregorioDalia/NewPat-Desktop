@@ -8,16 +8,16 @@ To try NewPat with the bundled samples, open **Environment and help → Open dem
 | --- | --- | --- |
 | Aligned reads in BAM or CRAM files | Run DNPcall or SNPcall with the reference FASTA and the appropriate marker panel | A count table and genotypes for each sample |
 | A single-sample pileup with read names | Run SNPcall with the SNP panel | SNP counts, likelihoods and genotypes |
-| SNP or DNP count tables | Run Contamination with a matching coordinate panel | Per-site estimates and a per-sample summary |
+| SNP or DNP count tables with both `REF` and `ALT` | Run Contamination with a matching coordinate panel | Per-site estimates and a per-sample summary |
 | Maternal cfDNA and alleged-father counts | Assign a prenatal pair and supply population frequencies | Fetal fraction estimates and a combined paternity index |
 | Mother, alleged father and child counts | Assign a postnatal trio and supply population frequencies | Per-site and combined paternity indices |
-| Maternal cfDNA alignment or counts for autosomes, X and Y | Choose **Fetal sex** and assign SNP or DNP independently to each region of the same sample | Regional counts, available ratios, three site tables and the classification status |
+| Maternal cfDNA alignment or counts for autosomes, X and Y | Choose **Fetal sex** and select a marker set for that sample | Regional counts, available ratios, three site tables and the classification status |
 
-Both callers can share BAM or CRAM files and the exact local FASTA. Select a panel for each caller. To calculate a CPI, choose the analysis, assign the family roles and supply matching frequencies.
+Both callers can share BAM or CRAM files and the exact local FASTA. Use the bundled GRCh37 or GRCh38 panels or supply your own. The bundled DNP frequencies require explicit confirmation pending review. To calculate a CPI, choose the analysis, assign the family roles and supply matching frequencies.
 
-For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), use three panels with the alignment or assign regional count tables. A single DNP table can cover autosomes and X alongside a Y SNP table. For this marker combination the preliminary thresholds can yield F, M or Undetermined. The other seven combinations report **Not classified**.
+For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), choose DNP/DNP/SNP or SNP/SNP/SNP for autosomes, X and Y in the desktop wizard. A combined autosomal/X DNP table plus a Y SNP table also works. The desktop checks regional site counts after filtering and reports preliminary ratio patterns. Final classification requires a confirmed fetal fraction percentage rule.
 
-To reuse counts, open a completed experiment and select **New analysis from calling tables**. [Review the loci](docs/GUI.md#review-loci-after-calling) before starting. Exclusions affect the selected calculation and leave the source tables intact.
+Choose **Review loci after calling** to save counts and pause before downstream analyses. To reuse counts, open a completed experiment and select **New analysis from calling tables**. [Review the loci](docs/GUI.md#review-loci-after-calling) before starting. Exclusions affect the selected calculation and leave the source tables intact.
 
 To compare runs, save a named parameter profile and reuse it when setting up another experiment. Each experiment keeps its own input selection, progress and results. Open **Experiments and results** for the tables, or use **View in IGV** on a covered site to inspect its reads when the BAM or CRAM and reference are available. [Results and run records](docs/RUNS.md)
 

@@ -9,16 +9,20 @@
 | The guided demo | Save a fresh copy of the bundled examples in an empty location. The trio now uses `chr1` so all three sites are eligible for CPI. Keep the v2 alignments, reference, panels, frequencies and counts together. The separate timing workload is unchanged. |
 | BAM or CRAM alignments | Select the exact reference used for your alignments. NewPat builds private alignment indexes and leaves adjacent indexes untouched. The desktop can prepare a local FASTA from gzip or a ZIP with one FASTA. The CLI takes an indexed sequence file. [Reference guide](GUI.md#choose-a-reference-genome) |
 | Previously generated counts | Choose **New analysis from calling tables**. Check sample IDs, family roles and the sites selected for each calculation. The original counts remain available. **Run again** starts with all sites included. [Review loci](GUI.md#review-loci-after-calling) |
+| Imported Contamination tables | Each SNP or DNP count table must contain both `REF` and `ALT`. If either column is missing, obtain a complete table from the original caller. The panel only selects sites. [Input requirements](INPUT_VALIDATION.md#file-requirements) |
 | Saved results | Preserve the experiment folder and the installation's data directory. Some checks on reopening and PDF export require a separate receipt. A results ZIP alone does not include that receipt. [Run records](RUNS.md#manual-exclusions) |
 
 ## Reading the results
 
 - **Prenatal and postnatal CPI** use autosomes 1–22. For a new calculation from alignments, supply autosomal calling panels for the family members. When reusing counts, inspect the recorded non-autosomal exclusions. The prenatal summary adds `Log10_CPI_medianFF` before display rounding. The earlier `CPI_medianFF` field keeps three decimals.
-- **CPI interpretation** uses the verified settings saved with the run. With default limits, values exactly at −4 and +4 on the log₁₀ scale are inconclusive. An older rounded summary can require a new run when the saved curve cannot resolve a boundary. [Reading results](GUI.md#read-the-result-summary)
+- **CPI interpretation** uses the verified settings saved with the run. By default, log₁₀(CPI) values exactly at −4 and +4 are inconclusive. For prenatal and postnatal CPI you can now choose exclusion at the negative lower limit and attribution at the positive upper limit independently. An older rounded summary can require a new run when the saved curve cannot resolve a boundary. [Reading results](GUI.md#read-the-result-summary)
 - **Contamination** uses the selected family roles in each marker branch. Check the sample and number of informative sites alongside its mean. A sample with no informative sites has no estimate.
-- **Fetal sex** accepts SNP or DNP counts separately for autosomes, X and Y. Only DNP/DNP/SNP in that order uses preliminary classification thresholds. The other seven combinations report **Not classified** with counts and available ratios. [Regional inputs](GUI.md#select-fetal-sex-inputs)
+- **Fetal sex** in the desktop wizard uses DNP/DNP/SNP or SNP/SNP/SNP in autosomes/X/Y order. The default minimum counts after filtering are 30 informative autosomal sites, 10 informative X sites and 10 included Y sites. The ratio patterns are preliminary pending confirmation of the fetal fraction percentage calculation. [Regional inputs](GUI.md#select-fetal-sex-inputs)
+- **Interactive HTML** combines three prenatal curves and marks median fetal reads with a red vertical line. Historical postnatal curves can also be exported when present. The current postnatal model produces one CPI per trio.
 
 ## Running and reviewing experiments
+
+The desktop includes panels for GRCh37 and GRCh38. Each regional list can be replaced independently. Bundled DNP population frequencies remain under review and require confirmation. Choose **Review loci after calling** to pause and reopen a saved calculation. Exclusions apply to one pair or trio for CPI and to the chosen sample and analysis otherwise. The detailed report includes optional reasons.
 
 The desktop and CLI coordinate CPU and memory across experiments. Automatic mode can use several workers within a module. Running DNPcall and SNPcall simultaneously in one experiment remains experimental. Check the [resource limits](RESOURCES.md) and [measured performance](PERFORMANCE.md) for the actual workload.
 

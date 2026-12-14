@@ -257,7 +257,9 @@ def build_parser() -> argparse.ArgumentParser:
     snp.add_argument("--run-name")
 
     contamination = subparsers.add_parser(
-        "contamination", help="stima la contaminazione da tabelle SNP o DNP"
+        "contamination", help="stima la contaminazione da tabelle SNP o DNP",
+        description="Ogni tabella di conteggi deve riportare le coordinate, REF, ALT, N_REF, N_ALT e N_Other. "
+                    "Il pannello seleziona i siti da analizzare.",
     )
     contamination_input = contamination.add_mutually_exclusive_group(required=True)
     contamination_input.add_argument("--input", type=_path, action="append")

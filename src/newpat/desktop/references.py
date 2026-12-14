@@ -380,7 +380,7 @@ def indexed_reference_identity(fasta, fai, *, gzi=None, language="it"):
     return result
 
 
-def _identify(chromosomes, build, language):
+def identify_assembly(chromosomes, build, language):
     types = set()
     primary = set()
     for contig in chromosomes:
@@ -591,7 +591,7 @@ class ReferenceCatalog:
             fasta_hash = _verify_layout(path, index, compressed, self.language)
         except ValidationError as exc:
             raise _InvalidReferenceIndex(str(exc)) from exc
-        naming = _identify(chromosomes, build, self.language)
+        naming = identify_assembly(chromosomes, build, self.language)
         hashes = {p.name: fasta_hash if p == path else _file_sha256(p) for p in reference_files(path)}
         preview = (_file_sha256(path, preview=True) if stamps[path.name][2] > _FULL_PREVIEW_LIMIT
                    else hashes[path.name])

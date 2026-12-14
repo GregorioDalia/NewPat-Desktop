@@ -47,7 +47,7 @@ class WizardGuidanceTests(unittest.TestCase):
         self.panel = self.file("panel.txt", "chr1\t2\t3\tAC\tGT\n")
         self.snp = self.file("snp.txt", "pos\tref\talt\nchr1:2\tC\tG\n")
         self.pileup = self.file("pileup.txt", "chr1\t2\tC\t1\t.\tI\tread1\n")
-        self.table = self.file("counts.tsv", "chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\nchr1\t1\t2\t10\t0\t0\n")
+        self.table = self.file("counts.tsv", "chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\nchr1\t1\t2\tAC\tGT\t10\t0\t0\n")
         self.popfreq = self.file("pop.txt", "chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\nchr1\t1\t2\t0.5\t0.5\n")
 
     def file(self, name, contents):

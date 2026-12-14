@@ -1,0 +1,168 @@
+/* Local preset files use the same fields as user-selected inputs. */
+'use strict';
+window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers, callerRuns,
+                              t, esc, select, button, notice}) => {
+ const forms = new WeakMap();
+ const catalog = () => state.boot?.marker_panels || [];
+ const bundled = path => path && catalog().find(row => row.path === path);
+ const namedReference = () => {
+  const build = state.draft.caller === 'tables' ? '' : referenceForm('new').build;
+  return ['grch37', 'grch38'].includes(build) ? build : '';
+ };
+ function form() {
+  const draft = state.draft;
+  if (!forms.has(draft)) {
+   const saved = {build: namedReference(), cutoffs: {}};
+   for (const [marker, resources] of Object.entries(draft.resources)) {
+    const entry = [resources.panel, resources.popfreq, resources.cpin_panel,
+                   resources.contamination_panel, resources.cpi_cutoffs?.[0]?.path].map(bundled).find(Boolean);
+    if (entry) {
+     saved.build ||= entry.build;
+     saved.cutoffs[marker] = entry.cutoff;
+    }
+   }
+   forms.set(draft, saved);
+  }
+  return forms.get(draft);
+ }
+ function preset(marker, role) {
+  const {build, cutoffs} = form(), cutoff = cutoffs[marker];
+  if (!build || (!cutoff && role !== 'x' && role !== 'y')) return;
+  const type = role === 'y' ? 'SNP' : marker;
+  return catalog().find(row => row.build === build && row.marker === type && row.role === role &&
+                               (!row.cutoff || row.cutoff === cutoff));
+ }
+ function assign(target, key, entry) {
+  // A file explicitly cleared by the user stays empty. An explicit restore is
+  // available for each individual slot, without losing the other overrides.
+  if (entry && (target[key] === undefined || target[key] === '' || bundled(target[key]))) {
+   target[key] = entry.path;
+  } else if (!entry && bundled(target[key])) {
+   delete target[key];
+  }
+ }
+ function sync() {
+  if (!catalog().length) return;
+  const draft = state.draft, info = form();
+  info.build = namedReference() || info.build;
+  for (const marker of ['DNP','SNP']) {
+   const res = draft.resources[marker], auto = preset(marker, 'autosomes');
+   const tables = !callerRuns(marker);
+   assign(res, 'panel', tables ? null : auto);
+   // A custom calling panel needs its own frequencies. Never silently pair it
+   // with the frequency table of an earlier autosomal selection.
+   const custom = !tables && !bundled(res.panel);
+   assign(res, 'popfreq', custom ? null : preset(marker, 'frequencies'));
+   assign(res, 'contamination_panel', tables ? auto : null);
+   assign(res, 'cpin_panel', tables ? auto : null);
+   const cutoffs = res.cpi_cutoffs;
+   if (!cutoffs && tables && auto) res.cpi_cutoffs = [{label:'Cutoff_' + auto.cutoff, path:auto.path}];
+   if (cutoffs?.length) {
+    res.cpi_cutoffs = cutoffs.flatMap(item => {
+     const previous = bundled(item.path);
+     if (!previous) return [item];
+     if (!auto || !tables) return [];
+     const label = item.label === 'Cutoff_' + previous.cutoff ? 'Cutoff_' + auto.cutoff : item.label;
+     return [{label, path:auto.path}];
+    });
+    if (!res.cpi_cutoffs.length) delete res.cpi_cutoffs;
+   }
+  }
+  const panels = draft.fetal_sex?.panels;
+  if (panels) {
+   for (const role of ['x','y']) {
+    const apply = info.cutoffs[panels.autosomes] || bundled(panels[role].path);
+    const expected = apply && preset(panels.autosomes, role);
+    assign(panels[role], 'path', expected?.marker === panels[role].marker ? expected : null);
+    if (panels[role].path === undefined) panels[role].path = '';
+   }
+  }
+  if (draft.dnp_frequency_acknowledgement !== bundled(draft.resources.DNP.popfreq)?.sha256) {
+   delete draft.dnp_frequency_acknowledgement;
+  }
+ }
+ function change(key, value) {
+  if (key === 'acknowledge') {
+   const row = bundled(state.draft.resources.DNP.popfreq);
+   if (value && row?.frequency_warnings) state.draft.dnp_frequency_acknowledgement = row.sha256;
+   else delete state.draft.dnp_frequency_acknowledgement;
+   return;
+  }
+  const info = form();
+  if (key === 'build') info.build = value;
+  else info.cutoffs[key] = value;
+  sync();
+ }
+ function picker() {
+  const markers = activeMarkers();
+  if (!catalog().length || !markers.length) return '';
+  const info = form(), fixed = namedReference();
+  const build = fixed || info.build;
+  const options = [['',t('customMarkerFiles')], ...['grch37','grch38'].map(id => [id,assemblyLabel(id)])];
+  const fields = fixed ? '' : select(t('panelAssembly'), 'panel-assembly', options, build, 'data-panel-choice="build"');
+  const controls = build ? markers.map(marker => {
+   const presets = catalog().filter(row => row.build === build && row.marker === marker && row.role === 'autosomes');
+   const values = [['',t('customMarkerFiles')], ...presets.map(row => [row.cutoff,
+    row.cutoff + ' · ' + row.loci + ' ' + t('panelLoci')])];
+   return select(t('autosomalCutoff') + ' · ' + marker, 'panel-cutoff-' + marker, values,
+                 info.cutoffs[marker] || '', 'data-panel-choice="' + marker + '"');
+  }).join('') : '';
+  return '<fieldset class="choice-fieldset"><legend>' + esc(t('markerPresets')) +
+   (fixed ? ' · ' + esc(assemblyLabel(fixed)) : '') + '</legend><div class="form-row">' +
+   fields + controls + '</div><p class="help">' + esc(t('markerPresetHelp')) + '</p></fieldset>';
+ }
+ function hint(key, value) {
+  if (!catalog().length || !/^(resource|fetal-panel|cutoff)\./.test(key)) return '';
+  const entry = bundled(value);
+  if (entry) return '<small class="help">' + esc(assemblyLabel(entry.build) + ' · ' + entry.marker +
+    (entry.cutoff ? ' · ' + entry.cutoff : ' · ' + entry.role.toUpperCase())) + '</small>';
+  const [type, field, slot] = key.split('.');
+  const marker = type === 'fetal-panel' ? state.draft.fetal_sex?.panels?.autosomes : field;
+  const role = type === 'fetal-panel' ? field : slot === 'popfreq' ? 'frequencies' : 'autosomes';
+  const fallback = preset(marker, role);
+  if (!fallback || (['contamination_panel','cpin_panel'].includes(slot) && callerRuns(marker))) return '';
+  if (type === 'cutoff' && (callerRuns(marker) ||
+     state.draft.resources[marker].cpi_cutoffs.some(item => item.path === fallback.path))) return '';
+  if (slot === 'popfreq' && callerRuns(marker) && !bundled(state.draft.resources[marker].panel)) {
+   return '<small class="help">' + esc(t('customPanelFrequencies')) + '</small>';
+  }
+  return button(t('restoreMarkerFile'), 'restore-marker-file', {key}, 'small quiet');
+ }
+ function replaceCutoff(marker, index, value) {
+  const item = state.draft.resources[marker].cpi_cutoffs[index];
+  const previous = bundled(item.path), next = bundled(value);
+  const label = entry => entry ? 'Cutoff_' + entry.cutoff : 'Panel_' + (index + 1);
+  if (item.label === label(previous)) item.label = label(next);
+  item.path = value;
+ }
+ function restore(key) {
+  const [type, field, slot] = key.split('.');
+  if (type === 'fetal-panel') {
+   const panels = state.draft.fetal_sex.panels;
+   panels[field].path = preset(panels.autosomes, field)?.path || '';
+  } else if (type === 'cutoff') {
+   replaceCutoff(field, Number(slot), preset(field, 'autosomes').path);
+  } else if (type === 'resource') delete state.draft.resources[field][slot];
+  sync();
+ }
+ function provisional() {
+  const draft = state.draft;
+  if (!activeMarkers().includes('DNP') || !draft.branches.DNP.some(m => m === 'cpi' || m === 'cpin')) return;
+  const entry = bundled(draft.resources.DNP.popfreq);
+  if (entry?.frequency_warnings) return entry;
+ }
+ function needsConfirmation() {
+  const entry = provisional();
+  return entry && state.draft.dnp_frequency_acknowledgement !== entry.sha256;
+ }
+ function warning(review = false) {
+  const entry = provisional();
+  if (!entry) return '';
+  const checked = !needsConfirmation();
+  const message = t('provisionalDnpFrequencies').replace('{count}', entry.frequency_warnings);
+  return notice(message, 'warning') + (review ? '' :
+   '<label class="check-row"><input type="checkbox" data-panel-choice="acknowledge" ' +
+   (checked ? 'checked' : '') + '><span>' + esc(t('confirmDnpFrequencies')) + '</span></label>');
+ }
+ return {picker, change, hint, restore, replaceCutoff, sync, warning, needsConfirmation};
+};

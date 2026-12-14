@@ -412,14 +412,26 @@
         "log_cpi_lower": {
           "default": -4.0,
           "type": "number",
-          "description": "Limite inferiore del log10(CPI), incluso nell’intervallo inconclusivo.",
+          "description": "Limite inferiore del log10(CPI).",
           "unit": "log10(CPI)"
         },
         "log_cpi_upper": {
           "default": 4.0,
           "type": "number",
-          "description": "Limite superiore del log10(CPI), incluso nell’intervallo inconclusivo.",
+          "description": "Limite superiore del log10(CPI).",
           "unit": "log10(CPI)"
+        },
+        "log_cpi_exclude_at_lower": {
+          "default": false,
+          "type": "boolean",
+          "description": "Se il log₁₀(CPI) è uguale al limite inferiore, assegna l’esclusione anziché un esito inconclusivo. Vale solo per un limite negativo.",
+          "unit": null
+        },
+        "log_cpi_include_at_upper": {
+          "default": false,
+          "type": "boolean",
+          "description": "Se il log₁₀(CPI) è uguale al limite superiore, assegna l’attribuzione anziché un esito inconclusivo. Vale solo per un limite positivo.",
+          "unit": null
         },
         "min_fetal_reads": {
           "default": null,
@@ -552,14 +564,26 @@
         "log_cpi_lower": {
           "default": -4.0,
           "type": "number",
-          "description": "Limite inferiore del log10(CPI), incluso nell’intervallo inconclusivo.",
+          "description": "Limite inferiore del log10(CPI).",
           "unit": "log10(CPI)"
         },
         "log_cpi_upper": {
           "default": 4.0,
           "type": "number",
-          "description": "Limite superiore del log10(CPI), incluso nell’intervallo inconclusivo.",
+          "description": "Limite superiore del log10(CPI).",
           "unit": "log10(CPI)"
+        },
+        "log_cpi_exclude_at_lower": {
+          "default": false,
+          "type": "boolean",
+          "description": "Se il log₁₀(CPI) è uguale al limite inferiore, assegna l’esclusione anziché un esito inconclusivo. Vale solo per un limite negativo.",
+          "unit": null
+        },
+        "log_cpi_include_at_upper": {
+          "default": false,
+          "type": "boolean",
+          "description": "Se il log₁₀(CPI) è uguale al limite superiore, assegna l’attribuzione anziché un esito inconclusivo. Vale solo per un limite positivo.",
+          "unit": null
         },
         "mismatch_probability_snp": {
           "default": 0.001,
@@ -708,6 +732,30 @@
           "exclusive_minimum": true,
           "maximum": 100,
           "nullable": true
+        },
+        "min_autosomal_sites": {
+          "default": 30,
+          "type": "integer",
+          "description": "Numero minimo di loci autosomici informativi dopo i filtri e le esclusioni per interpretare i rapporti nel riepilogo.",
+          "unit": "loci",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "min_x_sites": {
+          "default": 10,
+          "type": "integer",
+          "description": "Numero minimo di loci informativi sul cromosoma X dopo i filtri e le esclusioni per interpretare i rapporti nel riepilogo.",
+          "unit": "loci",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "min_y_sites": {
+          "default": 10,
+          "type": "integer",
+          "description": "Numero minimo di loci Y inclusi nel calcolo della media. I siti senza copertura contano solo se inclusi.",
+          "unit": "loci",
+          "minimum": 1,
+          "maximum": 2147483647
         },
         "a_threshold": {
           "default": 0.5,

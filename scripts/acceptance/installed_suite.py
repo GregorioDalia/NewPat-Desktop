@@ -270,6 +270,13 @@ class Suite:
         self.report["revised_prenatal"] = "include_homozygous_child" in modules["cpi"].get("parameters", {})
         if not self.report["revised_prenatal"] and (self.app / "tests/fixtures/prenatal_cpi").exists():
             raise ValueError("Modello CPI prenatale assente dal catalogo dell'installazione con esempi aggiornati.")
+        # Published 0.9.x installers predate the optional endpoint rules. From
+        # 1.0 onwards require both controls in both modules, even at defaults.
+        membership = [name in modules[module].get("parameters", {}) for module in ("cpi", "cpin")
+                      for name in ("log_cpi_exclude_at_lower", "log_cpi_include_at_upper")]
+        if (any(membership) or not self.installation_version.startswith("0.")) and not all(membership):
+            raise ValueError("Impostazioni degli estremi CPI incomplete.")
+        self.report["custom_cpi_bounds"] = all(membership)
         self.report["modules"] = sorted(modules)
         return result
 
@@ -500,7 +507,8 @@ class Suite:
             import installed_models
             import installed_workflows
             self.cases.extend(installed_models.build_cases(self.fixtures, self.generated,
-                                                          revised_prenatal=self.report["revised_prenatal"]))
+                                                          revised_prenatal=self.report["revised_prenatal"],
+                                                          custom_cpi_bounds=self.report["custom_cpi_bounds"]))
             if self.report["revised_prenatal"]:
                 prenatal = self.fixtures / "prenatal_cpi"
                 hashes = installed_models.copy_prenatal_fixtures(self.app / "tests/fixtures/prenatal_cpi", prenatal)

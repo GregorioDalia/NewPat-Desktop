@@ -21,17 +21,37 @@ The trio contains no X or Y sites. For fetal sex, use the [separate maternal exa
 3. Use **Back** and **Continue** beside the step names to move between screens. The controls stay visible as you scroll through the parameters in a desktop window. Review the scientific parameters, sample list, execution settings and destination. Select **Record performance diagnostics** if you need timing and resource measurements. Choose **Start experiment** once. NewPat checks the configuration and runtime and starts the analysis when the checks pass. If a check fails, use the displayed message to correct the problem before trying again.
 4. Open **Activity** to see the current phase, the sample when available, and the elapsed time. Recent activity lists changes as they happen. Expand **Technical log** for detailed messages. The DNA animation shows activity while the engine prepares. When a phase has measurable progress, the percentage refers to that phase. Stopping an analysis can take time while its processes exit.
 
+For **Contamination** from imported counts, select the matching panel and check each [count table](INPUT_VALIDATION.md#file-requirements). Each file must contain `REF` and `ALT`, even when the panel lists both alleles. If NewPat reports a missing column, select a complete table from the original caller.
+
+### Choose bundled panels
+
+In **Input files**, open **Bundled panels**. A named reference fixes the assembly. For a custom FASTA, a pileup or imported tables, select the assembly matching your data. The lists and their population frequencies are available offline for GRCh37 and GRCh38. Choose an **Autosomal cutoff** separately for DNP and SNP. NewPat leaves that choice to you.
+
+| Cutoff | Autosomal loci per marker type | DNP sites with a frequency warning |
+| --- | ---: | ---: |
+| 0.3 | 798 | 45 |
+| 0.5 | 759 | 41 |
+| 0.8 | 602 | 38 |
+
+The cutoff selects a list of loci. Changing it leaves X and Y unchanged. For imported tables, the selected list also fills the relevant panel fields for Contamination and CPI. Confirm that the coordinates in your tables use the same assembly.
+
+For CPI, NewPat pairs the selected list with its frequency table. **DNP frequencies are under review.** On either assembly, the sites counted above have an absolute difference greater than 0.000001 between the sum of the REF and ALT frequencies and 1. This tolerance is used to count warnings only. In **Analysis**, supply another table or explicitly confirm use of the original values. NewPat leaves them unchanged. A different table or a fresh draft requires a new confirmation.
+
+Use **Browse** to replace one file. Replacing the calling panel clears the previously paired bundled frequencies. Select matching frequencies for your custom panel. NewPat keeps custom files when the assembly or cutoff changes, so verify their compatibility. Choose **Use bundled file** beside a field to restore that file.
+
 ### Select fetal sex inputs
 
-To estimate fetal sex from a **maternal cfDNA BAM or CRAM**, add the alignment and its indexed reference, then select **Fetal sex** under **Analysis**. With several samples, choose the maternal sample. Use the selected branch’s autosomal panel. If both SNP and DNP branches are enabled, choose which supplies the autosomal counts. Select a separate X panel and Y panel and choose SNP or DNP independently for each. Use sex-chromosome markers previously validated for specificity. NewPat reports counts and available ratios for all eight combinations. It applies the classification criteria to autosomal DNP, X DNP and Y SNP. The other combinations show **Not classified**.
+To estimate fetal sex from a **maternal cfDNA BAM or CRAM**, add the alignment and its indexed reference, then select **Fetal sex** under **Analysis**. With several samples, choose the maternal sample. Use the selected branch’s autosomal panel. If both SNP and DNP branches are enabled, choose which supplies the autosomal counts. Select separate X and Y panels with markers previously validated for specificity. X follows the autosomal marker type and Y uses SNPs. Switching the autosomal type clears an incompatible X panel.
 
 If you already have counts, choose **Calling tables** under **Input files**. Add each SNP or DNP file under its marker type and give tables from the same maternal cfDNA sample the same sample ID. Under **Analysis**, select **Fetal sex**, choose the maternal sample and assign its tables.
 
-- Choose **Three regional SNP or DNP tables** to assign one maternal table to each of autosomes, X and Y. Each region can use SNP or DNP counts.
+- Choose **Three regional tables** for one maternal table per region. Assign the autosomal table first. X uses the same marker type, and Y requires SNPs.
 - With one DNP table and one SNP table, NewPat takes the autosomal and X loci from the DNP table and the Y loci from the SNP table. Other selected analyses can use the full tables.
 - With separate autosomal and X DNP tables, assign each table to its region. NewPat takes the Y loci from the selected SNP table. If you also select a DNP parentage or contamination analysis and both maternal DNP tables are available to it, choose which one that analysis should use. [Worked examples](../tests/fixtures/fetal_sex/README.md)
 
-**Review** shows the marker used for each region. In **Parameters**, the five classification thresholds are editable only with DNPs on the autosomes and X and SNPs on Y. For other combinations, the fields are disabled and the site filters remain available. If you switch to one of these combinations, NewPat shows the originally loaded thresholds and keeps your edits in the draft. Those edits return when you switch back. Saving a profile uses the values shown.
+**Review** shows the marker used for each region. New analyses support DNP/DNP/SNP and SNP/SNP/SNP in autosomes/X/Y order. Both use the same five editable ratio thresholds. In **Parameters**, check the minimum numbers of informative autosomal sites (30), informative X sites (10) and included Y sites (10). These defaults apply after site filtering and manual exclusions. A retained Y site counts even when it has zero coverage.
+
+If a panel or table is missing, complete the selection or choose **Continue other analyses without fetal sex** when other analyses are selected. No missing region is interpreted as zero coverage. The fetal sex assessment does not change prenatal CPI.
 
 ### Run more experiments
 
@@ -67,9 +87,11 @@ As new results arrive, NewPat keeps the selected sample or family in view, even 
 
 ### Review loci after calling
 
-Open the completed experiment and select **New analysis from calling tables**. Choose prenatal CPI, postnatal CPI, Contamination or Fetal Sex. Assign the required samples and family roles. In **Review**, select **Choose a table and analysis**, then tick the SNPs or DNPs to exclude. You can also start a new experiment with existing count tables.
+For a new experiment with calling and at least one subsequent analysis, select **Review loci after calling** in **Review**. By default the analyses run automatically. With the option selected, NewPat checks the full plan, runs the callers and saves the counts. You can close the application. Open the completed calling experiment in the archive and choose **Review loci and continue**. Check the original family assignments and settings. The second experiment uses the saved tables and requires no new calling. Keep those tables and the other inputs for the selected analyses available.
 
-For a CPI, check the listed families and individuals and confirm **Apply to all tables in this CPI**. NewPat excludes the selected sites from every participating count table that contains them, including the maternal counts used to estimate fetal fraction. For Contamination or Fetal Sex, choose **Apply selection** to filter the chosen input table for that calculation. Check the exclusions in the review screen before starting. NewPat preserves the original tables. To audit a completed selection, open **Settings used** and check the [saved counts and coordinates](RUNS.md#manual-exclusions). A new experiment starts with all loci included. If a selection removes every locus from a required fetal-sex region, NewPat asks you to revise it before starting.
+For an existing run without a pause, open the completed experiment and select **New analysis from calling tables**. Choose prenatal CPI, postnatal CPI, Contamination or Fetal Sex. Assign the required samples and family roles. In **Review**, select **Choose a table and analysis**, then tick the SNPs or DNPs to exclude. You can also start a new experiment with existing count tables.
+
+For a CPI, select the pair or trio and confirm **Apply to this family**. Other families keep their own selections, even if they share a parent. NewPat excludes the selected sites from every participating count table that contains them, including the maternal counts used to estimate fetal fraction. For Contamination or Fetal Sex, choose **Apply selection** to filter the chosen input table for that calculation. Add an optional reason for each exclusion. **Reuse exclusions for this sample** copies a selection only when you choose to do so for the same sample, marker and table contents in this draft. Check the exclusions in the review screen before starting. The short PDF counts each excluded locus once per result. The detailed PDF includes the analysis, family or sample, marker type, coordinates and any reason. NewPat preserves the original tables. To audit a completed selection, open **Settings used** and check the [saved counts and coordinates](RUNS.md#manual-exclusions). A new experiment starts with all loci included. If a selection removes every locus from a required fetal-sex region, NewPat identifies the empty region. Revise the selection or continue the other analyses without this step.
 
 ### Export a PDF report
 
@@ -103,9 +125,13 @@ Select the marker branch and the sample, pair or trio in **Experiments and resul
 | Prenatal CPI | The log₁₀(CPI) at the median fetal read threshold for the selected pair and panel. New results record the full-precision decision value in `Log10_CPI_medianFF` alongside the three-decimal `CPI_medianFF` used in earlier exports. |
 | Postnatal CPI | One CPI and log₁₀(CPI) for the selected trio, with its contributing site count. Open the per-site table to inspect quality filters, genotype combinations and PI values. When no sites qualify, both index fields are unavailable. For a supported estimate, the reference band compares the recorded log₁₀(CPI) with the two saved numeric limits. A value exactly on a limit is marked as such. |
 | Contamination | Mean contamination and number of informative sites for the selected sample. An unavailable estimate is distinct from a measured zero. |
-| Fetal sex | For autosomal DNPs, X DNPs and Y SNPs, the preliminary thresholds can yield female, male or undetermined. Other combinations show **Not classified**. The detailed report includes the available ratios, any thresholds used and the underlying site tables. |
+| Fetal sex | The desktop reports **Not assessable** with the observed and required counts when a minimum is missed. With enough sites, missing or discordant ratios give **Undetermined**. A concordant pattern is preliminary until the fetal fraction percentage check is specified. The site tables, means and ratios remain available. Archives predating the three minima retain the recorded result. |
 
-The results screen and both PDF formats show the same conclusion for each pair or trio. At the default settings a log₁₀(CPI) below −4 gives **PATERNITY EXCLUSION**, a value from −4 through +4 gives **INCONCLUSIVE**, and a value above +4 gives **PATERNITY ATTRIBUTION**. **CPI NOT CALCULABLE** includes the reason when the calculation had no usable result. Custom limits are read from the verified settings saved with that analysis. For an older prenatal summary too close to a limit to classify after rounding, NewPat checks the recorded median threshold and verified curve. If these are unavailable it asks the operator to rerun the analysis.
+The results screen and both PDF formats show the same conclusion for each pair or trio. At the default settings a log₁₀(CPI) below −4 gives **PATERNITY EXCLUSION**, a value from −4 through +4 gives **INCONCLUSIVE**, and a value above +4 gives **PATERNITY ATTRIBUTION**. **CPI NOT CALCULABLE** includes the reason when the calculation had no usable result.
+
+Under **Parameters**, prenatal and postnatal CPI each have two independent options, both off by default. **Exclusion at the lower bound** applies when log₁₀(CPI) equals a negative lower limit. **Attribution at the upper bound** applies when it equals a positive upper limit. Zero remains inconclusive. The reference band uses square brackets for limits included in the inconclusive interval and parentheses for limits outside it. For example, (−4, +4] means that −4 gives exclusion and +4 remains inconclusive. [Command-line settings](USER_GUIDE.md#configure-cpi-interpretation)
+
+NewPat reads the verified settings saved with the analysis. When the archived settings predate both options, NewPat keeps both limits inconclusive. If only one of the two options is recorded, the interpretation is unavailable. For an older prenatal summary too close to a limit to classify after rounding, NewPat checks the recorded median threshold and verified curve. If these cannot resolve the result it asks the operator to rerun the analysis.
 
 If the CPI summary is missing or differs from its archived SHA-256 digest, the case is unavailable for reporting. Older summaries without a recorded digest carry a warning. If the summary is readable but the thresholds in `scientific-settings.json` are missing or cannot be verified, the archive and both PDF formats show the recorded index with a warning and omit the threshold-based interpretation.
 
@@ -121,13 +147,19 @@ Select the pair and panel. Each point represents a minimum fetal read count (`It
 
 Use the separate panels for the index and site counts, or select the combined view. In that view, read log CPI in black on the left axis and site counts on the right. Green shows matching sites and dashed orange shows mismatches. Lines connect consecutive integer thresholds with recorded values. Across pages the plot keeps the same scale.
 
+The vertical red dashed line marks the rounded median fetal read count for the selected pair and panel. The analysis uses the eligible HET sites for this count. The fetal fraction percentage is a separate measurement. The line appears only when the archived threshold matches a row in the verified curve. On a multipage curve, select **Go to median** to reach that row.
+
 Hover over or click a point to see its recorded values. With the keyboard, press **Tab** to focus the plot, use the arrow keys to move between points, **Home** or **End** to reach the ends of the page, and **Esc** to dismiss the details.
+
+Choose **Export HTML chart** and save the file outside the experiment archive. Open it in a browser with JavaScript enabled, even offline. It includes all pages of the selected curve, opens with the three series combined and also allows separate views. NewPat omits sample names, panel labels and local paths. Share the file only with people authorised to see the results. A notice identifies older experiments that lack an integrity receipt.
 
 Interactive files are limited to 20,000 rows and 16 MiB each. The plot and detail table display 1,000 rows per page. For larger files, open the original results table or PDF.
 
 ## Inspect a postnatal trio
 
 Select the trio and panel. The summary records a single postnatal CPI, its base-10 logarithm and the number of contributing loci (`N_sites`). Open the site table to inspect each locus's genotypes, inclusion or exclusion reason and PI contribution. A trio with zero contributing sites has no numerical CPI.
+
+HTML chart export is available for historical postnatal experiments only when the archive contains a recorded threshold curve with both site-count series. Current postnatal analyses produce one index per trio and no threshold curve.
 
 ## Inspect alignments in IGV
 

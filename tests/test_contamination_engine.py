@@ -22,8 +22,8 @@ class ContaminationEngineTests(unittest.TestCase):
         self.panel.write_text("chr1\t100\t101\tAA\tCC\n", encoding="utf-8")
         self.sample = self.inputs / "source.tsv"
         self.sample.write_text(
-            "chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\n"
-            "chr1\t100\t101\t95\t5\t0\n", encoding="utf-8",
+            "chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\n"
+            "chr1\t100\t101\tAA\tCC\t95\t5\t0\n", encoding="utf-8",
         )
         self.work = self.root / "run/work"
         self.output = self.root / "run/output"

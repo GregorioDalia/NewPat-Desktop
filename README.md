@@ -44,14 +44,16 @@ The following input options and results apply to the 1.0 development branch.
 | --- | --- | --- |
 | **DNPcall** | One or more BAM or CRAM alignments, an indexed reference FASTA, and a double nucleotide polymorphism (DNP) panel | Allele counts and genotypes per sample, summary tables and plots |
 | **SNPcall** | A single nucleotide polymorphism (SNP) panel, plus a BAM or CRAM with an indexed FASTA or a pileup with base qualities and read names | Allele counts, genotype likelihoods, genotypes, indel statistics and plots |
-| **Contamination** | SNP or DNP count tables and a matching coordinate panel | Per-site contamination estimates and a summary per sample |
+| **Contamination** | SNP or DNP count tables with `REF` and `ALT` in each file, plus a matching coordinate panel | Per-site contamination estimates and a summary per sample |
 | **Prenatal CPI** | Count tables for maternal cell-free DNA and the alleged father, sample pairings, and population allele frequencies | Fetal fraction and CPI, a curve across read thresholds, and separate contributions from putative heterozygous and optional homozygous fetal sites |
 | **Postnatal CPI** | Mother, alleged father and child count tables, sample trios, and population allele frequencies | One CPI per trio, its base-10 logarithm and a table of included and excluded sites |
-| **Fetal sex** | Maternal cfDNA from one sample, with SNP or DNP markers chosen separately for autosomes, X and Y | Regional counts, available ratios, three site tables and a classification status |
+| **Fetal sex** | Maternal cfDNA from one sample, with DNP or SNP markers on autosomes and X, and SNPs on Y | Regional counts, available ratios, three site tables and a classification status |
 
-For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), start from a maternal alignment and three panels, or assign existing counts to the three regions. A combined autosomal/X DNP table plus a Y SNP table also works. Only DNP on autosomes and X with SNP on Y uses preliminary thresholds to return F, M or Undetermined. The other seven combinations report **Not classified**.
+For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), choose DNP/DNP/SNP or SNP/SNP/SNP for autosomes, X and Y in the desktop wizard. A combined autosomal/X DNP table plus a Y SNP table also works. The desktop checks regional site counts after filtering and reports preliminary ratio patterns. Final classification requires a confirmed fetal fraction percentage rule.
 
-DNPcall and SNPcall can share alignments and feed separate analyses. For parentage, assign each family role explicitly and supply the matching population frequencies. To reuse counts, open the completed experiment and select **New analysis from calling tables**. You can [exclude loci for the new calculation](docs/GUI.md#review-loci-after-calling) while preserving the original tables.
+The desktop includes GRCh37 and GRCh38 panels with matching population frequencies. You can replace individual files. Review the warning before using the bundled DNP frequencies, which are still under evaluation.
+
+DNPcall and SNPcall can share alignments and feed separate analyses. For parentage, assign each family role explicitly and supply the matching population frequencies. Choose **Review loci after calling** to save counts and pause before downstream analyses. To reuse counts, open the completed experiment and select **New analysis from calling tables**. You can [exclude loci for the new calculation](docs/GUI.md#review-loci-after-calling) while preserving the original tables.
 
 ## Run your first experiment
 

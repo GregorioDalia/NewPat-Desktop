@@ -1041,7 +1041,7 @@ class ResultsStore:
         page. Larger curves remain available through the table and original PDF.
         """
         path, descriptor = self._file(run_id, file_id)
-        return self._curve(path, descriptor)
+        return self._curve(path, descriptor, digest=descriptor.get("recorded_sha256"))
 
     def _curve(self, path, descriptor, *, digest=None):
         module = descriptor.get("module")
@@ -1076,6 +1076,9 @@ class ResultsStore:
         if snapshot != _signature(path):
             raise _TableChanged(translation(("La curva è cambiata durante la lettura. Aggiorna la pagina.",
                                               "The curve changed while reading. Refresh the page."), self.language))
+        if digest is None and "median_fetal_reads" in descriptor:
+            # Unverified legacy metadata cannot bind a read threshold to these rows.
+            descriptor = {k: v for k, v in descriptor.items() if k != "median_fetal_reads"}
         return {"file": descriptor,
                 "columns": [column_description(key, language=self.language, headers=columns) for key in columns],
                 "rows": rows, "row_numbers": list(range(len(rows))), "total": len(rows), "matched": len(rows),

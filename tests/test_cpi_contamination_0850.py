@@ -100,18 +100,28 @@ class MarkerAwareAdaptersTests(unittest.TestCase):
                 prepare_contamination(case)
         self.assertFalse(Path(request["work_dir"]).exists())
 
-    def test_contamination_checks_declared_alleles_before_staging_and_keeps_count_only_inputs(self):
-        for marker, site, valid, invalid in (("SNP", "1\t10", "t\tC", "T\tA,C"),
-                                              ("DNP", "1\t10\t11", "at\tTC", "AT\tat")):
+    def test_contamination_requires_both_alleles_before_staging_and_preserves_case(self):
+        for marker, site, valid, invalid in (("SNP", "chr1\t10", "t\tC", "T\tA,C"),
+                                              ("DNP", "chr1\t10\t11", "at\tTC", "AT\tat")):
             source, panel = self.fixture(marker)
             request = {key: source[key] for key in ("schema_version", "samples", "work_dir", "out_dir")}
             request.update(workflow="contamination", panel=str(panel))
             first, second = [Path(item["path"]) for item in request["samples"]]
             columns = "chr\tpos" if marker == "SNP" else "chr\tpos1\tpos2"
             body = f"{columns}\tN_REF\tN_ALT\tN_Other"
-            first.write_text(f"{body}\n{site}\t4\t0\t0\n", encoding="utf-8")
+            ref, alt = valid.split("\t")
+            for fields, bases, missing in (("", "", "ALT, REF"), ("\tREF", "\t" + ref, "ALT"),
+                                          ("\tALT", "\t" + alt, "REF")):
+                first.write_text(f"{body}{fields}\n{site}\t4\t0\t0{bases}\n", encoding="utf-8")
+                with self.subTest(marker=marker, missing=missing), self.assertRaisesRegex(
+                        ValidationError, f"colonne mancanti in MotherM.txt: {missing}$"):
+                    prepare_contamination(request)
+                self.assertFalse(Path(request["work_dir"]).exists() or Path(request["out_dir"]).exists())
+            first.write_text(f"{body}\tREF\tALT\n{site}\t4\t0\t0\t{valid}\n", encoding="utf-8")
+
             def populate(alleles):
                 second.write_text(f"{body}\tREF\tALT\n{site}\t4\t0\t0\t{alleles}\n", encoding="utf-8")
+
             populate(invalid)
             with self.assertRaisesRegex(ValidationError, "FatherF.txt: riga 2, .*ALT"):
                 prepare_contamination(request)

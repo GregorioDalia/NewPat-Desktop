@@ -22,8 +22,9 @@ class ScientificPreflightTests(unittest.TestCase):
         self.table = self.root / "table.tsv"
 
     def counts(self, row="chr1\t10\t11\t95\t5\t0", extra_header="", extra_row=""):
-        self.table.write_text("chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other" + extra_header +
-                              "\n" + row + extra_row + "\n", encoding="utf-8")
+        rows = [line + "\tAA\tGG" + extra_row for line in row.splitlines()]
+        self.table.write_text("chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\tREF\tALT" + extra_header +
+                              "\n" + "\n".join(rows) + "\n", encoding="utf-8")
         return self.table
 
     def test_counts_reject_invalid_values_without_rewriting(self):
@@ -37,7 +38,7 @@ class ScientificPreflightTests(unittest.TestCase):
 
     def test_counts_zero_and_empty_rows_have_valid_no_information_semantics(self):
         require_contamination_input(self.counts("chr1\t10\t11\t0\t0\t0"))
-        self.table.write_text("chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\n", encoding="utf-8")
+        self.table.write_text("chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\n", encoding="utf-8")
         require_contamination_input(self.table)
 
     def test_native_dnp_uncovered_locus_allows_na_total_only_with_zero_primary_counts(self):
@@ -70,7 +71,7 @@ class ScientificPreflightTests(unittest.TestCase):
         self.assertTrue(all(w["row"] == 2 for w in warnings))
 
     def test_cpi_rejects_a_total_that_disagrees_with_counts(self):
-        path = self.counts(extra_header="\tREF\tALT\ttotal_count", extra_row="\tAA\tGG\t101")
+        path = self.counts(extra_header="\ttotal_count", extra_row="\t101")
         original = path.read_bytes()
         with self.assertRaisesRegex(ValidationError, "total_count diverso"):
             require_dnp_input(path)
@@ -124,8 +125,8 @@ class ScientificPreflightTests(unittest.TestCase):
                     self.assertIn(coordinate, warning["message"])
 
     def test_invalid_text_header_and_rows_raise_shared_validation_error(self):
-        cases = [b"\xff\xfeinvalid", b"chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\tN_REF\n",
-                 b"chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\nchr1\t10\t11\t1\n"]
+        cases = [b"\xff\xfeinvalid", b"chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\tN_REF\n",
+                 b"chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\nchr1\t10\t11\t1\n"]
         for content in cases:
             with self.subTest(content=content):
                 self.table.write_bytes(content)

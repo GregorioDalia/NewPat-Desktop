@@ -680,7 +680,7 @@ class Workflows:
         return run_dir
 
     def analyze(self, *, caller: str, analyses: list[str], run_name: str | None = None,
-                **inputs) -> Path:
+                review_draft_sha256: str | None = None, **inputs) -> Path:
         """Run callers and their selected downstream analyses in one experiment."""
         plan, mounts, input_files, mapping, branch_analyses = build_analysis_plan(
             layout=self.layout, caller=caller, analyses=analyses, **inputs)
@@ -698,12 +698,25 @@ class Workflows:
                     "autosomes": {"marker": panels["autosomes"], "path": str(inputs[panels["autosomes"].lower() + "_panel"])},
                     **{role: {"marker": panels[role]["marker"], "path": str(panels[role]["path"])} for role in ("x", "y")},
                 }
+        checkpoint = {}
+        if review_draft_sha256 is not None:
+            # Validate the whole request first. Only the producer steps enter the
+            # engine plan, progress accounting and the caller result inventory.
+            checkpoint["draft_sha256"] = review_draft_sha256
+            for step in plan["steps"]:
+                if step["workflow"] == "fetal-sex" and not sex_tables:
+                    checkpoint["maternal_tables"] = step["inputs"]
+            checkpoint["analyses_by_marker"] = branch_analyses
+            branch_analyses = {marker: [] for marker in branch_analyses}
+            producers = [s for s in plan["steps"] if s["workflow"] in {"dnp-call", "snp-call"}]
+            plan = validate_plan({**plan, "steps": producers})["plan"]
         run_dir = self.layout.new_run_dir("analysis", run_name)
         with self._record_run(
             run_dir, workflow="analysis", inputs=input_files, mounts=mounts,
             bundled_workflow="workflow-plan-all", parameters={
                 "caller": caller, "analyses": analyses,
                 "analyses_by_marker": branch_analyses,
+                **({"calling_review": checkpoint} if checkpoint else {}),
                 **({"fetal_sex": fetal_metadata} if fetal_metadata else {}),
                 "sample_mapping": mapping,
                 "expected_steps": _expected_steps(plan), "plan": plan},

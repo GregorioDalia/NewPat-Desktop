@@ -60,8 +60,8 @@
         19
       ],
       "description": {
-        "it": "File o cartella di tabelle dei conteggi, con selezione ricorsiva .txt.",
-        "en": "File or count-table directory, with recursive .txt selection."
+        "it": "Tabelle dei conteggi con REF e ALT obbligatori. Nelle cartelle NewPat cerca file TXT e TSV anche nelle sottocartelle.",
+        "en": "Count tables must include REF and ALT. NewPat searches directories recursively for TXT and TSV files."
       }
     },
     {
@@ -420,10 +420,10 @@
           },
           {
             "path": "src/newpat_scientific/settings_data.json",
-            "sha256": "e0e3dae6e10ddd3d4bc13406afe1a63dca49c93c16541fef4cbbb0c31fe62c18",
+            "sha256": "243e0e3f211885338d5f874bdef37203678dee37d17271fa8fcca90ac3e33e52",
             "source_lines": [
               1,
-              764
+              812
             ]
           }
         ]
@@ -436,6 +436,10 @@
           "SNP",
           "DNP"
         ],
+        "required_alleles": [
+          "REF",
+          "ALT"
+        ],
         "originals": "unchanged",
         "staging": "byte-preserving copies",
         "output": "new empty directory",
@@ -444,8 +448,8 @@
       "applies_to": "all",
       "origin": "NewPat scientific runtime",
       "description": {
-        "it": "Prima delle copie, NewPat verifica che ogni tabella corrisponda a un individuo distinto. Nei piani con CPI prenatale seleziona il presunto padre di ogni coppia. Con CPI postnatale seleziona madre, presunto padre e figlio di ciascun trio. I piani misti usano l’unione dei campioni selezionati. Senza famiglie CPI si usano i campioni indicati nel ramo.",
-        "en": "Before staging, NewPat checks that each table represents a distinct individual. Plans with prenatal CPI select the alleged father of each pair. With postnatal CPI they select the mother, alleged father and child of each trio. Mixed plans use the union of eligible samples. Without CPI families the branch uses the selected samples."
+        "it": "NewPat richiede REF e ALT direttamente in ciascuna tabella dei conteggi. Prima delle copie verifica che ogni tabella corrisponda a un individuo distinto. Nei piani con CPI prenatale seleziona il presunto padre di ogni coppia. Con CPI postnatale seleziona madre, presunto padre e figlio di ciascun trio. I piani misti usano l’unione dei campioni selezionati. Senza famiglie CPI si usano i campioni indicati nel ramo.",
+        "en": "NewPat requires REF and ALT in each count table. Before staging it checks that each table represents a distinct individual. Plans with prenatal CPI select the alleged father of each pair. With postnatal CPI they select the mother, alleged father and child of each trio. Mixed plans use the union of eligible samples. Without CPI families the branch uses the selected samples."
       },
       "evidence": {
         "path": "src/newpat_scientific/contamination.py",
@@ -457,10 +461,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "8df26d11da706b83266804cac1f88e93e4fe7217a51938931b88d3b99be97832",
+            "sha256": "5d0b17a062294ee36202b786b1d5c71251d8a41ea9f0171ca4a622bc3c8047f8",
             "source_lines": [
               1,
-              454
+              444
             ]
           },
           {
@@ -473,10 +477,10 @@
           },
           {
             "path": "src/newpat/experiments/analysis_plan.py",
-            "sha256": "0312bdfce3838e2d8779b7630afcf429a35904f975cf3d7398f0b84b9b7f7d8d",
+            "sha256": "c2c9cfdfbe7e78ab6a23eccb6329edc2ab615178e325317e7b47f27ca4456100",
             "source_lines": [
-              319,
-              353
+              323,
+              357
             ]
           }
         ]
@@ -558,10 +562,10 @@
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              144,
-              155
+              145,
+              156
             ],
-            "sha256": "04183cb4a28caac826a1ea30ce2459d74dee62b3e2cd1ee010ca1bc0b69a95be"
+            "sha256": "96a7499ed3c1722e1d4cf0c2cdc40b34edde350b4e1a19c85e500c76bc6d46c2"
           },
           {
             "path": "src/newpat/desktop/admission.py",

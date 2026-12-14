@@ -10,6 +10,8 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 from newpat.desktop.report_charts import detail_charts, site_label
 from newpat.desktop.result_fields import FIELDS, MISSING, column_description, read_count
+from newpat_scientific.chromosomes import prefix_alias
+from newpat_scientific.locus_review import exclusion_reasons
 
 
 _PREVIEW_ROWS = 8
@@ -120,7 +122,12 @@ def _result_basis(case, entry, language):
                    "Sugli autosomi e su X si contano le letture non materne, su Y le letture REF e ALT.",
                    "The counts come from the same maternal cell-free DNA sample. The three ratios compare mean "
                    "reads per site on autosomes, X and Y. Autosomal and X counts use non-maternal reads and Y counts use REF and ALT reads.")
-        if measures.get("Fetal_sex") in {"F", "M", "Undetermined"}:
+        if entry["summary"].get("conclusion"):
+            method += t(" Per la valutazione si verificano i minimi di siti informativi sugli autosomi e su X "
+                        "e di siti inclusi su Y dopo i filtri e le esclusioni manuali.",
+                        " Assessment checks the minimum informative autosomal and X sites and included Y sites "
+                        "after filtering and manual exclusions.")
+        elif measures.get("Fetal_sex") in {"F", "M", "Undetermined"}:
             method += t(" Per DNP autosomici, DNP X e SNP Y si applicano le soglie registrate.",
                         " Recorded thresholds apply to autosomal DNPs, X DNPs and Y SNPs.")
         return method
@@ -194,6 +201,14 @@ def _result_basis(case, entry, language):
              "Each site’s contribution uses the observed genotypes and the allele frequencies in the reference population.")
 
 
+def _case_reviews(record, step_id, module, entry):
+    reviews = record.get("locus_reviews", {}).get(step_id, {})
+    if module == "contamination":
+        sample = entry.get("sample_id")
+        return {sample: reviews[sample]} if sample in reviews else {}
+    return reviews
+
+
 def _cases(store, run_id, *, notes=None, record=None):
     if record is None:
         record = store.get_run(run_id)
@@ -245,6 +260,8 @@ def _cases(store, run_id, *, notes=None, record=None):
                 identity.append(source["recorded_sha256"])
             if summary.get("guide_note"):
                 identity.append("unverified_cpi_guides")
+            if applied := _case_reviews(record, step_id, group["module"], entry):
+                identity.append(applied)
             case_id = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
             selection = " · ".join(selection)
             label = " · ".join(str(s) for s in (group["label"], marker, entry.get("family_context_label"), subject, selection) if s)
@@ -279,6 +296,8 @@ def _outcome(entry, module, language, *, concise):
     summary = entry["summary"]
     measures = {m["key"]: m for m in summary["metrics"]}
     if module == "fetal-sex":
+        if verdict := summary.get("conclusion"):
+            return verdict["category"], verdict["title"], verdict["explanation"]
         call = measures["Fetal_sex"]
         if not call["available"]:
             return "nonassessable", t("Risultato non disponibile", "Result unavailable"), t(
@@ -310,8 +329,15 @@ def _outcome(entry, module, language, *, concise):
         if band and not concise:
             lower = _display(band["lower"], {}, language)
             upper = _display(band["upper"], {}, language)
-            explanation += t(f" Intervallo inconclusivo del log₁₀(CPI), estremi inclusi: [{lower}, {upper}].",
-                             f" Inconclusive log₁₀(CPI) range, including both bounds: [{lower}, {upper}].")
+            if band.get("exclude_at_lower") or band.get("include_at_upper"):
+                left = "<" if band["exclude_at_lower"] else "≤"
+                right = "<" if band["include_at_upper"] else "≤"
+                interval = f"{lower} {left} log₁₀(CPI) {right} {upper}"
+                explanation += t(f" L’intervallo inconclusivo è definito da {interval}.",
+                                 f" The inconclusive interval is defined by {interval}.")
+            else:
+                explanation += t(f" Intervallo inconclusivo del log₁₀(CPI), estremi inclusi: [{lower}, {upper}].",
+                                 f" Inconclusive log₁₀(CPI) range, including both bounds: [{lower}, {upper}].")
         return verdict["category"], verdict["title"], explanation
     primary = "mean_contamination" if module == "contamination" else "assigned"
     selected = measures[primary]
@@ -507,6 +533,29 @@ def build_report(store, run_id, case_id, *, detailed=False):
     return _build_selected_report(store, run_id, selected, record, detailed=detailed)
 
 
+def _manual_exclusions(record, case, entry, family):
+    """Only receipt-verified selections for this result, once per family locus."""
+    reviews = _case_reviews(record, case["step_id"], case["module"], entry)
+    if not reviews:
+        return []
+    if case["module"] in {"cpi", "cpin"}:
+        if not family:
+            raise ValueError("Missing family for a reviewed CPI result.")
+        members = [family.get(role) for role in ("mother", "father", "child")]
+    elif case["module"] in {"contamination", "fetal-sex"}:
+        members = reviews  # One sample, possibly across multiple regions.
+    else:
+        return []
+    sites = {}
+    for member in members:
+        for key, reason in exclusion_reasons(reviews.get(member, {})).items():
+            chrom, *positions = key
+            marker = "SNP" if len(positions) == 1 else "DNP"
+            coordinate = f"{chrom}:" + "–".join(map(str, positions))
+            sites.setdefault((prefix_alias(chrom), *positions), [coordinate, marker, reason])
+    return list(sites.values())
+
+
 def _build_selected_report(store, run_id, selected, record, *, detailed):
     lang = store.language
     def t(it, en):
@@ -569,6 +618,11 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
     elif entry.get("native_family") and _public_label(entry["native_family"]) != result["subject"]:
         result["subjects"] = [_pair(t("Identificativo nella tabella", "Identifier in the source table"),
                                     _public_label(entry["native_family"]))]
+    exclusions = _manual_exclusions(record, case, entry, family)
+    if exclusions:
+        count = _pair(t("Loci esclusi manualmente", "Manually excluded loci"), len(exclusions))
+        result["facts"].append(count)
+        metrics["manual_exclusions"] = count
     if not detailed:
         return result
     result["result_basis"] = _result_basis(case, entry, lang)
@@ -595,4 +649,15 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
         result["notes"].append(t("Il dettaglio per sito o per soglia non è disponibile nell’archivio.",
                                  "Site or threshold details are unavailable in the archive."))
     result["charts"] = ([result["chart"]] if result["chart"] else []) + result.get("charts", [])
+    if exclusions:
+        has_reasons = any(reason for _, _, reason in exclusions)
+        scope = t("Famiglia", "Family") if family else t("Campione", "Sample")
+        columns = [t("Coordinate", "Coordinates"), t("Marcatore", "Marker"), scope]
+        if has_reasons:
+            columns.append(t("Motivazione", "Reason"))
+        rows = [[coordinate, marker, result["subject"], *([reason] if has_reasons else [])]
+                for coordinate, marker, reason in exclusions]
+        result.setdefault("tables", [result["table"]] if result["table"] else []).append({
+            "title": t("Esclusioni manuali", "Manual exclusions") + " · " + result["module"],
+            "columns": columns, "rows": rows})
     return result

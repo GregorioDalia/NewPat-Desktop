@@ -48,21 +48,46 @@ Puoi combinare BAM e CRAM nello stesso esperimento. Per i CRAM scegli il FASTA l
 
 Per un nuovo CPI da BAM o CRAM scegli un pannello con soli autosomi da 1 a 22. Per il sesso fetale i pannelli X e Y si indicano separatamente.
 
+### Scegliere i pannelli predefiniti
+
+In **Pannelli predefiniti** puoi usare senza connessione i file per GRCh37 e GRCh38. Se hai scelto un riferimento per nome, NewPat ne usa l’assembly. Con un FASTA personalizzato, un pileup o tabelle importate, indica l’assembly dei dati. Scegli separatamente per DNP e SNP il **Cutoff autosomico**. I valori 0.3, 0.5 e 0.8 selezionano rispettivamente 798, 759 e 602 loci. I pannelli X e Y restano invariati al cambio di cutoff.
+
+Per il CPI, NewPat associa le frequenze al pannello selezionato. **Le frequenze DNP sono in verifica.** Per i tre cutoff, rispettivamente in 45, 41 e 38 siti, la somma delle frequenze REF e ALT differisce da 1 di oltre 0,000001 in entrambe le assembly. La tolleranza serve solo a contare i siti segnalati. In **Analisi** scegli una tabella alternativa o conferma di voler usare i valori originali senza correzioni. Ripeti la conferma se cambi tabella predefinita o apri una nuova bozza.
+
+Puoi sostituire i singoli file. Se cambi il pannello di calling con uno tuo, scegli anche le frequenze corrispondenti. I file personalizzati restano selezionati quando cambi assembly o cutoff. Verificane la compatibilità oppure scegli **Usa il file predefinito** per ripristinare il singolo file.
+
+### Contaminazione da tabelle e interpretazione del CPI
+
+Per **Contaminazione**, scegli il pannello dei siti e controlla che ogni tabella riporti le coordinate, gli alleli `REF` e `ALT` e i conteggi `N_REF`, `N_ALT` e `N_Other`. Se manca una colonna, NewPat indica il file e la colonna da recuperare. Usa la tabella completa prodotta dal programma di calling. Il pannello serve a selezionare i siti.
+
+Per il **CPI prenatale** e il **CPI postnatale**, l’intervallo inconclusivo del log₁₀(CPI) comprende per impostazione predefinita entrambi gli estremi, −4 e +4. In **Parametri** puoi attivare separatamente **Esclusione sul limite inferiore** e **Attribuzione sul limite superiore**. La prima opzione vale se il valore coincide con un limite inferiore negativo, la seconda se coincide con un limite superiore positivo. Con la sola prima opzione e i limiti predefiniti, −4 dà esclusione e +4 resta inconclusivo. Il CPI calcolato rimane invariato.
+
+### Esplorare e condividere il grafico CPI
+
+Nei risultati del **CPI prenatale**, scegli la coppia e il pannello. In **Vista combinata** il nero indica il log₁₀(CPI), il verde i siti concordanti e l’arancione quelli discordanti. La verticale rossa tratteggiata indica la mediana arrotondata delle letture fetali nei siti HET idonei. È un conteggio distinto dalla percentuale di frazione fetale. La linea compare se la soglia è registrata e corrisponde a una riga della curva verificata. Per raggiungerla nei grafici con più pagine, usa **Vai alla mediana**.
+
+Con **Esporta grafico HTML** salva fuori dall’archivio un file interattivo con tutte le pagine della curva. Aprilo anche senza connessione in un browser con JavaScript attivo. Condividilo solo con persone autorizzate a consultare i risultati. Per il **CPI postnatale** l’esportazione è disponibile solo negli esperimenti storici che contengono una curva con entrambi i conteggi. Le nuove analisi producono un unico indice per trio.
+
 ### Sesso fetale
 
-Usa un solo campione di cfDNA materno e scegli separatamente SNP o DNP per gli autosomi (1–22), per X e per Y. La demo del trio contiene soltanto siti autosomici.
+Usa un solo campione di cfDNA materno. Per autosomi (1–22), X e Y sono disponibili due combinazioni, DNP/DNP/SNP e SNP/SNP/SNP. X segue il tipo di marcatore autosomico e Y richiede SNP. La demo del trio contiene soltanto siti autosomici.
 
 - **Da BAM o CRAM.** Seleziona **File BAM, CRAM o pileup**, aggiungi l’allineamento e il riferimento. In **Analisi → Sesso fetale** scegli il campione materno. Se hai attivato entrambi i tipi di marcatori, indica quale usare per gli autosomi. Per X e Y scegli due pannelli distinti con marcatori già verificati per la loro specificità.
-- **Da conteggi esistenti.** Scegli **Tabelle di calling**, aggiungi ogni file una volta e usa lo stesso ID per le tabelle dello stesso campione. In **Analisi → Sesso fetale** scegli **Tre tabelle regionali SNP o DNP** e assegna ogni tabella alla sua regione. Puoi anche usare una tabella DNP che comprenda autosomi e X insieme alla tabella SNP di Y.
+- **Da conteggi esistenti.** Scegli **Tabelle di calling**, aggiungi ogni file una volta e usa lo stesso ID per le tabelle dello stesso campione. In **Analisi → Sesso fetale** scegli **Tre tabelle regionali** e assegna prima gli autosomi, poi X e Y. Puoi anche usare una tabella DNP che comprenda autosomi e X insieme alla tabella SNP di Y.
 
-Controlla le tre scelte nel **Riepilogo**. Con DNP sugli autosomi e su X e SNP su Y, le soglie preliminari consentono gli esiti femminile, maschile o **Indeterminato**. Per le altre sette combinazioni vedrai **Non classificato**. Restano disponibili i conteggi, i rapporti calcolabili e le tre tabelle dei siti. I filtri dei siti rimangono modificabili, mentre le soglie di classificazione sono disattivate.
+In **Parametri** puoi modificare i minimi di siti dopo i filtri e le esclusioni manuali. I valori iniziali sono 30 siti informativi sugli autosomi, 10 informativi su X e 10 inclusi su Y. Su Y contano anche i siti a copertura zero se sono stati mantenuti. Le due combinazioni usano le stesse cinque soglie dei rapporti.
+
+Se un minimo non è raggiunto, il riepilogo dei risultati e il PDF mostrano **Non valutabile** con il conteggio osservato e quello richiesto. Con siti sufficienti ma rapporti mancanti o discordanti, l’esito è **Indeterminato**. Un profilo concordante resta preliminare in attesa della verifica della frazione fetale percentuale. Il CPI prenatale è indipendente da questa stima.
 
 ### Riutilizzare le tabelle ed escludere siti
 
-1. Apri l’esperimento completato e scegli **Nuova analisi dalle tabelle di calling**. Seleziona l’analisi e assegna i campioni ai rispettivi ruoli.
-2. In **Riepilogo → Scegli tabella e analisi**, seleziona i loci da escludere. Per un CPI verifica prima le famiglie coinvolte. **Applica a tutte le tabelle di questo CPI** esclude i siti da ogni tabella partecipante che li contiene, compreso il cfDNA materno per la frazione fetale.
-3. Per Contaminazione e Sesso fetale usa **Applica selezione**. L’esclusione vale per la tabella e il calcolo scelti. Per il sesso fetale mantieni almeno un sito per ogni regione.
-4. Controlla il riepilogo prima di avviare l’esperimento. Gli originali rimangono intatti. Puoi ricontrollare le esclusioni in **Parametri utilizzati**. Con **Ripeti** le tabelle ripartono da tutti i loci.
+Se stai impostando un esperimento con calling e analisi successive, in **Riepilogo** puoi attivare **Rivedi i loci dopo il calling**. NewPat verifica l’intero piano e salva i conteggi. Puoi chiudere il programma e riaprirlo in seguito. Senza questa opzione le analisi proseguono automaticamente.
+
+1. Per riprendere dall’archivio scegli **Rivedi i loci e prosegui**. Ritrovi le famiglie e le impostazioni del primo esperimento. Per riusare i risultati di un altro esperimento scegli **Nuova analisi dalle tabelle di calling**. Seleziona l’analisi e assegna i campioni ai rispettivi ruoli.
+2. In **Riepilogo → Scegli tabella e analisi**, seleziona i loci da escludere. Per un CPI verifica la coppia o il trio. **Applica a questa famiglia** esclude i siti da ogni tabella partecipante che li contiene, compreso il cfDNA materno per la frazione fetale.
+3. Per Contaminazione e Sesso fetale usa **Applica selezione**. L’esclusione vale per la tabella e il calcolo scelti. Se manca una regione o escludi tutti i suoi loci, correggi la selezione oppure scegli **Prosegui con le altre analisi senza il sesso fetale** quando ci sono altre analisi.
+4. Puoi aggiungere una motivazione per ogni esclusione. Se un campione partecipa ad altri calcoli, **Riutilizza le esclusioni dello stesso campione** permette di copiare una selezione nella stessa bozza a parità di marcatore e contenuto della tabella. Verifica e conferma i siti per il nuovo calcolo.
+5. Controlla il riepilogo prima di avviare l’esperimento. Il PDF sintetico conta ogni locus escluso una volta per risultato. Il PDF dettagliato elenca le coordinate, il marcatore, il campione o la famiglia, l’analisi e le eventuali motivazioni. Gli originali rimangono intatti. Puoi ricontrollare le esclusioni in **Parametri utilizzati**. Con **Ripeti** le tabelle ripartono da tutti i loci.
 
 ### Esportare e ripetere un esperimento
 

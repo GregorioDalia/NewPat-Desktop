@@ -11,11 +11,13 @@ from pathlib import Path
 from typing import Any
 
 from newpat.errors import InputValidationError, ValidationError
-from newpat.experiments.analysis_plan import build_analysis_plan
+from newpat.experiments.analysis_plan import build_analysis_plan, family_review_steps
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.tracking import input_stat_snapshot
+from newpat.desktop.calling_review import draft_digest
 from newpat.desktop.igv import LocalIGV
-from newpat.desktop.references import indexed_reference_identity, reference_files
+from newpat.desktop.marker_panels import check_marker_selection
+from newpat.desktop.references import identify_assembly, indexed_reference_identity, reference_files
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences
 from newpat.scientific_options import effective_config, normalize_config
@@ -24,7 +26,8 @@ from newpat_scientific.locus_review import cpi_loci, filter_counts, imported_tab
 from newpat_scientific.panels import read_dnp_list, read_snp_positions
 from newpat_scientific.plan import validate_plan
 
-_DRAFT_FIELDS = {"name", "caller", "samples", "branches", "reference", "resources",
+_DRAFT_FIELDS = {"review_after_calling", "calling_run", "name", "caller", "samples", "branches", "reference", "resources",
+                 "dnp_frequency_acknowledgement",
                  "families", "fetal_sex", "locus_reviews", "locus_review_families", "scientific_settings", "execution", "reference_id", "reference_genome"}
 _RESOURCE_FIELDS = {"panel", "popfreq", "contamination_panel", "cpi_cutoffs", "cpin_panel"}
 _KINDS = {"bam": "samples", "snp-pileup": "pileups", "dnp-table": "dnp_tables",
@@ -89,10 +92,12 @@ class PreparedAnalysis:
                 raise InputValidationError("input_changed", message, filename=filename)
 
 
-def _check_named_reference(entry, inputs, caller, language):
+def _check_named_reference(entry, inputs, caller, language, panel_build=None):
     checker = LocalIGV(None, language=language)
     fasta, fai = Path(entry["fasta"]), Path(entry["index"])
     chromosomes = checker.fasta_index(fasta, fai, expected_sha256=entry["index_sha256"])
+    if panel_build and entry["build"] == "custom":
+        identify_assembly(chromosomes, panel_build, language)
     lengths = {item["name"]: item["length"] for item in chromosomes}
     def panel_targets(marker, path):
         if marker == "DNP":
@@ -205,17 +210,12 @@ def _review_targets(plan, mapping, language):
     origins = {row["sample_id"]: row for row in mapping}
     sample_kinds = {row["id"]: row["kind"] for row in plan["samples"]}
     targets = []
-    for step in plan["steps"]:
+    for step in (unit for batch in plan["steps"] for unit in family_review_steps(batch)):
         workflow, fields = step["workflow"], step["inputs"]
         families = fields.get("pairs", fields.get("trios", []))
         if any("step" in ref for family in families for role, ref in family.items() if role != "id"):
             # Reviewing a whole CPI requires the counts of all participating individuals.
             continue
-        families_by_sample = {}
-        for family in families:
-            for role, ref in family.items():
-                if role != "id":
-                    families_by_sample.setdefault(ref["sample"], []).append(family["id"])
         family_loci = cpi_loci(step)
         for sid in sorted(imported_table_ids(workflow, fields)):
             origin = origins[sid]
@@ -227,7 +227,8 @@ def _review_targets(plan, mapping, language):
                               family_loci=family_loci, language=language)
             targets.append({"step": step["id"], "module": workflow, "sample": sid, "marker": marker,
                             "name": path.name, "biological_id": origin.get("biological_id", sid),
-                            "families": families_by_sample.get(sid, []), "regions": required_regions(step, sid)})
+                            "families": [f["id"] for f in families], "family_scope": families,
+                            "regions": required_regions(step, sid)})
     return targets
 
 
@@ -311,6 +312,8 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
     if draft.get("fetal_sex") is not None:
         inputs["fetal_sex"] = _fetal_inputs(draft["fetal_sex"], language, inputs, registered)
         draft["fetal_sex"]["id"] = inputs["fetal_sex"][0]
+    panel_build = check_marker_selection(inputs, draft.get("reference_genome"),
+                                         draft.get("dnp_frequency_acknowledgement"), language)
     settings = deepcopy(preferences.scientific_settings)
     for module, values in normalize_config(draft.get("scientific_settings", {})).items():
         settings.setdefault(module, {}).update(values)
@@ -330,8 +333,8 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
         draft["reference_genome"] = {"fasta": str(fasta), "index": str(fai), "build": "custom",
                                      **indexed_reference_identity(fasta, fai, gzi=gzi, language=language)}
     reference = draft.get("reference_genome")
-    if reference and reference["build"] in ("grch37", "grch38"):
-        _check_named_reference(reference, inputs, caller, language)
+    if reference and (panel_build or reference["build"] in ("grch37", "grch38")):
+        _check_named_reference(reference, inputs, caller, language, panel_build)
     for step in plan["steps"]:
         step.setdefault("parameters", {})["scientific_settings"] = deepcopy(
             settings.get(step["workflow"], {}))
@@ -357,4 +360,19 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
                                       if language == "it" else "The CPI families have changed. Clear the exclusions and review the loci again.")
     if "reference_genome" in draft:
         preview["reference_genome"] = deepcopy(draft["reference_genome"])
+    if "calling_run" in draft:
+        _text(draft["calling_run"], "Calling", maximum=256)
+    pause = draft.get("review_after_calling", False)
+    if type(pause) is not bool:
+        raise ValidationError("Invalid review option." if language == "en" else "Opzione di revisione non valida.")
+    if pause:
+        deferred = [s for s in preview["steps"] if s["workflow"] not in {"dnp-call", "snp-call"}]
+        if not deferred or len(deferred) == len(preview["steps"]) or draft.get("locus_reviews"):
+            raise ValidationError("Choose calling and a subsequent analysis. Review the loci after calling."
+                                  if language == "en" else
+                                  "Scegli il calling e almeno un’analisi successiva. Rivedi i loci dopo il calling.")
+        inputs["review_draft_sha256"] = draft_digest(normalized_draft)
+        preview["after_review"] = [s["workflow"] for s in deferred]
+        preview["steps"] = [s for s in preview["steps"] if s["workflow"] in {"dnp-call", "snp-call"}]
+        preview["reviewable_tables"] = []
     return PreparedAnalysis(normalized_draft, inputs, layout, settings, execution, preview, evidence, language)

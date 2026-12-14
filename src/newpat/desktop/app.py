@@ -86,6 +86,34 @@ class DesktopApplication:
             shutil.copyfile(path, temporary)
         return {"path": str(destination), "name": destination.name}
 
+    def export_curve(self, params):
+        from .curve_export import curve_html
+
+        store = self.service._results()
+        english = store.language == "en"
+        if set(params) != {"run_id", "file_id"}:
+            raise ValidationError("Invalid chart selection." if english else "Selezione del grafico non valida.")
+        run_id, file_id = params["run_id"], params["file_id"]
+        run = store._run(run_id)
+        store.file_path(run_id, file_id)
+        title = "Save interactive CPI chart" if english else "Salva il grafico CPI interattivo"
+        choice = self.host.save_file(title, f"{PRODUCT_NAME}_CPI_{file_id[:12]}.html",
+                                     [{"name": "HTML", "extensions": ["html"]}])
+        if not choice:
+            return {"cancelled": True}
+        destination = Path(choice).expanduser()
+        if destination.suffix.lower() != ".html" or destination.is_symlink():
+            raise ValidationError("Use an .html filename." if english else "Usa un nome con estensione .html.")
+        destination = destination.resolve()
+        if destination.is_relative_to(run) or destination.is_relative_to(store.root):
+            raise ValidationError("Save the chart outside the experiment archive." if english else
+                                  "Salva il grafico fuori dall’archivio degli esperimenti.")
+        # Re-read the recorded results after the dialog. Never save HTML supplied by the frontend.
+        html = curve_html(store, run_id, file_id)
+        with _export_destination(destination) as temporary:
+            temporary.write_bytes(html.encode("utf-8"))
+        return {"path": str(destination), "name": destination.name}
+
     def export_run(self, params):
         store = self.service._results()
         run_id = params["run_id"]
@@ -319,7 +347,7 @@ class DesktopApplication:
                      "references.download_status": lambda p: self.reference_downloads.call("status", p),
                      "references.download_cancel": lambda p: self.reference_downloads.call("cancel", p),
                      "files.url": self.file_url, "files.open": self.file_url, "files.export": self.export_file,
-                     "runs.export": self.export_run, "igv.prepare": self.prepare_igv,
+                     "runs.export": self.export_run, "curves.export": self.export_curve, "igv.prepare": self.prepare_igv,
                      "reports.cases": self.report_cases, "reports.prepare": self.prepare_report,
                      "reports.save": self.save_report, "reports.igv": self.report_igv,
                      "runs.open_directory": self.open_run_directory,

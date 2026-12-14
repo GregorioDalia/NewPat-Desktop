@@ -87,6 +87,8 @@ After an I/O failure, partially prepared files remain in the run directory for d
 }
 ```
 
+Each sample table must include `chr`, `pos` (SNP) or `pos1` and `pos2` (DNP), `REF`, `ALT`, `N_REF`, `N_ALT` and `N_Other`. The panel selects coordinates. If a table lacks either allele column, `execute` reports the file and missing columns before staging.
+
 The engine validates the panel and tables, copies the tables byte for byte into `work/inputs` and writes the R panel to `work/DNPpanel.txt`. Each staged table retains its original filename stem and uses the `.txt` extension. Unicode and spaces are permitted. Directory separators, control characters and duplicate names (including case-only collisions) are rejected before staging. The client can select individual files or recursively enumerate a directory. The engine request contains the final list of selected files.
 
 ## SNPcall

@@ -58,11 +58,19 @@ SNP processing from BAM or CRAM keeps `work/snp_regions.bed`, `work/pileup.txt` 
 
 ### Fetal sex records
 
-Check the marker choices for autosomes, X and Y in the experiment settings. DNP/DNP/SNP keeps the original summary columns and can return F, M or Undetermined in `Fetal_sex`. The other seven combinations add `Marker_autosomes`, `Marker_x`, `Marker_y` and `Classification_status`. The status is `unqualified_marker_combination`, `Fetal_sex` is `Not classified` and the five classification thresholds are `NA`. Read the available ratios alongside the regional site tables. Distinguish Y sites supplied (`N_Y_sites`), covered (`N_Y_covered_sites`) and used (`N_Y_sites_used`).
+Check the marker choices for autosomes, X and Y in the experiment settings. In the native engine output, DNP/DNP/SNP keeps the original summary columns and can return F, M or Undetermined in `Fetal_sex`. The other seven combinations add `Marker_autosomes`, `Marker_x`, `Marker_y` and `Classification_status`. The status is `unqualified_marker_combination`, `Fetal_sex` is `Not classified` and the five classification thresholds are `NA`. Read the available ratios alongside the regional site tables. Distinguish Y sites supplied (`N_Y_sites`), covered (`N_Y_covered_sites`) and used (`N_Y_sites_used`).
+
+For new DNP/DNP/SNP and SNP/SNP/SNP runs, compare the [desktop result](GUI.md#select-fetal-sex-inputs) and PDF with the saved thresholds in `scientific-settings.json`. Both check `N_A_sites`, `N_X_sites` and `N_Y_sites_used` after exclusions and filtering. A missed minimum gives **Not assessable** with the observed and required counts. With enough sites, missing or discordant ratios give **Undetermined**. A concordant pattern is preliminary pending the fetal fraction percentage check. `MFF_A` measures mean reads per site. The original measurements and native classification stay in the summary table. Experiments predating the three minimum settings retain their recorded interpretation.
+
+### Pause after calling
+
+With **Review loci after calling**, the first experiment stores the producer steps in its plan and the pending analyses under `parameters.calling_review` in `run.json`. The desktop verifies the receipt, the saved draft and the caller output tables on resumption. Keep the experiment in place. **Review loci and continue** opens a second draft with the count tables, family roles and settings. Its `calling_run` identifies the original experiment. Each phase has its own status and outputs.
 
 ### Manual exclusions
 
-For each reviewed step, `output/workflow/workflow-state.json` records `locus_reviews` by table ID. Each entry gives the original and retained row counts (`total` and `retained`), excluded coordinates (`loci`), `source_sha256` and `filtered_sha256`. A DNP coordinate includes both positions. Look at all the participating tables for a CPI. The same locus may be absent from one of them.
+For each reviewed step, `output/workflow/workflow-state.json` records `locus_reviews` by table ID. Each entry gives the original and retained row counts (`total` and `retained`), excluded coordinates (`loci`), `source_sha256` and `filtered_sha256`. A DNP coordinate includes both positions. When present, `reasons` lists the optional explanations in the same order as `loci`.
+
+For a CPI, inspect the tables for the reviewed pair or trio together. A locus may be absent from one table or present in all of them. The PDF summary counts a manually excluded coordinate once per family result. For Contamination and Fetal Sex the count refers to the selected sample. If there are exclusions, the detailed PDF lists their coordinates, marker type, family or sample, and any recorded reasons under the relevant analysis.
 
 [Settings used](GUI.md#review-loci-after-calling) shows verified exclusions on reopening. Keep the installation's data directory with the original experiment. A results ZIP contains no copy of the independent receipt. For a run that requires one, a missing or mismatched receipt prevents verified review and PDF generation. [Archive verification](GUI.md#result-integrity-on-reopening-and-export)
 

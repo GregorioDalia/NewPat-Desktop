@@ -269,7 +269,7 @@ class WorkflowForm:
             "bamlist": "Scegliere un file di testo con un percorso BAM o CRAM per riga, senza intestazione. I percorsi nella lista sono relativi alla cartella della lista stessa, oppure completi.",
             "reference": "Selezionare il file FASTA delle sequenze, per esempio genome.fa, non il suo indice .fai o .gzi. Usare la stessa assembly degli allineamenti e del pannello. L'indice .fai deve trovarsi accanto al FASTA; per FASTA compresso BGZF serve anche .gzi.",
             "pileup": "Scegliere un pileup separato da tabulazioni, senza intestazione, con i nomi delle letture (QNAME) nella settima colonna; e' il formato samtools --output-QNAME.",
-            "inputs": "Scegliere le tabelle dei campioni, una per volta. Colonne richieste: chr, pos (SNP) oppure pos1 e pos2 (DNP), N_REF, N_ALT, N_Other; separatore: tabulazione. La colonna ratio e' facoltativa.",
+            "inputs": "Scegliere le tabelle dei campioni, una per volta. Ogni tabella deve contenere chr, pos (SNP) oppure pos1 e pos2 (DNP), REF, ALT, N_REF, N_ALT e N_Other, separati da tabulazioni. La colonna ratio_REF_ALT è facoltativa.",
             "pairs": "Indicare gli identificativi madre:padre, separando le coppie con una virgola. Esempio: A1:A1,A2:A2. Con i prefissi predefiniti, A1:A1 usa MotherA1.txt e FatherA1.txt.",
             "mother_prefix": "Il nome del file e' prefisso + identificativo materno + .txt. Esempio: Mother + A1 diventa MotherA1.txt. :vuoto elimina il prefisso.",
             "father_prefix": "Il nome del file e' prefisso + identificativo paterno + .txt. Esempio: Father + A1 diventa FatherA1.txt. :vuoto elimina il prefisso.",
@@ -288,7 +288,7 @@ class WorkflowForm:
                 "3": "Scegliere singole tabelle dei campioni oppure una cartella da esaminare. In seguito sarà richiesto il pannello SNP o DNP corrispondente alle tabelle.",
             }[self.choice]
         elif field.key == "input_dir":
-            text = ("Scegliere la cartella delle tabelle dei campioni: saranno cercati file TXT e TSV anche nelle sottocartelle. Sono richieste le colonne chr, pos (SNP) oppure pos1 e pos2 (DNP), N_REF, N_ALT, N_Other; ratio e' facoltativa."
+            text = ("Scegliere la cartella delle tabelle dei campioni. NewPat cerca file TXT e TSV anche nelle sottocartelle. Ogni tabella deve contenere chr, pos (SNP) oppure pos1 e pos2 (DNP), REF, ALT, N_REF, N_ALT e N_Other. La colonna ratio_REF_ALT è facoltativa."
                     if self.choice == "3" else
                     "Scegliere la cartella delle tabelle cfDNA materno e presunto padre. I file devono chiamarsi prefisso + identificativo + .txt, per esempio MotherA1.txt e FatherA1.txt. Coppie e prefissi saranno richiesti nei passaggi successivi.")
         elif field.key == "panel":

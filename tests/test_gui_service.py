@@ -111,6 +111,23 @@ class GuiPlanTests(GuiFixture):
                 path.write_bytes(previous)
         self.assertFalse(self.layout.runs_dir.exists())
 
+    def test_contamination_requires_alleles_in_counts_even_with_a_complete_panel(self):
+        for marker in ("SNP", "DNP"):
+            draft = self.draft("tables", **{marker.lower(): ["contamination"]})
+            table = Path(draft["samples"][1]["path"])
+            rows = [line.split("\t") for line in table.read_text().splitlines()]
+            for missing in (("ALT",), ("REF",), ("ALT", "REF")):
+                keep = [i for i, column in enumerate(rows[0]) if column not in missing]
+                contents = "".join("\t".join(row[i] for i in keep) + "\n" for row in rows)
+                table.write_text(contents, encoding="utf-8")
+                for lang, message in (("it", "colonne mancanti in"), ("en", "missing columns in")):
+                    with self.subTest(marker=marker, lang=lang, missing=missing):
+                        with self.assertRaises(ValidationError) as error:
+                            prepare_analysis(draft, self.layout, Preferences(), language=lang)
+                        self.assertIn(f"{message} {table.name}: {', '.join(missing)}", str(error.exception))
+                        self.assertEqual(table.read_text(), contents)
+                        self.assertFalse(self.layout.runs_dir.exists())
+
     def test_imported_contamination_allele_error_identifies_file_and_row_in_both_languages(self):
         draft = self.draft("tables", snp=["contamination"])
         table = Path(draft["samples"][1]["path"])
@@ -162,6 +179,53 @@ class GuiPlanTests(GuiFixture):
                                                    "source_sha256": page["source_sha256"], "loci": []})
         self.assertFalse(undone["locus_reviews"])
         self.assertFalse(undone["locus_review_families"])
+
+    def test_review_isolated_to_one_pair_or_trio_even_with_shared_relatives(self):
+        service = self.service()
+        draft = self.draft("tables", snp=["cpi", "cpin", "contamination"])
+        for row in draft["samples"]:
+            path = Path(row["path"])
+            text = path.read_text()
+            path.write_text(text + text.splitlines()[1].replace("chr1\t2", "chr1\t3") + "\n")
+        paternal_counts = next(Path(r["path"]).read_text() for r in draft["samples"] if r["id"] == "Father")
+        for other in ("FatherB", "FatherC"):
+            draft["samples"].append({"id": other, "kind": "snp-table",
+                                     "path": str(self.file(other + ".tsv", paternal_counts))})
+            for families in draft["families"].values():
+                families.append({**families[0], "id": families[0]["id"] + other[-1], "father": other})
+        original = {r["path"]: Path(r["path"]).read_bytes() for r in draft["samples"]}
+
+        def review(preview, family, sample, loci, reasons):
+            target, = [t for t in preview["reviewable_tables"] if t["families"] == [family] and t["sample"] == sample]
+            params = dict(preview_id=preview["preview_id"], step=target["step"], sample=sample)
+            page = service.plan_loci(**params)
+            result = service.plan_review_loci(**params, source_sha256=page["source_sha256"], loci=loci, reasons=reasons)
+            return result, target["step"]
+
+        for family, members in (("Prenatal", {"snp_Father", "snp_Plasma"}),
+                                ("Postnatal", {"snp_Father", "snp_Mother", "snp_Child"})):
+            with self.subTest(family=family):
+                initial = service.plan_preview(draft)
+                self.assertEqual(len(initial["steps"]), 3)
+                selected, first = review(initial, family, "snp_Father", [["chr1", 3], ["chr1", 2]], [" low ", ""])
+                self.assertEqual(len(selected["steps"]), 4)  # Two unreviewed families still run together.
+                self.assertEqual(set(selected["locus_reviews"]), {first})
+                self.assertEqual(set(selected["locus_reviews"][first]), members)
+                for table in selected["locus_reviews"][first].values():
+                    self.assertEqual(table["loci"], [["chr1", 2], ["chr1", 3]])
+                    self.assertEqual(table["reasons"], ["", "low"])
+                relative = "snp_Plasma" if family == "Prenatal" else "snp_Mother"
+                updated, _ = review(selected, family, relative, [["chr1", 2]], ["edited"])
+                both, second = review(updated, family + "B", relative, [["chr1", 3]], ["independent"])
+                self.assertEqual(set(both["locus_reviews"]), {first, second})
+                self.assertEqual(both["locus_reviews"][first]["snp_Father"]["reasons"], ["edited"])
+                self.assertEqual(both["locus_reviews"][second]["snp_FatherB"]["reasons"], ["independent"])
+                self.assertEqual(both["locus_reviews"][first][relative]["loci"], [["chr1", 2]])
+                self.assertEqual(both["locus_reviews"][second][relative]["loci"], [["chr1", 3]])
+                reset, _ = review(both, family, relative, [], [])
+                self.assertEqual(reset["locus_reviews"], {second: both["locus_reviews"][second]})
+                self.assertEqual(len(reset["steps"]), 4)
+                self.assertEqual(original, {path: Path(path).read_bytes() for path in original})
 
     def test_cpi_review_pins_a_relative_table_even_when_the_selected_site_is_absent(self):
         service = self.service()
@@ -409,7 +473,8 @@ class GuiServiceTests(GuiFixture):
         self.assertEqual(manager.snapshot.call_args.kwargs["container_options"].memory_mb, 4096)
         bootstrap = service.call("bootstrap")
         self.assertEqual(bootstrap["fetal_classification"], {
-            "markers": {"autosomes": "DNP", "x": "DNP", "y": "SNP"},
+            "combinations": [{"autosomes": "DNP", "x": "DNP", "y": "SNP"},
+                             {"autosomes": "SNP", "x": "SNP", "y": "SNP"}],
             "thresholds": ["a_threshold", "b_female_max", "b_male_min", "c_female_max", "c_male_min"],
         })
         self.assertEqual(bootstrap["execution_minima"]["memory_mb"], 128)

@@ -31,11 +31,16 @@ def imported_table_ids(workflow, inputs):
 
 
 def validate_review(review, marker, *, allow_empty=False):
-    if (not isinstance(review, dict) or set(review) != {"source_sha256", "loci"}
+    if (not isinstance(review, dict) or set(review) - {"reasons"} != {"source_sha256", "loci"}
             or not isinstance(review["source_sha256"], str)
             or not re.fullmatch(r"[a-f0-9]{64}", review["source_sha256"])
             or not isinstance(review["loci"], list) or (not allow_empty and not review["loci"])):
         raise ValidationError("Invalid manual locus selection or count-table fingerprint.")
+    if "reasons" in review:
+        reasons = review["reasons"]
+        if (not isinstance(reasons, list) or len(reasons) != len(review["loci"])
+                or any(not isinstance(s, str) or not s.isprintable() or len(s) > 500 for s in reasons)):
+            raise ValidationError("Provide at most 500 printable characters per exclusion reason.")
     keys = set()
     for locus in review["loci"]:
         if (not isinstance(locus, list) or len(locus) != (2 if marker == "SNP" else 3)
@@ -48,6 +53,17 @@ def validate_review(review, marker, *, allow_empty=False):
     if len(keys) != len(review["loci"]):
         raise ValidationError("Duplicate coordinates in manual locus selection.")
     return keys
+
+
+def exclusion_reasons(review):
+    """Keep each optional explanation bound to its coordinates across edits and sorting."""
+    loci = review.get("loci", [])
+    reasons = review.get("reasons", [""] * len(loci))
+    return {tuple(key): reason.strip() for key, reason in zip(loci, reasons, strict=True)}
+
+
+def _family_key(key):
+    return (prefix_alias(key[0]), *key[1:])
 
 
 def _records(source, path, marker, *, digest, pending=None, resume=None):
@@ -202,32 +218,50 @@ def review_page(path, marker, *, offset=0, limit=100, query="", indexes=None, la
 def cpi_loci(step):
     if step["workflow"] not in {"cpi", "cpin"}:
         return set()
-    return {(prefix_alias(chrom), *pos) for review in step["parameters"].get("locus_reviews", {}).values()
-            for chrom, *pos in review["loci"]}
+    reviews = step["parameters"].get("locus_reviews", {})
+    field = "pairs" if step["workflow"] == "cpi" else "trios"
+    # Keep historical batch receipts readable, but never execute one shared
+    # selection for several families, even if a raw plan bypassed the wizard.
+    if reviews and len(step["inputs"][field]) != 1:
+        raise ValidationError("Manual exclusions require one CPI family per reviewed step.")
+    selected = {}
+    for review in reviews.values():
+        for key, reason in exclusion_reasons(review).items():
+            if selected.setdefault(_family_key(key), reason) != reason:
+                raise ValidationError("Conflicting reasons for the same CPI locus.")
+    return set(selected)
 
 
-def cpi_table_selection(source, marker, previous, added, removed):
+def cpi_table_selection(source, marker, previous, requested_review, previous_review):
     """Match the explicitly chosen CPI coordinates in each individual's original table."""
-    selected = {tuple(key) for key in previous.get("loci", [])}
-    requested = added | removed
+    selected = exclusion_reasons(previous)
+    desired = {_family_key(key): reason for key, reason in exclusion_reasons(requested_review).items()}
+    requested = set(desired) | {_family_key(key) for key in previous_review.get("loci", [])}
     matched = set()
 
     def compare(key, _row):
-        canonical = (prefix_alias(key[0]), *key[1:])
+        canonical = _family_key(key)
         if canonical in requested:
             if canonical in matched:
                 raise ValidationError(f"{source.name}: ambiguous chromosome aliases at {key}.")
             matched.add(canonical)
-            if canonical in added:
-                selected.add(key)
+            if canonical in desired:
+                selected[key] = desired[canonical]
             else:
-                selected.discard(key)
+                selected.pop(key, None)
         return True
 
     info = _scan(source, marker, visit=compare)
     if previous and info["source_sha256"] != previous["source_sha256"]:
         raise ValidationError(f"{source.name}: the count table has changed.")
-    return {"source_sha256": info["source_sha256"], "loci": [list(key) for key in sorted(selected)]}
+    ordered = sorted(selected)
+    reasons = [selected[key] for key in ordered]
+    return {"source_sha256": info["source_sha256"], "loci": [list(key) for key in ordered],
+            **({"reasons": reasons} if any(reasons) else {})}
+
+
+class EmptyFetalRegion(ValidationError):
+    """A reviewed table can no longer support the fetal sex step."""
 
 
 def filter_counts(source: Path, marker, review, *, destination: Path | None = None,
@@ -270,12 +304,14 @@ def filter_counts(source: Path, marker, review, *, destination: Path | None = No
                  "a locus excluded from the CPI is still present in a family member’s selection.")
         if found != wanted:
             fail("alcuni loci selezionati sono assenti.", "some selected loci are absent.")
-        for region in required_regions:
-            if region not in retained_regions:
-                label = {"autosomes": "1–22", "x": "X", "y": "Y"}[region]
-                fail(f"nessun locus disponibile per {label} dopo la selezione.",
-                     f"no loci remain for {label} after selection.")
-        return {**info, "loci": review["loci"]}
+        missing = [region for region in required_regions if region not in retained_regions]
+        if missing:
+            labels = ", ".join({"autosomes": "1–22", "x": "X", "y": "Y"}[r] for r in missing)
+            message = (f"Sesso fetale non valutabile, nessun locus disponibile per {labels} dopo la selezione."
+                       if language == "it" else
+                       f"Fetal sex cannot be assessed, no loci remain for {labels} after selection.")
+            raise EmptyFetalRegion(f"{source.name}: {message}")
+        return {**info, "loci": review["loci"], **({"reasons": review["reasons"]} if "reasons" in review else {})}
     except BaseException:
         if stream is not None:
             destination.unlink(missing_ok=True)

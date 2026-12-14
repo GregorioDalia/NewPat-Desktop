@@ -198,7 +198,8 @@ def prenatal_example_cases(fixture):
     return cases
 
 
-def settings_expected(workflow, minimum, percent, coverage, include_hom_het, include_zero, *, revised_prenatal=True):
+def settings_expected(workflow, minimum, percent, coverage, include_hom_het, include_zero, *,
+                      revised_prenatal=True, custom_cpi_bounds=True):
     """Explicit model defaults; observed settings never define the oracle."""
     if workflow == "contamination":
         return ({"other_fraction_max": .1, "homozygous_ref_min": .9,
@@ -208,6 +209,8 @@ def settings_expected(workflow, minimum, percent, coverage, include_hom_het, inc
             "sample_contamination": "arithmetic mean of retained sites",
             "one_site_sd": "NA", "missing_result": "NA"})
     parameters = dict(COMMON_PARAMETERS)
+    if custom_cpi_bounds:
+        parameters.update(log_cpi_exclude_at_lower=False, log_cpi_include_at_upper=False)
     constants = dict(COMMON_CONSTANTS)
     if workflow == "cpi":
         if revised_prenatal:
@@ -223,9 +226,10 @@ def settings_expected(workflow, minimum, percent, coverage, include_hom_het, inc
     return parameters, constants
 
 
-def check_settings(run, workflow, minimum, percent, coverage, include_hom_het, include_zero, *, revised_prenatal=True):
+def check_settings(run, workflow, minimum, percent, coverage, include_hom_het, include_zero, *,
+                   revised_prenatal=True, custom_cpi_bounds=True):
     parameters, constants = settings_expected(workflow, minimum, percent, coverage, include_hom_het, include_zero,
-                                              revised_prenatal=revised_prenatal)
+                                              revised_prenatal=revised_prenatal, custom_cpi_bounds=custom_cpi_bounds)
     for path in (run / "work/effective-scientific-settings.json", run / "output/scientific-settings.json"):
         record = json.loads(path.read_text(encoding="utf-8-sig"))
         require(record.get("schema_version") == 1 and record.get("workflow") == workflow,
@@ -440,10 +444,10 @@ def check_contamination(output: Path, marker: str, include_zero: bool, families:
 def validate_model(run: Path, *, workflow: str, marker: str, families: int = 1,
                    minimum: int | None = 2, percent: float | None = None, coverage: int | None = None,
                    include_hom_het: bool = True, include_zero: bool = True, mismatch: bool = False,
-                   revised_prenatal: bool = True) -> dict:
+                   revised_prenatal: bool = True, custom_cpi_bounds: bool = True) -> dict:
     output = run / "output"
     check_settings(run, workflow, minimum, percent, coverage, include_hom_het, include_zero,
-                   revised_prenatal=revised_prenatal)
+                   revised_prenatal=revised_prenatal, custom_cpi_bounds=custom_cpi_bounds)
     if workflow == "cpi":
         count = check_cpi(output, marker, minimum, families, mismatch, percent)
     elif workflow == "cpin":
@@ -463,7 +467,7 @@ def validate_case(run: Path, *, inputs: Path, original: dict, **options) -> dict
     return validate_model(run, **options)
 
 
-def build_cases(fixtures: Path, generated: Path, *, revised_prenatal=True) -> list[dict]:
+def build_cases(fixtures: Path, generated: Path, *, revised_prenatal=True, custom_cpi_bounds=True) -> list[dict]:
     """Create analytical and batch cases plus precise input rejections."""
     cases = []
     generated.mkdir(parents=True, exist_ok=True)
@@ -513,7 +517,8 @@ def build_cases(fixtures: Path, generated: Path, *, revised_prenatal=True) -> li
                       "validate": partial(validate_case, inputs=inputs, original=tree_hashes(inputs),
                                           workflow=workflow, marker=marker, families=families,
                                           minimum=minimum, percent=percent, coverage=coverage, include_hom_het=include_hom_het,
-                                          include_zero=include_zero, mismatch=mismatch, revised_prenatal=revised_prenatal),
+                                          include_zero=include_zero, mismatch=mismatch, revised_prenatal=revised_prenatal,
+                                          custom_cpi_bounds=custom_cpi_bounds),
                       **({"compare_group": f"models-{marker.lower()}-{workflow}-batch3"} if families > 1 else {})})
 
     for marker in ("SNP", "DNP"):

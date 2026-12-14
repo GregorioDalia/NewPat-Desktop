@@ -249,7 +249,15 @@ window.NewPatResultCurves = function createResultCurves({
     ).join('') : '';
     const unique = [...new Set(xs)].sort((a, b) => a - b);
     const tickValues = unique.length < 8 ? unique : [unique[0], unique[Math.floor(unique.length / 2)], unique.at(-1)];
-    const ticks = tickValues.map(value =>
+    // Recorded intervals can be much wider than their neighbours. Keep both
+    // endpoints and omit crowded labels without discarding any data points.
+    let previous = -Infinity;
+    const ticks = tickValues.filter((value, index) => {
+      const x = X(value);
+      if (index && index < tickValues.length - 1 && (x - previous < 60 || X(unique.at(-1)) - x < 60)) return false;
+      previous = x;
+      return true;
+    }).map(value =>
       `<text x="${X(value)}" y="${H-bottom+23}" text-anchor="middle">${format(value, 0)}</text>`
     ).join('');
     return grid + rightTicks + ticks;
@@ -309,6 +317,14 @@ window.NewPatResultCurves = function createResultCurves({
     return key === 'N_sites' ? '#536d9c' : '#008A38';
   }
 
+  function medianIndex(table) {
+    // This is the rounded maternal read threshold recorded for this exact
+    // family/panel. Neither a percentage nor the middle row can replace it.
+    const median = table.file?.median_fetal_reads;
+    if (!Number.isSafeInteger(median) || median < 0 || curveDefinition(table)?.xkey !== 'Iteration') return -1;
+    return table.rows.findIndex(row => number(row.Iteration) === median);
+  }
+
   function renderPanel(table, rows, definition, {keys, label, counts = false}, combined) {
     const series = keys.map(key => ({
       key, label: table.columns.find(column => column.key === key)?.label || key,
@@ -316,20 +332,30 @@ window.NewPatResultCurves = function createResultCurves({
     }));
     const points = rows.filter(row => keys.some(key => plotValue(row, key, definition) !== null));
     if (!points.length) return `<h4>${esc(label)}</h4>` + empty(t('curveEmpty'));
-    const axes = panelAxes(points, series, definition, counts, combined);
+    // Keep an iteration on the x axis even if one of its values is NA.
+    const axes = panelAxes(rows, series, definition, counts, combined);
     if (!axes) return notice(t('curveScaleUnavailable'), 'warning');
 
     const id = 'curve-' + (++nextId);
     views.set(id, {table, rows: points, definition});
-    const legend = series.map(item =>
+    let legend = series.map(item =>
       `<span><i style="background:${item.color}"></i>${esc(item.label)}</span>`
     ).join('');
+    let guide = '';
+    if (medianIndex(table) >= 0) {
+      const median = table.file.median_fetal_reads;
+      const x = axes.X(median);
+      const caption = esc(t('medianReadThreshold') + ' · ' + format(median, 0));
+      legend += `<span><i class="median-key"></i>${caption}</span>`;
+      guide = `<line class="curve-median" x1="${x}" x2="${x}" y1="${top}" y2="${H-bottom}">` +
+        `<title>${caption}</title></line>`;
+    }
     const rightLabel = combined
       ? `<text class="curve-right-label" x="${W-17}" y="17" text-anchor="end">${t('siteCounts')}</text>` : '';
     return `<figure class="interactive-curve" data-curve-chart="${id}"><figcaption>${esc(label)}</figcaption>` +
       `<div class="curve-legend">${legend}</div><div class="chart-scroll">` +
       `<svg viewBox="0 0 ${W} ${H}" class="curve-chart" role="group" aria-label="${esc(label + ' · ' + definition.xlabel)}">` +
-      `<title>${esc(label)}</title>` + axisMarkup(axes) + connectors(points, series, definition, axes) +
+      `<title>${esc(label)}</title>` + axisMarkup(axes) + guide + connectors(points, series, definition, axes) +
       pointMarkup(id, points, series, definition, axes) +
       `<text x="17" y="17">${esc(combined ? 'log₁₀(CPI)' : label)}</text>` + rightLabel +
       `<text x="${W/2}" y="${H-8}" text-anchor="middle">${esc(definition.xlabel)}</text></svg></div>` +
@@ -388,19 +414,22 @@ window.NewPatResultCurves = function createResultCurves({
 
   const pageSize = 1000;
 
-  function pager(id, page, total) {
+  function pager(table, page, total) {
     if (total <= pageSize) return '';
+    const {id} = table.file;
     const start = page * pageSize;
     const end = Math.min(start + pageSize, total);
     const range = `${format(start + 1, 0)}–${format(end, 0)} / ${format(total, 0)}`;
     const control = (label, index, disabled) =>
       `<button class="button small" data-action="curve-page" data-id="${esc(id)}" ` +
       `data-page="${index}" ${disabled ? 'disabled' : ''}>${t(label)}</button>`;
+    const target = Math.floor(medianIndex(table) / pageSize);
+    const median = target < 0 ? '' : control('goToMedian', target, target === page);
     return `<div class="pager"><span>${t('curvePageRows')}: ${range}</span><div class="actions">` +
-      control('previous', page - 1, page === 0) + control('next', page + 1, end === total) + '</div></div>';
+      median + control('previous', page - 1, page === 0) + control('next', page + 1, end === total) + '</div></div>';
   }
 
-  function renderCurve(table, modes, pages) {
+  function renderCurve(table, modes, pages, standalone = false) {
     if (table.error) return notice(table.error, 'warning');
     const {id, cutoff} = table.file;
     const mode = modes[id] || 'separate';
@@ -412,10 +441,14 @@ window.NewPatResultCurves = function createResultCurves({
       rows: table.rows.slice(offset, offset + pageSize),
       row_numbers: table.row_numbers?.slice(offset, offset + pageSize),
     };
+    const chart = viewOptions(table, mode) + pager(table, page, total) + curveChart(shown, mode);
+    if (standalone) return chart;
     const title = t('curves') + (cutoff ? ' · ' + esc(cutoff) : '');
+    const exportHtml = total && !table.has_more && curveDefinition(table)?.combinedCounts.length === 2
+      ? button(t('exportCurveHtml'), 'export-curve', {id}, 'small', 'download') : '';
     return `<section class="section-gap"><div class="section-title"><h3>${title}</h3>` +
-      button(t('download'), 'export-file', {id}, 'small', 'download') + '</div>' +
-      viewOptions(table, mode) + pager(id, page, total) + curveChart(shown, mode) +
+      '<div class="actions">' + exportHtml + button(t('download'), 'export-file', {id}, 'small', 'download') +
+      '</div></div>' + chart +
       `<details class="disclosure"><summary>${t('details')}</summary><div class="details-body">` +
       tableView(shown, {compact: true, all: true}) + button(t('open'), 'open-file', {id}, 'small', 'arrow') +
       '</div></details></section>';

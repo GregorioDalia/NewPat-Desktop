@@ -428,3 +428,24 @@ def test_regional_import_preserves_table_types_through_standalone_and_registered
     next(row for row in restored["samples"] if row["path"] == str(sources["y"]))["kind"] = "snp-table"
     with pytest.raises(ValidationError, match="registered once for the maternal sample"):
         prepare_analysis(restored, layout, language="en")
+
+
+@pytest.mark.parametrize(("combined", "role", "region"), [
+    (False, "autosomes", "1–22"), (False, "x", "X"), (False, "y", "Y"), (True, "autosomes", "1–22, X"),
+])
+def test_review_warns_about_empty_regions_and_keeps_previous_preview(tmp_path, combined, role, region):
+    layout = ProjectLayout(ROOT, tmp_path, tmp_path / "inputs", tmp_path / "runs", ROOT / "compose.yaml")
+    service = GuiService(layout, preferences_store=PreferencesStore(tmp_path / "prefs.json"))
+    draft = maternal_draft(tmp_path / "combined.txt" if combined else None)
+    preview = service.plan_preview(draft)
+    target = next(item for item in preview["reviewable_tables"] if role in item["regions"])
+    ids = preview["preview_id"], target["step"], target["sample"]
+    page = service.plan_loci(*ids)
+    loci = [row["locus"] for row in page["rows"]]
+    result = service.plan_review_loci(*ids, page["source_sha256"], loci)
+    assert set(result) == {"fetal_region_excluded"}
+    assert region in result["fetal_region_excluded"]
+    assert service.plan_loci(*ids)["rows"] == page["rows"]
+    assert "locus_reviews" not in draft
+    valid = service.plan_review_loci(*ids, page["source_sha256"], loci[:1])
+    assert valid["locus_reviews"][target["step"]][target["sample"]]["loci"] == loci[:1]

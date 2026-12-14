@@ -5,6 +5,7 @@ import pytest
 
 from newpat.desktop.analysis_report import build_report, report_case_options, report_cases
 from newpat.desktop.results import ResultsStore
+from newpat.experiments.result_receipts import receipt_database, record_receipt
 from test_gui_results import artifact, make_run, table, validation, write_json
 
 
@@ -35,6 +36,66 @@ def test_contamination_separates_missing_and_zero_and_refuses_reordered_case(tmp
     table(path, headers, list(reversed(rows)))
     with pytest.raises(ValueError, match="Refresh the list"):
         build_report(store, "example", second["id"])
+
+
+def test_archived_exclusions_are_counted_once_and_details_are_scoped_to_the_result(tmp_path):
+    from test_workflow_five_modules import plan_for
+    from newpat_scientific.plan import validate_plan
+
+    root = tmp_path / "runs"
+    run = make_run(root, "analysis")
+    metadata = json.loads((run / "run.json").read_bytes())
+    metadata.update(result_receipt=1, run_id="reviewed-run")
+    source = plan_for("SNP", called=False)
+    source["steps"].pop(1)
+    source["steps"][-1]["id"] = "snp_cpin_Family"
+    del source["presentation"]
+    plan = validate_plan(source)["plan"]
+    metadata["parameters"] = {"plan": plan,
+        "expected_steps": [{"id": s["id"], "workflow": s["workflow"]} for s in plan["steps"]],
+        "sample_mapping": [{"sample_id": s["id"], "original_path": s["id"] + ".tsv", "container_path": s["path"]}
+                           for s in plan["samples"]]}
+    write_json(run / "run.json", metadata)
+    workflow_root = run / "output/workflow"
+    summary = "steps/contamination/output/contamination_summary.txt"
+    table(workflow_root / summary, ["individuo", "informative_sites", "mean_contamination", "sd_contamination"],
+          [["mother", 2, "0.01", 0], ["father", 2, 0, 0]])
+    tables = []
+    for role in ("mother", "father"):
+        relative = f"steps/contamination/output/contamination_{role}.txt"
+        table(workflow_root / relative, ["chr", "pos", "contamination"], [["chr1", 1, 0], ["chr1", 2, 0]])
+        tables.append(artifact(workflow_root, relative, sample=role, native_name=role))
+    cpin = "steps/snp_cpin_Family/output/Summary_Postnatal_CPI.txt"
+    table(workflow_root / cpin, ["Trio", "Marker_type", "CPI", "Log10_CPI", "N_sites",
+                                 "Matching_sites", "Mismatching_sites", "Mismatch_probability"],
+          [["native-trio", "SNP", "8", "0.903089986991944", "3", "3", "0", "0.001"]])
+    audit = {"source_sha256": "a" * 64, "filtered_sha256": "b" * 64, "total": 3, "retained": 2}
+    trio = {"trio": "trio_family", "native_trio": "native-trio",
+            **{role: {"sample": role} for role in ("mother", "father", "child")}}
+    state = {"schema_version": 1, "interface": "workflow-plan-execution-v2", "status": "succeeded", "steps": [
+        {"id": "contamination", "workflow": "contamination", "status": "succeeded",
+         "locus_reviews": {"mother": {**audit, "loci": [["chr1", 10]], "reasons": ["Low coverage"]}},
+         "artifacts": {"summary": artifact(workflow_root, summary), "tables": tables}},
+        {"id": "snp_cpin_Family", "workflow": "cpin", "status": "succeeded",
+         "locus_reviews": {sid: {**audit, "loci": [["1" if sid == "father" else "chr1", 15]]}
+                           for sid in ("mother", "father", "child")},
+         "artifacts": {"summary": artifact(workflow_root, cpin), "cpin-trios": [trio]}}]}
+    write_json(workflow_root / "workflow-state.json", state)
+    record_receipt(receipt_database(tmp_path), run, metadata)
+    store = ResultsStore(root, language="en", data_dir=tmp_path)
+    first, second, family = report_cases(store, "example")
+    count = {"label": "Manually excluded loci", "value": "1"}
+    short = build_report(store, "example", first["id"])
+    assert count in short["facts"] and "Low coverage" not in json.dumps(short)
+    report = build_report(store, "example", first["id"], detailed=True)
+    assert report["tables"][-1]["columns"] == ["Coordinates", "Marker", "Sample", "Reason"]
+    assert report["tables"][-1]["rows"] == [["chr1:10", "SNP", report["subject"], "Low coverage"]]
+    other = build_report(store, "example", second["id"], detailed=True)
+    assert count not in other["facts"] and "Low coverage" not in json.dumps(other)
+    reviewed = build_report(store, "example", family["id"], detailed=True)
+    assert count in reviewed["facts"] and count in reviewed["metrics"]
+    assert reviewed["tables"][-1]["columns"] == ["Coordinates", "Marker", "Family"]
+    assert reviewed["tables"][-1]["rows"] == [["chr1:15", "SNP", "trio_family"]]
 
 
 def test_prenatal_case_has_its_own_guides_and_curve(tmp_path):
@@ -308,6 +369,80 @@ def test_prenatal_desktop_and_both_reports_share_full_precision_verdict(tmp_path
     case, = report_cases(store, "example")
     for detailed in (False, True):
         assert build_report(store, "example", case["id"], detailed=detailed)["headline"] == classification
+
+
+@pytest.mark.parametrize("module", ["cpi", "cpin"])
+@pytest.mark.parametrize("lang", ["it", "en"])
+@pytest.mark.parametrize("exclude,include", [(False, False), (True, False), (False, True), (True, True)])
+def test_each_verified_cpi_bound_has_independent_membership_in_desktop_and_reports(tmp_path, module, lang, exclude, include):
+    run = make_run(tmp_path, module)
+    settings = "output/scientific-settings.json"
+    parameters = {"log_cpi_lower": -3, "log_cpi_upper": 2,
+                  "log_cpi_exclude_at_lower": exclude, "log_cpi_include_at_upper": include}
+    write_json(run / settings, {"schema_version": 1, "workflow": module, "parameters": parameters})
+    values = ("-3", "-2.9999", "1.9999", "2")
+    if module == "cpi":
+        summary = "output/Summary_FetalFraction_CPI.csv"
+        table(run / summary, ["Pair", "N_sites_mother", "N_sites_father", "CPI_medianFF", "Log10_CPI_medianFF"],
+              [[f"pair{i}", 2, 1, round(float(value), 3), value] for i, value in enumerate(values)])
+    else:
+        summary = "output/Summary_Postnatal_CPI.txt"
+        table(run / summary, ["Trio", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
+              [[f"trio{i}", 10 ** float(value), value, 2, 0.001] for i, value in enumerate(values)])
+    validation(run, module, {"summary": artifact(run, summary), "settings": artifact(run, settings)})
+    store = ResultsStore(tmp_path, language=lang)
+    entries = store.overview("example")["modules"][0]["entries"]
+    expected = ["unfavorable" if exclude else "inconclusive", "inconclusive", "inconclusive",
+                "favorable" if include else "inconclusive"]
+    for entry, case, category in zip(entries, report_cases(store, "example"), expected, strict=True):
+        assert entry["summary"]["conclusion"]["category"] == category
+        short = build_report(store, "example", case["id"])
+        detail = build_report(store, "example", case["id"], detailed=True)
+        assert short["outcome_category"] == detail["outcome_category"] == category
+        assert short["headline"] == detail["headline"] == entry["summary"]["conclusion"]["title"]
+        if exclude or include:
+            left, right = ("<" if exclude else "≤"), ("<" if include else "≤")
+            assert f"-3 {left} log₁₀(CPI) {right} 2" in detail["explanation"]
+        else:
+            assert "[-3, 2]" in detail["explanation"]
+
+
+@pytest.mark.parametrize("lower,upper,estimate", [(2, 3, 2), (-3, -2, -2), (0, 3, 0), (-3, 0, 0)])
+def test_exact_cpi_bounds_cannot_reverse_evidence_or_classify_zero(tmp_path, lower, upper, estimate):
+    run = make_run(tmp_path, "cpin")
+    settings, summary = "output/scientific-settings.json", "output/Summary_Postnatal_CPI.txt"
+    parameters = {"log_cpi_lower": lower, "log_cpi_upper": upper,
+                  "log_cpi_exclude_at_lower": True, "log_cpi_include_at_upper": True}
+    write_json(run / settings, {"schema_version": 1, "workflow": "cpin", "parameters": parameters})
+    table(run / summary, ["Trio", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
+          [["family", 10 ** estimate, estimate, 2, 0.001]])
+    validation(run, "cpin", {"summary": artifact(run, summary), "settings": artifact(run, settings)})
+    store = ResultsStore(tmp_path, language="en")
+    outcome = store.overview("example")["modules"][0]["entries"][0]["summary"]
+    assert outcome["conclusion"]["category"] == "inconclusive"
+    assert outcome["guide_band"]["exclude_at_lower"] is (lower < 0)
+    assert outcome["guide_band"]["include_at_upper"] is (upper > 0)
+
+
+@pytest.mark.parametrize("flags", [
+    {"log_cpi_exclude_at_lower": True},
+    {"log_cpi_include_at_upper": False},
+    {"log_cpi_exclude_at_lower": 0, "log_cpi_include_at_upper": True},
+    {"log_cpi_exclude_at_lower": False, "log_cpi_include_at_upper": "false"},
+])
+def test_incomplete_or_mistyped_cpi_policy_blocks_classification(tmp_path, flags):
+    run = make_run(tmp_path, "cpin")
+    settings, summary = "output/scientific-settings.json", "output/Summary_Postnatal_CPI.txt"
+    write_json(run / settings, {"schema_version": 1, "workflow": "cpin",
+                                "parameters": {"log_cpi_lower": -4, "log_cpi_upper": 4, **flags}})
+    table(run / summary, ["Trio", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
+          [["family", 10000, 4, 2, 0.001]])
+    validation(run, "cpin", {"summary": artifact(run, summary), "settings": artifact(run, settings)})
+    store = ResultsStore(tmp_path, language="en")
+    summary = store.overview("example")["modules"][0]["entries"][0]["summary"]
+    assert summary["guide_band"] is None
+    assert summary["conclusion"]["category"] == "nonassessable"
+    assert "failed verification" in summary["guide_note"]
 
 
 @pytest.mark.parametrize(("median_log", "category"), [

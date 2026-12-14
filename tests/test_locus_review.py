@@ -21,8 +21,10 @@ def test_overlapping_dnp_review_keeps_bytes_original_and_cursor_independent(tmp_
     assert page["rows"][0]["locus"] == ["chr1", 11, 12]
     search = review_page(source, "DNP", query="chr1:10")
     assert search["matched"] == 1 and search["source_sha256"] == page["source_sha256"]
-    selection = {"source_sha256": page["source_sha256"], "loci": [search["rows"][0]["locus"]]}
+    selection = {"source_sha256": page["source_sha256"], "loci": [search["rows"][0]["locus"]],
+                 "reasons": ["Verifica in IGV"]}
     audit = filter_counts(source, "DNP", selection, destination=dest)
+    assert audit["loci"] == selection["loci"] and audit["reasons"] == selection["reasons"]
     assert dest.read_bytes() == header + second
     assert (audit["retained"], audit["filtered_sha256"]) == (1, hashlib.sha256(header + second).hexdigest())
     assert source.read_bytes() == original
@@ -64,6 +66,23 @@ def test_review_preserves_whole_quoted_tsv_records_and_rejects_malformed_text(tm
 def test_invalid_selections_are_rejected(loci):
     with pytest.raises(ValidationError):
         validate_review({"source_sha256": "a" * 64, "loci": loci}, "SNP")
+
+
+@pytest.mark.parametrize("reasons", [None, "text", [], ["a", "b"], [True], ["x" * 501], ["one\ntwo"]])
+def test_invalid_or_misaligned_reasons_are_rejected(reasons):
+    with pytest.raises(ValidationError, match="reason"):
+        validate_review({"source_sha256": "a" * 64, "loci": [["1", 1]], "reasons": reasons}, "SNP")
+
+
+def test_cpi_rejects_conflicting_reasons_across_chromosome_aliases():
+    step = {"workflow": "cpin", "inputs": {"trios": [{"id": "one"}]}, "parameters": {"locus_reviews": {
+        "mother": {"loci": [["1", 10]], "reasons": ["one"]},
+        "father": {"loci": [["chr1", 10]], "reasons": ["two"]}}}}
+    with pytest.raises(ValidationError, match="Conflicting"):
+        locus_review.cpi_loci(step)
+    step["inputs"]["trios"].append({"id": "two"})
+    with pytest.raises(ValidationError, match="one CPI family"):
+        locus_review.cpi_loci(step)
 
 
 @pytest.mark.parametrize("whitespace", [False, True])

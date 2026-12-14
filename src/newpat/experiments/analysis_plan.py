@@ -46,6 +46,7 @@ def validate_families(entries, roles: tuple[str, ...], branch_samples: Collectio
     """Check explicit IDs and consistent role assignments within one analysis."""
     ids = set()
     assignments = {}
+    combinations = set()
     for entry in entries:
         if not isinstance(entry, (tuple, list)) or len(entry) != len(roles) + 1:
             raise ValidationError("Ruoli familiari incompleti.")
@@ -58,6 +59,9 @@ def validate_families(entries, roles: tuple[str, ...], branch_samples: Collectio
                 raise ValidationError(f"{identifier}: campione {member} non disponibile nel ramo {marker}.")
         if len(set(members)) != len(members):
             raise ValidationError(f"{identifier}: i ruoli della stessa famiglia richiedono campioni distinti.")
+        if tuple(members) in combinations:
+            raise ValidationError(f"{identifier}: famiglia duplicata nel ramo {marker}.")
+        combinations.add(tuple(members))
         for role, member in zip(roles, members):
             if member in assignments and assignments[member] != role:
                 raise ValidationError(f"{member}: ruoli biologici incompatibili fra famiglie della stessa analisi.")
@@ -441,10 +445,40 @@ def _append_maternal_steps(steps, inputs, maternal_bam, sex_tables, fetal_panels
         steps.append(inputs.maternal_tables_step(sex_tables, project_regions))
 
 
+def family_review_steps(step):
+    """Expose a separate review target for each pair or trio in a CPI batch."""
+    field = "pairs" if step["workflow"] == "cpi" else "trios"
+    families = step["inputs"].get(field, [])
+    if len(families) < 2:
+        return [step]
+    return [{**step, "id": f"{step['id']}_{family['id']}",
+             "inputs": {**step["inputs"], field: [family]}, "parameters": dict(step["parameters"])}
+            for family in families]
+
+
 def _apply_reviews(steps, locus_reviews, language):
     if locus_reviews is None:
         return
-    if not isinstance(locus_reviews, dict) or set(locus_reviews) - {step["id"] for step in steps}:
+    if not isinstance(locus_reviews, dict):
+        raise ValidationError("Selezione dei loci non valida." if language == "it" else "Invalid locus selection.")
+    # The engine filters a private copy for one step. Isolate reviewed families
+    # even if they share a sample. Leave the other families in a single batch.
+    scoped = []
+    for step in steps:
+        units = family_review_steps(step)
+        if len(units) == 1 or not any(unit["id"] in locus_reviews for unit in units):
+            scoped.append(step)
+            continue
+        untouched = [unit for unit in units if unit["id"] not in locus_reviews]
+        if len(untouched) > 1:
+            field = "pairs" if step["workflow"] == "cpi" else "trios"
+            step["inputs"][field] = [unit["inputs"][field][0] for unit in untouched]
+            scoped.append(step)
+            units = [unit for unit in units if unit["id"] in locus_reviews]
+        scoped.extend(units)
+    steps[:] = scoped
+    eligible = {step["id"] for step in steps if len(step["inputs"].get("pairs", step["inputs"].get("trios", []))) <= 1}
+    if set(locus_reviews) - eligible:
         raise ValidationError("Una selezione di loci appartiene a un’analisi rimossa. Rivedi le esclusioni."
                               if language == "it" else "A locus selection belongs to a removed analysis. Review the exclusions.")
     for step in steps:

@@ -342,8 +342,8 @@ class EnginePackageTests(unittest.TestCase):
         panel = inputs / "panel.txt"
         panel.write_text("pos2\tchr\tpos1\n101\tchr1\t100\n", encoding="utf-8")
         sample = inputs / "sample.tsv"
-        sample.write_text("chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\n"
-                          "chr1\t100\t101\t95\t5\t0\n", encoding="utf-8")
+        sample.write_text("chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\n"
+                          "chr1\t100\t101\tAA\tCC\t95\t5\t0\n", encoding="utf-8")
         results = self.root / "results"
         (results / "work").mkdir(parents=True)
         (results / "output").mkdir()
@@ -568,8 +568,8 @@ class EnginePackageTests(unittest.TestCase):
         panel = inputs / "panel.tsv"
         panel.write_text("chr\tpos1\tpos2\nchr1\t100\t101\n", encoding="utf-8")
         sample = inputs / "sample.tsv"
-        sample.write_text("chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\n"
-                          "chr1\t100\t101\t95\t5\t0\n", encoding="utf-8")
+        sample.write_text("chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\n"
+                          "chr1\t100\t101\tAA\tCC\t95\t5\t0\n", encoding="utf-8")
         plan = {
             "schema_version": 1,
             "samples": [{"id": "sample_a", "kind": "dnp-table", "path": str(sample)}],

@@ -49,6 +49,7 @@ class FixturePicker:
 
     def __init__(self):
         self.paths: list[Path] = []
+        self.curve_path: Path | None = None
         self.report_path: Path | None = None
         self.report_saves = 0
 
@@ -59,6 +60,8 @@ class FixturePicker:
         return self.paths[0] if self.paths else None
 
     def save_file(self, _title, _name, _filters):
+        if _name.lower().endswith(".html"):
+            return self.curve_path
         assert _name.lower().endswith(".pdf"), _name
         self.report_saves += 1
         return self.report_path
@@ -101,9 +104,11 @@ def prepare_cpi_fixtures(layout):
                 ["Iteration", "InfSites_mother", "InfSites_father", "CPI", "log_CPI", "Mismatch", "NotMismatch", "Cutoff"],
                 [["2", "10", "9", "0.0007525631256789", "-3.123456789012345", "1", "8", "ALL"],
                  ["3", "9", "8", "1", "0", "0", "8", "ALL"],
-                 ["4", "8", "7", "NA", "NA", "1", "6", "ALL"]])
+                 ["4", "8", "7", "4", "0.602059991327962", "1", "6", "ALL"],
+                 ["5", "3", "0", "NA", "NA", "0", "0", "ALL"]])
             artifacts = {"cpi-pairs": [{"pair": "M:F", "native_pair": native,
-                "mother": {"sample": "M"}, "father": {"sample": "F"}, "curves": [{**curve, "cutoff": None}]}]}
+                "mother": {"sample": "M"}, "father": {"sample": "F"},
+                "curves": [{**curve, "cutoff": None, "prenatal_support": {"median_fetal_reads": 4}}]}]}
         else:
             summary = write_table("output/Summary_Postnatal_CPI.txt", [
                 "Trio", "Marker_type", "N_sites", "N_hom_hom", "N_hom_het", "N_het_hom", "N_het_het",
@@ -423,6 +428,35 @@ def verify_long_report_identifiers(page, model, check):
               "Summary explains abbreviations and all words stay within the right page margin")
 
 
+def verify_chart_export(page, browser, picker, directory, check):
+    """Reopen the saved chart in an offline context with no desktop session."""
+    picker.curve_path = directory / "shared-chart.html"
+    with page.expect_response(lambda response: response.request.method == "POST"
+                              and response.request.post_data_json.get("method") == "curves.export") as exported:
+        page.locator('.results-body [data-action="export-curve"]').click()
+    check(exported.value.ok and picker.curve_path.is_file(), "Native HTML export saves the selected CPI chart")
+    shared = browser.new_page(offline=True)
+    requests, errors = [], []
+    shared.on("request", lambda request: requests.append(request.url))
+    shared.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        shared.goto(picker.curve_path.as_uri())
+        series = shared.locator('[data-curve-series]').evaluate_all(
+            "nodes => [...new Set(nodes.map(node => node.dataset.curveSeries))]")
+        check(shared.locator('.interactive-curve').count() == 1 and shared.locator('.curve-median').count() == 1
+              and set(series) == {"log_CPI", "Mismatch", "NotMismatch"},
+              "Offline HTML opens with the three recorded series and the prenatal median")
+        shared.locator('.curve-point').first.focus()
+        shared.keyboard.press('ArrowRight')
+        check(shared.locator('.curve-tooltip [data-curve-value="log_CPI"]').inner_text() == "0",
+              "Offline HTML keyboard inspection preserves the original value")
+        shared.locator('[data-action="curve-mode"][data-mode="separate"]').click()
+        check(shared.locator('.curve-median').count() == 2 and requests == [picker.curve_path.as_uri()] and not errors,
+              "Offline HTML switches views with both median guides and no external requests or errors")
+    finally:
+        shared.close()
+
+
 def verify_result_reports(page, picker, directory, evidence, check):
     """Exercise both formats through the Results view, real RPC and a native-dialog fixture."""
     page.locator('[data-action="choose-report"]').click()
@@ -564,16 +598,16 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         page.locator('[data-action="add-samples"]').click()
         page.locator(f'[data-sample="{index}"]').fill(sample_id)
 
-    regional = {"autosomes": directory / "Maternal-autosomal-SNP.tsv", "x": split_files["x"],
-                "y": directory / "Maternal-Y-DNP.tsv"}
-    regional["autosomes"].write_text(split_files["y"].read_text().replace("chrY", "chr1"))
-    regional["y"].write_text(split_files["x"].read_text().replace("chrX", "chrY"))
+    regional = {role: directory / f"Maternal-{chrom}-SNP.tsv"
+                for role, chrom in (("autosomes", "autosomal"), ("x", "X"), ("y", "Y"))}
+    for role, chrom in (("autosomes", "chr1"), ("x", "chrX"), ("y", "chrY")):
+        regional[role].write_text(split_files["y"].read_text().replace("chrY", chrom))
     for mode, paths in (("regional", regional), ("combined", {"dnp": combined, "y": split_files["y"]}),
                         ("separate", split_files)):
         page.locator('nav [data-view="new"]').click()
         page.locator("#source").select_option("tables")
         for role, path in paths.items():
-            snp = role == ("autosomes" if mode == "regional" else "y")
+            snp = mode == "regional" or role == "y"
             register_table("snp-table" if snp else "dnp-table", path, "Maternal")
         picker.paths = []
         page.locator("#experiment-name").fill("Maternal cfDNA")
@@ -596,16 +630,12 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
               "Maternal role assignment reuses the files already registered under Inputs")
         page.locator('[role="tab"][data-index="2"]').click()
         thresholds = ("a_threshold", "b_female_max", "b_male_min", "c_female_max", "c_male_min")
-        inactive = mode == "regional"  # This example uses SNP / DNP / DNP.
-        check(all(page.locator(f'[data-parameter="fetal-sex|{key}|draft"]').is_disabled() == inactive
-                  for key in thresholds), f"The five decision thresholds reflect the {mode} marker combination")
-        if inactive:
-            help_text = page.locator("#fetal-thresholds-help")
-            check(help_text.is_visible() and "Soglie non applicate" in help_text.inner_text()
-                  and page.locator('[data-parameter="fetal-sex|b_female_max|draft"]').get_attribute(
-                      "aria-describedby") == "fetal-thresholds-help",
-                  "Inactive thresholds explain the classification criteria in the wizard")
-        edited = "max_other_fraction" if inactive else "b_female_max"
+        check(all(page.locator(f'[data-parameter="fetal-sex|{key}|draft"]').is_enabled() for key in thresholds),
+              f"The five decision thresholds can be edited in {mode} mode")
+        minima = {"min_autosomal_sites": "30", "min_x_sites": "10", "min_y_sites": "10"}
+        check(all(page.locator(f'[data-parameter="fetal-sex|{key}|draft"]').input_value() == default
+                  for key, default in minima.items()), f"The three editable site minima default to 30/10/10 in {mode} mode")
+        edited = "b_female_max"
         page.locator(f'[data-parameter="fetal-sex|{edited}|draft"]').fill("0.05")
         page.locator('[role="tab"][data-index="3"]').click()
         page.locator('[data-action="validate-plan"]').click()
@@ -619,10 +649,10 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
               and len(preview["samples"]) == len(paths),
               f"Registered {mode} tables reach one fetal-sex step with the edited {edited} value")
         if mode == "regional":
-            check(preview["steps"][0]["parameters"]["region_markers"] == {"autosomes": "SNP", "x": "DNP", "y": "DNP"},
-                  "The regional import preserves SNP autosomes and DNP X and Y in the validated plan")
+            check(preview["steps"][0]["parameters"]["region_markers"] == {"autosomes": "SNP", "x": "SNP", "y": "SNP"},
+                  "The regional import preserves all three SNP assignments in the validated plan")
             page.locator('[data-action="review-tables"]').click()
-            page.get_by_role("button", name=re.compile("Maternal-Y-DNP")).click()
+            page.get_by_role("button", name=re.compile("Maternal-Y-SNP")).click()
             rows = page.locator("[data-locus-index]")
             rows.first.wait_for()
             for box in rows.all():
@@ -632,20 +662,22 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
             check(not probe.evaluate("NewPatApp.state.draft.locus_reviews"),
                   "An empty Y panel cannot replace a zero-coverage measurement or commit an invalid draft")
             rows.last.uncheck()
+            page.locator('[data-locus-reason="0"]').fill("Prova")
             removed = rows.count() - 1
             page.locator('[data-action="apply-loci"]').click()
             probe.wait("Boolean(NewPatApp.state.draft.locus_reviews)")
             checked = probe.evaluate("NewPatApp.state.preview.steps[0].parameters.locus_reviews")
             check(sum(len(choice["loci"]) for choice in checked.values()) == removed
+                  and next(iter(checked.values()))["reasons"][0] == "Prova"
                   and page.locator('[role="dialog"]').count() == 0,
-                  "The real desktop confirms the DNP coordinates actually excluded from fetal sex")
+                  "The desktop confirms the SNP exclusions and their reason for fetal sex")
             page.locator('[data-action="clear-locus-reviews"]').click()
             check(not probe.evaluate("NewPatApp.state.draft.locus_reviews"),
                   "Clearing exclusions restores the ordinary draft")
             page.locator('[role="tab"][data-index="1"]').click()
             page.locator("#fetal-table-layout").select_option("combined")
-            check(not probe.evaluate("NewPatApp.state.draft.fetal_sex.y"),
-                  "Changing to the historical combination clears an incompatible DNP Y assignment")
+            check(probe.evaluate("NewPatApp.state.draft.fetal_sex.y") == str(regional["y"]),
+                  "Changing to the historical combination retains a compatible SNP Y assignment")
 
     page.locator('[role="tab"][data-index="0"]').click()
     father_files = {"autosomes": inputs / "Male_fetus_autosomes.txt", "y": inputs / "Male_fetus_Y.txt"}
@@ -1103,6 +1135,11 @@ def run_verification(report_path, executable):
                 check(page.locator('.interactive-curve').count() == 1,
                       "Prenatal CPI combined view overlays the three recorded series")
                 combined_chart = page.locator('.interactive-curve').first
+                check(combined_chart.locator('.curve-median').evaluate("""line =>
+                    getComputedStyle(line).stroke === 'rgb(193, 36, 40)' &&
+                    line.getAttribute('x1') === line.getAttribute('x2') &&
+                    line.getAttribute('x1') === document.querySelector('[data-curve-point="2"] .curve-dot').getAttribute('cx')
+                """), "The red prenatal guide marks the recorded median read count, independent of fetal percentage")
                 check(combined_chart.locator('.curve-right-label').text_content().strip() == "Conteggi dei siti",
                       "Prenatal CPI combined view explicitly labels its site-count axis")
                 series_keys = probe.evaluate("[...new Set([...document.querySelectorAll('.interactive-curve [data-curve-series]')].map(node=>node.dataset.curveSeries))].sort()")
@@ -1151,6 +1188,7 @@ def run_verification(report_path, executable):
                 chart_image = report_path.parent / "cpi-interactive-curve.png"
                 page.screenshot(path=str(chart_image), full_page=True)
                 evidence["screenshots"].append(chart_image.name)
+                verify_chart_export(page, browser, picker, directory, check)
 
                 page.locator('[data-action="navigate"][data-view="archive"]').click()
                 page.locator('[data-action="open-run"][data-id="cpin-scalar-ui-fixture"]').click()
@@ -1171,8 +1209,8 @@ def run_verification(report_path, executable):
                 check(panel.locator('[data-band="at_upper"]').is_visible(),
                       "Postnatal log index equals the recorded upper guide for this experiment")
                 check(site_rows.count() == 2 and site_rows.first.get_by_role("cell", name="Ammissibile", exact=True).is_visible()
-                      and page.locator('.interactive-curve').count() == 0,
-                      "New postnatal output displays the eligible and excluded sites without a threshold curve")
+                      and page.locator('.interactive-curve, [data-action="export-curve"]').count() == 0,
+                      "New postnatal output displays sites without a threshold curve or chart export")
                 check(probe.evaluate("NewPatApp.state.table.rows.map(r=>r.Status)") == ["eligible", "quality_filter"],
                       "Displayed site audit preserves the included site and exclusion reason")
                 scalar_image = report_path.parent / "postnatal-trio-scalar.png"

@@ -35,7 +35,7 @@ class WizardTests(unittest.TestCase):
         self.panel = self.file('DNP.txt', 'chr1\t2\t3\tAC\tGT\n')
         self.snp_panel = self.file('SNP.txt', 'pos\tref\talt\nchr1:2\tC\tG\n')
         self.pileup = self.file('pileup.txt', 'chr1\t2\tC\t1\t.\tI\tread1\n')
-        self.table = self.file('counts.tsv', 'chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\nchr1\t1\t2\t5\t0\t0\n')
+        self.table = self.file('counts.tsv', 'chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\nchr1\t1\t2\tAC\tGT\t5\t0\t0\n')
         self.samples = self.root / 'samples'
         self.samples.mkdir()
         self.popfreq = self.file('pop.tsv', 'chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\nchr1\t1\t2\t0.5\t0.5\n')

@@ -13,19 +13,9 @@ import shlex
 from newpat_scientific.errors import ValidationError
 
 
-DNP_OUTPUT_COLUMNS = {
-    "chr",
-    "pos1",
-    "pos2",
-    "REF",
-    "ALT",
-    "N_REF",
-    "N_ALT",
-    "N_Other",
-    "total_count",
-}
-
-CONTAMINATION_COLUMNS = {"chr", "pos1", "pos2", "N_REF", "N_ALT", "N_Other"}
+_ALLELIC_COUNTS = {"REF", "ALT", "N_REF", "N_ALT", "N_Other"}
+CONTAMINATION_COLUMNS = {"chr", "pos1", "pos2"} | _ALLELIC_COUNTS
+DNP_OUTPUT_COLUMNS = CONTAMINATION_COLUMNS | {"total_count"}
 POPFREQ_COLUMNS = {"chr", "pos1", "pos2", "Ref_f.pop", "Alt_f.pop"}
 
 
@@ -183,7 +173,10 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
     marker_type = detected
     allele_length = 1 if marker_type == "SNP" else 2
     coordinates = {"chr", "pos"} if marker_type == "SNP" else {"chr", "pos1", "pos2"}
-    required = coordinates | {"N_REF", "N_ALT", "N_Other"} | ({"REF", "ALT", "total_count"} if cpi else set())
+    # A panel selects sites and cannot establish which alleles a table counted.
+    required = coordinates | _ALLELIC_COUNTS
+    if cpi:
+        required.add("total_count")
     module = "CPI" if cpi else "contamination"
     context = f"Invalid {module} input" if language == "en" else f"Input {module} non compatibile"
     for number, row in table_rows(path, required, context, whitespace=cpi, language=language):
@@ -213,19 +206,16 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
                         f"{path.name}: riga {number}, total_count diverso da N_REF + N_ALT + N_Other.")
                 warnings.append(_warning(path, number, "input.total_count_mismatch",
                     "total_count differs from N_REF + N_ALT + N_Other; supplied values are preserved."))
-        # Contamination also accepts count-only tables. Validate any declared
-        # allele without inferring an absent one from the counts or the panel.
         for name in ("REF", "ALT"):
-            if name in row:
-                allele = row[name]
-                if len(allele) != allele_length or any(base not in "ACGTacgt" for base in allele):
-                    size_it, size_en = ("una base", "one base") if allele_length == 1 else ("due basi", "two bases")
-                    raise ValidationError(
-                        f"{path.name}: row {number}, invalid {name} for {marker_type}. "
-                        f"Enter one allele with {size_en} (A/C/G/T)." if language == "en" else
-                        f"{path.name}: riga {number}, {name} non valido per marcatori {marker_type}. "
-                        f"Indicare un solo allele di {size_it} (A/C/G/T).")
-        if "REF" in row and "ALT" in row and row["REF"].upper() == row["ALT"].upper():
+            allele = row[name]
+            if len(allele) != allele_length or any(base not in "ACGTacgt" for base in allele):
+                size_it, size_en = ("una base", "one base") if allele_length == 1 else ("due basi", "two bases")
+                raise ValidationError(
+                    f"{path.name}: row {number}, invalid {name} for {marker_type}. "
+                    f"Enter one allele with {size_en} (A/C/G/T)." if language == "en" else
+                    f"{path.name}: riga {number}, {name} non valido per marcatori {marker_type}. "
+                    f"Indicare un solo allele di {size_it} (A/C/G/T).")
+        if row["REF"].upper() == row["ALT"].upper():
             raise ValidationError(f"{path.name}: row {number}, REF and ALT must be distinct." if language == "en" else
                                   f"{path.name}: riga {number}, REF e ALT devono essere distinti.")
         if "ratio_REF_ALT" in row:

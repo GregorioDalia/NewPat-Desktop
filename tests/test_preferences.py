@@ -90,6 +90,21 @@ class PreferencesTests(unittest.TestCase):
         self.assertEqual(loaded["execution"]["max_workers"], 3)
         self.assertNotIn("performance_diagnostics", loaded["execution"])
 
+    def test_saved_cpi_profiles_keep_endpoint_choices_independent_and_fill_legacy_defaults(self):
+        overrides = {"cpi": {"log_cpi_exclude_at_lower": True}, "cpin": {"log_cpi_include_at_upper": True}}
+        profiles = {"custom": {"scientific_settings": overrides, "execution": {}},
+                    "legacy": {"scientific_settings": {"cpi": {"log_cpi_lower": -3}}, "execution": {}}}
+        self.store.save(Preferences(scientific_settings=overrides, parameter_profiles=profiles))
+        loaded = PreferencesStore(self.store.path).load()
+        self.assertEqual(loaded.scientific_settings, overrides)
+        for module in ("cpi", "cpin"):
+            custom = loaded.parameter_profiles["custom"]["scientific_settings"][module]
+            legacy = loaded.parameter_profiles["legacy"]["scientific_settings"][module]
+            self.assertIs(custom["log_cpi_exclude_at_lower"], module == "cpi")
+            self.assertIs(custom["log_cpi_include_at_upper"], module == "cpin")
+            self.assertIs(legacy["log_cpi_exclude_at_lower"], False)
+            self.assertIs(legacy["log_cpi_include_at_upper"], False)
+
     def test_invalid_profile_cannot_replace_a_valid_snapshot(self):
         profile = {"scientific_settings": {}, "execution": {}}
         saved = self.store.save(Preferences(parameter_profiles={"A": profile}, default_profile="A"))

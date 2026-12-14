@@ -21,7 +21,10 @@ from newpat.errors import DesktopMessageError, ValidationError
 from newpat.experiments.options import ExecutionOptions, MAX_CPUS, MAX_MEMORY_MIB, MAX_WORKERS, MIN_MEMORY_MIB
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.tracking import read_run_metadata
+from newpat.desktop.calling_review import resume_calling_review
+from newpat.desktop.fetal_interpretation import RATIO_COMBINATIONS
 from newpat.desktop.jobs import JobManager
+from newpat.desktop.marker_panels import marker_catalog
 from newpat.desktop.plan import prepare_analysis
 from newpat.desktop.result_tables import PageIndexCache
 from newpat.paths import ProjectLayout
@@ -29,7 +32,7 @@ from newpat.preferences import Preferences, PreferencesStore
 from newpat.resources import ResourceManager, fixed_execution_budget
 from newpat.scientific_options import effective_config, normalize_config
 from newpat_scientific.catalog import load_catalog
-from newpat_scientific.fetal_sex import CLASSIFICATION_THRESHOLDS, QUALIFIED_MARKERS
+from newpat_scientific.fetal_sex import CLASSIFICATION_THRESHOLDS
 from newpat_scientific.settings import describe_settings
 
 
@@ -84,6 +87,7 @@ class GuiService:
             "jobs.list": self.jobs.list, "jobs.get": self.jobs.get, "jobs.logs": self.jobs.logs,
             "jobs.cancel": self.jobs.cancel, "jobs.active": self.jobs.active, "jobs.remove": self.job_remove,
             "jobs.result_id": self.job_result_id, "close_status": self.jobs.active, "run.reuse": self.run_reuse,
+            "run.review_calling": self.review_calling,
             "run.prepare": self.run_prepare, "runs.remove": self.run_remove,
             "run.igv": self.run_igv,
             "resources.get": self.resources_get, "resources.preview": self.resources_preview,
@@ -109,8 +113,9 @@ class GuiService:
         layout = Preferences.from_dict(preferences).effective_layout(self.base_layout)
         return {"version": __version__, "settings": {"schema_version": 1, "workflows": describe_settings()},
                 "catalog": load_catalog(), "preferences": preferences,
+                "marker_panels": marker_catalog(),
                 "scientific_settings": effective_config(preferences["scientific_settings"]),
-                "fetal_classification": {"markers": dict(QUALIFIED_MARKERS),
+                "fetal_classification": {"combinations": [dict(m) for m in RATIO_COMBINATIONS],
                                          "thresholds": list(CLASSIFICATION_THRESHOLDS)},
                 "layout": {"data_dir": str(layout.data_dir), "runs_dir": str(layout.runs_dir),
                            "project_dir": str(layout.project_dir)},
@@ -194,6 +199,15 @@ class GuiService:
         language = self.ui_get()["language"]
         prepared = prepare_analysis(draft, preferences.effective_layout(self.base_layout), preferences,
                                     language=language, reference_catalog=self.reference_catalog(language))
+        if parent := prepared.draft.get("calling_run"):
+            # A user can close and reopen the review repeatedly. Check the original
+            # receipt again before accepting a new snapshot of the count tables.
+            prior = self.review_calling(parent)
+            sources = {(s["kind"], s["path"]) for s in prior["samples"]}
+            if any((s["kind"], s["path"]) not in sources for s in prepared.draft["samples"]):
+                raise ValidationError("To add other files, start a new analysis from calling tables."
+                                      if language == "en" else
+                                      "Per aggiungere altri file avvia una nuova analisi dalle tabelle di calling.")
         token = uuid.uuid4().hex
         with self._lock:
             self._plans[token] = prepared
@@ -221,26 +235,28 @@ class GuiService:
         return review_page(paths[sample], target["marker"], offset=offset, limit=limit, query=query,
                            indexes=self._locus_indexes, language=prepared.language)
 
-    def plan_review_loci(self, preview_id: str, step: str, sample: str, source_sha256: str, loci: list):
-        from newpat_scientific.chromosomes import prefix_alias
-        from newpat_scientific.locus_review import cpi_table_selection, validate_review
+    def plan_review_loci(self, preview_id: str, step: str, sample: str, source_sha256: str, loci: list,
+                         reasons: list | None = None):
+        from newpat_scientific.locus_review import EmptyFetalRegion, cpi_table_selection, validate_review
         prepared, target, paths = self._review_target(preview_id, step, sample)
         draft = deepcopy(prepared.draft)
         reviews = draft.setdefault("locus_reviews", {}).setdefault(step, {})
         proposed = {"source_sha256": source_sha256, "loci": loci}
+        if reasons is not None:
+            proposed["reasons"] = reasons
         selected = validate_review(proposed, target["marker"], allow_empty=True)
+        if reasons is not None:
+            if any(reason.strip() for reason in reasons):
+                proposed["reasons"] = [s.strip() for s in reasons]
+            else:
+                proposed.pop("reasons")
         if target["module"] in {"cpi", "cpin"}:
-            def coordinates(keys):
-                return {(prefix_alias(chrom), *pos) for chrom, *pos in keys}
-
-            previous = coordinates(reviews.get(sample, {}).get("loci", []))
-            requested = coordinates(selected)
+            previous = reviews.get(sample, {})
             for table in prepared.preview["reviewable_tables"]:
                 if table["step"] != step:
                     continue
                 sid = table["sample"]
-                matching = cpi_table_selection(paths[sid], table["marker"], reviews.get(sid, {}),
-                                               requested - previous, previous - requested)
+                matching = cpi_table_selection(paths[sid], table["marker"], reviews.get(sid, {}), proposed, previous)
                 if sid == sample and (matching["source_sha256"] != source_sha256
                                       or {tuple(key) for key in matching["loci"]} != selected):
                     raise ValidationError("La selezione non corrisponde alla tabella visualizzata." if prepared.language == "it"
@@ -248,8 +264,7 @@ class GuiService:
                 reviews[sid] = matching  # Pin even tables in which the site was absent.
             family_scopes = draft.setdefault("locus_review_families", {})
             if any(r["loci"] for r in reviews.values()):
-                fields = next(s["inputs"] for s in prepared.preview["steps"] if s["id"] == step)
-                family_scopes[step] = fields.get("pairs", fields.get("trios"))
+                family_scopes[step] = target["family_scope"]
             else:
                 reviews.clear()
                 family_scopes.pop(step, None)
@@ -263,7 +278,11 @@ class GuiService:
             del draft["locus_reviews"][step]
         if not draft["locus_reviews"]:
             del draft["locus_reviews"]
-        return {**self.plan_preview(draft), "locus_reviews": draft.get("locus_reviews", {}),
+        try:
+            preview = self.plan_preview(draft)
+        except EmptyFetalRegion as exc:
+            return {"fetal_region_excluded": str(exc)}
+        return {**preview, "locus_reviews": draft.get("locus_reviews", {}),
                 "locus_review_families": draft.get("locus_review_families", {})}
 
     def analysis_start(self, preview_id: str) -> dict:
@@ -288,6 +307,9 @@ class GuiService:
             return admission["requested_options"]
         return metadata.get("execution_options", {})
 
+    def review_calling(self, run_id: str) -> dict:
+        return resume_calling_review(self._results(), run_id, self.ui_get()["language"])
+
     def run_reuse(self, run_id: str) -> dict:
         run = self._results().get_run(run_id)
         draft = run.get("draft")
@@ -298,6 +320,7 @@ class GuiService:
             draft = deepcopy(draft)
             draft.pop("locus_reviews", None)  # A new analysis starts with the original tables.
             draft.pop("locus_review_families", None)
+            draft.pop("calling_run", None)
             if "scientific_settings" in draft:
                 draft["scientific_settings"] = normalize_config(draft["scientific_settings"])
             draft["name"] = self._derived_name(draft.get("name", run_id))
@@ -468,6 +491,9 @@ class GuiService:
         successful = {step["id"] for step in run.get("steps", [])
                       if step.get("status") == "succeeded" and step.get("module") in {"dnp-call", "snp-call"}}
         successful -= self._sex_chromosome_callers(parameters.get("plan", {}))
+        regional = parameters.get("calling_review", {}).get("maternal_tables", {})
+        if "autosomes" in regional:
+            successful -= {regional[role]["step"] for role in ("x", "y")}
         samples = {}
         for entry, path in store.caller_count_tables(run_id, successful, mapping):
             marker = entry["marker"]

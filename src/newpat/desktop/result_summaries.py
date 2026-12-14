@@ -8,6 +8,7 @@ from itertools import islice
 import math
 from pathlib import Path
 
+from newpat.desktop.fetal_interpretation import fetal_settings, interpret_fetal
 from newpat.desktop.result_fields import (
     FIELDS, MISSING, MODULE_LABELS, column_description, display_metric, marker_types,
     prenatal_support_fields, read_count, summary_metric, translation,
@@ -21,6 +22,14 @@ _SUMMARIES = {
     "cpi": ("Summary_FetalFraction_CPI.csv", "prenatal_cpi"),
     "cpin": ("Summary_Postnatal_CPI.txt", "postnatal_cpi"),
 }
+
+
+@dataclass(frozen=True)
+class _CpiGuides:
+    lower: Decimal
+    upper: Decimal
+    exclude_at_lower: bool
+    include_at_upper: bool
 
 
 def _cpi_guides(run, descriptor, workflow, language):
@@ -41,11 +50,16 @@ def _cpi_guides(run, descriptor, workflow, language):
                          expected_sha256=descriptor["recorded_sha256"])
         if (type(settings.get("schema_version")) is int and settings["schema_version"] == 1
                 and settings.get("workflow") == workflow):
-            values = [settings["parameters"][name] for name in ("log_cpi_lower", "log_cpi_upper")]
-            if all(type(value) in (int, Decimal) for value in values):
+            params = settings["parameters"]
+            values = [params[name] for name in ("log_cpi_lower", "log_cpi_upper")]
+            # Older archives always kept both bounds inconclusive. A partially
+            # recorded policy cannot safely be interpreted as a legacy record.
+            keys = ("log_cpi_exclude_at_lower", "log_cpi_include_at_upper")
+            flags = [params[name] for name in keys] if any(name in params for name in keys) else [False, False]
+            if all(type(value) in (int, Decimal) for value in values) and all(type(flag) is bool for flag in flags):
                 lower, upper = map(Decimal, values)
                 if lower.is_finite() and upper.is_finite() and lower < upper:
-                    return (lower, upper), None
+                    return _CpiGuides(lower, upper, *flags), None
     except (OSError, ValueError, KeyError, TypeError, InvalidOperation):
         pass
     return None, translation((
@@ -108,14 +122,14 @@ def _cpi_result(row, workflow, marker, guides, guide_note, language, *, summary_
     if guides is None or None in counts:
         return result("nonassessable", unavailable, t("L’archivio non fornisce le soglie o il numero di siti necessari alla classificazione.",
                                                       "The archive lacks the thresholds or site counts required for classification."))
-    lower, upper = guides
-    if prenatal and log_key == "CPI_medianFF" and any(abs(estimate - limit) <= Decimal("0.0005") for limit in guides):
+    lower, upper = guides.lower, guides.upper
+    if prenatal and log_key == "CPI_medianFF" and any(abs(estimate - limit) <= Decimal("0.0005") for limit in (lower, upper)):
         # A previous release published only three decimal places in the summary.
         exact = _archived_median_log(run, curve, language)
         # Legacy write.table() serialized curve doubles to 15 significant digits.
         # A printed value on a bound is not evidence that the underlying double was equal.
         if (exact is None or abs(exact - estimate) > Decimal("0.0005")
-                or any(abs(exact - limit) <= Decimal(5).scaleb(exact.adjusted() - 15) for limit in guides)):
+                or any(abs(exact - limit) <= Decimal(5).scaleb(exact.adjusted() - 15) for limit in (lower, upper))):
             reason = t("Il valore archiviato è arrotondato a tre decimali. I dati conservati non distinguono con sufficiente precisione il risultato dal limite. Per classificarlo occorre rieseguire l’analisi.",
                        "The archived value is rounded to three decimal places. The available precision cannot resolve the result at the threshold. Rerun the analysis to classify it.")
             return result("nonassessable", unavailable, reason, note=reason)
@@ -124,11 +138,15 @@ def _cpi_result(row, workflow, marker, guides, guide_note, language, *, summary_
                 "between" if estimate < upper else "at_upper" if estimate == upper else "above")
     band = {"position": position, "lower": str(lower), "upper": str(upper), "log_value": str(estimate)}
     # Custom bounds on the same side of zero must never reverse the direction of the likelihood ratio.
-    if position == "above" and estimate > 0:
+    exclude_at_lower = guides.exclude_at_lower and lower < 0
+    include_at_upper = guides.include_at_upper and upper > 0
+    if exclude_at_lower or include_at_upper:
+        band.update(exclude_at_lower=exclude_at_lower, include_at_upper=include_at_upper)
+    if estimate > 0 and (position == "above" or (position == "at_upper" and include_at_upper)):
         return result("favorable", t("ATTRIBUZIONE DI PATERNITÀ", "PATERNITY ATTRIBUTION"),
                       t("Il confronto genetico favorisce l’ipotesi che il presunto padre sia il padre biologico.",
                         "The genetic comparison favors the hypothesis that the alleged father is the biological father."), band=band)
-    if position == "below" and estimate < 0:
+    if estimate < 0 and (position == "below" or (position == "at_lower" and exclude_at_lower)):
         return result("unfavorable", t("ESCLUSIONE DI PATERNITÀ", "PATERNITY EXCLUSION"),
                       t("Il confronto genetico sfavorisce l’ipotesi che il presunto padre sia il padre biologico.",
                         "The genetic comparison weighs against the hypothesis that the alleged father is the biological father."), band=band)
@@ -413,6 +431,11 @@ def _add_table(group, summary, files, ctx):
     language = ctx.language
     rows = _verified_rows(group, summary, ctx.run, language, ctx.max_rows)
     guides, guide_note = None, None
+    fetal_policy = None
+    if module == "fetal-sex" and files.status == "succeeded":
+        fetal_policy = fetal_settings(ctx.run, files.direct.get("scientific-settings.json"), ctx.parameters)
+        if fetal_policy is not None and summary.get("verification_note"):
+            fetal_policy = {}
     if module in {"cpi", "cpin"} and files.status == "succeeded":
         guides, guide_note = _cpi_guides(ctx.run, files.direct.get("scientific-settings.json"), module, language)
         if guide_note:
@@ -438,6 +461,13 @@ def _add_table(group, summary, files, ctx):
             "step_status": files.status,
             "metrics": [summary_metric(k, row, language) for k in summary_keys],
         }
+        if fetal_policy is not None:
+            verdict = interpret_fetal(row, fetal_policy, language)
+            entry["summary"]["conclusion"] = verdict
+            for metrics in (entry["summary"]["metrics"], entry["metrics"]):
+                # Preserve the original engine cell in raw_value and in the source table.
+                metrics[0].update(value=verdict["value"], available=True,
+                                  values={verdict["value"]: verdict["label"]})
         if module == "cpi" or (module == "cpin" and "Mismatch_probability" in row):
             _add_conclusion(entry, group, ctx.run, guides, guide_note, language, summary.get("verification_note"), curve)
         group["entries"].append(entry)

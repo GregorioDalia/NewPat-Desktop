@@ -85,6 +85,7 @@ class Job:
                     "created_at": self.created_at, "finished_at": self.finished_at,
                     "run_id": self.run_dir.name if self.run_dir else None,
                     "results_root": str(self.prepared.layout.runs_dir),
+                    "review_after_calling": self.prepared.draft.get("review_after_calling", False),
                     "progress": deepcopy(self.progress),
                     "error": error.get("message") or error.get("type") or self.persistence_error,
                     "error_code": error.get("code"), "error_filename": error.get("filename"),

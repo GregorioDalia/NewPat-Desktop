@@ -535,10 +535,12 @@ def check_contamination_workflow(identifier: str, root: Path) -> None:
     # Failed validation must be distinguishable from a Docker start failure or
     # an R failure, and it must not produce staged data or scientific outputs.
     missing_counts = inputs / "samples/BadCounts.tsv"
-    missing_counts.write_text("chr\tpos1\tpos2\tN_REF\nchr1\t100\t101\t95\n", encoding="utf-8")
+    missing_counts.write_text("chr\tpos1\tpos2\tREF\tALT\tN_REF\nchr1\t100\t101\tAA\tCC\t95\n", encoding="utf-8")
+    (inputs / "samples/NoAlleles.tsv").write_text(
+        "chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\nchr1\t100\t101\t95\t5\t0\n", encoding="utf-8")
     for label, value in (("Negative", "-1"), ("Fractional", "1.5"), ("Nonfinite", "Inf")):
         (inputs / f"samples/{label}.tsv").write_text(
-            "chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\n" + f"chr1\t100\t101\t95\t{value}\t0\n",
+            "chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\n" + f"chr1\t100\t101\tAA\tCC\t95\t{value}\t0\n",
             encoding="utf-8")
     invalid_cases = [
         ("duplicate names", [request["samples"][0],
@@ -546,6 +548,8 @@ def check_contamination_workflow(identifier: str, root: Path) -> None:
          "Nome file duplicato nello staging"),
         ("missing counts", [{"path": "/inputs/samples/BadCounts.tsv", "name": "BadCounts.txt"}],
          "colonne mancanti"),
+        ("missing alleles", [{"path": "/inputs/samples/NoAlleles.tsv", "name": "NoAlleles.txt"}],
+         "NoAlleles.tsv: ALT, REF"),
     ]
     invalid_cases.extend((label, [{"path": f"/inputs/samples/{label}.tsv", "name": f"{label}.txt"}], "N_ALT")
                          for label in ("Negative", "Fractional", "Nonfinite"))
@@ -561,7 +565,7 @@ def check_contamination_workflow(identifier: str, root: Path) -> None:
         if any((rejected / "output").iterdir()) or (rejected / "work/inputs").exists() \
                 or (rejected / "work/DNPpanel.txt").exists():
             raise ValueError(f"Invalid {label} produced staging or scientific output.")
-    print("PASS: complete Contamination rejects duplicate names, missing counts and invalid numeric counts before R.",
+    print("PASS: Contamination rejects duplicate names, missing alleles and missing or invalid counts before R.",
           flush=True)
 
 

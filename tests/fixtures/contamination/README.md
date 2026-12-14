@@ -29,8 +29,8 @@ three sites and a mean of 0.05. The verifier checks exact retained coordinates a
 well as ratios and per-site contamination, so a matching aggregate alone cannot pass.
 
 `NoSites.txt` includes only four excluded cases; its position 700 has 12 Other
-reads, so `12/112 > 0.10` excludes the site. It supplies the minimal
-six-column schema: chr, pos1, pos2, N_REF, N_ALT, N_Other. It must yield count 0,
+reads, so `12/112 > 0.10` excludes the site. Its minimal DNP schema includes
+chr, pos1, pos2, REF, ALT, N_REF, N_ALT and N_Other. It must yield count 0,
 literal `NA` for mean and SD, and a per-site TXT containing only its header.
 
 The summary must be `contamination_summary.txt`, tab-separated with three sample
