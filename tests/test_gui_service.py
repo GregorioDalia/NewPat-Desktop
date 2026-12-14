@@ -110,6 +110,11 @@ class GuiPlanTests(GuiFixture):
                 with self.assertRaisesRegex(ValidationError, father):
                     service.plan_preview(draft)
                 draft = self.draft("tables", dnp=["cpi"])
+                draft["families"]["cpi"][0]["father"] = "Missing"
+                expected = "campione Missing non disponibile" if language == "it" else "sample Missing is unavailable"
+                with self.assertRaisesRegex(ValidationError, expected):
+                    service.plan_preview(draft)
+                draft = self.draft("tables", dnp=["cpi"])
                 draft["resources"]["DNP"]["cpi_cutoffs"] = [{"label": "Cutoff", "path": ""}]
                 with self.assertRaisesRegex(ValidationError, panel):
                     service.plan_preview(draft)

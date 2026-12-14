@@ -77,6 +77,11 @@ def test_pdf_export_uses_the_native_save_dialog_and_preserves_source(app, tmp_pa
             app.call("reports.save", {**request, "data_base64": invalid})
     assert target.read_bytes() == pdf
     assert app.host.save_file.call_count == 1
+    app.host.save_file.return_value = tmp_path / "removed" / "report.pdf"
+    for language, phrase in (("en", "Choose another destination"), ("it", "altra destinazione")):
+        with pytest.raises(ValidationError, match=phrase) as error:
+            app.call("reports.save", {**request, "language": language})
+        assert error.value.code == "export_folder"
     for protected in (tmp_path / "run/report.pdf", tmp_path / "archive/other/report.pdf", tmp_path / "run.cmd"):
         app.host.save_file.return_value = protected
         with pytest.raises(ValidationError):

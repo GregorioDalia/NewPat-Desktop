@@ -42,29 +42,36 @@ def active_analysis_branches(
     return branches
 
 
-def validate_families(entries, roles: tuple[str, ...], branch_samples: Collection[str], marker: str) -> None:
+def validate_families(entries, roles: tuple[str, ...], branch_samples: Collection[str], marker: str, *,
+                      language: str = "it") -> None:
     """Check explicit IDs and consistent role assignments within one analysis."""
+    english = language == "en"
     ids = set()
     assignments = {}
     combinations = set()
     for entry in entries:
         if not isinstance(entry, (tuple, list)) or len(entry) != len(roles) + 1:
-            raise ValidationError("Ruoli familiari incompleti.")
+            raise ValidationError("Incomplete family roles." if english else "Ruoli familiari incompleti.")
         identifier, *members = entry
         if not isinstance(identifier, str) or not _ID.fullmatch(identifier) or identifier.casefold() in ids:
-            raise ValidationError("ID famiglia non valido o duplicato: " + str(identifier))
+            raise ValidationError(("Invalid or duplicate family ID: " if english else "ID famiglia non valido o duplicato: ")
+                                  + str(identifier))
         ids.add(identifier.casefold())
         for member in members:
             if not isinstance(member, str) or member not in branch_samples:
-                raise ValidationError(f"{identifier}: campione {member} non disponibile nel ramo {marker}.")
+                raise ValidationError(f"{identifier}: sample {member} is unavailable in the {marker} branch. Check family assignments."
+                                      if english else f"{identifier}: campione {member} non disponibile nel ramo {marker}.")
         if len(set(members)) != len(members):
-            raise ValidationError(f"{identifier}: i ruoli della stessa famiglia richiedono campioni distinti.")
+            raise ValidationError(f"{identifier}: use a different sample for each role in a family."
+                                  if english else f"{identifier}: i ruoli della stessa famiglia richiedono campioni distinti.")
         if tuple(members) in combinations:
-            raise ValidationError(f"{identifier}: famiglia duplicata nel ramo {marker}.")
+            raise ValidationError(f"{identifier}: duplicate family in the {marker} branch."
+                                  if english else f"{identifier}: famiglia duplicata nel ramo {marker}.")
         combinations.add(tuple(members))
         for role, member in zip(roles, members):
             if member in assignments and assignments[member] != role:
-                raise ValidationError(f"{member}: ruoli biologici incompatibili fra famiglie della stessa analisi.")
+                raise ValidationError(f"{member}: incompatible roles in different families of the same analysis."
+                                      if english else f"{member}: ruoli biologici incompatibili fra famiglie della stessa analisi.")
             assignments[member] = role
 
 
@@ -306,8 +313,8 @@ def _caller_steps(inputs, branches, caller, bam_ids, pileup_ids, reference):
     return steps, panels, reference_target
 
 
-def _families(entries, roles, refs, marker):
-    validate_families(entries, roles, refs, marker)
+def _families(entries, roles, refs, marker, language):
+    validate_families(entries, roles, refs, marker, language=language)
     return [{"id": identifier, **{role: refs[member] for role, member in zip(roles, members, strict=True)}}
             for identifier, *members in entries]
 
@@ -333,8 +340,8 @@ def _consumer_steps(inputs: _PlanInputs, branch: _Branch, analyses, caller_panel
     refs = inputs.references[marker]
     language = inputs.language
     steps = []
-    prenatal = _families(pairs, FAMILY_ROLES["cpi"], refs, marker) if "cpi" in analyses else []
-    postnatal = _families(trios, FAMILY_ROLES["cpin"], refs, marker) if "cpin" in analyses else []
+    prenatal = _families(pairs, FAMILY_ROLES["cpi"], refs, marker, language) if "cpi" in analyses else []
+    postnatal = _families(trios, FAMILY_ROLES["cpin"], refs, marker, language) if "cpin" in analyses else []
     if "cpi" in analyses or "cpin" in analyses:
         freq = branch.frequencies
         if freq is None:

@@ -29,10 +29,15 @@ from .service import GuiService
 
 
 @contextmanager
-def _export_destination(destination: Path):
+def _export_destination(destination: Path, *, english=False):
     """Expose only a complete export, including when replacing an existing file."""
-    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as out:
-        temporary = Path(out.name)
+    try:
+        with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as out:
+            temporary = Path(out.name)
+    except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
+        message = ("Cannot write to the selected folder. Choose another destination and try again." if english else
+                   "Impossibile scrivere nella cartella scelta. Seleziona un’altra destinazione e riprova.")
+        raise DesktopMessageError("export_folder", message) from exc
     try:
         yield temporary
         os.replace(temporary, destination)
@@ -97,7 +102,7 @@ class DesktopApplication:
             raise ValidationError("Save the copy outside the original experiment folder." if english else
                                   "Salva la copia fuori dalla cartella dell’esperimento originale.")
         # The native Save dialog requests overwrite confirmation.
-        with _export_destination(destination) as temporary:
+        with _export_destination(destination, english=english) as temporary:
             shutil.copyfile(path, temporary)
         return {"path": str(destination), "name": destination.name}
 
@@ -125,7 +130,7 @@ class DesktopApplication:
                                   "Salva il grafico fuori dall’archivio degli esperimenti.")
         # Re-read the recorded results after the dialog. Never save HTML supplied by the frontend.
         html = curve_html(store, run_id, file_id)
-        with _export_destination(destination) as temporary:
+        with _export_destination(destination, english=english) as temporary:
             temporary.write_bytes(html.encode("utf-8"))
         return {"path": str(destination), "name": destination.name}
 
@@ -144,7 +149,7 @@ class DesktopApplication:
             raise ValidationError("Save the archive outside the original experiment folder." if english else
                                   "Salva l’archivio fuori dalla cartella dell’esperimento originale.")
         paths = store.export_paths(run_id)
-        with _export_destination(destination) as temporary:
+        with _export_destination(destination, english=english) as temporary:
             with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
                 for path, relative in paths:
                     archive.write(path, relative)
@@ -222,7 +227,7 @@ class DesktopApplication:
         if destination.is_relative_to(run) or destination.is_relative_to(store.root):
             raise ValidationError("Save the report outside the experiment archive." if english else
                                   "Salva il referto fuori dall’archivio degli esperimenti.")
-        with _export_destination(destination) as temporary:
+        with _export_destination(destination, english=english) as temporary:
             with temporary.open("wb") as output:
                 shutil.copyfileobj(stream, output, length=256 * 1024)
             self._prepared_reports.verify(store, params)
@@ -358,7 +363,7 @@ class DesktopApplication:
                                           [{"name": "JSON session" if english else "Sessione JSON", "extensions": ["json"]}])
         if not destination:
             return {"cancelled": True}
-        with _export_destination(Path(destination)) as temporary:
+        with _export_destination(Path(destination), english=english) as temporary:
             temporary.write_text(encoded + "\n", encoding="utf-8")
         return {"path": str(destination)}
 

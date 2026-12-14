@@ -716,14 +716,19 @@ class GuiService:
                         draft["families"][workflow].append(row)
         return draft
 
+    def _resource_manager(self):
+        manager = self.resource_factory(self.layout)
+        manager.language = self.ui_get()["language"]
+        return manager
+
     def resources_get(self) -> dict:
         preferences = self.preferences_store.load()
-        snapshot = self.resource_factory(self.layout).snapshot(
+        snapshot = self._resource_manager().snapshot(
             container_options=ExecutionOptions(**preferences.execution))
         return {**snapshot, "automatic_analysis_budget": fixed_execution_budget(snapshot)}
 
     def resources_preview(self, memory_mib: int, cpus: int) -> dict:
-        manager = self.resource_factory(self.layout)
+        manager = self._resource_manager()
         change = manager.preview(memory_mib, cpus)
         token = uuid.uuid4().hex
         with self._lock:

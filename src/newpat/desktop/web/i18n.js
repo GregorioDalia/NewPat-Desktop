@@ -134,6 +134,7 @@ const strings = {
  "error.diagnostics_zip":["Salva la diagnostica in un archivio .zip.", "Save the diagnostics in a .zip archive."],
  "error.diagnostics_folder":["Salva la diagnostica fuori dalle cartelle dell’applicazione, dei dati e dei risultati.", "Save the diagnostics outside the application, data and results folders."],
  "error.diagnostics_size":["Il riepilogo diagnostico supera il limite di dimensione.", "The diagnostics summary exceeds the size limit."],
+ "error.export_folder":["Impossibile scrivere nella cartella scelta. Seleziona un’altra destinazione e riprova.", "Cannot write to the selected folder. Choose another destination and try again."],
  "error.folder_unavailable":["La cartella dell’esperimento non è disponibile.", "The experiment folder is unavailable."],
  "error.folder_unsupported":["Apertura della cartella non disponibile su questo sistema.", "This system cannot open the folder."],
  "error.folder_select":["Seleziona un esperimento per aprirne la cartella.", "Select an experiment to open its folder."],

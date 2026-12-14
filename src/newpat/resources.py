@@ -559,6 +559,7 @@ class ResourceChange:
 class ResourceManager:
     def __init__(self, transport, *, home: Path | None = None):
         self.transport = transport
+        self.language = "it"
         self.backend = transport.backend
         self.home = (home or Path.home()).resolve()
 
@@ -636,6 +637,9 @@ class ResourceManager:
         except (ValueError, KeyError, TypeError) as exc:
             raise RuntimeExecutionError("Il runtime non ha restituito valori RAM/CPU validi.") from exc
 
+    def _warning(self, italian, english):
+        return english if self.language == "en" else italian
+
     def snapshot(self, container_options=None) -> dict:
         host, warnings = host_resources(), []
         guest_active = False
@@ -656,13 +660,19 @@ class ResourceManager:
             if self.backend == "native":
                 running = None
         if self.backend == "wsl":
-            warnings.append("RAM e CPU della VM WSL sono condivise da tutte le distribuzioni WSL2 dell'utente.")
+            warnings.append(self._warning(
+                "RAM e CPU della VM WSL sono condivise da tutte le distribuzioni WSL2 dell'utente.",
+                "All your WSL2 distributions share these CPU and memory limits."))
         if not running and self.backend != "native":
-            warnings.append("Il runtime è arrestato o non verificabile: le risorse effettive non sono state misurate.")
+            warnings.append(self._warning(
+                "Il runtime è arrestato o non verificabile: le risorse effettive non sono state misurate.",
+                "The runtime is stopped or unavailable. NewPat could not measure effective resources."))
         options = container_options.as_dict() if hasattr(container_options, "as_dict") else container_options or {}
         container = {"memory_mib": options.get("memory_mb"), "cpus": options.get("cpus")}
         if container["memory_mib"] is not None and effective["memory_mib"] is not None and container["memory_mib"] > effective["memory_mib"]:
-            warnings.append("Il limite RAM del container supera la memoria del runtime; aumentarlo non aumenta la RAM della VM.")
+            warnings.append(self._warning(
+                "Il limite RAM del container supera la memoria del runtime; aumentarlo non aumenta la RAM della VM.",
+                "The container limit exceeds the runtime memory. Raising this limit does not give the VM more memory."))
         return {"schema_version": 1, "backend": self.backend, "host": host,
                 "runtime": {"configured": configured, "effective": effective, "running": running,
                             "scope": {"wsl": "all-wsl2-distributions", "lima": "newpat-lima", "native": "host"}[self.backend],
@@ -688,13 +698,19 @@ class ResourceManager:
         self._validate(memory_mib, cpus, host_resources())
         path, contents, before = self._configuration()
         instances = self._running()
-        warnings = ["La proposta non prevede il fabbisogno scientifico: verificare l'analisi con i propri dati."]
+        warnings = [self._warning(
+            "La proposta non prevede il fabbisogno scientifico: verificare l'analisi con i propri dati.",
+            "Check this allocation with your own data. It does not predict the memory required for your analysis.")]
         if self.backend == "wsl":
-            warnings.append("Questa modifica vale per tutte le distribuzioni WSL2 dell'utente. Il riavvio WSL arresta anche quelle elencate nell'anteprima.")
+            warnings.append(self._warning(
+                "Questa modifica vale per tutte le distribuzioni WSL2 dell'utente. Il riavvio WSL arresta anche quelle elencate nell'anteprima.",
+                "This change affects all your WSL2 distributions. Restarting WSL stops the distributions listed here."))
             replacement = wsl_configuration(contents, memory_mib=memory_mib, cpus=cpus)[1]
         else:
             replacement = None
-            warnings.append("La modifica riguarda solo la VM Lima dedicata a NewPat e ne richiede l'arresto se è in esecuzione.")
+            warnings.append(self._warning(
+                "La modifica riguarda solo la VM Lima dedicata a NewPat e ne richiede l'arresto se è in esecuzione.",
+                "Only the NewPat Lima VM is affected. It must stop to apply the change if it is running."))
         return ResourceChange(self.backend, str(path), _fingerprint(contents), before,
                               {"memory_mib": memory_mib, "cpus": cpus}, instances, tuple(warnings), replacement)
 
@@ -790,7 +806,9 @@ class ResourceManager:
                 if restart_confirmed:
                     try:
                         if self._running() != current.affected_running:
-                            result["warnings"].append("Configurazione salvata. Le VM attive sono cambiate: riavvio non eseguito, richiedere una nuova anteprima.")
+                            result["warnings"].append(self._warning(
+                                "Configurazione salvata. Le VM attive sono cambiate: riavvio non eseguito, richiedere una nuova anteprima.",
+                                "Settings saved. The running VMs changed, so NewPat skipped the restart. Request another preview."))
                             return result
                         self._wsl(["--shutdown"])
                         # Start only NewPat, never another distribution stopped by shutdown.
@@ -798,7 +816,9 @@ class ResourceManager:
                                    "/usr/local/bin/newpat-engine", "ensure"])
                     except RuntimeExecutionError as exc:
                         result["status"] = "verification-required"
-                        result["warnings"].append(f"Configurazione salvata, riavvio non completato: {exc}")
+                        result["warnings"].append(self._warning(
+                            f"Configurazione salvata, riavvio non completato: {exc}",
+                            f"Settings saved. Restart failed. {exc}"))
                         return result
             else:
                 runtime = self.transport.runtime
@@ -830,7 +850,9 @@ class ResourceManager:
                             runtime.start_existing()
                         except RuntimeExecutionError as exc:
                             result["status"] = "verification-required"
-                            result["warnings"].append(f"Configurazione salvata, riavvio non completato: {exc}")
+                            result["warnings"].append(self._warning(
+                                f"Configurazione salvata, riavvio non completato: {exc}",
+                                f"Settings saved. Restart failed. {exc}"))
                             return result
             if restart_confirmed:
                 try:
@@ -842,7 +864,9 @@ class ResourceManager:
                         result["status"] = "applied"
                     else:
                         result["status"] = "verification-required"
-                        result["warnings"].append("I valori effettivi non corrispondono alla richiesta; controllare configurazione e runtime prima di analizzare.")
+                        result["warnings"].append(self._warning(
+                            "I valori effettivi non corrispondono alla richiesta; controllare configurazione e runtime prima di analizzare.",
+                            "The effective values differ from your request. Check the configuration and runtime before analysis."))
                 except RuntimeExecutionError as exc:
                     result["status"] = "verification-required"
                     result["warnings"].append(str(exc))
