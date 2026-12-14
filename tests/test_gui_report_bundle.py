@@ -35,6 +35,40 @@ def test_bundle_resolves_selection_once_and_keeps_the_same_case_order_in_both_fo
         build_bundle(store, "example", [ids[1], "0" * 64], "detailed")
 
 
+@pytest.mark.parametrize("language", ["en", "it"])
+@pytest.mark.parametrize("limit", ["rows", "bytes"])
+def test_detailed_pdf_rejects_partial_postnatal_tables_across_trios_but_summary_remains_available(
+        tmp_path, monkeypatch, language, limit):
+    from newpat.desktop import analysis_report
+
+    run = make_run(tmp_path, "cpin", marker="SNP")
+    summary = "output/Summary_Postnatal_CPI.txt"
+    table(run / summary, ["Trio", "Marker_type", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
+          [[name, "SNP", 1, 0, 5, "0.001"] for name in ("first", "second")])
+    trios = []
+    for name in ("first", "second"):
+        site = f"output/{name}_sites.txt"
+        table(run / site, ["chr", "pos", "Status", "Paternity_Index"],
+              [["chr1", i, "eligible", 1] for i in range(1, 6)])
+        trios.append({"trio": name, "native_trio": name, "sites": artifact(run, site)})
+    validation(run, "cpin", {"summary": artifact(run, summary), "cpin-trios": trios})
+    store = ResultsStore(tmp_path, language=language)
+    ids = [case["id"] for case in report_cases(store, "example")]
+    assert len(ids) == 2
+    if limit == "rows":
+        monkeypatch.setattr(analysis_report, "_MAX_POSTNATAL_ROWS", 9)
+    else:
+        monkeypatch.setattr(analysis_report, "_MAX_POSTNATAL_BYTES", (run / site).stat().st_size)
+    for kind in ("detailed", "combined"):
+        with pytest.raises(ValidationError, match="summary PDF" if language == "en" else "PDF sintetico"):
+            build_bundle(store, "example", ids, kind)
+        single = build_bundle(store, "example", ids[:1], kind)
+        assert len(single["results"][0]["table"]["rows"]) == 5
+    monkeypatch.setattr(store, "report_table", Mock(side_effect=AssertionError("Summary read a site table")))
+    summary = build_bundle(store, "example", ids, "summary")
+    assert len(summary["results"]) == 2 and all(r["table"] is None for r in summary["results"])
+
+
 @pytest.mark.parametrize("ids", [[], ["0" * 64] * 2, ["not a case"], None, ["a" * 64, []]])
 def test_invalid_selection_is_rejected_before_rendering(ids):
     with pytest.raises(ValidationError):

@@ -27,7 +27,7 @@ from newpat_scientific.panels import read_dnp_list, read_snp_positions
 from newpat_scientific.plan import validate_plan
 
 _DRAFT_FIELDS = {"review_after_calling", "calling_run", "name", "caller", "samples", "branches", "reference", "resources",
-                 "dnp_frequency_acknowledgement",
+                 "dnp_frequency_acknowledgement", "custom_panel_assembly",
                  "families", "fetal_sex", "locus_reviews", "locus_review_families", "scientific_settings", "execution", "reference_id", "reference_genome"}
 _RESOURCE_FIELDS = {"panel", "popfreq", "contamination_panel", "cpi_cutoffs", "cpin_panel"}
 _KINDS = {"bam": "samples", "snp-pileup": "pileups", "dnp-table": "dnp_tables",
@@ -313,7 +313,8 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
         inputs["fetal_sex"] = _fetal_inputs(draft["fetal_sex"], language, inputs, registered)
         draft["fetal_sex"]["id"] = inputs["fetal_sex"][0]
     panel_build = check_marker_selection(inputs, draft.get("reference_genome"),
-                                         draft.get("dnp_frequency_acknowledgement"), language)
+                                         draft.get("dnp_frequency_acknowledgement"), language,
+                                         custom_assembly=draft.get("custom_panel_assembly"), caller=caller)
     settings = deepcopy(preferences.scientific_settings)
     for module, values in normalize_config(draft.get("scientific_settings", {})).items():
         settings.setdefault(module, {}).update(values)
@@ -358,6 +359,8 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
             if reviewed_families.get(step["id"]) != families:
                 raise ValidationError("Le famiglie del CPI sono cambiate. Rimuovi le esclusioni e rivedi i loci."
                                       if language == "it" else "The CPI families have changed. Clear the exclusions and review the loci again.")
+    if "custom_panel_assembly" in draft:
+        preview["custom_panel_assembly"] = draft["custom_panel_assembly"]
     if "reference_genome" in draft:
         preview["reference_genome"] = deepcopy(draft["reference_genome"])
     if "calling_run" in draft:

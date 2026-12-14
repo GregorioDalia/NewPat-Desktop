@@ -139,7 +139,7 @@ window.NewPatResultSession = function createResultSession({
     }
 
     const file = entry.site_file_id || (group.module.endsWith('-call') ? entry.file_id : null);
-    const curveIds = entry.curve_file_ids || [];
+    const curveIds = group.module === 'cpi' ? entry.curve_file_ids || [] : [];
     const sameTable = file && previous?.tableFile === file;
     const offset = sameTable ? previous.offset : 0;
     const query = sameTable ? previous.search : '';

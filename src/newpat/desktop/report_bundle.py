@@ -2,7 +2,7 @@
 import re
 
 from newpat.errors import ValidationError
-from .analysis_report import _build_selected_report, _cases
+from .analysis_report import PostnatalSiteBudget, _build_selected_report, _cases
 
 
 def selected_ids(params, english):
@@ -34,7 +34,9 @@ def build_bundle(store, run_id, ids, kind):
         raise ValidationError(" ".join([message, *notes]))
 
     def models(detailed):
-        return [_build_selected_report(store, run_id, matches[identifier], record, detailed=detailed)
+        postnatal_sites = PostnatalSiteBudget()
+        return [_build_selected_report(store, run_id, matches[identifier], record, detailed=detailed,
+                                       postnatal_sites=postnatal_sites)
                 for identifier in ids]
 
     results = models(kind != "summary")

@@ -221,6 +221,10 @@ def column_description(key: str, *, language="it", samples: dict | None = None, 
             result["description"] = translation((
                 "Valore all’iterazione più vicina al numero mediano arrotondato di letture fetali nei siti materni informativi. Lo script lo riporta a tre decimali.",
                 "Value at the iteration nearest the rounded median fetal read count across informative maternal sites. The script reports it to three decimal places."), language)
+    elif key == "Through_min_child_reads":
+        result["description"] = translation((
+            "La tabella storica include entrambi gli estremi dell’intervallo di letture del figlio.",
+            "The historical table includes both endpoints of the child read interval."), language)
     elif key == "seconds":
         result["unit"] = "s"
     elif key in {"resident_MB_start", "resident_MB_end"}:
@@ -231,12 +235,12 @@ def column_description(key: str, *, language="it", samples: dict | None = None, 
         result["values"] = {k: translation(v, language) for k, v in {
             "F": ("Femminile", "Female"), "M": ("Maschile", "Male"),
             "Undetermined": ("Indeterminato", "Undetermined"),
-            "Not classified": ("Non classificato: combinazione di marcatori da validare",
-                               "Not classified: marker combination awaiting validation"),
+            "Not classified": ("Non classificato dallo script R",
+                               "Not classified by the R script"),
         }.items()}
     if key == "Classification_status":
         result["values"] = {"unqualified_marker_combination": translation((
-            "Criteri da validare per la combinazione di marcatori", "Criteria awaiting validation for this marker combination"
+            "Lo script R non classifica questa combinazione", "The R script does not classify this marker combination"
         ), language)}
     if key in {"Status", "Reason"}:
         result["values"] = {k: translation(v, language) for k, v in SITE_REASONS.items()}

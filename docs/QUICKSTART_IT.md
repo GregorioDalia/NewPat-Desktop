@@ -46,13 +46,21 @@ Le indicazioni da qui in avanti riguardano la **1.0 in sviluppo**. In **Nuovo es
 
 Puoi combinare BAM e CRAM nello stesso esperimento. Per i CRAM scegli il FASTA locale usato per la codifica. NewPat genera indici privati per gli allineamenti e lascia intatti quelli già presenti. Nel desktop puoi scegliere anche un FASTA compresso con gzip o uno ZIP con un solo FASTA. Per i dati della demo usa sempre il riferimento incluso.
 
+Le liste DNP e SNP in GRCh37 (hg19) richiedono un FASTA GRCh37, quelle in GRCh38 (hg38) un FASTA GRCh38. Per entrambi puoi registrare il file locale o scegliere **Scarica da UCSC**. Per BAM o CRAM verifica anche che sia la stessa versione usata per l’allineamento.
+
+Se carichi liste tue, imposta **Assembly dichiarato per le liste personalizzate**. NewPat segnala eventuali conflitti con il FASTA, le indicazioni univoche nel nome del file o le coordinate di un’intera lista predefinita. Con **Altro o non specificato** verifica l’assembly alla fonte. I singoli siti non bastano per riconoscerlo. Per analizzare solo tabelle di conteggi puoi proseguire senza FASTA.
+
 Per un nuovo CPI da BAM o CRAM scegli un pannello con soli autosomi da 1 a 22. Per il sesso fetale i pannelli X e Y si indicano separatamente.
 
 ### Scegliere i pannelli predefiniti
 
 In **Pannelli predefiniti** puoi usare senza connessione i file per GRCh37 e GRCh38. Se hai scelto un riferimento per nome, NewPat ne usa l’assembly. Con un FASTA personalizzato, un pileup o tabelle importate, indica l’assembly dei dati. Scegli separatamente per DNP e SNP il **Cutoff autosomico**. I valori 0.3, 0.5 e 0.8 selezionano rispettivamente 798, 759 e 602 loci. I pannelli X e Y restano invariati al cambio di cutoff.
 
-Per il CPI, NewPat associa le frequenze al pannello selezionato. **Le frequenze DNP sono in verifica.** Per i tre cutoff, rispettivamente in 45, 41 e 38 siti, la somma delle frequenze REF e ALT differisce da 1 di oltre 0,000001 in entrambe le assembly. La tolleranza serve solo a contare i siti segnalati. In **Analisi** scegli una tabella alternativa o conferma di voler usare i valori originali senza correzioni. Ripeti la conferma se cambi tabella predefinita o apri una nuova bozza.
+Per il CPI, NewPat associa le frequenze al pannello selezionato. In **Analisi** o **Riepilogo** scegli **Verifica le frequenze DNP**. Il controllo funziona anche con le tue tabelle. Le righe rosse mostrano ogni somma diversa da 1, il motivo e lo scarto con segno (`REF + ALT − 1`). Usa **Somma superiore a 1** per verificare prima le eccedenze.
+
+Per i cutoff 0,3, 0,5 e 0,8 di ciascun assembly trovi rispettivamente 58, 54 e 46 somme diverse da 1, comprese le differenze minime dovute alla precisione decimale. Le somme superiori a 1 sono 14, 14 e 8. Il filtro **Scarto assoluto > 0,000001** mostra i 45, 41 e 38 siti indicati nell’avviso. **Le frequenze DNP predefinite sono in verifica.** In **Analisi** scegli una tabella alternativa o conferma di voler usare i valori originali senza correzioni. Ripeti la conferma se cambi tabella predefinita o apri una nuova bozza.
+
+Il filtro sulle letture Other è indipendente dalla verifica delle frequenze. Nei due CPI, con le impostazioni iniziali, il 10% esatto è ammesso. Puoi cambiare il limite nei parametri.
 
 Puoi sostituire i singoli file. Se cambi il pannello di calling con uno tuo, scegli anche le frequenze corrispondenti. I file personalizzati restano selezionati quando cambi assembly o cutoff. Verificane la compatibilità oppure scegli **Usa il file predefinito** per ripristinare il singolo file.
 
@@ -62,11 +70,15 @@ Per **Contaminazione**, scegli il pannello dei siti e controlla che ogni tabella
 
 Per il **CPI prenatale** e il **CPI postnatale**, l’intervallo inconclusivo del log₁₀(CPI) comprende per impostazione predefinita entrambi gli estremi, −4 e +4. In **Parametri** puoi attivare separatamente **Esclusione sul limite inferiore** e **Attribuzione sul limite superiore**. La prima opzione vale se il valore coincide con un limite inferiore negativo, la seconda se coincide con un limite superiore positivo. Con la sola prima opzione e i limiti predefiniti, −4 dà esclusione e +4 resta inconclusivo. Il CPI calcolato rimane invariato.
 
-### Esplorare e condividere il grafico CPI
+### Esplorare e condividere il grafico del CPI prenatale
 
-Nei risultati del **CPI prenatale**, scegli la coppia e il pannello. In **Vista combinata** il nero indica il log₁₀(CPI), il verde i siti concordanti e l’arancione quelli discordanti. La verticale rossa tratteggiata indica la mediana arrotondata delle letture fetali nei siti HET idonei. È un conteggio distinto dalla percentuale di frazione fetale. La linea compare se la soglia è registrata e corrisponde a una riga della curva verificata. Per raggiungerla nei grafici con più pagine, usa **Vai alla mediana**.
+Nei risultati del **CPI prenatale**, scegli la coppia e il pannello. Quando sono disponibili entrambi i conteggi, NewPat apre la **Vista combinata** con tre curve sovrapposte. Il nero indica il log₁₀(CPI), il verde i siti concordanti e l’arancione quelli discordanti. La verticale rossa tratteggiata indica la mediana arrotondata delle letture fetali nei siti HET idonei. È un conteggio distinto dalla percentuale di frazione fetale. La linea compare se la soglia è registrata e corrisponde a una riga della curva verificata. Per raggiungerla nei grafici con più pagine, usa **Vai alla mediana**.
 
-Con **Esporta grafico HTML** salva fuori dall’archivio un file interattivo con tutte le pagine della curva. Aprilo anche senza connessione in un browser con JavaScript attivo. Condividilo solo con persone autorizzate a consultare i risultati. Per il **CPI postnatale** l’esportazione è disponibile solo negli esperimenti storici che contengono una curva con entrambi i conteggi. Le nuove analisi producono un unico indice per trio.
+Con **Esporta grafico HTML** salva fuori dall’archivio un file interattivo con tutte le pagine della curva. Aprilo anche senza connessione in un browser con JavaScript attivo. Condividilo solo con persone autorizzate a consultare i risultati.
+
+Il grafico interattivo e l’esportazione HTML sono riservati al CPI prenatale. Il **CPI postnatale** produce un unico indice per trio. Le eventuali tabelle delle soglie degli esperimenti postnatali storici restano accessibili in **File originali**.
+
+Per il CPI postnatale, il PDF sintetico riporta il log₁₀(CPI) finale e l’esito per trio. Nel PDF dettagliato trovi anche il contributo di ciascun locus. Se superi 20.000 righe o 16 MiB di tabelle postnatali in un’esportazione, scegli meno trii oppure consulta direttamente le tabelle originali.
 
 ### Sesso fetale
 
@@ -77,7 +89,9 @@ Usa un solo campione di cfDNA materno. Per autosomi (1–22), X e Y sono disponi
 
 In **Parametri** puoi modificare i minimi di siti dopo i filtri e le esclusioni manuali. I valori iniziali sono 30 siti informativi sugli autosomi, 10 informativi su X e 10 inclusi su Y. Su Y contano anche i siti a copertura zero se sono stati mantenuti. Le due combinazioni usano le stesse cinque soglie dei rapporti.
 
-Se un minimo non è raggiunto, il riepilogo dei risultati e il PDF mostrano **Non valutabile** con il conteggio osservato e quello richiesto. Con siti sufficienti ma rapporti mancanti o discordanti, l’esito è **Indeterminato**. Un profilo concordante resta preliminare in attesa della verifica della frazione fetale percentuale. Il CPI prenatale è indipendente da questa stima.
+La frazione fetale autosomica minima è **0,5% per DNP** e **2% per SNP**. Puoi cambiare le due soglie separatamente. Per ogni sito autosomico informativo rimasto, NewPat calcola `200 × letture non materne / (N_REF + N_ALT)` e confronta la mediana delle percentuali con la soglia del marcatore. Un valore uguale alla soglia soddisfa il requisito. La media delle letture non materne per sito (`MFF_A`) rimane il denominatore dei rapporti A e B.
+
+Se la percentuale non è calcolabile o un minimo non è raggiunto, nel riepilogo e nel PDF trovi **Non valutabile** con le motivazioni. Se tutti i requisiti sono soddisfatti, l’esito dipende dai rapporti A, B e C. Con rapporti mancanti o discordanti l’esito è **Indeterminato**. Le soglie della stima del sesso non modificano il CPI prenatale.
 
 ### Riutilizzare le tabelle ed escludere siti
 

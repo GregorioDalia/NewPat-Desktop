@@ -14,7 +14,7 @@
     {maximumFractionDigits: digits}).format(value);
   const notice = message => '<div class="notice warning">' + esc(message) + '</div>';
   const chart = window.NewPatResultCurves({
-    t, esc, absent, number, format, notice, empty: notice, settings: () => data.settings,
+    t, esc, absent, number, format, notice, empty: notice,
   });
   const modes = {chart: 'combined'}, pages = {chart: 0};
   function render() {

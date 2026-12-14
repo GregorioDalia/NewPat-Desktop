@@ -363,13 +363,16 @@ def test_cpin_selection_and_interval_endpoints_stay_separate(archive):
         analyses.append({"analysis": analysis, "curve": artifact(run, relative)})
     validation(run, "cpin", {"cpin-trios": [{"trio": "family", "native_trio": name, "analyses": analyses, "sites": artifact(run, site)}]})
     store = ResultsStore(archive)
-    entries = store.overview("example")["modules"][0]["entries"]
+    group = store.overview("example")["modules"][0]
+    entries = group["entries"]
     assert len(entries) == 2 and entries[0]["analysis"] != entries[1]["analysis"]
     assert all(e["summary"]["kind"] == "postnatal_cpi" and "guide_band" not in e["summary"] for e in entries)
     assert [summary_metrics(e)["CPI"] for e in entries] == ["0.00046474155109453", "0.000278844930656718"]
     assert [summary_metrics(e)["Log10_CPI"] for e in entries] == ["-3.33278849686833", "-3.55463724648469"]
-    assert entries[0]["curve_file_ids"] != entries[1]["curve_file_ids"]
-    page = store.table("example", entries[0]["curve_file_ids"][0])
+    assert all(not e["curve_file_ids"] for e in entries)
+    originals = [file for file in group["files"] if file["name"].endswith("_curve.tsv")]
+    assert {file["analysis"] for file in originals} == {entry["analysis"] for entry in entries}
+    page = store.table("example", originals[0]["id"])
     assert [(r["Min_child_reads"], r["Through_min_child_reads"]) for r in page["rows"]] == [("2", "5"), ("6", "6"), ("7", "10")]
     assert column_description("Status")["values"]["quality_filter"] == "Filtro di qualità non superato"
 
@@ -540,7 +543,7 @@ def test_interactive_prenatal_curve_is_complete_and_keeps_original_values(archiv
     assert (run / relative).read_bytes() == original
 
 
-def test_interactive_postnatal_curve_keeps_intervals_and_site_counts(archive):
+def test_archived_postnatal_tables_keep_intervals_and_site_counts_without_interactive_curve(archive):
     run = make_run(archive, "cpin")
     relative = "output/curves/family_all_compatible_sites_curve.tsv"
     columns = ["Min_child_reads", "Through_min_child_reads", "Log10_CPI", "N_sites", "Matching_sites", "Mismatching_sites"]
@@ -548,10 +551,13 @@ def test_interactive_postnatal_curve_keeps_intervals_and_site_counts(archive):
             ["6", "8", "0", "1", "1", "0"]]
     table(run / relative, columns, rows)
     store = ResultsStore(archive)
-    curve = store.curve("example", file_named(store, Path(relative).name)["id"])
+    file_id = file_named(store, Path(relative).name)["id"]
+    with pytest.raises(ValueError, match="non è una curva CPI prenatale"):
+        store.curve("example", file_id)
+    curve = store.table("example", file_id)
     assert curve["rows"] == [dict(zip(columns, row)) for row in rows]
-    assert curve["curve"]["interval_endpoints"] == "inclusive"
-    assert curve["curve"]["through_key"] == "Through_min_child_reads"
+    assert "curve" not in curve
+    assert "entrambi gli estremi" in curve["columns"][1]["description"]
     assert curve["total"] == 2  # no expansion, interpolation or repeated thresholds
 
 
@@ -585,14 +591,14 @@ def test_interactive_curves_reject_partial_or_unbounded_reads_but_keep_original_
 
 
 def test_interactive_curve_requires_matching_schema_and_scoped_curve_file(archive, tmp_path):
-    run = make_run(archive, "cpin")
+    run = make_run(archive, "cpi")
     path = run / "output/curves/family_curve.tsv"
-    table(path, ["Iteration", "log_CPI"], [[2, "1"]])
+    table(path, ["Min_child_reads", "Through_min_child_reads", "Log10_CPI"], [[2, 4, "1"]])
     store = ResultsStore(archive)
     file_id = file_named(store, path.name)["id"]
     with pytest.raises(ValueError, match="colonne richieste"):
         store.curve("example", file_id)
-    table(run / "output/not-a-curve.tsv", ["Min_child_reads", "Through_min_child_reads", "Log10_CPI"], [[2, 4, "1"]])
+    table(run / "output/not-a-curve.tsv", ["Iteration", "log_CPI"], [[2, "1"]])
     with pytest.raises(ValueError, match="non è una curva"):
         store.curve("example", file_named(store, "not-a-curve.tsv")["id"])
     for run_id, identifier in [("../outside", file_id), ("example", "../private")]:

@@ -2,11 +2,14 @@
 import hashlib
 import json
 from pathlib import Path
+from unittest.mock import patch
 
+from newpat.desktop import references
 from newpat.desktop.jobs import GuiRunner, JobManager
 from newpat.desktop.plan import prepare_analysis
 from newpat.errors import ValidationError
 from newpat.experiments.result_receipts import receipt_database, record_receipt
+from test_gui_igv import create_alignment_fixture
 from test_gui_service import GuiRuntimeFixture
 
 
@@ -59,6 +62,23 @@ class CallingReviewTests(GuiRuntimeFixture):
         (root / "run.json").write_text(json.dumps(metadata), encoding="utf-8")
         record_receipt(receipt_database(self.layout.data_dir), root, metadata)
         return root
+
+    def test_declared_list_assembly_survives_review_without_the_alignment_or_fasta(self):
+        draft = self.draft("dnp", ["contamination"])
+        alignment = create_alignment_fixture(self.root / "sample", chromosomes=("chr1",))
+        bam = alignment["tracks"][0]["path"]
+        draft["samples"] = [{"kind": "bam", "id": "Mother", "path": bam}]
+        draft["reference"] = alignment["reference"]["fasta"]
+        draft["custom_panel_assembly"] = "grch37"
+        with patch.dict(references._PRIMARY, grch37=(1000,) + references._PRIMARY["grch37"][1:]):
+            root = self.stage(draft)
+        Path(bam).unlink()
+        Path(draft["reference"]).unlink()
+        service = self.service()
+        resumed = service.call("run.review_calling", {"run_id": root.name})
+        self.assertEqual(resumed["custom_panel_assembly"], "grch37")
+        self.assertNotIn("reference", resumed)
+        self.assertEqual(service.plan_preview(resumed)["custom_panel_assembly"], "grch37")
 
     def test_resume_reuses_counts_with_the_selected_families_settings_and_cutoffs(self):
         draft = self.draft("both", ["contamination", "cpi", "cpin"], ["cpi"])

@@ -15,7 +15,7 @@ To try NewPat with the bundled samples, open **Environment and help → Open dem
 
 Both callers can share BAM or CRAM files and the exact local FASTA. Use the bundled GRCh37 or GRCh38 panels or supply your own. The bundled DNP frequencies require explicit confirmation pending review. To calculate a CPI, choose the analysis, assign the family roles and supply matching frequencies.
 
-For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), choose DNP/DNP/SNP or SNP/SNP/SNP for autosomes, X and Y in the desktop wizard. A combined autosomal/X DNP table plus a Y SNP table also works. The desktop checks regional site counts after filtering and reports preliminary ratio patterns. Final classification requires a confirmed fetal fraction percentage rule.
+For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), choose DNP/DNP/SNP or SNP/SNP/SNP for autosomes, X and Y in the desktop wizard. A combined autosomal/X DNP table plus a Y SNP table also works. The desktop checks the filtered site counts and the median autosomal fetal fraction before interpreting the three ratios. The default minimum fraction is 0.5% for DNP and 2% for SNP.
 
 Choose **Review loci after calling** to save counts and pause before downstream analyses. To reuse counts, open a completed experiment and select **New analysis from calling tables**. [Review the loci](docs/GUI.md#review-loci-after-calling) before starting. Exclusions affect the selected calculation and leave the source tables intact.
 

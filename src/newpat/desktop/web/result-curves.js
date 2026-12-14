@@ -1,42 +1,29 @@
 'use strict';
 
-/* Local CPI plots. Table cells and tooltips always use the recorded values. */
+/* Local prenatal CPI plots. Table cells and tooltips always use the recorded values. */
 window.NewPatResultCurves = function createResultCurves({
-  t, esc, absent, number, format, notice, empty, button, tableView, settings,
+  t, esc, absent, number, format, notice, empty, button, tableView,
 }) {
   const views = new Map();
   let nextId = 0;
 
   function curveDefinition(table) {
+    if (table.file?.module && table.file.module !== 'cpi') return null;
     const keys = new Set(table.columns.map(column => column.key));
-    const present = names => names.filter(key => keys.has(key));
-    if (keys.has('Min_child_reads') && keys.has('Log10_CPI')) {
-      return {
-        xkey: 'Min_child_reads', ykey: 'Log10_CPI',
-        endkey: keys.has('Through_min_child_reads') ? 'Through_min_child_reads' : null,
-        xlabel: t('childReadThreshold'),
-        counts: present(['N_sites', 'Matching_sites', 'Mismatching_sites']),
-        combinedCounts: present(['Matching_sites', 'Mismatching_sites']),
-      };
-    }
-    if (keys.has('Iteration') && keys.has('log_CPI')) {
-      return {
-        xkey: 'Iteration', ykey: 'log_CPI', endkey: null, xlabel: t('fetalReadThreshold'),
-        counts: present(['NotMismatch', 'Mismatch']),
-        combinedCounts: present(['NotMismatch', 'Mismatch']),
-      };
-    }
-    return null;
+    if (!keys.has('Iteration') || !keys.has('log_CPI')) return null;
+    return {
+      xkey: 'Iteration', ykey: 'log_CPI', xlabel: t('fetalReadThreshold'),
+      counts: ['NotMismatch', 'Mismatch'].filter(key => keys.has(key)),
+    };
   }
 
-  function curvePointDetails(table, row, {xkey, xlabel, endkey}) {
-    const threshold = esc(row[xkey]) + (endkey ? '–' + esc(row[endkey]) : '');
-    const details = table.columns.filter(({key}) => key !== xkey && key !== endkey).map(({key, label}) => {
+  function curvePointDetails(table, row, {xkey, xlabel}) {
+    const threshold = esc(row[xkey]);
+    const details = table.columns.filter(({key}) => key !== xkey).map(({key, label}) => {
       const value = absent(row[key]) ? `${esc(row[key] ?? '—')} · ${t('notAvailable')}` : esc(row[key]);
       return `<div><dt>${esc(label || key)}</dt><dd data-curve-value="${esc(key)}">${value}</dd></div>`;
     });
-    const help = endkey ? `<p>${t('inclusiveIntervals')}</p>` : '';
-    return `<b>${esc(xlabel)}: ${threshold}</b><dl>${details.join('')}</dl>${help}`;
+    return `<b>${esc(xlabel)}: ${threshold}</b><dl>${details.join('')}</dl>`;
   }
 
   function positionTooltip(tooltip, container, point, event) {
@@ -134,12 +121,9 @@ window.NewPatResultCurves = function createResultCurves({
     document.addEventListener('focusout', event => hideCurvePoint(event.target));
   }
 
-  function validThreshold(row, {xkey, endkey}) {
+  function validThreshold(row, {xkey}) {
     const start = number(row[xkey]);
-    if (!Number.isSafeInteger(start) || start < 0) return false;
-    if (!endkey) return true;
-    const end = number(row[endkey]);
-    return Number.isSafeInteger(end) && end >= start;
+    return Number.isSafeInteger(start) && start >= 0;
   }
 
   function plotValue(row, key, definition) {
@@ -148,20 +132,8 @@ window.NewPatResultCurves = function createResultCurves({
     return value;
   }
 
-  function recordedGuides(file) {
-    const candidates = settings().filter(item =>
-      item.module === 'cpin' && (!file?.marker || item.marker === file.marker)
-    );
-    const setting = candidates.find(item => file?.step_id && item.step_id === file.step_id)
-      || (candidates.length === 1 ? candidates[0] : null);
-    const recorded = setting?.document?.parameters;
-    const lower = number(recorded?.log_cpi_lower);
-    const upper = number(recorded?.log_cpi_upper);
-    return lower !== null && upper !== null && lower < upper ? {lower, upper} : null;
-  }
-
   function combinedCurveScale(table, definition) {
-    if (definition.combinedCounts.length !== 2) return null;
+    if (definition?.counts.length !== 2) return null;
     // The full table fixes the scale across pages. Do not spread an unbounded
     // number of rows into Math.min/max or allocate all values a second time.
     let low = Infinity;
@@ -174,38 +146,20 @@ window.NewPatResultCurves = function createResultCurves({
         low = Math.min(low, log);
         high = Math.max(high, log);
       }
-      for (const key of definition.combinedCounts) {
+      for (const key of definition.counts) {
         const value = plotValue(row, key, definition);
         if (value !== null) countMax = Math.max(countMax, value);
       }
     }
-    if (definition.xkey === 'Iteration') {
-      high = Math.max(high, countMax);
-      return {
-        low: Math.min(0, low), high, scale: 1, offset: 0, countMax: high,
-        identity: true, guidesKnown: true,
-      };
-    }
-    if (low === Infinity) return null;
-    const guides = recordedGuides(table.file);
-    if (guides) {
-      low = Math.min(low, guides.lower);
-      high = Math.max(high, guides.upper);
-    }
-    if (low === high) {
-      low -= .5;
-      high += .5;
-    }
-    const scale = (high - low) / countMax;
-    return {low, high, scale, offset: low, countMax, identity: false, guidesKnown: Boolean(guides)};
+    // Prenatal log CPI and site counts share a numeric scale with different units.
+    return {low: Math.min(0, low), high: Math.max(high, countMax)};
   }
 
   const W = 740, H = 280, left = 85, top = 30, bottom = 55;
   const fractions = [0, .25, .5, .75, 1];
 
   function panelAxes(rows, series, definition, counts, combined) {
-    const {xkey, endkey} = definition;
-    const xs = rows.flatMap(row => endkey ? [Number(row[xkey]), Number(row[endkey])] : [Number(row[xkey])]);
+    const xs = rows.map(row => Number(row[definition.xkey]));
     const ys = rows.flatMap(row =>
       series.map(item => plotValue(row, item.key, definition)).filter(value => value !== null)
     );
@@ -225,13 +179,10 @@ window.NewPatResultCurves = function createResultCurves({
       ymax += pad;
     }
     if (!Number.isFinite(ymax - ymin) || ymax <= ymin) return null;
-    if (combined && (!Number.isFinite(combined.scale) || combined.scale <= 0)) return null;
     const right = combined ? 85 : 25;
     const X = value => left + (value - xmin) / (xmax - xmin) * (W - left - right);
     const Y = value => top + (ymax - value) / (ymax - ymin) * (H - top - bottom);
-    const ordinate = (key, value) =>
-      Y(combined && key !== definition.ykey ? value * combined.scale + combined.offset : value);
-    return {X, Y, ordinate, right, ymin, ymax, xs, counts, combined};
+    return {X, Y, right, ymin, ymax, xs, counts, combined};
   }
 
   function axisMarkup({X, Y, right, ymin, ymax, xs, counts, combined}) {
@@ -243,13 +194,13 @@ window.NewPatResultCurves = function createResultCurves({
       `<line class="chart-grid" x1="${left}" x2="${W-right}" y1="${Y(value)}" y2="${Y(value)}"/>` +
       `<text x="${left-10}" y="${Y(value)+4}" text-anchor="end">${format(value, counts ? 0 : 2)}</text>`
     ).join('');
-    const rightTicks = combined ? [...new Set(fractions.map(f => Math.round(combined.countMax * f)))].map(value =>
-      `<text class="curve-right-tick" x="${W-right+10}" y="${Y(value*combined.scale+combined.offset)+4}" ` +
+    const rightTicks = combined ? [...new Set(fractions.map(f => Math.round(combined.high * f)))].map(value =>
+      `<text class="curve-right-tick" x="${W-right+10}" y="${Y(value)+4}" ` +
       `text-anchor="start">${format(value, 0)}</text>`
     ).join('') : '';
     const unique = [...new Set(xs)].sort((a, b) => a - b);
     const tickValues = unique.length < 8 ? unique : [unique[0], unique[Math.floor(unique.length / 2)], unique.at(-1)];
-    // Recorded intervals can be much wider than their neighbours. Keep both
+    // Recorded thresholds can have uneven spacing. Keep both
     // endpoints and omit crowded labels without discarding any data points.
     let previous = -Infinity;
     const ticks = tickValues.filter((value, index) => {
@@ -263,9 +214,9 @@ window.NewPatResultCurves = function createResultCurves({
     return grid + rightTicks + ticks;
   }
 
-  function connectors(points, series, definition, {X, ordinate, combined}) {
-    const {xkey, endkey} = definition;
-    if (!combined || endkey) return '';
+  function connectors(points, series, definition, {X, Y, combined}) {
+    const {xkey} = definition;
+    if (!combined) return '';
     return series.map(({key, color}) => {
       const segments = [];
       for (let i = 1; i < points.length; i++) {
@@ -273,7 +224,7 @@ window.NewPatResultCurves = function createResultCurves({
         const start = Number(previous[xkey]), end = Number(row[xkey]);
         const a = plotValue(previous, key, definition), b = plotValue(row, key, definition);
         if (end !== start + 1 || a === null || b === null) continue;
-        segments.push(`M${X(start)},${ordinate(key, a)} L${X(end)},${ordinate(key, b)}`);
+        segments.push(`M${X(start)},${Y(a)} L${X(end)},${Y(b)}`);
       }
       if (!segments.length) return '';
       const dash = key === 'Mismatch' ? ' stroke-dasharray="5 3"' : '';
@@ -282,27 +233,19 @@ window.NewPatResultCurves = function createResultCurves({
     }).join('');
   }
 
-  function mark(row, {key, color}, definition, {X, ordinate}) {
+  function mark(row, {key, color}, definition, {X, Y}) {
     const value = plotValue(row, key, definition);
     if (value === null) return '';
     const x = X(Number(row[definition.xkey]));
-    const y = ordinate(key, value);
-    const dot = position => `<circle data-curve-series="${esc(key)}" class="curve-dot" ` +
-      `style="fill:${color}" cx="${position}" cy="${y}" r="4"/>`;
-    const point = dot(x) + `<circle class="curve-hit-dot" cx="${x}" cy="${y}" r="9"/>`;
-    if (!definition.endkey) return point;
-    const end = X(Number(row[definition.endkey]));
-    const line = key === definition.ykey ? 'curve-line' : 'site-curve-line';
-    const dash = ['Mismatch', 'Mismatching_sites'].includes(key) ? ' stroke-dasharray="5 3"' : '';
-    const path = `M${x},${y} L${end},${y}`;
-    return `<path data-curve-series="${esc(key)}" class="${line}" style="stroke:${color}" d="${path}"${dash}/>` +
-      `<path class="curve-hit" d="${path}"/>` + point + dot(end);
+    const y = Y(value);
+    return `<circle data-curve-series="${esc(key)}" class="curve-dot" style="fill:${color}" cx="${x}" cy="${y}" r="4"/>` +
+      `<circle class="curve-hit-dot" cx="${x}" cy="${y}" r="9"/>`;
   }
 
   function pointMarkup(id, points, series, definition, axes) {
-    const {xlabel, xkey, endkey} = definition;
+    const {xlabel, xkey} = definition;
     return points.map((row, index) => {
-      const threshold = xlabel + ': ' + row[xkey] + (endkey ? '–' + row[endkey] : '');
+      const threshold = xlabel + ': ' + row[xkey];
       const values = series.map(item => item.label + ': ' + (row[item.key] ?? t('notAvailable')));
       const label = [threshold, ...values].join('; ');
       const marks = series.map(item => mark(row, item, definition, axes)).join('');
@@ -313,8 +256,7 @@ window.NewPatResultCurves = function createResultCurves({
 
   function seriesColor(key, definition) {
     if (key === definition.ykey) return '#000000';
-    if (['Mismatch', 'Mismatching_sites'].includes(key)) return '#C46B00';
-    return key === 'N_sites' ? '#536d9c' : '#008A38';
+    return key === 'Mismatch' ? '#C46B00' : '#008A38';
   }
 
   function medianIndex(table) {
@@ -362,30 +304,28 @@ window.NewPatResultCurves = function createResultCurves({
       `<div id="${id}-tooltip" class="curve-tooltip" role="tooltip" aria-live="polite" hidden></div></figure>`;
   }
 
-  function curveHelp(table, definition, combined) {
+  function curveHelp(table, combined) {
     let axes = '';
     if (combined) {
       const identity = table.columns.some(c => c.key === 'N_sites_HET_child')
         ? 'prenatalValidSitesAxes' : 'combinedIdentityAxes';
-      const text = t(combined.identity ? identity : 'combinedAffineAxes');
-      const guides = combined.guidesKnown ? '' : ' ' + t('combinedNoGuides');
-      axes = `<p class="help combined-axis-help">${text}${guides}</p>`;
+      axes = `<p class="help combined-axis-help">${t(identity)}</p>`;
     }
-    const detail = definition.endkey ? 'inclusiveIntervals' : combined ? 'combinedConnectors' : 'discreteThresholds';
+    const detail = combined ? 'combinedConnectors' : 'discreteThresholds';
     return axes + `<p class="help curve-help">${t('curveInteraction')} ${t('curveHelp')} ${t(detail)} ${t('curveOriginalHelp')}</p>`;
   }
 
   function curveChart(table, mode = 'separate') {
     const definition = curveDefinition(table);
     if (!definition) return notice(t('curveUnsupported'), 'warning');
-    const {ykey, counts, combinedCounts} = definition;
+    const {ykey, counts} = definition;
     const rows = table.rows.filter(row => validThreshold(row, definition));
     const combined = mode === 'combined' ? combinedCurveScale(table, definition) : null;
     if (mode === 'combined' && !combined) {
       return notice(t('combinedUnavailable'), 'warning') + curveChart(table, 'separate');
     }
     const panels = combined
-      ? [{keys: [ykey, ...combinedCounts], label: t('combinedCurve')}]
+      ? [{keys: [ykey, ...counts], label: t('combinedCurve')}]
       : [{keys: [ykey], label: 'log₁₀(CPI)'}];
     if (!combined && counts.length) panels.push({keys: counts, label: t('siteCounts'), counts: true});
     const charts = panels.map(panel => renderPanel(table, rows, definition, panel, combined)).join('');
@@ -398,11 +338,11 @@ window.NewPatResultCurves = function createResultCurves({
         .replace('{total}', format(table.total, 0));
       warnings += notice(partial, 'warning');
     }
-    return charts + curveHelp(table, definition, combined) + warnings;
+    return charts + curveHelp(table, combined) + warnings;
   }
 
   function viewOptions(table, mode) {
-    const canCombine = curveDefinition(table)?.combinedCounts.length === 2;
+    const canCombine = curveDefinition(table)?.counts.length === 2;
     const buttons = ['separate', 'combined'].map(value => {
       const disabled = value === 'combined' && !canCombine ? 'disabled' : '';
       const label = t(value === 'combined' ? 'combinedCurve' : 'separateCurves');
@@ -432,7 +372,9 @@ window.NewPatResultCurves = function createResultCurves({
   function renderCurve(table, modes, pages, standalone = false) {
     if (table.error) return notice(table.error, 'warning');
     const {id, cutoff} = table.file;
-    const mode = modes[id] || 'separate';
+    const definition = curveDefinition(table);
+    if (!definition) return notice(t('curveUnsupported'), 'warning');
+    const mode = modes[id] || (definition.counts.length === 2 ? 'combined' : 'separate');
     const total = table.rows.length;
     const page = Math.min(pages[id] || 0, Math.max(0, Math.ceil(total / pageSize) - 1));
     const offset = page * pageSize;
@@ -444,7 +386,7 @@ window.NewPatResultCurves = function createResultCurves({
     const chart = viewOptions(table, mode) + pager(table, page, total) + curveChart(shown, mode);
     if (standalone) return chart;
     const title = t('curves') + (cutoff ? ' · ' + esc(cutoff) : '');
-    const exportHtml = total && !table.has_more && curveDefinition(table)?.combinedCounts.length === 2
+    const exportHtml = total && !table.has_more && definition.counts.length === 2
       ? button(t('exportCurveHtml'), 'export-curve', {id}, 'small', 'download') : '';
     return `<section class="section-gap"><div class="section-title"><h3>${title}</h3>` +
       '<div class="actions">' + exportHtml + button(t('download'), 'export-file', {id}, 'small', 'download') +

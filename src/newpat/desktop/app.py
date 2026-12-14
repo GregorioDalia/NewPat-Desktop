@@ -87,7 +87,7 @@ class DesktopApplication:
         return {"path": str(destination), "name": destination.name}
 
     def export_curve(self, params):
-        from .curve_export import curve_html
+        from .curve_export import curve_html, exportable_curve
 
         store = self.service._results()
         english = store.language == "en"
@@ -95,8 +95,8 @@ class DesktopApplication:
             raise ValidationError("Invalid chart selection." if english else "Selezione del grafico non valida.")
         run_id, file_id = params["run_id"], params["file_id"]
         run = store._run(run_id)
-        store.file_path(run_id, file_id)
-        title = "Save interactive CPI chart" if english else "Salva il grafico CPI interattivo"
+        exportable_curve(store, run_id, file_id)
+        title = "Save interactive prenatal CPI chart" if english else "Salva il grafico interattivo del CPI prenatale"
         choice = self.host.save_file(title, f"{PRODUCT_NAME}_CPI_{file_id[:12]}.html",
                                      [{"name": "HTML", "extensions": ["html"]}])
         if not choice:

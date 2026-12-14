@@ -13,7 +13,7 @@ from newpat.desktop.result_fields import (
     FIELDS, MISSING, MODULE_LABELS, column_description, display_metric, marker_types,
     prenatal_support_fields, read_count, summary_metric, translation,
 )
-from newpat.desktop.result_files import CPI_CURVE_NAME, family_label, family_lookup, read_result_json, scoped_path
+from newpat.desktop.result_files import family_label, family_lookup, is_prenatal_curve, read_result_json, scoped_path
 from newpat.desktop.result_tables import open_table
 
 _SUMMARIES = {
@@ -324,6 +324,27 @@ def _fetal_entry(entry, parameters, files):
     return metric_keys
 
 
+def _assess_fetal(entry, policy, run, files, language):
+    sites = files.direct.get("Autosomal_informative_sites.txt")
+    verdict = interpret_fetal(entry["row"], policy, language, run=run, sites=sites)
+    entry["summary"]["conclusion"] = verdict
+    for metrics in (entry["summary"]["metrics"], entry["metrics"]):
+        # Preserve the original engine cell in raw_value and in the source table.
+        metrics[0].update(value=verdict["value"], available=True, values={verdict["value"]: verdict["label"]})
+        if "fraction_percent" in verdict:
+            estimate = verdict["fraction_percent"]
+            metric = display_metric("Median_fetal_fraction_percent", estimate, language)
+            metric["label"] = translation(("Frazione fetale autosomica", "Autosomal fetal fraction"), language)
+            if estimate is not None:
+                metric["values"] = {estimate: verdict["fraction_display"]}
+            metrics.insert(1, metric)
+    if "fraction_percent" in verdict:
+        # Native SNP summaries intentionally leave their historical decision
+        # columns blank. The desktop uses the verified step settings instead.
+        for key in ("A_threshold", "B_female_max", "B_male_min", "C_female_max", "C_male_min"):
+            entry["metrics"].append(display_metric(key, str(policy[key.lower()]), language))
+
+
 def _contamination_entry(entry, native_samples, samples, files):
     native = entry["row"].get("individuo")
     table = files.contamination.get(native)
@@ -354,9 +375,9 @@ def _family_entry(entry, module, files, by_native, samples):
     entry.update(family_id=family_id, family_label=label, label=label or family_id, analysis=analysis,
                  native_family=native, cutoff=row.get("Cutoff"))
     related = files.families.get(family_id, ()) if isinstance(family_id, str) else ()
-    curves = [f for f in related if f["kind"] == "table" and CPI_CURVE_NAME.search(f["name"])
+    curves = [f for f in related if is_prenatal_curve(f)
               and (not analysis or f.get("analysis") == analysis)
-              and (module != "cpi" or f.get("cutoff") == row.get("Cutoff"))]
+              and f.get("cutoff") == row.get("Cutoff")]
     entry["curve_file_ids"] = [f["id"] for f in curves]
     entry["plot_file_ids"] = [f["id"] for f in related if f["kind"] == "pdf" and
                                (not analysis or f.get("analysis") == analysis)]
@@ -462,12 +483,7 @@ def _add_table(group, summary, files, ctx):
             "metrics": [summary_metric(k, row, language) for k in summary_keys],
         }
         if fetal_policy is not None:
-            verdict = interpret_fetal(row, fetal_policy, language)
-            entry["summary"]["conclusion"] = verdict
-            for metrics in (entry["summary"]["metrics"], entry["metrics"]):
-                # Preserve the original engine cell in raw_value and in the source table.
-                metrics[0].update(value=verdict["value"], available=True,
-                                  values={verdict["value"]: verdict["label"]})
+            _assess_fetal(entry, fetal_policy, ctx.run, files, language)
         if module == "cpi" or (module == "cpin" and "Mismatch_probability" in row):
             _add_conclusion(entry, group, ctx.run, guides, guide_note, language, summary.get("verification_note"), curve)
         group["entries"].append(entry)
@@ -534,5 +550,4 @@ def build_overview(run_id, context, files, artifact_index, module, marker, *, la
             "interpretation": {k: translation(text, language) for k, text in {
                 "missing": ("NA indica un valore non disponibile; non equivale a zero.", "NA indicates an unavailable value; it is not zero."),
                 "read_observations": ("Somma delle osservazioni dei siti, non conteggio di letture uniche.", "Sum of observations across sites, not a count of unique reads."),
-                "curve_intervals": ("Gli estremi degli intervalli della curva del CPI postnatale sono inclusi.", "Postnatal CPI curve interval endpoints are inclusive."),
                 "technical_status": ("Il completamento dell’esecuzione non è una validazione clinica.", "Successful execution is not clinical validation.")}.items()}}

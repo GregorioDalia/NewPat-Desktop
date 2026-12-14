@@ -2,7 +2,6 @@
 import base64
 import hashlib
 import json
-from pathlib import Path
 import re
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -10,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from newpat.desktop.app import DesktopApplication
+from newpat.desktop.curve_export import curve_html
 from newpat.desktop.results import ResultsStore
 from newpat.errors import ValidationError
 from newpat.experiments.result_receipts import receipt_database, record_receipt
@@ -79,24 +79,24 @@ def test_export_prenatal_curve_saves_all_pages_without_names_or_paths(applicatio
     assert rows[0]["Log10_CPI_HOM_child"] == "-0.4567890123456789"
 
 
-def test_legacy_postnatal_interval_export_uses_only_recorded_rows(application, tmp_path):
+@pytest.mark.parametrize("language,expected", [("it", "solo per le curve del CPI prenatale"),
+                                                ("en", "only for prenatal CPI curves")])
+def test_legacy_postnatal_intervals_are_tables_only(application, tmp_path, language, expected):
     app, store = application
-    store.language = "it"
+    store.language = language
     run = make_run(store.root, "cpin", marker="SNP")
     source = run / "output/curves/family_curve.tsv"
     columns = ["Min_child_reads", "Through_min_child_reads", "Log10_CPI", "Matching_sites", "Mismatching_sites"]
     row = ["2", "10000", "-3.33278849686833", "3", "1"]
     table(source, columns, [row])
-    write_json(run / "output/scientific-settings.json", {"parameters": {"log_cpi_lower": -3,
-               "log_cpi_upper": 5, "extra": "Private text"}})
     file_id = file_named(store, source.name)["id"]
-    result = app.call("curves.export", {"run_id": "example", "file_id": file_id})
-    path = Path(result["path"])
-    assert "CPI postnatale · SNP" in path.read_text(encoding="utf-8")
-    data = _chart(path)
-    assert data["legacy"] and "median_fetal_reads" not in data["table"]["file"]
-    assert data["table"]["rows"] == [dict(zip(columns, row))]
-    assert data["settings"][0]["document"]["parameters"] == {"log_cpi_lower": -3, "log_cpi_upper": 5}
+    with pytest.raises(ValidationError, match=expected):
+        app.call("curves.export", {"run_id": "example", "file_id": file_id})
+    app.host.save_file.assert_not_called()
+    with pytest.raises(ValidationError, match=expected):
+        curve_html(store, "example", file_id)
+    assert not (tmp_path / "chart.html").exists()
+    assert store.table("example", file_id)["rows"] == [dict(zip(columns, row))]
 
 
 def test_unverified_legacy_median_is_omitted_in_desktop_and_html(application, tmp_path):
@@ -108,8 +108,9 @@ def test_unverified_legacy_median_is_omitted_in_desktop_and_html(application, tm
     write_json(record, content)
     params = {"run_id": "example", "file_id": file_named(store, source.name)["id"]}
     assert "median_fetal_reads" not in store.curve(**params)["file"]
-    result = app.call("curves.export", params)
-    assert "median_fetal_reads" not in _chart(Path(result["path"]))["table"]["file"]
+    app.call("curves.export", params)
+    chart = _chart(tmp_path / "chart.html")
+    assert chart["legacy"] and "median_fetal_reads" not in chart["table"]["file"]
 
 
 def test_export_rejects_changes_during_dialog_and_protects_destinations(application, tmp_path):

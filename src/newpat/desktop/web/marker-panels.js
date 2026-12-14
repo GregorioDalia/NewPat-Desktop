@@ -81,7 +81,34 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
    delete draft.dnp_frequency_acknowledgement;
   }
  }
+ function hasCustomLists() {
+  const draft = state.draft, panels = draft.fetal_sex?.panels;
+  const custom = path => path && !bundled(path);
+  return custom(panels?.x?.path) || custom(panels?.y?.path) || activeMarkers().some(marker => {
+   const files = draft.resources[marker], modules = draft.branches[marker];
+   return callerRuns(marker) && custom(files.panel) ||
+          modules.includes('contamination') && custom(files.contamination_panel) ||
+          modules.includes('cpin') && custom(files.cpin_panel) ||
+          modules.includes('cpi') && files.cpi_cutoffs?.some(row => custom(row.path));
+  });
+ }
+ function customAssembly(review = false) {
+  const declared = state.draft.custom_panel_assembly || '';
+  if (!hasCustomLists() && !(state.draft.calling_run && declared)) return '';
+  const label = t('customPanelAssembly'), fixed = namedReference();
+  const options = [['',t('assemblyUnspecified')], ...['grch37','grch38'].map(id => [id,assemblyLabel(id)])];
+  const summary = label + ' · ' + (declared ? assemblyLabel(declared) : t('assemblyUnspecified'));
+  const field = review ? '<p>' + esc(summary) + '</p>' :
+   select(label,'custom-panel-assembly',options,declared,'data-panel-choice="custom"');
+  if (declared && fixed && declared !== fixed) return field + notice(t('customAssemblyConflict'),'error');
+  return field + (review && declared ? '' : '<p class="help">' + esc(t('customAssemblyHelp')) + '</p>');
+ }
  function change(key, value) {
+  if (key === 'custom') {
+   if (value) state.draft.custom_panel_assembly = value;
+   else delete state.draft.custom_panel_assembly;
+   return;
+  }
   if (key === 'acknowledge') {
    const row = bundled(state.draft.resources.DNP.popfreq);
    if (value && row?.frequency_warnings) state.draft.dnp_frequency_acknowledgement = row.sha256;
@@ -145,24 +172,27 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
   } else if (type === 'resource') delete state.draft.resources[field][slot];
   sync();
  }
- function provisional() {
+ function frequencyPath() {
   const draft = state.draft;
-  if (!activeMarkers().includes('DNP') || !draft.branches.DNP.some(m => m === 'cpi' || m === 'cpin')) return;
-  const entry = bundled(draft.resources.DNP.popfreq);
-  if (entry?.frequency_warnings) return entry;
+  if (activeMarkers().includes('DNP') && draft.branches.DNP.some(m => m === 'cpi' || m === 'cpin')) {
+   return draft.resources.DNP.popfreq;
+  }
  }
  function needsConfirmation() {
-  const entry = provisional();
-  return entry && state.draft.dnp_frequency_acknowledgement !== entry.sha256;
+  const entry = bundled(frequencyPath());
+  return entry?.frequency_warnings && state.draft.dnp_frequency_acknowledgement !== entry.sha256;
  }
  function warning(review = false) {
-  const entry = provisional();
-  if (!entry) return '';
+  const path = frequencyPath();
+  if (!path) return '';
+  const inspect = '<div class="actions section-gap">' + button(t('reviewDnpFrequencies'), 'review-frequencies') + '</div>';
+  const entry = bundled(path);
+  if (!entry?.frequency_warnings) return inspect;
   const checked = !needsConfirmation();
   const message = t('provisionalDnpFrequencies').replace('{count}', entry.frequency_warnings);
-  return notice(message, 'warning') + (review ? '' :
+  return notice(message, 'warning') + inspect + (review ? '' :
    '<label class="check-row"><input type="checkbox" data-panel-choice="acknowledge" ' +
    (checked ? 'checked' : '') + '><span>' + esc(t('confirmDnpFrequencies')) + '</span></label>');
  }
- return {picker, change, hint, restore, replaceCutoff, sync, warning, needsConfirmation};
+ return {picker, change, hasCustomLists, customAssembly, hint, restore, replaceCutoff, sync, warning, needsConfirmation};
 };

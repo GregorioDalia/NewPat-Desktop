@@ -757,6 +757,22 @@
           "minimum": 1,
           "maximum": 2147483647
         },
+        "min_dnp_fraction_percent": {
+          "default": 0.5,
+          "type": "number",
+          "description": "Con i DNP autosomici, la frazione fetale deve raggiungere almeno questa percentuale per stimare il sesso fetale. Il valore 0,5 indica lo 0,5%.",
+          "unit": "%",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "min_snp_fraction_percent": {
+          "default": 2.0,
+          "type": "number",
+          "description": "Con gli SNP autosomici, la frazione fetale deve raggiungere almeno questa percentuale per stimare il sesso fetale. Il valore 2 indica il 2%.",
+          "unit": "%",
+          "minimum": 0,
+          "maximum": 100
+        },
         "a_threshold": {
           "default": 0.5,
           "type": "number",

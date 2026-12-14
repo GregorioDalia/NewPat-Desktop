@@ -90,7 +90,9 @@ Use the run's open-folder action to find an experiment if a custom directory was
 
 The [desktop panel selector](GUI.md#choose-bundled-panels) provides GRCh37 and GRCh38 files offline. Each marker type has autosomal lists at cutoffs 0.3, 0.5 and 0.8, with a matching population frequency table for each list. The cutoff selects the autosomal loci only. The X lists for DNP and SNP and the shared SNP Y list are separate.
 
-When using bundled DNP frequencies for CPI, confirm the warning in **Analysis** or provide alternative frequencies. For either assembly, 45, 41 and 38 sites respectively have an absolute deviation of more than 0.000001 from a sum of 1 for REF and ALT. This is a reporting tolerance. NewPat preserves the supplied values. If you replace a panel, check that your frequencies match the selected loci and assembly. **Use bundled file** restores a single file.
+For a DNP population table, choose **Review DNP frequencies**. NewPat highlights all nonzero differences in red, including differences due to decimal precision. Check the original values, the signed difference and the rows whose sum exceeds one. A separate filter counts differences greater than 0.000001 in absolute value. [Counts by cutoff](GUI.md#choose-bundled-panels) apply to each assembly. The original frequencies are used unchanged after you confirm the warning for a bundled DNP table. You can also supply your own frequencies. **Use bundled file** restores a single file.
+
+Match DNP and SNP list coordinates to the reference used for alignment. In the [desktop reference catalog](GUI.md#choose-a-reference-genome), both GRCh37 / hg19 and GRCh38 / hg38 accept a local FASTA or a UCSC download. Declare the build of custom lists when known. The desktop checks for conflicts during preview. Verify unfamiliar lists with their provider. Count tables alone require no reference FASTA.
 
 The command line takes explicit file paths. Supply your matching panel and frequency files to the corresponding workflow options.
 
@@ -156,7 +158,7 @@ With the default prefixes, `--pairs A1:A1` selects `MotherA1.txt` and `FatherA1.
 & $newpat cpi --input-dir ".\pairs" --pairs "A1:A1" --popfreq ".\population.tsv"
 ```
 
-In the desktop [prenatal CPI plots](GUI.md#inspect-prenatal-cpi-curves), the red vertical line marks the archived rounded median fetal read count for the eligible HET sites, when it matches a verified threshold. **Export HTML chart** saves the selected curve with its two site-count series for offline inspection in a browser. The file contains results even though sample names and paths are omitted. Share it only with authorised recipients.
+The desktop [prenatal CPI plot](GUI.md#inspect-prenatal-cpi-curves) opens with log₁₀(CPI) and both site-count series overlaid when all three are available. The red vertical line marks the archived rounded median fetal read count for the eligible HET sites, when it matches a verified threshold. **Export HTML chart** saves all three series for offline inspection in a browser. The file contains results even though sample names and paths are omitted. Share it only with authorised recipients.
 
 ### Postnatal CPI
 
@@ -166,7 +168,7 @@ The desktop labels this analysis **Postnatal CPI**. The CLI command and configur
 & $newpat cpin --input-dir ".\trios" --trios "A:A:A" --popfreq ".\population.tsv"
 ```
 
-Current postnatal output has no threshold curve. Only historical experiments with a recorded curve and both site-count series support interactive HTML chart export.
+Only prenatal CPI supports interactive charts and HTML export. Historical postnatal threshold tables remain available under **Original files**.
 
 See [input validation](INPUT_VALIDATION.md) for file checks and warnings, and the [scientific catalog](SCIENTIFIC_CATALOG.md) for formulas, thresholds and settings.
 
@@ -260,7 +262,9 @@ For three regional count tables, supply the autosomal, X and Y files by name. Th
 & $newpat fetal-sex --autosomes ".\maternal_autosomes.txt" --x ".\maternal_X.txt" --y ".\maternal_Y.txt"
 ```
 
-The desktop checks the three [site minima](GUI.md#select-fetal-sex-inputs) for new DNP/DNP/SNP and SNP/SNP/SNP experiments before interpreting the ratios. With the default thresholds, the female pattern requires A ≥ 0.5, B ≤ 0.1 and C ≤ 0.1. The male pattern requires A < 0.5, B ≥ 1 and C ≥ 2. A missing ratio or disagreement gives **Undetermined**. A concordant pattern remains preliminary until the fetal fraction percentage check is defined. The mean reads per site do not supply this percentage.
+In new DNP/DNP/SNP and SNP/SNP/SNP experiments the desktop checks the [three site minima](GUI.md#select-fetal-sex-inputs) and the autosomal fetal fraction after filtering and manual exclusions. For each retained informative autosomal site, calculate `200 × fetal_reads / (N_REF + N_ALT)`. The median of these site percentages must reach 0.5% for DNP or 2% for SNP by default. You can set each minimum separately. These thresholds apply only to fetal sex. An unavailable fraction or an unmet minimum gives **Not assessable**.
+
+`MFF_A` remains the arithmetic mean of non-maternal reads per informative autosomal site. The three ratios are `A = MFF_X / MFF_A`, `B = MFF_Y / MFF_A` and `C = MFF_Y / MFF_X`. With the default thresholds, the female pattern requires A ≥ 0.5, B ≤ 0.1 and C ≤ 0.1. The male pattern requires A < 0.5, B ≥ 1 and C ≥ 2. A missing ratio or disagreement gives **Undetermined**.
 
 The raw engine summary retains its historical behavior. It records F, M or Undetermined for DNP/DNP/SNP and **Not classified** for the other combinations, including SNP/SNP/SNP. Three site tables document the underlying observations. The published [inputs and expected outputs](https://github.com/lpistacchia/NEWPAT/tree/dde1a759e4b994a42ec9c9651f896394c546b109/Fetal_sex/examples) can be used to check an installation.
 

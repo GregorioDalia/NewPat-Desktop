@@ -23,6 +23,7 @@ from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.tracking import read_run_metadata
 from newpat.desktop.calling_review import resume_calling_review
 from newpat.desktop.fetal_interpretation import RATIO_COMBINATIONS
+from newpat.desktop.frequency_review import review_frequencies
 from newpat.desktop.jobs import JobManager
 from newpat.desktop.marker_panels import marker_catalog
 from newpat.desktop.plan import prepare_analysis
@@ -83,6 +84,7 @@ class GuiService:
             "preferences.get": self.preferences_get, "preferences.save": self.preferences_save,
             "ui.get": self.ui_get, "ui.save": self.ui_save,
             "plan.preview": self.plan_preview, "plan.loci": self.plan_loci,
+            "plan.dnp_frequencies": self.plan_dnp_frequencies,
             "plan.review_loci": self.plan_review_loci, "analysis.start": self.analysis_start,
             "jobs.list": self.jobs.list, "jobs.get": self.jobs.get, "jobs.logs": self.jobs.logs,
             "jobs.cancel": self.jobs.cancel, "jobs.active": self.jobs.active, "jobs.remove": self.job_remove,
@@ -193,6 +195,10 @@ class GuiService:
     def reference_catalog(self, language: str):
         from newpat.desktop.references import ReferenceCatalog
         return ReferenceCatalog(self.preferences_store.path.with_name("references.json"), language=language)
+
+    def plan_dnp_frequencies(self, draft: dict, mode="different", offset=0, source_sha256=None):
+        return review_frequencies(draft, language=self.ui_get()["language"], mode=mode,
+                                  offset=offset, source_sha256=source_sha256)
 
     def plan_preview(self, draft: dict) -> dict:
         preferences = self.preferences_store.load()

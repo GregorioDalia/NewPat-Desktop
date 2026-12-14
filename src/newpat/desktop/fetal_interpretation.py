@@ -1,8 +1,11 @@
 """Desktop interpretation of archived fetal measurements. Never rewrite engine output."""
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
+from statistics import median
 
 from newpat.desktop.result_fields import read_count, translation
 from newpat.desktop.result_files import read_result_json, scoped_path
+from newpat.desktop.result_tables import open_table
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.fetal_sex import CLASSIFICATION_THRESHOLDS, QUALIFIED_MARKERS
 from newpat_scientific.settings import normalize_settings
@@ -17,6 +20,8 @@ _SITES = (
 )
 _MINIMA = {key for _, key, _ in _SITES}
 _RATIOS = set(CLASSIFICATION_THRESHOLDS)
+_FRACTION_KEYS = {"DNP": "min_dnp_fraction_percent", "SNP": "min_snp_fraction_percent"}
+_FRACTION_LIMITS = set(_FRACTION_KEYS.values())
 RATIO_COMBINATIONS = (QUALIFIED_MARKERS, {"autosomes": "SNP", "x": "SNP", "y": "SNP"})
 
 
@@ -24,9 +29,10 @@ def fetal_settings(run, descriptor, parameters):
     """Return None for legacy experiments, {} if the recorded policy cannot be verified."""
     effective = parameters.get("scientific_settings_effective")
     expected = effective.get("fetal-sex") if isinstance(effective, dict) else None
-    expects_minima = isinstance(expected, dict) and not _MINIMA.isdisjoint(expected)
+    expected = expected if isinstance(expected, dict) else {}
+    new_fields = _MINIMA | _FRACTION_LIMITS
     if not descriptor:
-        return {} if expects_minima else None
+        return None if new_fields.isdisjoint(expected) else {}
     if not descriptor.get("recorded_sha256"):
         return {}
     try:
@@ -36,11 +42,16 @@ def fetal_settings(run, descriptor, parameters):
                 or record.get("workflow") != "fetal-sex" or not isinstance(record.get("parameters"), dict)):
             return {}
         params = record["parameters"]
-        if not expects_minima and _MINIMA.isdisjoint(params):
+        recorded = params.keys() | expected.keys()
+        if new_fields.isdisjoint(recorded):
             return None
-        if not (_MINIMA | _RATIOS) <= params.keys():
+        use_fraction = not _FRACTION_LIMITS.isdisjoint(recorded)
+        required = _MINIMA | _RATIOS | (_FRACTION_LIMITS if use_fraction else set())
+        if not required <= params.keys():
             return {}
-        return normalize_settings("fetal-sex", params)
+        policy = normalize_settings("fetal-sex", params)
+        # Reopening an older, ratios-only experiment must not apply new defaults.
+        return {key: policy[key] for key in required}
     except (OSError, KeyError, TypeError, ValueError, ValidationError):
         return {}
 
@@ -63,13 +74,73 @@ def _ratio_pattern(row, params):
     return None
 
 
-def interpret_fetal(row, params, language):
-    """Interpret ratios independently of the pending percentage-based fraction check."""
+def _autosomal_fraction(run, descriptor, row, marker, language):
+    """Return the exact median from the same verified bytes used for the site audit."""
+    def unavailable(it, en):
+        return None, translation(("Frazione fetale autosomica non calcolabile. " + it,
+                                  "Autosomal fetal fraction unavailable. " + en), language)
+
+    count = read_count(row.get("N_A_sites"))
+    if count == 0:
+        return unavailable("Nessun sito autosomico informativo.", "There are no informative autosomal sites.")
+    if not descriptor or not descriptor.get("recorded_sha256"):
+        return unavailable("Manca la tabella dei siti autosomici o la sua impronta SHA-256.",
+                           "The autosomal site table or its SHA-256 digest is missing.")
+    try:
+        path = scoped_path(run, descriptor["relative_path"], file=True)
+        with open_table(path, digest=descriptor["recorded_sha256"], mismatch="Changed site table") as (columns, records):
+            coords = {"pos1", "pos2"} if marker == "DNP" else {"pos"}
+            if coords != {"pos", "pos1", "pos2"}.intersection(columns):
+                return unavailable("Coordinate incompatibili con i marcatori autosomici.",
+                                   "Site coordinates do not match the autosomal marker type.")
+            indexes = [columns.index(key) for key in ("N_REF", "N_ALT", "fetal_reads")]
+            estimates, total_fetal = [], 0
+            for number, fields in enumerate(records, 1):
+                ref, alt, nonmaternal = (read_count(fields[i]) for i in indexes)
+                if None in (ref, alt, nonmaternal) or nonmaternal != min(ref, alt):
+                    return unavailable(f"Conteggi assenti o incoerenti al sito autosomico {number}.",
+                                       f"Missing or inconsistent read counts at autosomal site {number}.")
+                if ref + alt == 0:
+                    return unavailable(f"N_REF + N_ALT è zero al sito autosomico {number}.",
+                                       f"N_REF + N_ALT is zero at autosomal site {number}.")
+                # The native fetal_percent cell is rounded and represents half
+                # of the requested estimate. Exclude N_Other from the denominator.
+                estimates.append(Fraction(200 * nonmaternal, ref + alt))
+                total_fetal += nonmaternal
+        if (len(estimates) != count or
+                "Fetal_reads_A" in row and read_count(row["Fetal_reads_A"]) != total_fetal):
+            return unavailable("I conteggi autosomici non corrispondono al riepilogo.",
+                               "The autosomal counts do not match the summary.")
+        return median(estimates), None
+    except (OSError, KeyError, TypeError, ValueError):
+        return unavailable("Impossibile verificare o leggere la tabella dei siti autosomici.",
+                           "The autosomal site table could not be verified or read.")
+
+
+def _percent(value, language, *, minimum=None):
+    # Round only the presentation. Keep the comparison exact even for a
+    # midpoint spanning two loci with different read depths.
+    number = Decimal(value.numerator) / Decimal(value.denominator)
+    formatted = str(number)
+    if minimum is not None:
+        short = format(number, ".12g")
+        # A rounded value should not appear to equal a failed threshold.
+        if (Fraction(short) < minimum) == (value < minimum):
+            formatted = short
+    if Fraction(formatted) != value:
+        formatted = "≈ " + formatted
+    return (formatted.replace(".", ",") if language == "it" else formatted) + " %"
+
+
+def interpret_fetal(row, params, language, *, run=None, sites=None):
+    """Apply the gates recorded for this experiment, leaving the native ratios intact."""
     def t(it, en):
         return translation((it, en), language)
 
+    fraction = {}
+
     def insufficient(reason):
-        return {"category": "nonassessable", "value": "Not assessable",
+        return {**fraction, "category": "nonassessable", "value": "Not assessable",
                 "label": t("Non valutabile", "Not assessable"),
                 "title": t("Sesso fetale non valutabile", "Fetal sex cannot be assessed"), "explanation": reason}
 
@@ -88,20 +159,48 @@ def interpret_fetal(row, params, language):
             measured = t("non disponibile", "unavailable") if observed is None else str(observed)
             reasons.append(translation(region, language) +
                            t(f" {measured} (minimo {minimum})", f" {measured} (minimum {minimum})"))
+    notes = []
     if reasons:
-        return insufficient(t("Siti dopo i filtri e le esclusioni manuali. ", "Sites after filtering and manual exclusions. ")
-                            + ", ".join(reasons) + ".")
+        notes.append(t("Siti dopo i filtri e le esclusioni manuali. ", "Sites after filtering and manual exclusions. ")
+                     + ", ".join(reasons) + ".")
+    if not _FRACTION_LIMITS.isdisjoint(params):
+        marker = markers.get("autosomes", "DNP")
+        minimum = Fraction(str(params[_FRACTION_KEYS[marker]]))
+        estimate, error = _autosomal_fraction(run, sites, row, marker, language)
+        fraction["minimum_fraction_percent"] = str(params[_FRACTION_KEYS[marker]])
+        fraction["fraction_percent"] = None
+        if error:
+            return insufficient(" ".join([*notes, error]))
+        fraction["fraction_percent"] = str(Decimal(estimate.numerator) / Decimal(estimate.denominator))
+        observed, limit = _percent(estimate, language, minimum=minimum), _percent(minimum, language)
+        fraction["fraction_display"] = observed
+        relation = "<" if estimate < minimum else "≥"
+        notes.append(t(f"Frazione fetale autosomica {observed} {relation} {limit} (minimo {marker}).",
+                       f"Autosomal fetal fraction {observed} {relation} {limit} ({marker} minimum)."))
+        if estimate < minimum:
+            return insufficient(" ".join(notes))
+    if reasons:
+        return insufficient(" ".join(notes))
     pattern = _ratio_pattern(row, params)
     if not pattern:
-        return {"category": "inconclusive", "value": "Undetermined", "label": t("Indeterminato", "Undetermined"),
-                "title": t("Sesso fetale indeterminato", "Fetal sex undetermined"),
-                "explanation": t("I rapporti A, B e C sono incompleti o discordanti rispetto alle soglie registrate.",
-                                 "Ratios A, B and C are incomplete or disagree under the recorded thresholds.")}
-    # MFF_A is a mean read count per site, not a fetal fraction percentage.
+        notes.append(t("I rapporti A, B e C sono incompleti o discordanti rispetto alle soglie registrate.",
+                       "Ratios A, B and C are incomplete or disagree under the recorded thresholds."))
+        return {**fraction, "category": "inconclusive", "value": "Undetermined",
+                "label": t("Indeterminato", "Undetermined"),
+                "title": t("Sesso fetale indeterminato", "Fetal sex undetermined"), "explanation": " ".join(notes)}
+    if fraction:
+        female = pattern == "female"
+        label = t("Femminile", "Female") if female else t("Maschile", "Male")
+        notes.append(t("I tre rapporti soddisfano le soglie registrate per questo profilo.",
+                       "All three ratios meet the recorded thresholds for this pattern."))
+        return {**fraction, "category": "descriptive", "value": "F" if female else "M", "label": label,
+                "title": t("Stima del sesso fetale", "Estimated fetal sex") + ": " + label.lower(),
+                "explanation": " ".join(notes)}
+    # Preserve the preliminary interpretation of historical ratios-only runs.
     label = (t("Profilo femminile (solo rapporti)", "Female pattern (ratios only)") if pattern == "female"
              else t("Profilo maschile (solo rapporti)", "Male pattern (ratios only)"))
     return {"category": "descriptive", "value": f"{pattern}_ratios", "label": label, "title": label,
-            "explanation": t("I rapporti A, B e C sono concordanti. Stima preliminare, senza classificazione "
-                             "definitiva in attesa della verifica della frazione fetale percentuale.",
-                             "Ratios A, B and C agree. This estimate is preliminary. Final classification "
-                             "requires a fetal fraction percentage check.")}
+            "explanation": t("I rapporti A, B e C sono concordanti. La stima resta preliminare perché "
+                             "l’esperimento non ha registrato le soglie della frazione fetale percentuale.",
+                             "Ratios A, B and C agree. This estimate remains preliminary because the "
+                             "experiment did not record fetal fraction percentage thresholds.")}

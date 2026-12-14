@@ -49,7 +49,7 @@ The following input options and results apply to the 1.0 development branch.
 | **Postnatal CPI** | Mother, alleged father and child count tables, sample trios, and population allele frequencies | One CPI per trio, its base-10 logarithm and a table of included and excluded sites |
 | **Fetal sex** | Maternal cfDNA from one sample, with DNP or SNP markers on autosomes and X, and SNPs on Y | Regional counts, available ratios, three site tables and a classification status |
 
-For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), choose DNP/DNP/SNP or SNP/SNP/SNP for autosomes, X and Y in the desktop wizard. A combined autosomal/X DNP table plus a Y SNP table also works. The desktop checks regional site counts after filtering and reports preliminary ratio patterns. Final classification requires a confirmed fetal fraction percentage rule.
+For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), choose DNP/DNP/SNP or SNP/SNP/SNP for autosomes, X and Y in the desktop wizard. A combined autosomal/X DNP table plus a Y SNP table also works. The desktop checks the filtered site counts and the median autosomal fetal fraction before interpreting the three ratios. The default minimum fraction is 0.5% for DNP and 2% for SNP.
 
 The desktop includes GRCh37 and GRCh38 panels with matching population frequencies. You can replace individual files. Review the warning before using the bundled DNP frequencies, which are still under evaluation.
 

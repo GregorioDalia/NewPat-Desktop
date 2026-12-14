@@ -27,15 +27,17 @@ For **Contamination** from imported counts, select the matching panel and check 
 
 In **Input files**, open **Bundled panels**. A named reference fixes the assembly. For a custom FASTA, a pileup or imported tables, select the assembly matching your data. The lists and their population frequencies are available offline for GRCh37 and GRCh38. Choose an **Autosomal cutoff** separately for DNP and SNP. NewPat leaves that choice to you.
 
-| Cutoff | Autosomal loci per marker type | DNP sites with a frequency warning |
-| --- | ---: | ---: |
-| 0.3 | 798 | 45 |
-| 0.5 | 759 | 41 |
-| 0.8 | 602 | 38 |
+| Cutoff | Autosomal loci per marker type | DNP sums different from 1 | Of which above 1 | Absolute difference above 0.000001 |
+| --- | ---: | ---: | ---: | ---: |
+| 0.3 | 798 | 58 | 14 | 45 |
+| 0.5 | 759 | 54 | 14 | 41 |
+| 0.8 | 602 | 46 | 8 | 38 |
 
-The cutoff selects a list of loci. Changing it leaves X and Y unchanged. For imported tables, the selected list also fills the relevant panel fields for Contamination and CPI. Confirm that the coordinates in your tables use the same assembly.
+These counts apply separately to each assembly. The cutoff selects an autosomal list. Changing it leaves X and Y unchanged. For imported tables, the selected list also fills the relevant panel fields for Contamination and CPI. Confirm that the coordinates in your tables use the same assembly.
 
-For CPI, NewPat pairs the selected list with its frequency table. **DNP frequencies are under review.** On either assembly, the sites counted above have an absolute difference greater than 0.000001 between the sum of the REF and ALT frequencies and 1. This tolerance is used to count warnings only. In **Analysis**, supply another table or explicitly confirm use of the original values. NewPat leaves them unchanged. A different table or a fresh draft requires a new confirmation.
+For CPI, NewPat pairs the selected list with its frequency table. In **Analysis** or **Review**, choose **Review DNP frequencies** for a bundled or custom table. Rows with any difference from one, including rounding differences, appear in red. Each row gives the two original frequencies, their sum, the signed difference `REF + ALT − 1` and an explanation. Select **Sum above 1** to check those rows first. The filter **Absolute difference > 0.000001** reproduces the count in the preset warning.
+
+**Bundled DNP frequencies are under review.** Supply another table or confirm use of the original values in **Analysis**. A different preset or a fresh draft requires a new confirmation. NewPat preserves the supplied values. The Other read filter is independent of this check. Both CPI analyses accept an Other fraction of exactly 10% under the default settings.
 
 Use **Browse** to replace one file. Replacing the calling panel clears the previously paired bundled frequencies. Select matching frequencies for your custom panel. NewPat keeps custom files when the assembly or cutoff changes, so verify their compatibility. Choose **Use bundled file** beside a field to restore that file.
 
@@ -50,6 +52,8 @@ If you already have counts, choose **Calling tables** under **Input files**. Add
 - With separate autosomal and X DNP tables, assign each table to its region. NewPat takes the Y loci from the selected SNP table. If you also select a DNP parentage or contamination analysis and both maternal DNP tables are available to it, choose which one that analysis should use. [Worked examples](../tests/fixtures/fetal_sex/README.md)
 
 **Review** shows the marker used for each region. New analyses support DNP/DNP/SNP and SNP/SNP/SNP in autosomes/X/Y order. Both use the same five editable ratio thresholds. In **Parameters**, check the minimum numbers of informative autosomal sites (30), informative X sites (10) and included Y sites (10). These defaults apply after site filtering and manual exclusions. A retained Y site counts even when it has zero coverage.
+
+Check the minimum autosomal fetal fraction for each marker type in **Parameters**. The defaults are 0.5% for DNP and 2% for SNP. For each informative autosomal site, the desktop calculates `200 × fetal_reads / (N_REF + N_ALT)` and takes the median of those percentages. Equality meets the minimum. The mean read count per site, `MFF_A`, still supplies the denominator for ratios A and B. These minima apply only to fetal sex.
 
 If a panel or table is missing, complete the selection or choose **Continue other analyses without fetal sex** when other analyses are selected. No missing region is interpreted as zero coverage. The fetal sex assessment does not change prenatal CPI.
 
@@ -70,6 +74,10 @@ In the **Parameters** step, save a named profile to reuse your scientific settin
 ## Choose a reference genome
 
 For BAM or CRAM experiments and the **IGV viewer**, choose **GRCh37 / hg19**, **GRCh38 / hg38**, or a custom local reference. Use the exact FASTA used for alignment and panels designed for its coordinates. The analysis records the selected file. When reopening an experiment, IGV uses the reference recorded for that run.
+
+For custom DNP or SNP lists, set **Declared assembly of custom lists** to the build supplied with the lists. A GRCh37 list requires a GRCh37 FASTA and a GRCh38 list requires a GRCh38 FASTA. Both builds support local registration and download. Changing the reference leaves your declaration in place.
+
+During preview, NewPat checks the declaration against the reference, the bundled files, unambiguous build labels in list filenames (such as `panel_hg38.tsv`) and complete coordinate matches to bundled lists. A conflict blocks the preview. For **Other or unspecified**, verify the assembly with the provider. A few matching positions or a chromosome prefix cannot establish the build. Analyses using only count tables, including the review after calling, need no FASTA.
 
 - **Use a local FASTA.** Select the build and register your local FASTA. For an uncompressed FASTA, NewPat can create a missing `.fai` beside it in a writable folder. For BGZF, NewPat verifies the `.fai` and `.gzi`. When either is missing or stale, it prepares and reuses a private compressed copy with both indexes. Keep the FASTA at its registered path so future experiments can reuse it. You can keep more than one file for the same assembly family. Use a custom reference for the bundled synthetic data or a reference with a different sequence dictionary. A local gzip FASTA or ZIP containing one FASTA can also be selected directly in the experiment or IGV. NewPat extracts and indexes a private copy under its reference catalog. That copy remains available if you move the archive. Inside a ZIP, include one FASTA with the extension `.fa`, `.fas`, `.fasta` or `.fna`, optionally gzipped. Store that member unencrypted using the ZIP Stored or Deflate method.
 - **Obtain a standard reference.** Choose the build and start its UCSC download. The download screen reports progress and accepts cancellation through indexing. When it shows **Registering reference**, publication has started and the catalog update runs to completion. After verification and indexing, the reference is available locally for both experiments and IGV. Allow about 1 GB of network traffic and at least 4.5 GB of free disk space per build for preparation. With the reference installed, subsequent selections work offline.
@@ -125,7 +133,7 @@ Select the marker branch and the sample, pair or trio in **Experiments and resul
 | Prenatal CPI | The log₁₀(CPI) at the median fetal read threshold for the selected pair and panel. New results record the full-precision decision value in `Log10_CPI_medianFF` alongside the three-decimal `CPI_medianFF` used in earlier exports. |
 | Postnatal CPI | One CPI and log₁₀(CPI) for the selected trio, with its contributing site count. Open the per-site table to inspect quality filters, genotype combinations and PI values. When no sites qualify, both index fields are unavailable. For a supported estimate, the reference band compares the recorded log₁₀(CPI) with the two saved numeric limits. A value exactly on a limit is marked as such. |
 | Contamination | Mean contamination and number of informative sites for the selected sample. An unavailable estimate is distinct from a measured zero. |
-| Fetal sex | The desktop reports **Not assessable** with the observed and required counts when a minimum is missed. With enough sites, missing or discordant ratios give **Undetermined**. A concordant pattern is preliminary until the fetal fraction percentage check is specified. The site tables, means and ratios remain available. Archives predating the three minima retain the recorded result. |
+| Fetal sex | The desktop reports **Not assessable** if the percentage cannot be calculated or a minimum is missed. Review the reasons and the measured values against the saved thresholds. When all minima are met, the ratios determine the result. Missing or discordant ratios give **Undetermined**. The original measurements remain in the site tables and summary. |
 
 The results screen and both PDF formats show the same conclusion for each pair or trio. At the default settings a log₁₀(CPI) below −4 gives **PATERNITY EXCLUSION**, a value from −4 through +4 gives **INCONCLUSIVE**, and a value above +4 gives **PATERNITY ATTRIBUTION**. **CPI NOT CALCULABLE** includes the reason when the calculation had no usable result.
 
@@ -145,7 +153,7 @@ Archives created before receipts were introduced retain their existing verificat
 
 Select the pair and panel. Each point represents a minimum fetal read count (`Iteration`). The index series gives `log_CPI` on a base-10 logarithmic scale. The site-count series gives the number of matching (`NotMismatch`) and mismatching (`Mismatch`) sites with a valid paternal index. The HET and HOM columns identify contributors in each group.
 
-Use the separate panels for the index and site counts, or select the combined view. In that view, read log CPI in black on the left axis and site counts on the right. Green shows matching sites and dashed orange shows mismatches. Lines connect consecutive integer thresholds with recorded values. Across pages the plot keeps the same scale.
+When both site counts are present, NewPat opens the combined view with three overlaid series. Read log CPI in black on the left axis and site counts on the right. Green shows matching sites and dashed orange shows mismatches. Lines connect consecutive integer thresholds with recorded values. Across pages the plot keeps the same scale. Choose **Separate views** to inspect the index and site counts in separate panels.
 
 The vertical red dashed line marks the rounded median fetal read count for the selected pair and panel. The analysis uses the eligible HET sites for this count. The fetal fraction percentage is a separate measurement. The line appears only when the archived threshold matches a row in the verified curve. On a multipage curve, select **Go to median** to reach that row.
 
@@ -159,7 +167,9 @@ Interactive files are limited to 20,000 rows and 16 MiB each. The plot and detai
 
 Select the trio and panel. The summary records a single postnatal CPI, its base-10 logarithm and the number of contributing loci (`N_sites`). Open the site table to inspect each locus's genotypes, inclusion or exclusion reason and PI contribution. A trio with zero contributing sites has no numerical CPI.
 
-HTML chart export is available for historical postnatal experiments only when the archive contains a recorded threshold curve with both site-count series. Current postnatal analyses produce one index per trio and no threshold curve.
+The PDF summary shows the final log₁₀(CPI) and interpretation. The detailed PDF includes the table of individual locus contributions, including sites excluded by the analysis. One export can contain up to 20,000 postnatal site rows and 16 MiB of those tables across all selected trios. If a detailed export exceeds either limit, select fewer trios or open the original site tables.
+
+Interactive charts and HTML export are available only for prenatal CPI. If a historical postnatal experiment contains threshold tables, open or download them from **Original files**.
 
 ## Inspect alignments in IGV
 

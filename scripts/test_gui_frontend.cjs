@@ -79,9 +79,20 @@ async function checkBundledPanels(app) {
  check(submitted.dnp_frequency_acknowledgement&&!app.normalizeDraft(submitted).dnp_frequency_acknowledgement,
        'A new experiment cannot inherit acceptance of provisional DNP frequencies');
  await file('fetal-panel.x.path','/my-X.tsv');
+ check(app.renderNew().includes('id="custom-panel-assembly"')&&!app.submittedDraft().custom_panel_assembly,
+       'A custom list has an explicit assembly control without guessing its build');
+ pick('custom','grch37');
+ check(app.normalizeDraft(app.submittedDraft()).custom_panel_assembly==='grch37',
+       'An explicit declaration survives reopening the draft');
  await app.onValue({dataset:{referenceBuild:'new'},value:'grch38'});
  check(DNP.panel.includes('/grch38/')&&SNP.popfreq.includes('/grch38/')&&regional.y.path.includes('/grch38/')&&
        regional.x.path==='/my-X.tsv'&&!draft.dnp_frequency_acknowledgement,'Assembly changes update bundled files only and reset acknowledgement');
+ check(app.submittedDraft().custom_panel_assembly==='grch37'&&
+       app.renderNew().includes(env.NewPatI18n.t('customAssemblyConflict')),
+       'Changing the reference does not silently relabel a custom list and warns on a mismatch');
+ pick('custom','grch38');
+ check(!app.renderNew().includes(env.NewPatI18n.t('customAssemblyConflict')),
+       'A matching explicit declaration clears the assembly conflict');
  await file('resource.DNP.panel','/my-panel.tsv');
  check(!DNP.popfreq,'A custom panel cannot silently reuse the previous frequency table');
  await file('resource.DNP.popfreq','/my-frequencies.tsv');
@@ -105,7 +116,61 @@ async function checkBundledPanels(app) {
  check(SNP.cpi_cutoffs[0].path==='/my-cpi.tsv','A custom CPI list survives later preset changes');
  await app.action('restore-marker-file',{key:'cutoff.SNP.0'});
  check(SNP.cpi_cutoffs[0].path.includes('0.8')&&SNP.cpi_cutoffs[0].label==='Cutoff_0.8','Restore the active preset without discarding other files');
+ check(!app.submittedDraft().custom_panel_assembly,'Inactive lists do not leave a stale assembly in the submitted draft');
+ draft.calling_run='test-call';
+ check(app.submittedDraft().custom_panel_assembly==='grch38','A post-calling review retains its declaration without a FASTA');
  delete app.state.boot.marker_panels;
+}
+async function checkFrequencyReview(app) {
+ await app.action('new-experiment',{});
+ const draft=app.state.draft;
+ draft.name='Frequency review';
+ draft.samples=[{id:'P',kind:'bam',path:'/a.bam'}];
+ draft.resources.DNP.popfreq='/input/custom.tsv';
+ await app.action('step',{index:1});
+ check(!app.renderNew().includes('data-action="review-frequencies"'),'No DNP review for an inactive CPI');
+ app.onValue({type:'checkbox',dataset:{branch:'DNP|cpin'},checked:true});
+ check(app.renderNew().includes('data-action="review-frequencies"')&&!app.renderNew().includes('data-panel-choice="acknowledge"'),
+       'Custom DNP frequencies can be reviewed without accepting a bundled file');
+ const before=JSON.stringify(draft), lang=env.NewPatI18n.language;
+ const modal=()=>element('modal-root').innerHTML;
+ handlers['plan.dnp_frequencies']=({draft,mode,offset,source_sha256})=>{
+  assert.equal(draft.resources.DNP.popfreq,'/input/custom.tsv');
+  if(mode==='above')assert.equal(source_sha256,'abc');
+  return {name:'<sample>.tsv',source_sha256:'abc',counts:{different:51,above:1,outside:2,all:52},offset,mode,limit:50,
+          rows:[{line:2,chr:'chr<1>',pos1:'10',pos2:'11',ref:'0.3',alt:'0.70000001',sum:'1.00000001',delta:'+0.00000001',direction:'above'},
+                {line:3,chr:'chr1',pos1:'12',pos2:'13',ref:'0.5',alt:'0.25',sum:'0.75',delta:'-0.25',direction:'below'},
+                {line:4,chr:'chr1',pos1:'14',pos2:'15',ref:'0.5',alt:'0.5',sum:'1.0',delta:'0',direction:'equal'}]
+                 .filter(row=>mode==='all'||mode==='different'&&row.direction!=='equal'||row.direction===mode)};
+ };
+ for(const [language,above,below] of [['it','Somma superiore a 1','Somma inferiore a 1'],['en','Sum above 1','Sum below 1']]){
+  env.NewPatI18n.setLanguage(language);
+  await app.action('review-frequencies',{});
+  check(modal().includes('data-offset="50"')&&modal().includes(above)&&modal().includes(below)&&
+        modal().includes('chr&lt;1&gt;')&&modal().includes('&lt;sample&gt;')&&modal().includes('+0.00000001'),
+        'Review uses escaped labels, explicit directions and exact decimal strings in '+language);
+  await app.action('review-frequencies',{mode:'above',digest:'abc'});
+  check(modal().includes(above)&&!modal().includes('-0.25')&&!modal().includes('data-offset="50"'),
+        'Filter to isolate only excess frequencies in '+language);
+  await app.action('review-frequencies',{mode:'all',digest:'abc'});
+  check((modal().match(/class="frequency-flag"/g)||[]).length===2&&modal().includes('chr1:14–15'),
+        'Only rows with nonzero differences receive a red background in '+language);
+  await app.action('close-modal',{});
+ }
+ env.NewPatI18n.setLanguage(lang);
+ app.state.boot.marker_panels=[{path:draft.resources.DNP.popfreq,build:'grch37',sha256:'abc'}];
+ await app.action('review-frequencies',{});
+ check(modal().includes('GRCh37 / hg19'),'A preset review names the selected assembly');
+ app.state.boot.marker_panels[0].sha256='changed';
+ await app.action('review-frequencies',{});
+ check(modal().includes('role="alert"')&&!modal().includes('<table'),'A changed preset cannot be reviewed as the bundled original');
+ delete app.state.boot.marker_panels;
+ await app.action('close-modal',{});
+ const pending=app.action('review-frequencies',{});
+ await app.action('close-modal',{});
+ await pending;
+ check(!modal()&&JSON.stringify(draft)===before,'A delayed frequency review cannot reopen the dialog or change the draft');
+ delete handlers['plan.dnp_frequencies'];
 }
 function checkTranslations(app) {
   const {strings, fields} = env.NewPatI18n;
@@ -238,6 +303,8 @@ async function checkReviewScopes(app) {
         'Only the chosen family receives the combined coordinates and their aligned reasons');
 }
 
+const prenatal={file:{id:'prenatal',module:'cpi',name:'family_panel_1.tsv',kind:'table',cutoff:'A'},columns:[{key:'Iteration',label:'Minimum fetal reads'},{key:'log_CPI',label:'log₁₀(CPI)'},{key:'CPI',label:'CPI'},{key:'NotMismatch',label:'Matching sites'},{key:'Mismatch',label:'Mismatching sites'}],rows:[{Iteration:'2',log_CPI:'-3.123456789012345',CPI:'0.0007525631256789',NotMismatch:'12',Mismatch:'2'},{Iteration:'3',log_CPI:'0',CPI:'1',NotMismatch:'10',Mismatch:'0'},{Iteration:'4',log_CPI:'NA',CPI:'Inf',NotMismatch:'8',Mismatch:'1'}],total:3,has_more:false};
+
 async function checkResultReads(app) {
   const prior = {...handlers};
   const {state} = app;
@@ -299,12 +366,13 @@ async function checkResultReads(app) {
   check(!state.module && !state.table && !state.tableFile && !state.curves.length,
         'If a selected sample disappears, return to the overview without presenting another sample');
 
-  const family = {...overview.modules[2].entries[0], step_id: 'post', family_id: 'same'};
+  const family = {...overview.modules[1].entries[0], step_id: 'prenatal', family_id: 'same', curve_file_ids: ['prenatal']};
+  handlers['runs.curve'] = params => params.file_id === 'prenatal' ? prenatal : prior['runs.curve'](params);
   const another = {...family, step_id: 'elsewhere', site_file_id: 'calling', curve_file_ids: []};
-  const familySnapshot = entries => ({...overview, modules: [{...overview.modules[2], entries}]});
+  const familySnapshot = entries => ({...overview, modules: [{...overview.modules[1], entries}]});
   handlers['runs.overview'] = () => familySnapshot([family]);
   await app.loadRun('run-1');
-  await app.action('result-module', {module: 'cpin|DNP'});
+  await app.action('result-module', {module: 'cpi|DNP'});
   const delayedCurve = pause('runs.curve');
   const previousCurve = state.curves[0];
   const translate = app.changeLanguage('en');
@@ -313,7 +381,7 @@ async function checkResultReads(app) {
         'The current chart remains available until the translated result and curves can appear together');
   delayedCurve.finish();
   await translate;
-  state.curveModes.curve = 'combined';
+  state.curveModes.prenatal = 'separate';
   const updated = {...family, row_number: 1, site_file_id: 'calling', curve_file_ids: []};
   handlers['runs.overview'] = () => familySnapshot([another, updated]);
   await app.refreshOpenedRun();
@@ -505,6 +573,7 @@ async function checkResultReads(app) {
  resourceMode('auto');
  check(app.state.preferences.execution.dnp_pileup_workers===null&&app.state.preferences.execution.dnp_r_workers===null&&app.state.preferences.execution.cpus===null,'Automatic clears explicit caps for the next run');
  await checkBundledPanels(app);
+ await checkFrequencyReview(app);
  await app.action('new-experiment',{});
  app.state.draft.name='Maternal';
  const fetal=()=>app.state.draft.fetal_sex;
@@ -576,7 +645,8 @@ async function checkResultReads(app) {
  // Exercise both archived regional tables and BAM panels, including homogeneous sets.
  const savedReuse=handlers['run.reuse'],savedProfiles=app.state.baseline.parameter_profiles;
  const thresholds=['a_threshold','b_female_max','b_male_min','c_female_max','c_male_min'];
- const filters=['min_autosomal_sites','min_x_sites','min_y_sites','max_other_fraction','maternal_hom_threshold','include_zero_coverage_y','min_fetal_reads','min_fetal_percent'];
+ const fractions=['min_dnp_fraction_percent','min_snp_fraction_percent'];
+ const filters=[...fractions,'min_autosomal_sites','min_x_sites','min_y_sites','max_other_fraction','maternal_hom_threshold','include_zero_coverage_y','min_fetal_reads','min_fetal_percent'];
  const fetalValue=key=>app.state.draft.scientific_settings['fetal-sex'][key];
  const setFetalValue=(key,value)=>app.onValue({type:'number',dataset:{parameter:'fetal-sex|'+key+'|draft'},value});
  const controls=html=>new Map([...html.matchAll(/<input [^>]*data-parameter="fetal-sex\|([^|]+)\|draft"[^>]*>/g)]
@@ -608,11 +678,23 @@ async function checkResultReads(app) {
     }
     app.state.profileChoice='study';await app.action('apply-profile',{});
     const html=app.renderNew(),inputs=controls(html);
-    check(app.state.step===2&&inputs.size===13&&fetalValue('b_female_max')===0.07,'All filters and profile values survive reopening '+context);
+    check(app.state.step===2&&inputs.size===thresholds.length+filters.length&&fetalValue('b_female_max')===0.07,'All filters and profile values survive reopening '+context);
     check(thresholds.every(key=>!inputs.get(key).includes('disabled')),'Both supported combinations can edit thresholds '+context);
     check(filters.every(key=>!inputs.get(key).includes('disabled')),'All effective filters stay editable '+context);
     check(fetalValue('min_autosomal_sites')===30&&fetalValue('min_x_sites')===10&&fetalValue('min_y_sites')===10,
           'The minimum counts default to 30/10/10 '+context);
+    check(fetalValue(fractions[0])===0.5&&fetalValue(fractions[1])===2&&
+          fractions.every(key=>['min="0"','max="100"','step="any"'].every(attr=>inputs.get(key).includes(attr))),
+          'Autosomal fetal fraction thresholds are percentages from 0 to 100 '+context);
+    check(html.includes(language==='it'?'0,5%':'0.5%')&&html.includes('2%'),
+          'The two thresholds explain percentage units '+context);
+    setFetalValue(fractions[0],'0.75');setFetalValue(fractions[1],'2.25');
+    const changed=app.submittedDraft().scientific_settings['fetal-sex'];
+    check(changed[fractions[0]]===0.75&&changed[fractions[1]]===2.25&&changed.a_threshold===0.5&&changed.min_fetal_percent===null,
+          'Both thresholds are independent of regional ratios and individual site filters '+context);
+    await app.action('reset-param',{scope:'draft',module:'fetal-sex',key:fractions[0]});
+    check(fetalValue(fractions[0])===0.5&&fetalValue(fractions[1])===2.25,
+          'The DNP threshold can be reset independently '+context);
     await app.action('step',{index:3});
     const expected=[...new Set([a,x,y])].join(' / ');
     const countsOnly=language==='it'?'senza classificazione del sesso fetale':'without classifying fetal sex';
@@ -678,7 +760,10 @@ async function checkResultReads(app) {
  handlers['references.register']=()=>{referenceTestEntries.push(hg19);return {entry:hg19}};
  await app.action('reference-register',{scope:'new',build:'grch37'});
  check(app.submittedDraft().reference===hg19.fasta&&app.submittedDraft().reference_id===hg19.id,'A registered reference applies its file identity and actual FASTA to the experiment');
- await pickBuild('new','grch38');handlers['references.download']=()=>transferTestState={status:'downloading',received_bytes:64,total_bytes:100};
+ await pickBuild('new','grch38');
+ check(app.renderNew().includes('Scarica da UCSC hg38')&&app.renderNew().includes('data-action="reference-register"'),
+       'GRCh38 offers both a local FASTA and the explicit hg38 download');
+ handlers['references.download']=()=>transferTestState={status:'downloading',received_bytes:64,total_bytes:100};
  await app.action('reference-download',{scope:'new',build:'grch38'});
  check(app.renderNew().includes('data-action="reference-cancel"')&&requests.at(-1).params.build==='grch38','Explicit transfer has progress and cancellation for the correct assembly');
  handlers['references.download_cancel']=()=>transferTestState={status:'cancelled'};
@@ -817,7 +902,18 @@ async function checkResultReads(app) {
  await app.action('confirm-cancel-job',{id:'job-1'});check(jobs[0].status==='interrupted','Cancel reaches actual job service');
  check(app.renderActivity().includes('Terminati in questa sessione')&&app.renderActivity().includes('data-action="remove-job"')&&!app.renderActivity().includes('data-action="cancel-job"'),'Interrupted card is dismissible in finished activity');
  await app.loadRun('run-1');check(element('main').innerHTML.includes('Analisi non eseguita'),'Unexecuted modules explicitly identified');await app.action('result-module',{module:'snp-call|SNP'});check(element('main').innerHTML.includes('Non disponibile')&&element('main').innerHTML.includes('0'),'NA and zero remain distinct');check(app.metricValue({value:'0.025',scale:100,unit:'%'})==='2,5 %','Percent conversion occurs once');check(app.metricValue({value:'0.0353553390593274',scale:100,unit:'punti %'}).includes('punti %'),'SD carries percentage-point unit');check(app.metricValue({value:null,scale:100})==='Non disponibile','Missing metric not coerced to zero');
- await app.action('result-module',{module:'cpi|DNP'});check(element('main').innerHTML.includes('log₁₀(CPI) alla soglia mediana di letture fetali')&&element('main').innerHTML.includes('0,602'),'Prenatal CPI field remains logarithmic');await app.action('result-module',{module:'cpin|DNP'});check((element('main').innerHTML.match(/class="curve-line"/g)||[]).length===3,'Postnatal CPI curve has original three inclusive intervals');check(element('main').innerHTML.includes('Genotipo paterno non assegnato'),'Site exclusion reasons human-readable');
+ await app.action('result-module',{module:'cpi|DNP'});check(element('main').innerHTML.includes('log₁₀(CPI) alla soglia mediana di letture fetali')&&element('main').innerHTML.includes('0,602'),'Prenatal CPI field remains logarithmic');
+ const beforePostnatal=requests.length;
+ await app.action('result-module',{module:'cpin|DNP'});
+ await app.action('export-curve',{id:'curve'});
+ check(!requests.slice(beforePostnatal).some(call=>['runs.curve','curves.export'].includes(call.method))&&
+       !element('main').innerHTML.includes('interactive-curve')&&!element('main').innerHTML.includes('data-action="export-curve"'),
+       'A legacy postnatal result never loads the interactive viewer or invokes HTML export');
+ await app.action('open-file',{id:'curve'});
+ check(app.state.modalTable?.file.id==='curve'&&app.state.modalTable.rows[0].Through_min_child_reads==='5'&&
+       app.state.modalTable.rows[0].Log10_CPI==='-3.33278849686833','Postnatal historical thresholds open as ordinary original tables');
+ await app.action('close-modal',{});
+ check(element('main').innerHTML.includes('Genotipo paterno non assegnato'),'Site exclusion reasons human-readable');
  app.state.tableSearch='father_unassigned';await app.loadTable(0);check(app.state.table.matched===1&&app.state.table.row_numbers[0]===1,'Search pagination preserves original row identity');await app.action('row-details',{file:'sites',row:'1'});check(element('modal-root').innerHTML.includes('Genotipo paterno non assegnato'),'Row details use original row offset');await app.action('open-file',{id:'plot'});check(element('modal-root').innerHTML.includes('<iframe class="pdf-preview"'),'PDF stays inside app dialog');await app.action('export-file',{id:'plot'});check(requests.at(-1).method==='files.export','Export handled by native scoped service');await app.action('export-run',{});check(requests.at(-1).method==='runs.export','Complete original output export available');
  app.state.run.dnp_acquisitions=[assigned];
  check(app.renderRun().includes('indici temporanei creati dai BAM')&&!app.renderRun().includes('processi ridotti'),
@@ -990,7 +1086,7 @@ async function checkResultReads(app) {
  check(Array.isArray(sparse.branches.DNP)&&sparse.scientific_settings.cpin.min_coverage===null&&sparse.scientific_settings['snp-call'].max_depth===7,'Legacy reuse normalized without losing recorded overrides');
  app.state.draft=sparse;app.state.draft.reference='/hidden.fa';app.state.draft.branches.DNP=['cpin'];app.state.draft.families.cpin=[{id:'hidden'}];const clean=app.submittedDraft();check(clean.reference===null&&clean.branches.DNP.length===0&&clean.families.cpin.length===0,'Hidden reference branches and families omitted from submitted plan');
  check(app.resultCell('123456789',{key:'pos'})==='123456789'&&app.resultCell('00123',{key:'sample_id'})==='00123','Genomic coordinates and identifiers retain exact original digits');
- const malformed={...tables.curve,rows:[{Min_child_reads:'2',Through_min_child_reads:'</title><foreignObject>injected',Log10_CPI:'1'}]};check(!app.curveChart(malformed).includes('foreignObject'),'Malformed curve endpoint cannot inject SVG markup');
+ const malformed={...prenatal,rows:[{Iteration:'</title><foreignObject>injected',log_CPI:'1'}]};check(!app.curveChart(malformed).includes('foreignObject'),'Malformed prenatal threshold cannot inject SVG markup');
  const originalList=handlers['runs.list'];
  const manyRuns=Array.from({length:1003},(_,i)=>({
   ...run,id:'archive-'+i,name:'Archived '+i,status:i%2?'failed':'succeeded',
@@ -1115,7 +1211,7 @@ async function checkResultReads(app) {
 
  const savedRun=app.state.run,savedOverview=app.state.overview;app.state.run={...run,execution:{cpus:2,memory_mb:4096,execution_mode:'serial'},settings:[{module:'snp-call',marker:'SNP',document:{parameters:{excluded_flags:1796,max_depth:0},constants:{ploidy:3,phred_error_probability:settings.workflows['snp-call'].constants.phred_error_probability.value}}}]};app.state.runTab='parameters';const recorded=app.renderRun();check(recorded.includes('Unmapped')&&recorded.includes('Secondary alignments')&&!recorded.includes('1796'),'Historical excluded read categories are human-readable');check(recorded.includes('4096')&&recorded.includes('Memory limit')&&recorded.includes('>3</div>'),'Archived execution and historical constant values displayed unchanged');check(recorded.includes('<math'),'Unchanged historical scientific formula uses mathematical typesetting');
  app.state.runTab='results';app.state.module=null;app.state.overview={modules:[{module:'cpin',marker:'DNP',status:'running',entries:[],files:[]}]};const pending=app.renderRun();check(!pending.includes('Results available')&&pending.includes('Running'),'Pending declared module does not imply available results');app.state.run=savedRun;app.state.overview=savedOverview;
- check(app.curveChart({...tables.curve,has_more:true,total:2000}).includes('first 3'),'Partial scientific chart explicitly identifies truncation');
+ check(app.curveChart({...prenatal,has_more:true,total:2000}).includes('first 3'),'Partial scientific chart explicitly identifies truncation');
  const originalPreview=handlers['plan.preview'];let resolvePreview;handlers['plan.preview']=p=>new Promise(resolve=>{resolvePreview=()=>resolve(originalPreview(p))});const stalePreview=app.action('validate-plan',{});await tick();app.onValue({dataset:{draft:'name'},type:'text',value:'Changed while checking'});resolvePreview();await stalePreview;check(app.state.preview===null,'Editing during validation cannot activate a stale plan');handlers['plan.preview']=originalPreview;
 
  handlers['run.prepare']=p=>({name:'Additional analysis',caller:'tables',samples:[{id:'A',path:'/completed/counts.txt',kind:'dnp-table'}],branches:{DNP:[p.module]},families:{cpin:[{id:'F',mother:'A',father:'B',child:'C'}]},scientific_settings:{cpin:{min_coverage:6}}});await app.action('prepare-module',{module:'cpin'});check(app.state.draft.caller==='tables'&&app.selectedModules().join(',')==='cpin'&&app.state.step===1,'Additional analysis consumes existing counts without rerunning callers or prior modules');check(app.state.draft.scientific_settings.cpin.min_coverage===6&&app.state.source==='tables','Additional analysis preserves recorded settings and exposes family assignments');
@@ -1285,7 +1381,6 @@ async function checkResultReads(app) {
  check(Object.values(env.NewPatI18n.strings).every(pair=>pair.every(value=>!value.includes('NIPAT'))),'All UI translations use the new product name');
  app.state.run={...run,version:'0.8.99'};app.state.runTab='provenance';check(app.renderRun().includes('Application version</dt><dd>0.8.99'),'Historical provenance keeps its recorded version without assigning a new historical brand');
  // Interactive scientific curves use original rows, offline, with mouse and keyboard details.
- const prenatal={file:{id:'prenatal',name:'family_panel_A.csv',kind:'table',cutoff:'A'},columns:[{key:'Iteration',label:'Minimum fetal reads'},{key:'log_CPI',label:'log₁₀(CPI)'},{key:'CPI',label:'CPI'},{key:'NotMismatch',label:'Matching sites'},{key:'Mismatch',label:'Mismatching sites'}],rows:[{Iteration:'2',log_CPI:'-3.123456789012345',CPI:'0.0007525631256789',NotMismatch:'12',Mismatch:'2'},{Iteration:'3',log_CPI:'0',CPI:'1',NotMismatch:'10',Mismatch:'0'},{Iteration:'4',log_CPI:'NA',CPI:'Inf',NotMismatch:'8',Mismatch:'1'}],total:3,has_more:false};
  const prenatalMarkup=app.curveChart(prenatal);
  const annotated={...prenatal,file:{...prenatal.file,median_fetal_reads:3}};
  const withMedian=app.curveChart(annotated,'combined');
@@ -1324,36 +1419,33 @@ async function checkResultReads(app) {
  curveMouse('mouseover',1);
  check(curveTip.hidden,'A layout change cannot reopen a dismissed tooltip without mouse movement');
  const postnatal={...tables.curve,file:{id:'postnatal',name:'family_curve.tsv'},columns:[...tables.curve.columns,{key:'Matching_sites',label:'Matching sites'},{key:'Mismatching_sites',label:'Mismatching sites'}],rows:tables.curve.rows.map(row=>({...row,Matching_sites:'2',Mismatching_sites:'1'})),total:3,has_more:false};
- const postnatalMarkup=app.curveChart(postnatal);check((postnatalMarkup.match(/class="curve-line"/g)||[]).length===3&&postnatalMarkup.includes('Interval endpoints are inclusive.'),'Postnatal CPI renders each exact inclusive plateau without connecting gaps');
- check((postnatalMarkup.match(/class="site-curve-line"/g)||[]).length===9&&postnatalMarkup.includes('Minimum child reads'),'Postnatal site counts preserve matching, mismatching and total-site series');
- const intervalDetail=app.curvePointDetails(postnatal,postnatal.rows[0],app.curveDefinition(postnatal));check(intervalDetail.includes('2–5')&&intervalDetail.includes('-3.33278849686833'),'Postnatal hover retains inclusive endpoints and original log CPI precision');
+ check(app.curveDefinition(postnatal)===null&&!app.renderCurve(postnatal).includes('data-action="export-curve"')&&
+       !app.curveChart(postnatal,'combined').includes('interactive-curve'),
+       'Complete legacy postnatal intervals cannot be displayed or exported as an interactive chart');
+ check(app.curveDefinition({...prenatal,file:{module:'cpin'}})===null,
+       'Postnatal data cannot be rendered even with prenatal column names');
  check(app.curveChart({columns:[{key:'x'},{key:'y'}],rows:[{x:'1',y:'2'}]}).includes('does not contain a recognised CPI curve'),'Unknown scientific schemas are not guessed');
- const corrupt={...postnatal,rows:[{Min_child_reads:'4',Through_min_child_reads:'2',Log10_CPI:'10'},{Min_child_reads:'2.5',Through_min_child_reads:'3',Log10_CPI:'0'},{Min_child_reads:'<script>',Through_min_child_reads:'3',Log10_CPI:'1'}]};const corruptMarkup=app.curveChart(corrupt);check(!corruptMarkup.includes('data-curve-point=')&&!corruptMarkup.includes('<script>')&&corruptMarkup.includes('not plotted'),'Invalid thresholds cannot fabricate points or inject chart markup');
+ const corrupt={...prenatal,rows:[{Iteration:'-1',log_CPI:'10'},{Iteration:'2.5',log_CPI:'0'},{Iteration:'<script>',log_CPI:'1'}]};const corruptMarkup=app.curveChart(corrupt);check(!corruptMarkup.includes('data-curve-point=')&&!corruptMarkup.includes('<script>')&&corruptMarkup.includes('not plotted'),'Invalid thresholds cannot fabricate points or inject chart markup');
  const combinedPrenatal=app.curveChart(prenatal,'combined'),prenatalScale=app.combinedCurveScale(prenatal,app.curveDefinition(prenatal));
  check((combinedPrenatal.match(/data-curve-chart=/g)||[]).length===1&&combinedPrenatal.includes('curve-right-label')&&combinedPrenatal.includes('share a numeric scale'),'Combined prenatal view has labelled left/right axes with original identity scaling');
- check(prenatalScale.scale===1&&prenatalScale.offset===0&&prenatalScale.low<0,'Negative prenatal log CPI remains on the original shared numeric scale');
+ check(prenatalScale.high===12&&prenatalScale.low===-3.123456789012345,'Negative prenatal log CPI remains on the original shared numeric scale');
  check(combinedPrenatal.includes('fill:#000000')&&combinedPrenatal.includes('fill:#008A38')&&combinedPrenatal.includes('fill:#C46B00')&&combinedPrenatal.includes('stroke-dasharray="5 3"'),'Combined view preserves black log CPI, green matching and dashed orange mismatching series');
  check([...new Set([...combinedPrenatal.matchAll(/data-curve-series="([^"]+)"/g)].map(match=>match[1]))].sort().join(',')==='Mismatch,NotMismatch,log_CPI','Combined prenatal plot contains exactly the three source series');
  const withGap={...prenatal,rows:[prenatal.rows[0],{...prenatal.rows[1],Iteration:'8'}]};check(!app.curveChart(withGap,'combined').includes('class="curve-connector"'),'Combined prenatal connections never bridge unrecorded integer thresholds');
- const previousCurveRun=app.state.run;app.state.run={settings:[{module:'cpin',step_id:'other',document:{parameters:{log_cpi_lower:-8,log_cpi_upper:8}}},{module:'cpin',step_id:'chosen',document:{parameters:{log_cpi_lower:-4,log_cpi_upper:4}}}]};
- const scopedPostnatal={...postnatal,file:{...postnatal.file,step_id:'chosen'}},postnatalScale=app.combinedCurveScale(scopedPostnatal,app.curveDefinition(scopedPostnatal));
- check(postnatalScale.scale===4&&postnatalScale.offset===-4&&postnatalScale.guidesKnown&&(2*postnatalScale.scale+postnatalScale.offset-postnatalScale.offset)/postnatalScale.scale===2,'CPIN count transformation is exactly invertible and uses the selected step recorded guides');
- const combinedPostnatal=app.curveChart(scopedPostnatal,'combined');check((combinedPostnatal.match(/class="curve-line"/g)||[]).length===3&&(combinedPostnatal.match(/class="site-curve-line"/g)||[]).length===6&&!combinedPostnatal.includes('data-curve-series="N_sites"'),'Combined CPIN renders exactly three series on inclusive intervals, without a fourth total-count curve');
- check(!app.curveChart({...postnatal,file:{median_fetal_reads:2}},'combined').includes('curve-median'),
-       'Postnatal intervals never receive a prenatal median');
- const unevenIntervals={...postnatal,rows:[
-  {...postnatal.rows[0],Through_min_child_reads:'10000'},
-  {...postnatal.rows[1],Min_child_reads:'10001',Through_min_child_reads:'10020'}]};
- const unevenMarkup=app.curveChart(unevenIntervals,'combined');
+ const unevenThresholds={...prenatal,rows:[prenatal.rows[0],{...prenatal.rows[1],Iteration:'10001'},{...prenatal.rows[2],Iteration:'10020'}]};
+ const unevenMarkup=app.curveChart(unevenThresholds,'combined');
  check(unevenMarkup.includes('>10,020</text>')&&!unevenMarkup.includes('>10,001</text>')&&
-       unevenMarkup.includes('10001–10020'),'Uneven interval labels avoid overlap without removing recorded endpoints');
- app.state.run={settings:[]};const fallbackScale=app.combinedCurveScale(postnatal,app.curveDefinition(postnatal));check(!fallbackScale.guidesKnown&&fallbackScale.low===-3.42969850987639&&fallbackScale.high===0.221848749616356&&app.curveChart(postnatal,'combined').includes('Archived guides are unavailable'),'Missing archived guides use observed values and explicitly identified display scaling');app.state.run=previousCurveRun;
+       unevenMarkup.includes('Minimum fetal reads: 10001'),'Uneven threshold labels avoid overlap without removing recorded points');
  const originalCurves=handlers['runs.curve'],originalCpiCurveIds=overview.modules[1].entries[0].curve_file_ids;
  overview.modules[1].entries[0].curve_file_ids=['prenatal'];const manyCurveRows=Array.from({length:1005},(_,index)=>({...prenatal.rows[0],Iteration:String(index+1),log_CPI:String(index/10)}));
  checkCurveNavigation(app.curveChart({...prenatal,rows:manyCurveRows.slice(0,1000),total:1000},'combined'));
  handlers['runs.curve']=params=>params.file_id==='prenatal'?{...prenatal,file:{...prenatal.file,median_fetal_reads:1003},rows:manyCurveRows,total:1005}:originalCurves(params);
  await app.loadRun('run-1');await app.action('result-module',{module:'cpi|DNP'});
  check(requests.some(request=>request.method==='runs.curve'&&request.params.run_id==='run-1'&&request.params.file_id==='prenatal'),'CPI entry loads the scoped complete curve endpoint');
+ check(element('main').innerHTML.includes('curve-right-label')&&(element('main').innerHTML.match(/data-curve-chart=/g)||[]).length===1,
+       'The three recorded prenatal series initially appear together');
+ await app.action('curve-mode',{id:'prenatal',mode:'separate'});
+ check((element('main').innerHTML.match(/data-curve-chart=/g)||[]).length===2,'Separate prenatal charts remain available');
  await app.action('curve-mode',{id:'prenatal',mode:'combined'});check((element('main').innerHTML.match(/data-curve-chart=/g)||[]).length===1&&app.state.curveModes.prenatal==='combined','Combined-view action switches the real result page without modifying source rows');await app.action('curve-mode',{id:'prenatal',mode:'separate'});check((element('main').innerHTML.match(/data-curve-chart=/g)||[]).length===2,'Separate views remain selectable after using the combined plot');
  check(app.state.curves[0].rows.length===1005&&element('main').innerHTML.includes('1–1,000 / 1,005'),'Curve page reports its exact displayed range without downsampling');
  check(element('main').innerHTML.includes('Go to median')&&!element('main').innerHTML.includes('class="curve-median"'),
@@ -1439,6 +1531,13 @@ async function checkResultReads(app) {
   check(!app.resultCell('NA',{key:'GT'}).includes('locus-genotype'),'Missing site call cannot look assigned '+lang);
   check(app.resultCell('-Inf',{key:'GL0'})==='-Inf'&&app.resultCell('NA',{key:'GL0'}).includes(it?'Non disponibile':'Not available'),
         'An impossible genotype retains its negative-infinite log likelihood; an unavailable likelihood is labelled separately '+lang);
+  selectOutcome('fetal-sex','fetal_sex',[describe('Fetal_sex','F','Fetal sex',{values:{F:it?'Femminile':'Female'}})],
+    {conclusion:{minimum_fraction_percent:'2.0',category:'descriptive',explanation:'2.5% ≥ 2%'}});
+  app.state.overview.modules[0].entries[0].row={Fetal_sex:'Not classified'};
+  const assessedSex=app.renderRun();
+  check(assessedSex.includes(it?'Tabella originale dello script R':'Original R summary')&&
+        assessedSex.includes(it?'Femminile':'Female')&&assessedSex.includes('Not classified'),
+        'Desktop fetal assessment stays distinct from the original R table '+lang);
   const precise=selectOutcome('cpi','prenatal_cpi',[describe('CPI_medianFF','4.0001')],{guide_band:{lower:'-4',upper:'4',position:'above'}});
   check(precise.includes(it?'>4,0001<':'>4.0001<')&&precise.includes('data-band="above"'),'Preserve additional precision in historical summaries '+lang);
   const bounds={lower:'-2',upper:'7'};

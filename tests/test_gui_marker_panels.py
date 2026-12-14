@@ -4,15 +4,17 @@ import hashlib
 import shutil
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from newpat.desktop import marker_panels
+from newpat.desktop import marker_panels, references
 from newpat.desktop.marker_panels import check_marker_selection, marker_catalog
 from newpat.desktop.plan import prepare_analysis
 from newpat.errors import ValidationError
 from newpat_scientific.files import require_population_frequencies
 from newpat_scientific.panels import read_regional_panel
+from test_gui_igv import create_alignment_fixture
 from test_gui_service import GuiFixture
 
 
@@ -123,3 +125,91 @@ class BundledPanelTests(GuiFixture):
         draft["resources"]["SNP"]["panel"] = entry("SNP", "autosomes", "0.5")["path"]
         with self.assertRaisesRegex(ValidationError, "GRCh37"):
             prepare_analysis(draft, self.layout, language="en")
+
+    def test_legacy_draft_with_inactive_resources_does_not_infer_an_assembly(self):
+        draft = self.draft("snp")
+        inactive = self.file("old_hg19.tsv", "chr1\t2\t3\tCG\tAT\n")
+        draft["resources"]["DNP"]["panel"] = str(inactive)
+        draft["resources"]["SNP"]["cpin_panel"] = str(self.file("old_hg38.tsv", "chr1\t2\n"))
+        prepared = prepare_analysis(draft, self.layout)
+        self.assertNotIn("custom_panel_assembly", prepared.draft)
+        self.assertEqual(prepared.preview["reference_genome"]["build"], "custom")
+
+    def test_explicit_assembly_and_named_fasta_are_compared_at_preview(self):
+        alignment = create_alignment_fixture(self.root / "sample", chromosomes=("chr1",))
+        draft = self.draft("snp")
+        draft["samples"] = [{"id": "Mother", "kind": "bam", "path": alignment["tracks"][0]["path"]}]
+        draft["reference"] = alignment["reference"]["fasta"]
+        draft["custom_panel_assembly"] = "grch38"
+        catalog = self.service().reference_catalog("en")
+        with patch.dict(references._PRIMARY, grch38=(1000,) + references._PRIMARY["grch38"][1:]):
+            direct = prepare_analysis(draft, self.layout)
+            self.assertEqual(direct.preview["custom_panel_assembly"], "grch38")
+            self.assertEqual(direct.draft["custom_panel_assembly"], "grch38")
+            reference = catalog.register("grch38", Path(draft["reference"]))
+            draft.update(reference_id=reference["id"], reference=reference["fasta"])
+            named = prepare_analysis(draft, self.layout, reference_catalog=catalog)
+            self.assertEqual(named.preview["reference_genome"]["build"], "grch38")
+            draft["custom_panel_assembly"] = "grch37"
+            with self.assertRaisesRegex(ValidationError, "GRCh37"):
+                prepare_analysis(draft, self.layout, reference_catalog=catalog)
+
+    def test_table_only_keeps_declaration_without_requiring_a_fasta(self):
+        draft = self.draft("tables", snp=["contamination"])
+        draft["custom_panel_assembly"] = "grch38"
+        prepared = prepare_analysis(draft, self.layout)
+        self.assertNotIn("reference_genome", prepared.preview)
+        self.assertEqual(prepared.preview["custom_panel_assembly"], "grch38")
+        draft["custom_panel_assembly"] = ["hg19"]
+        with self.assertRaisesRegex(ValidationError, "assembly"):
+            prepare_analysis(draft, self.layout, language="en")
+
+
+@pytest.mark.parametrize("marker,build", [("DNP", "grch37"), ("SNP", "grch38")])
+def test_copied_and_reformatted_custom_lists_still_identify_the_assembly(tmp_path, marker, build):
+    source = Path(entry(marker, "autosomes", "0.5", build)["path"])
+    copy = tmp_path / "my-list.tsv"
+    shutil.copyfile(source, copy)
+    fields = {marker.lower() + "_panel": copy}
+    other = "grch38" if build == "grch37" else "grch37"
+    with pytest.raises(ValidationError, match="assembly"):
+        check_marker_selection(fields, {"build": other}, None, "en")
+    rows = source.read_text().splitlines()
+    if rows[0].startswith("chr\t"):
+        rows = rows[1:]
+    copy.write_text("\n".join(row.removeprefix("chr") for row in reversed(rows)))
+    assert check_marker_selection(fields, None, None, "en") == build
+    with pytest.raises(ValidationError, match="Assembly"):
+        check_marker_selection(fields, None, None, "it", custom_assembly=other)
+    # A partial match is not a declaration, even if all those sites are in the preset.
+    copy.write_text("\n".join(rows[:30]))
+    assert check_marker_selection(fields, None, None, "en") is None
+
+
+@pytest.mark.parametrize("name,build", [
+    ("panel.hg19.tsv", "grch37"), ("sites_GRCh37.txt", "grch37"),
+    ("hg38-custom.tsv", "grch38"), ("panel-GrCh38.p14.tsv", "grch38"),
+    ("hg19_to_hg38.tsv", None), ("testhg381.tsv", None), ("snp_38.tsv", None),
+])
+def test_distinct_assembly_labels_only_in_filename(tmp_path, name, build):
+    folder = tmp_path / "project-hg38"
+    folder.mkdir()
+    path = folder / name
+    path.write_text("chr1\t2\tC\tA\n")
+    fields = {"snp_panel": path}
+    assert check_marker_selection(fields, None, None, "en") == build
+    if build:
+        other = "grch38" if build == "grch37" else "grch37"
+        with pytest.raises(ValidationError, match="assembly"):
+            check_marker_selection(fields, {"build": other}, None, "en")
+
+
+def test_regional_and_custom_cpi_lists_cannot_mix_assemblies(tmp_path):
+    y = tmp_path / "custom-y.tsv"
+    shutil.copyfile(entry("SNP", "y", build="grch38")["path"], y)
+    cpi = tmp_path / "markers.hg19.txt"
+    cpi.write_text("chr1\t2\t3\tCG\tAT\n")
+    inputs = {"fetal_panels": {"y": {"marker": "SNP", "path": y}},
+              "dnp_cpi_cutoffs": [("Test", cpi)]}
+    with pytest.raises(ValidationError, match="Assembly conflict"):
+        check_marker_selection(inputs, None, None, "en")

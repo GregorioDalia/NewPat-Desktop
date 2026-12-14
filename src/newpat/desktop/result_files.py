@@ -11,6 +11,12 @@ CPI_CURVE_NAME = re.compile(r"(?:_curve|_panel_[1-9][0-9]*)\.tsv\Z")
 _MAX_JSON = 32 * 1024 * 1024
 
 
+def is_prenatal_curve(descriptor: dict) -> bool:
+    """Historical postnatal threshold files remain ordinary archived tables."""
+    return (descriptor.get("module") == "cpi" and descriptor["kind"] == "table"
+            and descriptor["canonical"] and bool(CPI_CURVE_NAME.search(descriptor["name"])))
+
+
 def is_link(path: Path) -> bool:
     return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
 

@@ -45,7 +45,7 @@ def test_archive_and_pdf_show_the_recorded_classification(tmp_path, example, exp
     assert "same maternal cell-free DNA sample" in detail["result_basis"]
 
 
-@pytest.mark.parametrize("markers", [("DNP", "SNP", "SNP"), ("SNP", "DNP", "DNP")])
+@pytest.mark.parametrize("markers", [("DNP", "SNP", "SNP"), ("SNP", "DNP", "DNP"), ("SNP", "SNP", "SNP")])
 def test_detailed_report_uses_each_regions_coordinate_schema_and_keeps_other_regions(tmp_path, markers):
     from test_gui_results import table
 
@@ -74,6 +74,8 @@ def test_detailed_report_uses_each_regions_coordinate_schema_and_keeps_other_reg
         assert panel["rows"][0][:len(positions) + 1] == [chrom, *positions]
     assert "thresholds" not in report["result_basis"]
     assert "Not classified" in report["metrics"][0]["value"]
+    if markers == ("SNP", "SNP", "SNP"):
+        assert "no fetal fraction thresholds" in report["explanation"]
     assert [point["y"] for point in report["charts"][0]["points"]] == [6, 2, 12]
 
     table(run / "output" / filenames[1], ["chr", "pos1", "fetal_reads"], [["chrX", 14, 2]])
@@ -172,6 +174,20 @@ def test_archive_filters_fetal_sex_by_recorded_regional_types(tmp_path, workflow
         assert store.list_runs(marker=marker)["total"] == int(marker in label)
 
 
+_AUTOSOMES = "output/Autosomal_informative_sites.txt"
+
+
+def _autosomal_counts(run, marker, counts):
+    from test_gui_results import table
+
+    coords = ["pos"] if marker == "SNP" else ["pos1", "pos2"]
+    table(run / _AUTOSOMES,
+          ["chr", *coords, "N_REF", "N_ALT", "fetal_reads", "fetal_percent", "N_Other", "total_count"],
+          [["chr1", *range(2 * i, 2 * i + len(coords)), ref, alt, fetal, "0.00", 9, ref + alt + 9]
+           for i, (ref, alt, fetal) in enumerate(counts, 1)])
+    return {"relative_path": _AUTOSOMES, "recorded_sha256": artifact(run, _AUTOSOMES)["sha256"]}
+
+
 def _record_fetal_settings(run, **overrides):
     from newpat_scientific.settings import normalize_settings
 
@@ -179,7 +195,8 @@ def _record_fetal_settings(run, **overrides):
     write_json(run / settings, {"schema_version": 1, "workflow": "fetal-sex",
                                 "parameters": normalize_settings("fetal-sex", overrides)})
     validation(run, "fetal-sex", {"summary": artifact(run, "output/Fetal_sex_summary.txt"),
-                                 "scientific-settings": artifact(run, settings)})
+                                  "scientific-settings": artifact(run, settings),
+                                  "fetal-sex-sites": {"autosomes": artifact(run, _AUTOSOMES)}})
     return run / settings
 
 
@@ -210,8 +227,10 @@ def test_new_report_checks_informative_counts_and_included_y_without_rewriting_n
 
     settings = _record_fetal_settings(run, min_autosomal_sites=16, min_x_sites=6)
     detail = report()
-    assert detail["headline"] == "Female pattern (ratios only)"
-    assert "fetal fraction percentage" in detail["explanation"]
+    assert detail["headline"] == "Estimated fetal sex: female"
+    assert "4 % ≥ 0.5 %" in detail["explanation"]
+    assert detail["facts"][0] == {"label": "Autosomal fetal fraction", "value": "4 %"}
+    assert "200 × non-maternal reads / (N_REF + N_ALT)" in detail["result_basis"]
     settings.write_text("{}")
     detail = report()
     assert detail["outcome_category"] == "nonassessable"
@@ -221,9 +240,9 @@ def test_new_report_checks_informative_counts_and_included_y_without_rewriting_n
 
 @pytest.mark.parametrize("markers", [(), ("SNP", "SNP", "SNP")])
 @pytest.mark.parametrize(("ratios", "expected"), [
-    (("0.5", "0.1", "0.1"), "female_ratios"),
-    (("0.49", "1", "2"), "male_ratios"),
-    (("0", "1", "Inf"), "male_ratios"),
+    (("0.5", "0.1", "0.1"), "F"),
+    (("0.49", "1", "2"), "M"),
+    (("0", "1", "Inf"), "M"),
     (("0.5", "1", "2"), "Undetermined"),
     (("0.5", "0.100001", "0.1"), "Undetermined"),
     (("0.5", "0.1", "0.100001"), "Undetermined"),
@@ -232,7 +251,7 @@ def test_new_report_checks_informative_counts_and_included_y_without_rewriting_n
     (("NA", "1", "2"), "Undetermined"),
     (("1", "0", "NA"), "Undetermined"),
 ])
-def test_both_marker_sets_use_the_same_recorded_ratio_bounds(markers, ratios, expected):
+def test_both_marker_sets_use_the_same_recorded_ratio_bounds(tmp_path, markers, ratios, expected):
     from newpat.desktop.fetal_interpretation import interpret_fetal
     from newpat_scientific.settings import normalize_settings
 
@@ -241,15 +260,18 @@ def test_both_marker_sets_use_the_same_recorded_ratio_bounds(markers, ratios, ex
            **dict(zip(("Ratio_A", "Ratio_B", "Ratio_C"), ratios, strict=True))}
     if markers:
         row.update(Marker_autosomes=markers[0], Marker_x=markers[1], Marker_y=markers[2], Fetal_sex="Not classified")
-    verdict = interpret_fetal(row, params, "it")
+    counts = [(198, 2, 2)] if markers else [(2, 798, 2)]
+    sites = _autosomal_counts(tmp_path, markers[0] if markers else "DNP", counts * 30)
+    verdict = interpret_fetal(row, params, "it", run=tmp_path, sites=sites)
+    assert verdict["fraction_percent"] == ("2" if markers else "0.5")
     assert verdict["value"] == expected
     if expected == "Undetermined":
         assert verdict["title"] == "Sesso fetale indeterminato"
     else:
-        assert "solo rapporti" in verdict["title"]
-        assert "frazione fetale percentuale" in verdict["explanation"]
+        assert "solo rapporti" not in verdict["title"]
+        assert "Frazione fetale autosomica" in verdict["explanation"]
     row.update(N_Y_sites_used="9", N_Y_covered_sites="9", N_Y_sites="99")
-    blocked = interpret_fetal(row, params, "it")
+    blocked = interpret_fetal(row, params, "it", run=tmp_path, sites=sites)
     assert blocked["title"] == "Sesso fetale non valutabile"
     assert "Y inclusi 9 (minimo 10)" in blocked["explanation"]
 
@@ -270,8 +292,19 @@ def test_snp_summary_uses_customized_thresholds_only_with_verified_complete_poli
         assert entry["row"]["Fetal_sex"] == "Not classified"
         return entry["summary"]["conclusion"]["value"]
 
+    _autosomal_counts(run, "SNP", [(198, 2, 2)] * 30)
     _record_fetal_settings(run)
-    assert conclusion() == "female_ratios"
+    assert conclusion() == "F"
+    case, = report_cases(store, "example")
+    detail, = build_bundle(store, "example", [case["id"]], "detailed")["results"]
+    assert detail["headline"] == "Estimated fetal sex: female"
+    assert detail["facts"][0]["value"] == "2 %"
+    assert detail["tables"][0]["rows"][0][-3:] == ["198", "2", "2"]
+    report_metrics = {item["label"]: item["value"] for item in detail["metrics"]}
+    assert "Classification status" not in report_metrics
+    assert report_metrics["Ratio A threshold"] == "0.5"
+    _record_fetal_settings(run, min_snp_fraction_percent=2.1, min_dnp_fraction_percent=0.1)
+    assert conclusion() == "Not assessable"
     settings = _record_fetal_settings(run, b_female_max=0.05)
     assert conclusion() == "Undetermined"
     params = json.loads(settings.read_text())
@@ -280,3 +313,118 @@ def test_snp_summary_uses_customized_thresholds_only_with_verified_complete_poli
     validation(run, "fetal-sex", {"summary": artifact(run, "output/Fetal_sex_summary.txt"),
                                   "scientific-settings": artifact(run, "output/scientific-settings.json")})
     assert conclusion() == "Not assessable"
+
+
+def _fraction_result(tmp_path, counts, *, marker="DNP", minimum=None, summary=None):
+    from newpat.desktop.fetal_interpretation import interpret_fetal
+    from newpat_scientific.settings import normalize_settings
+
+    sites = _autosomal_counts(tmp_path, marker, counts)
+    overrides = {"min_autosomal_sites": 1}
+    if minimum is not None:
+        overrides[f"min_{marker.lower()}_fraction_percent"] = minimum
+    params = normalize_settings("fetal-sex", overrides)
+    row = {"N_A_sites": str(len(counts)), "N_X_sites": "10", "N_Y_sites_used": "10",
+           "Ratio_A": "0.125", "Ratio_B": "1.5", "Ratio_C": "12", **(summary or {})}
+    if marker == "SNP":
+        row.update(Marker_autosomes="SNP", Marker_x="SNP", Marker_y="SNP")
+    return interpret_fetal(row, params, "en", run=tmp_path, sites=sites)
+
+
+@pytest.mark.parametrize(("size", "median"), [(3, "0.6"), (4, "1.3")])
+def test_fraction_is_median_of_doubled_site_percentages_not_pooled_reads_or_per_site_display(tmp_path, size, median):
+    # Inputs intentionally have unequal depths, nonzero Other counts, alleles
+    # in both orientations and a lossy zero in every fetal_percent cell.
+    counts = [(198, 2, 2), (1998, 2, 2), (3, 997, 3), (196, 4, 4)][:size]
+    result = _fraction_result(tmp_path, counts, minimum=float(median))
+    assert result["fraction_percent"] == median
+    assert result["value"] == "M"
+    snp = _fraction_result(tmp_path, counts, marker="SNP")
+    assert snp["fraction_percent"] == median
+    assert snp["value"] == "Not assessable"
+    assert f"{median} % < 2 % (SNP minimum)" in snp["explanation"]
+
+
+@pytest.mark.parametrize(("marker", "depth", "minimum"), [("DNP", 800, "0.5"), ("SNP", 200, "2")])
+def test_default_fraction_uses_inclusive_marker_specific_boundary(tmp_path, marker, depth, minimum):
+    # Two non-maternal reads and N_REF + N_ALT chosen to hit the exact limit.
+    at_limit = _fraction_result(tmp_path, [(depth - 2, 2, 2)] * 30, marker=marker)
+    assert at_limit["fraction_percent"] == minimum
+    assert at_limit["value"] == "M"
+    below = _fraction_result(tmp_path, [(depth - 1, 2, 2)] * 30, marker=marker)
+    assert below["value"] == "Not assessable"
+    assert f"< {minimum} % ({marker} minimum)" in below["explanation"]
+
+
+def test_median_just_below_threshold_does_not_round_to_pass(tmp_path):
+    # The two signed distances from 0.5% are -1/(2*800000001) and
+    # +1/(2*800000399), leaving a negative midpoint offset below 10^-15.
+    result = _fraction_result(tmp_path, [(798000001, 2000000, 2000000), (798000398, 2000001, 2000001)])
+    assert result["value"] == "Not assessable"
+    assert result["fraction_percent"].startswith("0.49999999999")
+    assert "0.5 % < 0.5 %" not in result["explanation"]
+
+
+@pytest.mark.parametrize(("counts", "summary", "message"), [
+    ([], {}, "no informative autosomal sites"),
+    ([(0, 0, 0)], {}, "N_REF + N_ALT is zero"),
+    ([(998, 2, 2), (998, 2, "NA")], {}, "site 2"),
+    ([(998, 2, 998)], {}, "inconsistent read counts"),
+    ([(998, 2, 2)], {"N_A_sites": "2"}, "do not match the summary"),
+    ([(998, 2, 2)], {"Fetal_reads_A": "3"}, "do not match the summary"),
+])
+def test_missing_or_incoherent_autosomal_evidence_never_falls_back_to_ratios(tmp_path, counts, summary, message):
+    result = _fraction_result(tmp_path, counts, summary=summary, minimum=0)
+    assert result["value"] == "Not assessable"
+    assert result["fraction_percent"] is None
+    assert message in result["explanation"]
+
+
+@pytest.mark.parametrize("damage", ["missing", "no_digest", "changed"])
+def test_missing_or_changed_site_evidence_blocks_a_previously_valid_native_result(tmp_path, damage):
+    run = make_run(tmp_path, "fetal-sex")
+    copytree(EXAMPLES / "Male_fetus", run / "output", dirs_exist_ok=True)
+    _record_fetal_settings(run, min_autosomal_sites=16, min_x_sites=4)
+    store = ResultsStore(tmp_path, language="en")
+
+    def report():
+        case, = report_cases(store, "example")
+        return build_bundle(store, "example", [case["id"]], "summary")["results"][0]
+
+    assert report()["headline"] == "Estimated fetal sex: male"
+    path = run / _AUTOSOMES
+    if damage == "missing":
+        path.unlink()
+    elif damage == "no_digest":
+        validation_path = run / "work/scientific-validation.json"
+        doc = json.loads(validation_path.read_text())
+        del doc["artifacts"]["fetal-sex-sites"]["autosomes"]["sha256"]
+        write_json(validation_path, doc)
+    else:
+        path.write_bytes(path.read_bytes() + b"\n")
+    result = report()
+    assert result["headline"] == "Fetal sex cannot be assessed"
+    assert "Autosomal fetal fraction unavailable" in result["explanation"]
+    assert result["facts"][0]["value"] == "Unavailable"
+
+
+def test_ratio_only_archive_does_not_gain_todays_fraction_defaults(tmp_path):
+    run = make_run(tmp_path, "fetal-sex")
+    copytree(EXAMPLES / "Female_fetus", run / "output", dirs_exist_ok=True)
+    settings = _record_fetal_settings(run, min_autosomal_sites=16, min_x_sites=6)
+    doc = json.loads(settings.read_text())
+    for key in ("min_dnp_fraction_percent", "min_snp_fraction_percent"):
+        del doc["parameters"][key]
+    store = ResultsStore(tmp_path, language="en")
+
+    def conclusion():
+        write_json(settings, doc)
+        validation(run, "fetal-sex", {"summary": artifact(run, "output/Fetal_sex_summary.txt"),
+                                     "scientific-settings": artifact(run, "output/scientific-settings.json")})
+        return store.overview("example")["modules"][0]["entries"][0]["summary"]["conclusion"]
+
+    archived = conclusion()
+    assert archived["title"] == "Female pattern (ratios only)"
+    assert "fraction_percent" not in archived
+    doc["parameters"]["min_dnp_fraction_percent"] = 0.5
+    assert conclusion()["value"] == "Not assessable"

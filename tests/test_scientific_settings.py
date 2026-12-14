@@ -74,6 +74,8 @@ def parameter_cases(workflow, name, spec):
         "min_autosomal_sites": (1, 2147483647, "[]"),
         "min_x_sites": (1, 2147483647, "[]"),
         "min_y_sites": (1, 2147483647, "[]"),
+        "min_dnp_fraction_percent": (0, 100, "[]"),
+        "min_snp_fraction_percent": (0, 100, "[]"),
         "a_threshold": (0, None, "()"),
         "b_female_max": (0, 1, "[)"),
         "b_male_min": (.1, None, "()"),
@@ -182,6 +184,17 @@ class ScientificSettingsTests(unittest.TestCase):
                         {"b_female_max": 1}, {"b_male_min": float("nan")}):
             with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
                 normalize_settings("fetal-sex", invalid)
+
+    def test_autosomal_fraction_thresholds_are_independent_percentages_for_fetal_sex_only(self):
+        dnp, snp = "min_dnp_fraction_percent", "min_snp_fraction_percent"
+        default = normalize_settings("fetal-sex")
+        self.assertEqual((default[dnp], default[snp]), (0.5, 2.0))
+        for key in (dnp, snp):
+            self.assertEqual(describe_settings("fetal-sex")["parameters"][key]["unit"], "%")
+            self.assertEqual(normalize_settings("fetal-sex", {key: 1.25}), {**default, key: 1.25})
+            for module in sorted(describe_settings().keys() - {"fetal-sex"}):
+                with self.subTest(module=module, key=key), self.assertRaises(ValidationError):
+                    normalize_settings(module, {key: 1.25})
 
     def test_invalid_types_limits_and_cross_parameter_constraints_are_rejected(self):
         for workflow, override in (

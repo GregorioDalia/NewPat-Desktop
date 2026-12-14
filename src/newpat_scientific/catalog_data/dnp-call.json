@@ -1094,10 +1094,10 @@
           },
           {
             "path": "src/newpat_scientific/settings_data.json",
-            "sha256": "243e0e3f211885338d5f874bdef37203678dee37d17271fa8fcca90ac3e33e52",
+            "sha256": "0532d3868c87eca80db1cb301e0b0a91db5a11504b538812b4a8874f6c425047",
             "source_lines": [
               1,
-              812
+              828
             ]
           },
           {
@@ -1976,10 +1976,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/settings_data.json",
-        "sha256": "243e0e3f211885338d5f874bdef37203678dee37d17271fa8fcca90ac3e33e52",
+        "sha256": "0532d3868c87eca80db1cb301e0b0a91db5a11504b538812b4a8874f6c425047",
         "source_lines": [
           1,
-          812
+          828
         ],
         "dependencies": [
           {

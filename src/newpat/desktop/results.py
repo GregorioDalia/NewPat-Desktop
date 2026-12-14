@@ -21,7 +21,8 @@ from newpat.desktop.result_fields import (
     MISSING, MODULE_LABELS, column_description, marker_types, read_count, translation,
 )
 from newpat.desktop.result_files import (
-    CPI_CURVE_NAME, family_label, family_lookup, index_artifacts, is_link, read_result_json, sample_aliases, scoped_path,
+    CPI_CURVE_NAME, family_label, family_lookup, index_artifacts, is_link, is_prenatal_curve, read_result_json,
+    sample_aliases, scoped_path,
 )
 from newpat.desktop.result_summaries import build_overview
 from newpat.desktop.result_tables import PageIndexCache, _TableChanged, open_table, read_table_page, stat_signature
@@ -1044,12 +1045,9 @@ class ResultsStore:
         return self._curve(path, descriptor, digest=descriptor.get("recorded_sha256"))
 
     def _curve(self, path, descriptor, *, digest=None):
-        module = descriptor.get("module")
-        if (descriptor["kind"] != "table" or not descriptor["canonical"] or
-                module not in {"cpi", "cpin"} or
-                not CPI_CURVE_NAME.search(descriptor["name"])):
-            raise ValueError(translation(("Il risultato selezionato non è una curva CPI prenatale o postnatale.",
-                                           "The selected result is not a prenatal or postnatal CPI curve."), self.language))
+        if not is_prenatal_curve(descriptor):
+            raise ValueError(translation(("Il risultato selezionato non è una curva CPI prenatale.",
+                                           "The selected result is not a prenatal CPI curve."), self.language))
         too_large = translation((
             "La curva supera il limite del grafico interattivo. Consulta la tabella completa o il PDF originale.",
             "The curve exceeds the interactive chart limit. Open the full table or original PDF."), self.language)
@@ -1058,13 +1056,12 @@ class ResultsStore:
             if digest is not None:
                 self.verify_count_table(path, digest)
             raise ValueError(too_large)
-        x_key, y_key, through_key = (("Iteration", "log_CPI", None) if module == "cpi" else
-                                     ("Min_child_reads", "Log10_CPI", "Through_min_child_reads"))
+        x_key, y_key = "Iteration", "log_CPI"
         message = translation((f"La curva {path.name} è cambiata dopo la verifica dell’esperimento.",
                                 f"The curve {path.name} has changed since the experiment was verified."), self.language)
         rows = []
         with open_table(path, digest=digest, mismatch=message) as (columns, records):
-            if not {x_key, y_key, *([through_key] if through_key else [])}.issubset(columns):
+            if not {x_key, y_key}.issubset(columns):
                 raise ValueError(translation(("La tabella non contiene le colonne richieste dalla curva.",
                                                "The table does not contain the required curve columns."), self.language))
             size = sum(len(column.encode("utf-8")) for column in columns)
@@ -1083,8 +1080,7 @@ class ResultsStore:
                 "columns": [column_description(key, language=self.language, headers=columns) for key in columns],
                 "rows": rows, "row_numbers": list(range(len(rows))), "total": len(rows), "matched": len(rows),
                 "offset": 0, "limit": _MAX_CURVE_ROWS, "has_more": False,
-                "curve": {"x_key": x_key, "y_key": y_key, "through_key": through_key,
-                          "interval_endpoints": "inclusive" if through_key else None}}
+                "curve": {"x_key": x_key, "y_key": y_key, "through_key": None, "interval_endpoints": None}}
 
     def _calling_stats(self, path, digest=None):
         signature = _signature(path)

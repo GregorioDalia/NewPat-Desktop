@@ -168,6 +168,39 @@ def test_postnatal_scalar_and_its_contributing_sites(tmp_path):
     assert report_cases(store, "example") == []
 
 
+@pytest.mark.parametrize("marker", ["DNP", "SNP"])
+def test_detailed_postnatal_table_contains_all_loci_including_excluded_rows(tmp_path, marker):
+    run = make_run(tmp_path, "cpin", marker=marker)
+    summary, site = "output/Summary_Postnatal_CPI.txt", "output/native_sites.txt"
+    settings = "output/scientific-settings.json"
+    write_json(run / settings, {"schema_version": 1, "workflow": "cpin",
+                                "parameters": {"log_cpi_lower": -4, "log_cpi_upper": 4}})
+    table(run / summary, ["Trio", "Marker_type", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
+          [["native", marker, "2", "0.301029995663981", "800", "0.001"]])
+    dnp = marker == "DNP"
+    coordinates = ["pos1", "pos2"] if dnp else ["pos"]
+    rows = [["chr1", *([i, i + 1] if dnp else [i]), "eligible", 1] for i in range(1, 1601, 2)]
+    rows[-1][-1] = 2
+    rows.insert(8, ["chr1", *([16, 17] if dnp else [16]), "quality_filter", "NA"])
+    table(run / site, ["chr", *coordinates, "Status", "Paternity_Index"], rows)
+    validation(run, "cpin", {"summary": artifact(run, summary), "settings": artifact(run, settings), "cpin-trios": [
+        {"trio": "family", "native_trio": "native", "sites": artifact(run, site)}]})
+    store = ResultsStore(tmp_path, language="en")
+    (case,) = report_cases(store, "example")
+    report = build_report(store, "example", case["id"], detailed=True)
+    printed = report["table"]
+    assert report["headline"] == "INCONCLUSIVE"
+    assert printed["note"] == "Rows shown: 801 of 801."
+    assert printed["columns"][-2:] == ["Site eligibility", "Site Paternity Index"]
+    assert [r[1] for r in printed["rows"]] == [str(r[1]) for r in rows]
+    assert printed["rows"][8][-1] == "Unavailable"
+    assert printed["rows"][-1][-1] == "2"
+    if dnp:
+        assert [r[2] for r in printed["rows"]] == [str(r[2]) for r in rows]
+    preview = report["charts"][-1]
+    assert len(preview["points"]) == 8 and "the first 8 of 801" in preview["caption"]
+
+
 @pytest.mark.parametrize(("module", "file"), [("dnp-call", "full_output_sample_0001.txt"), ("snp-call", "SNPcall_output.txt")])
 def test_callers_and_summaries_report_only_completed_steps(tmp_path, module, file):
     run = make_run(tmp_path, module, marker="DNP" if module.startswith("dnp") else "SNP")
@@ -291,7 +324,7 @@ def test_large_summary_exposes_partial_list_without_blocking_visible_results(tmp
 ])
 @pytest.mark.parametrize("lang", ["it", "en"])
 @pytest.mark.parametrize("marker", ["DNP", "SNP"])
-def test_short_postnatal_report_classifies_native_values_before_display_and_keeps_indices_in_details(tmp_path, log_value, category, lang, marker):
+def test_postnatal_reports_show_exact_log_cpi_and_consistent_interpretation(tmp_path, log_value, category, lang, marker):
     run = make_run(tmp_path, "cpin", marker=marker)
     settings = "output/scientific-settings.json"
     write_json(run / settings, {"schema_version": 1, "workflow": "cpin",
@@ -303,7 +336,9 @@ def test_short_postnatal_report_classifies_native_values_before_display_and_keep
     (case,) = report_cases(store, "example")
     short = build_report(store, "example", case["id"])
     assert short["workflow"] == "cpin" and short["outcome_category"] == category
-    assert [m["value"] for m in short["facts"]] == ["123456"]
+    displayed_log = log_value.replace(".", ",") if lang == "it" else log_value
+    assert [m["value"] for m in short["facts"]] == [displayed_log, "123456"]
+    assert short["facts"][0]["label"] == "log₁₀(CPI)"
     assert "CPI" not in short["headline"] + short["explanation"]
     labels = {"inconclusive": ("INCONCLUSIVO", "INCONCLUSIVE"), "favorable": ("ATTRIBUZIONE DI PATERNITÀ", "PATERNITY ATTRIBUTION"),
               "unfavorable": ("ESCLUSIONE DI PATERNITÀ", "PATERNITY EXCLUSION")}
@@ -311,7 +346,7 @@ def test_short_postnatal_report_classifies_native_values_before_display_and_keep
     summary = store.overview("example")["modules"][0]["entries"][0]["summary"]
     assert summary["conclusion"]["title"] == short["headline"]
     detail = build_report(store, "example", case["id"], detailed=True)
-    assert detail["facts"][1]["value"] == (log_value.replace(".", ",") if lang == "it" else log_value)
+    assert detail["facts"][1]["value"] == displayed_log
     assert detail["headline"] == short["headline"] and "log₁₀" in detail["explanation"]
 
 

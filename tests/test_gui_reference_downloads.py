@@ -1,3 +1,4 @@
+from dataclasses import replace
 import gzip
 from hashlib import sha256
 from http.client import IncompleteRead
@@ -43,10 +44,10 @@ def downloads_manager(tmp_path, monkeypatch):
     manager.close()
 
 
-def wait_for(manager, status):
+def wait_for(manager, status, build="grch37"):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        state = manager.call("status", {"build": "grch37"})
+        state = manager.call("status", {"build": build})
         if state["status"] not in downloads.ACTIVE:
             assert state["status"] == status, state
             return state
@@ -54,21 +55,35 @@ def wait_for(manager, status):
     raise AssertionError(f"Download did not reach {status}")
 
 
-def test_download_publishes_verified_fasta_index_and_recovers_cached_result(downloads_manager, monkeypatch):
+@pytest.mark.parametrize("build,name", [("grch37", "hg19"), ("grch38", "hg38")])
+def test_download_publishes_verified_fasta_index_and_recovers_cached_result(downloads_manager, monkeypatch, build, name):
     manager, catalog = downloads_manager
-    assert manager.call("status", {"build": "grch37"})["status"] == "idle"
-    manager.call("start", {"build": "grch37", "language": "en"})
-    done = wait_for(manager, "ready")
-    assert done["entry"] == catalog.entries[0]
+    assert downloads.SOURCES[build].name == name
+    monkeypatch.setitem(downloads.SOURCES, build, replace(SOURCE, name=name))
+    urls = []
+
+    def download(url, timeout):
+        urls.append(url)
+        return io.BytesIO(PACKED)
+
+    monkeypatch.setattr(downloads, "urlopen", download)
+    assert manager.call("status", {"build": build})["status"] == "idle"
+    manager.call("start", {"build": build, "language": "en"})
+    done = wait_for(manager, "ready", build)
+    assert urls == [f"https://hgdownload.soe.ucsc.edu/goldenPath/{name}/bigZips/initial/{name}.fa.gz"]
+    assert done["entry"] == catalog.entries[0] and done["entry"]["build"] == build
     assert done["received_bytes"] == done["total_bytes"] == len(PACKED)
     folder = Path(done["entry"]["fasta"]).parent
-    assert {p.name for p in folder.iterdir() if not p.name.endswith(".lock")} == {"hg19.fa", "hg19.fa.fai"}
-    assert not (folder.parent / "hg19.partial").exists()
+    assert {p.name for p in folder.iterdir() if not p.name.endswith(".lock")} == {name + ".fa", name + ".fa.fai"}
+    assert not (folder.parent / (name + ".partial")).exists()
 
     monkeypatch.setattr(downloads, "urlopen", lambda *a, **k: pytest.fail("Unexpected network access"))
     recovered = downloads.ReferenceDownloads(lambda language: catalog)
-    recovered.call("start", {"build": "grch37"})
-    assert wait_for(recovered, "ready")["entry"] == done["entry"]
+    try:
+        recovered.call("start", {"build": build})
+        assert wait_for(recovered, "ready", build)["entry"] == done["entry"]
+    finally:
+        recovered.close()
 
 
 @pytest.mark.parametrize("payload", [PACKED[:-3], PACKED[:-1] + b"!", PACKED + b"!", b""])
@@ -157,7 +172,6 @@ def test_desktop_rpc_calls_use_the_catalog_and_local_cache(downloads_manager):
 
 
 def test_bad_decompressed_hash_does_not_publish_a_verified_gzip(downloads_manager, monkeypatch):
-    from dataclasses import replace
 
     manager, catalog = downloads_manager
     monkeypatch.setitem(downloads.SOURCES, "grch37", replace(SOURCE, fasta_sha256="0" * 64))

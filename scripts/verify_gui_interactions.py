@@ -115,14 +115,15 @@ def prepare_cpi_fixtures(layout):
                 "Matching_sites", "Mismatching_sites", "No_obligatory_allele_sites", "Maternal_incompatible_sites",
                 "Log10_CPI", "CPI", "Mismatch_probability", "Min_coverage", "Include_hom_hom", "Include_hom_het",
                 "Include_het_hom", "Include_het_het"],
-                [[native, "DNP", 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0.00008923, 10,
+                [[native, "DNP", 44, 44, 0, 0, 0, 44, 0, 0, 0, 1, 10, 0.00008923, 10,
                   "TRUE", "TRUE", "TRUE", "TRUE"]])
             write_json(run / "output/scientific-settings.json", {"schema_version": 1, "workflow": "cpin",
                 "parameters": {"log_cpi_lower": -1, "log_cpi_upper": 1}})
             sites = write_table(f"output/{native}_sites.txt",
                 ["chr", "pos1", "pos2", "Status", "Genotype_combination", "Paternity_Index"],
                 [["1", 100, 101, "eligible", "hom_hom", 10],
-                 ["1", 200, 201, "quality_filter", "NA", "NA"]])
+                 ["1", 200, 201, "quality_filter", "NA", "NA"],
+                 *[["1", pos, pos + 1, "eligible", "hom_hom", 1] for pos in range(300, 4501, 100)]])
             artifacts = {"cpin-trios": [{"trio": "family", "native_trio": native, "sites": sites}]}
         settings = "output/scientific-settings.json"
         write_json(run / "work/scientific-validation.json", {"schema_version": 1, "workflow": module,
@@ -494,14 +495,21 @@ def verify_result_reports(page, picker, directory, evidence, check):
             record["pages"] = int(re.search(r"(?m)^Pages:\s+(\d+)", info).group(1))
             text = subprocess.check_output(["pdftotext", str(path), "-"]).decode("utf-8")
             if kind == "summary":
-                check("INCONCLUSIVO" in text, "Summary explains the inconclusive boundary result in plain language")
+                check("INCONCLUSIVO" in text and re.search(r"log₁₀\(CPI\)\s+1\b", text),
+                      "Summary includes the recorded final log index alongside the inconclusive boundary result")
             else:
                 check("DNP" in text and "CPI" in text and re.search(r"\b10\b", text),
                       "Detailed PDF includes the recorded postnatal CPI and marker as selectable text")
                 normalized = " ".join(text.split())
                 check("Contributo dei singoli siti al CPI" in normalized
-                      and "1:100–101" in normalized and "Siti mostrati: 1 su 2 righe in tabella." in normalized,
-                      "The postnatal site chart includes precisely the contributing DNP locus")
+                      and "1:100–101" in normalized and "Siti mostrati: 7 su 45 righe in tabella." in normalized,
+                      "The postnatal chart labels its preview of contributing sites")
+                layout = subprocess.check_output(["pdftotext", "-layout", str(path), "-"]).decode("utf-8")
+                table_pages = [p for p in layout.split("\f") if re.search(r"(?m)^\s*1\s+\d+\s+\d+\s+", p)]
+                coords = re.findall(r"(?m)^\s*1\s+(\d+)\s+(\d+)\s+", layout)
+                check(len(table_pages) > 1 and all("Cromosoma" in p for p in table_pages)
+                      and coords == [(str(pos), str(pos + 1)) for pos in range(100, 4501, 100)],
+                      "Each postnatal DNP appears once, in order, with repeated column headers across PDF pages")
                 source = " ".join(text.partition("Origine dei dati")[2].split())
             check(record["pages"] == 1 if kind == "summary" else record["pages"] >= 1,
                   f"The {kind} PDF has the required page count")
@@ -635,6 +643,11 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         minima = {"min_autosomal_sites": "30", "min_x_sites": "10", "min_y_sites": "10"}
         check(all(page.locator(f'[data-parameter="fetal-sex|{key}|draft"]').input_value() == default
                   for key, default in minima.items()), f"The three editable site minima default to 30/10/10 in {mode} mode")
+        fractions = {"min_dnp_fraction_percent": ("0.5", "0.75"), "min_snp_fraction_percent": ("2", "2.25")}
+        for key, (default, custom) in fractions.items():
+            field = page.locator(f'[data-parameter="fetal-sex|{key}|draft"]')
+            check(field.is_enabled() and field.input_value() == default, f"{key} defaults to {default}% in {mode} mode")
+            field.fill(custom)
         edited = "b_female_max"
         page.locator(f'[data-parameter="fetal-sex|{edited}|draft"]').fill("0.05")
         page.locator('[role="tab"][data-index="3"]').click()
@@ -643,11 +656,13 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         preview = probe.evaluate("NewPatApp.state.preview")
         check([step["workflow"] for step in preview["steps"]] == ["fetal-sex"]
               and preview["steps"][0]["parameters"]["scientific_settings"][edited] == 0.05
+              and all(preview["steps"][0]["parameters"]["scientific_settings"][key] == float(value)
+                      for key, (_, value) in fractions.items())
               and {row["biological_id"] for row in preview["samples"]} == {"Maternal"}
               and {row["fetal_sex_role"]: row["original_path"] for row in preview["samples"]}
                   == {role: str(path) for role, path in paths.items()}
               and len(preview["samples"]) == len(paths),
-              f"Registered {mode} tables reach one fetal-sex step with the edited {edited} value")
+              f"Registered {mode} tables reach one fetal-sex step with both percentages and the edited ratio threshold")
         if mode == "regional":
             check(preview["steps"][0]["parameters"]["region_markers"] == {"autosomes": "SNP", "x": "SNP", "y": "SNP"},
                   "The regional import preserves all three SNP assignments in the validated plan")
@@ -1109,6 +1124,10 @@ def run_verification(report_path, executable):
                 probe.wait(f"document.querySelector('{value_selector}')?.textContent==='{expected}'")
                 curve_id = probe.evaluate("NewPatApp.state.curves[0].file.id")
                 curve_selector = f'.results-body [data-action="curve-mode"][data-id="{curve_id}"]'
+                check(page.locator('.interactive-curve').count() == 1
+                      and page.locator(curve_selector + '[data-mode="combined"][aria-pressed="true"]').is_visible(),
+                      "Prenatal CPI initially displays the combined series")
+                page.locator(curve_selector + '[data-mode="separate"]').click()
                 check(page.locator('.interactive-curve').count() == 2,
                       "Prenatal CPI renders separate CPI and site-count panels from recorded rows")
                 chart = page.locator('.interactive-curve').first
@@ -1208,10 +1227,10 @@ def run_verification(report_path, executable):
                       "Selected trio shows its raw CPI even when the log index is on a guide")
                 check(panel.locator('[data-band="at_upper"]').is_visible(),
                       "Postnatal log index equals the recorded upper guide for this experiment")
-                check(site_rows.count() == 2 and site_rows.first.get_by_role("cell", name="Ammissibile", exact=True).is_visible()
+                check(site_rows.count() == 45 and site_rows.first.get_by_role("cell", name="Ammissibile", exact=True).is_visible()
                       and page.locator('.interactive-curve, [data-action="export-curve"]').count() == 0,
                       "New postnatal output displays sites without a threshold curve or chart export")
-                check(probe.evaluate("NewPatApp.state.table.rows.map(r=>r.Status)") == ["eligible", "quality_filter"],
+                check(probe.evaluate("NewPatApp.state.table.rows.map(r=>r.Status)") == ["eligible", "quality_filter"] + ["eligible"] * 43,
                       "Displayed site audit preserves the included site and exclusion reason")
                 scalar_image = report_path.parent / "postnatal-trio-scalar.png"
                 page.screenshot(path=str(scalar_image), full_page=True)
