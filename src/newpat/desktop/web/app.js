@@ -2132,8 +2132,18 @@ async function action(name,data,element){
  if(name==='check-updates')return checkUpdates();
  if(name==='download-update')return downloadUpdate();
  if(name==='reveal-update'){
-  try{await rpc('updates.reveal',{offer_id:state.update.offer_id})}
-  catch{throw new Error(t('showInFinderFailed'))}
+  const update=state.update;
+  try{await rpc('updates.reveal',{offer_id:update.offer_id})}
+  catch(error){
+   if(state.update!==update)return;
+   if(error.code==='update_package'||error.code==='update_download_first'){
+    delete update.downloaded;update.status='download_failed';update.message=humanError(error);
+    if(state.view==='environment')render();
+    throw error;
+   }
+   if(error.code==='update_search_again')throw error;
+   throw new Error(t('showInFinderFailed'));
+  }
   return;
  }
  if(name==='install-update'){showConfirmation(L.language==='it'?'Installa aggiornamento':'Install update',L.language==='it'?`Installare NewPat ${state.update.offer.version} e chiudere l’app?`:`Install NewPat ${state.update.offer.version} and close the app?`,'confirm-install-update');return}

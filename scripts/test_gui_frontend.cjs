@@ -1191,6 +1191,13 @@ async function checkResultReads(app) {
   await app.action('reveal-update',{});
   check(requests.at(-1).method==='updates.reveal'&&requests.at(-1).params.offer_id===architecture,'Finder receives only the selected offer');
   check(!requests.slice(before).some(r=>r.method==='updates.install'||r.method==='app.close'),'Mac manual installation keeps the application open');
+  env.fetch=async()=>({ok:true,json:async()=>({error:{code:'update_package'}})});
+  try{await app.action('reveal-update',{});check(false,'Changed package must be refused')}
+  catch(error){check(error.message===env.NewPatI18n.t('error.update_package'),'Localized changed package warning')}
+  finally{env.fetch=updateTransport}
+  const invalid=element('main').innerHTML;
+  check(!app.state.update.downloaded&&!invalid.includes(caption)&&invalid.includes('data-action="download-update"'),
+        'A changed package loses verified state and offers a new download');
  }
  handlers['updates.check']=previousCheck;handlers['updates.download']=previousDownload;delete handlers['updates.reveal'];env.NewPatI18n.setLanguage(previousLanguage);
  await app.navigate('igv');app.state.igv.reference={fasta:'/ref.fa',index:'/ref.fa.fai'};app.state.igv.tracks=[{name:'Sample',path:'/a.bam',index:'/a.bam.bai'}];await app.action('igv-load',{});check(env.viewer&&requests.some(r=>r.method==='igv.prepare'&&r.params.reference.fasta==='/ref.fa'),'IGV registers real local source paths');app.state.igv.locus='chr1:100-200';await app.action('igv-search',{});check(env.locus==='chr1:100-200','Locus search reaches embedded IGV');app.state.igv.reference.fasta='/unapplied.fa';await app.action('igv-save',{});check(!JSON.stringify(requests.at(-1).params).includes('/token/'),'Saved IGV session contains no ephemeral capability URL');check(requests.at(-1).params.session.reference.fasta==='/ref.fa','IGV session saves the displayed sources, not unapplied form edits');

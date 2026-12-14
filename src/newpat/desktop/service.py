@@ -17,7 +17,7 @@ import threading
 import uuid
 
 from newpat import __version__
-from newpat.errors import DesktopMessageError, ValidationError
+from newpat.errors import DesktopMessageError, NewPatError, ValidationError
 from newpat.experiments.options import ExecutionOptions, MAX_CPUS, MAX_MEMORY_MIB, MAX_WORKERS, MIN_MEMORY_MIB
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.tracking import read_run_metadata
@@ -781,6 +781,7 @@ class GuiService:
             self._update_revision += 1
             revision = self._update_revision
             self._update_offers.clear()
+            self._downloads.clear()
         try:
             platform = detect_platform()
         except UpdateError as exc:
@@ -809,6 +810,8 @@ class GuiService:
         client, offer = selected
         downloaded = client.download(offer, update_cache_directory(self.layout.project_dir) / offer.version)
         with self._lock:
+            if offer_id not in self._update_offers:
+                raise DesktopMessageError("update_search_again", "Ripetere la ricerca degli aggiornamenti.")
             self._downloads[offer_id] = downloaded
         return {"offer_id": offer_id, "status": "verified", "path": str(downloaded),
                 "offer": asdict(offer)}
@@ -818,11 +821,25 @@ class GuiService:
             selected, downloaded = self._update_offers.get(offer_id), self._downloads.get(offer_id)
         if selected is None or downloaded is None:
             raise DesktopMessageError("update_download_first", "Scaricare e verificare l’aggiornamento prima di installarlo.")
-        return selected[1], downloaded
+        offer = selected[1]
+        if offer.asset.platform.startswith("darwin-"):
+            from newpat.update_handoff import verify_downloaded_package
+            try:
+                package = verify_downloaded_package(offer, downloaded)
+            except (OSError, NewPatError) as exc:
+                with self._lock:
+                    if self._downloads.get(offer_id) is downloaded:
+                        self._downloads.pop(offer_id)
+                raise DesktopMessageError("update_package", "Pacchetto assente o modificato. Ripetere il download.") from exc
+            with self._lock:
+                if self._downloads.get(offer_id) is not downloaded:
+                    raise DesktopMessageError("update_search_again", "Ripetere la ricerca degli aggiornamenti.")
+            return offer, package
+        return offer, downloaded
 
     def updates_reveal(self, offer_id: str) -> dict:
         offer, downloaded = self._downloaded_update(offer_id)
-        if not offer.asset.platform.startswith("darwin-") or not downloaded.is_file():
+        if not offer.asset.platform.startswith("darwin-"):
             raise DesktopMessageError("update_package", "Il pacchetto macOS scaricato non è disponibile.")
         try:
             subprocess.run(["/usr/bin/open", "-R", str(downloaded)], check=True, timeout=15)

@@ -240,13 +240,20 @@ def _start_windows_update(offer, package: Path, project_dir: Path) -> bool:
     raise NewPatError(detail + f" Diagnostica: {directory}")
 
 
+def verify_downloaded_package(offer, downloaded: Path) -> Path:
+    """Recheck the file immediately before passing its path to the OS."""
+    package = _canonical_package(downloaded)
+    _verify_package(package, offer.asset.sha256, offer.asset.size)
+    return package
+
+
 def begin_update(offer, downloaded: Path, project_dir: Path) -> bool:
     """Launch an independent worker only after explicit UI consent; caller then exits 85."""
-    package = _canonical_package(downloaded)
     project_dir = Path(project_dir).resolve()
     if sys.platform == "win32":
-        _verify_package(package, offer.asset.sha256, offer.asset.size)
+        package = verify_downloaded_package(offer, downloaded)
         return _start_windows_update(offer, package, project_dir)
+    package = _canonical_package(downloaded)
     from .linux_update import LinuxUpdateError, start_linux_update
     if offer.asset.platform != "linux-x86_64":
         raise NewPatError("Il pacchetto selezionato non e destinato a Linux x86_64.")

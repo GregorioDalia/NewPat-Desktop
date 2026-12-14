@@ -128,7 +128,7 @@ const strings = {
  "error.update_channel":["Canale aggiornamenti non valido.", "Invalid update channel."],
  "error.handoff_pending":["Chiudi e riapri NewPat prima di riprovare.", "Close and reopen NewPat before trying again."],
  "error.close_failed":["Chiusura non riuscita. Chiudi e riapri NewPat.", "Could not close the app. Close and reopen NewPat."],
- "error.update_package":["Il pacchetto macOS scaricato non è disponibile.", "The downloaded macOS package is unavailable."],
+ "error.update_package":["Il pacchetto macOS è assente o modificato. Scaricalo e verificalo di nuovo.", "The macOS package is missing or has changed. Download and verify it again."],
  "error.update_finder":["Impossibile mostrare il pacchetto nel Finder.", "Could not show the package in Finder."],
  "error.diagnostics_link":["L’archivio diagnostico non può sostituire un collegamento.", "The diagnostics archive cannot replace a link."],
  "error.diagnostics_zip":["Salva la diagnostica in un archivio .zip.", "Save the diagnostics in a .zip archive."],

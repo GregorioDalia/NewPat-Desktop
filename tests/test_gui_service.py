@@ -499,6 +499,23 @@ class GuiServiceTests(GuiFixture):
                     native.assert_called_once_with(["/usr/bin/open", "-R", str(package)], check=True, timeout=15)
                     self.assertEqual(service.call("updates.install", {"offer_id": token, "confirmed": True}),
                                      {"status": "manual_install", "path": str(package), "close_required": False})
+                    original = package.read_bytes()
+                    for method in ("updates.reveal", "updates.install"):
+                        for missing in (False, True):
+                            if missing:
+                                package.unlink()
+                            else:
+                                package.write_bytes(b"X" * len(original))
+                            params = {"offer_id": token}
+                            if method == "updates.install":
+                                params["confirmed"] = True
+                            with self.assertRaises(ValidationError) as failure:
+                                service.call(method, params)
+                            self.assertEqual(failure.exception.code, "update_package")
+                            self.assertNotIn(token, service._downloads)
+                            package.write_bytes(original)
+                            service.call("updates.download", {"offer_id": token})
+                    native.assert_called_once()
                     handoff.assert_not_called()
 
     def test_result_statistics_cache_survives_navigation_but_not_locale_change(self):
