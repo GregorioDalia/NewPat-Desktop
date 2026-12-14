@@ -49,8 +49,9 @@ Standalone analyses and plans verify expected files, schemas, sample corresponde
 | Condition | Handling |
 | --- | --- |
 | An estimate is `NA` with no informative sites, or standard deviation is `NA` with one site | Expected in these cases. |
-| Unexpected missing estimate | `output.missing_estimate` warning. |
-| Nonfinite estimates, including with zero sites | `output.nonfinite` warning. |
+| Contamination | Per-site fractions must be finite and in [0, 1]. The count, arithmetic mean and sample standard deviation must agree with the site table for each sample. Require `NA` when the mean or standard deviation is undefined. |
+| Unexpected missing estimate in other modules | `output.missing_estimate` warning. |
+| Nonfinite estimates in other modules, including with zero sites | `output.nonfinite` warning. |
 | Blank or nonnumeric text in a required numeric field | Output validation error. |
 | Fetal sex | Check one summary row for the maternal sample, the three site tables, the marker-dependent status and the recorded settings. [Result formats](RUNS.md#fetal-sex-records) |
 | SNP log likelihoods | Phred zero can yield `-Inf` from `log(0)`. `NaN` and `+Inf` are rejected in GL columns. |

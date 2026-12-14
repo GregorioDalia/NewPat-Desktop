@@ -147,6 +147,31 @@ class ScientificOutputTests(unittest.TestCase):
         with self.assertRaises(PlanExecutionError):
             validate_standalone_outputs(request)
 
+    def test_contamination_statistics_match_the_actual_sites_before_sealing(self):
+        self.settings("contamination")
+        request = {"workflow": "contamination", "samples": [{"name": "sample.txt"}],
+                   "marker_type": "SNP", "work_dir": str(self.root / "work"), "out_dir": str(self.output)}
+
+        def verify(values, mean, sd):
+            (self.output / "contamination_summary.txt").write_text(
+                "individuo\tinformative_sites\tmean_contamination\tsd_contamination\n"
+                f"sample\t{len(values)}\t{mean}\t{sd}\n")
+            (self.output / "contamination_sample.txt").write_text(
+                "chr\tpos\tcontamination\n" + "".join(f"chr1\t{i}\t{value}\n" for i, value in enumerate(values, 1)))
+            return validate_standalone_outputs(request)
+
+        for values, mean, sd in [
+                ([], "NA", "NA"), ([0], 0, "NA"), ([0.01], 0.01, "NA"),
+                ([0, 0.02], 0.01, 0.014142135623731), ([0.1] * 3, 0.1, 0)]:
+            with self.subTest(values=values):
+                self.assertEqual(verify(values, mean, sd)["quality_warnings"], [])
+        for values, mean, sd in [
+                ([0.01], 0.08, "NA"), ([0, 0.02], 0.01, 0.01), ([], 0, "NA"), ([0], 0, 0),
+                ([0], "NA", "NA"), ([1.2], 1.2, "NA"), ([-0.1], -0.1, "NA"),
+                (["NaN"], 0, "NA"), (["NA"], 0, "NA"), ([0.02], "Inf", "NA")]:
+            with self.subTest(values=values, mean=mean, sd=sd), self.assertRaises(PlanExecutionError):
+                verify(values, mean, sd)
+
     def test_cpin_summary_and_provenance_must_match_requested_settings(self):
         from newpat_scientific.settings import normalize_settings, describe_settings
         request = {"workflow": "cpin", "trios": "M:F:C", "marker_type": "SNP",

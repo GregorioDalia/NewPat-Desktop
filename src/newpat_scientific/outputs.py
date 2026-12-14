@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from array import array
 import csv
 import hashlib
 from itertools import zip_longest
@@ -712,39 +713,70 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
                 "plots": [_pdf_artifact(path, root, output_dir) for path in native_plots],
                 "quality_warnings": all_warnings}
 
+    return _collect_contamination_outputs(step, request, root, output_dir)
+
+
+def _contamination_value(path, row, column, number):
+    try:
+        fraction = float(row[column])
+        if math.isfinite(fraction) and 0 <= fraction <= 1:
+            return fraction
+    except ValueError:
+        pass
+    raise PlanExecutionError("execution.output", f"{path.name}: row {number}, {column} must be a finite fraction in [0, 1].")
+
+
+def _check_contamination_summary(summary, number, row, values, path):
+    count = nonnegative_integer(row["informative_sites"], summary, number, "informative_sites")
+    if len(values) != count:
+        raise PlanExecutionError("execution.output", f"{path.name}: informative site count differs from its summary.")
+    mean = math.fsum(values) / count if count else None
+    sd = math.sqrt(math.fsum((v - mean) ** 2 for v in values) / (count - 1)) if count > 1 else None
+    # Native write.table serializes individual fractions and statistics separately.
+    for column, expected in (("mean_contamination", mean), ("sd_contamination", sd)):
+        if expected is None:
+            matches = row[column].strip() == "NA"
+        else:
+            actual = _contamination_value(summary, row, column, number)
+            matches = math.isclose(actual, expected, rel_tol=1e-12, abs_tol=1e-15)
+        if not matches:
+            raise PlanExecutionError("execution.output", f"{path.name}: {column} differs from the informative sites.")
+
+
+def _collect_contamination_outputs(step, request, root, output_dir):
     summary = output_dir / "contamination_summary.txt"
     artifact = _artifact(summary, root, output_dir)
     _output_columns(summary, {"individuo", "informative_sites", "mean_contamination", "sd_contamination"})
-    rows = [row for _, row in table_rows(summary, {
+    rows = {}
+    for number, row in table_rows(summary, {
         "individuo", "informative_sites", "mean_contamination", "sd_contamination",
-    }, "Contamination summary")]
+    }, "Contamination summary"):
+        name = row["individuo"]
+        if name in rows:
+            raise PlanExecutionError("execution.output", "Duplicate sample in Contamination summary.")
+        rows[name] = (number, row)
     expected_names = [Path(sample["name"]).stem for sample in request["samples"]]
-    if sorted(row["individuo"] for row in rows) != sorted(expected_names):
+    if sorted(rows) != sorted(expected_names):
         raise PlanExecutionError("execution.output", "Contamination summary does not match the selected sample identities.")
     tables = []
-    warnings = []
-    for number, row in enumerate(rows, 2):
-        count = nonnegative_integer(row["informative_sites"], summary, number, "informative_sites")
-        warnings.extend(_numeric_warnings(row, {"mean_contamination"}, summary, number, allow_missing=count == 0))
-        warnings.extend(_numeric_warnings(row, {"sd_contamination"}, summary, number, allow_missing=count <= 1))
     for reference, name in zip(step["inputs"]["samples"], expected_names, strict=True):
         path = output_dir / f"contamination_{name}.txt"
         table_artifact = _artifact(path, root, output_dir)
         coordinate_columns = ({"chr", "pos"} if request.get("marker_type", "DNP") == "SNP" else {"chr", "pos1", "pos2"})
         _output_columns(path, coordinate_columns | {"contamination"})
         found = set()
+        values = array("d")
         for number, row in table_rows(path, coordinate_columns | {"contamination"}, "Contamination output"):
             key = locus_key(row, path, number)
             if key in found:
                 raise PlanExecutionError("execution.output", f"{path.name}: duplicate locus at row {number}.")
             found.add(key)
-            warnings.extend(_numeric_warnings(row, {"contamination"}, path, number, allow_missing=False))
-        summary_row = next(row for row in rows if row["individuo"] == name)
-        if len(found) != nonnegative_integer(summary_row["informative_sites"], summary, 0, "informative_sites"):
-            raise PlanExecutionError("execution.output", f"{path.name}: informative site count differs from its summary.")
+            values.append(_contamination_value(path, row, "contamination", number))
+        summary_number, summary_row = rows[name]
+        _check_contamination_summary(summary, summary_number, summary_row, values, path)
         tables.append({"sample": reference["sample"], "source": reference.copy(),
                        "native_name": name, **table_artifact})
-    return {"summary": artifact, "contamination-tables": tables, "quality_warnings": warnings}
+    return {"summary": artifact, "contamination-tables": tables, "quality_warnings": []}
 
 
 def _collect_outputs(step: dict, request: dict, root: Path, output_dir: Path) -> dict:
