@@ -111,11 +111,11 @@ function responseError(payload,fallback){
  if(typeof payload==='string')return new Error(payload);
  if(payload?.filename){
   const message=experimentMessage(payload.code,payload.filename);
-  if(message)return Object.assign(new Error(message),{localized:true});
+  if(message)return Object.assign(new Error(message),{localized:true,code:payload.code,filename:payload.filename});
  }
  const key='error.'+(payload?.code||'');
  const translated=t(key);
- return Object.assign(new Error(translated!==key?translated:(payload?.message||fallback)),{code:payload?.code});
+ return Object.assign(new Error(translated!==key?translated:(payload?.message||fallback)),{code:payload?.code,localized:translated!==key});
 }
 async function rpc(method,params={}){
  const id=++requestId,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),method==='updates.download'?7200000:method==='environment.check'?600000:method==='references.register'?3600000:method.startsWith('dialog.')?600000:180000);
@@ -922,8 +922,13 @@ function renderNew(){
   <aside class="side-summary"><h3>${t('review')}</h3><dl><div><dt>${t('name')}</dt><dd>${esc(d.name)||'—'}</dd></div><div><dt>${t('samples')}</dt><dd>${draftSampleNames().length}</dd></div><div><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')||'—'}</dd></div><div class="wizard-outcomes"><dt>${t('expectedResults')}</dt><dd>${outcomes.length?`<ul>${outcomes.map(module=>`<li>${esc(moduleName(module))}</li>`).join('')}</ul>`:'—'}</dd></div></dl></aside>
  </div>`
 }
-function showWizardStep(index,error=''){
- state.step=index;state.error=error;render();
+function wizardMessage(key){
+ if(!key)return '';
+ if(key==='fetalRegionalPanels'&&state.draft.fetal_sex)return t(key)+' '+missingFetalRoles(state.draft.fetal_sex).join(', ')+'.';
+ return t(key);
+}
+function showWizardStep(index,key=''){
+ state.step=index;state.errorSource=key;state.error=wizardMessage(key);render();
  $('wizard-step-'+index).focus({preventScroll:true});
  const panel=$('experiment-wizard');
  if(window.scrollY>0&&panel.getBoundingClientRect().top<0)panel.scrollIntoView({block:'start'});
@@ -1244,11 +1249,12 @@ function outcomePanel(entry,compact=false){
   ${complete&&secondary.length?`<dl class="outcome-support">${secondary.map(item=>`<div><dt>${esc(item.label)}</dt><dd>${outcomeValue(summary,item)}</dd></div>`).join('')}</dl>`:''}
  </section>`;
 }
-function reportButton(){return button(t('exportReport'),'choose-report',{},'','file')}
+function archiveBlocked(){return state.run?.warnings?.some(item=>item.code==='archive.integrity')}
+function reportButton(){return archiveBlocked()?'':button(t('exportReport'),'choose-report',{},'','file')}
 function renderResultsSummary(){
  const groups=state.overview?.modules||[];
- const hasCounts=groups.some(group=>group.module.endsWith('-call')&&group.entries?.length);
- const pending=state.run?.status==='succeeded'&&state.run.recorded_parameters?.calling_review;
+ const hasCounts=!archiveBlocked()&&groups.some(group=>group.module.endsWith('-call')&&group.entries?.length);
+ const pending=!archiveBlocked()&&state.run?.status==='succeeded'&&state.run.recorded_parameters?.calling_review;
  const review=pending?`<div class="review-block"><h3>${t('callingReady')}</h3><p class="help">${t('callingReadyHelp')}</p>${button(t('resumeCalling'),'resume-calling',{},'primary','arrow')}</div>`:'';
  const cards=groups.map(group=>{
   const entries=group.entries||[],warnings=group.warnings||[];
@@ -1260,7 +1266,8 @@ function renderResultsSummary(){
   const notices=warnings.map(w=>notice(typeof w==='string'?w:w.message,'warning')).join('');
   return `<article class="module-card"><div><h3>${esc(title)}</h3><p>${esc(status)}</p></div><div>${previews?'':`<span class="help">${t(available?'available':'noResults')}</span>`}${button(t(available?'openResults':'details'),'result-module',{module:group.module+'|'+group.marker},'primary small','arrow')}</div>${previews||notices?`<div class="outcome-previews">${notices}${previews}${more}</div>`:''}</article>`;
  }).join('');
- const missing=Object.keys(state.settings).filter(module=>!groups.some(group=>group.module===module));
+ const missing=Object.keys(state.settings).filter(module=>!groups.some(group=>group.module===module)&&
+  !(archiveBlocked()&&state.run.integrity_required&&module!=='fetal-sex'));
  const additional=missing.map(module=>`<div class="section-title"><h3>${esc(moduleName(module))}</h3>${button(t('prepareAnalysis'),'prepare-module',{module},'small','plus')}</div>`).join('');
  return review+`<div class="section-title"><h2>${t('results')}</h2><div class="actions">${hasCounts?button(t('fromPreviousCalls'),'choose-count-analysis',{},'small','plus'):''}${groups.some(group=>group.entries?.length)?reportButton():''}${button(t('downloadAll'),'export-run',{},'','download')}</div></div>${cards?`<div class="module-grid">${cards}</div>`:empty(t('noResults'))}${additional?`<details class="disclosure"><summary>${t('notRun')}</summary><div class="details-body">${additional}</div></details>`:''}${resultHelp()}`;
 }
@@ -1371,12 +1378,48 @@ function renderResources(){
   [italian?'Limiti personalizzati delle analisi':'Custom analysis limits',s.container]);
  return `<table class="table"><thead><tr><th>${t('environment')}</th><th>CPU</th><th>RAM · MiB</th></tr></thead><tbody>${rows.map(([label,v])=>`<tr><td>${esc(label)}</td><td>${format(v?.cpus,2)}</td><td>${format(v?.memory_mib,0)}</td></tr>`).join('')}</tbody></table>${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}${s.backend==='wsl'?notice(L.language==='it'?'RAM e CPU di WSL2 sono condivise con tutte le distribuzioni WSL2 dell’utente.':'WSL2 memory and CPU limits are shared by all WSL2 distributions for this user.','warning'):''}${virtual?`<details class="disclosure"><summary>${esc(L.language==='it'?'Modifica i limiti dell’ambiente virtuale':'Edit virtual environment limits')}</summary><div class="details-body"><div class="form-row">${input(t('memoryLimit'),'runtime-memory',state.runtimeMemory??runtime.configured?.memory_mib??runtime.effective?.memory_mib??'','type="number" min="128" data-field="runtimeMemory"')}${input(t('cpuLimit'),'runtime-cpus',state.runtimeCpus??runtime.configured?.cpus??runtime.effective?.cpus??'','type="number" min="1" data-field="runtimeCpus"')}</div>${button(t('previewResources'),'preview-resources',{},'','settings')}</div></details>`:''}`}
 function renderInstallation(){const s=state.installation;if(!s)return '';const items=[...(s.runtimes||[]),...(s.cache||[])];return `<details class="disclosure"><summary>${L.language==='it'?'Installazione e spazio':'Installation and storage'}</summary><div class="details-body">${items.map(item=>`<div class="settings-row"><div><b>${esc(item.name)}</b><p>${format(item.size_bytes/1024/1024,1)} MiB · ${esc(item.reason||'')}</p><p class="path">${esc(item.path)}</p></div>${item.removable?button(t('remove'),'maintain',{operation:'cleanup',target:item.id},'danger small'):''}</div>`).join('')}${s.recovery?.reason?`<p class="help section-gap">${esc(s.recovery.reason)}</p>`:''}${s.recovery?.recoverable?button(L.language==='it'?'Ripara / riprendi preparazione':'Repair / resume setup','maintain',{operation:'recover',target:s.recovery.id},'','settings'):''}${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}</div></details>`}
+function updateMessage(status){
+ const key='updateStatus.'+status;
+ return Object.hasOwn(L.strings,key)?t(key):t('updateStatus.failed');
+}
+async function checkUpdates(automatic=false){
+ const channel=state.preferences.update_channel;
+ const checking={status:'checking'};
+ state.update=checking;
+ if(state.view==='environment')render();
+ let result;
+ try{result=await rpc('updates.check',{channel})}
+ catch(error){result={status:'failed',message:humanError(error)}}
+ if(state.update!==checking||channel!==state.preferences.update_channel)return;
+ state.update=result;
+ if(state.view==='environment')render();
+ if(automatic&&result.offer)toast(updateMessage(result.status)+' NewPat '+result.offer.version);
+}
+async function downloadUpdate(){
+ const update=state.update;
+ if(!update?.offer_id||update.status==='downloading'||update.downloaded)return;
+ update.status='downloading';render();
+ try{
+  const result=await rpc('updates.download',{offer_id:update.offer_id});
+  if(state.update!==update)return;
+  if(result.status!=='verified')throw new Error(t('updateStatus.download_failed'));
+  update.downloaded=result;update.status='verified';
+ }catch(error){
+  if(state.update!==update)return;
+  if(error.code==='update_search_again')state.update={status:'failed',message:humanError(error)};
+  else{update.status='download_failed';update.message=humanError(error)}
+ }
+ if(state.view==='environment')render();
+}
 function renderUpdate(){
  const u=state.update, check=button(t('checkUpdates'),'check-updates',{},'','activity');
- let content=u?`<p>${esc(u.message||u.status)}</p>`:`<p class="help">${t('updateChannel')}: ${t(state.preferences.update_channel)}</p>`;
+ let content=u?`<p role="status">${esc(updateMessage(u.status))}</p>`:`<p class="help">${t('updateChannel')}: ${t(state.preferences.update_channel)}</p>`;
+ if(u?.message&&!['available','up_to_date','no_eligible_release','verified','downloading'].includes(u.status)){
+  content+=`<details class="disclosure"><summary>${t('experimentDiagnostic')}</summary><pre>${esc(u.message)}</pre></details>`;
+ }
  if(u?.offer){
-  content+=`<p class="section-gap"><b>NewPat ${esc(u.offer.version)}</b> · ${esc(u.offer.channel)}</p>`;
-  let action=button(t('downloadAndVerify'),'download-update',{},'primary','download');
+  content+=`<p class="section-gap"><b>NewPat ${esc(u.offer.version)}</b> · ${esc(t(u.offer.channel))}</p>`;
+  let action=u.status==='downloading'?'':button(t('downloadAndVerify'),'download-update',{},'primary','download');
   if(u.downloaded){
    if(u.offer.asset?.platform?.startsWith('darwin-')){
     content+=`<p>${t('installMacUpdateHelp')}</p><p class="path">${esc(u.downloaded.path)}</p>`;
@@ -1495,8 +1538,27 @@ function render(){
  }
 }
 function refreshPreservingInput(id){const inputElement=$(id),start=inputElement?.selectionStart,value=inputElement?.value;render();const next=$(id);if(next){next.focus();if(typeof start==='number'&&next.setSelectionRange)next.setSelectionRange(start,start)}}
-function humanError(error){if(error?.localized)return error.message;let message=String(error?.message||error||t('operationError'));message=message.replace(/(Ref_f\.pop|Alt_f\.pop) deve essere finita tra 0 e 1\./g,(_,column)=>column+' '+t('frequencyError'));message=message.replace(/--(dnp|snp)-(contamination-panel|cpi-cutoffs|cpin-panel|popfreq|panel)/g,(_,marker,kind)=>({panel:t('panel'),popfreq:t('population'),'contamination-panel':t('contaminationPanel'),'cpi-cutoffs':t('cpiPanels'),'cpin-panel':t('cpinPanel')}[kind]+' '+marker.toUpperCase()));for(const key of Object.keys(L.fields).sort((a,b)=>b.length-a.length))message=message.replaceAll(key,L.field(key));message=message.replace(/\b(dnp-call|snp-call|contamination|cpin|cpi)\b/g,module=>moduleName(module));return message}
-function showError(error){const message=humanError(error);if(state.view==='new'){state.error=message;render()}else toast(message)}
+function humanError(error){
+ const message=String(error?.message||error||t('operationError'));
+ if(error?.localized)return message;
+ // Recognize a field or an option only in its own right. Never rewrite a file name or a diagnostic.
+ if(Object.hasOwn(L.fields,message))return L.field(message);
+ const frequency=message.match(/^(Ref_f\.pop|Alt_f\.pop) deve essere finita tra 0 e 1\.$/);
+ if(frequency)return frequency[1]+' '+t('frequencyError');
+ const option=message.match(/^--(dnp|snp)-(contamination-panel|cpi-cutoffs|cpin-panel|popfreq|panel)$/);
+ if(option){
+  const labels={panel:'panel',popfreq:'population','contamination-panel':'contaminationPanel','cpi-cutoffs':'cpiPanels','cpin-panel':'cpinPanel'};
+  return t(labels[option[2]])+' '+option[1].toUpperCase();
+ }
+ return message;
+}
+function showError(error){
+ const message=humanError(error);
+ if(state.view==='new'){
+  state.errorSource=error?.localized?{code:error.code,filename:error.filename}:null;
+  state.error=message;render();
+ }else toast(message);
+}
 let modalRevision=0,reportCaptureController=null;
 function modal(title,body,footer='',backAction=''){modalRevision++;if(!$('modal-root').innerHTML)previousFocus=document.activeElement;$('modal-root').innerHTML=`<div class="modal-backdrop" data-action="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="dialog-title"><header class="modal-header"><h2 id="dialog-title">${esc(title)}</h2>${backAction?button(t('back'),backAction,{},'small','back'):button(t('close'),'close-modal',{},'small','close')}</header><div class="modal-body">${body}</div>${footer?`<footer class="modal-footer">${footer}</footer>`:''}</section></div>`;$('modal-root').querySelector('button')?.focus()}
 function closeModal(){locusEditor=null;modalRevision++;reportCaptureController?.abort();$('modal-root').innerHTML='';state.modalTable=null;previousFocus?.focus?.();previousFocus=null}
@@ -1547,7 +1609,7 @@ async function chooseReport(){
   <label class="choice"><input id="report-detailed" type="radio" name="report-kind" value="detailed"><span><b>${t('detailedPdf')}</b><small>${t('detailedPdfHelp')}</small></span></label>
   <label class="choice"><input id="report-combined" type="radio" name="report-kind" value="combined"><span><b>${t('combinedPdf')}</b><small>${t('combinedPdfHelp')}</small></span></label>
  </div></fieldset>`;
- modal(t('exportReport'),notes+resultField+formatField,'<span id="report-status" class="help" role="status"></span>'+button(t('cancel'),'close-modal')+
+ modal(t('exportReport'),notes+resultField+formatField+'<div id="report-error" class="notice error" role="alert"></div>','<span id="report-status" class="help" role="status"></span>'+button(t('cancel'),'close-modal')+
   button(t('savePdf'),'save-report',{run:runId,language,revision:version},'primary','download'));
  updateReportCount();
 }
@@ -1564,9 +1626,12 @@ async function storeReportPdf(selection,pdf){
  metadata.selection=case_ids.length===1?case_ids[0]:'combined';
  const encoded=new TextEncoder().encode(JSON.stringify(metadata));
  const header=btoa(Array.from(encoded,byte=>String.fromCharCode(byte)).join(''));
- const response=await fetch('../report-pdf',{method:'POST',credentials:'same-origin',headers:{
-  'Content-Type':'application/pdf','X-NewPat-Report':header},body:new Blob(parts,{type:'application/pdf'})});
- const message=await response.json();
+ let response,message;
+ try{
+  response=await fetch('../report-pdf',{method:'POST',credentials:'same-origin',headers:{
+   'Content-Type':'application/pdf','X-NewPat-Report':header},body:new Blob(parts,{type:'application/pdf'})});
+  message=await response.json();
+ }catch{throw new Error(t('connectionError'))}
  if(!response.ok||message.error)throw responseError(message.error,t('connectionError'));
  return message.result;
 }
@@ -1595,6 +1660,8 @@ async function saveReport(data){
  if(!current())return;
  const field=$('report-cases'),format=$('report-kind'),status=$('report-status');
  if(field.disabled)return;
+ const failure=$('report-error');
+ failure.textContent='';
  const boxes=reportSelection(),caseIds=boxes.filter(box=>box.checked).map(box=>box.value);
  if(!caseIds.length){status.textContent=t('chooseReportResult');boxes[0]?.focus();return}
  const kind=$('report-combined').checked?'combined':$('report-detailed').checked?'detailed':'summary';
@@ -1616,8 +1683,12 @@ async function saveReport(data){
   status.textContent='';
   const result=await storeReportPdf(model.verification?{...selection,verification:model.verification}:selection,pdf);
   if(current()&&!result.cancelled){closeModal();toast(t('reportSaved'))}
- }catch(error){if(current())throw error}
- finally{
+ }catch(error){
+  if(current()){
+   failure.textContent=humanError(error);
+   failure.scrollIntoView?.({block:'nearest'});
+  }
+ }finally{
   if(reportCaptureController===controller)reportCaptureController=null;
   field.disabled=false;format.disabled=false;status.textContent='';
  }
@@ -1760,18 +1831,18 @@ async function action(name,data,element){
   const next=Number(data.index),d=state.draft;
   if(next>state.step){
    const fetal=d.fetal_sex;
-   if(!d.name.trim()||!d.samples.length)return showWizardStep(state.step,t('inputRequired'));
-   if(next>1&&markerPanels.needsConfirmation())return showWizardStep(1,t('checkDnpFrequencies'));
+   if(!d.name.trim()||!d.samples.length)return showWizardStep(state.step,'inputRequired');
+   if(next>1&&markerPanels.needsConfirmation())return showWizardStep(1,'checkDnpFrequencies');
    if(fetal?.source==='bam'&&next>1){
-    if(!fetal.id||!maternalBams().some(sample=>sample.id===fetal.id))return showWizardStep(state.step,t('chooseMaternalBam'));
-    if(!fetal.panels&&(!d.resources.DNP.panel||!d.resources.SNP.panel))return showWizardStep(1,t('fetalBamPanels'));
+    if(!fetal.id||!maternalBams().some(sample=>sample.id===fetal.id))return showWizardStep(state.step,'chooseMaternalBam');
+    if(!fetal.panels&&(!d.resources.DNP.panel||!d.resources.SNP.panel))return showWizardStep(1,'fetalBamPanels');
    }else if(fetal?.source==='sample-tables'&&next>1){
-    if(!fetal.id.trim())return showWizardStep(1,t('fetalInputsRequired'));
-    if(needsDownstreamDnp(fetal)&&!fetal.downstream_dnp)return showWizardStep(state.step,t('chooseDownstreamDnp'));
+    if(!fetal.id.trim())return showWizardStep(1,'fetalInputsRequired');
+    if(needsDownstreamDnp(fetal)&&!fetal.downstream_dnp)return showWizardStep(state.step,'chooseDownstreamDnp');
    }
    if(fetal&&next>1){
     const missing=missingFetalRoles(fetal);
-    if(missing.length)return showWizardStep(1,t('fetalRegionalPanels')+' '+missing.join(', ')+'.');
+    if(missing.length)return showWizardStep(1,'fetalRegionalPanels');
    }
   }
   return showWizardStep(next);
@@ -1995,8 +2066,8 @@ async function action(name,data,element){
   state.environment=await rpc('resources.get');
   render();return
  }
- if(name==='check-updates'){state.update=await rpc('updates.check',{channel:state.preferences.update_channel});render();return}
- if(name==='download-update'){const offerId=state.update.offer_id;const downloaded=await rpc('updates.download',{offer_id:offerId});if(state.update?.offer_id===offerId)state.update.downloaded=downloaded;render();return}
+ if(name==='check-updates')return checkUpdates();
+ if(name==='download-update')return downloadUpdate();
  if(name==='reveal-update'){
   try{await rpc('updates.reveal',{offer_id:state.update.offer_id})}
   catch{throw new Error(t('showInFinderFailed'))}
@@ -2120,7 +2191,11 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
   else dest[key]=value===''?(state.boot.execution_defaults?.[key]??null):Number(value);
   invalidate();if(key==='execution_mode')redrawResourceEditor(target);return;
  }
- if(target.dataset.preference){state.preferences[target.dataset.preference]=value;return}
+ if(target.dataset.preference){
+  const key=target.dataset.preference;
+  if(key==='update_channel'&&state.preferences[key]!==value)state.update=null;
+  state.preferences[key]=value;return;
+ }
  if(target.dataset.trackName!==undefined){state.igv.tracks[Number(target.dataset.trackName)].name=value;return}
  if(target.dataset.field){const key=target.dataset.field;if(key==='source'){
   state.source=value;
@@ -2142,6 +2217,10 @@ async function changeLanguage(language){
  L.setLanguage(language);
  window.NewPatIGV?.setLanguage(L.language);
  if(write!==languageWrite)return;
+ if(state.error&&state.errorSource){
+  const source=state.errorSource;
+  state.error=typeof source==='string'?wizardMessage(source):responseError(source,state.error).message;
+ }
  if(state.view==='archive'&&state.run){
   await refreshOpenedRun({languageChanged:true});
  }else{
@@ -2170,7 +2249,7 @@ async function poll(){
  }catch{/* A transient poll error must not replace work in progress. */}
  finally{pollTimer=setTimeout(poll,state.jobs.some(j=>!terminal(j))||[...referenceDownloads.values()].some(activeTransfer)?1500:5000)}
 }
-async function boot(){delete document.documentElement.dataset.newpatReady;try{const data=await rpc('bootstrap');state.view='home';state.boot=data;state.settings=data.settings?.workflows||data.settings||{};state.preferences=clone(data.preferences);state.preferences.scientific_settings??={};state.preferences.execution??={};state.baseline=clone(data.preferences);state.jobs=data.jobs||[];state.motion=!data.ui?.reduce_motion;L.setLanguage(data.ui?.language||'it');applyDraft(blankDraft());state.profileChoice=state.baseline?.default_profile||'';await loadRuns();render();document.documentElement.dataset.newpatReady='true';clearTimeout(pollTimer);pollTimer=setTimeout(poll,1500);if(state.preferences.check_updates_on_startup){rpc('updates.check',{channel:state.preferences.update_channel}).then(result=>{state.update=result;if(result.offer)toast(result.message)}).catch(()=>{})}}catch(error){$('main').innerHTML=heading(t('loadingFailed'))+notice(humanError(error),'error')+`<div class="actions section-gap">${button(t('retry'),'retry-boot',{},'primary')}</div>`}}
+async function boot(){delete document.documentElement.dataset.newpatReady;try{const data=await rpc('bootstrap');state.view='home';state.boot=data;state.settings=data.settings?.workflows||data.settings||{};state.preferences=clone(data.preferences);state.preferences.scientific_settings??={};state.preferences.execution??={};state.baseline=clone(data.preferences);state.jobs=data.jobs||[];state.motion=!data.ui?.reduce_motion;L.setLanguage(data.ui?.language||'it');applyDraft(blankDraft());state.profileChoice=state.baseline?.default_profile||'';await loadRuns();render();document.documentElement.dataset.newpatReady='true';clearTimeout(pollTimer);pollTimer=setTimeout(poll,1500);if(state.preferences.check_updates_on_startup)checkUpdates(true).catch(()=>{})}catch(error){$('main').innerHTML=heading(t('loadingFailed'))+notice(humanError(error),'error')+`<div class="actions section-gap">${button(t('retry'),'retry-boot',{},'primary')}</div>`}}
 window.NewPatApp={state,rpc,boot,render,navigate,action,onValue,activeMarkers,selectedModules,blankDraft,normalizeDraft,submittedDraft,loadRuns,parameterVisible,range,choiceLabel,metricValue,resultCell,shownColumns,curveChart,curvePointDetails,curveDefinition,combinedCurveScale,renderCurve,constantValue,genotypeBars,jobProgress,terminal,safeSampleId,missing:absent,number,esc,changeLanguage,loadRun,loadEntry,loadTable,renderRun,renderNew,renderActivity,updateActivity,elapsedTime,rowLocus,renderIGV,renderIgvNavigation,syncIgvNavigation,refreshOpenedRun,poll};
 bind();boot();
 })();

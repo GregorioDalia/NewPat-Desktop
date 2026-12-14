@@ -46,8 +46,15 @@ class DesktopApplication:
         self.server = DesktopServer(self.call, assets=assets, pdf_export=self.save_report_stream)
         self.reference_downloads = ReferenceDownloads(lambda language: self.service.reference_catalog(language))
 
+    def _english(self):
+        # Closing and diagnostic export must still work with damaged preferences.
+        try:
+            return hasattr(self.service, "ui_get") and self.service.ui_get().get("language") == "en"
+        except (OSError, ValueError, ValidationError):
+            return False
+
     def dialog(self, params):
-        title = str(params.get("title") or "Seleziona file")[:200]
+        title = str(params.get("title") or ("Select file" if self._english() else "Seleziona file"))[:200]
         if params.get("directory"):
             result = self.host.pick_directory(title)
             return {"paths": [str(result)] if result else []}
@@ -77,12 +84,14 @@ class DesktopApplication:
         store = self.service._results()
         run = store._run(params["run_id"])
         path = store.file_path(params["run_id"], params["file_id"])
-        destination = self.host.save_file("Salva il file originale", path.name, None)
+        english = self._english()
+        destination = self.host.save_file("Save original file" if english else "Salva il file originale", path.name, None)
         if not destination:
             return {"cancelled": True}
         destination = Path(destination).expanduser().resolve()
         if destination.is_relative_to(run):
-            raise ValidationError("Salva la copia fuori dalla cartella dell’esperimento originale.")
+            raise ValidationError("Save the copy outside the original experiment folder." if english else
+                                  "Salva la copia fuori dalla cartella dell’esperimento originale.")
         # The native Save dialog requests overwrite confirmation.
         with _export_destination(destination) as temporary:
             shutil.copyfile(path, temporary)
@@ -120,13 +129,16 @@ class DesktopApplication:
         store = self.service._results()
         run_id = params["run_id"]
         name = PRODUCT_NAME + "_" + re.sub(r"[^\w.-]+", "_", run_id) + "_results.zip"
-        destination = self.host.save_file("Salva i risultati dell’esperimento", name,
-                                          [{"name": "Archivio ZIP", "extensions": ["zip"]}])
+        english = self._english()
+        title = "Save experiment results" if english else "Salva i risultati dell’esperimento"
+        destination = self.host.save_file(title, name,
+                                          [{"name": "ZIP archive" if english else "Archivio ZIP", "extensions": ["zip"]}])
         if not destination:
             return {"cancelled": True}
         destination = Path(destination).expanduser().resolve()
         if destination.is_relative_to(store._run(run_id)):
-            raise ValidationError("Salva l’archivio fuori dalla cartella dell’esperimento originale.")
+            raise ValidationError("Save the archive outside the original experiment folder." if english else
+                                  "Salva l’archivio fuori dalla cartella dell’esperimento originale.")
         paths = store.export_paths(run_id)
         with _export_destination(destination) as temporary:
             with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
@@ -144,7 +156,7 @@ class DesktopApplication:
 
         kind = params.get("kind")
         if kind not in ("summary", "detailed", "combined"):
-            raise ValidationError("Unknown report format.")
+            raise DesktopMessageError("pdf_metadata", "Unknown report format.")
         store = self.service._results()
         ids = selected_ids(params, store.language == "en")
         bundle = build_bundle(store, params["run_id"], ids, kind, prepared=self._prepared_reports)
@@ -182,7 +194,7 @@ class DesktopApplication:
         run_id, selection, kind = params["run_id"], params["selection"], params["kind"]
         if (kind not in ("summary", "detailed", "combined") or not isinstance(selection, str)
                 or (selection != "combined" and not re.fullmatch(r"[0-9a-f]{64}", selection))):
-            raise ValidationError("Invalid report selection." if english else "Selezione del rapporto non valida.")
+            raise ValidationError("Invalid report selection." if english else "Selezione del referto non valida.")
         store = self.service._results()
         run = store._run(run_id)
         size = stream.seek(0, os.SEEK_END)
@@ -195,7 +207,7 @@ class DesktopApplication:
         run_label = re.sub(r"[^\w.-]+", "_", run_id)[:64]
         scope = selection[:12] if selection != "combined" else "selected"
         filename = f"NewPat_{run_label}_{scope}_{kind}.pdf"
-        title = "Save the analysis report" if english else "Salva il rapporto di analisi"
+        title = "Save the analysis report" if english else "Salva il referto di analisi"
         choice = self.host.save_file(title, filename, [{"name": "PDF", "extensions": ["pdf"]}])
         if not choice:
             return {"cancelled": True}
@@ -205,7 +217,7 @@ class DesktopApplication:
         destination = destination.resolve()
         if destination.is_relative_to(run) or destination.is_relative_to(store.root):
             raise ValidationError("Save the report outside the experiment archive." if english else
-                                  "Salva il rapporto fuori dall’archivio degli esperimenti.")
+                                  "Salva il referto fuori dall’archivio degli esperimenti.")
         with _export_destination(destination) as temporary:
             with temporary.open("wb") as output:
                 shutil.copyfileobj(stream, output, length=256 * 1024)
@@ -262,7 +274,7 @@ class DesktopApplication:
         from .diagnostics import open_directory
 
         if set(params) != {"run_id"}:
-            raise ValidationError("Seleziona un esperimento per aprirne la cartella.")
+            raise DesktopMessageError("folder_select", "Seleziona un esperimento per aprirne la cartella.")
         directory = self.service._results()._run(params["run_id"])
         open_directory(directory)
         return {"opened": True}
@@ -271,15 +283,18 @@ class DesktopApplication:
         from datetime import datetime
         from .diagnostics import write_bundle
 
+        english = self._english()
         if set(params) - {"run_id"}:
-            raise ValidationError("Richiesta diagnostica non valida.")
+            raise ValidationError("Invalid diagnostics request." if english else
+                                  "Richiesta diagnostica non valida.")
         run_dir = None
         if "run_id" in params:
             run_dir = self.service._results()._run(params["run_id"])
         destination = self.host.save_file(
+            "Save diagnostics · logs and environment information" if english else
             "Salva la diagnostica · log e informazioni sull’ambiente",
             f"{PRODUCT_NAME}-diagnostics-{datetime.now():%Y%m%d-%H%M%S}.zip",
-            [{"name": "Archivio ZIP", "extensions": ["zip"]}],
+            [{"name": "ZIP archive" if english else "Archivio ZIP", "extensions": ["zip"]}],
         )
         if not destination:
             return {"cancelled": True}
@@ -324,15 +339,19 @@ class DesktopApplication:
                         register_reference=self.server.register, bam_indexes=self.server.bam_indexes).prepare(params)
 
     def save_igv_session(self, params):
+        english = self._english()
         session = params.get("session")
         if not isinstance(session, dict):
-            raise ValidationError("Sessione IGV non valida.")
+            raise ValidationError("Invalid IGV session." if english else
+                                  "Sessione IGV non valida.")
         # Export durable local selections, not expired per-process capabilities.
         encoded = json.dumps(session, ensure_ascii=False, allow_nan=False, indent=2)
         if self.server.token in encoded or re.search(r'https?://', encoded, flags=re.I):
-            raise ValidationError("La sessione deve contenere percorsi locali, non URL temporanei.")
-        destination = self.host.save_file("Salva la sessione IGV", f"{PRODUCT_NAME}_IGV_session.json",
-                                          [{"name": "Sessione JSON", "extensions": ["json"]}])
+            raise ValidationError("Use local file paths instead of temporary URLs in the session." if english else
+                                  "La sessione deve contenere percorsi locali, non URL temporanei.")
+        title = "Save IGV session" if english else "Salva la sessione IGV"
+        destination = self.host.save_file(title, f"{PRODUCT_NAME}_IGV_session.json",
+                                          [{"name": "JSON session" if english else "Sessione JSON", "extensions": ["json"]}])
         if not destination:
             return {"cancelled": True}
         with _export_destination(Path(destination)) as temporary:
@@ -363,12 +382,17 @@ class DesktopApplication:
         status = self.service.call("close_status")
         if not status["active"]:
             return True
-        if not self.host.confirm("Analisi in corso", f"Vuoi interrompere le analisi prima di chiudere {PRODUCT_NAME}?"):
+        english = self._english()
+        question = (f"Stop the analyses before closing {PRODUCT_NAME}?" if english else
+                    f"Vuoi interrompere le analisi prima di chiudere {PRODUCT_NAME}?")
+        if not self.host.confirm("Analysis in progress" if english else "Analisi in corso", question):
             return False
         for job in status["jobs"]:
             self.service.call("jobs.cancel", {"job_id": job["id"]})
         if self.service.call("close_status")["active"]:
-            self.host.notify("Interruzione richiesta", f"Attendi la conclusione dell’interruzione nella schermata Attività, poi chiudi {PRODUCT_NAME}.")
+            message = (f"Wait for the analyses to stop in Activity, then close {PRODUCT_NAME}." if english else
+                       f"Attendi la conclusione dell’interruzione nella schermata Attività, poi chiudi {PRODUCT_NAME}.")
+            self.host.notify("Stop requested" if english else "Interruzione richiesta", message)
             return False
         return True
 

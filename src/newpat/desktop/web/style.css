@@ -121,6 +121,8 @@
 .report-group legend{padding:0;font-weight:600}
 .report-group .check-row{padding:5px 0;overflow-wrap:anywhere}
 .report-select-actions{margin:5px 0 10px}
+#report-error:empty{display:none}
+#report-error{overflow-wrap:anywhere}
 #report-kind .form-row{grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr))}
 
 /* Keep wizard navigation in reach while working through long parameter lists. */

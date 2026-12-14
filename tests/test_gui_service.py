@@ -82,6 +82,30 @@ class GuiFixture(unittest.TestCase):
 
 
 class GuiPlanTests(GuiFixture):
+    def test_preview_identifies_invalid_fields_in_the_selected_language(self):
+        for language, sample, father, panel, fetal in (
+                ("it", "Nome campione", "Padre", "file di ogni pannello CPI", "regionali"),
+                ("en", "Sample name", "Father", "file for each CPI panel", "regional")):
+            with self.subTest(language=language):
+                service = self.service()
+                service.ui_save({"language": language, "reduce_motion": False})
+                draft = self.draft("tables", dnp=["cpi"])
+                draft["samples"][0]["id"] = " "
+                with self.assertRaisesRegex(ValidationError, sample):
+                    service.plan_preview(draft)
+                draft = self.draft("tables", dnp=["cpi"])
+                draft["families"]["cpi"][0]["father"] = ""
+                with self.assertRaisesRegex(ValidationError, father):
+                    service.plan_preview(draft)
+                draft = self.draft("tables", dnp=["cpi"])
+                draft["resources"]["DNP"]["cpi_cutoffs"] = [{"label": "Cutoff", "path": ""}]
+                with self.assertRaisesRegex(ValidationError, panel):
+                    service.plan_preview(draft)
+                draft = self.draft("tables", dnp=["cpi"])
+                draft["fetal_sex"] = {"id": "Plasma", "source": "sample-tables", "regional": False}
+                with self.assertRaisesRegex(ValidationError, fetal):
+                    service.plan_preview(draft)
+
     def test_imported_count_and_frequency_errors_follow_preview_language(self):
         draft = self.draft("tables", dnp=["cpi"])
         table = Path(draft["samples"][0]["path"])
@@ -407,6 +431,35 @@ class GuiServiceTests(GuiFixture):
                     service.call("updates.install", {"offer_id": "verified", "confirmed": True})
                 self.assertEqual(error.exception.code, "update_after_run")
             handoff.assert_not_called()
+
+    def test_update_check_keeps_the_latest_channel_and_reports_unsupported_platforms(self):
+        from newpat.updates import UpdateAsset, UpdateCheck, UpdateError, UpdateOffer
+
+        service = self.service()
+        asset = UpdateAsset("darwin-arm64", "test.pkg", 20, "a" * 64, "https://example.test/pkg")
+        latest = {}
+
+        def check(version, channel, platform):
+            if channel == "stable":
+                latest.update(service.call("updates.check", {"channel": "testing"}))
+            offer = UpdateOffer("0.9.11", "v0.9.11", channel, "a" * 40, 1, asset, "https://example.test/release")
+            return UpdateCheck("available", "Available", offer)
+
+        with (patch("newpat.updates.UpdateClient") as client,
+              patch("newpat.updates.detect_platform", return_value=asset.platform) as detect,
+              patch("newpat.update_handoff.update_cache_directory", return_value=self.root)):
+            client.return_value.check.side_effect = check
+            client.return_value.download.return_value = self.root / "test.pkg"
+            with self.assertRaises(ValidationError) as error:
+                service.call("updates.check", {"channel": "stable"})
+            self.assertEqual(error.exception.code, "update_search_again")
+            result = service.call("updates.download", {"offer_id": latest["offer_id"]})
+            self.assertEqual(result["offer"]["channel"], "testing")
+            detect.side_effect = UpdateError("Unsupported", status="unsupported_platform")
+            self.assertEqual(service.call("updates.check")["status"], "unsupported_platform")
+            with self.assertRaises(ValidationError):
+                service.call("updates.download", {"offer_id": latest["offer_id"]})
+            client.return_value.download.assert_called_once()
 
     def test_verified_macos_update_can_be_revealed_without_starting_an_installer(self):
         from newpat.updates import UpdateAsset, UpdateCheck, UpdateOffer
@@ -1521,6 +1574,18 @@ class GuiPrepareTests(GuiRuntimeFixture):
         self.assertEqual({r["kind"] for r in draft["samples"]}, {"dnp-table"})
         self.assertEqual({r["id"] for r in draft["samples"]}, {"Child", "Mother", "Father", "Plasma"})
         self.assertTrue(all(Path(r["path"]).is_file() for r in draft["samples"]))
+
+    def test_reopening_failed_calling_and_import_errors_have_english_actions(self):
+        self.completed_caller(status="failed")
+        service = self.service()
+        service.ui_save({"language": "en", "reduce_motion": False})
+        with self.assertRaisesRegex(ValidationError, "No complete count") as caught:
+            service.run_prepare("previous", "cpi", from_calling_tables=True)
+        self.assertIn("new experiment", str(caught.exception))
+        empty = self.root / "empty"
+        empty.mkdir()
+        with self.assertRaisesRegex(ValueError, "no NewPat experiments"):
+            service.call("runs.import", {"path": str(empty)})
 
     def test_incomplete_or_unidentified_counts_do_not_silently_restart_callers(self):
         directory = self.completed_caller(status="failed")

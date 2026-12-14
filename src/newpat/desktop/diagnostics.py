@@ -23,7 +23,7 @@ import zipfile
 from newpat import __version__
 from newpat.branding import PRODUCT_NAME
 from newpat.distribution import UNIX_DIRECTORY
-from newpat.errors import ValidationError
+from newpat.errors import DesktopMessageError, ValidationError
 from .result_files import is_link, scoped_path
 
 
@@ -165,15 +165,15 @@ def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | 
     """Write one atomic ZIP, using only allowlisted metadata and log paths."""
     destination = Path(destination).expanduser()
     if is_link(destination):
-        raise ValidationError("L’archivio diagnostico non può sostituire un collegamento.")
+        raise DesktopMessageError("diagnostics_link", "L’archivio diagnostico non può sostituire un collegamento.")
     destination = destination.resolve()
     if destination.suffix.lower() != ".zip":
-        raise ValidationError("Salva la diagnostica in un archivio .zip.")
+        raise DesktopMessageError("diagnostics_zip", "Salva la diagnostica in un archivio .zip.")
     protected = [layout.project_dir, layout.data_dir, layout.runs_dir]
     if run_dir is not None:
         protected.append(run_dir)
     if any(destination.is_relative_to(Path(root).resolve()) for root in protected):
-        raise ValidationError("Salva la diagnostica fuori dalle cartelle dell’applicazione, dei dati e dei risultati.")
+        raise DesktopMessageError("diagnostics_folder", "Salva la diagnostica fuori dalle cartelle dell’applicazione, dei dati e dei risultati.")
 
     files: list[tuple[str, bytes]] = []
     observations: list[dict] = []
@@ -267,7 +267,7 @@ def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | 
     }
     encoded_manifest = (json.dumps(manifest, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode("utf-8")
     if len(encoded_manifest) > MAX_FILE_BYTES:
-        raise ValidationError("Il riepilogo diagnostico supera il limite di dimensione.")
+        raise DesktopMessageError("diagnostics_size", "Il riepilogo diagnostico supera il limite di dimensione.")
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=destination.parent, suffix=".zip", delete=False) as stream:
@@ -290,7 +290,7 @@ def open_directory(path: Path) -> None:
 
     path = Path(path)
     if not path.is_dir() or is_link(path) or path.resolve() != path:
-        raise ValidationError("La cartella dell’esperimento non è disponibile.")
+        raise DesktopMessageError("folder_unavailable", "La cartella dell’esperimento non è disponibile.")
     try:
         if sys.platform == "win32":
             os.startfile(str(path))
@@ -300,6 +300,6 @@ def open_directory(path: Path) -> None:
             subprocess.run(["xdg-open", str(path)], check=True, timeout=15,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         else:
-            raise ValidationError("Apertura della cartella non disponibile su questo sistema.")
+            raise DesktopMessageError("folder_unsupported", "Apertura della cartella non disponibile su questo sistema.")
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValidationError(f"Impossibile aprire la cartella dell’esperimento: {path}") from exc

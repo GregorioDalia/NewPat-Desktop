@@ -306,15 +306,21 @@ class ResultsStore:
         if isinstance(run_id, str) and run_id.startswith("imported-"):
             records = self._imports() if imports is None else imports
             if run_id not in records:
-                raise ValueError("Esperimento importato non registrato.")
+                raise ValueError(translation((
+                    "Esperimento importato non registrato.", "The imported experiment is not registered."
+                ), self.language))
             path = Path(records[run_id])
             if is_link(path) or not path.is_absolute() or path.resolve() != path:
-                raise ValueError("Cartella importata non valida.")
+                raise ValueError(translation((
+                    "Cartella importata non valida.", "Invalid imported folder."
+                ), self.language))
             path = path.resolve()
         else:
             path = scoped_path(self.root, run_id)
         if not path.is_dir():
-            raise ValueError("L’esperimento non è disponibile nell’archivio selezionato.")
+            raise ValueError(translation((
+                "L’esperimento non è disponibile nell’archivio selezionato.", "This experiment is unavailable in the selected archive."
+            ), self.language))
         scoped_path(path, "run.json", file=True)
         return path
 
@@ -325,17 +331,23 @@ class ResultsStore:
         if not self.registry_path.is_file():
             return {"schema_version": 1, "imports": {}, "hidden": []}
         if is_link(self.registry_path):
-            raise ValueError("Il registro degli esperimenti non può essere un collegamento.")
+            raise ValueError(translation((
+                "Il registro degli esperimenti non può essere un collegamento.", "The experiment registry cannot be a link."
+            ), self.language))
         value = read_result_json(self.registry_path, max_bytes=2 * self._REGISTRY_BYTES)
         entries = value.get("imports")
         if value.get("schema_version") != 1 or not isinstance(entries, dict) or any(
             not isinstance(k, str) or not re.fullmatch(r"imported-[a-f0-9]{32}", k) or not isinstance(v, str)
             for k, v in entries.items()
         ):
-            raise ValueError("Registro degli esperimenti importati non valido.")
+            raise ValueError(translation((
+                "Registro degli esperimenti importati non valido.", "Invalid registry for imported experiments."
+            ), self.language))
         hidden = value.get("hidden", [])
         if not isinstance(hidden, list) or any(not isinstance(p, str) or not Path(p).is_absolute() for p in hidden):
-            raise ValueError("Registro degli esperimenti nascosti non valido.")
+            raise ValueError(translation((
+                "Registro degli esperimenti nascosti non valido.", "Invalid registry for hidden experiments."
+            ), self.language))
         return {"schema_version": 1, "imports": entries, "hidden": hidden}
 
     def _imports(self) -> dict[str, str]:
@@ -344,15 +356,19 @@ class ResultsStore:
     def _write_registry(self, value):
         self.registry_path.parent.mkdir(parents=True, exist_ok=True)
         if is_link(self.registry_path):
-            raise ValueError("Il registro degli esperimenti non può essere un collegamento.")
+            raise ValueError(translation((
+                "Il registro degli esperimenti non può essere un collegamento.", "The experiment registry cannot be a link."
+            ), self.language))
         fd, temporary = tempfile.mkstemp(prefix=".gui-imports-", suffix=".json", dir=self.registry_path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 json.dump(value, stream, ensure_ascii=False, separators=(",", ":"))
                 stream.write("\n")
             if Path(temporary).stat().st_size > self._REGISTRY_BYTES:
-                raise ValueError("Il registro degli esperimenti supera la dimensione consentita. "
-                                 "La versione precedente è stata conservata.")
+                raise ValueError(translation((
+                    "Il registro degli esperimenti supera la dimensione consentita. La versione precedente è stata conservata.",
+                    "The experiment registry exceeds the size limit. The previous version has been kept."
+                ), self.language))
             os.replace(temporary, self.registry_path)
         finally:
             Path(temporary).unlink(missing_ok=True)
@@ -390,7 +406,9 @@ class ResultsStore:
     def session_run_id(self, path: Path) -> str:
         """Resolve the exact directory recorded by a desktop job, even after an archive change."""
         if not path.is_absolute() or is_link(path) or path.resolve() != path:
-            raise ValueError("Cartella dell’esperimento non valida.")
+            raise ValueError(translation((
+                "Cartella dell’esperimento non valida.", "Invalid experiment folder."
+            ), self.language))
         identifier = self.identifier_for_path(path)
         if path.is_relative_to(self.root):
             self._run(identifier)
@@ -412,7 +430,9 @@ class ResultsStore:
         """
         selected = Path(path).expanduser()
         if is_link(selected) or not selected.is_dir():
-            raise ValueError("Seleziona una cartella di esperimenti esistente, non un collegamento.")
+            raise ValueError(translation((
+                "Seleziona una cartella di esperimenti esistente, non un collegamento.", "Select an existing experiment folder instead of a link."
+            ), self.language))
         selected = selected.resolve()
         imported = {}
         for directory, directories, files in os.walk(selected, followlinks=False):
@@ -426,7 +446,9 @@ class ResultsStore:
             read_run_metadata(current)
             imported[self.identifier_for_path(current)] = str(current)
         if not imported:
-            raise ValueError("La cartella non contiene esperimenti NewPat con run.json.")
+            raise ValueError(translation((
+                "La cartella non contiene esperimenti NewPat con run.json.", "The folder contains no NewPat experiments with a run.json file."
+            ), self.language))
         # Other application windows may import or dismiss cards sharing this
         # registry. Hold the sidecar lock only for the read/merge/write.
         with settings_file_lock(self.registry_path):
@@ -525,11 +547,17 @@ class ResultsStore:
     def list_runs(self, query="", status=None, offset=0, limit=100, marker=None, run_id=None) -> dict:
         self._page(offset, limit)
         if not isinstance(query, str) or len(query) > 1000:
-            raise ValueError("Ricerca dell’archivio non valida.")
+            raise ValueError(translation((
+                "Ricerca dell’archivio non valida.", "Invalid archive search."
+            ), self.language))
         if marker not in (None, "DNP", "SNP"):
-            raise ValueError("Marcatore non valido.")
+            raise ValueError(translation((
+                "Marcatore non valido.", "Invalid marker."
+            ), self.language))
         if run_id is not None and (not isinstance(run_id, str) or not run_id):
-            raise ValueError("Identificativo del risultato non valido.")
+            raise ValueError(translation((
+                "Identificativo del risultato non valido.", "Invalid result ID."
+            ), self.language))
         query = query.casefold()
         registry = self._registry()
         found, updated = [], {}
@@ -982,11 +1010,15 @@ class ResultsStore:
 
     def _file(self, run_id, file_id):
         if not isinstance(file_id, str) or not re.fullmatch(r"[a-f0-9]{32}", file_id):
-            raise ValueError("Identificativo del file non valido.")
+            raise ValueError(translation((
+                "Identificativo del file non valido.", "Invalid file ID."
+            ), self.language))
         run = self._run(run_id)
         descriptor = next((item for item in self._file_descriptors(run_id) if item["id"] == file_id), None)
         if descriptor is None:
-            raise ValueError("Il file non appartiene ai risultati dell’esperimento.")
+            raise ValueError(translation((
+                "Il file non appartiene ai risultati dell’esperimento.", "The file does not belong to this experiment."
+            ), self.language))
         return scoped_path(run, descriptor["relative_path"], file=True), descriptor
 
     def file_path(self, run_id, file_id) -> Path:
@@ -1026,9 +1058,13 @@ class ResultsStore:
 
     def _table_page(self, run_id, path, descriptor, offset, limit, query, filters, *, verify=False):
         if descriptor["kind"] != "table":
-            raise ValueError("Il risultato selezionato non è una tabella.")
+            raise ValueError(translation((
+                "Il risultato selezionato non è una tabella.", "The selected result is not a table."
+            ), self.language))
         if not isinstance(query, str) or len(query) > 1000 or not isinstance(filters or {}, dict):
-            raise ValueError("Filtri della tabella non validi.")
+            raise ValueError(translation((
+                "Filtri della tabella non validi.", "Invalid table filters."
+            ), self.language))
         mismatch = translation((f"La tabella {path.name} è cambiata dopo la verifica dell’esperimento.",
                                  f"The table {path.name} has changed since the experiment was verified."), self.language)
         changed = translation(("Il risultato è cambiato durante la lettura. Aggiorna la pagina.",

@@ -181,3 +181,40 @@ def test_sessions_export_durable_paths_not_capabilities(app, tmp_path, monkeypat
     app.save_igv_session({"session": session})
     assert dialog.call_args.args[1] == "NewPat_IGV_session.json"
     assert json.loads(Path(app.host.destination).read_text(encoding="utf-8")) == session
+
+
+@pytest.mark.parametrize("language, titles, close, pending", [
+    ("it", ["Salva il file originale", "Salva i risultati", "Salva la diagnostica", "Salva la sessione IGV"],
+     "Analisi in corso", "Attività"),
+    ("en", ["Save original file", "Save experiment results", "Save diagnostics", "Save IGV session"],
+     "Analysis in progress", "Activity"),
+])
+def test_native_dialogs_follow_the_saved_language_without_changing_user_files(app, language, titles, close, pending):
+    app.service.ui_get = lambda: {"language": language}
+    app.host.save_file = Mock(return_value=None)
+    for method, params in (("files.export", {"run_id": "run", "file_id": "file"}),
+                           ("runs.export", {"run_id": "run"}), ("diagnostics.export", {}),
+                           ("igv.session.save", {"session": {"name": "cpi"}})):
+        assert app.call(method, params) == {"cancelled": True}
+    for actual, expected in zip(app.host.save_file.call_args_list, titles, strict=True):
+        assert actual.args[0].startswith(expected)
+    assert app.host.save_file.call_args_list[0].args[1] == "original.tsv"
+    assert app.host.save_file.call_args_list[1].args[2][0]["name"] == ("ZIP archive" if language == "en" else "Archivio ZIP")
+    app.service.call = Mock(return_value={"active": True, "jobs": [{"id": "one"}]})
+    app.host.confirm = Mock(return_value=False)
+    assert not app.on_close()
+    assert app.host.confirm.call_args.args[0] == close
+    assert app.service.call.call_count == 1
+    app.host.confirm.return_value = True
+    app.host.notify = Mock()
+    assert not app.on_close()
+    assert pending in app.host.notify.call_args.args[1]
+    assert app.service.call.call_args_list[-2].args == ("jobs.cancel", {"job_id": "one"})
+
+
+def test_native_close_stays_available_if_preferences_are_damaged(app):
+    app.service.ui_get = Mock(side_effect=ValidationError("damaged preferences"))
+    app.service.call = Mock(return_value={"active": True, "jobs": [{"id": "one"}]})
+    app.host.confirm = Mock(return_value=False)
+    assert not app.on_close()
+    assert app.host.confirm.call_args.args[0] == "Analisi in corso"

@@ -53,6 +53,7 @@ class GuiService:
         self._locus_indexes = PageIndexCache()
         self._resource_previews = OrderedDict()
         self._update_offers = {}
+        self._update_revision = 0
         self._downloads = {}
         self._baseline = None
         self._results_key = None
@@ -79,7 +80,7 @@ class GuiService:
 
     def call(self, method: str, params: dict | None = None):
         if not isinstance(method, str) or (params is not None and not isinstance(params, dict)):
-            raise ValidationError("Richiesta dell’interfaccia non valida.")
+            raise DesktopMessageError("ui_request", "Richiesta dell’interfaccia non valida.")
         params = params or {}
         handlers = {
             "bootstrap": self.bootstrap, "catalog.get": self.catalog,
@@ -143,10 +144,10 @@ class GuiService:
         with self._lock:
             original = Preferences.from_dict(baseline) if baseline is not None else self._baseline
         if original is None:
-            raise ValidationError("Aprire le preferenze prima di salvarle.")
+            raise DesktopMessageError("preferences_open", "Aprire le preferenze prima di salvarle.")
         if self.jobs.active()["active"] and (value.data_dir != original.data_dir
                                              or value.runs_dir != original.runs_dir):
-            raise ValidationError("Attendere il completamento dell’analisi prima di cambiare le cartelle.")
+            raise DesktopMessageError("preferences_busy", "Attendere il completamento dell’analisi prima di cambiare le cartelle.")
         saved = self.preferences_store.save(
             value, baseline=original, validate=lambda p: p.effective_layout(self.base_layout))
         with self._lock:
@@ -162,11 +163,11 @@ class GuiService:
         if not path.exists():
             return defaults
         if path.is_symlink() or path.stat().st_size > 4096:
-            raise ValidationError("Preferenze dell’interfaccia non valide.")
+            raise DesktopMessageError("ui_invalid", "Preferenze dell’interfaccia non valide.")
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            raise ValidationError("Impossibile leggere le preferenze dell’interfaccia.") from exc
+            raise DesktopMessageError("ui_read", "Impossibile leggere le preferenze dell’interfaccia.") from exc
         return self._validate_ui(value)
 
     @staticmethod
@@ -174,7 +175,7 @@ class GuiService:
         if (not isinstance(value, dict) or set(value) != {"language", "reduce_motion"}
                 or value.get("language") not in {"it", "en"}
                 or type(value.get("reduce_motion")) is not bool):
-            raise ValidationError("Scegliere italiano o inglese e una preferenza di movimento valida.")
+            raise DesktopMessageError("ui_options", "Scegliere italiano o inglese e una preferenza di movimento valida.")
         return dict(value)
 
     def ui_save(self, preferences: dict) -> dict:
@@ -182,7 +183,7 @@ class GuiService:
         path = self._ui_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.is_symlink():
-            raise ValidationError("Il file delle preferenze non deve essere un collegamento.")
+            raise DesktopMessageError("ui_link", "Il file delle preferenze non deve essere un collegamento.")
         temporary = path.with_name(".gui-" + uuid.uuid4().hex + ".json")
         try:
             with temporary.open("x", encoding="utf-8") as stream:
@@ -382,11 +383,11 @@ class GuiService:
         if metadata.get("workflow") == "fetal-sex":
             return self.run_prepare(run_id, "fetal-sex")
         if metadata.get("workflow") != "analysis":
-            raise ValidationError("Per questo esperimento precedente creare una nuova analisi e selezionare i file. I risultati restano consultabili.")
+            raise DesktopMessageError("reuse_legacy", "Per questo esperimento precedente creare una nuova analisi e selezionare i file. I risultati restano consultabili.")
         try:
             return self._draft_from_run_parameters(metadata)
         except (KeyError, TypeError, ValueError) as exc:
-            raise ValidationError("La configurazione precedente non contiene tutti i collegamenti ai file. Creare un nuovo esperimento.") from exc
+            raise DesktopMessageError("reuse_missing", "La configurazione precedente non contiene tutti i collegamenti ai file. Creare un nuovo esperimento.") from exc
 
     def run_remove(self, run_id: str) -> dict:
         store = self._results()
@@ -471,7 +472,7 @@ class GuiService:
         Missing family roles/population resources stay empty for user selection.
         """
         if module not in {"contamination", "cpi", "cpin", "fetal-sex"}:
-            raise ValidationError("Scegliere un modulo disponibile per le tabelle di conteggi.")
+            raise DesktopMessageError("counts_module", "Scegliere un modulo disponibile per le tabelle di conteggi.")
         store = self._results()
         run, metadata = store.get_run(run_id), store.metadata(run_id)
         linked = from_calling_tables or (run.get("integrity_required") and module != "fetal-sex")
@@ -507,11 +508,11 @@ class GuiService:
         if checked:
             pending = parameters.get("calling_review")
             if pending and pending.get("draft_sha256") != draft_digest(source):
-                raise ValidationError("Reopen the original calling draft." if self.ui_get()["language"] == "en"
+                raise ValidationError("Reopen the original calling draft." if store.language == "en"
                                       else "Riapri la configurazione originale del calling.")
             source["samples"] = verify_imported_counts(
                 store, metadata, source.get("samples", []),
-                fetal if module == "fetal-sex" else None, self.ui_get()["language"])
+                fetal if module == "fetal-sex" else None, store.language)
         if module == "fetal-sex" and fetal:
             settings = source.get("scientific_settings", parameters.get("scientific_settings_effective", {}))
             draft = {"name": self._derived_name(run.get("name") or run_id, module),
@@ -527,7 +528,7 @@ class GuiService:
                 mother = fetal["id"]
                 if not producers or not producers <= successful:
                     raise ValidationError("Select the completed maternal count tables in a new analysis."
-                                          if self.ui_get()["language"] == "en" else
+                                          if store.language == "en" else
                                           "Seleziona le tabelle materne di calling completate in una nuova analisi.")
                 choices = {(entry["step_id"], entry["sample_id"]): (entry["marker"], path)
                            for entry, path in store.caller_count_tables(run_id, producers, {mother})}
@@ -535,7 +536,7 @@ class GuiService:
                 for role, ref in roles.items():
                     choice = choices.get((ref["step"], ref["sample"]))
                     if choice is None:
-                        raise ValidationError("Missing maternal count table." if self.ui_get()["language"] == "en"
+                        raise ValidationError("Missing maternal count table." if store.language == "en"
                                               else "Tabella di conteggi materni mancante.")
                     marker, path = choice
                     draft["samples"].append({"id": mother, "kind": marker.lower() + "-table",
@@ -578,7 +579,10 @@ class GuiService:
                 continue
             key = (marker, identifier)
             if key in samples:
-                raise ValidationError("Più tabelle corrispondono allo stesso campione. Selezionare esplicitamente i file in un nuovo esperimento.")
+                raise ValidationError(
+                    "Several tables match the same sample. Select the files explicitly in a new experiment."
+                    if store.language == "en" else
+                    "Più tabelle corrispondono allo stesso campione. Selezionare esplicitamente i file in un nuovo esperimento.")
             samples[key] = {"id": identifier, "path": str(path), "kind": marker.lower() + "-table"}
         # A tables-only/mixed experiment may already contain original counts,
         # without any caller-owned output. These paths were recorded as inputs.
@@ -602,7 +606,10 @@ class GuiService:
             path = path.resolve()
             key = (marker, identifier)
             if key in samples and Path(samples[key]["path"]) != path:
-                raise ValidationError("Conteggi ambigui per un campione. Selezionare esplicitamente i file in un nuovo esperimento.")
+                raise ValidationError(
+                    "The counts for a sample are ambiguous. Select the files explicitly in a new experiment."
+                    if store.language == "en" else
+                    "Conteggi ambigui per un campione. Selezionare esplicitamente i file in un nuovo esperimento.")
             recorded = evidence.get(path, {})
             if not checked:
                 store.verify_count_table(path, recorded.get("sha256"), recorded.get("size_bytes"))
@@ -615,7 +622,10 @@ class GuiService:
                     "scientific_settings": effective_config(normalize_config(settings)),
                     "execution": source.get("execution", self._requested_execution(metadata))}
         if not samples:
-            raise ValidationError("Non sono disponibili conteggi completi associati ai campioni. Creare un nuovo esperimento da tabelle esistenti e selezionare i file; i calcoli precedenti non saranno ripetuti.")
+            raise ValidationError(
+                "No complete count tables are linked to the samples. Start a new experiment from existing tables and select the files to reuse the counts."
+                if store.language == "en" else
+                "Non sono disponibili conteggi completi associati ai campioni. Creare un nuovo esperimento da tabelle esistenti e selezionare i file. I calcoli precedenti non saranno ripetuti.")
         markers = {marker for marker, _identifier in samples}
         resources = {"DNP": {}, "SNP": {}}
         for marker in markers:
@@ -726,11 +736,11 @@ class GuiService:
     def resources_apply(self, preview_id: str, confirmed: bool = False,
                         restart_confirmed: bool = False) -> dict:
         if self.jobs.active()["active"]:
-            raise ValidationError("Attendere l’analisi prima di modificare le risorse.")
+            raise DesktopMessageError("resources_busy", "Attendere l’analisi prima di modificare le risorse.")
         with self._lock:
             selected = self._resource_previews.get(preview_id)
         if selected is None:
-            raise ValidationError("Ripetere l’anteprima delle risorse prima di applicare la modifica.")
+            raise DesktopMessageError("resources_expired", "Ripetere l’anteprima delle risorse prima di applicare la modifica.")
         manager, change = selected
         result = manager.apply(change, confirmed=confirmed, restart_confirmed=restart_confirmed)
         with self._lock:
@@ -739,7 +749,7 @@ class GuiService:
 
     def environment_check(self, check_runtime: bool = True) -> dict:
         if type(check_runtime) is not bool:
-            raise ValidationError("Verifica dell’ambiente non valida.")
+            raise DesktopMessageError("environment_request", "Verifica dell’ambiente non valida.")
         logs = []
         class CheckRunner(DockerComposeRunner):
             def _write(self, text, *, terminal=True, log=True):
@@ -757,18 +767,25 @@ class GuiService:
         if confirmed is not True:
             raise DesktopMessageError("maintenance_confirmation", "Confermare l’operazione di manutenzione selezionata.")
         if self.jobs.active()["active"]:
-            raise ValidationError("Attendere il termine dell’analisi prima della manutenzione.")
+            raise DesktopMessageError("maintenance_busy", "Attendere il termine dell’analisi prima della manutenzione.")
         from newpat.installation import start_maintenance
         path = start_maintenance(self.layout.project_dir, operation, target)
         return {"status": "handoff_started", "close_required": True, "record": str(path)}
 
     def updates_check(self, channel: str | None = None) -> dict:
-        from newpat.updates import UpdateClient, detect_platform
+        from newpat.updates import UpdateClient, UpdateError, detect_platform
         from newpat.update_handoff import windows_installation_platform
         channel = channel or self.preferences_store.load().update_channel
         if channel not in {"stable", "testing"}:
-            raise ValidationError("Canale aggiornamenti non valido.")
-        platform = detect_platform()
+            raise DesktopMessageError("update_channel", "Canale aggiornamenti non valido.")
+        with self._lock:
+            self._update_revision += 1
+            revision = self._update_revision
+            self._update_offers.clear()
+        try:
+            platform = detect_platform()
+        except UpdateError as exc:
+            return {"status": exc.status, "message": str(exc), "offer": None}
         if platform == "windows-x86_64":
             platform = windows_installation_platform(self.layout.project_dir)
         client = UpdateClient()
@@ -777,7 +794,10 @@ class GuiService:
         if result.offer is not None:
             token = uuid.uuid4().hex
             with self._lock:
-                self._update_offers = {token: (client, result.offer)}
+                # A slow startup check must not replace a more recent manual selection.
+                if revision != self._update_revision:
+                    raise DesktopMessageError("update_search_again", "Ripetere la ricerca degli aggiornamenti.")
+                self._update_offers[token] = (client, result.offer)
             output["offer_id"] = token
         return output
 
@@ -804,11 +824,11 @@ class GuiService:
     def updates_reveal(self, offer_id: str) -> dict:
         offer, downloaded = self._downloaded_update(offer_id)
         if not offer.asset.platform.startswith("darwin-") or not downloaded.is_file():
-            raise ValidationError("Il pacchetto macOS scaricato non è disponibile.")
+            raise DesktopMessageError("update_package", "Il pacchetto macOS scaricato non è disponibile.")
         try:
             subprocess.run(["/usr/bin/open", "-R", str(downloaded)], check=True, timeout=15)
         except (OSError, subprocess.SubprocessError) as exc:
-            raise ValidationError("Impossibile mostrare il pacchetto nel Finder.") from exc
+            raise DesktopMessageError("update_finder", "Impossibile mostrare il pacchetto nel Finder.") from exc
         return {"status": "revealed"}
 
     def updates_install(self, offer_id: str, confirmed: bool = False) -> dict:

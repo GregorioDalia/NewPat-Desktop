@@ -458,6 +458,10 @@ async function checkResultReads(app) {
   ['en','update_confirmation','Confirm installation of the verified update.'],
   ['it','pdf_incomplete','Il PDF è incompleto. Ripetere l’esportazione.'],
   ['en','pdf_incomplete','The PDF is incomplete. Export it again.'],
+  ['it','resources_expired','Ripetere l’anteprima delle risorse prima di applicare la modifica.'],
+  ['en','diagnostics_zip','Save the diagnostics in a .zip archive.'],
+  ['en','maintenance_busy','Wait for the analysis to finish before performing maintenance.'],
+  ['en','reuse_missing','The previous configuration is missing file locations. Start a new experiment.'],
   ['it','unknown_vendor_error','verbatim tool output']
  ]){
   env.NewPatI18n.setLanguage(language);
@@ -606,6 +610,13 @@ async function checkResultReads(app) {
  await app.action('step',{index:2});
  check(app.state.step===1&&app.state.error.includes('X')&&app.renderNew().includes('data-action="skip-fetal"'),
        'A missing imported X table is identified without blocking the independent CPI');
+ const draftBeforeSwitch=JSON.stringify(app.state.draft),initialWizardLanguage=env.NewPatI18n.language;
+ for(const language of ['en','it']){
+  await app.changeLanguage(language);
+  check(app.state.error.startsWith(env.NewPatI18n.t('fetalRegionalPanels'))&&app.state.error.includes('X')&&
+        JSON.stringify(app.state.draft)===draftBeforeSwitch,'The missing region follows the language without changing selections in '+language);
+ }
+ await app.changeLanguage(initialWizardLanguage);
  await app.action('skip-fetal',{});
  const withoutFetal=app.submittedDraft();
  check(!withoutFetal.fetal_sex&&withoutFetal.branches.DNP.includes('cpi')&&withoutFetal.samples.length===1&&
@@ -990,12 +1001,31 @@ async function checkResultReads(app) {
        requests.at(-1).params.verification==='test-selection'&&
        reportModel.results[0].igv.site==='chr1:105'&&reportModel.results[1].igv.reason==='Unverified BAM'&&
        reportDialog.innerHTML.includes('report-kind'),'Single-save combined PDF keeps each case and IGV view associated after native cancellation');
+ const reportTransport=env.fetch;
+ env.fetch=async(url,options)=>JSON.parse(options.body).method==='reports.save'
+  ?{ok:true,json:async()=>({error:{code:'pdf_incomplete',message:'Incomplete PDF.'}})}:reportTransport(url,options);
+ await app.action('save-report',reportData);
+ check(element('report-error').textContent==='Il PDF è incompleto. Ripetere l’esportazione.'&&
+       reportDialog.innerHTML.includes('id="report-error"')&&!element('report-cases').disabled&&
+       !element('report-kind').disabled&&element('report-combined').checked,'Failed export keeps the localized reason and enables a retry');
+ env.fetch=reportTransport;
+ await app.action('save-report',reportData);
+ check(!element('report-error').textContent&&requests.at(-1).params.case_ids.join(',')==='a,b','Retry clears the failure and keeps the selected results');
+ const reportDiagnostic='Unexpected file cpi $& <file>.tsv, cpin.csv';
+ env.fetch=async()=>({ok:true,json:async()=>({error:{code:'other',message:reportDiagnostic}})});
+ await app.action('save-report',reportData);
+ check(element('report-error').textContent===reportDiagnostic,'External diagnostics preserve filenames, punctuation and module names verbatim');
+ env.fetch=reportTransport;
  element('report-combined').checked=false;
  const fetchApi=env.fetch;
  Object.assign(env,{Blob,atob,btoa,TextEncoder});
  const largePdf=Buffer.from('%PDF-1.4\n'+' '.repeat(960000)+'\n%%EOF','utf8');
  let binarySaveCount=0;
  env.NewPatReports.render=async()=>largePdf.toString('base64');
+ env.fetch=async(url,options)=>url==='../report-pdf'?{ok:false,json:async()=>{throw new Error('Bad response')}}:fetchApi(url,options);
+ await app.action('save-report',reportData);
+ check(element('report-error').textContent===env.NewPatI18n.t('connectionError')&&!element('report-cases').disabled,
+       'A broken binary transfer can be retried in the same report dialog');
  env.fetch=async(url,options)=>{
   if(url!=='../report-pdf')return fetchApi(url,options);
   binarySaveCount++;
@@ -1053,6 +1083,40 @@ async function checkResultReads(app) {
  app.onValue({dataset:{field:'source'},type:'select-one',value:'tables'});check(app.state.draft.caller==='tables'&&app.state.draft.samples.length===0,'Tables path excludes raw input calling');app.state.sampleKind='dnp-table';dialogPaths=['/counts/A.txt'];await app.action('add-samples',{});app.onValue({dataset:{branch:'DNP|cpin'},type:'checkbox',checked:true});check(app.selectedModules().join(',')==='cpin','Tables-only CPIN does not run DNP or SNP');
  await app.navigate('settings');await app.action('save-preferences',{});check(requests.some(r=>r.method==='preferences.save'&&r.params.baseline),'Preferences save uses concurrency baseline');await app.navigate('environment');app.state.runtimeMemory=4096;app.state.runtimeCpus=2;await app.action('preview-resources',{});check(!requests.some(r=>r.method==='resources.apply'),'Resource preview makes no mutation');await app.action('apply-resources',{});check(requests.at(-2).method==='resources.apply'&&requests.at(-2).params.confirmed,'Resources apply only confirmed preview');await app.action('check-updates',{});await app.action('download-update',{});await app.action('confirm-install-update',{});check(requests.at(-1).method==='app.close','Successful install handoff requests native close');
  const previousCheck=handlers['updates.check'],previousDownload=handlers['updates.download'],previousLanguage=env.NewPatI18n.language;
+ const originalChannel=app.state.preferences.update_channel;
+ for(const status of ['up_to_date','no_eligible_release','rate_limited','offline','incomplete','invalid_metadata','unsupported_platform','unsupported_updater','unrecognized']){
+  handlers['updates.check']=()=>({status,message:'Original <diagnostic>'});
+  await app.action('check-updates',{});
+  for(const language of ['it','en']){
+   env.NewPatI18n.setLanguage(language);app.render();
+   const html=element('main').innerHTML,key='updateStatus.'+(status==='unrecognized'?'failed':status);
+   check(Object.hasOwn(env.NewPatI18n.strings,key)&&html.includes(env.NewPatI18n.t(key))&&!html.includes('Original <diagnostic>')&&
+         (['up_to_date','no_eligible_release'].includes(status)?!html.includes('Original'):html.includes('Original &lt;diagnostic&gt;')),
+         'Update status follows the selected language and escapes technical details '+status+' / '+language);
+  }
+ }
+ const defer=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject}};
+ const delayedCheck=defer();
+ handlers['updates.check']=()=>delayedCheck.promise;
+ const oldCheck=app.action('check-updates',{});await tick();
+ app.onValue({dataset:{preference:'update_channel'},value:originalChannel==='stable'?'testing':'stable'});
+ handlers['updates.check']=()=>({status:'up_to_date'});
+ await app.action('check-updates',{});
+ delayedCheck.resolve({status:'available',offer_id:'old',offer:{version:'0.0.1',channel:originalChannel}});
+ await oldCheck;
+ check(app.state.update.status==='up_to_date'&&!element('main').innerHTML.includes('data-action="download-update"'),
+       'A late check cannot restore the previous channel or its download button');
+ app.onValue({dataset:{preference:'update_channel'},value:originalChannel});
+ handlers['updates.check']=()=>({status:'available',offer_id:'current',offer:{version:'0.9.11',channel:'stable'}});
+ await app.action('check-updates',{});
+ const updateTransport=env.fetch;
+ env.fetch=async()=>({ok:true,json:async()=>({error:{code:'UpdateError',message:'Broken <file>'}})});
+ await app.action('download-update',{});
+ check(element('main').innerHTML.includes(env.NewPatI18n.t('updateStatus.download_failed'))&&element('main').innerHTML.includes('Broken &lt;file&gt;')&&
+       !element('main').innerHTML.includes('data-action="install-update"'),'A failed download never offers installation');
+ await app.action('check-updates',{});
+ check(!app.state.update.offer&&!element('main').innerHTML.includes('data-action="download-update"'),'A failed check clears stale update controls');
+ env.fetch=updateTransport;env.NewPatI18n.setLanguage(previousLanguage);
  for(const [status, warnings, wantsDialog] of [
   ['applied', [], false],
   ['saved-restart-required', [], false],
@@ -1083,6 +1147,7 @@ async function checkResultReads(app) {
   const before=requests.length;
   await app.action('check-updates',{});await app.action('download-update',{});
   const update=element('main').innerHTML;
+  check(update.includes(env.NewPatI18n.t('updateStatus.verified'))&&update.includes(env.NewPatI18n.t('stable')),'Verified state and channel in '+language);
   check(update.includes('A &amp; B/Library/Caches/NewPat-'+architecture+'.pkg')&&update.includes(caption)&&!update.includes('data-action="install-update"'),'Verified Mac package and manual action in '+language);
   await app.action('reveal-update',{});
   check(requests.at(-1).method==='updates.reveal'&&requests.at(-1).params.offer_id===architecture,'Finder receives only the selected offer');
@@ -1352,7 +1417,6 @@ async function checkResultReads(app) {
  check(element('modal-root').innerHTML.includes('confirm-remove-profile')&&element('modal-root').innerHTML.includes('&lt;A&gt;'),'Deletion confirmation escapes the profile name');
  await app.action('confirm-remove-profile',{name:profileName});
  check(!app.state.baseline.default_profile&&app.blankDraft().scientific_settings['snp-call'].max_depth===personalDepth&&app.state.draft.scientific_settings['snp-call'].max_depth===201,'Deleting the default profile restores personal defaults for future experiments only');
- const defer=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject}};
  const originalDialog=handlers['dialog.open'];
  for(const picker of ['samples','reference','resource.DNP.panel']){
   const pending=defer();handlers['dialog.open']=()=>pending.promise;
@@ -1705,6 +1769,18 @@ async function checkResultReads(app) {
    samples:[{id:'P',kind:'snp-table',path:'/p/counts.txt'}]};
  delete continuation.review_after_calling;
  app.state.view='archive';app.state.runId=run.id;app.state.run=run;
+ const archivedState={run:app.state.run,runTab:app.state.runTab,overview:app.state.overview,module:app.state.module};
+ Object.assign(app.state,{runTab:'results',module:'',run:{...run,status:'succeeded',integrity_required:true,
+   recorded_parameters:{calling_review:{draft_sha256:'test'}},warnings:[]},overview:{modules:[{module:'snp-call',marker:'SNP',entries:[{}]}]}});
+ check(app.renderRun().includes('data-action="resume-calling"'),'Verified counts can be reviewed');
+ for(const pending of [false,true]){
+  app.state.run.warnings=[{code:'archive.integrity',message:'Check <counts>',pending}];
+  const blocked=app.renderRun();
+  check(!/data-action="(resume-calling|choose-count-analysis|choose-report)"/.test(blocked)&&
+    blocked.includes('Check &lt;counts&gt;')&&blocked.includes('data-action="export-run"'),
+    'Integrity warnings prevent review, reuse of counts and report export while retaining original files, pending='+pending);
+ }
+ Object.assign(app.state,archivedState);
  handlers['run.review_calling']=p=>{assert.equal(p.run_id,run.id);return continuation};
  handlers['plan.preview']=p=>({preview_id:'continued',samples:p.draft.samples,steps:[],reviewable_tables:[]});
  await app.action('resume-calling',{});

@@ -35,35 +35,40 @@ _KINDS = {"bam": "samples", "snp-pileup": "pileups", "dnp-table": "dnp_tables",
           "snp-table": "snp_tables"}
 
 
-def _object(value: Any, label: str, allowed: set[str] | None = None) -> dict:
-    if not isinstance(value, dict) or any(not isinstance(key, str) for key in value):
-        raise ValidationError(f"{label}: configurazione non valida.")
-    if allowed is not None and set(value) - allowed:
-        raise ValidationError(f"{label}: sono presenti opzioni non riconosciute.")
-    return value
+@dataclass(frozen=True)
+class _DraftFields:
+    english: bool
 
+    def error(self, label: str | tuple[str, str], it: str, en: str) -> ValidationError:
+        if isinstance(label, tuple):
+            label = label[1] if self.english else label[0]
+        return ValidationError(f"{label}: {en if self.english else it}")
 
-def _text(value: Any, label: str, *, maximum: int = 8192) -> str:
-    if (not isinstance(value, str) or not value.strip() or len(value) > maximum
-            or any(ord(c) < 32 for c in value)):
-        raise ValidationError(f"{label}: inserire un valore valido.")
-    return value.strip()
+    def object(self, value: Any, label, allowed: set[str] | None = None) -> dict:
+        if not isinstance(value, dict) or any(not isinstance(key, str) for key in value):
+            raise self.error(label, "configurazione non valida.", "invalid configuration.")
+        if allowed is not None and set(value) - allowed:
+            raise self.error(label, "sono presenti opzioni non riconosciute.", "unrecognized options.")
+        return value
 
+    def text(self, value: Any, label, *, maximum: int = 8192) -> str:
+        if (not isinstance(value, str) or not value.strip() or len(value) > maximum
+                or any(ord(c) < 32 for c in value)):
+            raise self.error(label, "inserire un valore valido.", "enter a valid value.")
+        return value.strip()
 
-def _path(value: Any, label: str) -> Path | None:
-    if value in (None, ""):
-        return None
-    raw = _text(value, label)
-    path = Path(raw).expanduser()
-    if not path.is_absolute():
-        raise ValidationError(f"{label}: selezionare un percorso assoluto.")
-    return path.resolve()
+    def path(self, value: Any, label) -> Path | None:
+        if value in (None, ""):
+            return None
+        path = Path(self.text(value, label)).expanduser()
+        if not path.is_absolute():
+            raise self.error(label, "selezionare un percorso assoluto.", "select an absolute path.")
+        return path.resolve()
 
-
-def _rows(value: Any, label: str, maximum: int = 10000) -> list:
-    if not isinstance(value, list) or len(value) > maximum:
-        raise ValidationError(f"{label}: elenco non valido o troppo grande.")
-    return value
+    def rows(self, value: Any, label, maximum: int = 10000) -> list:
+        if not isinstance(value, list) or len(value) > maximum:
+            raise self.error(label, "elenco non valido o troppo grande.", "invalid or oversized list.")
+        return value
 
 
 @dataclass(frozen=True)
@@ -140,8 +145,10 @@ def _check_named_reference(entry, inputs, caller, language, panel_build=None):
 
 
 def _fetal_inputs(fetal, language, inputs, registered):
-    fetal = _object(fetal, "Fetal sex", {"id", "source", "dnp", "autosomes", "x", "y", "downstream_dnp", "panels", "regional"})
-    sample_id = _text(fetal.get("id"), "Maternal cfDNA sample ID" if language == "en" else
+    form = _DraftFields(language == "en")
+    label = "Fetal sex" if form.english else "Sesso fetale"
+    fetal = form.object(fetal, label, {"id", "source", "dnp", "autosomes", "x", "y", "downstream_dnp", "panels", "regional"})
+    sample_id = form.text(fetal.get("id"), "Maternal cfDNA sample ID" if language == "en" else
                       "ID del campione di cfDNA materno", maximum=48)
     use_registered = fetal.get("source") == "sample-tables"
     if "source" in fetal and not use_registered:
@@ -149,15 +156,16 @@ def _fetal_inputs(fetal, language, inputs, registered):
             raise ValidationError("Choose a maternal BAM or count tables." if language == "en" else
                                   "Seleziona un BAM materno oppure le tabelle di conteggi.")
         if "panels" in fetal:
-            panels = _object(fetal["panels"], "Fetal Sex", {"autosomes", "x", "y"})
+            panels = form.object(fetal["panels"], label, {"autosomes", "x", "y"})
             choices = {"autosomes": panels.get("autosomes")}
             for role in ("x", "y"):
-                row = _object(panels.get(role), f"Fetal Sex {role.upper()}", {"marker", "path"})
-                choices[role] = {"marker": row.get("marker"), "path": _path(row.get("path"), role)}
+                row = form.object(panels.get(role), f"{label} {role.upper()}", {"marker", "path"})
+                choices[role] = {"marker": row.get("marker"), "path": form.path(row.get("path"), role.upper())}
             inputs["fetal_panels"] = choices
         return (sample_id,)
     if "panels" in fetal or ("regional" in fetal and (fetal["regional"] is not True or "dnp" in fetal)):
-        raise ValidationError("Invalid regional Fetal Sex input.")
+        raise ValidationError("Invalid regional Fetal Sex input." if form.english else
+                              "Dati regionali del sesso fetale non validi.")
     if "downstream_dnp" in fetal and (not use_registered or "dnp" in fetal):
         raise ValidationError("Choose a downstream DNP table only for separate registered DNP tables."
                               if language == "en" else "La scelta della tabella DNP per le altre analisi richiede due tabelle DNP separate.")
@@ -166,7 +174,8 @@ def _fetal_inputs(fetal, language, inputs, registered):
                               if language == "en" else
                               "Scegli una tabella DNP unica oppure due tabelle DNP separate per autosomi e X.")
     roles = ("dnp", "y") if "dnp" in fetal else ("autosomes", "x", "y")
-    paths = [_path(fetal.get(role), role) for role in roles]
+    labels = {"dnp": "DNP", "autosomes": ("Autosomi", "Autosomes"), "x": "X", "y": "Y"}
+    paths = [form.path(fetal.get(role), labels[role]) for role in roles]
     if any(path is None for path in paths):
         if "dnp" in fetal:
             raise ValidationError("Choose the combined autosomal and X DNP table and the Y SNP table."
@@ -245,23 +254,27 @@ def _review_targets(plan, mapping, language):
 def prepare_analysis(draft: dict, layout: ProjectLayout,
                      preferences: Preferences | None = None, *, language: str = "it",
                      reference_catalog=None) -> PreparedAnalysis:
-    draft = deepcopy(_object(draft, "Esperimento", _DRAFT_FIELDS))
+    form = _DraftFields(language == "en")
+    draft = deepcopy(form.object(draft, ("Esperimento", "Experiment"), _DRAFT_FIELDS))
     preferences = preferences or Preferences()
-    name = _text(draft.get("name"), "Nome dell’esperimento", maximum=160)
+    name = form.text(draft.get("name"), ("Nome dell’esperimento", "Experiment name"), maximum=160)
     caller = draft.get("caller")
     if caller not in {"dnp", "snp", "both", "tables"}:
-        raise ValidationError("Scegliere DNP, SNP, entrambi oppure tabelle esistenti.")
+        raise ValidationError("Choose DNP, SNP, both or existing tables." if form.english else
+                              "Scegliere DNP, SNP, entrambi oppure tabelle esistenti.")
     inputs: dict[str, Any] = {value: [] for value in _KINDS.values()}
     registered = {}
-    for row in _rows(draft.get("samples", []), "Campioni"):
-        row = _object(row, "Campione", {"id", "path", "kind", "fetal_only"})
+    for row in form.rows(draft.get("samples", []), ("Campioni", "Samples")):
+        row = form.object(row, ("Campione", "Sample"), {"id", "path", "kind", "fetal_only"})
         kind = row.get("kind")
         if kind not in _KINDS:
-            raise ValidationError("Scegliere un formato valido per ogni campione.")
-        path = _path(row.get("path"), "File del campione")
+            raise ValidationError("Choose a valid format for each sample." if form.english else
+                                  "Scegliere un formato valido per ogni campione.")
+        path = form.path(row.get("path"), ("File del campione", "Sample file"))
         if path is None:
-            raise ValidationError("Associare un file a ogni campione.")
-        identifier = _text(row.get("id"), "Nome campione", maximum=48)
+            raise ValidationError("Select a file for each sample." if form.english else
+                                  "Associare un file a ogni campione.")
+        identifier = form.text(row.get("id"), ("Nome campione", "Sample name"), maximum=48)
         fetal_only = row.get("fetal_only", False)
         if type(fetal_only) is not bool or (fetal_only and kind not in {"dnp-table", "snp-table"}):
             raise ValidationError("Only count tables can be reserved for fetal sex." if language == "en" else
@@ -269,10 +282,10 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
         registered.setdefault(path, []).append((identifier, kind, fetal_only))
         if not fetal_only:
             inputs[_KINDS[kind]].append((identifier, path))
-    branches = _object(draft.get("branches", {}), "Analisi", {"DNP", "SNP"})
+    branches = form.object(draft.get("branches", {}), ("Analisi", "Analyses"), {"DNP", "SNP"})
     for marker in ("DNP", "SNP"):
-        inputs[marker.lower() + "_analyses"] = _rows(branches.get(marker, []), "Analisi", 3)
-    inputs["reference"] = _path(draft.get("reference"), "Riferimento FASTA")
+        inputs[marker.lower() + "_analyses"] = form.rows(branches.get(marker, []), ("Analisi", "Analyses"), 3)
+    inputs["reference"] = form.path(draft.get("reference"), ("Riferimento FASTA", "FASTA reference"))
     initial_reference = {}
     if inputs["samples"] and inputs["reference"]:
         for path in reference_files(inputs["reference"]):
@@ -289,7 +302,7 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
         if not inputs["samples"] or reference_catalog is None:
             raise ValidationError("Select a local reference for the BAM samples." if language == "en"
                                   else "Seleziona un riferimento locale per i campioni BAM.")
-        entry = reference_catalog.resolve(_text(reference_id, "ID FASTA", maximum=128))
+        entry = reference_catalog.resolve(form.text(reference_id, ("ID FASTA", "FASTA ID"), maximum=128))
         if Path(entry["fasta"]) != inputs["reference"]:
             raise ValidationError("The selected FASTA differs from the catalog entry. Select the reference again."
                                   if language == "en" else
@@ -298,26 +311,35 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
         draft["reference_genome"] = {key: entry[key] for key in
                                      ("id", "build", "label", "fasta", "index", "naming", "index_sha256", "fasta_sha256",
                                       "gzi_sha256") if key in entry}
-    resources = _object(draft.get("resources", {}), "Pannelli e frequenze", {"DNP", "SNP"})
+    resource_labels = {
+        "panel": ("Pannello", "Panel"), "popfreq": ("Frequenze", "Frequencies"),
+        "contamination_panel": ("Pannello contaminazione", "Contamination panel"),
+        "cpin_panel": ("Pannello CPI postnatale", "Postnatal CPI panel"),
+    }
+    resources = form.object(draft.get("resources", {}), ("Pannelli e frequenze", "Panels and frequencies"), {"DNP", "SNP"})
     for marker in ("DNP", "SNP"):
-        fields = _object(resources.get(marker, {}), "Risorse " + marker, _RESOURCE_FIELDS)
+        fields = form.object(resources.get(marker, {}), ("Risorse " + marker, marker + " resources"), _RESOURCE_FIELDS)
         for key in _RESOURCE_FIELDS - {"cpi_cutoffs"}:
-            inputs[marker.lower() + "_" + key] = _path(fields.get(key), marker + " " + key)
+            it, en = resource_labels[key]
+            inputs[marker.lower() + "_" + key] = form.path(fields.get(key), (f"{it} {marker}", f"{marker} {en}"))
         cutoffs = []
-        for row in _rows(fields.get("cpi_cutoffs", []), "Pannelli CPI", 1000):
-            row = _object(row, "Pannello CPI", {"label", "path"})
-            path = _path(row.get("path"), "Pannello CPI")
+        for row in form.rows(fields.get("cpi_cutoffs", []), ("Pannelli CPI", "CPI panels"), 1000):
+            row = form.object(row, ("Pannello CPI", "CPI panel"), {"label", "path"})
+            path = form.path(row.get("path"), ("Pannello CPI", "CPI panel"))
             if path is None:
-                raise ValidationError("Selezionare il file di ogni pannello CPI.")
-            cutoffs.append((_text(row.get("label"), "Nome del pannello CPI", maximum=100), path))
+                raise ValidationError("Select the file for each CPI panel." if form.english else
+                                      "Selezionare il file di ogni pannello CPI.")
+            cutoffs.append((form.text(row.get("label"), ("Nome del pannello CPI", "CPI panel name"), maximum=100), path))
         inputs[marker.lower() + "_cpi_cutoffs"] = cutoffs or None
-    families = _object(draft.get("families", {}), "Famiglie", {"cpi", "cpin"})
+    family_labels = {"id": ("Nome famiglia", "Family name"), "mother": ("Madre", "Mother"),
+                     "father": ("Padre", "Father"), "child": ("Figlio", "Child")}
+    families = form.object(draft.get("families", {}), ("Famiglie", "Families"), {"cpi", "cpin"})
     for module, key, roles in (("cpi", "pairs", ("mother", "father")),
                                ("cpin", "trios", ("mother", "father", "child"))):
         rows = []
-        for row in _rows(families.get(module, []), "Famiglie"):
-            row = _object(row, "Famiglia", {"id", *roles})
-            rows.append(tuple(_text(row.get(k), "Famiglia: " + k, maximum=48)
+        for row in form.rows(families.get(module, []), ("Famiglie", "Families")):
+            row = form.object(row, ("Famiglia", "Family"), {"id", *roles})
+            rows.append(tuple(form.text(row.get(k), family_labels[k], maximum=48)
                               for k in ("id", *roles)))
         inputs[key] = rows
     if draft.get("fetal_sex") is not None:
@@ -333,11 +355,11 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
         settings.setdefault(module, {}).update(values)
     settings = normalize_config(settings)
     execution_values = {**preferences.execution,
-                        **_object(draft.get("execution", {}), "Risorse dell’analisi",
+                        **form.object(draft.get("execution", {}), ("Risorse dell’analisi", "Analysis resources"),
                                   set(ExecutionOptions.__dataclass_fields__))}
     execution = ExecutionOptions(**execution_values)
     if "locus_reviews" in draft:
-        inputs["locus_reviews"] = _object(draft["locus_reviews"], "Loci")
+        inputs["locus_reviews"] = form.object(draft["locus_reviews"], "Loci")
     plan, _mounts, files, mapping, analyses = build_analysis_plan(
         layout=layout, caller=caller, analyses=[], language=language, **inputs)
     if inputs["samples"] and inputs["reference"] and not reference_id:
@@ -371,7 +393,7 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
                "effective_settings": effective_config(settings), "execution": execution.as_dict(),
                "input_count": len(files), "results_dir": str(layout.runs_dir)}
     preview["reviewable_tables"] = _review_targets(plan, mapping, language)
-    reviewed_families = _object(draft.get("locus_review_families", {}), "CPI")
+    reviewed_families = form.object(draft.get("locus_review_families", {}), "CPI")
     for step in plan["steps"]:
         if step["workflow"] in {"cpi", "cpin"} and step["parameters"].get("locus_reviews"):
             families = step["inputs"].get("pairs", step["inputs"].get("trios"))
@@ -383,7 +405,7 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
     if "reference_genome" in draft:
         preview["reference_genome"] = deepcopy(draft["reference_genome"])
     if "calling_run" in draft:
-        _text(draft["calling_run"], "Calling", maximum=256)
+        form.text(draft["calling_run"], "Calling", maximum=256)
     pause = draft.get("review_after_calling", False)
     if type(pause) is not bool:
         raise ValidationError("Invalid review option." if language == "en" else "Opzione di revisione non valida.")
