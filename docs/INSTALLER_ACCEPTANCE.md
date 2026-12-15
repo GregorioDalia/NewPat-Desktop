@@ -4,7 +4,7 @@ Acceptance identifies a specific source commit, installer build and set of packa
 
 ## Research distribution
 
-A research release requires successful applicable CI and installer checks, matching package identities and a reviewed account of source changes and evidence. Desktop scenarios can be explicitly deferred. A stable release is the official distribution channel. It does not, by itself, establish fitness for any specific scientific or clinical use.
+A research release requires successful applicable CI and installer checks, matching package identities and a reviewed account of source changes and evidence. From 1.0.0, installed upgrade trials are mandatory. The other desktop scenarios allow explicit deferral. A stable release is the official distribution channel. It does not, by itself, establish fitness for any specific scientific or clinical use.
 
 Use a successful **Installers (review build)** with a passing `installer-required` job. Build the integrated source commit or merge its release branch so that the exact built commit remains an ancestor of `main`. Collect the EXE, DEB, both PKGs, installer set evidence and scientific archive identities from the same run. Keep the build ID and checksums. See the [release procedure](../.github/RELEASE.md) for verifying and publishing the reviewed bytes.
 
@@ -59,7 +59,7 @@ Schema 9 replaces the unreleased schema 8 draft. Regenerate draft forms against 
 
 1. Use isolated accounts and synthetic data. For **1.0.0**, install the exact candidate first and exercise an update to a separately built higher version such as 1.0.1. For **every subsequent review**, start from an installed version at or above 1.0.0 and update to the exact candidate. Compare numeric components. Include a skipped patch when available. Keep both source IDs, installer sets, package digests and build references in the reviewed report.
 2. Open the installed GUI. Select non-default preferences, a reference, a completed local experiment, an imported experiment and one experiment already blocked by integrity checks. Identify immutable original files in each. Record the **before** snapshot.
-3. Start the update from the GUI. Record the transport as `published` for the official feed or `staged` for a controlled prepublication trial. For staged trials use the lab's isolated delivery fixture with the reviewed manifests and real packages. Record the fixture and target hashes in the report. Never substitute the application, the package verifier or the OS installer. A staged trial makes no claim about public delivery.
+3. Start the update from the GUI. Record the transport as `published` for the official feed or `staged` for a controlled prepublication trial. In the latter case use an isolated test environment with the [reviewed delivery inputs](#prepare-a-staged-trial) and record the setup and target hashes in the report. Never substitute the application, the package verifier or the OS installer. A staged trial makes no claim about public delivery.
 4. Interrupt before activation, for example by cancelling the verified update. Reopen the previous version and record the **recovered** snapshot. Check the original version, commit, retained files and activation state. Retry from the GUI and complete the update, including an OS prompt, manual PKG step or reboot when applicable. Reopen from the normal shortcut. Record the **after** snapshot from the newly active installation.
 5. Verify the selected preferences and reference, reopen the local and imported results, then check that the previously blocked result still cannot be reused or exported. An unsuccessful, incomplete or unmeasured trial must stay in the draft. A pass requires all seven observation flags, an unchanged aggregate of the four files and a real change of version, commit and versioned package.
 
@@ -75,6 +75,19 @@ python .github/scripts/upgrade_snapshot.py --check windows_11_zip_upgrade \
 ```
 
 Generate the candidate form as below, using the corresponding upgrade check and adding `--upgrade-snapshots /review/before.json /review/recovered.json /review/after.json`. The three files must be separate measurements. The candidate file options always refer to the **reviewed build**, including when it is the starting version. Fill in the transport, individual checks and observed result yourself. The snapshot utility computes hashes locally and cannot grant a pass. Review the report and compare the other build's version, source and update bytes with its own installer set.
+
+### Prepare a staged trial
+
+Check each installer set against its original review run. Place the six target files (EXE, payload, complete ZIP, DEB and both PKGs) in one directory and allow space for a separate copy. Use the actual numeric run IDs.
+
+```bash
+python .github/scripts/stage_upgrade.py \
+  --start-set /start/installer-set-check.json --start-run START_RUN_ID \
+  --target-set /target/installer-set-check.json --target-run TARGET_RUN_ID \
+  --packages /target/packages --channel testing --output /review/new-trial
+```
+
+The command verifies the copied packages against the target set using the publication code. It writes the four update manifests and a local `trial.json` with both build identities and feed hashes. Keep these files private. The command does not create a release, run a server, change the client's trusted sources or install anything. The test bench must supply the isolated delivery mechanism. If the installed client cannot retrieve and verify the update there, leave the observation incomplete.
 
 ### Collect and check forms
 

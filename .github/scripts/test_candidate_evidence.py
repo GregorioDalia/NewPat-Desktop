@@ -15,6 +15,7 @@ import candidate_evidence as evidence
 import publish_windows_release as publisher
 import qualification_evidence as qualification
 import release_acceptance as acceptance
+import stage_upgrade
 import upgrade_snapshot
 
 
@@ -86,6 +87,44 @@ def reviewed_candidate(packages=None, channel="stable"):
 
 def validate(record, packages=None):
     acceptance.validate(record, record["version"], record["source_commit"], record["build_run_id"], packages)
+
+
+class OfflineTrialTests(unittest.TestCase):
+    def test_trial_prepares_verified_copies_and_separate_feeds_without_authorizing_release(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            start, end, output = root / "start.json", root / "target.json", root / "trial"
+            target = installer_set("1.1.0", "b" * 40)
+            start.write_text(json.dumps(installer_set()), encoding="utf-8")
+            for key, name in (("windows", "NewPat-Setup.exe"), ("windows_payload", "NewPat-1.1.0-Windows-payload.zip"),
+                              ("linux", "newpat-desktop_1.1.0_amd64.deb"),
+                              ("windows_zip", "NewPat-1.1.0-Windows-complete.zip"),
+                              ("macos_arm64", "NewPat-1.1.0-macos-arm64.pkg"),
+                              ("macos_x86_64", "NewPat-1.1.0-macos-x86_64.pkg")):
+                target[key]["file"] = name
+                (root / name).write_bytes(key.encode())
+            end.write_text(json.dumps(target), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "increasing"):
+                stage_upgrade.stage(end, 2, start, 1, root, "testing", output)
+            changed = root / target["macos_x86_64"]["file"]
+            changed.write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError, "differs"):
+                stage_upgrade.stage(start, 1, end, 2, root, "testing", output)
+            self.assertFalse(output.exists())
+            changed.write_bytes(b"macos_x86_64")
+            stage_upgrade.stage(start, 1, end, 2, root, "testing", output)
+            index = json.loads((output / "trial.json").read_bytes())
+            self.assertFalse(index["publication_authorized"])
+            self.assertEqual((index["before"]["build_run_id"], index["after"]["build_run_id"]), (1, 2))
+            self.assertEqual(len(index["feeds"]), 4)
+            for feed, expected in index["feeds"].items():
+                self.assertEqual(publisher.sha256(output / feed), expected)
+                data = json.loads((output / feed).read_bytes())
+                self.assertEqual((data["channel"], data["source_commit"]), ("testing", "b" * 40))
+                for asset in data["assets"]:
+                    self.assertEqual(publisher.sha256(output / asset["name"]), asset["sha256"])
+            with self.assertRaisesRegex(ValueError, "new trial"):
+                stage_upgrade.stage(start, 1, end, 2, root, "testing", output)
 
 
 class CandidateEvidenceTests(unittest.TestCase):
