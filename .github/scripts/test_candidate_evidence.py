@@ -42,6 +42,22 @@ def installer_set(version="1.0.0", commit="a" * 40):
     return result
 
 
+def companion_set(version="1.0.1"):
+    packages = installer_set(version, "d" * 40)
+    packages["installer_manifest_sha256"] = digest("other manifest")
+    for package in ("windows_zip", "windows_payload", "linux", "macos_arm64", "macos_x86_64"):
+        packages[package]["sha256"] = digest("other " + package)
+    return packages
+
+
+def paired_template(packages, *, other=None, run_id=123, other_run=456):
+    record = acceptance.template(packages, run_id)
+    if other is None:
+        other = companion_set("1.0.1" if packages["version"] == "1.0.0" else "1.0.0")
+    record["upgrade_companion"] = acceptance.companion_identity(other, other_run)
+    return record
+
+
 def observation(record, check):
     row = evidence.form(record, check)
     row.update(status="passed", expected="Synthetic expected result", observed="Synthetic observed result",
@@ -58,8 +74,9 @@ def observation(record, check):
             actual = dict(version=record["version"], source_commit=record["source_commit"],
                           update_sha256=row.get("payload_sha256", row["package_sha256"]),
                           state_sha256=digest("unchanged"))
-            companion = dict(actual, version="1.0.1" if forward else "1.0.0", source_commit="d" * 40,
-                             update_sha256=digest("other " + check))
+            other = row["upgrade"]["companion"]
+            companion = {key: other[key] for key in ("version", "source_commit", "update_sha256")}
+            companion["state_sha256"] = actual["state_sha256"]
             before, after = (actual, companion) if forward else (companion, actual)
             row["upgrade"].update(before=before, recovered=before.copy(), after=after, transport="staged",
                                   checks=dict.fromkeys(evidence.UPGRADE_STEPS, True))
@@ -69,8 +86,8 @@ def observation(record, check):
     return row
 
 
-def reviewed_candidate(packages=None, channel="stable"):
-    record = acceptance.template(packages or installer_set(), 123)
+def reviewed_candidate(packages=None, channel="stable", **pair):
+    record = paired_template(packages or installer_set(), **pair)
     record.update(decision="accepted-for-research", publication_channel=channel,
                   qualification_evidence_sha256=digest("qualification"))
     record["review"].update(reviewer="Fixture reviewer", reviewed_at=REVIEWED, evidence=[URL + "review"])
@@ -227,12 +244,65 @@ class CandidateEvidenceTests(unittest.TestCase):
         name = "ubuntu_upgrade"
         row = self.review["desktop_validation"][name][0]
         row.update(status="failed", upgrade=evidence.form(self.review, name)["upgrade"])
-        summary = acceptance.check_observations(self.review, self.pending)
+        summary = acceptance.check_observations(self.review, paired_template(self.packages))
         self.assertEqual(summary["desktop_validation"][name], ["failed"])
         with self.assertRaisesRegex(ValueError, "Unresolved"):
             validate(self.review)
         row["status"] = "passed"
         with self.assertRaises(ValueError):
+            validate(self.review)
+
+    def test_both_endpoints_match_their_own_build_on_all_routes(self):
+        for version in ("1.0.0", "1.1.0"):
+            packages = installer_set(version)
+            other = companion_set("1.0.1" if version == "1.0.0" else "1.0.0")
+            record = reviewed_candidate(packages, other=other)
+            validate(record, packages)
+            for check, (_, package) in evidence.UPGRADES.items():
+                key = "windows_payload" if package == "windows" else package
+                phase = "after" if version == "1.0.0" else "before"
+                row = record["desktop_validation"][check][0]
+                self.assertEqual(row["upgrade"][phase]["update_sha256"], other[key]["sha256"])
+                self.assertEqual(row["upgrade"]["companion"]["build_run_id"], 456)
+                for field, value in (("update_sha256", other["windows"]["sha256"]),
+                                     ("source_commit", "e" * 40), ("version", "1.0.8")):
+                    trial = copy.deepcopy(record)
+                    data = trial["desktop_validation"][check][0]["upgrade"]
+                    data[phase][field] = value
+                    if phase == "before":
+                        data["recovered"] = data["before"].copy()
+                    with self.subTest(version=version, route=check, field=field), \
+                            self.assertRaisesRegex(ValueError, "companion"):
+                        validate(trial, packages)
+
+    def test_companion_identity_must_be_distinct_and_consistent_across_forms(self):
+        for field, value in (("build_run_id", 123), ("build_run_id", 456.0), ("build_run_id", True),
+                             ("build_run_id", -1), ("version", "1.0.0"), ("version", "0.9.100"),
+                             ("source_commit", self.review["source_commit"]),
+                             ("installer_manifest_sha256", self.review["installer_manifest_sha256"]),
+                             ("windows_payload_sha256", self.review["windows_payload_sha256"])):
+            trial = copy.deepcopy(self.review)
+            trial["upgrade_companion"][field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                validate(trial)
+        row = self.review["desktop_validation"]["ubuntu_upgrade"][0]
+        for field, value in (("build_run_id", 457), ("build_run_id", 456.0),
+                             ("installer_manifest_sha256", digest("unrelated"))):
+            trial = copy.deepcopy(row)
+            trial["upgrade"]["companion"][field] = value
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "companion"):
+                evidence.validate_observation(self.review, "ubuntu_upgrade", trial, REVIEWED)
+
+    def test_import_of_lost_state_preserves_the_failure_without_claiming_a_pass(self):
+        check = "ubuntu_upgrade"
+        row = self.review["desktop_validation"][check][0]
+        row["upgrade"]["after"]["state_sha256"] = digest("lost")
+        row["status"] = "pending"
+        evidence.validate_upgrade(row, evidence.form(self.review, check)["upgrade"], measured=True)
+        row["status"] = "failed"
+        evidence.validate(self.review, final=False)
+        row["status"] = "passed"
+        with self.assertRaisesRegex(ValueError, "changed retained data"):
             validate(self.review)
 
     def test_no_implicit_deferral_or_invented_results(self):
@@ -319,7 +389,8 @@ class CandidateEvidenceTests(unittest.TestCase):
                 if check == CHECK:
                     first.update(installed_commit="", observed_payload_sha256="")
                 draft[group][check] = [first, observation(draft, check)]
-                self.assertEqual(acceptance.check_observations(draft, self.pending)[group][check], [status, "passed"])
+                paired = paired_template(self.packages)
+                self.assertEqual(acceptance.check_observations(draft, paired)[group][check], [status, "passed"])
                 with self.assertRaisesRegex(ValueError, "Unresolved"):
                     validate(draft)
 
@@ -504,10 +575,10 @@ class LocalWorkflowTests(unittest.TestCase):
         check = "windows_11_zip_upgrade"
         manifest = self.root / "installer-manifest.json"
         for phase in ("before", "recovered", "after"):
-            version, commit = ("1.0.1", "f" * 40) if phase == "after" else ("1.0.0", "a" * 40)
+            version, commit = ("1.0.1", "d" * 40) if phase == "after" else ("1.0.0", "a" * 40)
             manifest.write_bytes(json.dumps(dict(version=version, source_commit=commit)).encode())
             update = self.root / f"NewPat-{version}-Windows-complete.zip"
-            update.write_bytes(b"next" if phase == "after" else b"windows_zip")
+            update.write_bytes(b"other windows_zip" if phase == "after" else b"windows_zip")
             output = self.root / f"{phase}.json"
             args = [sys.executable, upgrade_snapshot.__file__, "--check", check, "--manifest", manifest,
                     "--update", update, "--output", output]
@@ -519,24 +590,49 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual(paths[0].read_bytes(), paths[1].read_bytes())
         self.assertNotEqual(paths[0].read_bytes(), paths[2].read_bytes())
         form, report = self.root / "form.json", self.root / "report.txt"
+        other = self.root / "other.json"
+        other.write_text(json.dumps(companion_set()), encoding="utf-8")
+        pair = ("--companion-set", other, "--companion-run-id", "456")
+        for invalid in ((), pair[:2], pair[2:], (*pair[:3], "123"), (*pair[:3], "0"),
+                        ("--companion-set", self.set_file, "--companion-run-id", "456")):
+            self.invoke("--form", check, *invalid, "--output", form, success=False)
+            self.assertFalse(form.exists())
         self.invoke("--form", CHECK, "--upgrade-snapshots", *paths, "--output", form, success=False)
-        self.invoke("--form", check, "--upgrade-snapshots", paths[0], paths[0], paths[2],
+        self.invoke("--form", check, *pair, "--upgrade-snapshots", paths[0], paths[0], paths[2],
                     "--output", form, success=False)
-        self.invoke("--form", check, "--upgrade-snapshots", *paths, "--output", form)
+        swapped = dict(json.loads(paths[2].read_bytes()), update_sha256=digest("wrong build"))
+        wrong = self.root / "wrong.json"
+        wrong.write_text(json.dumps(swapped), encoding="utf-8")
+        self.invoke("--form", check, *pair, "--upgrade-snapshots", *paths[:2], wrong,
+                    "--output", form, success=False)
+        self.assertFalse(form.exists())
+        self.invoke("--form", check, *pair, "--upgrade-snapshots", *paths, "--output", form)
         data = json.loads(form.read_bytes())
         self.assertEqual(data["status"], "pending")
         self.assertTrue(all(v is None for v in data["upgrade"]["checks"].values()))
-        filled = observation(acceptance.template(self.packages, 123), check)
+        filled = observation(paired_template(self.packages), check)
         del filled["report_sha256"]
         for phase in ("before", "recovered", "after"):
             filled["upgrade"][phase] = data["upgrade"][phase]
         form.write_text(json.dumps(filled), encoding="utf-8")
         report.write_text("synthetic report")
         draft = self.root / "draft.json"
-        self.invoke("--attach", form, report, "--output", draft)
-        statuses = json.loads(self.invoke("--check-observations", draft).stdout)
+        for invalid in ((), (*pair[:3], "457")):
+            self.invoke("--attach", form, report, *invalid, "--output", draft, success=False)
+            self.assertFalse(draft.exists())
+        self.invoke("--attach", form, report, *pair, "--output", draft)
+        statuses = json.loads(self.invoke("--check-observations", draft, *pair).stdout)
         self.assertEqual(statuses["desktop_validation"][check], ["passed"])
         self.assertFalse(statuses["publication_authorized"])
+        self.invoke("--check-observations", draft, success=False)
+        self.invoke("--check-observations", draft, *pair[:3], "457", success=False)
+        forged = json.loads(draft.read_bytes())
+        forged["upgrade_companion"]["windows_zip_sha256"] = swapped["update_sha256"]
+        upgrade = forged["desktop_validation"][check][0]["upgrade"]
+        upgrade["companion"]["update_sha256"] = swapped["update_sha256"]
+        upgrade["after"] = swapped
+        draft.write_text(json.dumps(forged), encoding="utf-8")
+        self.invoke("--check-observations", draft, *pair, success=False)
         samples["reference"].write_text("changed")
         changed = upgrade_snapshot.snapshot(check, manifest, update, samples)
         self.assertNotEqual(changed["state_sha256"], data["upgrade"]["after"]["state_sha256"])

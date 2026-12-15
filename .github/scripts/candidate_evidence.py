@@ -34,6 +34,9 @@ UPGRADE_STEPS = ("started_in_gui", "previous_version_reopened", "update_resumed"
 GROUPS = {"desktop_validation": (DESKTOP, "not-performed"),
           "domain_validation": (MODULES, "pending-domain-researchers")}
 BUILD_FIELDS = ("version", "source_commit", "build_run_id", "installer_manifest_sha256")
+# The stable bootstrap can be reused. Only the downloaded payload identifies its release.
+UPDATE_DIGESTS = {"windows": "windows_payload_sha256", "windows_zip": "windows_zip_sha256",
+                  **{name: name + "_installer_sha256" for name in ("linux", "macos_arm64", "macos_x86_64")}}
 ARM_FIELDS = {"macos_arm64_scientific_archive_sha256", "macos_arm64_runtime_image"}
 DESKTOP_DETAILS = ("tester", "os_build", "cpu_model", "account_type", "initial_runtime",
                    "runtime_version", "steps")
@@ -85,6 +88,31 @@ def empty():
             for group, (checks, pending) in GROUPS.items()}
 
 
+def upgrade_identity(record):
+    """Keep the other build and its versioned packages independent of the observed files."""
+    return {key: record[key] for key in (*BUILD_FIELDS, *UPDATE_DIGESTS.values())}
+
+
+def validate_companion(record):
+    other = record["upgrade_companion"]
+    if other is None:
+        return  # Empty drafts and early failures need not claim a second installation.
+    require(isinstance(other, dict) and other.keys() == upgrade_identity(record).keys(),
+            "Invalid upgrade companion fields")
+    require(is_modern_release(other["version"]), "Invalid upgrade companion version")
+    before, after = (record, other) if record["version"] == "1.0.0" else (other, record)
+    require(tuple(map(int, before["version"].split("."))) < tuple(map(int, after["version"].split("."))),
+            "Upgrade requires a newer target version")
+    run = other["build_run_id"]
+    require(type(run) is int and run > 0 and run != record["build_run_id"],
+            "Upgrade requires two different build run IDs")
+    for key in ("source_commit", "installer_manifest_sha256", *UPDATE_DIGESTS.values()):
+        value = other[key]
+        require(isinstance(value, str) and len(value) == (40 if key == "source_commit" else 64)
+                and re.fullmatch(r"[a-f0-9]+", value) and value != record[key],
+                f"Invalid or reused upgrade companion {key}")
+
+
 def binding(record, check):
     require(isinstance(check, str) and (check in DESKTOP or check in MODULES), "Unknown evidence check")
     fields = {"check": check, **{key: record[key] for key in BUILD_FIELDS}}
@@ -118,11 +146,16 @@ def form(record, check):
         if row["package"] == "windows":
             row["observed_payload_sha256"] = ""
         if check in UPGRADES:
+            other = record["upgrade_companion"]
             row["upgrade"] = {
                 phase: dict.fromkeys(("version", "source_commit", "update_sha256", "state_sha256"), "")
                 for phase in ("before", "recovered", "after")
             }
-            row["upgrade"].update(transport="", checks=dict.fromkeys(UPGRADE_STEPS))
+            companion = None if other is None else {
+                **{key: other[key] for key in BUILD_FIELDS},
+                "update_sha256": other[UPDATE_DIGESTS[row["package"]]],
+            }
+            row["upgrade"].update(companion=companion, transport="", checks=dict.fromkeys(UPGRADE_STEPS))
     else:
         row["reviewed_at"] = ""
     return row
@@ -174,11 +207,16 @@ def nonempty(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def validate_upgrade(row, template):
+def validate_upgrade(row, template, *, measured=False):
     """Require a measured transition even when there is no previous 1.x release."""
     data = row["upgrade"]
     passed = row["status"] == "passed"
+    complete = passed or measured
     require(isinstance(data, dict) and data.keys() == template.keys(), "Invalid upgrade fields")
+    other = data["companion"]
+    require(other == template["companion"] and (other is None or type(other["build_run_id"]) is int),
+            "Upgrade differs from companion build or package")
+    require(other is not None or not complete, "Missing independent upgrade companion build")
     require(data["transport"] in ("staged", "published") or (not passed and data["transport"] == ""),
             "Identify the upgrade transport")
     steps = data["checks"]
@@ -190,27 +228,31 @@ def validate_upgrade(row, template):
         require(isinstance(observed, dict) and observed.keys() == template[phase].keys(),
                 f"Invalid {phase} upgrade snapshot")
         version = observed["version"]
-        require(is_modern_release(version) or (not passed and version == ""), "Invalid upgrade version")
+        require(is_modern_release(version) or (not complete and version == ""), "Invalid upgrade version")
         for field in ("source_commit", "update_sha256", "state_sha256"):
             value = observed[field]
             length = 40 if field == "source_commit" else 64
-            require(isinstance(value, str) and ((not passed and not value) or
+            require(isinstance(value, str) and ((not complete and not value) or
                     (len(value) == length and re.fullmatch(r"[a-f0-9]+", value))),
                     f"Invalid upgrade {phase} {field}")
-    if not passed:
+    if not complete:
         return
     before, after = data["before"], data["after"]
-    require(data["recovered"] == before, "Upgrade interruption did not preserve the prior installation")
-    require(tuple(map(int, before["version"].split("."))) < tuple(map(int, after["version"].split(".")))
-            and before["source_commit"] != after["source_commit"]
-            and before["update_sha256"] != after["update_sha256"], "Upgrade must install a newer build")
-    require(before["state_sha256"] == after["state_sha256"], "Upgrade changed retained data")
+    keys = ("version", "source_commit", "update_sha256")
+    require(all(data["recovered"][key] == before[key] for key in keys),
+            "Upgrade interruption did not preserve the prior installation")
+    # Keep a measured loss of state recordable as a failure, never as a pass.
+    if passed:
+        require(before["state_sha256"] == data["recovered"]["state_sha256"] == after["state_sha256"],
+                "Upgrade changed retained data")
     # 1.0.0 starts a forward trial. Later candidates are the actual destination.
     # The bootstrap EXE may be reused, so compare its versioned payload.
-    candidate = before if row["version"] == "1.0.0" else after
+    candidate, companion = (before, after) if row["version"] == "1.0.0" else (after, before)
     require(candidate["version"] == row["version"] and candidate["source_commit"] == row["source_commit"]
             and candidate["update_sha256"] == row.get("payload_sha256", row["package_sha256"]),
             "Upgrade differs from candidate version, source or bytes")
+    require(all(companion[key] == other[key] for key in keys),
+            "Upgrade differs from companion version, source or bytes")
 
 
 def validate_observation(record, check, row, reviewed_at):
@@ -266,6 +308,7 @@ def attach(record, row, report):
 
 def validate(record, *, final):
     """Check all rows, including failed attempts in drafts. Return a status-only summary."""
+    validate_companion(record)
     review = record["review"]["reviewed_at"] if final else None
     summary = {}
     for group, (checks, pending) in GROUPS.items():
@@ -294,7 +337,7 @@ def validate(record, *, final):
     return summary
 
 
-def validate_build_time(record, run):
+def validate_build_time(record, run, *, companion=False):
     """A later review cannot re-label observations from before this build."""
     if record.get("schema_version") != INSTALLED_SCHEMA:
         return
@@ -303,6 +346,8 @@ def validate_build_time(record, run):
     require(record["review"]["reviewed_at"] >= created, "Acceptance review predates the installer build")
     for group in GROUPS:
         for check, rows in record[group].items():
+            if companion and check not in UPGRADES:
+                continue
             for row in rows:
                 if row["status"] in RESULTS:
                     stamp = row["tested_at" if check in DESKTOP else "reviewed_at"]

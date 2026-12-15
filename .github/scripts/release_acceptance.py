@@ -492,6 +492,7 @@ def template(installer_set, run_id):
             }
         if is_modern_release(fields["version"]):
             record["schema_version"] = INSTALLED_SCHEMA
+            record["upgrade_companion"] = None
             del record["deferred_desktop_scenarios"], record["macos_validation"]
             record.update(candidate.empty())
         if explicit_publication_contract(fields["version"]):
@@ -502,6 +503,14 @@ def template(installer_set, run_id):
         "tests": {name: {"result": "pending", "tester": "", "tested_at": "", "evidence": []}
                   for name in sorted(SCENARIOS)},
     }
+
+
+def companion_identity(installer_set, run_id):
+    """Derive the expected second build from its review set, never from snapshots."""
+    require(installer_set.get("publication_authorized") is False
+            and is_modern_release(installer_set.get("version")),
+            "Use the companion review installer set from 1.0.0 or later")
+    return candidate.upgrade_identity(template(installer_set, run_id))
 
 
 def validate(record, version, commit, run_id, installer_set=None):
@@ -580,7 +589,7 @@ def validate_research(record, version, commit, run_id, installer_set=None):
                        REVIEWED_RESEARCH_FIELDS if reviewed_delta else RESEARCH_FIELDS)
     if schema == INSTALLED_SCHEMA:
         expected_fields = ((expected_fields - {"macos_validation", "deferred_desktop_scenarios"})
-                           | {"desktop_validation"} | candidate.ARM_FIELDS)
+                           | {"desktop_validation", "upgrade_companion"} | candidate.ARM_FIELDS)
     reliability_digests = RELIABILITY_DIGESTS
     if reliability and uses_newpat_layout(version):
         clean_digest = linux_evidence_key(version) + "_sha256"
@@ -1505,7 +1514,7 @@ def check_observations(record, pending):
     require(set(record) == set(pending), "Unexpected or missing candidate record fields")
     for field in (*candidate.BUILD_FIELDS, *candidate.ARM_FIELDS, *DIGESTS, *MACOS_DIGESTS,
                   "windows_zip_sha256", "windows_payload_sha256", "linux_clean_install_check_sha256",
-                  "scope", "schema_version"):
+                  "scope", "schema_version", "upgrade_companion"):
         require(type(record[field]) is type(pending[field]) and record[field] == pending[field],
                 f"Candidate differs from the installer set or run ID: {field}")
     return candidate.validate(record, final=False)
@@ -1515,6 +1524,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installer-set", type=Path, required=True)
     parser.add_argument("--run-id", type=int, required=True)
+    parser.add_argument("--companion-set", type=Path,
+                        help="Other verified installer set for the installed upgrade trial")
+    parser.add_argument("--companion-run-id", type=int, help="Build run ID for --companion-set")
     parser.add_argument("--output", type=Path, help="Create a new file without overwriting existing evidence")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--form", choices=(*candidate.DESKTOP, *candidate.MODULES),
@@ -1536,10 +1548,23 @@ def main():
         parser.error("Installation files require a desktop --form")
     if args.upgrade_snapshots and args.form not in candidate.UPGRADES:
         parser.error("Upgrade snapshots require an installed upgrade --form")
+    if (args.companion_set is None) != (args.companion_run_id is None):
+        parser.error("Use --companion-set and --companion-run-id together")
+    if args.form in candidate.UPGRADES and not args.companion_set:
+        parser.error("Upgrade forms require --companion-set and --companion-run-id")
+    if args.companion_set and args.form and args.form not in candidate.UPGRADES:
+        parser.error("Only installed upgrades use a companion build")
     try:
-        record = template(candidate.parse_record(args.installer_set.read_bytes()), args.run_id)
+        installed = candidate.parse_record(args.installer_set.read_bytes())
+        record = template(installed, args.run_id)
         if (args.form or args.attach or args.check_observations) and record["schema_version"] != INSTALLED_SCHEMA:
             parser.error("Observation forms require a numeric version from 1.0.0")
+        if args.companion_set:
+            require(record["schema_version"] == INSTALLED_SCHEMA and installed.get("publication_authorized") is False,
+                    "Use two review installer sets from 1.0.0 or later")
+            other = candidate.parse_record(args.companion_set.read_bytes())
+            record["upgrade_companion"] = companion_identity(other, args.companion_run_id)
+            candidate.validate_companion(record)
         if args.check_observations:
             current = candidate.parse_record(args.check_observations.read_bytes())
             summary = check_observations(current, record)
@@ -1554,7 +1579,7 @@ def main():
                 require(len({path.resolve() for path in snapshots}) == 3, "Measure each phase separately")
                 for phase, path in zip(("before", "recovered", "after"), snapshots, strict=True):
                     observation["upgrade"][phase] = candidate.parse_record(path.read_bytes())
-                candidate.validate_upgrade(observation, candidate.form(record, args.form)["upgrade"])
+                candidate.validate_upgrade(observation, candidate.form(record, args.form)["upgrade"], measured=True)
             record = observation
         if args.attach:
             for form, report in args.attach:

@@ -1,5 +1,6 @@
 """Check acceptance against a successful build using its bounded evidence bundle."""
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import candidate_evidence as candidate
 import publish_windows_release as publisher
 import qualification_evidence as qualification
 import release_acceptance as acceptance
+from release_layout import INSTALLED_SCHEMA
 from scientific_reuse import download_artifact, fetch_json, read_zip
 
 
@@ -61,32 +63,38 @@ def evidence_artifact(document, record):
     return artifact
 
 
-def verify_evidence(record, directory):
-    installer_set = json.loads((directory / "installer-set-check.json").read_bytes())
+def verified_set(directory, record=None):
+    installer_set = candidate.parse_record((directory / "installer-set-check.json").read_bytes())
     publisher.require(installer_set.get("publication_authorized") is False,
                       "Build evidence cannot authorize publication")
-    acceptance.validate(record, record["version"], record["source_commit"],
-                        record["build_run_id"], installer_set)
+    if record is not None:
+        acceptance.validate(record, record["version"], record["source_commit"],
+                            record["build_run_id"], installer_set)
     qualification.verify(directory, installer_set)
-    publisher.require(publisher.sha256(directory / "qualification-evidence.zip")
-                      == record["qualification_evidence_sha256"], "Qualification archive differs from acceptance")
     with zipfile.ZipFile(directory / "qualification-evidence.zip") as archive:
         manifest_bytes = archive.read("components/installer-manifest.json")
-    publisher.require(qualification.digest(manifest_bytes) == record["installer_manifest_sha256"],
-                      "Manifest bytes differ from acceptance")
-    manifest = json.loads(manifest_bytes)
-    publisher.require(manifest["source_commit"] == record["source_commit"]
-                      and manifest["version"] == record["version"]
-                      and manifest["assets"]["scientific_image"]["sha256"] == record["scientific_archive_sha256"],
-                      "Scientific manifest identity differs from acceptance")
+    publisher.require(qualification.digest(manifest_bytes) == installer_set["installer_manifest_sha256"],
+                      "Manifest bytes differ from installer set")
+    manifest = candidate.parse_record(manifest_bytes)
+    publisher.require(manifest["source_commit"] == installer_set["source_commit"]
+                      and manifest["version"] == installer_set["version"]
+                      and manifest["assets"]["scientific_image"]["sha256"] == installer_set["scientific_archive"]["sha256"],
+                      "Scientific manifest identity differs from installer set")
+    return installer_set, manifest
+
+
+def verify_evidence(record, directory):
+    installer_set, manifest = verified_set(directory, record)
+    publisher.require(publisher.sha256(directory / "qualification-evidence.zip")
+                      == record["qualification_evidence_sha256"], "Qualification archive differs from acceptance")
     publisher.verify_research_baseline(record, acceptance)
     if acceptance.research_schema(record, 6):
         acceptance.verify_scientific_equivalence(record, directory, manifest, publisher.source_bytes)
     return installer_set
 
 
-def verify_record(path, revision, *, fetch=fetch_json, download=download_artifact):
-    record = read_record(path, revision)
+@contextmanager
+def build_evidence(record, fetch, download):
     run_id = record["build_run_id"]
     run = fetch(f"actions/runs/{run_id}")
     jobs = fetch(f"actions/runs/{run_id}/jobs?per_page=100")["jobs"]
@@ -102,7 +110,34 @@ def verify_record(path, revision, *, fetch=fetch_json, download=download_artifac
         publisher.require(set(entries) == EVIDENCE_FILES, "Incomplete acceptance evidence artifact")
         for name, data in entries.items():
             (directory / name).write_bytes(data)
+        yield run, directory
+
+
+def verify_companion(record, revision, *, fetch=fetch_json, download=download_artifact):
+    """Recheck the other build independently of the submitted observations."""
+    if record.get("schema_version") != INSTALLED_SCHEMA:
+        return
+    expected = record["upgrade_companion"]
+    if record["version"] == "1.0.0":
+        # The forward trial has no published target. Require a second successful
+        # manual build, without requiring acceptance or publication of that build.
+        with build_evidence(expected, fetch, download) as (run, directory):
+            candidate.validate_build_time(record, run, companion=True)
+            packages, _ = verified_set(directory)
+            actual = acceptance.companion_identity(packages, run["id"])
+    else:
+        # Previously accepted packages remain identifiable after build artifacts expire.
+        previous = read_record(acceptance.acceptance_path(expected["version"]), revision)
+        actual = candidate.upgrade_identity(previous)
+    publisher.require(expected == actual, "Upgrade companion differs from independent build evidence")
+
+
+def verify_record(path, revision, *, fetch=fetch_json, download=download_artifact):
+    record = read_record(path, revision)
+    run_id = record["build_run_id"]
+    with build_evidence(record, fetch, download) as (_, directory):
         verify_evidence(record, directory)
+    verify_companion(record, revision, fetch=fetch, download=download)
     print(f"PASS: {path} matches successful build {run_id}, four installer hashes and scientific evidence.")
     return record
 

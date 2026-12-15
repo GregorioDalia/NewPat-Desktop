@@ -935,7 +935,9 @@ def main(argv=None):
     run = api(f"actions/runs/{args.run_id}")
     validate_run(run, commit, int(args.run_id))
     if research_schema(acceptance, INSTALLED_SCHEMA):
+        from acceptance_ci import verify_companion
         candidate.validate_build_time(acceptance, run)
+        verify_companion(acceptance, publication_commit)
     if requires_installation_profile(version):
         require(run.get("event") == "workflow_dispatch", "Joint publication requires a manually dispatched installer build")
     jobs = api(f"actions/runs/{args.run_id}/jobs?per_page=100")["jobs"]
