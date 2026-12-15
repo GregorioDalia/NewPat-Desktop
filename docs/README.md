@@ -53,4 +53,4 @@ Choose your file in the [installer download table](../README.md#installers-by-pl
 | Trace a workflow from the desktop client to the scientific engine | [Architecture](ARCHITECTURE.md) · [Workflow contract](WORKFLOW_CONTRACT.md) · [Engine interface](../engine/README.md) |
 | Check a scientific module, its inputs and the evidence for its results | [Scientific components](../scientific/README.md) · [Scientific CI checks](CI_CD.md#scientific-checks) · [Validation worksheet](VALIDATION.md) |
 | Review a change, qualify an installer set or publish an accepted release | [CI and packaging](CI_CD.md) · [Installer acceptance](INSTALLER_ACCEPTANCE.md) · [Publication procedure](../.github/RELEASE.md) |
-| Record a first launch or scientific review against a specific 1.0.x build | [Observation forms](INSTALLER_ACCEPTANCE.md#candidate-observations) · [Remaining verification](ROADMAP.md#follow-up-verification) |
+| Record a first launch or scientific review against a specific build from 1.0.0 onward | [Observation forms](INSTALLER_ACCEPTANCE.md#candidate-observations) · [Remaining verification](ROADMAP.md#follow-up-verification) |

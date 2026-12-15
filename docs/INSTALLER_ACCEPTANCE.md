@@ -8,7 +8,7 @@ A research release requires successful applicable CI and installer checks, match
 
 Use a successful **Installers (review build)** with a passing `installer-required` job. Build the integrated source commit or merge its release branch so that the exact built commit remains an ancestor of `main`. Collect the EXE, DEB, both PKGs, installer set evidence and scientific archive identities from the same run. Keep the build ID and checksums. See the [release procedure](../.github/RELEASE.md) for verifying and publishing the reviewed bytes.
 
-Numeric 1.0.x builds require **schema 8** on both distribution channels. Keep historical records in their original schema. The [candidate observations](#candidate-observations) below replace the two Mac status fields, the fixed list of six deferrals and the single pending domain status of schema 7.
+Numeric builds from 1.0.0 onward require **schema 9** on both distribution channels. Keep historical records in their original schema. The [candidate observations](#candidate-observations) below replace the two Mac status fields, the fixed list of six deferrals and the single pending domain status of schema 7.
 
 | Acceptance field | Evidence to record |
 | --- | --- |
@@ -16,14 +16,14 @@ Numeric 1.0.x builds require **schema 8** on both distribution channels. Keep hi
 | `installer_manifest_sha256`, `scientific_archive_sha256` | Installer manifest and common scientific archive digests. |
 | `windows_installer_sha256`, `linux_installer_sha256`, `macos_arm64_installer_sha256`, `macos_x86_64_installer_sha256` | The four installer identities. |
 | `windows_zip_sha256`, `windows_payload_sha256` | The Windows complete ZIP and the payload used by the guided installation. |
-| `decision`, `scope`, `review` | Reviewed `accepted-for-research` decision, reviewer, UTC date and HTTPS evidence. The 1.0.x scope is `research-use`. Historical records retain `pre-1.0-research`. |
+| `decision`, `scope`, `review` | Reviewed `accepted-for-research` decision, reviewer, UTC date and HTTPS evidence. The scope from 1.0.0 is `research-use`. Historical records retain `pre-1.0-research`. |
 | `observed_baseline` | Actual observed commit and evidence, labeled `historical-platform-evidence`. |
 | `observed_baseline.source_comparison_scope`, `reviewed_source_changes` | `reviewed-operative-changes-with-versioned-scientific-models-v1` and ordered path plus before/after hashes, using null for additions/removals. |
-| `qualification_evidence_sha256`, `linux_clean_install_check_sha256` | Permanent candidate evidence and the Ubuntu clean-install report for 0.9.99 onward, including 1.0.x. Earlier records with an Ubuntu upgrade check use `linux_upgrade_check_sha256`. |
-| `macos_arm64_scientific_archive_sha256`, `macos_arm64_runtime_image` | In schema 8, the native archive and immutable image from the Apple Silicon installer. The shared archive describes AMD64. |
+| `qualification_evidence_sha256`, `linux_clean_install_check_sha256` | Permanent candidate evidence and the Ubuntu clean-install report for 0.9.99 onward, including releases from 1.0.0. Earlier records with an Ubuntu upgrade check use `linux_upgrade_check_sha256`. |
+| `macos_arm64_scientific_archive_sha256`, `macos_arm64_runtime_image` | In schema 9, the native archive and immutable image from the Apple Silicon installer. The shared archive describes AMD64. |
 | `scientific_equivalence` | Caller reference commit, report path, report digest and immutable image ID. |
 | `scientific_analysis_qualification` | Upstream NEWPAT commit, path/hash for `five-module-qualification.json` and the same immutable image ID. |
-| `desktop_validation`, `domain_validation` | In schema 8, separate lists of observations for each device scenario and each scientific module. |
+| `desktop_validation`, `domain_validation` | In schema 9, separate lists of observations for each device scenario and each scientific module. |
 
 The caller report covers 17 cases against the frozen 0.8.5 DNP implementation and SNPcall 2.0 for SNP. It compares exported tables, unrounded R values and plot checks, including serial/parallel rendering. For 0.9.10 the downstream report uses frozen NEWPAT commit `c753afc4be62dfc0b81b8cb683a6e850516f5ffd`, independent analytical fixtures and explicit numerical tolerances. Its 86 R runs include 16 upstream comparisons and 54 batch runs for 2/3/5 families or samples, both marker types and serial/auto/two-worker configurations. Verify included sources, helpers, fixtures, sample identities, effective settings, preserved inputs and worker budgets. The aggregate result is in `scientific-equivalence-check.json`. The two report identities also appear in `release-provenance.json`.
 
@@ -31,7 +31,7 @@ Starting with 0.9.10, acceptance also verifies the archived `native-r.json` agai
 
 ## Candidate observations
 
-Start from the installer set and numeric run ID of one full 1.0.x review build. Use a separate form for each machine, scenario or scientific review. Keep working files outside the repository. The maintainer can assemble these forms from the testers' reports.
+Start from the installer set and numeric run ID of one full review build from 1.0.0 onward. Use a separate form for each machine, scenario or scientific review. Keep working files outside the repository. The maintainer can assemble these forms from the testers' reports.
 
 | Desktop scenario | Installation to exercise |
 | --- | --- |
@@ -45,6 +45,36 @@ Start from the installer set and numeric run ID of one full 1.0.x review build. 
 For each first launch, record the initial environment, installation, ordinary account launch, runtime preparation, diagnostics, self-tests, known outputs and reopening. Use the procedures below. Keep CI fixtures, preview packages, earlier installations and source runs separate from these observations.
 
 For a domain review use the module key `dnp-call`, `snp-call`, `contamination`, `cpi` (prenatal), `cpin` (postnatal) or `fetal-sex`. Record the reviewer, protocol, data scope, criteria, expected and observed results. Only the domain reviewers can supply the scientific judgment. Automated comparisons never fill these entries.
+
+### Installed upgrade trials
+
+Schema 9 replaces the unreleased schema 8 draft. Regenerate draft forms against the reviewed installer set. In addition to the 15 scenarios above, submit one or more successful observations for **each** of these seven routes. Neither deferral nor a Windows Server fixture qualifies.
+
+| Checks | Versioned update file to measure |
+| --- | --- |
+| `windows_10_zip_upgrade`, `windows_11_zip_upgrade` | Complete ZIP |
+| `windows_10_bootstrap_upgrade`, `windows_11_bootstrap_upgrade` | Downloaded Windows payload ZIP. Also record the reusable EXE with the candidate form. |
+| `ubuntu_upgrade` | Ubuntu 24.04 DEB |
+| `macos_arm64_upgrade`, `macos_x86_64_upgrade` | PKG for the installed architecture |
+
+1. Use isolated accounts and synthetic data. For **1.0.0**, install the exact candidate first and exercise an update to a separately built higher version such as 1.0.1. For **every subsequent review**, start from an installed version at or above 1.0.0 and update to the exact candidate. Compare numeric components. Include a skipped patch when available. Keep both source IDs, installer sets, package digests and build references in the reviewed report.
+2. Open the installed GUI. Select non-default preferences, a reference, a completed local experiment, an imported experiment and one experiment already blocked by integrity checks. Identify immutable original files in each. Record the **before** snapshot.
+3. Start the update from the GUI. Record the transport as `published` for the official feed or `staged` for a controlled prepublication trial. For staged trials use the lab's isolated delivery fixture with the reviewed manifests and real packages. Record the fixture and target hashes in the report. Never substitute the application, the package verifier or the OS installer. A staged trial makes no claim about public delivery.
+4. Interrupt before activation, for example by cancelling the verified update. Reopen the previous version and record the **recovered** snapshot. Check the original version, commit, retained files and activation state. Retry from the GUI and complete the update, including an OS prompt, manual PKG step or reboot when applicable. Reopen from the normal shortcut. Record the **after** snapshot from the newly active installation.
+5. Verify the selected preferences and reference, reopen the local and imported results, then check that the previously blocked result still cannot be reused or exported. An unsuccessful, incomplete or unmeasured trial must stay in the draft. A pass requires all seven observation flags, an unchanged aggregate of the four files and a real change of version, commit and versioned package.
+
+Capture once per phase. This example uses a Windows ZIP. Replace all paths with measured files, changing the active manifest and update package for the final phase. Keep the four retained files fixed. Use `macos-manifest.json` on macOS and `installer-manifest.json` elsewhere.
+
+```bash
+python .github/scripts/upgrade_snapshot.py --check windows_11_zip_upgrade \
+  --manifest /active/app/.distribution/installer-manifest.json \
+  --update /checked/NewPat-1.0.0-Windows-complete.zip \
+  --local-result /local/output.txt --imported-result /import/output.txt \
+  --blocked-result /blocked/output.txt --reference /inputs/reference.fa \
+  --output /review/before.json
+```
+
+Generate the candidate form as below, using the corresponding upgrade check and adding `--upgrade-snapshots /review/before.json /review/recovered.json /review/after.json`. The three files must be separate measurements. The candidate file options always refer to the **reviewed build**, including when it is the starting version. Fill in the transport, individual checks and observed result yourself. The snapshot utility computes hashes locally and cannot grant a pass. Review the report and compare the other build's version, source and update bytes with its own installer set.
 
 ### Collect and check forms
 
@@ -78,7 +108,7 @@ The second command checks the observation fields and build identity and prints s
 
 ### Review the decision
 
-- Each desktop scenario starts as `[{"status":"not-performed"}]`. A research decision requires passing observations or an explicit deferral such as `[{"status":"deferred","reason":"Online setup still selects the previous stable release"}]`. A deferral carries no evidence and leaves the scenario outstanding.
+- Each desktop scenario starts as `[{"status":"not-performed"}]`. All seven installed upgrade scenarios must pass, on both channels. The other 15 desktop scenarios require passing observations or an explicit deferral such as `[{"status":"deferred","reason":"Online setup still selects the previous stable release"}]`. A deferral carries no evidence and leaves the scenario outstanding.
 - Each module starts as `[{"status":"pending-domain-researchers"}]`. Pending reviews may remain open for research distribution. A reviewed result applies only to its stated protocol and data.
 - For a given check, retain distinct reports for separate observations. A failed or unassessable result blocks acceptance even alongside a pass. Preserve the history, investigate the discrepancy and review the resolution before submitting a fresh decision. A new build needs its own record.
 - Complete the remaining release fields separately. The publisher includes the observation statuses in `release-provenance.json`. Report details and reasons for deferral remain in the reviewed acceptance record.
@@ -98,7 +128,7 @@ For each actual test record UTC time, tester, OS/build, CPU architecture, accoun
 
 Schema 1 required all six scenarios. Historical schema 7 records explicitly defer all six, record domain validation as pending and keep separate `macos_validation` entries for the two architectures. An individual automated check establishes only the specific behavior it exercised.
 
-The Windows Server 2022 compiled installer fixture writes `windows-installer-fixture-check.json`. Its schema is separate from the installed acceptance record. Version 3 of the fixture report is required for 1.0.x. A single compiled setup processes synthetic payloads in sequence (0.9.99 → 0.9.100 → 1.0.0 → 1.0.1 → 1.0.10). Each replaced version must appear in repair backups. The check also verifies the displayed version, retained setup bytes, reboot exit code and preservation of user data.
+The Windows Server 2022 compiled installer fixture writes `windows-installer-fixture-check.json`. Its schema is separate from the installed acceptance record. Version 3 of the fixture report is required from 1.0.0. A single compiled setup processes synthetic payloads in sequence (0.9.99 → 0.9.100 → 1.0.0 → 1.0.1 → 1.0.10). Each replaced version must appear in repair backups. The check also verifies the displayed version, retained setup bytes, reboot exit code and preservation of user data.
 
 Separate Windows tests exercise the update handoff and ZIP installation. The active ZIP must remain at 1.0.0 while 1.0.1 awaits a reboot. Resume must activate exactly the recorded version and source. The jump to 1.0.10 must preserve the interrupted experiment and its output. A subsequent downgrade to 1.0.1 must be refused. These checks use test doubles for system prerequisites and runtime preparation. Record production setup, WSL and Smart App Control observations only on the target systems.
 

@@ -1,7 +1,7 @@
 """Prepare a verified draft, or explicitly prepare and publish without rebuilding."""
 
 import candidate_evidence as candidate
-from release_layout import gui_contract as requires_gui_contract, is_modern_release, research_schema, source_path
+from release_layout import INSTALLED_SCHEMA, gui_contract as requires_gui_contract, is_modern_release, research_schema, source_path
 
 import argparse
 import hashlib
@@ -403,8 +403,8 @@ def prepare_installer_set(setup, runtime, linux, evidence, output, commit, accep
             json.dumps(baseline_check, indent=2) + "\n", encoding="utf-8")
         provenance["release_notes_commit"] = publication_commit
         provenance["acceptance_scope"] = acceptance["scope"]
-    if research_schema(acceptance, 8):
-        provenance["acceptance_schema"] = 8
+    if research_schema(acceptance, INSTALLED_SCHEMA):
+        provenance["acceptance_schema"] = acceptance["schema_version"]
         provenance["observations"] = candidate.validate(acceptance, final=True)
     if scientific_check is not None:
         (output / "scientific-equivalence-check.json").write_text(
@@ -934,7 +934,7 @@ def main(argv=None):
         verify_research_baseline(acceptance, validator)
     run = api(f"actions/runs/{args.run_id}")
     validate_run(run, commit, int(args.run_id))
-    if research_schema(acceptance, 8):
+    if research_schema(acceptance, INSTALLED_SCHEMA):
         candidate.validate_build_time(acceptance, run)
     if requires_installation_profile(version):
         require(run.get("event") == "workflow_dispatch", "Joint publication requires a manually dispatched installer build")

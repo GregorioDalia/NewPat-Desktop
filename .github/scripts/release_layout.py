@@ -36,7 +36,10 @@ def source_path(path, version):
             "installer/windows/NIPAT.iss": "installer/windows/NewPat.iss"}.get(path, path)
 
 
+INSTALLED_SCHEMA = 9
+
+
 def research_schema(record, minimum=2):
     """Select cumulative research checks consistently in acceptance CI and publication."""
     schema = record.get("schema_version") if isinstance(record, dict) else None
-    return type(schema) is int and minimum <= schema <= 8
+    return type(schema) is int and minimum <= schema <= INSTALLED_SCHEMA

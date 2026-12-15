@@ -44,7 +44,7 @@ An unavailable comparison or an unfamiliar workflow change receives conservative
 
 A change limited to `.github/release-acceptance/vVERSION.json` uses `acceptance` and `required` on Linux. The job fetches bounded textual evidence to verify the build, source, completed platform jobs, four package digests, common manifest, historical baseline and scientific reports. A mixed change checks the affected acceptance records alongside the applicable source checks. Missing or mismatched records fail verification.
 
-For 1.0.x, schema 8 adds the native Apple Silicon scientific identity and [candidate observations](INSTALLER_ACCEPTANCE.md#candidate-observations). CI checks the observation fields, build identities and dates. The reviewer verifies the linked reports. Neither CI nor the publisher can turn automated comparisons into an installed trial or a domain review.
+From 1.0.0, schema 9 requires seven installed upgrades alongside the native Apple Silicon scientific identity and [candidate observations](INSTALLER_ACCEPTANCE.md#candidate-observations). CI checks the observation fields, build identities and dates. The reviewer verifies the linked reports. Neither CI nor the publisher can turn automated comparisons into an installed trial or a domain review.
 
 | Area | Coverage and interpretation |
 | --- | --- |

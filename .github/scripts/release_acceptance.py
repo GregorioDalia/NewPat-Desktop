@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import candidate_evidence as candidate
 from candidate_evidence import require, review_evidence, review_timestamp
 import native_evidence
-from release_layout import gui_contract, is_modern_release, research_schema, source_path, uses_newpat_layout
+from release_layout import INSTALLED_SCHEMA, gui_contract, is_modern_release, research_schema, source_path, uses_newpat_layout
 
 SCENARIOS = set(candidate.WINDOWS + candidate.UBUNTU)
 DIGESTS = {
@@ -370,7 +370,7 @@ def reviewable_path(path, *, reliability=False, multiplatform=False, revised_r=F
         if match and tuple(map(int, match.groups())) >= minimum:
             return True
     # This known development report is distributed as readable provenance. It
-    # does not qualify the image; schemas 7 and 8 require fresh installed-image
+    # does not qualify the image; schemas from 7 require fresh installed-image
     # evidence. Other reports require their own version-scoped exception.
     if revised_r and five_module_contract(version) and path == "docs/validation/0.8.50-development.json":
         return True
@@ -491,7 +491,7 @@ def template(installer_set, run_id):
                 "report_path": "", "report_sha256": "", "runtime_image": "",
             }
         if is_modern_release(fields["version"]):
-            record["schema_version"] = 8
+            record["schema_version"] = INSTALLED_SCHEMA
             del record["deferred_desktop_scenarios"], record["macos_validation"]
             record.update(candidate.empty())
         if explicit_publication_contract(fields["version"]):
@@ -508,7 +508,7 @@ def validate(record, version, commit, run_id, installer_set=None):
     """Require a committed review under the record's explicit acceptance policy."""
     acceptance_path(version)
     if is_modern_release(version):
-        require(research_schema(record, 8), "NewPat from 1.0.0 requires installed evidence schema 8")
+        require(research_schema(record, INSTALLED_SCHEMA), f"NewPat from 1.0.0 requires installed evidence schema {INSTALLED_SCHEMA}")
     elif revised_r_contract(version):
         require(research_schema(record) and record["schema_version"] == (7 if five_module_contract(version) else 6),
                 "Releases from 0.8.9 require scientific equivalence acceptance schema 6; from 0.8.50 require five-module schema 7")
@@ -561,7 +561,8 @@ def validate_research(record, version, commit, run_id, installer_set=None):
     """Keep package review, installed observations and domain review distinct."""
     require(research_schema(record), "Unsupported research acceptance schema")
     schema = record["schema_version"]
-    require((schema == 8) == is_modern_release(version), "Acceptance schema 8 applies only from 1.0.0")
+    require((schema == INSTALLED_SCHEMA) if is_modern_release(version) else (schema < 8),
+            "Installed upgrade evidence required from 1.0.0 only")
     five_modules, revised_r, multiplatform = schema >= 7, schema >= 6, schema >= 5
     reliability, reviewed_delta = schema >= 4, schema >= 3
     require(not five_modules or five_module_contract(version), "Five-module acceptance is available from 0.8.50 only")
@@ -577,7 +578,7 @@ def validate_research(record, version, commit, run_id, installer_set=None):
                 "Research releases from 0.7.2 require reliability acceptance schema 4")
     expected_fields = (FIVE_MODULE_RESEARCH_FIELDS if five_modules else SCIENTIFIC_RESEARCH_FIELDS if revised_r else MULTIPLATFORM_RESEARCH_FIELDS if multiplatform else RELIABILITY_RESEARCH_FIELDS if reliability else
                        REVIEWED_RESEARCH_FIELDS if reviewed_delta else RESEARCH_FIELDS)
-    if schema == 8:
+    if schema == INSTALLED_SCHEMA:
         expected_fields = ((expected_fields - {"macos_validation", "deferred_desktop_scenarios"})
                            | {"desktop_validation"} | candidate.ARM_FIELDS)
     reliability_digests = RELIABILITY_DIGESTS
@@ -635,7 +636,7 @@ def validate_research(record, version, commit, run_id, installer_set=None):
     require(baseline[scope_field] == expected_scope,
             "Unsupported baseline source equivalence scope")
     review_evidence(baseline["evidence"], "Observed baseline evidence")
-    if schema == 8:
+    if schema == INSTALLED_SCHEMA:
         validate_arm_identity(record)
         candidate.validate(record, final=True)
     else:
@@ -645,7 +646,7 @@ def validate_research(record, version, commit, run_id, installer_set=None):
                 "Research acceptance must explicitly defer all six desktop scenarios")
         require(record["domain_validation"] == ("pending-domain-researchers" if reviewed_delta else "planned-for-0.7"),
                 "Research acceptance cannot claim completed domain validation")
-    if multiplatform and schema < 8:
+    if multiplatform and schema < INSTALLED_SCHEMA:
         platforms = record["macos_validation"]
         require(isinstance(platforms, dict) and set(platforms) == {"arm64", "x86_64"},
                 "Both macOS runtime validation statuses must be explicit")
@@ -664,7 +665,7 @@ def validate_research(record, version, commit, run_id, installer_set=None):
         require(record["scientific_equivalence"]["runtime_image"] ==
                 record["scientific_analysis_qualification"]["runtime_image"],
                 "All five modules must be qualified in the same packaged image")
-    if schema == 8:
+    if schema == INSTALLED_SCHEMA:
         require(record["macos_arm64_runtime_image"] != record["scientific_equivalence"]["runtime_image"],
                 "Apple Silicon must identify its native ARM64 image")
     if reviewed_delta:
@@ -1183,7 +1184,7 @@ def verify_scientific_equivalence(record, evidence_directory, manifest, read_sou
     This check adds scientific content validation; it does not turn synthetic
     equivalence into domain validation or claim execution on users' desktops.
     """
-    require(research_schema(record, 6), "Scientific evidence requires acceptance schema 6, 7 or 8")
+    require(research_schema(record, 6), "Scientific evidence requires acceptance schema 6 or later")
     validate(record, record["version"], record["source_commit"], record["build_run_id"])
     evidence = record["scientific_equivalence"]
     require(manifest.get("source_commit") == record["source_commit"]
@@ -1431,7 +1432,7 @@ def verify_baseline(record, read_source):
             and (record["schema_version"] == 1 or research_schema(record)), "Unsupported acceptance schema")
     version = record.get("version")
     if record["schema_version"] == 1:
-        require(not is_modern_release(version), "NewPat from 1.0.0 requires installed evidence schema 8")
+        require(not is_modern_release(version), f"NewPat from 1.0.0 requires installed evidence schema {INSTALLED_SCHEMA}")
         return None
     schema = record["schema_version"]
     five_modules, revised_r, multiplatform = schema >= 7, schema >= 6, schema >= 5
@@ -1521,6 +1522,8 @@ def main():
     parser.add_argument("--package-file", type=Path, help="Measure the package used for a desktop --form")
     parser.add_argument("--payload-file", type=Path, help="Measure the download used by the Windows bootstrap")
     parser.add_argument("--installed-manifest", type=Path, help="Check the installed manifest for a desktop --form")
+    parser.add_argument("--upgrade-snapshots", type=Path, nargs=3, metavar=("BEFORE", "RECOVERED", "AFTER"),
+                        help="Include three measured snapshots in an installed upgrade form")
     mode.add_argument("--attach", type=Path, action="append", nargs=2, metavar=("FORM", "REPORT"),
                       help="Include a completed form and the SHA-256 of its local report. Repeat per observation")
     mode.add_argument("--check-observations", type=Path, metavar="RECORD",
@@ -1531,9 +1534,11 @@ def main():
     files = (args.package_file, args.payload_file, args.installed_manifest)
     if any(files) and args.form not in candidate.DESKTOP:
         parser.error("Installation files require a desktop --form")
+    if args.upgrade_snapshots and args.form not in candidate.UPGRADES:
+        parser.error("Upgrade snapshots require an installed upgrade --form")
     try:
         record = template(candidate.parse_record(args.installer_set.read_bytes()), args.run_id)
-        if (args.form or args.attach or args.check_observations) and record["schema_version"] != 8:
+        if (args.form or args.attach or args.check_observations) and record["schema_version"] != INSTALLED_SCHEMA:
             parser.error("Observation forms require a numeric version from 1.0.0")
         if args.check_observations:
             current = candidate.parse_record(args.check_observations.read_bytes())
@@ -1544,6 +1549,12 @@ def main():
             observation = candidate.form(record, args.form)
             if any(files):
                 candidate.read_installation(record, observation, *files)
+            if args.upgrade_snapshots:
+                snapshots = args.upgrade_snapshots
+                require(len({path.resolve() for path in snapshots}) == 3, "Measure each phase separately")
+                for phase, path in zip(("before", "recovered", "after"), snapshots, strict=True):
+                    observation["upgrade"][phase] = candidate.parse_record(path.read_bytes())
+                candidate.validate_upgrade(observation, candidate.form(record, args.form)["upgrade"])
             record = observation
         if args.attach:
             for form, report in args.attach:

@@ -2,7 +2,7 @@
 
 Record installation, execution and scientific agreement separately. Identify the exact package, commit, platform and data used. Use **not run** or **not assessable** where appropriate. The installed self-test covers its fixtures. Scientific suitability on representative data requires independent domain review. [Installed synthetic suite](WINDOWS_INSTALLATION_TEST.md) · [Installer acceptance](INSTALLER_ACCEPTANCE.md)
 
-For 1.0.x the maintainer records [candidate observations](INSTALLER_ACCEPTANCE.md#candidate-observations) per installed scenario and per module. Keep each claim tied to the reviewed build, report and data scope. A pending domain review or deferred device trial remains outstanding on either distribution channel.
+From 1.0.0 the maintainer records [candidate observations](INSTALLER_ACCEPTANCE.md#candidate-observations) per installed scenario and per module. Keep each claim tied to the reviewed build, report and data scope. A pending domain review or deferred non-upgrade trial remains outstanding on either distribution channel.
 
 ## Environment and installation
 

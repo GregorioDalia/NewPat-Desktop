@@ -1,4 +1,4 @@
-"""Observations of one installed 1.0.x candidate and independent domain reviews.
+"""Observations of one installed candidate from 1.0.0 onward and independent domain reviews.
 
 Reports stay with the reviewer. Only the reviewed summary, its HTTPS reference
 and digest enter the public acceptance record. No observation is inferred from CI.
@@ -9,6 +9,8 @@ import hashlib
 import json
 import re
 from urllib.parse import urlsplit
+
+from release_layout import INSTALLED_SCHEMA, is_modern_release
 
 
 WINDOWS = ("windows_clean_wsl", "windows_stable_coexistence", "windows_reinstall_removal")
@@ -23,6 +25,12 @@ DESKTOP = {
     **{f"macos_{arch}_{action}": ("macos", f"macos_{arch}") for arch in ("arm64", "x86_64")
        for action in ("first_launch", "reinstall_removal")},
 }
+UPGRADES = {name.removesuffix("_first_launch") + "_upgrade": route
+            for name, route in DESKTOP.items() if name.endswith("_first_launch")}
+DESKTOP.update(UPGRADES)
+UPGRADE_STEPS = ("started_in_gui", "previous_version_reopened", "update_resumed",
+                 "new_version_reopened", "preferences_retained", "archive_reopened",
+                 "unverified_results_still_blocked")
 GROUPS = {"desktop_validation": (DESKTOP, "not-performed"),
           "domain_validation": (MODULES, "pending-domain-researchers")}
 BUILD_FIELDS = ("version", "source_commit", "build_run_id", "installer_manifest_sha256")
@@ -109,6 +117,12 @@ def form(record, check):
                    observed_package_sha256="")
         if row["package"] == "windows":
             row["observed_payload_sha256"] = ""
+        if check in UPGRADES:
+            row["upgrade"] = {
+                phase: dict.fromkeys(("version", "source_commit", "update_sha256", "state_sha256"), "")
+                for phase in ("before", "recovered", "after")
+            }
+            row["upgrade"].update(transport="", checks=dict.fromkeys(UPGRADE_STEPS))
     else:
         row["reviewed_at"] = ""
     return row
@@ -160,6 +174,45 @@ def nonempty(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def validate_upgrade(row, template):
+    """Require a measured transition even when there is no previous 1.x release."""
+    data = row["upgrade"]
+    passed = row["status"] == "passed"
+    require(isinstance(data, dict) and data.keys() == template.keys(), "Invalid upgrade fields")
+    require(data["transport"] in ("staged", "published") or (not passed and data["transport"] == ""),
+            "Identify the upgrade transport")
+    steps = data["checks"]
+    require(isinstance(steps, dict) and steps.keys() == template["checks"].keys()
+            and all(value is True or (not passed and (value is False or value is None))
+                    for value in steps.values()), "Missing installed upgrade checks")
+    for phase in ("before", "recovered", "after"):
+        observed = data[phase]
+        require(isinstance(observed, dict) and observed.keys() == template[phase].keys(),
+                f"Invalid {phase} upgrade snapshot")
+        version = observed["version"]
+        require(is_modern_release(version) or (not passed and version == ""), "Invalid upgrade version")
+        for field in ("source_commit", "update_sha256", "state_sha256"):
+            value = observed[field]
+            length = 40 if field == "source_commit" else 64
+            require(isinstance(value, str) and ((not passed and not value) or
+                    (len(value) == length and re.fullmatch(r"[a-f0-9]+", value))),
+                    f"Invalid upgrade {phase} {field}")
+    if not passed:
+        return
+    before, after = data["before"], data["after"]
+    require(data["recovered"] == before, "Upgrade interruption did not preserve the prior installation")
+    require(tuple(map(int, before["version"].split("."))) < tuple(map(int, after["version"].split(".")))
+            and before["source_commit"] != after["source_commit"]
+            and before["update_sha256"] != after["update_sha256"], "Upgrade must install a newer build")
+    require(before["state_sha256"] == after["state_sha256"], "Upgrade changed retained data")
+    # 1.0.0 starts a forward trial. Later candidates are the actual destination.
+    # The bootstrap EXE may be reused, so compare its versioned payload.
+    candidate = before if row["version"] == "1.0.0" else after
+    require(candidate["version"] == row["version"] and candidate["source_commit"] == row["source_commit"]
+            and candidate["update_sha256"] == row.get("payload_sha256", row["package_sha256"]),
+            "Upgrade differs from candidate version, source or bytes")
+
+
 def validate_observation(record, check, row, reviewed_at):
     expected = form(record, check)
     require(set(row) == set(expected) | {"report_sha256"}, f"Invalid observation fields for {check}")
@@ -183,6 +236,8 @@ def validate_observation(record, check, row, reviewed_at):
                         and len(value) == len(row[key])), f"Invalid {check} {field}")
         for key in ("logical_cpus", "ram_mib"):
             require(type(row[key]) is int and row[key] > 0, f"Invalid {check} {key}")
+        if check in UPGRADES:
+            validate_upgrade(row, expected["upgrade"])
     date = row["tested_at" if desktop else "reviewed_at"]
     review_timestamp(date, f"{check} observation time")
     require(reviewed_at is None or date <= reviewed_at, f"{check} postdates acceptance review")
@@ -226,6 +281,7 @@ def validate(record, *, final):
                 require(not final or group == "domain_validation", f"Undecided desktop check: {check}")
                 continue
             if group == "desktop_validation" and len(rows) == 1 and rows[0].get("status") == "deferred":
+                require(check not in UPGRADES, f"Installed upgrade cannot be deferred: {check}")
                 require(set(rows[0]) == {"status", "reason"} and nonempty(rows[0]["reason"]),
                         f"A deferred check needs a reason and cannot claim evidence: {check}")
                 continue
@@ -240,7 +296,7 @@ def validate(record, *, final):
 
 def validate_build_time(record, run):
     """A later review cannot re-label observations from before this build."""
-    if record.get("schema_version") != 8:
+    if record.get("schema_version") != INSTALLED_SCHEMA:
         return
     created = run.get("created_at")
     review_timestamp(created, "Installer build creation time")

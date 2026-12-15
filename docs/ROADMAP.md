@@ -18,7 +18,7 @@ The Windows 11 and Apple M1 field measurements used build `864020e`. The release
 
 ## Follow-up verification
 
-The [1.0 draft notes](RELEASE_1.0.0.md) describe the behavior implemented on the integration branch. Use the [1.0.x observation forms](INSTALLER_ACCEPTANCE.md#candidate-observations) to record checks against the final installer set. Historical timings and CI results keep their original scope.
+The [1.0 draft notes](RELEASE_1.0.0.md) describe the behavior implemented on the integration branch. Use the [installed observation forms](INSTALLER_ACCEPTANCE.md#candidate-observations) to record checks against the final installer set. Historical timings and CI results keep their original scope.
 
 | Area | What to check next |
 | --- | --- |

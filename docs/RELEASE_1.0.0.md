@@ -39,4 +39,4 @@ When checking fetal sex, compare the [native output and desktop assessment](../t
 
 ## Qualification still open
 
-Before selecting the build for testing, complete the [candidate checklist](ROADMAP.md#select-the-build-for-testing). The [acceptance record](INSTALLER_ACCEPTANCE.md#candidate-observations) separates 15 installed desktop scenarios from the six module reviews. The final installer tests, performance comparisons on target machines and validation on representative data remain open.
+Before selecting the build for testing, complete the [candidate checklist](ROADMAP.md#select-the-build-for-testing). The [acceptance record](INSTALLER_ACCEPTANCE.md#candidate-observations) separates 15 desktop scenarios and seven mandatory upgrade routes from the six module reviews. The final installer tests, performance comparisons on target machines and validation on representative data remain open.

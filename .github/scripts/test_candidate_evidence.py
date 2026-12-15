@@ -1,4 +1,4 @@
-"""Synthetic 1.0.x records. Never populate a review from a historical acceptance."""
+"""Synthetic installed records. Never populate a review from a historical acceptance."""
 
 import copy
 import hashlib
@@ -15,6 +15,7 @@ import candidate_evidence as evidence
 import publish_windows_release as publisher
 import qualification_evidence as qualification
 import release_acceptance as acceptance
+import upgrade_snapshot
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +52,16 @@ def observation(record, check):
                    installed_commit=row["source_commit"])
         if row["package"] == "windows":
             row["observed_payload_sha256"] = row["payload_sha256"]
+        if check in evidence.UPGRADES:
+            forward = record["version"] == "1.0.0"
+            actual = dict(version=record["version"], source_commit=record["source_commit"],
+                          update_sha256=row.get("payload_sha256", row["package_sha256"]),
+                          state_sha256=digest("unchanged"))
+            companion = dict(actual, version="1.0.1" if forward else "1.0.0", source_commit="d" * 40,
+                             update_sha256=digest("other " + check))
+            before, after = (actual, companion) if forward else (companion, actual)
+            row["upgrade"].update(before=before, recovered=before.copy(), after=after, transport="staged",
+                                  checks=dict.fromkeys(evidence.UPGRADE_STEPS, True))
     else:
         row.update(reviewer="Fixture reviewer", reviewed_at=OBSERVED, protocol="Example protocol",
                    data_scope="Fixture cohort", criteria="Example criteria")
@@ -97,7 +108,7 @@ class CandidateEvidenceTests(unittest.TestCase):
     def test_pending_template_covers_first_launch_routes_and_preserves_no_claims(self):
         pending = self.pending
         self.assertEqual((pending["schema_version"], pending["decision"], pending["publication_channel"]),
-                         (8, "pending", None))
+                         (9, "pending", None))
         self.assertNotIn("macos_validation", pending)
         self.assertNotIn("deferred_desktop_scenarios", pending)
         cases = set(pending["desktop_validation"])
@@ -120,15 +131,70 @@ class CandidateEvidenceTests(unittest.TestCase):
         path = ROOT / ".github/release-acceptance/v0.9.100.json"
         old = json.loads(path.read_bytes())
         old.update(version="1.0.0", scope="research-use")
-        for schema in (1, 5, 6, 7, True, 8.0, 9):
-            with self.subTest(schema=schema), self.assertRaisesRegex(ValueError, "schema 8"):
+        for schema in (1, 5, 6, 7, 8, True, 9.0, 10):
+            with self.subTest(schema=schema), self.assertRaisesRegex(ValueError, "schema 9"):
                 validate(dict(old, schema_version=schema))
-        with self.assertRaisesRegex(ValueError, "schema 8"):
+        with self.assertRaisesRegex(ValueError, "schema 9"):
             acceptance.verify_baseline(old, lambda *args: self.fail("unexpected baseline read"))
         with self.assertRaises(ValueError):
             validate(dict(old, schema_version=8))
         with self.assertRaises(ValueError):
             validate(dict(self.review, version="0.9.100", scope="pre-1.0-research"))
+
+    def test_upgrades_are_mandatory_across_all_routes_and_publication_channels(self):
+        routes = set(evidence.UPGRADES)
+        self.assertEqual(routes, {"windows_10_zip_upgrade", "windows_11_zip_upgrade",
+                                  "windows_10_bootstrap_upgrade", "windows_11_bootstrap_upgrade",
+                                  "ubuntu_upgrade", "macos_arm64_upgrade", "macos_x86_64_upgrade"})
+        self.assertEqual(len(evidence.DESKTOP) - len(routes), 15)
+        for version, channel in (("1.0.0", "stable"), ("1.0.1", "testing"),
+                                 ("1.1.0", "stable"), ("2.0.0", "testing")):
+            valid = reviewed_candidate(installer_set(version), channel)
+            args = (valid["source_commit"], valid["build_run_id"])
+            publisher.require_publication_supported(version, valid, *args)
+            for name in routes:
+                for rows in ([{"status": "deferred", "reason": "No machine"}],
+                             [{"status": "not-performed"}], [], [{"status": "passed"}]):
+                    draft = copy.deepcopy(valid)
+                    draft["desktop_validation"][name] = rows
+                    with self.subTest(version=version, route=name, case=rows), self.assertRaises(ValueError):
+                        publisher.require_publication_supported(version, draft, *args)
+
+    def test_rejects_replayed_or_incomplete_transition_and_wrong_candidate_endpoint(self):
+        check = "windows_11_bootstrap_upgrade"
+        for version in ("1.0.0", "1.0.10"):
+            record = reviewed_candidate(installer_set(version))
+            actual = record["desktop_validation"][check][0]
+            self.assertEqual(actual["upgrade"]["before" if version == "1.0.0" else "after"]["update_sha256"],
+                             record["windows_payload_sha256"])
+            for phase, key, bad in [
+                ("before", "version", "0.9.100"), ("after", "version", "1.0.0"),
+                ("after", "version", "1.1.0rc1"), ("after", "source_commit", "z" * 40),
+                ("before", "source_commit", actual["upgrade"]["after"]["source_commit"]),
+                ("after", "update_sha256", actual["upgrade"]["before"]["update_sha256"]),
+                ("after", "state_sha256", digest("lost")), ("recovered", "state_sha256", digest("lost")),
+                ("before" if version == "1.0.0" else "after", "update_sha256", record["windows_installer_sha256"]),
+                *[("checks", key, bad) for key in evidence.UPGRADE_STEPS for bad in (False, None, 1)],
+            ]:
+                trial = copy.deepcopy(record)
+                data = trial["desktop_validation"][check][0]["upgrade"]
+                data[phase][key] = bad
+                if phase == "before":
+                    data["recovered"] = data["before"].copy()
+                with self.subTest(version=version, phase=phase, field=key, bad=bad), self.assertRaises(ValueError):
+                    validate(trial)
+
+    def test_early_upgrade_failure_is_recordable_but_never_a_pass(self):
+        name = "ubuntu_upgrade"
+        row = self.review["desktop_validation"][name][0]
+        row.update(status="failed", upgrade=evidence.form(self.review, name)["upgrade"])
+        summary = acceptance.check_observations(self.review, self.pending)
+        self.assertEqual(summary["desktop_validation"][name], ["failed"])
+        with self.assertRaisesRegex(ValueError, "Unresolved"):
+            validate(self.review)
+        row["status"] = "passed"
+        with self.assertRaises(ValueError):
+            validate(self.review)
 
     def test_no_implicit_deferral_or_invented_results(self):
         cases = self.review["desktop_validation"]
@@ -391,6 +457,54 @@ class LocalWorkflowTests(unittest.TestCase):
         self.invoke("--check-observations", target, "--output", target, success=False)
         self.assertEqual(target.read_bytes(), original)
 
+    def test_measure_upgrade_snapshots_and_attach_without_claiming_an_automatic_pass(self):
+        samples = {name: self.root / (name + "-private") for name in upgrade_snapshot.FILES}
+        for name, file in samples.items():
+            file.write_text(name)
+        paths = []
+        check = "windows_11_zip_upgrade"
+        manifest = self.root / "installer-manifest.json"
+        for phase in ("before", "recovered", "after"):
+            version, commit = ("1.0.1", "f" * 40) if phase == "after" else ("1.0.0", "a" * 40)
+            manifest.write_bytes(json.dumps(dict(version=version, source_commit=commit)).encode())
+            update = self.root / f"NewPat-{version}-Windows-complete.zip"
+            update.write_bytes(b"next" if phase == "after" else b"windows_zip")
+            output = self.root / f"{phase}.json"
+            args = [sys.executable, upgrade_snapshot.__file__, "--check", check, "--manifest", manifest,
+                    "--update", update, "--output", output]
+            for name, file in samples.items():
+                args.extend(["--" + name.replace("_", "-"), file])
+            subprocess.run(args, cwd=self.root, check=True, capture_output=True)
+            paths.append(output)
+            self.assertNotIn("private", output.read_text())
+        self.assertEqual(paths[0].read_bytes(), paths[1].read_bytes())
+        self.assertNotEqual(paths[0].read_bytes(), paths[2].read_bytes())
+        form, report = self.root / "form.json", self.root / "report.txt"
+        self.invoke("--form", CHECK, "--upgrade-snapshots", *paths, "--output", form, success=False)
+        self.invoke("--form", check, "--upgrade-snapshots", paths[0], paths[0], paths[2],
+                    "--output", form, success=False)
+        self.invoke("--form", check, "--upgrade-snapshots", *paths, "--output", form)
+        data = json.loads(form.read_bytes())
+        self.assertEqual(data["status"], "pending")
+        self.assertTrue(all(v is None for v in data["upgrade"]["checks"].values()))
+        filled = observation(acceptance.template(self.packages, 123), check)
+        del filled["report_sha256"]
+        for phase in ("before", "recovered", "after"):
+            filled["upgrade"][phase] = data["upgrade"][phase]
+        form.write_text(json.dumps(filled), encoding="utf-8")
+        report.write_text("synthetic report")
+        draft = self.root / "draft.json"
+        self.invoke("--attach", form, report, "--output", draft)
+        statuses = json.loads(self.invoke("--check-observations", draft).stdout)
+        self.assertEqual(statuses["desktop_validation"][check], ["passed"])
+        self.assertFalse(statuses["publication_authorized"])
+        samples["reference"].write_text("changed")
+        changed = upgrade_snapshot.snapshot(check, manifest, update, samples)
+        self.assertNotEqual(changed["state_sha256"], data["upgrade"]["after"]["state_sha256"])
+        for route in ("windows_11_bootstrap_upgrade", "macos_arm64_upgrade"):
+            with self.assertRaises(ValueError):
+                upgrade_snapshot.snapshot(route, manifest, update, samples)
+
 
 class CandidateHandoffTests(unittest.TestCase):
     def setUp(self):
@@ -505,7 +619,7 @@ class CandidateHandoffTests(unittest.TestCase):
             self.assertEqual(baseline.call_count, 2)
             science.assert_called_once()
         provenance = json.loads((output / "release-provenance.json").read_bytes())
-        self.assertEqual(provenance["acceptance_schema"], 8)
+        self.assertEqual(provenance["acceptance_schema"], 9)
         self.assertEqual(provenance["observations"], evidence.validate(record, final=True))
         self.assertEqual(provenance["scientific_analysis_report_sha256"], digest("downstream"))
         self.assertEqual(provenance["acceptance_sha256"], publisher.sha256(output / "desktop-acceptance.json"))
