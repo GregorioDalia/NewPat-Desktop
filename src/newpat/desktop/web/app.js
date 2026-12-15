@@ -1948,8 +1948,16 @@ async function navigate(view,{remember=true,keepRun=false}={}){
   }
  }catch(error){showError(error)}
 }
+async function savePreferenceValues(preferences,baseline){
+ const originalChannel=baseline.update_channel;
+ const saved=await rpc('preferences.save',{preferences,baseline});
+ // The service revokes offers on a change from the submitted baseline,
+ // even when a second session has already saved our pending channel.
+ if(saved.update_channel!==originalChannel)state.update=null;
+ return saved;
+}
 async function savePreferences(){
- const saved=await rpc('preferences.save',{preferences:state.preferences,baseline:state.baseline});
+ const saved=await savePreferenceValues(state.preferences,state.baseline);
  if(saved.runs_dir!==state.baseline.runs_dir){
   ++archiveListVersion;state.recentRuns=[];state.archiveListing=null;state.archivePage=0;
  }
@@ -1978,7 +1986,7 @@ async function persistProfile(name,remove=false){
  const requested={...baseline,parameter_profiles:profiles,default_profile:defaultProfile};
  // Persist the named profile independently from unsaved edits in Settings.
  try{
-  const saved=await rpc('preferences.save',{preferences:requested,baseline});
+  const saved=await savePreferenceValues(requested,baseline);
   const nextBaseline=clone(saved);
   for(const [key,value] of Object.entries(saved)){
    if(key==='parameter_profiles'||JSON.stringify(state.preferences[key])===JSON.stringify(baseline[key])){

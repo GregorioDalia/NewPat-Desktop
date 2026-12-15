@@ -136,7 +136,8 @@ def upgrade_session(page, tmp_path, monkeypatch, channel, version, count, platfo
                            ROOT / "compose.yaml")
     service = GuiService(layout, preferences_store=preferences, update_opener=network)
     service.ui_save({"language": language, "reduce_motion": True})
-    app = DesktopApplication(service=service, host=object())
+    host = SimpleNamespace(pick_files=Mock(return_value=[tmp_path / "sample.bam"]))
+    app = DesktopApplication(service=service, host=host)
     errors = []
 
     def local_only(route):
@@ -324,3 +325,58 @@ def test_gui_revokes_verified_download_and_obsolete_feed(page, upgrade_session, 
     check.wait_for()
     assert not install.count() and not download.count() and token not in service._update_offers
     blocked.assert_not_called()
+
+
+@pytest.mark.parametrize("channel,version,count", [("testing", "1.1.0", 300)])
+@pytest.mark.parametrize("platform", ["windows-zip-x86_64"])
+@pytest.mark.parametrize("language", ["en"])
+@pytest.mark.parametrize("save", ["settings", "profile"])
+def test_gui_discards_verified_offer_when_sessions_choose_same_channel(page, upgrade_session, save):
+    service, _, _ = upgrade_session
+    other = PreferencesStore(service.preferences_store.path)
+
+    def navigate(view):
+        page.locator(f'[data-action="navigate"][data-view="{view}"]').first.click()
+
+    def button(action):
+        return page.locator(f'[data-action="{action}"]').first
+
+    navigate("settings")
+    page.locator("#update-channel").select_option("stable")
+    button("save-preferences").click()
+    page.wait_for_function("() => window.NewPatApp.state.baseline.update_channel === 'stable'")
+
+    # Our edit is still pending when the other session saves the same channel.
+    page.locator("#update-channel").select_option("testing")
+    other.save(Preferences(update_channel="testing"))
+    navigate("environment")
+    button("check-updates").click()
+    button("download-update").click()
+    button("install-update").wait_for()
+    token = page.evaluate("window.NewPatApp.state.update.offer_id")
+    assert token in service._downloads
+
+    if save == "settings":
+        navigate("settings")
+        button("save-preferences").click()
+        page.wait_for_function("() => window.NewPatApp.state.baseline.update_channel === 'testing'")
+    else:
+        navigate("new")
+        page.locator("#experiment-name").fill("Demo")
+        button("add-samples").click()
+        page.locator('[data-sample="0"]').wait_for()
+        page.locator("#wizard-step-2").click()
+        button("new-profile").click()
+        page.locator("#profile-name").fill("Example")
+        button("save-profile").click()
+        page.wait_for_function("() => window.NewPatApp.state.profileChoice === 'Example'")
+
+    navigate("environment")
+    button("check-updates").wait_for()
+    assert token not in service._downloads and token not in service._update_offers
+    assert not button("install-update").count() and not button("download-update").count()
+    assert page.evaluate("window.NewPatApp.state.preferences.update_channel") == "testing"
+    button("check-updates").click()
+    button("download-update").click()
+    button("install-update").wait_for()
+    assert page.evaluate("window.NewPatApp.state.update.offer_id") != token
