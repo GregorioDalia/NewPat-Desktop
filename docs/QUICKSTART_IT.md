@@ -81,6 +81,8 @@ Il filtro sulle letture Other è indipendente dalla verifica delle frequenze. Ne
 
 Puoi sostituire i singoli file. Se cambi il pannello di calling con uno tuo, scegli anche le frequenze corrispondenti. I file personalizzati restano selezionati quando cambi assembly o cutoff. Verificane la compatibilità oppure scegli **Usa il file predefinito** per ripristinare il singolo file.
 
+Se riusi conteggi importati, verifica in **Riepilogo** quale pannello verrà applicato al CPI. Se la lista precedente suggerisce un assembly diverso, controlla il riferimento con cui sono stati prodotti i conteggi. Il nome della lista da solo non basta per determinarlo.
+
 ### Contaminazione da tabelle e interpretazione del CPI
 
 Per **Contaminazione**, scegli il pannello dei siti e controlla che ogni tabella riporti le coordinate, gli alleli `REF` e `ALT` e i conteggi `N_REF`, `N_ALT` e `N_Other`. Se manca una colonna, NewPat indica il file e la colonna da recuperare. Usa la tabella completa prodotta dal programma di calling. Il pannello serve a selezionare i siti.
@@ -110,7 +112,7 @@ La frazione fetale autosomica minima è **0,5% per DNP** e **2% per SNP**. Puoi 
 
 Se la percentuale non è calcolabile o un minimo non è raggiunto, nel riepilogo e nel PDF trovi **Non valutabile** con le motivazioni. Se tutti i requisiti sono soddisfatti, l’esito dipende dai rapporti A, B e C. Con rapporti mancanti o discordanti l’esito è **Indeterminato**. Le soglie della stima del sesso non modificano il CPI prenatale.
 
-Per confrontare i rapporti con le soglie, NewPat usa i totali delle letture e il numero di siti del riepilogo verificato. Per esempio, un rapporto esattamente pari a 1/10 soddisfa il limite massimo di 0,1. Nei casi al limite, gli arrotondamenti delle medie o dei rapporti salvati possono incidere sul confronto. Se, superati i minimi, la stima differisce dalla classificazione DNP dello script R, il riepilogo e i due referti indicano anche l’esito originale. I file prodotti da R restano invariati.
+Per confrontare i rapporti con le soglie, NewPat usa i totali delle letture e il numero di siti del riepilogo verificato. Per esempio, un rapporto esattamente pari a 1/10 soddisfa il limite massimo di 0,1. Il simbolo ≈ indica un valore approssimato. Se l’arrotondamento può cambiare il confronto con una soglia, nel riepilogo e nel PDF trovi la frazione esatta e il confronto. Se, superati i minimi, la stima differisce dalla classificazione DNP dello script R, il riepilogo e i due referti indicano anche l’esito originale. I file prodotti da R restano invariati.
 
 **Come leggere i due esempi materni.** Nei [file di riferimento](../tests/fixtures/fetal_sex/README.md), il motore R riporta `F` per `Female_fetus` e `M` per `Male_fetus`. Avviando nuove analisi nella 1.0 con i parametri iniziali, il desktop e il PDF riportano **Non valutabile** per entrambi. La frazione fetale autosomica del 4% supera il minimo DNP, ma restano solo 16 siti informativi sugli autosomi e rispettivamente 6 e 4 su X. I minimi richiesti sono 30 e 10. I file originali conservano i risultati del motore.
 
@@ -118,7 +120,7 @@ Per confrontare i rapporti con le soglie, NewPat usa i totali delle letture e il
 
 Se stai impostando un esperimento con calling e analisi successive, in **Riepilogo** puoi attivare **Rivedi i loci dopo il calling**. NewPat verifica l’intero piano e salva i conteggi. Puoi chiudere il programma e riaprirlo in seguito. Senza questa opzione le analisi proseguono automaticamente.
 
-1. Per riprendere dall’archivio scegli **Rivedi i loci e prosegui**. Ritrovi le famiglie e le impostazioni del primo esperimento. Per riusare i risultati di un altro esperimento scegli **Nuova analisi dalle tabelle di calling**. Seleziona l’analisi e assegna i campioni ai rispettivi ruoli.
+1. Per riprendere dall’archivio scegli **Rivedi i loci e prosegui**. Ritrovi le famiglie e le impostazioni del primo esperimento. Per riusare i risultati di un altro esperimento scegli **Nuova analisi dalle tabelle di calling**. Seleziona l’analisi e assegna i campioni ai rispettivi ruoli. NewPat riusa le tabelle registrate per ogni passaggio e campione. Eventuali copie aggiunte alla cartella dei risultati restano escluse. Se hai tre tabelle materne separate, puoi condividere quella degli autosomi con un’altra analisi mantenendo separate X e Y.
 2. In **Riepilogo → Scegli tabella e analisi**, seleziona i loci da escludere. Per un CPI verifica la coppia o il trio. **Applica a questa famiglia** esclude i siti da ogni tabella partecipante che li contiene, compreso il cfDNA materno per la frazione fetale.
 3. Per Contaminazione e Sesso fetale usa **Applica selezione**. L’esclusione vale per la tabella e il calcolo scelti. Se manca una regione o escludi tutti i suoi loci, correggi la selezione oppure scegli **Prosegui con le altre analisi senza il sesso fetale** quando ci sono altre analisi.
 4. Puoi aggiungere una motivazione per ogni esclusione. Se un campione partecipa ad altri calcoli, **Riutilizza le esclusioni dello stesso campione** permette di copiare una selezione nella stessa bozza a parità di marcatore e contenuto della tabella. Verifica e conferma i siti per il nuovo calcolo.
@@ -144,6 +146,8 @@ Per un backup conserva la cartella completa dell’esperimento, la cartella dati
 | Esperimento **Interrotto** | Controlla i passaggi completati. **Rimuovi dalla lista** conserva i file sul disco. Per riaprire la cartella scegli **Esperimenti e risultati → Apri risultati esistenti** e indica la cartella che contiene `run.json`. |
 | Risultati importati non accessibili | Controlla il disco, la cartella e i permessi di lettura. Riapri l’archivio quando i file sono di nuovo disponibili. |
 | Verifica di integrità fallita | Controlla il file indicato e la cartella dati attiva. Le azioni per riutilizzare i conteggi e generare il PDF possono mancare. Riapri la copia originale verificata oppure ripeti l’analisi dagli ingressi originali. |
+| Interruzione non riuscita alla chiusura | Controlla **Attività** e riprova a interrompere l’analisi prima di chiudere. |
+| Pacchetto di aggiornamento mancante o modificato | Scarica di nuovo il pacchetto. Se il canale è cambiato in un’altra sessione, verifica la scelta in **Preferenze** e ripeti la ricerca. |
 | Controllo degli aggiornamenti incompleto | Apri **Dettagli tecnici**. NewPat esamina tutte le pagine delle release. Se il controllo scade, le pagine si sovrappongono o GitHub limita le richieste, riprova più tardi con **Controlla aggiornamenti**. |
 
 [Guida completa al desktop](GUI.md) · [Installazione Windows](WINDOWS_INSTALLER.md) · [Installazione macOS](MACOS_INSTALLER.md) · [Installazione Ubuntu](LINUX_INSTALLER.md)

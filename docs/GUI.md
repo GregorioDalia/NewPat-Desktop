@@ -42,7 +42,7 @@ In **Input files**, open **Bundled panels**. A named reference fixes the assembl
 | 0.5 | 759 | 54 | 14 | 41 |
 | 0.8 | 602 | 46 | 8 | 38 |
 
-These counts apply separately to each assembly. The cutoff selects an autosomal list. Changing it leaves X and Y unchanged. For imported tables, the selected list also fills the relevant panel fields for Contamination and CPI. Confirm that the coordinates in your tables use the same assembly.
+These counts apply separately to each assembly. The cutoff selects an autosomal list. Changing it leaves X and Y unchanged. For imported tables, the selected list also fills the relevant panel fields for Contamination and CPI. Confirm that the coordinates in your tables use the same assembly. When reusing imported counts, check the selected panel in **Review**. A previous list can suggest a different assembly. Its name alone cannot establish the reference used to produce the counts. Check the original source before proceeding.
 
 For CPI, NewPat pairs the selected list with its frequency table. In **Analysis** or **Review**, choose **Review DNP frequencies** for a bundled or custom table. Rows with any difference from one, including rounding differences, appear in red. Each row gives the two original frequencies, their sum, the signed difference `REF + ALT − 1` and an explanation. Select **Sum above 1** to check those rows first. The filter **Absolute difference > 0.000001** reproduces the count in the preset warning.
 
@@ -64,7 +64,7 @@ If you already have counts, choose **Calling tables** under **Input files**. Add
 
 Check the minimum autosomal fetal fraction for each marker type in **Parameters**. The defaults are 0.5% for DNP and 2% for SNP. For each informative autosomal site, the desktop calculates `200 × fetal_reads / (N_REF + N_ALT)` and takes the median of those percentages. Equality meets the minimum. The mean read count per site, `MFF_A`, still supplies the denominator for ratios A and B. These minima apply only to fetal sex.
 
-The desktop and both reports compare ratios A, B and C to the saved limits using the read totals and site counts in the verified summary. For example, an exact ratio of 1/10 meets a maximum of 0.1. R can round the means during division or shorten the ratios when writing the table. If the desktop assessment differs from the native DNP classification after the minimum checks pass, the explanation identifies the original R result. The source files remain unchanged.
+The desktop and both reports compare ratios A, B and C to the saved limits using the read totals and site counts in the verified summary. For example, an exact ratio of 1/10 meets a maximum of 0.1. R can round the means during division or shorten the ratios when writing the table. The desktop and PDF mark approximations with ≈. If rounding would change the comparison with a threshold, they show the exact fraction and the comparison. If the desktop assessment differs from the native DNP classification after the minimum checks pass, the explanation identifies the original R result. The source files remain unchanged.
 
 If a panel or table is missing, complete the selection or choose **Continue other analyses without fetal sex** when other analyses are selected. No missing region is interpreted as zero coverage. The fetal sex assessment does not change prenatal CPI.
 
@@ -110,7 +110,7 @@ As new results arrive, NewPat keeps the selected sample or family in view, even 
 
 For a new experiment with calling and at least one subsequent analysis, select **Review loci after calling** in **Review**. By default the analyses run automatically. With the option selected, NewPat checks the full plan, runs the callers and saves the counts. You can close the application. Open the completed calling experiment in the archive and choose **Review loci and continue**. Check the original family assignments and settings. The second experiment uses the saved tables and requires no new calling. Keep those tables and the other inputs for the selected analyses available. Both ways of reopening the counts retain the original assembly when known. A different assembly or a change to the original sample identifiers requires a new experiment. When choosing Fetal Sex after a pause, the desktop restores the maternal autosomal, X and Y tables.
 
-For an existing run without a pause, open the completed experiment and select **New analysis from calling tables**. Choose prenatal CPI, postnatal CPI, Contamination or Fetal Sex. Assign the required samples and family roles. In **Review**, select **Choose a table and analysis**, then tick the SNPs or DNPs to exclude. You can also start a new experiment with existing count tables.
+For an existing run without a pause, open the completed experiment and select **New analysis from calling tables**. Choose prenatal CPI, postnatal CPI, Contamination or Fetal Sex. NewPat uses the recorded tables for each sample and step. Extra copies in the results folder cannot replace them. With three separate maternal tables, you can share the verified autosomal table with another analysis while keeping X and Y separate. Assign the required samples and family roles. In **Review**, select **Choose a table and analysis**, then tick the SNPs or DNPs to exclude. You can also start a new experiment with existing count tables.
 
 For a CPI, select the pair or trio and confirm **Apply to this family**. Other families keep their own selections, even if they share a parent. NewPat excludes the selected sites from every participating count table that contains them, including the maternal counts used to estimate fetal fraction. For Contamination or Fetal Sex, choose **Apply selection** to filter the chosen input table for that calculation. Add an optional reason for each exclusion. **Reuse exclusions for this sample** copies a selection only when you choose to do so for the same sample, marker and table contents in this draft. Check the exclusions in the review screen before starting. The short PDF counts each excluded locus once per result. The detailed PDF includes the analysis, family or sample, marker type, coordinates and any reason. NewPat preserves the original tables. To audit a completed selection, open **Settings used** and check the [saved counts and coordinates](RUNS.md#manual-exclusions). A new experiment starts with all loci included. If a selection removes every locus from a required fetal-sex region, NewPat identifies the empty region. Revise the selection or continue the other analyses without this step.
 
@@ -133,6 +133,8 @@ Open **Settings used → Resources by phase** in a saved experiment to see the r
 Use **Open existing results** to add an existing run folder to the archive. NewPat records its location. **Remove from list** hides the entry and leaves its files on disk. You can register that folder again.
 
 If NewPat cannot read an imported experiment, you can still open the other entries. Check the drive and the folder permissions, then reopen the archive. If `run.json` is missing, you can remove the reference. If access is denied, NewPat keeps the reference so you can recover it when access returns.
+
+Once NewPat accepts a request to close, a pending file check cannot start a new analysis. If a stop request fails, check **Activity** and retry before closing.
 
 If NewPat closes during calculation, reopen the application and check the run status. **Needs verification** means NewPat cannot determine whether the underlying process is still active. Wait for confirmation before relaunching or removing the entry. Completed output from one step may be available while the overall experiment is still incomplete. The [run guide](RUNS.md) explains how to inspect the runtime.
 
@@ -211,6 +213,8 @@ The whole-genome overview shows the chromosomes. Use **Zoom in** on a covered re
 Select **Check environment** to run a fresh check. The previous result clears while the check runs. If the check fails, NewPat shows guidance in the selected language and retains the technical details. After changing the virtual machine settings, run the check again.
 
 **Check for updates** checks the selected channel separately. A newer release may lack a package for your system or installation method. NewPat then looks for another compatible release newer than your installed version. If none is available, it reports that the channel has no compatible update.
+
+If the downloaded file has changed or is missing, download it again. If the update channel changed in another session, check the current channel in Preferences and search again.
 
 NewPat scans all release pages before comparing compatible versions. If a page is too large it retries with fewer entries, keeping the original time limit. If the check times out, pages overlap or the client cannot verify a manifest, availability remains unknown. Retry the check later.
 
