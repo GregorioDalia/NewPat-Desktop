@@ -142,6 +142,6 @@ Per un backup conserva la cartella completa dell’esperimento, la cartella dati
 | Esperimento **Interrotto** | Controlla i passaggi completati. **Rimuovi dalla lista** conserva i file sul disco. Per riaprire la cartella scegli **Esperimenti e risultati → Apri risultati esistenti** e indica la cartella che contiene `run.json`. |
 | Risultati importati non accessibili | Controlla il disco, la cartella e i permessi di lettura. Riapri l’archivio quando i file sono di nuovo disponibili. |
 | Verifica di integrità fallita | Controlla il file indicato e la cartella dati attiva. Le azioni per riutilizzare i conteggi e generare il PDF possono mancare. Riapri la copia originale verificata oppure ripeti l’analisi dagli ingressi originali. |
-| Controllo degli aggiornamenti incompleto | Apri **Dettagli tecnici**. Se GitHub limita le richieste, riprova più tardi con **Controlla aggiornamenti**. |
+| Controllo degli aggiornamenti incompleto | Apri **Dettagli tecnici**. NewPat esamina tutte le pagine delle release. Se il controllo scade, le pagine si sovrappongono o GitHub limita le richieste, riprova più tardi con **Controlla aggiornamenti**. |
 
 [Guida completa al desktop](GUI.md) · [Installazione Windows](WINDOWS_INSTALLER.md) · [Installazione macOS](MACOS_INSTALLER.md) · [Installazione Ubuntu](LINUX_INSTALLER.md)

@@ -17,7 +17,7 @@ import stat
 import sys
 import tempfile
 import time
-from typing import Callable
+from typing import Callable, Iterator
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -48,6 +48,10 @@ class UpdateError(NewPatError):
     def __init__(self, message: str, *, status: str = "invalid_metadata"):
         super().__init__(message)
         self.status = status
+
+
+class _MetadataTooLarge(UpdateError):
+    """Only a release list can be retried in smaller pages."""
 
 
 def version_key(version: str) -> tuple[int, int, int, int, int]:
@@ -202,7 +206,7 @@ class UpdateClient:
     """Public GitHub reads only; no account, telemetry or scientific inputs are sent."""
 
     def __init__(self, *, opener=None, timeout: float = 5.0, check_budget: float = 15.0,
-                 max_pages: int = 3, max_manifests: int = 10, clock: Callable[[], float] = time.monotonic):
+                 max_pages: int | None = None, max_manifests: int = 10, clock: Callable[[], float] = time.monotonic):
         self._open = opener or build_opener(_SafeRedirectHandler()).open
         self.timeout, self.check_budget = timeout, check_budget
         self.max_pages, self.max_manifests, self.clock = max_pages, max_manifests, clock
@@ -251,9 +255,9 @@ class UpdateClient:
                         break
                     chunks.append(chunk)
                     size += len(chunk)
-                    _required(size <= limit, "Metadati di aggiornamento troppo grandi.")
+                    if size > limit:
+                        raise _MetadataTooLarge("Metadati di aggiornamento troppo grandi.")
                 content = b"".join(chunks)
-            _required(len(content) <= limit, "Metadati di aggiornamento troppo grandi.")
             if self.clock() > deadline:
                 raise UpdateError("Controllo aggiornamenti incompleto: tempo disponibile esaurito.", status="incomplete")
             return json.loads(content.decode("utf-8"), object_pairs_hook=_unique_object)
@@ -272,15 +276,34 @@ class UpdateClient:
                   "Identità della repository GitHub ufficiale non verificata.")
         return info["full_name"]
 
-    def _releases(self, api: str, deadline: float) -> list[dict]:
-        releases = []
-        for page in range(1, self.max_pages + 1):
-            batch = self._json(f"{api}/releases?per_page=100&page={page}", deadline=deadline)
-            _required(isinstance(batch, list) and len(batch) <= 100 and all(isinstance(item, dict) for item in batch),
+    def _releases(self, api: str, deadline: float) -> Iterator[dict]:
+        # GitHub orders by publication history, not by numeric version. Exhaust
+        # the catalogue under the original time budget before offering anything.
+        offset = requests = 0
+        per_page = 100
+        previous_ids = set()
+        while self.max_pages is None or requests < self.max_pages:
+            page = offset // per_page + 1
+            requests += 1
+            try:
+                batch = self._json(f"{api}/releases?per_page={per_page}&page={page}", deadline=deadline)
+            except _MetadataTooLarge:
+                # Asset-heavy releases can exceed the JSON bound. Use divisors
+                # so the first unread item is still at the same absolute offset.
+                if per_page == 1:
+                    raise
+                per_page = {100: 50, 50: 25, 25: 5, 5: 1}[per_page]
+                continue
+            _required(isinstance(batch, list) and len(batch) <= per_page and all(isinstance(item, dict) for item in batch),
                       "Elenco delle release non valido.")
-            releases.extend(batch)
-            if len(batch) < 100:
-                return releases
+            ids = {item["id"] for item in batch if type(item.get("id")) is int}
+            if previous_ids.intersection(ids):
+                raise UpdateError("Controllo aggiornamenti incompleto: elenco delle release cambiato.", status="incomplete")
+            previous_ids = ids
+            yield from batch
+            if len(batch) < per_page:
+                return
+            offset += per_page
         raise UpdateError("Controllo aggiornamenti incompleto: elenco delle release troppo esteso.", status="incomplete")
 
     def _verify_source(self, api: str, tag: str, source: str, deadline: float) -> None:
@@ -386,7 +409,12 @@ class UpdateClient:
                 had_managed_release = True
                 if key > current:
                     candidates.append((key, tag[1:], release))
-            candidates.sort(key=lambda item: item[0], reverse=True)
+                    # Keep one extra entry to distinguish an exhausted search
+                    # from a manifest budget exceeded, even in a long catalogue.
+                    candidates.sort(key=lambda item: item[0], reverse=True)
+                    del candidates[self.max_manifests + 1:]
+            if self.clock() > deadline:
+                raise UpdateError("Controllo aggiornamenti incompleto: tempo disponibile esaurito.", status="incomplete")
             for index, (_, version, release) in enumerate(candidates):
                 if index >= self.max_manifests:
                     raise UpdateError("Controllo aggiornamenti incompleto: troppe release da verificare.", status="incomplete")

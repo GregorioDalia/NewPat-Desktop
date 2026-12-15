@@ -348,7 +348,56 @@ class UpdateDiscoveryTests(unittest.TestCase):
         release, _ = release_fixture()
         for page in range(1, 4):
             self.network.add_json(f"{API}/releases?per_page=100&page={page}", [release] * 100)
-        self.assertEqual(self.check().status, "incomplete")
+        capped = UpdateClient(opener=self.network, max_pages=3)
+        self.assertEqual(capped.check("0.6.0", "testing", "windows-x86_64").status, "incomplete")
+
+    def test_discovery_reads_past_three_pages_even_if_the_highest_version_is_last(self):
+        for count in (299, 300, 301, 1001):
+            for channel in ("stable", "testing"):
+                with self.subTest(count=count, channel=channel):
+                    self.network.calls.clear()
+                    latest = release_fixture("2.0.0")
+                    self.install(latest)
+                    items = [release_fixture(f"1.0.{i}")[0] for i in range(count - 1)] + [latest[0]]
+                    for offset in range(0, count + 1, 100):
+                        self.network.add_json(f"{API}/releases?per_page=100&page={offset // 100 + 1}",
+                                              items[offset:offset + 100])
+                    result = self.check(channel=channel, current="1.0.0")
+                    self.assertEqual(result.status, "available")
+                    self.assertEqual(result.offer.version, "2.0.0")
+                    self.assertEqual(sum("/releases?" in url for url, _ in self.network.calls), count // 100 + 1)
+
+    def test_large_release_page_retries_at_the_first_unread_item(self):
+        latest = release_fixture("1.1.0")
+        self.install(latest)
+        self.network.add_json(f"{API}/releases?per_page=100&page=1", [{"id": n} for n in range(100)])
+        self.network.routes[f"{API}/releases?per_page=100&page=2"] = b" " * (2 * 1024**2 + 1)
+        self.network.add_json(f"{API}/releases?per_page=50&page=3", [latest[0]])
+        self.assertEqual(self.check(current="1.0.0").offer.version, "1.1.0")
+
+    def test_catalogue_changed_or_unavailable_on_page_four_never_offers_partial_results(self):
+        self.install(release_fixture("1.0.1"))
+        for page in range(1, 4):
+            items = [{"id": page * 100 + i} for i in range(100)]
+            if page == 1:
+                items[0] = release_fixture("1.0.1")[0]
+            self.network.add_json(f"{API}/releases?per_page=100&page={page}", items)
+        last = f"{API}/releases?per_page=100&page=4"
+        for response, status in ((b'[{"id":399}]', "incomplete"), (b"[false]", "invalid_metadata"),
+                                 (URLError("offline"), "offline"),
+                                 (HTTPError(last, 429, "retry", {}, None), "rate_limited")):
+            with self.subTest(status=status):
+                self.network.routes[last] = response
+                result = self.check(current="1.0.0")
+                self.assertEqual(result.status, status)
+                self.assertIsNone(result.offer)
+
+    def test_manifest_limit_still_distinguishes_incomplete_from_no_eligible_package(self):
+        self.install(*(release_fixture(f"1.0.{i}", platform="linux-x86_64") for i in range(1, 13)))
+        result = self.check(current="1.0.0", platform="windows-x86_64")
+        self.assertEqual(result.status, "incomplete")
+        self.assertEqual(sum(url.endswith("update-manifest.json") for url, _ in self.network.calls), 10)
+        self.assertIsNone(result.offer)
 
     def test_malformed_json_duplicate_keys_and_oversized_payload_are_rejected(self):
         self.install(release_fixture())

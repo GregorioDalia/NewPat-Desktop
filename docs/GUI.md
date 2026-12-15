@@ -210,7 +210,7 @@ Select **Check environment** to run a fresh check. The previous result clears wh
 
 **Check for updates** checks the selected channel separately. A newer release may lack a package for your system or installation method. NewPat then looks for another compatible release newer than your installed version. If none is available, it reports that the channel has no compatible update.
 
-If NewPat cannot verify an update manifest or requires a newer updater, it stops the check. An incomplete check leaves availability unknown.
+NewPat scans all release pages before comparing compatible versions. If a page is too large it retries with fewer entries, keeping the original time limit. If the check times out, pages overlap or the client cannot verify a manifest, availability remains unknown. Retry the check later.
 
 If the request fails, expand **Technical details**. Check your connection if GitHub is unreachable. If GitHub limits requests, try again later. [Installation and updates](DISTRIBUTION.md#operation-and-updates)
 
