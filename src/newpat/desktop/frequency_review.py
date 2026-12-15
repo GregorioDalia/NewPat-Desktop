@@ -1,18 +1,15 @@
 """Read-only, paginated checks of the selected DNP population frequencies."""
 from __future__ import annotations
 
-import csv
-from decimal import Decimal, DecimalException, Inexact, localcontext
 import hashlib
 from pathlib import Path
 
 from newpat.errors import ValidationError
 from newpat.experiments.tracking import input_stat_snapshot
-from newpat_scientific.files import POPFREQ_COLUMNS, require_population_frequencies, table_rows
+from newpat_scientific.files import population_frequency_rows
 
 
 _PAGE_SIZE = 50
-_TOLERANCE = Decimal("0.000001")
 
 
 def _selected_table(draft, language):
@@ -35,36 +32,19 @@ def _selected_table(draft, language):
 
 
 def _scan(path, language, mode, offset):
-    # Keep the same input checks as the analysis. Its tolerance-based warnings
-    # alone cannot identify rows affected by rounding of the source frequencies.
-    require_population_frequencies(path, "DNP", language=language)
     counts = dict(all=0, different=0, above=0, outside=0)
     rows = []
-    context = "Invalid population frequencies" if language == "en" else "Frequenze di popolazione non compatibili"
-    with localcontext() as ctx:
-        # Keep every decimal place, including scientific notation. Bound work
-        # on extreme exponents and fail visibly rather than rounding a result.
-        ctx.traps[Inexact] = True
-        for line, row in table_rows(path, POPFREQ_COLUMNS, context, language=language):
-            ref, alt = row["Ref_f.pop"], row["Alt_f.pop"]
-            try:
-                a, b = Decimal(ref.replace(",", ".")), Decimal(alt.replace(",", "."))
-                places = -min(a.as_tuple().exponent, b.as_tuple().exponent)
-                ctx.prec = max(28, min(places + 1, csv.field_size_limit() + 1))
-                total = a + b
-                delta = total - 1
-            except DecimalException as exc:
-                raise ValidationError(f"{path.name}: row {line}, cannot represent the exact difference."
-                                      if language == "en" else
-                                      f"{path.name}: riga {line}, impossibile rappresentare lo scarto esatto.") from exc
-            flags = {"all": True, "different": delta != 0, "above": delta > 0, "outside": abs(delta) > _TOLERANCE}
-            if flags[mode] and offset <= counts[mode] < offset + _PAGE_SIZE:
-                rows.append({"line": line, "chr": row["chr"], "pos1": row["pos1"], "pos2": row["pos2"],
-                             "ref": ref, "alt": alt, "sum": format(total, "f"),
-                             "delta": format(delta, "+f") if delta else "0",
-                             "direction": "above" if delta > 0 else "below" if delta < 0 else "equal"})
-            for key, matched in flags.items():
-                counts[key] += matched
+    for entry in population_frequency_rows(path, "DNP", language=language):
+        row, delta = entry.fields, entry.delta
+        flags = {"all": True, "different": delta != 0, "above": delta > 0,
+                 "outside": entry.outside_tolerance}
+        if flags[mode] and offset <= counts[mode] < offset + _PAGE_SIZE:
+            rows.append({"line": entry.number, "chr": row["chr"], "pos1": row["pos1"], "pos2": row["pos2"],
+                         "ref": row["Ref_f.pop"], "alt": row["Alt_f.pop"], "sum": format(entry.total, "f"),
+                         "delta": format(delta, "+f") if delta else "0",
+                         "direction": "above" if delta > 0 else "below" if delta < 0 else "equal"})
+        for key, matched in flags.items():
+            counts[key] += matched
     return {"name": path.name, "counts": counts, "rows": rows, "mode": mode, "offset": offset, "limit": _PAGE_SIZE}
 
 

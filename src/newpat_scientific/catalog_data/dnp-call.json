@@ -953,10 +953,10 @@
           {
             "path": "src/newpat_scientific/files.py",
             "source_lines": [
-              23,
-              60
+              24,
+              61
             ],
-            "sha256": "a8cd11bd54cbcfb6b89bc52bcd894e3472b3b5cdc6b1ba2a7a13403e70b99edd"
+            "sha256": "9567f7a1ee82e296d698de1bf8299bca30784b6521edd9a5f50c2b9962e1dc83"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1132,10 +1132,10 @@
       "evidence": {
         "path": "src/newpat_scientific/files.py",
         "source_lines": [
-          300,
-          316
+          341,
+          357
         ],
-        "sha256": "a8cd11bd54cbcfb6b89bc52bcd894e3472b3b5cdc6b1ba2a7a13403e70b99edd"
+        "sha256": "9567f7a1ee82e296d698de1bf8299bca30784b6521edd9a5f50c2b9962e1dc83"
       }
     },
     {

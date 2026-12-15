@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import csv
 from contextlib import contextmanager
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException, Inexact, InvalidOperation, localcontext
 import hashlib
 import json
 import math
 from pathlib import Path
 import re
 import shlex
+from typing import NamedTuple
 
 from newpat_scientific.chromosomes import prefix_alias
 from newpat_scientific.errors import ValidationError
@@ -17,7 +18,7 @@ from newpat_scientific.errors import ValidationError
 _ALLELIC_COUNTS = {"REF", "ALT", "N_REF", "N_ALT", "N_Other"}
 CONTAMINATION_COLUMNS = {"chr", "pos1", "pos2"} | _ALLELIC_COUNTS
 DNP_OUTPUT_COLUMNS = CONTAMINATION_COLUMNS | {"total_count"}
-POPFREQ_COLUMNS = {"chr", "pos1", "pos2", "Ref_f.pop", "Alt_f.pop"}
+_FREQUENCY_TOLERANCE = Decimal("0.000001")
 
 
 def alignment_suffix(path: Path) -> str:
@@ -248,10 +249,39 @@ def require_dnp_input(path: Path) -> list[dict]:
     return _counts(path, cpi=True, marker_type="DNP")
 
 
-def require_population_frequencies(path: Path, marker_type: str | None = None, *,
-                                   contigs: set[str] | None = None, language: str = "it") -> list[dict]:
+class FrequencyRow(NamedTuple):
+    number: int
+    fields: dict[str, str]
+    total: Decimal
+    delta: Decimal
+    warnings: list[dict]
+
+    @property
+    def outside_tolerance(self) -> bool:
+        # abs(Decimal) can silently round to the caller's context precision.
+        return self.delta.copy_abs() > _FREQUENCY_TOLERANCE
+
+
+def _frequency_difference(ref: Decimal, alt: Decimal, path: Path, number: int, language: str):
+    # Both inputs are in (0, 1]. Keep all supplied decimal places and one
+    # integer digit. Bound expansion of exponents and never silently round.
+    with localcontext() as ctx:
+        ctx.traps[Inexact] = True
+        places = -min(ref.as_tuple().exponent, alt.as_tuple().exponent)
+        ctx.prec = max(28, min(places + 1, csv.field_size_limit() + 1))
+        try:
+            total = ref + alt
+            return total, total - 1
+        except DecimalException as exc:
+            raise ValidationError(f"{path.name}: row {number}, cannot represent the exact difference."
+                                  if language == "en" else
+                                  f"{path.name}: riga {number}, impossibile rappresentare lo scarto esatto.") from exc
+
+
+def population_frequency_rows(path: Path, marker_type: str | None = None, *,
+                              contigs: set[str] | None = None, language: str = "it"):
+    """Stream validated source decimals for both the engine and desktop review."""
     seen = set()
-    warnings = []
     detected = detect_marker_type(path, language=language)
     if marker_type is not None and detected != marker_type:
         raise ValidationError(f"{path.name}: {detected} frequencies are incompatible with {marker_type}."
@@ -269,31 +299,42 @@ def require_population_frequencies(path: Path, marker_type: str | None = None, *
                                   if language == "en" else
                                   f"{path.name}: riga {number}, coordinate duplicate nelle frequenze: {key}.")
         seen.add(identity)
+        warnings = []
         values = []
         for column in ("Ref_f.pop", "Alt_f.pop"):
             try:
                 # This decimal-comma mode is part of the native CPI interface.
                 token = row[column].replace(",", ".")
-                value = float(token)
-                if value == 0 and Decimal(token) > 0:
+                value = Decimal(token)
+                if not value.is_finite() or not 0 < value <= 1:
+                    raise ValueError
+                # Only this diagnostic concerns the numeric range of the R input.
+                if float(token) == 0:
                     warning = _warning(path, number, "input.frequency_below_numeric_range",
                                        f"{key}: {column}={row[column]} is a positive frequency below the numeric range. "
                                        "CPI contributions requiring this frequency are excluded.")
                     warnings.append({**warning, "column": column, "value": row[column]})
-                elif not math.isfinite(value) or not 0 < value <= 1:
-                    raise ValueError
             except (ValueError, InvalidOperation) as exc:
                 raise ValidationError(
                     f"{path.name}: row {number}, {column} must be finite, greater than 0 and at most 1."
                     if language == "en" else
                     f"{path.name}: riga {number}, {column} deve essere finita tra 0 e 1.") from exc
             values.append(value)
-        if not math.isclose(sum(values), 1.0, rel_tol=0, abs_tol=1e-6):
-            warnings.append(_warning(path, number, "input.frequency_sum",
-                "REF and ALT frequencies do not sum to one; their interpretation requires domain review."))
+        total, delta = _frequency_difference(*values, path, number, language)
+        yield FrequencyRow(number, row, total, delta, warnings)
     if not seen:
         raise ValidationError(f"Population frequencies contain no loci: {path.name}" if language == "en" else
                               f"Frequenze di popolazione senza loci: {path.name}")
+
+
+def require_population_frequencies(path: Path, marker_type: str | None = None, *,
+                                   contigs: set[str] | None = None, language: str = "it") -> list[dict]:
+    warnings = []
+    for entry in population_frequency_rows(path, marker_type, contigs=contigs, language=language):
+        warnings.extend(entry.warnings)
+        if entry.outside_tolerance:
+            warnings.append(_warning(path, entry.number, "input.frequency_sum",
+                "REF and ALT frequencies do not sum to one; their interpretation requires domain review."))
     return warnings
 
 

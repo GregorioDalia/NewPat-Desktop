@@ -7,6 +7,7 @@ import pytest
 from newpat.desktop.frequency_review import review_frequencies
 from newpat.desktop.marker_panels import marker_catalog
 from newpat.errors import ValidationError
+from newpat_scientific.files import require_population_frequencies
 from test_gui_service import GuiFixture
 
 
@@ -74,6 +75,17 @@ class FrequencyReviewTests(GuiFixture):
         self.dnp_freq.write_text(self.dnp_freq.read_text().replace("0.6", "0.7"))
         with self.assertRaisesRegex(ValidationError, "cambiata"):
             self.page(mode="all", source_sha256=page["source_sha256"])
+
+    def test_outside_filter_and_engine_warnings_match_on_decimal_boundaries(self):
+        self.dnp_freq.write_text(
+            "chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\n"
+            "chr1\t2\t3\t0.1\t0.899999\n"
+            "chr1\t4\t5\t0.2\t0.80000100000000001\n"
+            "chr1\t6\t7\t0.2\t0.7999989999999999999999999999999999\n")
+        original = self.dnp_freq.read_bytes()
+        self.assertEqual([row["line"] for row in self.page(mode="outside")["rows"]], [3, 4])
+        self.assertEqual([w["row"] for w in require_population_frequencies(self.dnp_freq)], [3, 4])
+        self.assertEqual(self.dnp_freq.read_bytes(), original)
 
     def test_review_uses_only_the_selected_dnp_frequency_table(self):
         for invalid in (dict(offset=True), dict(offset=-1), dict(mode="SNP")):

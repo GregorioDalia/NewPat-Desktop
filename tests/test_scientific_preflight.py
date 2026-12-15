@@ -124,6 +124,24 @@ class ScientificPreflightTests(unittest.TestCase):
                 for coordinate in site.split("\t"):
                     self.assertIn(coordinate, warning["message"])
 
+    def test_compare_source_decimals_before_any_machine_rounding(self):
+        for header, site in (("chr\tpos", "chr1\t10"), ("chr\tpos1\tpos2", "chr1\t10\t11")):
+            for ref, alt, outside in (
+                ("0.1", "0.899999", False),
+                ("0,2", "8,00001e-1", False),
+                ("0.2", "0.80000100000000001", True),
+                ("0.2", "0.7999989999999999999999999999999999", True),
+                ("0.2", "0.8000010000000000000000000000000001", True),
+            ):
+                with self.subTest(header=header, ref=ref, alt=alt):
+                    self.table.write_text(f"{header}\tRef_f.pop\tAlt_f.pop\n{site}\t{ref}\t{alt}\n")
+                    warnings = require_population_frequencies(self.table)
+                    self.assertEqual([(w["row"], w["code"]) for w in warnings],
+                                     [(2, "input.frequency_sum")] if outside else [])
+            self.table.write_text(f"{header}\tRef_f.pop\tAlt_f.pop\n{site}\t1e-17\t1.00000000000000001\n")
+            with self.assertRaisesRegex(ValidationError, "row 2, Alt_f.pop"):
+                require_population_frequencies(self.table, language="en")
+
     def test_invalid_text_header_and_rows_raise_shared_validation_error(self):
         cases = [b"\xff\xfeinvalid", b"chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\tN_REF\n",
                  b"chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\nchr1\t10\t11\t1\n"]
