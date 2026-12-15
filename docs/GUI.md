@@ -64,6 +64,8 @@ If you already have counts, choose **Calling tables** under **Input files**. Add
 
 Check the minimum autosomal fetal fraction for each marker type in **Parameters**. The defaults are 0.5% for DNP and 2% for SNP. For each informative autosomal site, the desktop calculates `200 × fetal_reads / (N_REF + N_ALT)` and takes the median of those percentages. Equality meets the minimum. The mean read count per site, `MFF_A`, still supplies the denominator for ratios A and B. These minima apply only to fetal sex.
 
+The desktop and both reports compare ratios A, B and C to the saved limits using the read totals and site counts in the verified summary. For example, an exact ratio of 1/10 meets a maximum of 0.1. R can round the means during division or shorten the ratios when writing the table. If the desktop assessment differs from the native DNP classification after the minimum checks pass, the explanation identifies the original R result. The source files remain unchanged.
+
 If a panel or table is missing, complete the selection or choose **Continue other analyses without fetal sex** when other analyses are selected. No missing region is interpreted as zero coverage. The fetal sex assessment does not change prenatal CPI.
 
 **Reading the examples.** The two [maternal cases](../tests/fixtures/fetal_sex/README.md) have 16 informative autosomal sites each and only 6 or 4 informative X sites. Both give **Not assessable** with the 1.0 defaults, even though the native summary contains F or M. For SNP/SNP/SNP the native file always says **Not classified**. Read the desktop assessment with its saved criteria and check the original measurements in the [regional tables](RUNS.md#fetal-sex-records).

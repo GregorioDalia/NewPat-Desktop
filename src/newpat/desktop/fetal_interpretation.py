@@ -1,6 +1,7 @@
 """Desktop interpretation of archived fetal measurements. Never rewrite engine output."""
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
+from math import isfinite
 from statistics import median
 
 from newpat.desktop.result_fields import read_count, translation
@@ -56,8 +57,8 @@ def fetal_settings(run, descriptor, parameters):
         return {}
 
 
-def _ratio_pattern(row, params):
-    # The native safe_ratio records positive / zero as Inf and 0 / 0 as NA.
+def _decision_ratios(row, params):
+    """Recover ratios of means without rounding either the means or the final ratios."""
     try:
         ratios = [Decimal(row[f"Ratio_{name}"]) for name in "ABC"]
         if any(value.is_nan() or value < 0 or value.is_infinite() and row[f"Ratio_{name}"] != "Inf"
@@ -65,6 +66,37 @@ def _ratio_pattern(row, params):
             return None
     except (InvalidOperation, KeyError, TypeError, ValueError):
         return None
+    reads = ("Fetal_reads_A", "Fetal_reads_X", "Reads_Y")
+    if _FRACTION_LIMITS.isdisjoint(params):
+        # Preserve the preliminary interpretation of ratios-only summaries.
+        return ratios
+
+    means = []
+    for key, (sites, _, _) in zip(reads, _SITES, strict=True):
+        total, count = read_count(row.get(key)), read_count(row.get(sites))
+        if total is None or not count:
+            return None
+        means.append(Fraction(total, count))
+    autosomes, x, y = means
+    exact = []
+    for raw, (num, den) in zip(ratios, ((x, autosomes), (y, autosomes), (y, x)), strict=True):
+        if not den:
+            # Native safe_ratio writes Inf for positive / zero and NA for 0 / 0.
+            if not num or not raw.is_infinite():
+                return None
+            exact.append(raw)
+            continue
+        value = num / den
+        # write.table rounds the recorded ratios. Check only for inconsistent
+        # evidence here. No tolerance is applied to any decision threshold.
+        stored = float(raw)
+        if not isfinite(stored) or (raw and not stored) or abs(value - Fraction(raw)) > value / 10**14:
+            return None
+        exact.append(value)
+    return exact
+
+
+def _ratio_pattern(ratios, params):
     a, b, c = ratios
     bounds = {key: Decimal(str(params[key])) for key in _RATIOS}
     if a >= bounds["a_threshold"] and b <= bounds["b_female_max"] and c <= bounds["c_female_max"]:
@@ -181,11 +213,20 @@ def interpret_fetal(row, params, language, *, run=None, sites=None):
             return insufficient(" ".join(notes))
     if reasons:
         return insufficient(" ".join(notes))
-    pattern = _ratio_pattern(row, params)
+    ratios = _decision_ratios(row, params)
+    pattern = _ratio_pattern(ratios, params) if ratios else None
+    value = {"female": "F", "male": "M"}.get(pattern, "Undetermined")
+    native = row.get("Fetal_sex")
+    if fraction and ratios and native in {"F", "M", "Undetermined"} and value != native:
+        raw_label = t("Indeterminato", "Undetermined") if native == "Undetermined" else native
+        fraction["native_note"] = t(
+            f"Il risultato originale di R è {raw_label}. NewPat confronta i rapporti senza arrotondarli.",
+            f"The native R result is {raw_label}. NewPat compares the ratios without rounding them.")
+        notes.insert(0, fraction["native_note"])
     if not pattern:
         notes.append(t("I rapporti A, B e C sono incompleti o discordanti rispetto alle soglie registrate.",
                        "Ratios A, B and C are incomplete or disagree under the recorded thresholds."))
-        return {**fraction, "category": "inconclusive", "value": "Undetermined",
+        return {**fraction, "category": "inconclusive", "value": value,
                 "label": t("Indeterminato", "Undetermined"),
                 "title": t("Sesso fetale indeterminato", "Fetal sex undetermined"), "explanation": " ".join(notes)}
     if fraction:
@@ -193,7 +234,7 @@ def interpret_fetal(row, params, language, *, run=None, sites=None):
         label = t("Femminile", "Female") if female else t("Maschile", "Male")
         notes.append(t("I tre rapporti soddisfano le soglie registrate per questo profilo.",
                        "All three ratios meet the recorded thresholds for this pattern."))
-        return {**fraction, "category": "descriptive", "value": "F" if female else "M", "label": label,
+        return {**fraction, "category": "descriptive", "value": value, "label": label,
                 "title": t("Stima del sesso fetale", "Estimated fetal sex") + ": " + label.lower(),
                 "explanation": " ".join(notes)}
     # Preserve the preliminary interpretation of historical ratios-only runs.

@@ -243,7 +243,6 @@ def test_new_report_checks_informative_counts_and_included_y_without_rewriting_n
     assert (run / "output/Fetal_sex_summary.txt").read_bytes() == original
 
 
-@pytest.mark.parametrize("markers", [(), ("SNP", "SNP", "SNP")])
 @pytest.mark.parametrize(("ratios", "expected"), [
     (("0.5", "0.1", "0.1"), "F"),
     (("0.49", "1", "2"), "M"),
@@ -253,16 +252,43 @@ def test_new_report_checks_informative_counts_and_included_y_without_rewriting_n
     (("0.5", "0.1", "0.100001"), "Undetermined"),
     (("0.49", "1", "1.999"), "Undetermined"),
     (("0.49", "0.999", "2"), "Undetermined"),
-    (("NA", "1", "2"), "Undetermined"),
-    (("1", "0", "NA"), "Undetermined"),
 ])
-def test_both_marker_sets_use_the_same_recorded_ratio_bounds(tmp_path, markers, ratios, expected):
+def test_ratio_thresholds_independently(ratios, expected):
+    from decimal import Decimal
+    from newpat.desktop.fetal_interpretation import _ratio_pattern
+    from newpat_scientific.settings import normalize_settings
+
+    pattern = _ratio_pattern(tuple(map(Decimal, ratios)), normalize_settings("fetal-sex"))
+    assert {"female": "F", "male": "M"}.get(pattern, "Undetermined") == expected
+
+
+@pytest.mark.parametrize("markers", [(), ("SNP", "SNP", "SNP")])
+@pytest.mark.parametrize(("x", "y", "ratios", "expected"), [
+    (10, 1, ("0.5", "0.05", "0.1"), "F"),
+    (8, 20, ("0.4", "1", "2.5"), "M"),
+    (0, 20, ("0", "1", "Inf"), "M"),
+    (10, 20, ("0.5", "1", "2"), "Undetermined"),
+    (8, 20, ("NA", "1", "2.5"), "Undetermined"),
+    (0, 0, ("0", "0", "NA"), "Undetermined"),
+    (0, 0, ("0", "0", "Inf"), "Undetermined"),
+    (20, 0, ("1", "0", "NA"), "Undetermined"),
+    (20, 0, ("1", "0", "1e-9999"), "Undetermined"),
+    (20, 0, ("1", "0.05", "0.05"), "Undetermined"),
+    (1, "9e308", ("0.05", "4.5e307", "9e308"), "Undetermined"),
+    (None, 0, ("1", "0", "0"), "Undetermined"),
+    (None, None, ("1", "0", "0"), "Undetermined"),
+])
+def test_both_marker_sets_use_the_same_recorded_ratio_bounds(tmp_path, markers, x, y, ratios, expected):
     from newpat.desktop.fetal_interpretation import interpret_fetal
     from newpat_scientific.settings import normalize_settings
 
     params = normalize_settings("fetal-sex")
-    row = {"N_A_sites": "30", "N_X_sites": "10", "N_Y_sites_used": "10", "MFF_A": "0.01",
+    row = {"N_A_sites": "30", "N_X_sites": "10", "N_Y_sites_used": "10", "MFF_A": "2",
            **dict(zip(("Ratio_A", "Ratio_B", "Ratio_C"), ratios, strict=True))}
+    if y is not None:
+        row.update(Fetal_reads_A="60", Reads_Y=str(y))
+    if x is not None:
+        row["Fetal_reads_X"] = str(x)
     if markers:
         row.update(Marker_autosomes=markers[0], Marker_x=markers[1], Marker_y=markers[2], Fetal_sex="Not classified")
     counts = [(198, 2, 2)] if markers else [(2, 798, 2)]
@@ -281,14 +307,50 @@ def test_both_marker_sets_use_the_same_recorded_ratio_bounds(tmp_path, markers, 
     assert "Y inclusi 9 (minimo 10)" in blocked["explanation"]
 
 
+@pytest.mark.parametrize("marker", ["DNP", "SNP"])
+@pytest.mark.parametrize(("reads", "sites_x", "sites_y", "stored", "threshold", "expected"), [
+    ((625, 250, 25), 12, 12, ("1", "0.1", "0.1"), 0.5, "F"),
+    ((625, 250, 25), 12, 12, ("1", "0.10000000000000002", "0.10000000000000002"), 0.5, "F"),
+    ((270, 30, 0), 10, 10, ("0.333333333333333", "0", "0"), 1 / 3, "F"),
+    ((270, 30, 0), 10, 10, ("0.33333333333333331", "0", "0"), 1 / 3, "F"),
+    # Neither a decimal rounded up to the limit nor its binary64 approximation is an exact tie.
+    ((180, 50, 0), 10, 10, ("0.8333333333333334", "0", "0"), 0.8333333333333334, "Undetermined"),
+    ((270, 30, 90), 10, 10, ("0.333333333333333", "1", "3"), 1 / 3, "Undetermined"),
+    ((270, 30, 90), 10, 10, ("0.333333333333333", "1", "3"), 0.33333333333333337, "M"),
+])
+def test_ratio_decisions_are_independent_of_printed_precision(
+        tmp_path, marker, reads, sites_x, sites_y, stored, threshold, expected):
+    from newpat.desktop.fetal_interpretation import interpret_fetal
+    from newpat_scientific.settings import normalize_settings
+
+    autosomal, x, y = reads
+    params = normalize_settings("fetal-sex", {"a_threshold": threshold})
+    row = dict(zip(("Ratio_A", "Ratio_B", "Ratio_C"), stored, strict=True))
+    row.update(N_A_sites="30", N_X_sites=str(sites_x), N_Y_sites_used=str(sites_y),
+               Fetal_reads_A=str(autosomal), Fetal_reads_X=str(x), Reads_Y=str(y), Fetal_sex="Undetermined")
+    if marker == "SNP":
+        row.update(Marker_autosomes="SNP", Marker_x="SNP", Marker_y="SNP", Fetal_sex="Not classified")
+    counts = [autosomal // 30 + (i < autosomal % 30) for i in range(30)]
+    sites = _autosomal_counts(tmp_path, marker, [(400 - n, n, n) for n in counts])
+    original = row.copy()
+    for language, notice in [("en", "The native R result"), ("it", "Il risultato originale di R")]:
+        verdict = interpret_fetal(row, params, language, run=tmp_path, sites=sites)
+        assert verdict["value"] == expected
+        assert (notice in verdict["explanation"]) == (marker == "DNP" and expected != row["Fetal_sex"])
+        if notice in verdict["explanation"]:
+            assert verdict["native_note"].startswith(notice)
+            assert verdict["explanation"].startswith(verdict["native_note"])
+        assert row == original
+
+
 def test_snp_summary_uses_customized_thresholds_only_with_verified_complete_policy(tmp_path):
     from test_gui_results import table
 
     run = make_run(tmp_path, "fetal-sex")
     table(run / "output/Fetal_sex_summary.txt",
           ["Sample", "Fetal_sex", "N_A_sites", "N_X_sites", "N_Y_sites_used", "Ratio_A", "Ratio_B", "Ratio_C",
-           "Marker_autosomes", "Marker_x", "Marker_y", "Classification_status"],
-          [["Plasma", "Not classified", 30, 10, 10, 0.6, 0.06, 0.1, "SNP", "SNP", "SNP",
+           "Fetal_reads_A", "Fetal_reads_X", "Reads_Y", "Marker_autosomes", "Marker_x", "Marker_y", "Classification_status"],
+          [["Plasma", "Not classified", 30, 10, 10, 0.6, 0.06, 0.1, 300, 60, 6, "SNP", "SNP", "SNP",
             "unqualified_marker_combination"]])
     store = ResultsStore(tmp_path, language="en")
 
@@ -297,14 +359,14 @@ def test_snp_summary_uses_customized_thresholds_only_with_verified_complete_poli
         assert entry["row"]["Fetal_sex"] == "Not classified"
         return entry["summary"]["conclusion"]["value"]
 
-    _autosomal_counts(run, "SNP", [(198, 2, 2)] * 30)
+    _autosomal_counts(run, "SNP", [(990, 10, 10)] * 30)
     _record_fetal_settings(run)
     assert conclusion() == "F"
     case, = report_cases(store, "example")
     detail, = build_bundle(store, "example", [case["id"]], "detailed")["results"]
     assert detail["headline"] == "Estimated fetal sex: female"
     assert detail["facts"][0]["value"] == "2 %"
-    assert detail["tables"][0]["rows"][0][-3:] == ["198", "2", "2"]
+    assert detail["tables"][0]["rows"][0][-3:] == ["990", "10", "10"]
     report_metrics = {item["label"]: item["value"] for item in detail["metrics"]}
     assert "Classification status" not in report_metrics
     assert report_metrics["Ratio A threshold"] == "0.5"
@@ -329,7 +391,10 @@ def _fraction_result(tmp_path, counts, *, marker="DNP", minimum=None, summary=No
     if minimum is not None:
         overrides[f"min_{marker.lower()}_fraction_percent"] = minimum
     params = normalize_settings("fetal-sex", overrides)
-    row = {"N_A_sites": str(len(counts)), "N_X_sites": "10", "N_Y_sites_used": "10",
+    total = sum(n for _, _, n in counts if isinstance(n, int))
+    regional = str(max(10, len(counts) * 16))
+    row = {"N_A_sites": str(len(counts)), "N_X_sites": regional, "N_Y_sites_used": regional,
+           "Fetal_reads_A": str(total), "Fetal_reads_X": str(2 * total), "Reads_Y": str(24 * total),
            "Ratio_A": "0.125", "Ratio_B": "1.5", "Ratio_C": "12", **(summary or {})}
     if marker == "SNP":
         row.update(Marker_autosomes="SNP", Marker_x="SNP", Marker_y="SNP")

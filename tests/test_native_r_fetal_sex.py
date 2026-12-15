@@ -36,6 +36,29 @@ def combined_example(sample, root):
     return {"dnp": str(path), "y": inputs["y"]}
 
 
+def ratio_inputs(root, marker, sites, reads):
+    """Spread integer read totals over informative sites, retaining uncovered Y sites."""
+    root.mkdir()
+    inputs = {}
+    regions = (("autosomes", "chr1"), ("x", "chrX"), ("y", "chrY"))
+    for (role, chrom), count, total in zip(regions, sites, reads, strict=True):
+        source = root / f"{role}.tsv"
+        inputs[role] = str(source)
+        dnp = role != "y" and marker == "DNP"
+        with source.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+            positions = ["pos1", "pos2"] if dnp else ["pos"]
+            writer.writerow(["chr", *positions, "REF", "ALT", "N_REF", "N_ALT", "N_Other", "total_count"])
+            base, extra = divmod(total, count)
+            for index in range(count):
+                pos = 2 * index + 1
+                locus = [pos, pos + 1, "GA", "TT"] if dnp else [pos, "A", "G"]
+                depth = base + (index < extra)
+                counts = [depth, 0, 0, depth] if role == "y" else [400 - depth, depth, 0, 400]
+                writer.writerow([chrom, *locus, *counts])
+    return inputs
+
+
 class NativeFetalSex(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -446,6 +469,83 @@ class NativeFetalSex(unittest.TestCase):
                 row = self.summary(f"threshold-{idx}", inputs, *options)
                 self.assertEqual(row["Fetal_sex"], expected)
                 self.assertEqual([row[f"Ratio_{key}"] for key in "ABC"], ["0.125", "1.5", "12"])
+
+    def test_native_ratio_precision_through_desktop_and_both_reports(self):
+        # A = 1 and B = C = Y / 250. At 25 reads the exact ratios are 1/10,
+        # although the native division of rounded means can exceed that maximum.
+        # With the custom minimum A = X / 90, 30 reads give exactly 1/3, above
+        # 0.3333333333333333 even though write.table prints 0.333333333333333.
+        cases = (
+            ("y-below", 625, 250, 24, None, ("1", "0.096", "0.096"), "F"),
+            ("y-limit", 625, 250, 25, None, ("1", "0.1", "0.1"), "F"),
+            ("y-above", 625, 250, 26, None, ("1", "0.104", "0.104"), "Undetermined"),
+            ("x-below", 270, 29, 0, 0.3333333333333333, ("0.322222222222222", "0", "0"), "Undetermined"),
+            ("x-third", 270, 30, 0, 0.3333333333333333, ("0.333333333333333", "0", "0"), "F"),
+            ("x-above", 270, 31, 0, 0.3333333333333333, ("0.344444444444444", "0", "0"), "F"),
+            # 5/6 and this threshold round to the same double in R, but the
+            # exact ratio falls below the decimal minimum saved by the client.
+            ("x-sixths", 180, 50, 0, 0.8333333333333334, ("0.833333333333333", "0", "0"), "Undetermined"),
+        )
+        for name, autosomes, x, y, threshold, ratios, expected in cases:
+            sites = (30, 12, 12) if threshold is None else (30, 10, 10)
+            reads = (autosomes, x, y)
+            settings = {} if threshold is None else {"a_threshold": threshold}
+            markers = ("DNP", "SNP") if name in ("y-limit", "x-third") else ("DNP",)
+            for marker in markers:
+                # The parity checks compare subtest IDs across architectures.
+                with self.subTest(case=name, marker=marker, ratios=ratios, desktop=expected):
+                    run = self.root / f"{name}-{marker}"
+                    inputs = ratio_inputs(self.root / f"{run.name}-inputs", marker, sites, reads)
+                    result = execute_workflow("fetal-sex", run, **inputs, scientific_settings=settings)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    summary = run / "output/Fetal_sex_summary.txt"
+                    original = summary.read_bytes()
+                    row, = table(summary)
+                    self.assertEqual(tuple(row[f"Ratio_{key}"] for key in "ABC"), ratios)
+                    self.assertEqual(tuple(int(row[key]) for key in ("N_A_sites", "N_X_sites", "N_Y_sites_used")), sites)
+                    self.assertEqual(tuple(int(row[key]) for key in ("Fetal_reads_A", "Fetal_reads_X", "Reads_Y")), reads)
+                    native = row["Fetal_sex"]
+                    if marker == "SNP":
+                        self.assertEqual(native, "Not classified")
+                    elif name == "y-limit":
+                        self.assertIn(native, ("F", "Undetermined"))
+                    else:
+                        self.assertEqual(native, "F" if name == "x-sixths" else expected)
+                    policy = json.loads((run / "output/scientific-settings.json").read_bytes())["parameters"]
+                    self.assertEqual(policy["a_threshold"], settings.get("a_threshold", 0.5))
+                    self.check_ratio_reports(run, native, expected, {625: "10.5", 270: "4.5", 180: "3"}[autosomes])
+                    self.assertEqual(summary.read_bytes(), original)
+
+    def check_ratio_reports(self, run, native, expected, fraction):
+        from newpat.desktop.analysis_report import report_cases
+        from newpat.desktop.report_bundle import build_bundle
+        from newpat.desktop.results import ResultsStore
+        from newpat.experiments.result_receipts import receipt_database, record_receipt
+
+        # Reopen the actual engine inventory and settings, including their digests.
+        metadata = {"schema_version": 1, "workflow": "fetal-sex", "status": "succeeded",
+                    "run_id": run.name, "result_receipt": 1, "parameters": {}}
+        (run / "run.json").write_text(json.dumps(metadata), encoding="utf-8")
+        data = self.root / "data"
+        record_receipt(receipt_database(data), run, metadata)
+        store = ResultsStore(run.parent, language="en", data_dir=data)
+        entry, = store.overview(run.name)["modules"][0]["entries"]
+        verdict = entry["summary"]["conclusion"]
+        print(f"{run.name} native={native}, desktop={verdict['value']}, expected={expected}", flush=True)
+        self.assertEqual(entry["metrics"][0]["raw_value"], native)
+        self.assertEqual(verdict["value"], expected)
+        self.assertEqual(verdict["fraction_percent"], fraction)
+        self.assertEqual("The native R result" in verdict["explanation"], native not in (expected, "Not classified"))
+        case, = report_cases(store, run.name)
+        bundle = build_bundle(store, run.name, [case["id"]], "combined")
+        headline = "Estimated fetal sex: female" if expected == "F" else "Fetal sex undetermined"
+        for key in ("summary_results", "results"):
+            result, = bundle[key]
+            self.assertEqual(result["headline"], headline)
+            self.assertEqual(result["explanation"], verdict["explanation"])
+            if native not in (expected, "Not classified"):
+                self.assertIn(verdict["native_note"], result["notes"])
+                self.assertTrue(result["explanation"].startswith(verdict["native_note"]))
 
     def test_read_and_percent_filters_apply_independently_or_together(self):
         inputs = example("Male_fetus")

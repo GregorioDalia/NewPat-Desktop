@@ -110,6 +110,8 @@ La frazione fetale autosomica minima è **0,5% per DNP** e **2% per SNP**. Puoi 
 
 Se la percentuale non è calcolabile o un minimo non è raggiunto, nel riepilogo e nel PDF trovi **Non valutabile** con le motivazioni. Se tutti i requisiti sono soddisfatti, l’esito dipende dai rapporti A, B e C. Con rapporti mancanti o discordanti l’esito è **Indeterminato**. Le soglie della stima del sesso non modificano il CPI prenatale.
 
+Per confrontare i rapporti con le soglie, NewPat usa i totali delle letture e il numero di siti del riepilogo verificato. Per esempio, un rapporto esattamente pari a 1/10 soddisfa il limite massimo di 0,1. Nei casi al limite, gli arrotondamenti delle medie o dei rapporti salvati possono incidere sul confronto. Se, superati i minimi, la stima differisce dalla classificazione DNP dello script R, il riepilogo e i due referti indicano anche l’esito originale. I file prodotti da R restano invariati.
+
 **Come leggere i due esempi materni.** Nei [file di riferimento](../tests/fixtures/fetal_sex/README.md), il motore R riporta `F` per `Female_fetus` e `M` per `Male_fetus`. Avviando nuove analisi nella 1.0 con i parametri iniziali, il desktop e il PDF riportano **Non valutabile** per entrambi. La frazione fetale autosomica del 4% supera il minimo DNP, ma restano solo 16 siti informativi sugli autosomi e rispettivamente 6 e 4 su X. I minimi richiesti sono 30 e 10. I file originali conservano i risultati del motore.
 
 ### Riutilizzare le tabelle ed escludere siti

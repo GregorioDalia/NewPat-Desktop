@@ -657,10 +657,11 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
               "subject": case["subject"], "selection": case["selection"], "outcome_category": category, "headline": headline, "explanation": explanation,
               "facts": [metrics[k] for k in facts[case["module"]] if k in metrics], "metrics": [], "chart": None,
               "table": None, "notes": []}
-    if source.get("verification_note"):
-        result["notes"].append(source["verification_note"])
-    if guide_note and guide_note not in result["notes"]:
-        result["notes"].append(guide_note)
+    # Keep the native outcome even if a long explanation is omitted from the short PDF.
+    native_note = (entry["summary"].get("conclusion") or {}).get("native_note")
+    for note in (source.get("verification_note"), guide_note, native_note):
+        if note and note not in result["notes"]:
+            result["notes"].append(note)
     family = next((f for f in record["families"] if f["id"] == entry.get("family_id") and f["step_id"] == step_id
                    and f["native_id"] == entry.get("native_family")), None)
     result["subjects"] = []
