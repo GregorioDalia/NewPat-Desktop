@@ -1,7 +1,7 @@
 """Prepare a verified draft, or explicitly prepare and publish without rebuilding."""
 
 import candidate_evidence as candidate
-from release_layout import gui_contract as requires_gui_contract, is_release_1_0, research_schema, source_path
+from release_layout import gui_contract as requires_gui_contract, is_modern_release, research_schema, source_path
 
 import argparse
 import hashlib
@@ -423,8 +423,8 @@ def prepare_installer_set(setup, runtime, linux, evidence, output, commit, accep
 def publication_channel(version, channel):
     """Release maturity is explicit; a numeric version is not proof of stability."""
     require(channel in {"stable", "testing"}, "Unknown publication channel")
-    if isinstance(version, str) and version.startswith("1.0."):
-        require(is_release_1_0(version), "The 1.0 installer requires a numeric version, including on testing")
+    if not (isinstance(version, str) and version.startswith("0.")):
+        require(is_modern_release(version), "The installer requires a canonical numeric version from 1.0.0, including on testing")
     require(not requires_gui_prerelease(version) or channel == "testing",
             "GUI previews must use the testing publication channel")
     if channel == "stable":
@@ -992,8 +992,8 @@ def main(argv=None):
             else:
                 notes += "Lo ZIP Docker Desktop e' una distribuzione alternativa per chi dispone gia' di Docker Desktop. "
             notes += "Gli archivi runtime separati sono conservati come asset di recupero e verifica.\n"
-        testing_1_0 = is_release_1_0(version) and args.channel == "testing"
-        if testing_1_0:
+        modern_testing = is_modern_release(version) and args.channel == "testing"
+        if modern_testing:
             notes += (f"\nPer installare questa versione Testing su Windows usare lo ZIP completo "
                       f"**{windows_complete_filename(version)}**. Il setup online scarica la release stabile. "
                       "Per Ubuntu 24.04 x86_64 usare il pacchetto **newpat-desktop_*.deb** tramite APT. "
@@ -1022,7 +1022,7 @@ def main(argv=None):
                       "nel record di accettazione.\n")
         if requires_windows_zip(version):
             entrypoint = "1_INSTALL.cmd"
-            zip_label = "Installazione dello ZIP Windows" if testing_1_0 else "Metodo aggiuntivo Windows"
+            zip_label = "Installazione dello ZIP Windows" if modern_testing else "Metodo aggiuntivo Windows"
             notes += (f"\n{zip_label}: **{windows_complete_filename(version)}**. "
                       f"Estrarre completamente e avviare **{entrypoint}** con doppio clic. "
                       "Include Python, filesystem WSL e motore scientifico; Windows puo' richiedere Internet "

@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import candidate_evidence as candidate
 from candidate_evidence import require, review_evidence, review_timestamp
 import native_evidence
-from release_layout import gui_contract, is_release_1_0, research_schema, source_path, uses_newpat_layout
+from release_layout import gui_contract, is_modern_release, research_schema, source_path, uses_newpat_layout
 
 SCENARIOS = set(candidate.WINDOWS + candidate.UBUNTU)
 DIGESTS = {
@@ -350,7 +350,7 @@ def reviewable_path(path, *, reliability=False, multiplatform=False, revised_r=F
         # The 1.0 development branch still carries the 0.9.100 client version.
         if path == MAC_TIMING_BASELINE:
             return uses_newpat_layout(version)
-        return version == "0.9.100" or is_release_1_0(version)
+        return version == "0.9.100" or is_modern_release(version)
     if path in {"2_AVVIA.cmd", "2_LAUNCH.cmd"}:
         match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:(?:a|b|rc)\d+)?", version or "")
         english_launcher = match and tuple(map(int, match.groups())) >= (0, 9, 10)
@@ -401,7 +401,7 @@ def reviewable_path(path, *, reliability=False, multiplatform=False, revised_r=F
 def acceptance_path(version):
     require(isinstance(version, str) and (re.fullmatch(r"0\.[567]\.[0-9]+(?:(?:a|b|rc)[0-9]+)?", version)
                                          or multiplatform_contract(version)),
-            "Joint publication supports the 0.5–0.7, 0.8.2+, 0.9 GUI and numeric 1.0.x desktop contracts")
+            "Joint publication supports the 0.5–0.7, 0.8.2+, 0.9 GUI and numeric desktop versions from 1.0.0")
     return f".github/release-acceptance/v{version}.json"
 
 
@@ -419,7 +419,7 @@ def identity(installer_set):
             require(isinstance(installer_set.get(f"macos_{architecture}"), dict),
                     "Acceptance requires both native macOS packages")
             result[f"macos_{architecture}_installer_sha256"] = installer_set[f"macos_{architecture}"]["sha256"]
-    if is_release_1_0(installer_set["version"]):
+    if is_modern_release(installer_set["version"]):
         arm = installer_set["macos_arm64"]
         result["macos_arm64_scientific_archive_sha256"] = arm.get("scientific_archive_sha256")
         result["macos_arm64_runtime_image"] = arm.get("runtime_image")
@@ -451,7 +451,7 @@ def linux_evidence_key(version):
 
 
 def research_scope(version):
-    return "research-use" if is_release_1_0(version) else "pre-1.0-research"
+    return "research-use" if is_modern_release(version) else "pre-1.0-research"
 
 
 def template(installer_set, run_id):
@@ -490,7 +490,7 @@ def template(installer_set, run_id):
                 "reference_source_commit": downstream_reference(fields["version"])[0],
                 "report_path": "", "report_sha256": "", "runtime_image": "",
             }
-        if is_release_1_0(fields["version"]):
+        if is_modern_release(fields["version"]):
             record["schema_version"] = 8
             del record["deferred_desktop_scenarios"], record["macos_validation"]
             record.update(candidate.empty())
@@ -507,8 +507,8 @@ def template(installer_set, run_id):
 def validate(record, version, commit, run_id, installer_set=None):
     """Require a committed review under the record's explicit acceptance policy."""
     acceptance_path(version)
-    if is_release_1_0(version):
-        require(research_schema(record, 8), "NewPat 1.0.x requires installed evidence schema 8")
+    if is_modern_release(version):
+        require(research_schema(record, 8), "NewPat from 1.0.0 requires installed evidence schema 8")
     elif revised_r_contract(version):
         require(research_schema(record) and record["schema_version"] == (7 if five_module_contract(version) else 6),
                 "Releases from 0.8.9 require scientific equivalence acceptance schema 6; from 0.8.50 require five-module schema 7")
@@ -561,7 +561,7 @@ def validate_research(record, version, commit, run_id, installer_set=None):
     """Keep package review, installed observations and domain review distinct."""
     require(research_schema(record), "Unsupported research acceptance schema")
     schema = record["schema_version"]
-    require((schema == 8) == is_release_1_0(version), "Acceptance schema 8 applies only to 1.0.x")
+    require((schema == 8) == is_modern_release(version), "Acceptance schema 8 applies only from 1.0.0")
     five_modules, revised_r, multiplatform = schema >= 7, schema >= 6, schema >= 5
     reliability, reviewed_delta = schema >= 4, schema >= 3
     require(not five_modules or five_module_contract(version), "Five-module acceptance is available from 0.8.50 only")
@@ -1431,7 +1431,7 @@ def verify_baseline(record, read_source):
             and (record["schema_version"] == 1 or research_schema(record)), "Unsupported acceptance schema")
     version = record.get("version")
     if record["schema_version"] == 1:
-        require(not is_release_1_0(version), "NewPat 1.0.x requires installed evidence schema 8")
+        require(not is_modern_release(version), "NewPat from 1.0.0 requires installed evidence schema 8")
         return None
     schema = record["schema_version"]
     five_modules, revised_r, multiplatform = schema >= 7, schema >= 6, schema >= 5
@@ -1534,7 +1534,7 @@ def main():
     try:
         record = template(candidate.parse_record(args.installer_set.read_bytes()), args.run_id)
         if (args.form or args.attach or args.check_observations) and record["schema_version"] != 8:
-            parser.error("Observation forms require a numeric 1.0.x candidate")
+            parser.error("Observation forms require a numeric version from 1.0.0")
         if args.check_observations:
             current = candidate.parse_record(args.check_observations.read_bytes())
             summary = check_observations(current, record)

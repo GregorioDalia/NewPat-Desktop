@@ -90,9 +90,9 @@ class OfficialDeliveryTests(unittest.TestCase):
         for path in reports:
             sha = hashlib.sha256((project / path).read_bytes()).hexdigest()
             with self.subTest(path=path):
-                for version in ("0.9.100", "1.0.0", "1.0.1"):
+                for version in ("0.9.100", "1.0.0", "1.0.1", "1.1.0", "2.0.0"):
                     self.assertTrue(reviewable(path, version=version, revised_r=True, after_sha256=sha))
-                for version in (None, "0.9.99", "1.0.0rc1", "1.1.0"):
+                for version in (None, "0.9.99", "1.0.0rc1", "1.1.0rc1"):
                     self.assertFalse(reviewable(path, version=version, revised_r=True, after_sha256=sha))
                 self.assertFalse(reviewable(path, version="1.0.0", after_sha256=sha))
                 self.assertFalse(reviewable(path, version="1.0.0", revised_r=True))
@@ -239,8 +239,9 @@ class OfficialDeliveryTests(unittest.TestCase):
             with self.subTest(ref=ref), self.assertRaises(ValueError):
                 source.validate_dispatch("workflow_dispatch", ref, "0.9.100", source.PROFILE)
 
-    def test_numeric_10_candidate_uses_the_same_preflight_and_acceptance_on_both_channels(self):
-        for version, channel in (("1.0.0", "testing"), ("1.0.0", "stable"), ("1.0.1", "stable")):
+    def test_numeric_candidate_uses_the_same_preflight_and_acceptance_on_both_channels(self):
+        for version, channel in (("1.0.0", "testing"), ("1.0.0", "stable"), ("1.0.1", "stable"),
+                                 ("1.1.0", "testing"), ("1.12.3", "stable"), ("2.0.0", "stable")):
             with self.subTest(version=version, channel=channel):
                 source.validate_dispatch("workflow_dispatch", "refs/heads/main", version, source.PROFILE)
                 source.validate_dispatch("workflow_dispatch", f"refs/heads/release/{version}-candidate",
@@ -265,9 +266,12 @@ class OfficialDeliveryTests(unittest.TestCase):
                 del observations["macos_x86_64_first_launch"]
                 with self.assertRaisesRegex(ValueError, "desktop_validation"):
                     publisher.require_publication_supported(version, dict(record, desktop_validation=observations), *args)
-        for version in ("1.0.0rc1", "1.0.0a1", "1.0.01", "1.1.0"):
-            with self.subTest(unsupported=version), self.assertRaisesRegex(ValueError, "numeric 1.0.x"):
+        for version in ("1.0.0rc1", "1.0.0a1", "1.0.01", "1.1.0rc1", "1.01.0", "01.2.3",
+                        "2.0.0+local", "2.0.0\n", "2.0", "3.0." + "2" * 77):
+            with self.subTest(unsupported=version), self.assertRaisesRegex(ValueError, "numeric version from 1.0.0"):
                 source.validate_dispatch("workflow_dispatch", "refs/heads/main", version, source.PROFILE)
+            with self.subTest(channel=version), self.assertRaisesRegex(ValueError, "numeric version"):
+                publisher.publication_channel(version, "testing")
             with self.subTest(acceptance=version), self.assertRaisesRegex(ValueError, "Joint publication supports"):
                 source.acceptance.acceptance_path(version)
         for channel in ("stable", "testing"):
@@ -287,11 +291,12 @@ class OfficialDeliveryTests(unittest.TestCase):
         match = re.search(r"^  macos-runtime:\n(?:    #[^\n]*\n)*    if: >-\n"
                           r"(?P<condition>(?:      [^\n]*\n)+)", workflow, re.MULTILINE)
         self.assertIsNotNone(match)
+        self.assertIn("needs: [release-source, installer-required]", workflow.split("  macos-runtime:", 1)[1].split("    strategy:", 1)[0])
         clauses = " ".join(match["condition"].split()).split(" && ")
         self.assertCountEqual(clauses, [
             "github.event_name == 'workflow_dispatch'", "inputs.qualify_macos_runtime == true",
             "github.repository_id == '1307623649'",
-            "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/0.9.') || startsWith(github.ref, 'refs/heads/release/1.0.'))",
+            "(github.ref == 'refs/heads/main' || github.ref == format('refs/heads/release/{0}', needs.release-source.outputs.version) || startsWith(github.ref, format('refs/heads/release/{0}-', needs.release-source.outputs.version)))",
         ])
 
     def test_actual_checkout_profile_passes_official_candidate_preflight(self):

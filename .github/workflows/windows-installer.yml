@@ -843,10 +843,10 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.qualify_macos_runtime == true &&
       github.repository_id == '1307623649' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/0.9.') || startsWith(github.ref, 'refs/heads/release/1.0.'))
+      (github.ref == 'refs/heads/main' || github.ref == format('refs/heads/release/{0}', needs.release-source.outputs.version) || startsWith(github.ref, format('refs/heads/release/{0}-', needs.release-source.outputs.version)))
     # installer-required depends on release-source, which verifies that the branch
     # exactly matches the package version and the Desktop installation profile.
-    needs: installer-required
+    needs: [release-source, installer-required]
     strategy:
       fail-fast: false
       matrix:

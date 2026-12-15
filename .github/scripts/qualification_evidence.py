@@ -8,7 +8,7 @@ import re
 import stat
 import zipfile
 
-from release_layout import is_release_1_0
+from release_layout import is_modern_release
 
 ARCHIVE = "qualification-evidence.zip"
 DESCRIPTOR = "qualification-evidence.json"
@@ -191,7 +191,7 @@ def verify(directory, installer_set):
             require(not info.is_dir() and not stat.S_ISLNK(info.external_attr >> 16)
                     and info.file_size == expected_entry["size"], "Invalid qualification archive member")
             require(digest(handle.read(info)) == expected_entry["sha256"], "Qualification entry bytes mismatch")
-        if is_release_1_0(installer_set["version"]):
+        if is_modern_release(installer_set["version"]):
             verify_arm_identity(handle, installer_set)
     return record
 

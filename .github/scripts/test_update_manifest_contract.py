@@ -34,8 +34,9 @@ class PublishedUpdateContract(unittest.TestCase):
             with self.subTest(channel=channel):
                 self.check_published_pair(channel)
 
-    def test_numeric_1_0_feeds_preserve_platform_and_channel_from_stable_and_first_release(self):
-        for current, version in (("0.9.100", "1.0.0"), ("1.0.0", "1.0.1")):
+    def test_numeric_feeds_preserve_routes_and_channels_across_patch_minor_and_major_updates(self):
+        for current, version in (("0.9.100", "1.0.0"), ("1.0.0", "1.0.1"), ("1.0.0", "1.1.0"),
+                                 ("1.0.10", "1.10.0"), ("1.1.0", "2.0.0")):
             for channel in ("testing", "stable"):
                 with self.subTest(current=current, version=version, channel=channel):
                     self.check_published_pair(channel, version, current=current)
@@ -117,7 +118,7 @@ class PublishedUpdateContract(unittest.TestCase):
                 else:
                     self.assertEqual(stable.status, "no_eligible_release", stable.message)
                     self.assertIsNone(stable.offer)
-                for installed in (version, "1.0.2"):
+                for installed in (version, "3.0.0"):
                     unchanged = client.check(installed, "testing", platform)
                     self.assertEqual(unchanged.status, "up_to_date", unchanged.message)
                     self.assertIsNone(unchanged.offer)

@@ -2,14 +2,16 @@
 import re
 
 
-def is_release_1_0(version):
+def is_modern_release(version):
     """The shipped installers accept canonical numeric versions, including testing builds."""
-    return isinstance(version, str) and re.fullmatch(r"1\.0\.(?:0|[1-9][0-9]*)", version) is not None
+    # Match the canonical numeric subset accepted by the installed update client.
+    return (isinstance(version, str) and len(version) <= 80
+            and re.fullmatch(r"[1-9][0-9]*(?:\.(?:0|[1-9][0-9]*)){2}", version) is not None)
 
 
 def gui_contract(version):
-    """Both supported GUI release lines retain the full desktop evidence contract."""
-    return is_release_1_0(version) or (
+    """All supported GUI releases retain the full desktop evidence contract."""
+    return is_modern_release(version) or (
         isinstance(version, str) and re.fullmatch(r"0\.9\.[0-9]+(?:(?:a|b|rc)[0-9]+)?", version) is not None
     )
 

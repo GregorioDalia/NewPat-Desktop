@@ -110,7 +110,7 @@ class InstallationEvidenceTests(unittest.TestCase):
         extra["checks"].update(dict.fromkeys(VERIFY.WORKFLOW_INSTALLATION_CHECKS, True))
         with self.assertRaises(ValueError):
             self.verify(extra)
-        for version in (None, [], "0.5.0a1", "0.8.0", "1.0.0rc1", "1.1.0", "0.7.0+local", "0.7.0\n"):
+        for version in (None, [], "0.5.0a1", "0.8.0", "1.0.0rc1", "1.1.0rc1", "0.7.0+local", "0.7.0\n"):
             self.manifest["version"] = version
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "review contract"):
                 self.verify(self.evidence)
