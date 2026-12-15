@@ -317,6 +317,42 @@ def open_activity_during_refresh(page, probe, service, check):
           "The initial job response preserves the visible DNA node and animation")
 
 
+def verify_wizard_errors(page, probe, service, alignment, check):
+    """A missing file must stay visible below the sticky bar, including after a valid preview."""
+    viewport = page.viewport_size
+    hidden = alignment.with_suffix(".offline")
+    page.locator('#wizard-step-3').click()
+    validate = page.locator('[data-action="validate-plan"]')
+    start = page.locator('[data-action="start-analysis"]')
+    alert = page.locator('#experiment-wizard [role="alert"]')
+    with patch.object(service.jobs, "_runner_factory", side_effect=AssertionError("Unexpected start")) as runner:
+        for language, key in (("en", "ArrowRight"), ("it", "ArrowLeft")):
+            page.locator('input[name="language"]:checked').press(key)
+            probe.wait(f"document.documentElement.lang==='{language}'")
+            for width, height in ((1024, 700), (1280, 720), (1366, 768), (1440, 1080)):
+                page.set_viewport_size({"width": width, "height": height})
+                for stage, button in (("preview", validate), ("start", start), ("recheck", validate)):
+                    if stage != "preview":
+                        validate.click()
+                        page.locator(".plan-list li").first.wait_for()
+                    alignment.rename(hidden)
+                    try:
+                        page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+                        button.click()
+                        probe.wait("!!NewPatApp.state.error && !NewPatApp.state.preview")
+                        check(not page.locator(".plan-list").count() and alignment.name in alert.inner_text()
+                              and alert.evaluate("""element => {
+                            const rect = element.getBoundingClientRect();
+                            const bar = document.querySelector('.wizard-toolbar').getBoundingClientRect();
+                            const hit = document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2);
+                            return rect.top >= bar.bottom && rect.bottom <= innerHeight && element.contains(hit);
+                        }"""), f"Missing input at {stage} is visible ({language}, {width}x{height})")
+                    finally:
+                        hidden.rename(alignment)
+        runner.assert_not_called()
+    page.set_viewport_size(viewport)
+
+
 def verify_single_start(page, probe, service, methods, check):
     """Hold the real preview long enough to inspect the pending UI and the duplicate-start guard."""
     release_preview = Event()
@@ -1300,6 +1336,7 @@ def run_verification(report_path, executable):
                 probe.wait("NewPatApp.state.view==='new'")
                 reused = probe.evaluate("NewPatApp.state.draft")
                 check(reused["samples"][0]["path"] == selection["tracks"][0]["path"] and reused["reference"] == selection["reference"]["fasta"], "Run again opens original recorded input selections")
+                verify_wizard_errors(page, probe, service, Path(selection["tracks"][0]["path"]), check)
                 verify_single_start(page, probe, service, methods, check)
                 page.locator('[data-action="navigate"][data-view="archive"]').click()
                 page.locator('[data-action="remove-run"][data-id="archived-ui-fixture"]').click()

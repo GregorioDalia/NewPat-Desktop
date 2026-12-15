@@ -18,7 +18,7 @@ const resultCurves=window.NewPatResultCurves({
  t,esc,absent,number,format,notice,empty,button,tableView,
 });
 const {curveDefinition,curvePointDetails,combinedCurveScale,curveChart,showCurvePoint,curveKey}=resultCurves;
-let startingDraft=null,demoRevision=null,cleanDraft=null;
+let startingDraft=null,planCheckVersion=0,demoRevision=null,cleanDraft=null;
 const visibleLogs=new Map();
 const pageTrail=[];
 const resultSession=window.NewPatResultSession({
@@ -1004,8 +1004,12 @@ function wizardMessage(key){
 function showWizardStep(index,key=''){
  state.step=index;state.errorSource=key;state.error=wizardMessage(key);render();
  $('wizard-step-'+index).focus({preventScroll:true});
+ revealWizardTop();
+}
+function revealWizardTop(){
+ // Align the whole panel to keep its alert below the sticky step bar.
  const panel=$('experiment-wizard');
- if(window.scrollY>0&&panel.getBoundingClientRect().top<0)panel.scrollIntoView({block:'start'});
+ if(window.scrollY>0&&panel&&panel.getBoundingClientRect().top<0)panel.scrollIntoView({block:'start'});
 }
 function renderArchive(){if(state.run)return renderRun();return heading(t('archive'),t('archiveCopy'),button(t('openFolder'),'import-run',{},'','archive')+button(t('new'),'navigate',{view:'new'},'primary','plus'))+`<section class="panel"><div class="panel-body"><div class="toolbar"><input class="input stretch" id="archive-search" maxlength="1000" placeholder="${t('archiveSearch')}" aria-label="${t('search')}" value="${esc(state.archiveSearch)}" data-search="archive">${select(t('status'),'archive-status',[['all',t('all')],['succeeded',t('succeeded')],['failed',t('failed')],['running',t('running')],['interrupted',t('interrupted')],['unknown',t('unknown')]],state.archiveStatus,'data-field="archiveStatus"')}${select(t('markers'),'archive-marker',[['all',t('all')],['DNP','DNP'],['SNP','SNP']],state.archiveMarker,'data-field="archiveMarker"')}</div></div><div id="archive-results">${archiveRows()}</div></section>`}
 function jobProgress(job){const p=job.progress;if(p&&Number.isFinite(p.completed)&&Number.isFinite(p.total)&&p.total>0)return Math.max(0,Math.min(100,p.completed/p.total*100));if(typeof p==='number')return Math.max(0,Math.min(100,p));if(p&&typeof p==='object'){const value=p.percent??p.percentage??p.overall_percent;if(Number.isFinite(Number(value)))return Math.max(0,Math.min(100,Number(value)))}return null}
@@ -1644,7 +1648,7 @@ function showError(error){
  const message=humanError(error);
  if(state.view==='new'){
   state.errorSource=error?.localized?{code:error.code,filename:error.filename}:null;
-  state.error=message;render();
+  state.error=message;render();revealWizardTop();
  }else toast(message);
 }
 let modalRevision=0,reportCaptureController=null;
@@ -1980,10 +1984,26 @@ async function action(name,data,element){
  if(name==='review-search'&&locusEditor)return loadLocusPage(locusEditor,0,$('locus-query').value);
  if(name==='apply-loci')return applyLoci();
  if(name==='clear-locus-reviews'){delete state.draft.locus_reviews;delete state.draft.locus_review_families;invalidate();render();return}
- if(name==='validate-plan'){state.error='';const revision=draftRevision,draft=state.draft;let result;try{result=await rpc('plan.preview',{draft:submittedDraft()})}catch(error){if(draft===state.draft&&revision===draftRevision)throw error;return}if(draft!==state.draft)return;if(revision!==draftRevision){toast(L.language==='it'?'La configurazione è cambiata. Verificala di nuovo.':'Configuration changed. Validate it again.');return}state.preview=result;render();return}
+ if(name==='validate-plan'){
+  if(startingDraft)return;
+  const version=++planCheckVersion,revision=draftRevision,draft=state.draft;
+  // Retire the token before awaiting the new check. The same paths may now be unavailable.
+  state.error='';
+  if(state.preview){state.preview=null;render()}
+  let result;
+  try{result=await rpc('plan.preview',{draft:submittedDraft()})}
+  catch(error){
+   if(version===planCheckVersion&&draft===state.draft&&revision===draftRevision)throw error;
+   return;
+  }
+  if(version!==planCheckVersion||draft!==state.draft)return;
+  if(revision!==draftRevision){toast(L.language==='it'?'La configurazione è cambiata. Verificala di nuovo.':'Configuration changed. Validate it again.');return}
+  state.preview=result;render();return;
+ }
  if(name==='start-analysis'){
   const draft=state.draft,revision=draftRevision;
   if(startingDraft)return;
+  ++planCheckVersion;
   startingDraft=draft;state.error='';render();
   const current=()=>draft===state.draft&&revision===draftRevision;
   try{
