@@ -659,7 +659,7 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
               "table": None, "notes": []}
     if source.get("verification_note"):
         result["notes"].append(source["verification_note"])
-    if guide_note:
+    if guide_note and guide_note not in result["notes"]:
         result["notes"].append(guide_note)
     family = next((f for f in record["families"] if f["id"] == entry.get("family_id") and f["step_id"] == step_id
                    and f["native_id"] == entry.get("native_family")), None)

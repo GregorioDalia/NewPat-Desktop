@@ -92,15 +92,13 @@
       cell(row.label, {color: muted}), cell(row.value),
     ])}};
   }
-  function resultSection(model, lang, short) {
+  function resultSection(model, lang, short, explanation) {
     // Very long native decimal strings belong in the detailed table. Never abbreviate a number.
     const headline = plain(model.headline) || lang.unavailable;
-    const explanation = plain(model.explanation);
     return {stack: [
       section(lang.result),
       cell(short && headline.length > 130 ? lang.more : headline, {fontSize: 18, bold: true}),
-      cell(short && explanation.length > 370 ? lang.more : explanation,
-        {fontSize: 11, lineHeight: 1.17, margin: [0, 4, 0, 1]}),
+      cell(explanation, {fontSize: 11, lineHeight: 1.17, margin: [0, 4, 0, 1]}),
     ]};
   }
 
@@ -202,12 +200,14 @@
       [l.run, model.run_name, 55], [l.date, recordedDate(model.date, model.language), 44],
     ].filter(row => plain(row[1])).map(([label, value, limit]) => ({label, value: identity(value, limit)}));
     const subject = identity(model.subject, 72);
+    const fullExplanation = plain(model.explanation);
+    const explanation = short && fullExplanation.length > 370 ? l.more : fullExplanation;
     const content = [
       {text: title, fontSize: 11, bold: true, color: accent, margin: [0, 0, 0, 4]},
       {text: plain(model.module), fontSize: 24, bold: true, color: ink},
       cell([plain(model.marker), subject].filter(Boolean).join('  ·  '),
         {fontSize: 11, color: muted, margin: [0, 4, 0, 0]}),
-      resultSection(model, l, short),
+      resultSection(model, l, short, explanation),
     ];
     if (short && model.facts.length) {
       const facts = model.facts.map(row => ({
@@ -237,9 +237,13 @@
         if (choices.length) content.push(cell(choices.join('   /   '), {color: muted, margin: [0, 2, 0, 0]}));
       }
     }
-    if (model.notes.length) {
+    // A verification warning can explain the result, sometimes followed by the run status.
+    // Keep the warning when a long explanation is omitted from the summary.
+    const notes = [...new Set(model.notes.map(plain))].filter(note =>
+      note && note !== explanation && !(note.endsWith('.') && explanation.startsWith(note + ' ')));
+    if (notes.length) {
       if (!short) content.push(section(l.notes));
-      for (const note of model.notes) content.push({text: plain(note), fontSize: short ? 9 : 10,
+      for (const note of notes) content.push({text: note, fontSize: short ? 9 : 10,
         color: muted, margin: [0, short ? 5 : 3, 0, 0]});
     }
     if (short && model.case_id) content.push(cell(l.caseId + '  ' + plain(model.case_id).slice(0, 12),

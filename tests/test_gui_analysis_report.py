@@ -698,7 +698,7 @@ def test_archive_checks_summary_at_selection_and_export(tmp_path, module, filena
     bundle = build_bundle(store, "example", [legacy["cases"][0]["id"]], "combined")
     for model in (bundle["results"][0], bundle["summary_results"][0]):
         assert model["headline"] == report["headline"]
-        assert any("no SHA-256" in note for note in model["notes"])
+        assert sum("no SHA-256" in note for note in model["notes"]) == 1
 
 
 @pytest.mark.parametrize(("module", "filename", "headers", "cells"), [

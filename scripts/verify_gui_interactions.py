@@ -561,6 +561,16 @@ def verify_grouped_reports(page, picker, directory, evidence, check):
             modules = [model["module"] for model in models]
             check(len(set(modules)) == 2 and all(module in "\n".join(pages) for module in modules),
                   f"Both selected modules remain individually identifiable in the {kind} PDF")
+            text = " ".join(" ".join(pages).split())
+            warning = models[0]["explanation"]
+            sections = 2 if kind == "combined" else 1
+            check("SHA-256" in warning and all(model["explanation"] == warning for model in models)
+                  and text.count(warning) == len(models) * sections,
+                  f"Each selected {kind} result displays the verification warning once per section")
+            if kind != "summary":
+                other = {note for model in models for note in model["notes"] if note != warning}
+                check(other and all(note in text for note in other),
+                      f"Distinct warnings remain in the {kind} PDF")
             if kind == "summary":
                 check(len(pages) == 2 and all(modules[i] in pages[i] for i in range(2)),
                       "Each selected result gets its own single summary page in selection order")
