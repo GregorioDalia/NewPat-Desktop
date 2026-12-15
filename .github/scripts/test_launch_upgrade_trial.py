@@ -188,7 +188,10 @@ function Assert-NewPatRuntimeBinding($Manifest, $State, $Configuration) {
     if (-not $Configuration.bound) { throw 'unbound' }
 }
 """)
-            (app / "python.cmd").write_text('@echo off\necho "%NEWPAT_PROJECT_DIR%"\necho %*\nexit /b 85\n')
+            # Report each argument separately, including the two directories with spaces.
+            arguments = "".join(f'echo "%~{i}"\n' for i in range(1, 10))
+            (app / "python.cmd").write_text(
+                '@echo off\necho "%NEWPAT_PROJECT_DIR%"\n' + arguments + 'exit /b 85\n')
             manifest = dict(version="1.0.0", source_commit="a" * 40, runtime_image="image")
             (app / ".distribution/installer-manifest.json").write_text(json.dumps(manifest))
             for phase, bound in (("ready", True), ("failed", True), ("ready", False)):
@@ -200,8 +203,18 @@ function Assert-NewPatRuntimeBinding($Manifest, $State, $Configuration) {
                                        capture_output=True, text=True, timeout=30)
                 if phase == "ready" and bound:
                     self.assertEqual(reply.returncode, 85, reply.stderr)
-                    for value in (str(app), "-I -B", "--app", "--trial", str(trial), "--sha256", PIN):
-                        self.assertIn(value, reply.stdout)
+                    # The runner can expose TEMP through an 8.3 alias while PowerShell
+                    # expands it. Compare filesystem identities and keep the argument order.
+                    values = [line.strip('"') for line in reply.stdout.splitlines()]
+                    self.assertEqual(len(values), 10, reply.stdout)
+                    self.assertTrue(app.samefile(values[0]))
+                    self.assertEqual(values[1:3], ["-I", "-B"])
+                    self.assertTrue(bench.SCRIPT.samefile(values[3]))
+                    self.assertEqual(values[4], "--app")
+                    self.assertTrue(app.samefile(values[5]))
+                    self.assertEqual(values[6], "--trial")
+                    self.assertTrue(trial.samefile(values[7]))
+                    self.assertEqual(values[8:], ["--sha256", PIN])
                 else:
                     self.assertNotEqual(reply.returncode, 0)
                     self.assertNotIn("--trial", reply.stdout)
