@@ -120,13 +120,28 @@ class REquivalenceCI(unittest.TestCase):
         self.assertNotIn("data.table", gate)
 
     def test_python_collection_includes_pytest_functions_and_unittest_classes(self):
-        for name in ("ci.yml", "windows-installer.yml"):
-            workflow = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
-            self.assertIn("python -m coverage run -m pytest tests", workflow)
         self.assertIn("'pytest', 'tests'", (ROOT / ".github/scripts/check_windows.ps1").read_text())
         self.assertIn('"-m", "pytest", "tests"', (ROOT / ".github/scripts/check_macos.py").read_text())
         self.assertIn('"-r", ".github/quality-requirements.txt"', (ROOT / ".github/scripts/check_macos.py").read_text())
         self.assertIn("pytest==", (ROOT / ".github/quality-requirements.txt").read_text())
+
+    def test_linux_pytest_jobs_install_quality_tools_and_playwright_before_collection(self):
+        requirements = (ROOT / ".github/gui-test-requirements.txt").read_text(encoding="utf-8")
+        self.assertRegex(requirements, r"(?m)^playwright==\d+\.\d+\.\d+$")
+        for name, identifier in (("ci.yml", "linux-checks"), ("windows-installer.yml", "linux-runtime")):
+            with self.subTest(workflow=name, job=identifier):
+                workflow = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+                job = job_text(workflow, identifier)
+                setup, pytest, _ = job.partition("python -m coverage run -m pytest tests")
+                self.assertTrue(pytest)
+                for tools in ("quality", "gui-test"):
+                    path = re.escape(f".github/{tools}-requirements.txt")
+                    command = rf"(?m)^ +(?:run: )?python -m pip install (?:-r \S+ )*-r {path}(?: |$)"
+                    installs = [step for step in setup.split("      - name: ") if re.search(command, step)]
+                    self.assertTrue(installs, f"Missing {tools} requirements before pytest")
+                    for step in installs:
+                        self.assertNotIn("        if:", step)
+                        self.assertNotIn("continue-on-error:", step)
 
     def test_quality_version_updates_cover_both_python_manifests(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())

@@ -132,8 +132,8 @@ jobs:
       - name: Record the exact checkout identity
         id: source
         run: python .github/scripts/ci_control.py source
-      - name: Install pinned quality tools
-        run: python -m pip install -r .github/quality-requirements.txt
+      - name: Install pinned quality and GUI test tools
+        run: python -m pip install -r .github/quality-requirements.txt -r .github/gui-test-requirements.txt
       - name: Correctness-focused Python static checks
         run: python -m ruff check src engine scripts installer/linux .github/scripts
       - name: Python unit tests with branch coverage
