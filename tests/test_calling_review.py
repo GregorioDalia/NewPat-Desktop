@@ -182,6 +182,68 @@ class CallingReviewTests(GuiRuntimeFixture):
                 only_sex = service.plan_preview(separate)
                 self.assertEqual([step["workflow"] for step in only_sex["steps"]], ["fetal-sex"])
 
+    def test_unrun_fetal_analysis_rechecks_counts_from_both_archive_actions(self):
+        # A combined autosome/X table and a Y table for one maternal sample.
+        dnp = Path(self.tables["DNP"][0]["path"])
+        snp = Path(self.tables["SNP"][0]["path"])
+        dnp.write_text(dnp.read_text() + "chrX\t2\t3\tCG\tAT\t50\t50\t0\t100\n")
+        snp.write_text(snp.read_text().replace("chr1", "chrY"))
+        original = self.draft("both", ["contamination"], ["contamination"])
+        original["samples"] = original["samples"][:1]
+        root = self.stage(original)
+        service = self.service()
+        drafts = [service.run_prepare(root.name, "fetal-sex", from_calling_tables=explicit)
+                  for explicit in (False, True)]
+        self.assertEqual(drafts[0], drafts[1])
+        self.assertEqual(drafts[0]["calling_source"]["run_id"], root.name)
+        counts = {row["kind"]: row["path"] for row in drafts[0]["samples"]}
+        for draft in drafts:
+            draft["fetal_sex"].update(id="Plasma", dnp=counts["dnp-table"], y=counts["snp-table"])
+
+        table = Path(counts["dnp-table"])
+        saved = table.read_bytes()
+        table.write_bytes(saved.replace(b"50\t50", b"51\t49"))
+        self.assertNotEqual(table.read_bytes(), saved)
+        for draft in drafts:
+            with self.assertRaisesRegex(ValidationError, "Integrità"):
+                service.plan_preview(draft)
+        table.write_bytes(saved)
+        with patch.object(service.jobs, "start") as launch:
+            for draft in drafts:
+                preview = service.plan_preview(draft)
+                self.assertEqual([s["workflow"] for s in preview["steps"]], ["fetal-sex"])
+                service.analysis_start(preview["preview_id"])
+            self.assertEqual(launch.call_count, 2)
+            launch.reset_mock()
+            previews = [service.plan_preview(draft) for draft in drafts]
+            receipt_database(self.layout.data_dir).unlink()
+            for preview in previews:
+                with self.assertRaisesRegex(ValidationError, "Integrità"):
+                    service.analysis_start(preview["preview_id"])
+            launch.assert_not_called()
+        for explicit in (False, True):
+            with self.assertRaisesRegex(ValidationError, "Integrità"):
+                service.run_prepare(root.name, "fetal-sex", from_calling_tables=explicit)
+
+    def test_maternal_bam_recalculation_does_not_depend_on_archived_counts(self):
+        self.dnp_panel.write_text("chr1\t2\t3\tCG\tAT\nchrX\t2\t3\tCG\tAT\n")
+        self.snp_panel.write_text("chr\tpos\tref\talt\nchrY\t2\tC\tA\n")
+        original = self.draft("both")
+        original["fetal_sex"] = {"source": "bam", "id": "Plasma"}
+        root = self.stage(original)
+        service = self.service()
+        receipt_database(self.layout.data_dir).unlink()
+        with self.assertRaisesRegex(ValidationError, "Integrità"):
+            service.run_prepare(root.name, "fetal-sex", from_calling_tables=True)
+        draft = service.run_prepare(root.name, "fetal-sex")
+        self.assertNotIn("calling_source", draft)
+        self.assertEqual(draft["samples"], [original["samples"][0]])
+        preview = service.plan_preview(draft)
+        self.assertEqual([s["workflow"] for s in preview["steps"]], ["dnp-call", "snp-call", "fetal-sex"])
+        with patch.object(service.jobs, "start") as launch:
+            service.analysis_start(preview["preview_id"])
+            launch.assert_called_once()
+
     def test_linked_counts_rechecked_between_open_preview_and_launch(self):
         for caller in ("dnp", "snp"):
             with self.subTest(caller=caller):

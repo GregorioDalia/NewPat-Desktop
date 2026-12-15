@@ -1707,7 +1707,13 @@ class GuiPrepareTests(GuiRuntimeFixture):
             del entry["sha256"]
         recorded.write_text(json.dumps(validation), encoding="utf-8")
         old = service.call("run.prepare", {"run_id": "previous", "module": "contamination"})
-        self.assertEqual(old, draft)
+        # Without historical hashes a new draft pins today's bytes. The old
+        # draft must remain bound to the bytes from its own opening.
+        current_digest = old["calling_source"]["snapshot"]
+        self.assertNotEqual(current_digest, draft["calling_source"]["snapshot"])
+        self.assertEqual(old, {**draft, "calling_source": {**draft["calling_source"], "snapshot": current_digest}})
+        with self.assertRaises(ValidationError):
+            service.plan_preview(draft)
         preview = service.call("plan.preview", {"draft": old})
         self.assertEqual([step["workflow"] for step in preview["steps"]], ["contamination"])
 

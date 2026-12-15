@@ -364,7 +364,8 @@ class GuiService:
         return resume_calling_review(self._results(), run_id, self.ui_get()["language"])
 
     def run_reuse(self, run_id: str) -> dict:
-        run = self._results().get_run(run_id)
+        store = self._results()
+        run = store.get_run(run_id)
         draft = run.get("draft")
         if draft is None:
             gui = run.get("gui") or {}
@@ -380,9 +381,11 @@ class GuiService:
                 draft["scientific_settings"] = normalize_config(draft["scientific_settings"])
             draft["name"] = self._derived_name(draft.get("name", run_id))
             return draft
-        metadata = self._results().metadata(run_id)
+        metadata = store.metadata(run_id)
         if metadata.get("workflow") == "fetal-sex":
-            return self.run_prepare(run_id, "fetal-sex")
+            # A standalone CLI run used the user's original tables. Rebuild an
+            # editable input draft with the usual archive checks, as for GUI runs.
+            return self._module_draft(store, run_id, run, metadata, {}, "fetal-sex", from_calling_tables=False)
         if metadata.get("workflow") != "analysis":
             raise DesktopMessageError("reuse_legacy", "Per questo esperimento precedente creare una nuova analisi e selezionare i file. I risultati restano consultabili.")
         try:
@@ -476,10 +479,6 @@ class GuiService:
             raise DesktopMessageError("counts_module", "Scegliere un modulo disponibile per le tabelle di conteggi.")
         store = self._results()
         run, metadata = store.get_run(run_id), store.metadata(run_id)
-        linked = from_calling_tables or (run.get("integrity_required") and module != "fetal-sex")
-        for warning in run.get("warnings", []):
-            if warning.get("code") == "archive.integrity" and (linked or warning.get("source") == "inputs"):
-                raise ValidationError(warning["message"])
         source = run.get("draft")
         if not isinstance(source, dict):
             try:
@@ -488,7 +487,11 @@ class GuiService:
                 source = {}
         source = deepcopy(source)
         draft = self._module_draft(store, run_id, run, metadata, source, module, from_calling_tables)
-        if draft["caller"] == "tables" and linked:
+        # Both archive actions can reuse counts. Older maternal tables may be
+        # recorded only by role, while an empty draft has no parent inputs.
+        fetal = draft.get("fetal_sex") or {}
+        if draft["caller"] == "tables" and (draft["samples"] or any(
+                fetal.get(role) for role in ("dnp", "autosomes", "x", "y"))):
             build = historical_calling_build(source, self.ui_get()["language"])
             if build:
                 draft["custom_panel_assembly"] = build
@@ -503,8 +506,13 @@ class GuiService:
         previous_fetal = source.get("fetal_sex") or {}
         recorded_fetal = parameters.get("fetal_sex") or {}
         fetal = previous_fetal or (self._recorded_fetal_inputs(recorded_fetal) if recorded_fetal else {})
-        checked = (metadata.get("workflow") == "analysis" and run.get("integrity_required")
-                   and (from_calling_tables or module != "fetal-sex"))
+        # Only a fresh calculation from the maternal alignment can proceed
+        # independently of the archived outputs.
+        recalculate_bam = module == "fetal-sex" and fetal.get("source") == "bam" and not from_calling_tables
+        for warning in run.get("warnings", []):
+            if warning.get("code") == "archive.integrity" and (not recalculate_bam or warning.get("source") == "inputs"):
+                raise ValidationError(warning["message"])
+        checked = metadata.get("workflow") == "analysis" and run.get("integrity_required") and not recalculate_bam
         if checked:
             pending = parameters.get("calling_review")
             if pending and pending.get("draft_sha256") != draft_digest(source):
@@ -545,7 +553,7 @@ class GuiService:
                 if "autosomes" in roles:
                     assignment["regional"] = True
                 draft["fetal_sex"] = assignment
-            elif fetal.get("source") == "bam":
+            elif recalculate_bam:
                 draft.update(caller=fetal["panels"]["autosomes"].lower() if fetal.get("panels") else "both",
                              samples=[row for row in source.get("samples", [])
                              if row.get("kind") == "bam" and row.get("id") == fetal["id"]],

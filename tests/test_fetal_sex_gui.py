@@ -391,11 +391,12 @@ def test_three_regional_panels_dispatch_and_reopen(tmp_path, autosomes, x, y):
         prepare_analysis(draft, layout)
 
 
-def test_regional_import_preserves_table_types_through_standalone_and_registered_runs(tmp_path):
+@pytest.mark.parametrize("sex_marker", ["DNP", "SNP"])
+def test_regional_import_preserves_table_types_through_standalone_and_registered_runs(tmp_path, sex_marker):
     layout = ProjectLayout(ROOT, tmp_path, tmp_path / "inputs", tmp_path / "runs", ROOT / "compose.yaml")
     runner = DockerComposeRunner(layout, dry_run=True, transport=DockerTransport(dry_run=True))
     service = GuiService(layout, preferences_store=PreferencesStore(tmp_path / "prefs.json"))
-    roles = {"autosomes": ("chr1", "SNP"), "x": ("chrX", "DNP"), "y": ("chrY", "DNP")}
+    roles = {"autosomes": ("chr1", "SNP"), "x": ("chrX", sex_marker), "y": ("chrY", sex_marker)}
     sources = {}
     kinds = {}
     for role, (chromosome, marker) in roles.items():
@@ -407,16 +408,23 @@ def test_regional_import_preserves_table_types_through_standalone_and_registered
         kinds[str(path)] = marker.lower() + "-table"
     workflow = Workflows(layout, runner)
     direct = workflow.fetal_sex(**sources)
+    linked = service.run_prepare(direct.name, "fetal-sex")
+    assert linked["calling_source"]["run_id"] == direct.name
     restored = service.run_reuse(direct.name)
+    assert "calling_source" not in restored
     assert restored["fetal_sex"]["regional"]
     assert {row["path"]: row["kind"] for row in restored["samples"]} == kinds
     for row in restored["samples"]:
-        row.pop("fetal_only")
+        if sex_marker == "DNP":
+            row.pop("fetal_only")
+        elif row["path"] == str(sources["autosomes"]):
+            row["fetal_only"] = False
     restored["branches"] = {"SNP": ["contamination"]}
     panel = tmp_path / "autosomal-panel.tsv"
     panel.write_text("chr1\t2\tA\tG\n")
     restored["resources"] = {"SNP": {"contamination_panel": str(panel)}}
     prepared = prepare_analysis(restored, layout)
+    assert service.plan_preview(restored)["steps"] == prepared.preview["steps"]
     by_workflow = {step["workflow"]: step for step in prepared.preview["steps"]}
     contamination, sex = by_workflow["contamination"], by_workflow["fetal-sex"]
     assert sex["parameters"]["region_markers"] == {role: row[1] for role, row in roles.items()}
@@ -425,9 +433,17 @@ def test_regional_import_preserves_table_types_through_standalone_and_registered
     assert prepare_analysis(service.run_reuse(run.name), layout).preview["steps"] == prepared.preview["steps"]
     downstream = service.run_prepare(run.name, "contamination")
     assert [row["path"] for row in downstream["samples"]] == [str(sources["autosomes"])]
-    next(row for row in restored["samples"] if row["path"] == str(sources["y"]))["kind"] = "snp-table"
+    wrong_kind = "snp-table" if sex_marker == "DNP" else "dnp-table"
+    next(row for row in restored["samples"] if row["path"] == str(sources["y"]))["kind"] = wrong_kind
     with pytest.raises(ValidationError, match="registered once for the maternal sample"):
         prepare_analysis(restored, layout, language="en")
+
+    # Independent editing does not exempt an unverified archive from checks.
+    record = direct / "run.json"
+    metadata = json.loads(record.read_bytes())
+    record.write_text(json.dumps({**metadata, "result_receipt": 1}), encoding="utf-8")
+    with pytest.raises(ValidationError, match="Integrità"):
+        service.run_reuse(direct.name)
 
 
 @pytest.mark.parametrize(("combined", "role", "region"), [

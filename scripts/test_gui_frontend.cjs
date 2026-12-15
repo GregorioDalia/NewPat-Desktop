@@ -1850,10 +1850,20 @@ async function checkResultReads(app) {
  for(const pending of [false,true]){
   app.state.run.warnings=[{code:'archive.integrity',message:'Check <counts>',pending}];
   const blocked=app.renderRun();
-  check(!/data-action="(resume-calling|choose-count-analysis|choose-report)"/.test(blocked)&&
+  check(!/data-action="(resume-calling|choose-count-analysis|prepare-module|choose-report)"/.test(blocked)&&
     blocked.includes('Check &lt;counts&gt;')&&blocked.includes('data-action="export-run"'),
     'Integrity warnings prevent review, reuse of counts and report export while retaining original files, pending='+pending);
  }
+ const maternalAction='data-action="prepare-module" data-module="fetal-sex"';
+ app.state.run.warnings=[{code:'archive.integrity',message:'Missing receipt'}];
+ app.state.run.recorded_parameters.fetal_sex={sample_id:'P',bam:'/p/mother.bam'};
+ check(app.renderRun().includes(maternalAction),'The archived maternal alignment can be recalculated independently of outputs');
+ app.state.run.draft={fetal_sex:{source:'sample-tables',id:'P'}};
+ check(!app.renderRun().includes(maternalAction),'A table-based maternal draft cannot bypass an integrity warning');
+ app.state.run.draft.fetal_sex.source='bam';
+ check(app.renderRun().includes(maternalAction),'The saved BAM draft keeps the fresh calculation available');
+ app.state.run.warnings[0].source='inputs';
+ check(!app.renderRun().includes(maternalAction),'An input verification failure also blocks the maternal alignment shortcut');
  Object.assign(app.state,archivedState);
  handlers['run.review_calling']=p=>{assert.equal(p.run_id,run.id);return continuation};
  handlers['plan.preview']=p=>({preview_id:'continued',samples:p.draft.samples,steps:[],reviewable_tables:[]});

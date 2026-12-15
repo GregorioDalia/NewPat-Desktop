@@ -153,6 +153,11 @@ def test_imported_regional_tables_are_checked_even_without_sample_rows(case):
         run = case.stage(draft)
     service = case.service()
     assert service.review_calling(run.name)["fetal_sex"]["x"] == str(x)
+    followup = service.run_prepare(run.name, "fetal-sex")
+    assert not followup["samples"] and followup["calling_source"]["run_id"] == run.name
+    assert service.plan_preview(followup)["steps"][0]["workflow"] == "fetal-sex"
     x.write_bytes(x.read_bytes() + b"\n")
     with pytest.raises(ValueError, match=x.name):
         service.review_calling(run.name)
+    with pytest.raises(ValueError, match=x.name):
+        service.plan_preview(followup)
