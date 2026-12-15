@@ -157,6 +157,39 @@ Record Intel and Apple Silicon separately, including OS, hardware/RAM, Lima, Ros
 
 For WSL/Lima, test proposed configuration changes, cancel, backups, unrelated settings, concurrent edits, active-analysis locks and restart confirmation. WSL shutdown affects the account's distributions. Ubuntu settings should apply to NewPat containers. Distinguish a confirmed OOM from a termination of unknown cause.
 
+### Runtime field trials
+
+Use an isolated test account, synthetic data and a recoverable test installation only. Run these probes with Python 3.12 from the reviewed checkout. Use a completed numerical output from an earlier synthetic run as the unchanged control. Keep the same file and package for the whole trial. Choose fresh report names. The JSON files are diagnostic observations. Review them alongside GUI messages, UTC times, OS build, package identity and actual results before drawing conclusions. A successful command can record a timeout or a risk.
+
+#### I14 · Windows 11 and WSL2
+
+The settings dialog allows 30 seconds for the engine after a restart. Starting an analysis allows 240 seconds. Measure the engine separately from the shutdown, which has its own budget. In PowerShell, set the two paths below to the active installation directory containing `.distribution` and an immutable output. The probe checks the registered distribution against the installed configuration. It runs only the NewPat engine readiness command, with the longer timeout. It never requests WSL shutdown.
+
+```powershell
+$project = 'D:\Trial\active-app'
+$control = 'D:\Trial\completed\output.txt'
+py -3.12 .github/scripts/runtime_trials.py --case wsl-cold --project $project --result $control --output cold-1.json
+```
+
+1. Start with all distributions stopped. Record the first cold start, then repeat from the same initial state with fresh filenames. Repeat with `--case wsl-shared` when NewPat is stopped and a second disposable distribution is running. Keep an idle session open there. Check the other distribution stays running. Do not shut down a shared machine.
+2. Separately test **Environment** in the GUI. Compare the preview, cancellation and confirmed restart. Preserve the resource backup. Use the confirmed restart only on an isolated host where all affected sessions may be stopped. Check the sharing warning and the actual resulting limits. On a timeout save the exact message and time, then immediately run `--case wsl-retry` and repeat the environment check. Record the delay until recovery and reopen the same control output. Restore the original settings after the trial.
+3. A ready engine after 30 seconds but within 240 is evidence of a timing gap. Confirm a premature warning only if the GUI also reports failure and a subsequent check succeeds without repair. Separate persistent failures and changed allocations from slow starts. If the second distribution unexpectedly stops during the probe, investigate before continuing.
+
+#### I15 · macOS Apple Silicon and Intel
+
+Use a dedicated VM on each architecture. Do not deliberately interrupt a production analysis. The probe checks ownership, queries the activity lock without waiting and counts NewPat containers using their label and name. It does not start a stopped VM, stop containers or perform maintenance.
+
+```bash
+project='/Applications/NewPat.app/Contents/Resources/app'
+control="$HOME/Trial/completed/output.txt"
+python3.12 .github/scripts/runtime_trials.py --case lima-active --project "$project" --result "$control" --output active.json
+```
+
+1. Establish an idle baseline and verify the completed result. Start one long synthetic analysis normally. Capture `lima-active` while the GUI holds the session lock. The command requires exactly one NewPat container. An ordinary cancellation and clean exit serve as the control trial.
+2. For a separate trial, repeat the active measurement with a fresh report. Reproduce abnormal client exit in the isolated account during the synthetic run. Immediately repeat the command using `--case lima-after-exit --previous active.json --output exit.json`. Repeat at 30 and 120 seconds with distinct outputs. Record whether the original container disappeared, survived while the lock was held, or survived with the exclusive lease available.
+3. If the probe reports `residual-with-free-lease`, **do not stop or remove the VM**. Save the observation and wait for the test work to finish. A transition, an unrelated container or an inaccessible guest is inconclusive. Use a new post-exit snapshot to confirm the guest is idle before proceeding.
+4. Once a post-exit sample confirms `no-residual-container`, reopen normally and inspect the interrupted run, its diagnostic state, the previous completed output and the ability to launch a fresh synthetic experiment. With the GUI still open and no active job, repeat using `--case lima-reopened --previous exit.json --output reopened.json`, replacing `exit.json` with that idle sample. Compare the control digest and confirm that incomplete outputs cannot be exported as verified results. The probe does not assess report contents or confirm a recovery by itself.
+
 ## Submit the acceptance record
 
 Open the summary of the successful full installer build and download `acceptance-for-review.json` from `newpat-acceptance-template-<attempt>`. Check that its version, source commit and run ID identify the build you reviewed. The template starts with a pending decision, an unset channel and empty review and scientific report details. Complete those entries from the evidence for this build.
