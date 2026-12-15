@@ -42,13 +42,14 @@ from newpat_scientific.settings import describe_settings
 class GuiService:
     def __init__(self, base_layout: ProjectLayout | None = None, host: dict | None = None,
                  *, preferences_store=None, jobs=None, resource_factory=None,
-                 results_factory=None, run_observer=None):
+                 results_factory=None, run_observer=None, update_opener=None):
         self.base_layout = base_layout or ProjectLayout.discover()
         self.host = dict(host or {})
         self.preferences_store = preferences_store or PreferencesStore()
         self.jobs = jobs or JobManager()
         self.resource_factory = resource_factory or ResourceManager.from_environment
         self.results_factory = results_factory
+        self._update_opener = update_opener
         self._plans = OrderedDict()
         self._locus_indexes = PageIndexCache()
         self._resource_previews = OrderedDict()
@@ -793,7 +794,7 @@ class GuiService:
             return {"status": exc.status, "message": str(exc), "offer": None}
         if platform == "windows-x86_64":
             platform = windows_installation_platform(self.layout.project_dir)
-        client = UpdateClient()
+        client = UpdateClient() if self._update_opener is None else UpdateClient(opener=self._update_opener)
         result = client.check(__version__, channel, platform)
         output = asdict(result)
         if result.offer is not None:

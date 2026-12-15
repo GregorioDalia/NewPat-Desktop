@@ -112,7 +112,7 @@ class OfflineTrialTests(unittest.TestCase):
             root = Path(temp)
             start, end, output = root / "start.json", root / "target.json", root / "trial"
             target = installer_set("1.1.0", "b" * 40)
-            start.write_text(json.dumps(installer_set()), encoding="utf-8")
+            start.write_text(json.dumps(companion_set("1.0.0")), encoding="utf-8")
             for key, name in (("windows", "NewPat-Setup.exe"), ("windows_payload", "NewPat-1.1.0-Windows-payload.zip"),
                               ("linux", "newpat-desktop_1.1.0_amd64.deb"),
                               ("windows_zip", "NewPat-1.1.0-Windows-complete.zip"),
