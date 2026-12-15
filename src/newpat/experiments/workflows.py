@@ -741,9 +741,10 @@ class Workflows:
         """Analyze three regional count tables or the historical combined DNP and Y SNP tables."""
         mounts = InputMounts(self.layout)
         mapping = bind_fetal_sex_tables(mounts, autosomes=autosomes, x=x, y=y, dnp=dnp)
+        count_files = [Path(item["original_path"]) for item in mapping]
         run_dir = self.layout.new_run_dir("fetal-sex", run_name)
         with self._record_run(run_dir, workflow="fetal-sex", bundled_workflow="fetal-sex", mounts=mounts,
-                              inputs=[Path(item["original_path"]) for item in mapping],
+                              inputs=count_files, full_hash_inputs=frozenset(count_files),
                               parameters={"fetal_sex": fetal_sex_metadata(mapping), "sample_mapping": mapping}):
             request_file = run_dir / "work" / "engine-request.json"
             self._write_request(request_file, {

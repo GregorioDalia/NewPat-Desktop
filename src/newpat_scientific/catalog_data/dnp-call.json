@@ -940,7 +940,7 @@
               114,
               136
             ],
-            "sha256": "d94b4e6627b4bdc1e13280a60af461e30c08c302ec6091755ae195d5af690d2d"
+            "sha256": "2c5d56416ea72e926648c51b78b02ff9c9bbddbc817095c6fc2d954616da9335"
           },
           {
             "path": "src/newpat/experiments/workflow_inputs.py",
@@ -1015,7 +1015,7 @@
           114,
           164
         ],
-        "sha256": "d94b4e6627b4bdc1e13280a60af461e30c08c302ec6091755ae195d5af690d2d",
+        "sha256": "2c5d56416ea72e926648c51b78b02ff9c9bbddbc817095c6fc2d954616da9335",
         "dependencies": [
           {
             "path": "src/newpat/experiments/workflow_inputs.py",

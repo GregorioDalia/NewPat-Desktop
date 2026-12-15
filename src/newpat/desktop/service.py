@@ -253,12 +253,21 @@ class GuiService:
                 if path := original.get(role):
                     kind = "snp-table" if role == "y" else "dnp-table"
                     sources.add((original["id"], kind, path, True))
+        if original and original.get("autosomes"):
+            # Sharing a separate autosomal table changes its use, not the
+            # sample, the marker or the original assignment of X and Y.
+            sources.update({(sid, kind, path, not reserved) for sid, kind, path, reserved in sources
+                            if sid == original["id"] and path == original["autosomes"]})
         if draft["caller"] != "tables" or any(identity(s) not in sources for s in draft["samples"]):
             raise ValidationError("To change sample identities or add files, start a new experiment." if en else
                                   "Per cambiare gli identificativi dei campioni o aggiungere file avvia un nuovo esperimento.")
         # A regional assignment can otherwise exchange X and autosomes for
         # the same sample and marker type without changing any sample row.
         current = draft.get("fetal_sex")
+        if original and original.get("regional") and not (current or {}).get("regional"):
+            if any(not row.get("fetal_only") and row["path"] in (original["x"], original["y"])
+                   for row in draft["samples"]):
+                raise ValidationError(invalid)
         if current:
             if not current.get("source") and not original:
                 raise ValidationError(invalid)
@@ -479,7 +488,10 @@ class GuiService:
             raise DesktopMessageError("counts_module", "Scegliere un modulo disponibile per le tabelle di conteggi.")
         store = self._results()
         run, metadata = store.get_run(run_id), store.metadata(run_id)
-        source = run.get("draft")
+        # A standalone fetal run is defined by its own recorded role mapping.
+        # A loose GUI draft next to the result cannot change those identities.
+        standalone = metadata.get("workflow") == "fetal-sex" and run.get("integrity_required")
+        source = {} if standalone else run.get("draft")
         if not isinstance(source, dict):
             try:
                 source = self._draft_from_run_parameters(metadata) if metadata.get("workflow") == "analysis" else {}
@@ -492,6 +504,8 @@ class GuiService:
         fetal = draft.get("fetal_sex") or {}
         if draft["caller"] == "tables" and (draft["samples"] or any(
                 fetal.get(role) for role in ("dnp", "autosomes", "x", "y"))):
+            if standalone:
+                verify_imported_counts(store, metadata, [], fetal, store.language)
             build = historical_calling_build(source, self.ui_get()["language"])
             if build:
                 draft["custom_panel_assembly"] = build

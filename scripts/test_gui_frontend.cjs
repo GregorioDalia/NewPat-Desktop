@@ -858,6 +858,20 @@ async function checkResultReads(app) {
      fetal_sex:tables?{id,source:'sample-tables',regional:true,...paths}:
       {id,source:'bam',panels:{autosomes:a,x:{marker:x,path:paths.x},y:{marker:y,path:paths.y}}}});
     await useArchiveDraft(app,'reuse-run',{id:'regional'});
+    if(tables&&qualified){
+     app.state.draft.calling_source={run_id:'maternal',module:'fetal-sex'};
+     const shareControls=()=>[...app.renderNew().matchAll(/data-share-fetal-table="(\d+)"/g)].map(m=>m[1]);
+     check(shareControls().join(',')==='2','Only the archived autosomal table can be shared '+context);
+     app.onValue({type:'checkbox',checked:true,dataset:{shareFetalTable:'2'}});
+     check(app.state.draft.samples.every(row=>row.fetal_only===(row.path!==paths.autosomes)),
+           'Sharing the archived autosomal counts leaves X and Y reserved '+context);
+     app.onValue({type:'checkbox',checked:false,dataset:{shareFetalTable:'2'}});
+     const original=fetal();
+     delete app.state.draft.fetal_sex;
+     check(!shareControls().length,'Removing fetal sex does not expose archived X or Y counts '+context);
+     app.state.draft.fetal_sex=original;
+     delete app.state.draft.calling_source;
+    }
     await app.action('step',{index:2});
     if(!qualified){
      check(app.state.step===1&&app.state.error,'Reusing an unsupported combination requires a new selection '+context);

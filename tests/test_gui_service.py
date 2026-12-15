@@ -1687,7 +1687,7 @@ class GuiPrepareTests(GuiRuntimeFixture):
         with patch.object(store, "_file_descriptors", wraps=store._file_descriptors) as scan:
             draft = service.call("run.prepare", {"run_id": "previous", "module": "contamination"})
         self.assertEqual(len(draft["samples"]), 4)
-        self.assertEqual(scan.call_count, 1)
+        scan.assert_not_called()  # Read the declared inventory without scanning unrelated files.
         target = Path(draft["samples"][0]["path"])
         rows = target.read_text(encoding="utf-8")
         changed = rows.replace("50\t50", "51\t49")

@@ -37,17 +37,20 @@ def verify_imported_counts(store, metadata, samples, fetal, language):
     paths now would silently follow a new link at the old location.
     """
     params = metadata["parameters"]
-    kinds = {s["id"]: s["kind"] for s in params["plan"]["samples"]
-             if s["kind"] in {"dnp-table", "snp-table"}}
+    # Standalone fetal runs have a role mapping but no multi-module plan.
+    standalone = metadata.get("workflow") == "fetal-sex"
+    kinds = {} if standalone else {s["id"]: s["kind"] for s in params["plan"]["samples"]
+                                   if s["kind"] in {"dnp-table", "snp-table"}}
     sources = {}
     roles = {}
-    for row in params["sample_mapping"]:
+    for row in params.get("sample_mapping", []):
         sid = row["sample_id"]
-        if sid not in kinds:
+        if not standalone and sid not in kinds:
             continue
         path = Path(row["original_path"])
         identifier = row.get("biological_id", sid)
-        sources.setdefault((identifier, kinds[sid]), set()).add(path)
+        if not standalone:
+            sources.setdefault((identifier, kinds[sid]), set()).add(path)
         if role := row.get("fetal_sex_role"):
             roles[identifier, role] = path
     inputs = {Path(item["path"]): item for item in metadata.get("inputs", [])}

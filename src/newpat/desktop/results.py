@@ -973,24 +973,51 @@ class ResultsStore:
         if not successful_steps:
             return
         context = self._context(run_id)
-        artifacts = index_artifacts(context)
-
-        def eligible(info, name):
-            marker = info.get("marker")
-            return (marker in {"DNP", "SNP"} and info.get("module") == marker.lower() + "-call"
-                    and info.get("step_id") in successful_steps and info.get("sample_id") in sample_ids
-                    and (name.startswith("full_output_") or name == "SNPcall_output.txt"))
-
-        # A successful step can refer to a table that has since been deleted.
-        # Enforce only the file identities actually recorded in older runs.
-        for relative, info in artifacts[0].items():
-            if eligible(info, PurePosixPath(relative).name):
-                self.require_count_table(scoped_path(context["run"], relative))
-        for entry in self._file_descriptors(run_id, context, artifact_index=artifacts):
-            if entry["canonical"] and eligible(entry, entry["name"]):
-                path = scoped_path(context["run"], entry["relative_path"], file=True)
-                self.verify_count_table(path, entry.get("recorded_sha256"))
-                yield entry, path
+        # File browsing also includes unlisted files (for example a backup under
+        # an SNP step). Only the producer's own table inventory assigns a sample.
+        sealed = context["metadata"].get("result_receipt") == 1
+        steps = {step["id"]: step for step in context["steps"] if step["id"] in successful_steps
+                 and step["module"] in ("dnp-call", "snp-call")}
+        invalid = translation((
+            "Le tabelle di calling non sono identificate in modo univoco. Riapri l’esperimento originale verificato.",
+            "The calling tables cannot be uniquely verified. Reopen the original verified experiment.",
+        ), self.language)
+        selected = {}
+        paths = set()
+        for document, prefix, standalone in context["documents"]:
+            for record in ([document] if standalone else document["steps"]):
+                step = steps.get(standalone["id"] if standalone else record["id"])
+                if not step:
+                    continue
+                marker = step["marker"]
+                artifacts = record.get("artifacts", {})
+                tables = artifacts.get(marker.lower() + "-tables", []) if isinstance(artifacts, dict) else None
+                if not isinstance(tables, list) or (sealed and not tables):
+                    raise ValidationError(invalid)
+                for table in tables:
+                    if not isinstance(table, dict) or not isinstance(table.get("sample"), str):
+                        raise ValidationError(invalid)
+                    sample = table["sample"]
+                    if sample not in sample_ids:
+                        continue
+                    key = (step["id"], sample)
+                    digest = table.get("sha256")
+                    if (key in selected or not isinstance(table.get("path"), str)
+                            or (sealed and not digest)):
+                        raise ValidationError(invalid)
+                    relative = prefix + table["path"]
+                    path = scoped_path(context["run"], relative)
+                    expected_name = (path.name.startswith("full_output_") if marker == "DNP"
+                                     else path.name == "SNPcall_output.txt")
+                    if (not expected_name or path in paths or not relative.startswith(step["output_prefix"])
+                            or "presentation" in PurePosixPath(relative).parts):
+                        raise ValidationError(invalid)
+                    self.require_count_table(path)
+                    self.verify_count_table(path, digest)
+                    paths.add(path)
+                    selected[key] = ({"step_id": step["id"], "sample_id": sample, "marker": marker,
+                                      "recorded_sha256": digest}, path)
+        yield from sorted(selected.values(), key=lambda item: (item[0]["marker"], item[1].as_posix()))
 
     def require_count_table(self, path):
         if not path.is_file():
