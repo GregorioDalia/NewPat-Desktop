@@ -74,7 +74,19 @@ python .github/scripts/upgrade_snapshot.py --check windows_11_zip_upgrade \
   --output /review/before.json
 ```
 
-Generate the candidate form as below, using the corresponding upgrade check and adding `--upgrade-snapshots /review/before.json /review/recovered.json /review/after.json`. The three files must be separate measurements. The candidate file options always refer to the **reviewed build**, including when it is the starting version. Fill in the transport, individual checks and observed result yourself. The snapshot utility computes hashes locally and cannot grant a pass. Review the report and compare the other build's version, source and update bytes with its own installer set.
+Use **the same pair of builds** for all seven routes. The candidate file options always refer to the **reviewed build**, including when it is the starting version. Supply the other installer set and its run ID independently. For 1.0.0 this is the newer target from a second successful full review build. Keep its evidence available through publication. For later versions use an earlier accepted release from 1.0.0 onwards. Its published `installer-set-check.json` and committed acceptance record remain usable after the CI artifacts expire.
+
+```bash
+python .github/scripts/release_acceptance.py \
+  --installer-set /candidate/installer-set-check.json --run-id BUILD_RUN_ID \
+  --companion-set /other/installer-set-check.json --companion-run-id OTHER_RUN_ID \
+  --form windows_11_zip_upgrade \
+  --upgrade-snapshots /review/before.json /review/recovered.json /review/after.json \
+  --package-file /candidate/candidate.zip --installed-manifest /candidate/installer-manifest.json \
+  --output /review/windows-upgrade.json
+```
+
+Measure the three phases separately and retain the actual installed candidate manifest before replacing it. The import checks the two versions, commits, route-specific package hashes and recovery of the original version. A change to retained files can be recorded as a failure and blocks a pass. Complete the transport, individual checks and result yourself. Use the same `--companion-set` and `--companion-run-id` arguments when assembling or checking a draft containing upgrade forms. Regenerate older drafts missing `upgrade_companion`. The tools cannot grant a pass.
 
 ### Prepare a staged trial
 
@@ -87,7 +99,38 @@ python .github/scripts/stage_upgrade.py \
   --packages /target/packages --channel testing --output /review/new-trial
 ```
 
-The command verifies the copied packages against the target set using the publication code. It writes the four update manifests and a local `trial.json` with both build identities and feed hashes. Keep these files private. The command does not create a release, run a server, change the client's trusted sources or install anything. The test bench must supply the isolated delivery mechanism. If the installed client cannot retrieve and verify the update there, leave the observation incomplete.
+The command verifies all six copies using the publication code. It writes four update manifests and `trial.json` with the build identities and feed hashes. **Record the printed SHA-256 separately on the review machine** and substitute that value for `HASH` below. Never derive the expected value from the delivered copy. Recreate any earlier trial missing the per-architecture starting archive identities.
+
+### Launch the installed GUI for a staged trial
+
+Use a reviewed source checkout outside the installation and the delivery folder. Run with a dedicated, unprivileged test account, a prepared starting installation and an initially empty update cache. Keep the staged files private and separate from user data. The helper is external to the installed package. It runs the installed GUI with a session-only local transport. Only the repository, release list and tag responses are simulated. The client reads the pinned manifests, verifies the downloaded package and uses its normal confirmation and OS handoff. No public release, HTTP mirror or permanent feed setting is needed.
+
+On Ubuntu 24.04 run the following command.
+
+```bash
+/usr/bin/python3.12 -I -B .github/scripts/launch_upgrade_trial.py \
+  --app /opt/newpat-desktop --trial /review/new-trial --sha256 HASH
+```
+
+On either Mac architecture use the installed interpreter and close the app before installing the verified PKG.
+
+```bash
+resources=/Applications/NewPat.app/Contents/Resources
+"$resources/python/bin/python3.12" -I -B .github/scripts/launch_upgrade_trial.py \
+  --app "$resources/app" --trial /review/new-trial --sha256 HASH
+```
+
+On Windows 10 or 11, select **one** starting installation. For an unpublished bootstrap build, install the reviewed EXE with `/NEWPATPACKAGE=`, `/NEWPATVERSION=`, `/NEWPATSOURCE=`, `/NEWPATSHA256=` and `/NEWPATSIZE=` set to the absolute payload path, version, commit, ZIP digest and byte count from the reviewed starting build. Omit `/NEWPATUPDATE=1` on first installation. Opening the bootstrap without these arguments retrieves the latest public stable build.
+
+```powershell
+# ZIP installation. Substitute the actual ZIP root.
+$appDir = (Get-Content -Raw -Encoding UTF8 -LiteralPath 'D:\NewPat\current.json' | ConvertFrom-Json).app_dir
+# For a bootstrap installation use the following line instead.
+# $appDir = (Get-ItemProperty -LiteralPath 'HKCU:\Software\NewPat\desktop').app_dir
+powershell.exe -NoProfile -File .github\scripts\launch_upgrade_trial.ps1 -App $appDir -Trial D:\Review\new-trial -Sha256 HASH
+```
+
+Select the staged channel in the GUI. Cancel before activation, close the GUI, check recovery, then repeat the bench command for the retry. A verified file may be reused from the cache. After confirming the handoff let the installer finish, then reopen **from the normal shortcut** and check the active installation again. An exit code of 85 signals handoff to the Windows worker, not completion. If the bench, package checks or activation fail, keep the observation incomplete. This exercise cannot verify public GitHub delivery.
 
 ### Collect and check forms
 

@@ -61,10 +61,13 @@ From 1.0.0, use canonical numeric versions on both channels, including minor and
 
 From 1.0.0 use [schema 9 candidate observations](../docs/INSTALLER_ACCEPTANCE.md#candidate-observations). Match the native ARM64 image and archive to the Apple Silicon package in addition to the shared AMD64 manifest. Collect the installed trials and domain reviews before completing the decision. Test all seven installed upgrade routes with recovery. An untested non-upgrade desktop scenario requires a reason for deferral. Domain reviews may remain pending by module. Failed and unassessable results block acceptance. Keep drafts and working forms out of the acceptance directory.
 
+For [staged delivery](../docs/INSTALLER_ACCEPTANCE.md#prepare-a-staged-trial), use one pair of builds across all seven routes. The acceptance job and the publisher independently check the other endpoint. For 1.0.0 keep the higher version's successful full review run and installer evidence available until publication. That second build requires no publication. Later candidates use the committed acceptance of the earlier installed version. Preserve both installer sets, run IDs and the separately recorded trial digest.
+
 <a id="contratto-scientifico-della-0850"></a>
 <a id="scientific-evidence-in-schema-7"></a>
+<a id="scientific-evidence-in-schemas-7-and-8"></a>
 
-### Scientific evidence in schemas 7 and 8
+### Scientific evidence in schemas 7 and 9
 
 The `scientific_equivalence` and `scientific_analysis_qualification` entries each record `reference_source_commit`, `report_path`, `report_sha256` and `runtime_image`. Use the normalized paths and digests from the verified `qualification-evidence.zip`. Both reports identify the qualified AMD64 image. Apple Silicon has a dedicated immutable ARM64 image and native parity evidence.
 
