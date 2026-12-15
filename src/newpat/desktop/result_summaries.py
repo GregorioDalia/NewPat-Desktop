@@ -346,9 +346,13 @@ def _assess_fetal(entry, policy, run, files, language):
     sites = files.direct.get("Autosomal_informative_sites.txt")
     verdict = interpret_fetal(entry["row"], policy, language, run=run, sites=sites)
     entry["summary"]["conclusion"] = verdict
+    ratio_labels = verdict.get("ratio_labels", {})
     for metrics in (entry["summary"]["metrics"], entry["metrics"]):
         # Preserve the original engine cell in raw_value and in the source table.
         metrics[0].update(value=verdict["value"], available=True, values={verdict["value"]: verdict["label"]})
+        for metric in metrics:
+            if metric["key"] in ratio_labels:
+                metric["values"] = {metric["value"]: ratio_labels[metric["key"]]}
         if "fraction_percent" in verdict:
             estimate = verdict["fraction_percent"]
             metric = display_metric("Median_fetal_fraction_percent", estimate, language)

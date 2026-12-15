@@ -1698,6 +1698,14 @@ async function checkResultReads(app) {
   check(assessedSex.includes(it?'Tabella originale dello script R':'Original R summary')&&
         assessedSex.includes(it?'Femminile':'Female')&&assessedSex.includes('Not classified'),
         'Desktop fetal assessment stays distinct from the original R table '+lang);
+  const ratioOutcome=selectOutcome('fetal-sex','fetal_sex',[
+   describe('Fetal_sex','Undetermined'),
+   describe('Ratio_B','0.100000420877192','B',{values:{'0.100000420877192':it?'≈ 0,100000420877192':'≈ 0.100000420877192'}}),
+   describe('Ratio_C','1.66666666666667','C',{values:{'1.66666666666667':it?'5/3 < 1,6666666666666667':'5/3 < 1.6666666666666667'}}),
+  ]);
+  check(ratioOutcome.includes(it?'≈ 0,100000420877192':'≈ 0.100000420877192')&&
+        ratioOutcome.includes(it?'5/3 &lt; 1,6666666666666667':'5/3 &lt; 1.6666666666666667'),
+        'Use and escape the supplied ratio labels without rounding to six decimal places '+lang);
   const precise=selectOutcome('cpi','prenatal_cpi',[describe('CPI_medianFF','4.0001')],{guide_band:{lower:'-4',upper:'4',position:'above'}});
   check(precise.includes(it?'>4,0001<':'>4.0001<')&&precise.includes('data-band="above"'),'Preserve additional precision in historical summaries '+lang);
   const bounds={lower:'-2',upper:'7'};

@@ -343,6 +343,56 @@ def test_ratio_decisions_are_independent_of_printed_precision(
         assert row == original
 
 
+@pytest.mark.parametrize("language", ["it", "en"])
+@pytest.mark.parametrize("marker", ["DNP", "SNP"])
+@pytest.mark.parametrize(("sites", "reads", "limits", "key", "display", "native", "expected"), [
+    # write.table rounds the exact ratio below the minimum, even though 1/3 passes.
+    ((30, 10, 10), (270, 30, 0), {"a_threshold": 1 / 3}, "Ratio_A",
+     "1/3 > 0.3333333333333333", "F", "F"),
+    # The generic six-place UI formatter would make B appear equal to the maximum.
+    ((180, 10, 53), (4483, 250, 132), {}, "Ratio_B", "≈ 0.100000420877192",
+     "Undetermined", "Undetermined"),
+    # Here rounding the other way would turn a failed minimum into a pass.
+    ((30, 10, 10), (270, 30, 50), {"b_male_min": 0.5, "c_male_min": 5 / 3}, "Ratio_C",
+     "5/3 < 1.6666666666666667", "M", "Undetermined"),
+    # The binary64 quotient is above 0.1 but the ratio of counts is exactly 1/10.
+    ((30, 12, 12), (625, 250, 25), {}, "Ratio_B", "0.1", "Undetermined", "F"),
+])
+def test_fetal_ratio_labels_preserve_bound_comparisons_in_desktop_and_pdf(
+        tmp_path, language, marker, sites, reads, limits, key, display, native, expected):
+    from test_gui_results import table
+
+    run = make_run(tmp_path, "fetal-sex")
+    a, x, y = [total / n for total, n in zip(reads, sites, strict=True)]
+    precision = ".17g" if reads[0] == 625 else ".15g"
+    row = {"Sample": "Plasma", "Fetal_sex": native if marker == "DNP" else "Not classified",
+           "N_A_sites": sites[0], "N_X_sites": sites[1], "N_Y_sites_used": sites[2],
+           "Fetal_reads_A": reads[0], "Fetal_reads_X": reads[1], "Reads_Y": reads[2],
+           "Ratio_A": format(x / a, precision), "Ratio_B": format(y / a, precision),
+           "Ratio_C": format(y / x, precision)}
+    if marker == "SNP":
+        row.update(Marker_autosomes="SNP", Marker_x="SNP", Marker_y="SNP")
+    summary = run / "output/Fetal_sex_summary.txt"
+    table(summary, list(row), [list(row.values())])
+    original = summary.read_bytes()
+    base, extra = divmod(reads[0], sites[0])
+    counts = [base + (i < extra) for i in range(sites[0])]
+    _autosomal_counts(run, marker, [(400 - n, n, n) for n in counts])
+    _record_fetal_settings(run, **limits)
+    store = ResultsStore(tmp_path, language=language)
+    entry, = store.overview("example")["modules"][0]["entries"]
+    assert entry["summary"]["conclusion"]["value"] == expected
+    localized = display.replace(".", ",") if language == "it" else display
+    for collection in (entry["summary"]["metrics"], entry["metrics"]):
+        metric = next(m for m in collection if m["key"] == key)
+        assert metric["value"] == metric["raw_value"] == row[key]
+        assert metric["values"][row[key]] == localized
+    case, = report_cases(store, "example")
+    detail, = build_bundle(store, "example", [case["id"]], "combined")["results"]
+    assert {"label": metric["label"], "value": localized} in detail["metrics"]
+    assert summary.read_bytes() == original
+
+
 def test_snp_summary_uses_customized_thresholds_only_with_verified_complete_policy(tmp_path):
     from test_gui_results import table
 

@@ -106,6 +106,31 @@ def _ratio_pattern(ratios, params):
     return None
 
 
+def _ratio_labels(row, ratios, params, language):
+    """Keep the displayed ratios on the same side of each limit as the exact comparisons."""
+    labels = {}
+    limits = (("a_threshold",), ("b_female_max", "b_male_min"), ("c_female_max", "c_male_min"))
+    for letter, ratio, names in zip("ABC", ratios, limits, strict=True):
+        if not isinstance(ratio, Fraction):
+            continue  # Preserve the native Inf notation.
+        key = f"Ratio_{letter}"
+        text = str(row[key])
+        stored = Decimal(text)
+        if ratio != stored:
+            text = "≈ " + text
+            for name in names:
+                limit = Decimal(str(params[name]))
+                if ratio == limit:
+                    text = str(limit)
+                    break
+                if stored <= limit < ratio or ratio < limit <= stored:
+                    # The rounded R cell would imply the opposite result or an apparent tie.
+                    text = f"{ratio} {'>' if ratio > limit else '<'} {limit}"
+                    break
+        labels[key] = text.replace(".", ",") if language == "it" else text
+    return labels
+
+
 def _autosomal_fraction(run, descriptor, row, marker, language):
     """Return the exact median from the same verified bytes used for the site audit."""
     def unavailable(it, en):
@@ -215,6 +240,8 @@ def interpret_fetal(row, params, language, *, run=None, sites=None):
         return insufficient(" ".join(notes))
     ratios = _decision_ratios(row, params)
     pattern = _ratio_pattern(ratios, params) if ratios else None
+    if fraction and ratios:
+        fraction["ratio_labels"] = _ratio_labels(row, ratios, params, language)
     value = {"female": "F", "male": "M"}.get(pattern, "Undetermined")
     native = row.get("Fetal_sex")
     if fraction and ratios and native in {"F", "M", "Undetermined"} and value != native:
