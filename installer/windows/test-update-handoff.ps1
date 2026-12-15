@@ -120,9 +120,9 @@ exit $Code
     foreach ($case in @('success', 'busy', 'tampered', 'canceled', 'unconfirmed', 'pending', 'reboot', 'failed', 'old-ready', 'wrong-version', 'bootstrap', 'bootstrap-tampered', 'zip', 'zip-failed')) {
         $root = Join-Path $temporary $case
         $zipCase = $case.StartsWith('zip')
-        # Retain one historical update. Exercise bootstrap, ZIP and failure paths across the major version.
-        $fromVersion = if ($case -eq 'success') { '0.9.99' } else { '0.9.100' }
-        $targetVersion = if ($case -eq 'success') { '0.9.100' } else { '1.0.0' }
+        # Exercise the installed 1.0 client on an adjacent patch and a skipped-patch update.
+        $fromVersion = '1.0.0'
+        $targetVersion = if ($case -in @('success', 'zip-failed')) { '1.0.10' } else { '1.0.1' }
         $app = if ($zipCase) { Join-Path $root ('NewPat\versions\' + $fromVersion + '-' + ('a'*40)) } else { Join-Path $root 'app & space' }
         $work = Join-Path $root 'outside app worker'
         $data = Join-Path $root 'research data'

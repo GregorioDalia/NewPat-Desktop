@@ -243,6 +243,37 @@ exit 1
     Assert-Test ($LASTEXITCODE -eq 1 -and ($messages -join ' ') -match 'versione precedente non consentita') 'ZIP downgrade to 0.9.100 is refused'
     Assert-Test ((Read-NewPatZipPointer $root).app_dir -ceq $activated -and
         -not (Test-Path -LiteralPath (Join-Path $root 'pending.json'))) 'rejected downgrade leaves 1.0.0 active with no pending update'
+    # Exercise the first post-1.0 patch and a jump to a double-digit patch.
+    $update = Join-Path $app 'installer/windows/install-zip.ps1'
+    foreach ($patch in @('1.0.1', '1.0.10')) {
+        $source = if ($patch -ceq '1.0.1') { 'c' * 40 } else { 'e' * 40 }
+        Write-FixtureManifest $app $assets $patch $source
+        if ($patch -ceq '1.0.1') {
+            $env:NEWPAT_ZIP_FIXTURE_PHASE = 'awaiting_reboot'
+            & $powershell -NoProfile -ExecutionPolicy Bypass -File $update -BundleDirectory $bundle -InstallRoot $root
+            Assert-Test ($LASTEXITCODE -eq 3010 -and (Read-NewPatZipPointer $root).app_dir -ceq $activated) '1.0.0 stays active while 1.0.1 needs a reboot'
+            $pending = Read-NewPatZipPointer $root 'pending.json'
+            Assert-Test ($pending.version -ceq $patch -and $pending.source_commit -ceq $source) 'resume is bound to the 1.0.1 payload'
+            $env:NEWPAT_ZIP_FIXTURE_PHASE = 'ready'
+            & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pending.app_dir 'installer/windows/install-zip.ps1') -Resume
+        } else {
+            & $powershell -NoProfile -ExecutionPolicy Bypass -File $update -BundleDirectory $bundle -InstallRoot $root
+        }
+        Assert-Test ($LASTEXITCODE -eq 0) "$patch finishes successfully"
+        $active = Read-NewPatZipPointer $root
+        Assert-Test ($active.version -ceq $patch -and $active.source_commit -ceq $source -and
+            $active.app_dir -ieq (Get-NewPatZipProject $root $patch $source)) "$patch activates the expected version and source"
+        Assert-Test (-not (Test-Path -LiteralPath (Join-Path $root 'pending.json'))) "$patch clears pending.json"
+        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $root 'NewPat.lnk'))
+        Assert-Test ($shortcut.Arguments.Contains($patch + '-' + $source)) "$patch updates the shortcut"
+        Assert-Test ((Get-FileHash -LiteralPath (Join-Path $history 'run.json')).Hash -ceq $historyHash -and
+            (Get-FileHash -LiteralPath $previousOutput).Hash -ceq $outputHash) "$patch preserves the interrupted experiment and output"
+    }
+    Write-FixtureManifest $app $assets '1.0.1' ('c' * 40)
+    $messages = & $powershell -NoProfile -ExecutionPolicy Bypass -File $update -BundleDirectory $bundle -InstallRoot $root
+    Assert-Test ($LASTEXITCODE -eq 1 -and ($messages -join ' ') -match 'versione precedente non consentita') '1.0.10 refuses a downgrade to 1.0.1'
+    Assert-Test ((Read-NewPatZipPointer $root).app_dir -ceq $active.app_dir -and
+        -not (Test-Path -LiteralPath (Join-Path $root 'pending.json'))) 'rejected downgrade preserves 1.0.10 and its activation state'
     Assert-Test ((Get-FileHash -LiteralPath (Join-Path $history 'run.json')).Hash -ceq $historyHash) 'upgrade retains the interrupted experiment record byte for byte'
     Assert-Test ((Get-FileHash -LiteralPath $previousOutput).Hash -ceq $outputHash) 'upgrade retains the existing scientific output byte for byte'
     Assert-Test ([IO.File]::ReadAllText((Join-Path $root 'data\preserve.txt')) -ceq 'research data') 'update retains research data'

@@ -469,18 +469,22 @@ class FrozenInstallerFixtureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             VERIFY.verify_windows_installer_fixture(evidence, dict(manifest, version="0.8.95"))
 
-    def test_1_0_requires_upgrade_from_0_9_100_with_backup(self):
+    def test_1_0_requires_adjacent_and_skipped_patch_updates_with_backups(self):
         original = dict(self.manifest, version="0.9.100")
         VERIFY.verify_windows_installer_fixture(self.evidence, original)
         checks = {**self.evidence["checks"], "installed_1.0.0": True, "backup_0_9_100": True}
-        current = dict(self.evidence, schema_version=2, checks=checks)
+        previous = dict(self.evidence, schema_version=2, checks=checks)
+        VERIFY.verify_windows_installer_fixture(previous, original)
+        checks = {**checks, "installed_1.0.1": True, "installed_1.0.10": True,
+                  "backup_0_9_99": True, "backup_1_0_0": True, "backup_1_0_1": True}
+        current = dict(self.evidence, schema_version=3, checks=checks)
         VERIFY.verify_windows_installer_fixture(current, original)
         with self.assertRaises(ValueError):
             VERIFY.verify_windows_installer_fixture(current, self.manifest)
-        for version in ("1.0.0", "1.0.1"):
+        for version in ("1.0.0", "1.0.1", "1.0.10"):
             manifest = dict(original, version=version)
             VERIFY.verify_windows_installer_fixture(current, manifest)
-            for bad in (self.evidence, dict(current, schema_version=1), dict(current, schema_version=2.0)):
+            for bad in (self.evidence, previous, dict(current, schema_version=2), dict(current, schema_version=3.0)):
                 with self.subTest(version=version, schema=bad["schema_version"]), self.assertRaises(ValueError):
                     VERIFY.verify_windows_installer_fixture(bad, manifest)
             for key in checks:

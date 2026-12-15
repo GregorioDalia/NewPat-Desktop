@@ -98,7 +98,9 @@ For each actual test record UTC time, tester, OS/build, CPU architecture, accoun
 
 Schema 1 required all six scenarios. Historical schema 7 records explicitly defer all six, record domain validation as pending and keep separate `macos_validation` entries for the two architectures. An individual automated check establishes only the specific behavior it exercised.
 
-The Windows Server 2022 fixture has its own report, `windows-installer-fixture-check.json`. Version 2 of this report is required for 1.0.x. A single compiled setup processes synthetic payloads in sequence (0.9.99 → 0.9.100 → 1.0.0). Both replaced versions must appear in repair backups. Separate tests check the update handoff, retention of the active ZIP after a failed preparation, resumption and refusal of a downgrade. These checks use test doubles for system prerequisites and runtime preparation. Record production setup, WSL and Smart App Control observations only on the target systems.
+The Windows Server 2022 compiled installer fixture writes `windows-installer-fixture-check.json`. Its schema is separate from the installed acceptance record. Version 3 of the fixture report is required for 1.0.x. A single compiled setup processes synthetic payloads in sequence (0.9.99 → 0.9.100 → 1.0.0 → 1.0.1 → 1.0.10). Each replaced version must appear in repair backups. The check also verifies the displayed version, retained setup bytes, reboot exit code and preservation of user data.
+
+Separate Windows tests exercise the update handoff and ZIP installation. The active ZIP must remain at 1.0.0 while 1.0.1 awaits a reboot. Resume must activate exactly the recorded version and source. The jump to 1.0.10 must preserve the interrupted experiment and its output. A subsequent downgrade to 1.0.1 must be refused. These checks use test doubles for system prerequisites and runtime preparation. Record production setup, WSL and Smart App Control observations only on the target systems.
 
 ### Windows path, repair and removal cases
 

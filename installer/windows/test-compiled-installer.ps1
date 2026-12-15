@@ -31,7 +31,7 @@ $original = [IO.File]::ReadAllText($definition)
 $fixture = Join-Path $work 'fixture.iss'
 $checks = [ordered]@{}
 $report = [ordered]@{
-    schema_version = 2; scenario = 'compiled-installer-fixture-on-server-2022'
+    schema_version = 3; scenario = 'compiled-installer-fixture-on-server-2022'
     source_commit = (& git -C (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) rev-parse HEAD).Trim()
     production_setup_executed = $false; wsl_execution = $false
     smart_app_control = 'not-performed'; status = 'failed'
@@ -164,7 +164,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Frozen fixture compilation failed.' }
     $setup = Join-Path $output 'NewPat-Setup.exe'
     $frozenHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-    foreach ($version in @('0.9.99', '0.9.100', '1.0.0')) {
+    $versions = @('0.9.99', '0.9.100', '1.0.0', '1.0.1', '1.0.10')
+    foreach ($version in $versions) {
         # Bind the backup sentinel to this execution as well as the payload version.
         [IO.File]::WriteAllText((Join-Path $app 'fixture-version.txt'), "$fixtureId/$version")
         Write-FixtureManifest $version
@@ -178,8 +179,8 @@ try {
         $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/SP-', '/NORESTART', "/DIR=`"$installed`"", "/LOG=`"$log`"",
             "/NEWPATPACKAGE=`"$payload`"", "/NEWPATVERSION=$version", ('/NEWPATSOURCE=' + ('0' * 40)),
             "/NEWPATSHA256=$payloadHash", "/NEWPATSIZE=$payloadSize")
-        if ($version -ne '0.9.99') { $arguments += '/NEWPATUPDATE=1' }
-        if ($version -eq '1.0.0') {
+        if ($version -ne $versions[0]) { $arguments += '/NEWPATUPDATE=1' }
+        if ($version -eq '1.0.1') {
             $env:NEWPAT_FIXTURE_BOOTSTRAP_REBOOT = '1'
             try {
                 Invoke-FixtureProcess $setup $arguments "Installation $version" 3010
@@ -228,11 +229,11 @@ try {
     $history = Join-Path $env:LOCALAPPDATA 'NewPat-Desktop\installations\backups'
     $oldVersions = @(Get-ChildItem -LiteralPath $history -Filter 'fixture-version.txt' -Recurse -File |
         ForEach-Object { [IO.File]::ReadAllText($_.FullName) })
-    foreach ($previous in @('0.9.99', '0.9.100')) {
+    foreach ($previous in $versions[0..($versions.Count - 2)]) {
         if ($oldVersions -cnotcontains "$fixtureId/$previous") { throw "Missing repair backup for $previous." }
+        $checks[('backup_' + $previous.Replace('.', '_'))] = $true
     }
     $checks.upgrade_backup = $true
-    $checks.backup_0_9_100 = $true
     $unknown = Join-Path $installed 'user-note.txt'
     [IO.File]::WriteAllText($unknown, 'unmanaged data')
     $sentinels[$unknown] = (Get-FileHash -LiteralPath $unknown -Algorithm SHA256).Hash
@@ -244,7 +245,7 @@ try {
     Assert-FixtureSentinels
     $checks.silent_removal_preserves_data = $true
     $report.status = 'passed'
-    Write-Host 'PASS: compiled fixture installed, upgraded, backed up and uninstalled; user data preserved. WSL and SAC not tested.'
+    Write-Host 'PASS: compiled fixture upgraded through 1.0.0, 1.0.1 and 1.0.10, backed up and uninstalled. User data preserved. WSL and SAC not tested.'
 } catch {
     $report.error = $_.Exception.Message
     throw
