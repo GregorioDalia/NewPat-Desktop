@@ -58,6 +58,21 @@ class UpdateUITests(unittest.TestCase):
         self.handoff.assert_not_called()
         self.assertIn("versione installata non e' stata modificata", "\n".join(self.messages))
 
+    def test_external_feed_change_during_download_cancels_the_cli_handoff(self):
+        store = PreferencesStore(self.root / "preferences.json")
+        store.save(Preferences(update_channel="testing"))
+
+        def download(*args, **kwargs):
+            store.save(Preferences(update_channel="stable"))
+            return self.client.download.return_value
+
+        self.client.download.side_effect = download
+        self.assertFalse(self.invoke(["1", "1"], preferences_store=store))
+        self.assertEqual(self.client.check.call_args.args[1], "testing")
+        self.client.download.assert_called_once()
+        self.handoff.assert_not_called()
+        self.assertIn("canale di aggiornamento è cambiato", "\n".join(self.messages))
+
     def test_mac_download_explains_manual_close_and_installer_without_unsupported_handoff(self):
         self.offer.asset.platform = "darwin-arm64"
         self.offer.asset.name = "NewPat-0.8.2-macos-arm64.pkg"

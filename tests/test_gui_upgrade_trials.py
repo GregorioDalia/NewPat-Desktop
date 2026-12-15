@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.request import Request
 
@@ -16,6 +17,7 @@ from newpat.desktop.service import GuiService
 from newpat.errors import DesktopMessageError
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore
+from newpat.update_handoff import begin_update
 from newpat.updates import API, WEB
 from test_updates import Response
 
@@ -226,3 +228,99 @@ def test_gui_upgrade_recovery(page, upgrade_session, channel, version, platform,
     expect_status("verified")
     assert cached.read_bytes() == package.encode()
     assert network.downloads == 2  # Reuse the verified copy on the final attempt.
+
+
+@pytest.mark.parametrize("channel,version,count", [("testing", "1.1.0", 300)])
+@pytest.mark.parametrize("platform", [
+    "windows-zip-x86_64", "windows-bootstrap-x86_64", "linux-x86_64", "darwin-arm64", "darwin-x86_64",
+])
+@pytest.mark.parametrize("language", ["it", "en"])
+def test_gui_revokes_verified_download_and_obsolete_feed(page, upgrade_session, monkeypatch, platform, language):
+    """Keep the real package checks, but never start a helper, installer or Finder."""
+    service, _, _ = upgrade_session
+    mac = platform.startswith("darwin")
+    blocked = Mock(side_effect=AssertionError("Unexpected OS handoff"))
+    monkeypatch.setattr("newpat.update_handoff.begin_update", begin_update)
+    monkeypatch.setattr("newpat.update_handoff._start_windows_update", blocked)
+    monkeypatch.setattr("newpat.desktop.service.subprocess", SimpleNamespace(run=blocked))
+    if platform.startswith("windows"):
+        monkeypatch.setattr("newpat.update_handoff.sys", SimpleNamespace(platform="win32"))
+    elif not mac:
+        monkeypatch.setattr("newpat.linux_update.os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 1000}))
+        monkeypatch.setattr("newpat.linux_update.require_supported_host", lambda: None)
+        monkeypatch.setattr("newpat.linux_update.APP", ROOT)
+        monkeypatch.setattr("newpat.linux_update.subprocess", SimpleNamespace(Popen=blocked))
+
+    def button(action):
+        return page.locator(f'[data-action="{action}"]')
+
+    check, download = button("check-updates"), button("download-update")
+    install = button("reveal-update" if mac else "install-update")
+    confirm = button("confirm-install-update")
+
+    def request_handoff():
+        install.click()
+        if not mac:
+            confirm.click()
+            confirm.wait_for(state="detached")
+
+    check.click()
+    download.click()
+    install.wait_for()
+    token = page.evaluate("window.NewPatApp.state.update.offer_id")
+    package = service._downloads[token]
+    original = package.read_bytes()
+    faults = ["missing", "corrupt"]
+    if platform == "linux-x86_64":
+        faults.append("hardlink")
+    for fault in faults:
+        if fault == "missing":
+            package.unlink()
+        elif fault == "corrupt":
+            package.write_bytes(b"!" * len(original))
+        else:
+            package.with_name("second-path.deb").hardlink_to(package)
+        request_handoff()
+        download.wait_for()
+        assert not install.count() and token not in service._downloads
+        expected = "Scaricalo e verificalo di nuovo" if language == "it" else "Download and verify it again"
+        page.locator("#toast").filter(has_text=expected).wait_for()
+        download.click()
+        install.wait_for()
+        assert package.read_bytes() == original
+        assert package.stat().st_nlink == 1
+
+    # A CLI session switches channel after verification, before the next confirmation.
+    store = PreferencesStore(service.preferences_store.path)
+    store.save(Preferences(update_channel="stable"))
+    request_handoff()
+    page.wait_for_function("() => window.NewPatApp.state.update.status === 'channel_changed' "
+                           "&& window.NewPatApp.state.preferences.update_channel === 'stable'")
+    expected = "Il canale di aggiornamento è cambiato" if language == "it" else "The update channel has changed"
+    page.locator('[role="status"]').filter(has_text=expected).wait_for()
+    assert not install.count() and not download.count() and token not in service._update_offers
+    check.click()
+    page.wait_for_function("() => window.NewPatApp.state.update.status === 'no_eligible_release'")
+    assert not download.count()
+
+    # Merging an unrelated edit must also discard an offer from a previous feed.
+    settings = page.locator('[data-action="navigate"][data-view="settings"]').first
+    environment = page.locator('[data-action="navigate"][data-view="environment"]').first
+    settings.click()
+    page.locator("#update-channel").select_option("testing")
+    button("save-preferences").first.click()
+    page.wait_for_function("() => window.NewPatApp.state.baseline.update_channel === 'testing'")
+    environment.click()
+    check.click()
+    download.wait_for()
+    token = page.evaluate("window.NewPatApp.state.update.offer_id")
+    settings.click()
+    store.save(Preferences(update_channel="stable"))
+    page.locator('[data-preference="check_updates_on_startup"]').check()
+    button("save-preferences").first.click()
+    page.wait_for_function("() => window.NewPatApp.state.baseline.update_channel === 'stable' "
+                           "&& document.querySelector('#update-channel').value === 'stable'")
+    environment.click()
+    check.wait_for()
+    assert not install.count() and not download.count() and token not in service._update_offers
+    blocked.assert_not_called()

@@ -511,7 +511,8 @@ def _file_matches(path: Path, asset: UpdateAsset) -> bool:
         with os.fdopen(descriptor, "rb") as stream:
             info = os.fstat(stream.fileno())
             _required(stat.S_ISREG(info.st_mode), "Il pacchetto salvato non e' un file regolare.")
-            if info.st_size != asset.size:
+            # The Linux installer requires a single link, even when the bytes match.
+            if info.st_size != asset.size or (asset.platform == "linux-x86_64" and info.st_nlink != 1):
                 return False
             return hashlib.file_digest(stream, "sha256").hexdigest() == asset.sha256
     except OSError as exc:

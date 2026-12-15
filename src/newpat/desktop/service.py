@@ -153,6 +153,9 @@ class GuiService:
             value, baseline=original, validate=lambda p: p.effective_layout(self.base_layout))
         with self._lock:
             self._baseline = saved
+            if original.update_channel != saved.update_channel:
+                # This includes concurrent changes merged by PreferencesStore.
+                self._invalidate_updates()
         return saved.to_dict()
 
     def _ui_path(self) -> Path:
@@ -799,17 +802,38 @@ class GuiService:
         path = start_maintenance(self.layout.project_dir, operation, target)
         return {"status": "handoff_started", "close_required": True, "record": str(path)}
 
+    def _invalidate_updates(self):
+        self._update_revision += 1
+        self._update_offers.clear()
+        self._downloads.clear()
+
+    def _require_update_channel(self, channel):
+        # A concurrent GUI or CLI can change preferences without notifying us.
+        if channel != self.preferences_store.load().update_channel:
+            self._invalidate_updates()
+            raise DesktopMessageError("update_channel_changed", "Il canale di aggiornamento è cambiato.")
+
+    def _current_offer(self, offer_id, *, downloaded=None):
+        selected = self._update_offers.get(offer_id)
+        if not selected or (downloaded is not None and self._downloads.get(offer_id) is not downloaded):
+            raise DesktopMessageError("update_search_again", "Ripetere la ricerca degli aggiornamenti.")
+        client, offer, channel = selected
+        # Bind to the requested feed. Testing can legitimately offer a stable release.
+        self._require_update_channel(channel)
+        return client, offer
+
     def updates_check(self, channel: str | None = None) -> dict:
         from newpat.updates import UpdateClient, UpdateError, detect_platform
         from newpat.update_handoff import windows_installation_platform
-        channel = channel or self.preferences_store.load().update_channel
-        if channel not in {"stable", "testing"}:
+        if channel is not None and channel not in ("stable", "testing"):
             raise DesktopMessageError("update_channel", "Canale aggiornamenti non valido.")
         with self._lock:
-            self._update_revision += 1
+            if channel is None:
+                channel = self.preferences_store.load().update_channel
+            else:
+                self._require_update_channel(channel)
+            self._invalidate_updates()
             revision = self._update_revision
-            self._update_offers.clear()
-            self._downloads.clear()
         try:
             platform = detect_platform()
         except UpdateError as exc:
@@ -819,49 +843,52 @@ class GuiService:
         client = UpdateClient() if self._update_opener is None else UpdateClient(opener=self._update_opener)
         result = client.check(__version__, channel, platform)
         output = asdict(result)
-        if result.offer is not None:
-            token = uuid.uuid4().hex
-            with self._lock:
-                # A slow startup check must not replace a more recent manual selection.
-                if revision != self._update_revision:
-                    raise DesktopMessageError("update_search_again", "Ripetere la ricerca degli aggiornamenti.")
-                self._update_offers[token] = (client, result.offer)
-            output["offer_id"] = token
+        with self._lock:
+            # A slow startup check must not replace a more recent manual selection.
+            if revision != self._update_revision:
+                raise DesktopMessageError("update_search_again", "Ripetere la ricerca degli aggiornamenti.")
+            self._require_update_channel(channel)
+            if result.offer is not None:
+                token = uuid.uuid4().hex
+                self._update_offers[token] = (client, result.offer, channel)
+                output["offer_id"] = token
         return output
 
     def updates_download(self, offer_id: str) -> dict:
         with self._lock:
-            selected = self._update_offers.get(offer_id)
-        if selected is None:
-            raise DesktopMessageError("update_search_again", "Ripetere la ricerca degli aggiornamenti.")
+            client, offer = self._current_offer(offer_id)
         from newpat.update_handoff import update_cache_directory
-        client, offer = selected
         downloaded = client.download(offer, update_cache_directory(self.layout.project_dir) / offer.version)
         with self._lock:
-            if offer_id not in self._update_offers:
-                raise DesktopMessageError("update_search_again", "Ripetere la ricerca degli aggiornamenti.")
+            self._current_offer(offer_id)
             self._downloads[offer_id] = downloaded
         return {"offer_id": offer_id, "status": "verified", "path": str(downloaded),
                 "offer": asdict(offer)}
 
+    def _recheck_download(self, offer_id, downloaded):
+        # Hashing the package can take long enough for an offer to expire.
+        with self._lock:
+            self._current_offer(offer_id, downloaded=downloaded)
+
+    def _revoke_download(self, offer_id, downloaded):
+        with self._lock:
+            self._current_offer(offer_id, downloaded=downloaded)
+            del self._downloads[offer_id]
+        return DesktopMessageError("update_package", "Pacchetto assente o modificato. Ripetere il download.")
+
     def _downloaded_update(self, offer_id: str):
         with self._lock:
-            selected, downloaded = self._update_offers.get(offer_id), self._downloads.get(offer_id)
-        if selected is None or downloaded is None:
-            raise DesktopMessageError("update_download_first", "Scaricare e verificare l’aggiornamento prima di installarlo.")
-        offer = selected[1]
+            downloaded = self._downloads.get(offer_id)
+            if downloaded is None:
+                raise DesktopMessageError("update_download_first", "Scaricare e verificare l’aggiornamento prima di installarlo.")
+            _, offer = self._current_offer(offer_id, downloaded=downloaded)
         if offer.asset.platform.startswith("darwin-"):
             from newpat.update_handoff import verify_downloaded_package
             try:
                 package = verify_downloaded_package(offer, downloaded)
             except (OSError, NewPatError) as exc:
-                with self._lock:
-                    if self._downloads.get(offer_id) is downloaded:
-                        self._downloads.pop(offer_id)
-                raise DesktopMessageError("update_package", "Pacchetto assente o modificato. Ripetere il download.") from exc
-            with self._lock:
-                if self._downloads.get(offer_id) is not downloaded:
-                    raise DesktopMessageError("update_search_again", "Ripetere la ricerca degli aggiornamenti.")
+                raise self._revoke_download(offer_id, downloaded) from exc
+            self._recheck_download(offer_id, downloaded)
             return offer, package
         return offer, downloaded
 
@@ -883,6 +910,10 @@ class GuiService:
             return {"status": "manual_install", "path": str(downloaded), "close_required": False}
         if self.jobs.active()["active"]:
             raise DesktopMessageError("update_after_run", "Attendere il termine dell’analisi prima dell’aggiornamento.")
-        from newpat.update_handoff import begin_update
-        result = begin_update(offer, downloaded, self.layout.project_dir)
+        from newpat.update_handoff import UpdatePackageError, begin_update
+        try:
+            result = begin_update(offer, downloaded, self.layout.project_dir,
+                                  before_handoff=lambda: self._recheck_download(offer_id, downloaded))
+        except UpdatePackageError as exc:
+            raise self._revoke_download(offer_id, downloaded) from exc
         return {"status": "handoff_started" if result else "not_started", "close_required": bool(result)}

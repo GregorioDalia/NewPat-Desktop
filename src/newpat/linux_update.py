@@ -39,6 +39,10 @@ class LinuxUpdateError(RuntimeError):
     """A handoff that leaves the downloaded package available for retry."""
 
 
+class LinuxPackageError(LinuxUpdateError):
+    """The cached DEB can no longer be used for installation."""
+
+
 def require_supported_host() -> None:
     if sys.platform != "linux" or platform.machine().lower() not in {"x86_64", "amd64"}:
         raise LinuxUpdateError("L'aggiornamento richiede Ubuntu 24.04 LTS x86_64.")
@@ -59,7 +63,7 @@ def _validate_package_metadata(package: Path, expected_sha256: str, expected_siz
             or type(expected_size) is not int
             or not 0 < expected_size < MAX_PACKAGE_SIZE or not PACKAGE.fullmatch(package.name)
             or not package.is_absolute()):
-        raise LinuxUpdateError("Metadati del pacchetto di aggiornamento non validi.")
+        raise LinuxPackageError("Metadati del pacchetto di aggiornamento non validi.")
 
 
 def verify_package(package: Path, expected_sha256: str, expected_size: int) -> None:
@@ -70,12 +74,12 @@ def verify_package(package: Path, expected_sha256: str, expected_size: int) -> N
             information = os.fstat(stream.fileno())
             if (not stat.S_ISREG(information.st_mode) or information.st_size != expected_size
                     or information.st_nlink != 1):
-                raise LinuxUpdateError("Il pacchetto scaricato non e' un file regolare integro.")
+                raise LinuxPackageError("Il pacchetto scaricato non e' un file regolare integro.")
             actual = hashlib.file_digest(stream, "sha256").hexdigest()
         if actual != expected_sha256:
-            raise LinuxUpdateError("Il checksum del pacchetto scaricato non corrisponde alla release.")
+            raise LinuxPackageError("Il checksum del pacchetto scaricato non corrisponde alla release.")
     except OSError as exc:
-        raise LinuxUpdateError("Impossibile verificare il pacchetto scaricato: " + str(exc)) from exc
+        raise LinuxPackageError("Impossibile verificare il pacchetto scaricato: " + str(exc)) from exc
 
 
 def _process_identity(pid: int) -> str | None:
@@ -121,7 +125,8 @@ def _cache_directory() -> Path:
 
 
 def start_linux_update(package: Path, expected_sha256: str, expected_size: int,
-                       parent_pid: int | None = None, project_dir: Path | None = None) -> bool:
+                       parent_pid: int | None = None, project_dir: Path | None = None,
+                       *, before_handoff=None) -> bool:
     """Prepare a reviewable handoff and start its terminal; caller then exits 85."""
     require_supported_host()
     package = Path(package).absolute()
@@ -131,6 +136,8 @@ def start_linux_update(package: Path, expected_sha256: str, expected_size: int,
         raise LinuxUpdateError("L'aggiornamento guidato richiede il pacchetto installato. "
                                + manual_install_command(package))
     verify_package(package, expected_sha256, expected_size)
+    if before_handoff is not None:
+        before_handoff()
     missing = [str(path) for path in (PKEXEC, APT, TERMINAL, PYTHON) if not os.access(path, os.X_OK)]
     if missing:
         raise LinuxUpdateError("Il sistema non dispone del terminale o dell'autorizzazione grafica richiesti. "

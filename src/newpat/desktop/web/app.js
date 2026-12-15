@@ -1501,8 +1501,26 @@ function renderResources(){
  return `<table class="table"><thead><tr><th>${t('environment')}</th><th>CPU</th><th>RAM · MiB</th></tr></thead><tbody>${rows.map(([label,v])=>`<tr><td>${esc(label)}</td><td>${format(v?.cpus,2)}</td><td>${format(v?.memory_mib,0)}</td></tr>`).join('')}</tbody></table>${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}${virtual?`<details class="disclosure"><summary>${esc(L.language==='it'?'Modifica i limiti dell’ambiente virtuale':'Edit virtual environment limits')}</summary><div class="details-body"><div class="form-row">${input(t('memoryLimit'),'runtime-memory',state.runtimeMemory??runtime.configured?.memory_mib??runtime.effective?.memory_mib??'','type="number" min="128" data-field="runtimeMemory"')}${input(t('cpuLimit'),'runtime-cpus',state.runtimeCpus??runtime.configured?.cpus??runtime.effective?.cpus??'','type="number" min="1" data-field="runtimeCpus"')}</div>${button(t('previewResources'),'preview-resources',{},'','settings')}</div></details>`:''}`}
 function renderInstallation(){const s=state.installation;if(!s)return '';const items=[...(s.runtimes||[]),...(s.cache||[])];return `<details class="disclosure"><summary>${L.language==='it'?'Installazione e spazio':'Installation and storage'}</summary><div class="details-body">${items.map(item=>`<div class="settings-row"><div><b>${esc(item.name)}</b><p>${format(item.size_bytes/1024/1024,1)} MiB · ${esc(item.reason||'')}</p><p class="path">${esc(item.path)}</p></div>${item.removable?button(t('remove'),'maintain',{operation:'cleanup',target:item.id},'danger small'):''}</div>`).join('')}${s.recovery?.reason?`<p class="help section-gap">${esc(s.recovery.reason)}</p>`:''}${s.recovery?.recoverable?button(L.language==='it'?'Ripara / riprendi preparazione':'Repair / resume setup','maintain',{operation:'recover',target:s.recovery.id},'','settings'):''}${(s.warnings||[]).map(w=>notice(w,'warning')).join('')}</div></details>`}
 function updateMessage(status){
+ if(status==='channel_changed')return t('error.update_channel_changed');
  const key='updateStatus.'+status;
  return Object.hasOwn(L.strings,key)?t(key):t('updateStatus.failed');
+}
+async function expireUpdate(update,error){
+ if(state.update!==update)return true;
+ const changed=error.code==='update_channel_changed';
+ if(!changed&&error.code!=='update_search_again')return false;
+ const expired=changed?{status:'channel_changed'}:{status:'failed',message:humanError(error)};
+ state.update=expired;
+ if(state.view==='environment')render();
+ // Keep unrelated unsaved edits. Refresh only a channel the user has not edited.
+ if(changed&&state.preferences.update_channel===state.baseline.update_channel){
+  const saved=await rpc('preferences.get').catch(()=>null);
+  if(saved&&state.update===expired&&state.preferences.update_channel===state.baseline.update_channel){
+   state.preferences.update_channel=state.baseline.update_channel=saved.update_channel;
+   if(state.view==='settings')render();
+  }
+ }
+ return true;
 }
 async function checkUpdates(automatic=false){
  const channel=state.preferences.update_channel;
@@ -1511,7 +1529,10 @@ async function checkUpdates(automatic=false){
  if(state.view==='environment')render();
  let result;
  try{result=await rpc('updates.check',{channel})}
- catch(error){result={status:'failed',message:humanError(error)}}
+ catch(error){
+  if(await expireUpdate(checking,error))return;
+  result={status:'failed',message:humanError(error)};
+ }
  if(state.update!==checking||channel!==state.preferences.update_channel)return;
  state.update=result;
  if(state.view==='environment')render();
@@ -1527,11 +1548,31 @@ async function downloadUpdate(){
   if(result.status!=='verified')throw new Error(t('updateStatus.download_failed'));
   update.downloaded=result;update.status='verified';
  }catch(error){
-  if(state.update!==update)return;
-  if(error.code==='update_search_again')state.update={status:'failed',message:humanError(error)};
-  else{update.status='download_failed';update.message=humanError(error)}
+  if(await expireUpdate(update,error))return;
+  update.status='download_failed';update.message=humanError(error);
  }
  if(state.view==='environment')render();
+}
+async function handoffUpdate(reveal,offerId){
+ const update=state.update,revision=modalRevision;
+ if(!update?.downloaded||(offerId&&offerId!==update.offer_id))return;
+ let result;
+ try{
+  result=reveal?await rpc('updates.reveal',{offer_id:update.offer_id}):
+                await rpc('updates.install',{offer_id:update.offer_id,confirmed:true});
+ }catch(error){
+  if(!reveal&&revision===modalRevision)closeModal();
+  if(await expireUpdate(update,error))return;
+  if(error.code==='update_package'||error.code==='update_download_first'){
+   delete update.downloaded;update.status='download_failed';update.message=humanError(error);
+   if(state.view==='environment')render();
+  }else if(reveal)throw new Error(t('showInFinderFailed'));
+  throw error;
+ }
+ if(!reveal){
+  if(revision===modalRevision)closeModal();
+  if(result.close_required)await rpc('app.close');
+ }
 }
 function renderUpdate(){
  const u=state.update, check=button(t('checkUpdates'),'check-updates',{},'','activity');
@@ -1911,6 +1952,7 @@ async function savePreferences(){
  if(saved.runs_dir!==state.baseline.runs_dir){
   ++archiveListVersion;state.recentRuns=[];state.archiveListing=null;state.archivePage=0;
  }
+ if(saved.update_channel!==state.preferences.update_channel)state.update=null;
  state.preferences=clone(saved);state.baseline=clone(saved);
  state.environmentCheck=null;
  await rpc('ui.save',{preferences:{language:L.language,reduce_motion:!state.motion}});
@@ -1939,6 +1981,7 @@ async function persistProfile(name,remove=false){
   const nextBaseline=clone(saved);
   for(const [key,value] of Object.entries(saved)){
    if(key==='parameter_profiles'||JSON.stringify(state.preferences[key])===JSON.stringify(baseline[key])){
+    if(key==='update_channel'&&state.preferences[key]!==value)state.update=null;
     state.preferences[key]=clone(value);
    }else if(Object.hasOwn(baseline,key)){nextBaseline[key]=clone(baseline[key]);}
   }
@@ -2246,23 +2289,9 @@ async function action(name,data,element){
  }
  if(name==='check-updates')return checkUpdates();
  if(name==='download-update')return downloadUpdate();
- if(name==='reveal-update'){
-  const update=state.update;
-  try{await rpc('updates.reveal',{offer_id:update.offer_id})}
-  catch(error){
-   if(state.update!==update)return;
-   if(error.code==='update_package'||error.code==='update_download_first'){
-    delete update.downloaded;update.status='download_failed';update.message=humanError(error);
-    if(state.view==='environment')render();
-    throw error;
-   }
-   if(error.code==='update_search_again')throw error;
-   throw new Error(t('showInFinderFailed'));
-  }
-  return;
- }
- if(name==='install-update'){showConfirmation(L.language==='it'?'Installa aggiornamento':'Install update',L.language==='it'?`Installare NewPat ${state.update.offer.version} e chiudere l’app?`:`Install NewPat ${state.update.offer.version} and close the app?`,'confirm-install-update');return}
- if(name==='confirm-install-update'){const r=await rpc('updates.install',{offer_id:state.update.offer_id,confirmed:true});closeModal();if(r.close_required)await rpc('app.close');return}
+ if(name==='reveal-update')return handoffUpdate(true);
+ if(name==='install-update'){showConfirmation(L.language==='it'?'Installa aggiornamento':'Install update',L.language==='it'?`Installare NewPat ${state.update.offer.version} e chiudere l’app?`:`Install NewPat ${state.update.offer.version} and close the app?`,'confirm-install-update',{offer:state.update.offer_id});return}
+ if(name==='confirm-install-update')return handoffUpdate(false,data.offer);
  if(name==='maintain'){const item=[...(state.installation.runtimes||[]),...(state.installation.cache||[])].find(i=>i.id===data.target)||state.installation.recovery;showConfirmation(data.operation==='cleanup'?t('remove'):(L.language==='it'?'Ripara installazione':'Repair installation'),`${item.name||''} ${item.path||''}\n${item.reason||''}\n${L.language==='it'?'NewPat verrà chiuso per questa operazione.':'NewPat will close for this operation.'}`,'confirm-maintain',{operation:data.operation,target:data.target});return}
  if(name==='confirm-maintain'){const r=await rpc('installation.maintain',{operation:data.operation,target:data.target,confirmed:true});closeModal();if(r.close_required)await rpc('app.close');return}
  if(name==='igv-about'){

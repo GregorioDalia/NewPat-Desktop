@@ -458,6 +458,7 @@ class GuiServiceTests(GuiFixture):
 
         def check(version, channel, platform):
             if channel == "stable":
+                self.store.save(Preferences(update_channel="testing"))
                 latest.update(service.call("updates.check", {"channel": "testing"}))
             offer = UpdateOffer("0.9.11", "v0.9.11", channel, "a" * 40, 1, asset, "https://example.test/release")
             return UpdateCheck("available", "Available", offer)
@@ -477,6 +478,68 @@ class GuiServiceTests(GuiFixture):
             with self.assertRaises(ValidationError):
                 service.call("updates.download", {"offer_id": latest["offer_id"]})
             client.return_value.download.assert_called_once()
+
+    def test_update_feed_is_rechecked_before_and_after_external_work(self):
+        from newpat.update_handoff import verify_downloaded_package
+        from newpat.updates import UpdateAsset, UpdateCheck, UpdateOffer
+
+        service = self.service()
+        package = self.file("update.zip", "test package")
+        asset = UpdateAsset("windows-zip-x86_64", package.name, package.stat().st_size,
+                            hashlib.sha256(package.read_bytes()).hexdigest(), "https://example.test/zip")
+        # A testing feed can return stable releases. Bind approval to the feed, not the release label.
+        offer = UpdateOffer("1.1.0", "v1.1.0", "stable", "a" * 40, 1, asset, "https://example.test/release")
+        result = UpdateCheck("available", "Available", offer)
+        other = PreferencesStore(self.store.path)
+
+        def switch_feed(value):
+            other.save(Preferences(update_channel="stable"))
+            return value
+
+        with (patch("newpat.updates.UpdateClient") as client,
+              patch("newpat.updates.detect_platform", return_value=asset.platform),
+              patch("newpat.update_handoff.update_cache_directory", return_value=self.root),
+              patch("newpat.update_handoff.sys") as host,
+              patch("newpat.update_handoff._start_windows_update") as launch):
+            host.platform = "win32"
+            updater = client.return_value
+            updater.check.return_value = result
+            updater.download.return_value = package
+            for stage in ("request", "response", "before_download", "during_download", "during_hash"):
+                with self.subTest(stage=stage):
+                    other.save(Preferences(update_channel="testing"))
+                    updater.reset_mock(side_effect=True)
+                    if stage == "request":
+                        switch_feed(None)
+                    elif stage == "response":
+                        updater.check.side_effect = lambda *args: switch_feed(result)
+                    elif stage == "during_download":
+                        updater.download.side_effect = lambda *args: switch_feed(package)
+                    with self.assertRaises(DesktopMessageError) as failure:
+                        token = service.updates_check("testing")["offer_id"]
+                        if stage == "before_download":
+                            switch_feed(None)
+                        service.updates_download(token)
+                        with patch("newpat.update_handoff.verify_downloaded_package",
+                                   side_effect=lambda *args: switch_feed(verify_downloaded_package(*args))):
+                            service.updates_install(token, confirmed=True)
+                    self.assertEqual(failure.exception.code, "update_channel_changed")
+                    self.assertEqual(updater.check.called, stage != "request")
+                    self.assertEqual(updater.download.called, stage in ("during_download", "during_hash"))
+                    self.assertFalse(service._update_offers)
+                    self.assertFalse(service._downloads)
+                    launch.assert_not_called()
+
+            # A failed launcher does not invalidate a good package.
+            updater.reset_mock(side_effect=True)
+            other.save(Preferences(update_channel="testing"))
+            token = service.updates_check("testing")["offer_id"]
+            service.updates_download(token)
+            launch.side_effect = ValidationError("Launcher unavailable")
+            with self.assertRaisesRegex(ValidationError, "Launcher unavailable"):
+                service.updates_install(token, confirmed=True)
+            self.assertEqual(service._downloads[token], package)
+            launch.assert_called_once()
 
     def test_verified_macos_update_can_be_revealed_without_starting_an_installer(self):
         from newpat.updates import UpdateAsset, UpdateCheck, UpdateOffer
