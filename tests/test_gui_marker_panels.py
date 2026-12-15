@@ -1,6 +1,7 @@
 """Integrity, compatibility and consent checks for desktop marker presets."""
 import csv
 import hashlib
+import json
 import shutil
 from decimal import Decimal
 from pathlib import Path
@@ -9,13 +10,14 @@ from unittest.mock import patch
 import pytest
 
 from newpat.desktop import marker_panels, plan as desktop_plan, references
+from newpat.desktop.jobs import GuiRunner, JobManager
 from newpat.desktop.marker_panels import check_marker_selection, marker_catalog
 from newpat.desktop.plan import prepare_analysis
 from newpat.errors import ValidationError
 from newpat_scientific.files import require_population_frequencies
 from newpat_scientific.panels import read_regional_panel
 from test_gui_igv import create_alignment_fixture
-from test_gui_service import GuiFixture
+from test_gui_service import GuiFixture, GuiRuntimeFixture
 
 
 def entry(marker, role, cutoff=None, build="grch37"):
@@ -273,6 +275,109 @@ def test_historical_assembly_uses_saved_evidence_only_and_ignores_inactive_panel
     draft["fetal_sex"] = {"source": "bam", "panels": {"x": {"path": "sites_GRCh37.tsv"}}}
     with pytest.raises(ValidationError, match="conflicting assemblies"):
         marker_panels.historical_calling_build(draft, "en")
+
+
+def test_previous_table_lists_are_advisory_and_only_active_saved_names_count():
+    source = Path(entry("SNP", "autosomes", "0.5")["path"])
+    archived = "C:\\old\\" + "\\".join(source.parts[-5:])
+    draft = {"caller": "tables", "branches": {"SNP": ["cpi"]}, "resources": {"SNP": {
+        "cpi_cutoffs": [{"path": archived}], "cpin_panel": "inactive_hg38.tsv", "panel": "unused_hg38.tsv"}}}
+    assert marker_panels.historical_table_panel_build(draft) == "grch37"
+    assert marker_panels.historical_calling_build(draft, "en") is None
+    draft["resources"]["SNP"]["popfreq"] = "conflicting_hg38.tsv"
+    assert marker_panels.historical_table_panel_build(draft) is None
+    draft["branches"]["SNP"] = []
+    draft["calling_source"] = {"previous_panel_assembly": "grch37"}
+    assert marker_panels.historical_table_panel_build(draft) == "grch37"
+
+
+class TablePresetTests(GuiRuntimeFixture):
+    def save_plan(self, draft):
+        def factory(prepared, job):
+            runner = GuiRunner(prepared, job)
+            runner.dry_run = True
+            return runner
+
+        jobs = JobManager(runner_factory=factory)
+        service = self.service(jobs=jobs)
+        preview = service.plan_preview(draft)
+        outcome = jobs.wait(service.analysis_start(preview["preview_id"])["id"], 10)
+        self.assertEqual(outcome["status"], "planned", outcome)
+        return self.layout.runs_dir / outcome["run_id"]
+
+    def test_followup_preserves_removed_panels_and_custom_frequencies(self):
+        draft = self.draft("tables", snp=["cpi", "cpin"])
+        draft["resources"]["SNP"] = {"popfreq": str(self.snp_freq), "cpi_cutoffs": [], "cpin_panel": None}
+        root = self.save_plan(draft)
+        service = self.service()
+        for module, key in (("cpi", "cpi_cutoffs"), ("cpin", "cpin_panel")):
+            selected = service.run_prepare(root.name, module)["resources"]["SNP"]
+            self.assertEqual(selected, {"popfreq": str(self.snp_freq), key: draft["resources"]["SNP"][key]})
+        self.assertEqual(service.run_prepare(root.name, "contamination")["resources"]["SNP"], {})
+        # A plan alone cannot distinguish a removed cutoff from one never set.
+        metadata = json.loads((root / "run.json").read_bytes())
+        recovered = service._draft_from_run_parameters(metadata)["resources"]["SNP"]
+        self.assertEqual(recovered, {"popfreq": str(self.snp_freq)})
+
+    def test_inferred_table_assembly_is_retained_and_can_change_without_relabelling_the_counts(self):
+        for marker in ("SNP", "DNP"):
+            initial = self.draft("tables", **{marker.lower(): ["contamination"]})
+            previous = entry(marker, "autosomes", "0.5")["path"]
+            # Only the contents identify the build. Subsequent reads of the
+            # original list cannot be relied on to recover this information.
+            external = self.root / f"{marker}-custom.tsv"
+            shutil.copyfile(previous, external)
+            initial["resources"][marker] = {"contamination_panel": str(external)}
+            initial["detected_panel_assembly"] = "grch38"
+            root = self.save_plan(initial)
+            service = self.service()
+            for module in ("cpi", "cpin"):
+                with self.subTest(marker=marker, module=module):
+                    draft = service.run_prepare(root.name, module)
+                    self.assertIsNone(draft["calling_source"]["assembly"])
+                    self.assertEqual(draft["calling_source"]["previous_panel_assembly"], "grch37")
+                    self.assertNotIn("custom_panel_assembly", draft)
+                    self.assertEqual(draft["resources"][marker], {})
+                    draft["families"] = self.draft("tables", **{marker.lower(): [module]})["families"]
+                    frequencies = entry(marker, "frequencies", "0.8", "grch38")
+                    panel = entry(marker, "autosomes", "0.8", "grch38")["path"]
+                    selected = draft["resources"][marker]
+                    selected["popfreq"] = frequencies["path"]
+                    if marker == "DNP":
+                        draft["dnp_frequency_acknowledgement"] = frequencies["sha256"]
+                    if module == "cpi":
+                        selected["cpi_cutoffs"] = [{"label": "Cutoff_0.8", "path": panel}]
+                    else:
+                        selected["cpin_panel"] = panel
+                    saved = self.save_plan(draft)
+                    metadata = json.loads((saved / "run.json").read_bytes())
+                    mounts = {row["container_path"]: row["host_path"] for row in metadata["input_mounts"]}
+                    plan = json.loads((saved / "work/engine-plan.json").read_bytes())
+                    step, = plan["steps"]
+                    if module == "cpi":
+                        self.assertEqual(step["parameters"]["cutoff_mode"], "named")
+                        selection, = step["inputs"]["cutoffs"]
+                        self.assertEqual(selection["label"], "Cutoff_0.8")
+                        self.assertEqual(mounts[selection["path"]], panel)
+                    else:
+                        self.assertEqual(mounts[step["inputs"]["markers"]], panel)
+                    self.assertEqual(mounts[step["inputs"]["popfreq"]], frequencies["path"])
+                    following = service.run_prepare(saved.name, "contamination")
+                    self.assertEqual(following["calling_source"]["previous_panel_assembly"], "grch38")
+                    self.assertNotIn("custom_panel_assembly", following)
+
+    def test_declared_table_assembly_still_constrains_the_followup(self):
+        initial = self.draft("tables", snp=["contamination"])
+        initial["custom_panel_assembly"] = "grch37"
+        root = self.save_plan(initial)
+        service = self.service()
+        draft = service.run_prepare(root.name, "cpin")
+        self.assertEqual(draft["custom_panel_assembly"], "grch37")
+        self.assertNotIn("previous_panel_assembly", draft["calling_source"])
+        draft["families"] = self.draft("tables", snp=["cpin"])["families"]
+        draft["resources"]["SNP"]["cpin_panel"] = entry("SNP", "autosomes", "0.5", "grch38")["path"]
+        with self.assertRaisesRegex(ValidationError, "[Aa]ssembly"):
+            service.plan_preview(draft)
 
 
 class MarkerIntegrityTests(GuiFixture):

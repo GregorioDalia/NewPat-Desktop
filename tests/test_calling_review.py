@@ -67,6 +67,17 @@ class CallingReviewTests(GuiRuntimeFixture):
         record_receipt(receipt_database(self.layout.data_dir), root, metadata)
         return root
 
+    def test_first_cpi_from_archived_counts_has_no_implicit_panel_removals(self):
+        source = self.draft("both", ["contamination"], ["contamination"])
+        source["resources"]["DNP"].pop("popfreq")
+        root = self.stage(source)
+        service = self.service()
+        for module in ("cpi", "cpin"):
+            with self.subTest(module=module):
+                draft = service.run_prepare(root.name, module, from_calling_tables=True)
+                self.assertEqual(draft["resources"]["DNP"], {})
+                self.assertEqual(draft["resources"]["SNP"], {"popfreq": str(self.snp_freq)})
+
     def test_partial_calling_requires_verified_inputs_even_after_other_failures(self):
         source = self.stage(self.draft("dnp", ["contamination"]))
         template = json.loads((source / "run.json").read_bytes())

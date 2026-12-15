@@ -164,6 +164,79 @@ async function checkBundledPanels(app) {
  check(app.submittedDraft().custom_panel_assembly==='grch38','A post-calling review retains its declaration without a FASTA');
  delete app.state.boot.marker_panels;
 }
+async function checkReusedTablePanels(app) {
+ const rows=JSON.parse(fs.readFileSync(path.join(web,'../panel_data/catalog.json'),'utf8'));
+ app.state.boot.marker_panels=rows.map(row=>({...row,path:'/offline/'+row.build+'/'+row.source}));
+ const pick=(panelChoice,value)=>app.onValue({dataset:{panelChoice},value});
+ const priorLanguage=env.NewPatI18n.language;
+ const previous={...handlers};
+ const choose=async(key,value)=>{
+  dialogPaths=[value];
+  await app.action('choose-path',{key,filter:'table'});
+  dialogPaths=[];
+ };
+ for(const language of ['it','en']){
+  env.NewPatI18n.setLanguage(language);
+  const warning=language==='it'?'Le liste precedenti indicano GRCh37':'The previous lists indicate GRCh37';
+  const frequency=app.state.boot.marker_panels.find(row=>row.marker==='SNP'&&row.role==='frequencies'&&
+        row.build==='grch37'&&row.cutoff==='0.8').path;
+  handlers['run.prepare']=()=>({
+   name:'Continue',caller:'tables',calling_source:{run_id:run.id,module:'cpi',assembly:null,previous_panel_assembly:'grch37'},
+   samples:['M','F','C'].map(id=>({id,kind:'snp-table',path:'/counts/'+id+'.txt'})),
+   branches:{SNP:['cpi']},resources:{SNP:language==='it'?{popfreq:frequency}:{}},
+   families:{cpi:[{id:'P',mother:'M',father:'F'}],cpin:[{id:'T',mother:'M',father:'F',child:'C'}]}
+  });
+  app.state.view='archive';app.state.runId=run.id;
+  await useArchiveDraft(app,'prepare-module',{module:'cpi',counts:'true'});
+  app.onValue({type:'checkbox',dataset:{branch:'SNP|cpin'},checked:true});
+  await app.action('step',{index:0});
+  check(app.renderNew().includes('GRCh37')&&!app.submittedDraft().custom_panel_assembly,
+        'The prior assembly is a hint, not a declaration '+language);
+  if(language==='it'){
+   check(/id="panel-cutoff-SNP"[^>]*><option value="" selected>/.test(app.renderNew()),
+         'Inherited frequencies alone do not claim a site selection');
+   pick('build','grch37');
+   check(app.submittedDraft().resources.SNP.popfreq===frequency&&!app.submittedDraft().resources.SNP.cpi_cutoffs,
+         'A standalone frequency file survives preset synchronization');
+   pick('SNP','0.8');
+   check(app.submittedDraft().resources.SNP.cpi_cutoffs[0].path.includes('/grch37/'),
+         'Choosing the existing frequency cutoff adds the missing panel');
+  }
+  pick('build','grch38');pick('SNP','0.8');
+  const selected=app.submittedDraft().resources.SNP;
+  check(selected.cpi_cutoffs[0].label==='Cutoff_0.8'&&selected.cpi_cutoffs[0].path===selected.cpin_panel&&
+        selected.popfreq.includes('/grch38/')&&selected.popfreq.includes('0.8'),
+        'Both follow-up CPI panels and frequencies reach the submitted draft '+language);
+  await app.action('step',{index:3});
+  check(app.renderNew().includes(warning)&&app.renderNew().includes('GRCh38')&&app.renderNew().includes('Cutoff_0.8'),
+        'The review names the active panel and explains the changed assembly '+language);
+  pick('build','grch37');
+  check(!app.renderNew().includes(warning),'Restoring the original assembly clears the warning '+language);
+  await app.action('step',{index:1});
+  await app.action('remove-cutoff',{marker:'SNP',index:'0'});
+  await app.action('clear-path',{key:'resource.SNP.cpin_panel'});
+  await choose('resource.SNP.popfreq','/my-frequencies.tsv');
+  pick('build','grch38');pick('SNP','0.5');
+  const cleared=app.submittedDraft().resources.SNP;
+  check(cleared.cpi_cutoffs.length===0&&cleared.cpin_panel===null&&cleared.popfreq==='/my-frequencies.tsv',
+        'Changing presets preserves deliberate removals and custom frequencies '+language);
+  await app.action('step',{index:3});
+  check(app.renderNew().includes(env.NewPatI18n.t('allEligibleSites'))&&!app.renderNew().includes(warning),
+        'The review shows all sites when no filter is active and ignores inactive presets '+language);
+  handlers['plan.preview']=params=>({preview_id:'changed',samples:params.draft.samples,steps:[],detected_panel_assembly:'grch38'});
+  handlers['analysis.start']=()=>({id:'continued',status:'planned'});
+  const offset=requests.length;
+  await app.action('start-analysis',{});
+  check(requests.slice(offset).map(r=>r.method).join(',')==='plan.preview'&&app.state.preview?.preview_id==='changed'&&
+        app.renderNew().includes(warning),'A newly recognized custom list is reviewed before starting '+language);
+  await app.action('start-analysis',{});
+  const launches=requests.slice(offset).filter(r=>r.method==='analysis.start');
+  check(launches.length===1&&launches[0].params.preview_id==='changed','The advisory allows the reviewed plan to run '+language);
+ }
+ env.NewPatI18n.setLanguage(priorLanguage);
+ Object.assign(handlers,previous);
+ delete app.state.boot.marker_panels;
+}
 async function checkFrequencyReview(app) {
  await app.action('new-experiment',{});
  const draft=app.state.draft;
@@ -2060,5 +2133,6 @@ async function checkResultReads(app) {
  check(app.submittedDraft().custom_panel_assembly==='grch37'&&
        app.renderNew().includes(env.NewPatI18n.t('callingAssembly'))&&
        !app.renderNew().includes('id="custom-panel-assembly"'),'A verified calling assembly is visible and cannot be relabelled');
+ await checkReusedTablePanels(app);
  console.log(JSON.stringify({status:'passed',assertions:checks.length,rpcCalls:requests.length,scope:'Frontend state/RPC/markup; native rendering tested separately'}));
 })().catch(error=>{console.error(error);process.exitCode=1});

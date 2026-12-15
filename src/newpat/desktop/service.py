@@ -27,7 +27,7 @@ from newpat.desktop.calling_review import (
 from newpat.desktop.fetal_interpretation import RATIO_COMBINATIONS
 from newpat.desktop.frequency_review import review_frequencies
 from newpat.desktop.jobs import JobManager
-from newpat.desktop.marker_panels import historical_calling_build, marker_catalog
+from newpat.desktop.marker_panels import historical_calling_build, historical_table_panel_build, marker_catalog
 from newpat.desktop.plan import prepare_analysis
 from newpat.desktop.result_tables import PageIndexCache
 from newpat.paths import ProjectLayout
@@ -514,6 +514,8 @@ class GuiService:
                 draft["custom_panel_assembly"] = build
             draft["calling_source"] = {"run_id": run_id, "module": module,
                                        "identity": metadata.get("run_id"), "assembly": build}
+            if not build and (previous := historical_table_panel_build(source)):
+                draft["calling_source"]["previous_panel_assembly"] = previous
             if not run.get("integrity_required"):
                 draft["calling_source"]["snapshot"] = legacy_count_snapshot(store, draft)
         return draft
@@ -657,15 +659,22 @@ class GuiService:
             previous = source.get("resources", {}).get(marker, {})
             parameter_marker = "SNP" if str(metadata.get("workflow", "")).startswith("snp") else parameters.get("marker_type", "DNP")
             recorded = parameters if marker == parameter_marker else {}
+            # Missing fields can receive a preset. A saved null or an empty
+            # cutoff list instead records a deliberate removal in the wizard.
+            selected = resources[marker]
             if module == "contamination":
-                resources[marker] = {"contamination_panel": previous.get("contamination_panel") or previous.get("panel")
-                                     or recorded.get("contamination_panel") or recorded.get("panel")}
-            elif module == "cpi":
-                resources[marker] = {"popfreq": previous.get("popfreq") or recorded.get("popfreq"),
-                                     "cpi_cutoffs": previous.get("cpi_cutoffs", [])}
+                if "contamination_panel" in previous:
+                    selected["contamination_panel"] = previous["contamination_panel"]
+                elif panel := previous.get("panel") or recorded.get("contamination_panel") or recorded.get("panel"):
+                    selected["contamination_panel"] = panel
             else:
-                resources[marker] = {"popfreq": previous.get("popfreq") or recorded.get("popfreq"),
-                                     "cpin_panel": previous.get("cpin_panel")}
+                field = "cpi_cutoffs" if module == "cpi" else "cpin_panel"
+                if field in previous:
+                    selected[field] = previous[field]
+                if "popfreq" in previous:
+                    selected["popfreq"] = previous["popfreq"]
+                elif recorded.get("popfreq"):
+                    selected["popfreq"] = recorded["popfreq"]
         families = {"cpi": [], "cpin": []}
         if module in families:
             roles = ("mother", "father") if module == "cpi" else ("mother", "father", "child")
@@ -728,10 +737,10 @@ class GuiService:
                 resource["contamination_panel"] = mounts[inputs["panel"]]
             elif workflow in {"cpi", "cpin"}:
                 resource["popfreq"] = mounts[inputs["popfreq"]]
-                if workflow == "cpi":
+                if workflow == "cpi" and inputs.get("cutoffs"):
                     resource["cpi_cutoffs"] = [{"label": row["label"], "path": mounts[row["path"]]}
-                                               for row in inputs.get("cutoffs", [])]
-                elif inputs.get("markers"):
+                                               for row in inputs["cutoffs"]]
+                elif workflow == "cpin" and inputs.get("markers"):
                     resource["cpin_panel"] = mounts[inputs["markers"]]
                 for family in inputs["pairs" if workflow == "cpi" else "trios"]:
                     row = {"id": family["id"]}

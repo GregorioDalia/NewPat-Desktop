@@ -66,20 +66,7 @@ def _filename_build(path):
     return tokens.pop() if len(tokens) == 1 else None
 
 
-def historical_calling_build(draft, language):
-    """Recover only saved evidence. Never re-open paths from an older calling run."""
-    def obj(value):
-        return value if isinstance(value, dict) else {}
-
-    reference = obj(draft.get("reference_genome"))
-    builds = {value for value in (draft.get("custom_panel_assembly"), draft.get("detected_panel_assembly"),
-                                  reference.get("build")) if isinstance(value, str) and value in _BUILDS}
-    resources = obj(draft.get("resources"))
-    paths = [obj(resources.get(marker)).get("panel") for marker in ("DNP", "SNP")
-             if draft.get("caller") in (marker.lower(), "both")]
-    fetal = obj(draft.get("fetal_sex"))
-    if fetal.get("source") == "bam":
-        paths.extend(obj(obj(fetal.get("panels")).get(role)).get("path") for role in ("x", "y"))
+def _saved_path_builds(paths):
     # The application can have moved since the experiment was created.
     packaged = {Path(row["path"]).parts[-5:]: row["build"] for row in marker_catalog()}
     for raw in paths:
@@ -87,7 +74,55 @@ def historical_calling_build(draft, language):
             path = Path(raw.replace("\\", "/"))
             build = packaged.get(path.parts[-5:]) or _filename_build(path)
             if build:
-                builds.add(build)
+                yield build
+
+
+def _saved_object(value):
+    return value if isinstance(value, dict) else {}
+
+
+def historical_table_panel_build(draft):
+    """Previous lists are a hint, not proof of the assembly of imported counts."""
+    if draft.get("caller") != "tables":
+        return None
+    detected = draft.get("detected_panel_assembly")
+    if isinstance(detected, str) and detected in _BUILDS:
+        return detected
+    # Archives without a saved detection can still identify the active lists
+    # by their recorded names. Do not read files that may have changed.
+    inputs = {}
+    for marker in ("DNP", "SNP"):
+        prefix = marker.lower() + "_"
+        files = _saved_object(_saved_object(draft.get("resources")).get(marker))
+        modules = _saved_object(draft.get("branches")).get(marker)
+        inputs[prefix + "analyses"] = modules if isinstance(modules, list) else []
+        for field in ("cpin_panel", "contamination_panel", "popfreq"):
+            inputs[prefix + field] = files.get(field)
+        cutoffs = files.get("cpi_cutoffs")
+        if isinstance(cutoffs, list):
+            inputs[prefix + "cpi_cutoffs"] = [(None, _saved_object(row).get("path")) for row in cutoffs]
+    builds = set(_saved_path_builds(path for _, _, path in _selections(inputs, "tables")))
+    if builds:
+        return builds.pop() if len(builds) == 1 else None
+    previous = _saved_object(draft.get("calling_source")).get("previous_panel_assembly")
+    return previous if isinstance(previous, str) and previous in _BUILDS else None
+
+
+def historical_calling_build(draft, language):
+    """Recover only saved evidence. Never re-open paths from an older calling run."""
+
+    reference = _saved_object(draft.get("reference_genome"))
+    detected = draft.get("detected_panel_assembly") if draft.get("caller") != "tables" else None
+    builds = {value for value in (draft.get("custom_panel_assembly"), detected,
+                                  reference.get("build")) if isinstance(value, str) and value in _BUILDS}
+    resources = _saved_object(draft.get("resources"))
+    paths = [_saved_object(resources.get(marker)).get("panel") for marker in ("DNP", "SNP")
+             if draft.get("caller") in (marker.lower(), "both")]
+    fetal = _saved_object(draft.get("fetal_sex"))
+    if fetal.get("source") == "bam":
+        panels = _saved_object(fetal.get("panels"))
+        paths.extend(_saved_object(panels.get(role)).get("path") for role in ("x", "y"))
+    builds.update(_saved_path_builds(paths))
     if len(builds) > 1:
         raise ValidationError("The original calling experiment records conflicting assemblies." if language == "en"
                               else "L’esperimento di calling originale indica assembly incompatibili.")

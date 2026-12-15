@@ -1,6 +1,6 @@
 /* Local preset files use the same fields as user-selected inputs. */
 'use strict';
-window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers, callerRuns,
+window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers, callerRuns, basename,
                               t, esc, select, button, notice}) => {
  const forms = new WeakMap();
  const inherited = new WeakMap();
@@ -20,11 +20,13 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
   if (!forms.has(draft)) {
    const saved = {build: namedReference(), cutoffs: {}};
    for (const [marker, resources] of Object.entries(draft.resources)) {
-    const entry = [resources.panel, resources.popfreq, resources.cpin_panel,
-                   resources.contamination_panel, resources.cpi_cutoffs?.[0]?.path].map(bundled).find(Boolean);
+    const entry = [resources.panel, resources.cpin_panel, resources.contamination_panel,
+                   resources.cpi_cutoffs?.[0]?.path, resources.popfreq].map(bundled).find(Boolean);
     if (entry) {
      saved.build ||= entry.build;
-     saved.cutoffs[marker] = entry.cutoff;
+     // An archived frequency file alone is not a site selection. Leave the
+     // matching cutoff selectable even when it has the same numeric value.
+     if (entry.role !== 'frequencies') saved.cutoffs[marker] = entry.cutoff;
     }
    }
    forms.set(draft, saved);
@@ -58,7 +60,8 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
    // A custom calling panel needs its own frequencies. Never silently pair it
    // with the frequency table of an earlier autosomal selection.
    const custom = !tables && !bundled(res.panel);
-   assign(res, 'popfreq', custom ? null : preset(marker, 'frequencies'));
+   const standalone = tables && info.cutoffs[marker] === undefined && bundled(res.popfreq)?.build === info.build;
+   if (!standalone) assign(res, 'popfreq', custom ? null : preset(marker, 'frequencies'));
    assign(res, 'contamination_panel', tables ? auto : null);
    assign(res, 'cpin_panel', tables ? auto : null);
    const cutoffs = res.cpi_cutoffs;
@@ -98,18 +101,48 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
           modules.includes('cpi') && files.cpi_cutoffs?.some(row => custom(row.path));
   });
  }
+ function tablePanelBuild() {
+  const draft = state.draft;
+  for (const marker of activeMarkers()) {
+   const files = draft.resources[marker], modules = draft.branches[marker];
+   const selected = [];
+   if (modules.includes('contamination')) selected.push(files.contamination_panel);
+   if (modules.includes('cpi') || modules.includes('cpin')) selected.push(files.popfreq);
+   if (modules.includes('cpin')) selected.push(files.cpin_panel);
+   if (modules.includes('cpi')) selected.push(...(files.cpi_cutoffs || []).map(row => row.path));
+   const entry = selected.map(bundled).find(Boolean);
+   if (entry) return entry.build;
+  }
+  return draft.custom_panel_assembly;
+ }
+ function assemblyChange(preview = state.preview) {
+  const previous = state.draft.calling_source?.previous_panel_assembly;
+  if (!previous) return '';
+  // A custom list can be recognized by the backend only during validation.
+  const current = preview?.detected_panel_assembly || tablePanelBuild();
+  return current && current !== previous ? t('panelAssemblyChanged')
+   .replace('{previous}', assemblyLabel(previous)).replaceAll('{current}', assemblyLabel(current)) : '';
+ }
+ function assemblyHint() {
+  const previous = state.draft.calling_source?.previous_panel_assembly;
+  if (!previous) return '';
+  const change = assemblyChange();
+  if (change) return notice(change, 'warning');
+  return '<p class="help">' + esc(t('previousPanelAssembly').replace('{previous}', assemblyLabel(previous))) + '</p>';
+ }
  function customAssembly(review = false) {
   const original = inherited.get(state.draft);
   if (original) return '<p>' + esc(t('callingAssembly') + ' · ' + assemblyLabel(original)) + '</p>';
+  const hint = assemblyHint();
   const declared = state.draft.custom_panel_assembly || '';
-  if (!hasCustomLists() && !(state.draft.calling_run && declared)) return '';
+  if (!hasCustomLists() && !(state.draft.calling_run && declared)) return hint;
   const label = t('customPanelAssembly'), fixed = namedReference();
   const options = [['',t('assemblyUnspecified')], ...['grch37','grch38'].map(id => [id,assemblyLabel(id)])];
   const summary = label + ' · ' + (declared ? assemblyLabel(declared) : t('assemblyUnspecified'));
   const field = review ? '<p>' + esc(summary) + '</p>' :
    select(label,'custom-panel-assembly',options,declared,'data-panel-choice="custom"');
-  if (declared && fixed && declared !== fixed) return field + notice(t('customAssemblyConflict'),'error');
-  return field + (review && declared ? '' : '<p class="help">' + esc(t('customAssemblyHelp')) + '</p>');
+  if (declared && fixed && declared !== fixed) return hint + field + notice(t('customAssemblyConflict'),'error');
+  return hint + field + (review && declared ? '' : '<p class="help">' + esc(t('customAssemblyHelp')) + '</p>');
  }
  function change(key, value) {
   if (inherited.has(state.draft) && (key === 'custom' || key === 'build')) return;
@@ -203,5 +236,21 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
    '<label class="check-row"><input type="checkbox" data-panel-choice="acknowledge" ' +
    (checked ? 'checked' : '') + '><span>' + esc(t('confirmDnpFrequencies')) + '</span></label>');
  }
- return {picker, change, hasCustomLists, customAssembly, hint, restore, replaceCutoff, sync, warning, needsConfirmation, rememberSource};
+ function review() {
+  let html = customAssembly(true) + warning(true);
+  for (const marker of activeMarkers()) {
+   if (callerRuns(marker)) continue;
+   const files = state.draft.resources[marker], modules = state.draft.branches[marker];
+   const line = (module, selection) => '<p class="path">' + esc(t(module) + ' · ' + marker + ' · ' +
+    (selection || t('allEligibleSites'))) + '</p>';
+   if (modules.includes('cpi')) {
+    const sites = (files.cpi_cutoffs || []).map(row => row.label + ' · ' + basename(row.path));
+    html += line('cpi', sites.join(', '));
+   }
+   if (modules.includes('cpin')) html += line('cpin', basename(files.cpin_panel));
+  }
+  return html;
+ }
+ return {picker, change, hasCustomLists, customAssembly, hint, restore, replaceCutoff, sync, warning, review,
+         assemblyChange, needsConfirmation, rememberSource};
 };

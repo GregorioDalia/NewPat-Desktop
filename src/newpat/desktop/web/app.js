@@ -131,7 +131,7 @@ function input(label,id,value,attrs='',help=''){return `<div class="field"><labe
 function fileField(label,key,value,filter='all'){return `<div class="field"><label>${esc(label)}</label><div class="file-field"><input class="input" value="${esc(value||'')}" readonly placeholder="${esc(t('chooseFile'))}" aria-label="${esc(label)}">${button(t('browse'),'choose-path',{key,filter},'small','archive')}${value?button(t('remove'),'clear-path',{key},'quiet small','close'):''}</div>${markerPanels.hint(key,value)}</div>`}
 const referenceBuilds=[['file','directFasta'],['grch37','GRCh37 / hg19'],['grch38','GRCh38 / hg38'],['custom','savedCustomFasta']];
 const assemblyLabel=build=>{const key=referenceBuilds.find(([id])=>id===build)?.[1];return key?.startsWith('GRCh')?key:t(key||'directFasta')};
-const markerPanels=window.NewPatMarkerPanels({state,referenceForm,assemblyLabel,activeMarkers,callerRuns,t,esc,select,button,notice});
+const markerPanels=window.NewPatMarkerPanels({state,referenceForm,assemblyLabel,activeMarkers,callerRuns,basename,t,esc,select,button,notice});
 const reviewFrequencies=window.NewPatFrequencyReview({state,rpc,submittedDraft,modal,t,esc,button,notice,humanError,assemblyLabel,
  currentModal:()=>modalRevision,currentDraft:()=>draftRevision});
 function syncPanelPresets(){markerPanels.sync()}
@@ -903,6 +903,7 @@ async function checkDraftPlan({review=false}={}){
   return;
  }
  setPlan(preview);render();
+ if(markerPanels.assemblyChange(preview))revealWizardTop();
  if(!review)return;
  const targets=preview.reviewable_tables||[];
  const items=targets.map((target,index)=>button(reviewTargetLabel(target),'review-table',{index})).join('');
@@ -1018,7 +1019,7 @@ function familyReview(){
   return `<div class="review-block"><h3>${esc(moduleName(module))} · ${esc(family.id)}</h3><dl class="review-list">${details}</dl></div>`;
  }).join('')).join('');
 }
-function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${markerPanels.customAssembly(true)}${markerPanels.warning(true)}${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${familyReview()}${callingReviewChoice()}${d.review_after_calling&&canPauseCalling()?'':reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p></div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>`<li>${esc(moduleName(step.workflow||step.module))}${step.parameters?.marker_type?' · '+esc(step.parameters.marker_type):''}${step.inputs?.sample?' · '+esc(step.inputs.sample):''}</li>`).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
+function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${markerPanels.review()}${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${familyReview()}${callingReviewChoice()}${d.review_after_calling&&canPauseCalling()?'':reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p></div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>`<li>${esc(moduleName(step.workflow||step.module))}${step.parameters?.marker_type?' · '+esc(step.parameters.marker_type):''}${step.inputs?.sample?' · '+esc(step.inputs.sample):''}</li>`).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
 function renderNew(){
  const d=state.draft,outcomes=selectedModules();
  const steps=['samples','analysis','parameters','review'].map((key,i)=>
@@ -2124,9 +2125,14 @@ async function action(name,data,element){
   ++planCheckVersion;
   startingDraft=draft;state.error='';render();
   const current=()=>draft===state.draft&&revision===draftRevision;
+  let review=null;
   try{
    const preview=state.preview||await rpc('plan.preview',{draft:submittedDraft()});
    if(!current())return;
+   // Give a newly detected change the same visible review as a preset change.
+   if(!state.preview&&markerPanels.assemblyChange(preview)&&!markerPanels.assemblyChange()){
+    review=preview;return;
+   }
    const job=await rpc('analysis.start',{preview_id:preview.preview_id});
    ++jobListVersion;
    state.jobs=[job,...state.jobs.filter(item=>item.id!==job.id)];
@@ -2134,7 +2140,11 @@ async function action(name,data,element){
    if(current()&&state.view==='new'){rememberPage();state.view='activity';render();$('main').focus()}
    await refreshVisibleRuns();
   }catch(error){if(current())throw error}
-  finally{startingDraft=null;if(current())state.preview=null;if(state.view==='new')render()}
+  finally{
+   startingDraft=null;
+   if(current())state.preview=review;
+   if(state.view==='new'){render();if(review&&current())revealWizardTop()}
+  }
   return;
  }
  if(name==='job-log'){

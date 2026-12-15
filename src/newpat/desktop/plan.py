@@ -384,12 +384,6 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
     # Store the actual reviewed values, never preferences that can later change.
     normalized_draft = {**draft, "name": name, "scientific_settings": effective_config(settings),
                         "execution": execution.as_dict()}
-    # Keep the effective assembly for subsequent use of these counts, separately
-    # from any user declaration. A fresh calling draft always recomputes it.
-    if caller != "tables":
-        build = panel_build or (reference or {}).get("build")
-        if build in ("grch37", "grch38"):
-            normalized_draft["detected_panel_assembly"] = build
     evidence = tuple((path, input_stat_snapshot(path.stat())) for path in files)
     if any(path in initial_reference and initial_reference[path] != stamp for path, stamp in evidence):
         raise ValidationError("The reference changed during verification." if language == "en" else
@@ -398,6 +392,12 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
                "samples": mapping, "analyses_by_marker": analyses,
                "effective_settings": effective_config(settings), "execution": execution.as_dict(),
                "input_count": len(files), "results_dir": str(layout.runs_dir)}
+    # Keep the current files' assembly separate from any user declaration.
+    # With imported counts this identifies the lists, not the counts themselves.
+    build = panel_build or (reference or {}).get("build")
+    if build in ("grch37", "grch38"):
+        normalized_draft["detected_panel_assembly"] = build
+        preview["detected_panel_assembly"] = build
     preview["reviewable_tables"] = _review_targets(plan, mapping, language)
     reviewed_families = form.object(draft.get("locus_review_families", {}), "CPI")
     for step in plan["steps"]:
