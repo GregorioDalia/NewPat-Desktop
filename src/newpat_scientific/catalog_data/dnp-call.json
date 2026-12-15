@@ -1286,10 +1286,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              264,
-              271
+              282,
+              289
             ],
-            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
+            "sha256": "a3a19d4dddddaf5cab85432f9fa8684902cf1e41f78fb2b88570228dcfeb2076"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1409,10 +1409,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              234,
-              236
+              252,
+              254
             ],
-            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
+            "sha256": "a3a19d4dddddaf5cab85432f9fa8684902cf1e41f78fb2b88570228dcfeb2076"
           }
         ]
       }
@@ -1443,18 +1443,18 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              214,
-              231
+              232,
+              249
             ],
-            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
+            "sha256": "a3a19d4dddddaf5cab85432f9fa8684902cf1e41f78fb2b88570228dcfeb2076"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              931,
-              947
+              956,
+              972
             ],
-            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
+            "sha256": "a3a19d4dddddaf5cab85432f9fa8684902cf1e41f78fb2b88570228dcfeb2076"
           }
         ]
       }
@@ -1687,10 +1687,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              233,
-              240
+              251,
+              258
             ],
-            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
+            "sha256": "a3a19d4dddddaf5cab85432f9fa8684902cf1e41f78fb2b88570228dcfeb2076"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1751,18 +1751,18 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              97,
-              115
+              111,
+              129
             ],
-            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
+            "sha256": "a3a19d4dddddaf5cab85432f9fa8684902cf1e41f78fb2b88570228dcfeb2076"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              241,
-              271
+              259,
+              289
             ],
-            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
+            "sha256": "a3a19d4dddddaf5cab85432f9fa8684902cf1e41f78fb2b88570228dcfeb2076"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
@@ -1783,18 +1783,18 @@
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              148,
-              159
+              150,
+              161
             ],
-            "sha256": "7b8af3101d23bd3e5f666992677bd2c031fa9ed76e826f07b1543ff10bbc947d"
+            "sha256": "3e1a0818dcdbee316c02aa4a9a46214a2f425cc51d93a19798f9c050d053749f"
           },
           {
             "path": "src/newpat/desktop/admission.py",
             "source_lines": [
               1,
-              323
+              329
             ],
-            "sha256": "5d448535349ffe1e1003c5f3a9f03f89a01b7caddd3acffe48e6e5e2098c5606"
+            "sha256": "f709c06ad294bedf701673f8322e47745bfb32f90f22036e3f22e6a5a1e241c4"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -2051,10 +2051,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              250,
-              263
+              268,
+              281
             ],
-            "sha256": "b8d8085296ab9f062f42d7f03a6915d39c28e349574ede8db989ca173dba7a7e"
+            "sha256": "a3a19d4dddddaf5cab85432f9fa8684902cf1e41f78fb2b88570228dcfeb2076"
           }
         ]
       }

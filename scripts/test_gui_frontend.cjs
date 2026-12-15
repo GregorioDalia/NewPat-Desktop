@@ -953,6 +953,16 @@ async function checkResultReads(app) {
  const failedSave=app.renderActivity();
  check(failedSave.includes('The analysis was interrupted')&&failedSave.includes('could not save the final status')&&
        failedSave.includes('run.json: disk full'),'A failed save and an interruption remain visible together');
+ for(const [language,label] of [['it','rilascio delle risorse'],['en','release of reserved resources']]){
+  env.NewPatI18n.setLanguage(language);
+  app.state.jobs=[{id:'release',status:'succeeded',admission_warning:true}];
+  const released=app.renderActivity();
+  check(released.includes(label)&&released.includes('data-job-status="succeeded"')&&
+        !released.includes(env.NewPatI18n.t('experimentSaveFailed')),'A reservation warning preserves success');
+  app.state.jobs=[{id:'release',status:'failed',error:diagnostic,admission_warning:true}];
+  const failed=app.renderActivity();
+  check(failed.includes(label)&&failed.includes('vendor: cpi &lt;file&gt;'),'A release warning keeps the original error');
+ }
  for(const [language,label] of [['it','registro tecnico è incompleto'],['en','technical log is incomplete']]){
   env.NewPatI18n.setLanguage(language);
   const completed={status:'succeeded',log_error:'execution.log (OSError)'};

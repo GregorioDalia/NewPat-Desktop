@@ -47,7 +47,8 @@ def app(tmp_path):
             return tmp_path / "run" / "original.tsv"
         def export_paths(self, run_id):
             return [(self.file_path(run_id, "file"), "output/original.tsv")]
-    service = SimpleNamespace(_results=lambda: Store(), call=lambda *_: {"active": False, "jobs": []})
+    service = SimpleNamespace(_results=lambda: Store(), jobs=SimpleNamespace(close_if_idle=Mock(return_value=()), stop_accepting=Mock()),
+                              call=lambda *_: {"active": False, "jobs": []})
     (tmp_path / "run").mkdir()
     app = DesktopApplication(host=host, service=service)
     yield app
@@ -170,7 +171,7 @@ def test_cancel_dialogs_and_active_close(app, tmp_path):
     assert app.export_file({"run_id": "run", "file_id": "file"}) == {"cancelled": True}
     assert app.dialog({}) == {"paths": []}
     assert app.on_close() is True
-    app.service.call = lambda *_: {"active": True, "jobs": [{"id": "one"}]}
+    app.service.jobs.close_if_idle.return_value = ("one",)
     assert app.on_close() is False
     assert app.call("app.close", {}) == {"closing": True}
     assert app.host.closed
@@ -189,9 +190,9 @@ def test_handoff_requires_acknowledgement_and_completed_windows_close(
     app.service.layout = SimpleNamespace(workspace_dir=tmp_path)
     active = scenario == "declined"
 
+    app.service.jobs.close_if_idle.side_effect = lambda: ("one",) if active else ()
+
     def service_call(method, params=None):
-        if method == "close_status":
-            return {"active": active, "jobs": []}
         assert method == operation and params == {"confirmed": True}
         if scenario == "not_started":
             return {"status": "not_started", "close_required": False}
@@ -218,6 +219,7 @@ def test_handoff_requires_acknowledgement_and_completed_windows_close(
     app.host.run_window = window
     app.service.call = service_call
     assert app.run() == expected
+    app.service.jobs.stop_accepting.assert_called_once_with()
 
 
 def test_sessions_export_durable_paths_not_capabilities(app, tmp_path, monkeypatch):
@@ -249,21 +251,22 @@ def test_native_dialogs_follow_the_saved_language_without_changing_user_files(ap
         assert actual.args[0].startswith(expected)
     assert app.host.save_file.call_args_list[0].args[1] == "original.tsv"
     assert app.host.save_file.call_args_list[1].args[2][0]["name"] == ("ZIP archive" if language == "en" else "Archivio ZIP")
-    app.service.call = Mock(return_value={"active": True, "jobs": [{"id": "one"}]})
+    app.service.jobs.close_if_idle.return_value = ("one",)
+    app.service.call = Mock()
     app.host.confirm = Mock(return_value=False)
     assert not app.on_close()
     assert app.host.confirm.call_args.args[0] == close
-    assert app.service.call.call_count == 1
+    app.service.call.assert_not_called()
     app.host.confirm.return_value = True
     app.host.notify = Mock()
     assert not app.on_close()
     assert pending in app.host.notify.call_args.args[1]
-    assert app.service.call.call_args_list[-2].args == ("jobs.cancel", {"job_id": "one"})
+    app.service.call.assert_called_once_with("jobs.cancel", {"job_id": "one"})
 
 
 def test_native_close_stays_available_if_preferences_are_damaged(app):
     app.service.ui_get = Mock(side_effect=ValidationError("damaged preferences"))
-    app.service.call = Mock(return_value={"active": True, "jobs": [{"id": "one"}]})
+    app.service.jobs.close_if_idle.return_value = ("one",)
     app.host.confirm = Mock(return_value=False)
     assert not app.on_close()
     assert app.host.confirm.call_args.args[0] == "Analisi in corso"

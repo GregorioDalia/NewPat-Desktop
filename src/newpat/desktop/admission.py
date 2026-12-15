@@ -1,7 +1,7 @@
 """Coordinate CPU and memory grants across NewPat clients on one runtime."""
 from __future__ import annotations
 
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, replace
 import json
 import math
@@ -262,15 +262,20 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         previous = self._admission
         if previous is None and not self.dry_run:
             self._admission = DesktopAdmission(self._transport.metadata, uuid.uuid4().hex)
+        self.admission_warning = False
+        registration = ExitStack()
         try:
-            registration = nullcontext() if self.dry_run else self._admission.registration(requested)
-            with registration, super().record_run(*args, **kwargs) as record:
+            if not self.dry_run:
+                registration.enter_context(self._admission.registration(requested))
+            with super().record_run(*args, **kwargs) as record:
                 yield record
         finally:
             # A wizard can reuse this runner for several experiments. A prior
             # allocation must not become a user limit or an orphan's identity.
             self.options = requested
             self._admission = previous
+            # Stale tickets still go through normal orphan checks.
+            self._release_resources(registration)
 
     def _wait_for_admission(self, first_wait):
         if first_wait:
@@ -321,3 +326,4 @@ class CoordinatedComposeRunner(DockerComposeRunner):
                 cleanup = stage.get("container_cleanup", {}).get("status")
                 if stage.get("started_at") and cleanup not in {"removed", "stopped", "absent"}:
                     self._admission.unconfirmed_cleanup = True
+                    self.admission_warning = True

@@ -81,6 +81,8 @@ class DockerComposeRunner:
         )
         self._backend_ready = False
         self.last_run_dir: Path | None = None
+        self._scheduling_language = "it"
+        self.admission_warning = False
         self._hash_progress_key: tuple[Path, int] | None = None
 
     @contextmanager
@@ -93,6 +95,18 @@ class DockerComposeRunner:
         # lock is reentrant when record_run calls run in the same process.
         with analysis_session(self.layout):
             yield
+
+    def _release_resources(self, stack: ExitStack) -> None:
+        """Preserve the recorded outcome and any original error on release failure."""
+        try:
+            stack.close()
+        except (OSError, RuntimeExecutionError, ValidationError) as exc:
+            self.admission_warning = True
+            warning = ("Could not confirm release of the resource reservation"
+                       if self._scheduling_language == "en" else
+                       "Rilascio della prenotazione delle risorse non confermato")
+            with suppress(OSError, ValueError):
+                self._write(f"{warning} ({type(exc).__name__}).\n", log=False)
 
     def _record_resource_snapshot(self) -> None:
         if self.dry_run or self._record is None:
@@ -126,7 +140,11 @@ class DockerComposeRunner:
 
     @contextmanager
     def _execution_log(self, record: RunRecord) -> Iterator[None]:
-        log = record.log_path.open("x", encoding="utf-8", newline="\n")
+        try:
+            log = record.log_path.open("x", encoding="utf-8", newline="\n")
+        except OSError as exc:
+            self._log_failure(record, exc)
+            raise
         self._log = log
         try:
             yield
@@ -564,6 +582,7 @@ class DockerComposeRunner:
             raise ValidationError(f"Workflow incorporato non supportato: {bundled_workflow}")
         record = RunRecord(run_dir, workflow, parameters, transport=self._transport.metadata)
         self.last_run_dir = run_dir
+        self.admission_warning = False
         self._record = record
         self._bundled_workflow = bundled_workflow
         # A wizard can reuse this runner after WSL has stopped between analyses.
@@ -573,8 +592,11 @@ class DockerComposeRunner:
         persistence_error = None
         execution_error = None
         try:
-            with self._execution_log(record):
+            with ExitStack() as logs:
                 try:
+                    # The initial run record already exists. Opening the log
+                    # must go through the same failure path as other setup.
+                    logs.enter_context(self._execution_log(record))
                     lifetime.enter_context(self._analysis_session())
                     self._write(f"NewPat {workflow}: {run_dir}\n")
                     self._write_sample_mapping(parameters)
@@ -663,10 +685,13 @@ class DockerComposeRunner:
                             self._write_run_report(record)
         finally:
             try:
-                with _finish_cleanup(), lifetime:
-                    if finalized:
-                        # Include the log close diagnostic in the optional metadata write.
-                        self._save_report_metadata(record)
+                with _finish_cleanup():
+                    try:
+                        if finalized:
+                            # Include the log close diagnostic in the optional metadata write.
+                            self._save_report_metadata(record)
+                    finally:
+                        self._release_resources(lifetime)
             finally:
                 self._record = None
                 self._image_id = None

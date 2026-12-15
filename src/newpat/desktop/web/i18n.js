@@ -8,6 +8,8 @@ const strings = {
  'customPanelAssembly':['Assembly dichiarato per le liste personalizzate','Declared assembly of custom lists'],
  callingAssembly:['Assembly dei conteggi di origine','Original count table assembly'],
  experimentLogIncomplete:['Il registro tecnico è incompleto. L’esito dell’analisi è riportato separatamente.','The technical log is incomplete. The analysis outcome is shown separately.'],
+ experimentReleaseWarning:['NewPat non ha potuto confermare il rilascio delle risorse prenotate. Il prossimo avvio potrebbe richiedere più tempo.','NewPat could not confirm the release of reserved resources. The next analysis may take longer to start.'],
+ "error.session_closed":["NewPat è in chiusura. Analisi non avviata.","NewPat is closing. The analysis did not start."],
  "error.stop_start_failed":["Impossibile avviare l’arresto. L’analisi potrebbe essere ancora attiva. Riprova a interromperla.","Could not start cancellation. The analysis may still be running. Try stopping it again."],
  'assemblyUnspecified':['Altro o non specificato','Other or unspecified'],
  'customAssemblyHelp':['Verifica l’assembly delle liste alla fonte. Le sole coordinate non sempre lo identificano. Per BAM o CRAM usa il FASTA dello stesso assembly.','Check the assembly with the provider of your lists. Coordinates alone may be inconclusive. For BAM or CRAM, use the FASTA for the same assembly.'],

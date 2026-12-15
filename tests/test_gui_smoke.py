@@ -7,6 +7,7 @@ import pytest
 from newpat.cli import build_parser
 from newpat.desktop import app, linux_host, macos_host, windows_host
 from newpat.desktop.host import smoke_ready
+from newpat.desktop.jobs import JobManager
 
 
 def test_full_application_smoke_cli_accepts_screenshot():
@@ -32,7 +33,7 @@ def test_application_forwards_native_smoke_and_screenshot(tmp_path, monkeypatch)
     monkeypatch.setattr(app, "DesktopServer", lambda dispatcher, *, assets, pdf_export: Server())
     application = app.DesktopApplication(
         host=SimpleNamespace(run_window=native_run),
-        service=SimpleNamespace(layout=SimpleNamespace(workspace_dir=tmp_path)),
+        service=SimpleNamespace(layout=SimpleNamespace(workspace_dir=tmp_path), jobs=JobManager()),
     )
     report, screenshot = tmp_path / "native.json", tmp_path / "native.png"
     assert application.run(smoke_test=True, smoke_report=report, smoke_screenshot=screenshot, timeout=90) == 0

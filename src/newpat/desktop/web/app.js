@@ -1155,7 +1155,7 @@ function dnpAcquisitionMarkup(decisions,showAll=false,reductions=[]){
 }
 function experimentErrorMarkup(item){
  const {error,status,persistence_error:storage,log_error:logError}=item;
- if(!error&&!storage&&!logError)return '';
+ if(!error&&!storage&&!logError&&!item.admission_warning)return '';
  const message=experimentMessage(item.error_code??error?.code,item.error_filename??error?.filename);
  const diagnostic=typeof error==='string'?error:error?.message??JSON.stringify(error);
  const interrupted=status==='interrupted'||status==='cancelled';
@@ -1166,6 +1166,7 @@ function experimentErrorMarkup(item){
  }
  if(storage)content+=notice(t('experimentSaveFailed'),'error');
  if(logError)content+=notice(t('experimentLogIncomplete'),'warning');
+ if(item.admission_warning)content+=notice(t('experimentReleaseWarning'),'warning');
  const details=[...new Set([error&&diagnostic,storage,logError])].filter(Boolean).join('\n');
  if(details&&details!==message){
   const expanded=!message&&!storage?' open':'';

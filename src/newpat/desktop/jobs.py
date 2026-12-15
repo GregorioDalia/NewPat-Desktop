@@ -56,6 +56,7 @@ class Job:
         self.error: dict[str, str] | None = None
         self.persistence_error = None
         self.log_error = None
+        self.admission_warning = False
         self.logs = deque(maxlen=250)
         self.log_revision = 0
         self.events = deque(maxlen=5)
@@ -92,6 +93,7 @@ class Job:
                     "error_code": error.get("code"), "error_filename": error.get("filename"),
                     "persistence_error": self.persistence_error,
                     "log_error": self.log_error,
+                    "admission_warning": self.admission_warning,
                     "dnp_acquisitions": list(self.dnp_acquisitions.values()),
                     "log_revision": self.log_revision, "event_revision": self.event_revision,
                     "events": list(self.events), "sample_count": len(self.sample_labels),
@@ -265,6 +267,7 @@ class JobManager:
         self._preparation_slots = 1
         self._finished: OrderedDict[str, None] = OrderedDict()
         self._lock = threading.RLock()
+        self._closed = False
 
     def list(self, include_logs: bool = True) -> list[dict]:
         if type(include_logs) is not bool:
@@ -278,6 +281,21 @@ class JobManager:
         with self._lock:
             jobs = [job.snapshot(include_logs=False) for job in self._jobs.values() if not job.done.is_set()]
         return {"active": bool(jobs), "jobs": jobs}
+
+    def stop_accepting(self) -> None:
+        """Reject in-flight submissions once the native host is gone."""
+        with self._lock:
+            self._closed = True
+
+    def close_if_idle(self) -> tuple[str, ...]:
+        """Seal this session against submissions or return the jobs preventing closure."""
+        with self._lock:
+            active = tuple(job.id for job in self._jobs.values() if not job.done.is_set())
+            if not active:
+                # The native window can close while an RPC is still verifying
+                # files. Commit the decision under the same lock as submission.
+                self._closed = True
+            return active
 
     def get(self, job_id: str) -> dict:
         return self._get(job_id).snapshot()
@@ -299,6 +317,8 @@ class JobManager:
     def start(self, prepared: PreparedAnalysis) -> dict:
         prepared.assert_inputs_unchanged()
         with self._lock:
+            if self._closed:
+                raise DesktopMessageError("session_closed", "NewPat è in chiusura. Analisi non avviata.")
             # Keep completed observations bounded; persisted run.json is the archive.
             while len(self._jobs) >= 100 and self._finished:
                 job_id, _ = self._finished.popitem(last=False)
@@ -409,6 +429,7 @@ class JobManager:
                 with job.lock:
                     if job.runner is not None and job.runner.last_run_dir is not None:
                         job.run_dir = job.runner.last_run_dir
+                    job.admission_warning = getattr(job.runner, "admission_warning", False) is True
                     self._mark_finished(job)
                 self.preparation_finished(job.id)
 

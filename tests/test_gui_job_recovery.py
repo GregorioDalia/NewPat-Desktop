@@ -1,17 +1,20 @@
 """Job lifecycle regressions with local records and a simulated engine."""
-from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 import json
 from pathlib import Path
 import threading
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from newpat.desktop.app import DesktopApplication
 from newpat.desktop.jobs import GuiRunner, JobManager
 from newpat.desktop.lifecycle import RunObserver
-from newpat.desktop.plan import prepare_analysis
-from newpat.errors import DesktopMessageError, RuntimeExecutionError
+from newpat.desktop.plan import PreparedAnalysis, prepare_analysis
+from newpat.errors import DesktopMessageError, RuntimeExecutionError, ValidationError
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.tracking import read_run_metadata
 from newpat.experiments.transport import DockerTransport, WslDockerTransport
+from newpat.preferences import settings_file_lock
 from test_gui_service import GuiRuntimeFixture
 
 
@@ -37,6 +40,180 @@ class OfflineRunner(GuiRunner):
 
 
 class JobRecoveryTests(GuiRuntimeFixture):
+    def test_native_close_during_file_check_prevents_pending_and_later_launches(self):
+        for host_failure in (False, True):
+            with self.subTest(host_failure=host_failure):
+                self._close_during_input_verification(host_failure)
+
+    def _close_during_input_verification(self, host_failure):
+        checking, release = threading.Event(), threading.Event()
+        manager = JobManager(runner_factory=OfflineRunner)
+        service = self.service(jobs=manager)
+        app = DesktopApplication(host=Mock(), service=service)
+        self.addCleanup(app.server.close)
+        tokens = [service.plan_preview(self.draft())["preview_id"] for _ in range(2)]
+        verify = PreparedAnalysis.assert_inputs_unchanged
+
+        def delayed(prepared):
+            checking.set()
+            self.assertTrue(release.wait(10))
+            verify(prepared)
+
+        with ThreadPoolExecutor(max_workers=1) as pool, patch.object(
+                PreparedAnalysis, "assert_inputs_unchanged", delayed):
+            start = pool.submit(app.call, "analysis.start", {"preview_id": tokens[0]})
+            try:
+                self.assertTrue(checking.wait(5))
+                if host_failure:
+                    app.host.run_window.side_effect = RuntimeError("native view lost")
+                    with self.assertRaisesRegex(RuntimeError, "native view lost"):
+                        app.run()
+                else:
+                    self.assertTrue(app.on_close())
+            finally:
+                release.set()
+            with self.assertRaises(DesktopMessageError) as pending:
+                start.result(timeout=5)
+        with self.assertRaises(DesktopMessageError) as later:
+            service.analysis_start(tokens[1])
+        self.assertEqual(pending.exception.code, "session_closed")
+        self.assertEqual(later.exception.code, "session_closed")
+        self.assertEqual(manager.list(), [])
+        app.host.confirm.assert_not_called()
+
+    def test_failed_cancel_at_native_close_keeps_analyses_visible_and_retryable(self):
+        entered, release = threading.Event(), threading.Event()
+
+        class PausedRunner(OfflineRunner):
+            def _prepare_runtime(self):
+                entered.set()
+                if not release.wait(10):
+                    raise TimeoutError
+
+        manager = JobManager(runner_factory=PausedRunner, reconcile=lambda *_a, **_kw: {"containers": []})
+        service = self.service(jobs=manager)
+        host = Mock()
+        host.confirm.return_value = True
+        app = DesktopApplication(host=host, service=service)
+        self.addCleanup(app.server.close)
+        def start():
+            return service.analysis_start(service.plan_preview(self.draft())["preview_id"])["id"]
+
+        first = start()
+        try:
+            self.assertTrue(entered.wait(5))
+            second = start()
+            with patch.object(threading.Thread, "start", side_effect=RuntimeError("thread unavailable")):
+                self.assertFalse(app.on_close())
+            self.assertIn("riprova", host.notify.call_args.args[1])
+            self.assertFalse(manager.get(first)["cancel_requested"])
+            self.assertEqual(manager.get(second)["status"], "interrupted")
+            self.assertFalse(app.on_close())
+            self.assertTrue(manager.get(first)["cancel_requested"])
+        finally:
+            release.set()
+            result = manager.wait(first, 5)
+        self.assertEqual(result["status"], "interrupted")
+        self.assertTrue(app.on_close())
+
+    def test_log_open_failure_finishes_the_initial_record(self):
+        original_open = Path.open
+
+        def guarded_open(path, mode="r", *args, **kwargs):
+            if path.name == "execution.log" and mode == "x":
+                raise PermissionError(13, "Permission denied", str(path))
+            return original_open(path, mode, *args, **kwargs)
+
+        manager = JobManager(runner_factory=OfflineRunner)
+        with patch.object(Path, "open", guarded_open), patch.object(OfflineRunner, "_prepare_runtime") as start:
+            job = manager.start(prepare_analysis(self.draft(), self.layout))
+            result = manager.wait(job["id"], 5)
+        start.assert_not_called()
+        run = self.layout.runs_dir / result["run_id"]
+        record = read_run_metadata(run)
+        archived = self.service().call("runs.get", {"run_id": result["run_id"]})
+        self.assertTrue(record["finished_at"])
+        self.assertEqual(record["error"]["type"], "PermissionError")
+        self.assertEqual(record["error"]["message"], result["error"])
+        for source in (result, record, archived):
+            self.assertEqual(source["status"], "failed")
+            self.assertEqual(source["log_error"], "execution.log (PermissionError, errno 13)")
+
+    def test_unconfirmed_container_stop_preserves_reservation_and_warns_in_activity(self):
+        class TrackedRunner(OfflineRunner):
+            def _record_resource_snapshot(self):
+                self._admission.try_admit(1, 1024, self.options, lambda *_: True)
+
+            def _run_command(self, command, *, working_dir=None):
+                self._record.data["commands"].append({
+                    "started_at": "2026-12-15T20:00:00Z", "status": "succeeded",
+                    "container_cleanup": {"status": cleanup},
+                })
+                super()._run_command(command, working_dir=working_dir)
+
+        for cleanup in ("removed", "stopped", "absent", "not_confirmed"):
+            with self.subTest(cleanup=cleanup):
+                manager = JobManager(runner_factory=TrackedRunner)
+                job = manager.start(prepare_analysis(self.draft(), self.layout))
+                result = manager.wait(job["id"], 5)
+                self.assertEqual(result["status"], "succeeded")
+                self.assertEqual(result["admission_warning"], cleanup == "not_confirmed")
+                ticket = manager._get(job["id"]).runner._admission.path
+                self.assertEqual(ticket.exists(), cleanup == "not_confirmed")
+
+    def test_resource_release_warning_does_not_replace_a_terminal_outcome(self):
+        for session_lock in (False, True):
+            with self.subTest(session_lock=session_lock):
+                self._check_release_failure(session_lock)
+
+    def _check_release_failure(self, session_lock):
+        @contextmanager
+        def session(_home, _backend, *, exclusive):
+            yield
+            raise OSError("session lock release failed")
+
+        def guarded_lock(path):
+            if path.name == "admission" and releasing:
+                raise ValidationError("admission lock busy")
+            return settings_file_lock(path)
+
+        class CompletingRunner(OfflineRunner):
+            def _run_command(self, command, *, working_dir=None):
+                nonlocal releasing
+                releasing = True
+                if cause:
+                    raise cause
+                super()._run_command(command, working_dir=working_dir)
+
+        for cause, status in (
+                (None, "succeeded"), (KeyboardInterrupt("stop"), "interrupted"),
+                (RuntimeExecutionError("runtime unavailable", code="runtime_unavailable"), "failed")):
+            releasing = False
+            guard = (patch("newpat.resources._resource_lock", session) if session_lock else
+                     patch("newpat.desktop.admission.settings_file_lock", guarded_lock))
+            with self.subTest(status=status), guard:
+                manager = JobManager(runner_factory=CompletingRunner)
+                job = manager.start(prepare_analysis(self.draft(), self.layout))
+                result = manager.wait(job["id"], 5)
+                archived = self.service().call("runs.get", {"run_id": result["run_id"]})
+                self.assertEqual(result["status"], status)
+                self.assertEqual(archived["status"], status)
+                self.assertEqual(result["error"], str(cause) if cause else None)
+                self.assertEqual(result["error_code"], (archived["error"] or {}).get("code"))
+                self.assertTrue(result["admission_warning"])
+                self.assertFalse(manager.active()["active"])
+
+    def test_resource_registration_failure_still_prevents_starting_the_engine(self):
+        manager = JobManager(runner_factory=OfflineRunner)
+        with patch("newpat.desktop.admission.settings_file_lock", side_effect=ValidationError("busy")), \
+                patch.object(OfflineRunner, "_prepare_runtime") as start:
+            job = manager.start(prepare_analysis(self.draft(), self.layout))
+            result = manager.wait(job["id"], 5)
+        start.assert_not_called()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["error"], "busy")
+        self.assertFalse(result["admission_warning"])
+
     def test_record_while_hashing_identifies_backend_before_any_runtime_command(self):
         class CaptureRunner(OfflineRunner):
             def _hash_progress(self, path, completed, total):
