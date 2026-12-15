@@ -384,7 +384,10 @@ function activeMarkers(){
 }
 function callerRuns(marker){return state.draft.caller==='both'||state.draft.caller===marker.toLowerCase()}
 function selectedModules(){return [...new Set([...(state.draft.caller==='tables'?[]:state.draft.caller==='both'?['dnp-call','snp-call']:[state.draft.caller+'-call']),...activeMarkers().flatMap(m=>state.draft.branches[m]||[]),...(state.draft.fetal_sex?['fetal-sex']:[]),...(state.draft.fetal_sex?.panels?['x','y'].map(role=>state.draft.fetal_sex.panels[role].marker.toLowerCase()+'-call'):[])])]}
-function invalidate(){++draftRevision;state.preview=null;state.error=''}
+function setPlan(preview){
+ state.preview=preview;state.error='';state.errorSource=null;
+}
+function invalidate(){++draftRevision;setPlan(null)}
 function setPath(key,value){const [root,a,b]=key.split('.');if(root==='reference'){state.draft.reference=value;delete state.draft.reference_id;delete state.draft.reference_genome}else if(root==='resource')state.draft.resources[a][b]=value;else if(root==='fetal-panel')state.draft.fetal_sex.panels[a].path=value;else if(root==='preference')state.preferences[a]=value;else if(root==='igv-reference'){++igvLoadVersion;state.igv.reference[a]=value;for(const field of ['index_sha256','fasta_sha256','gzi_sha256','historical_identity_incomplete','build'])delete state.igv.reference[field];referenceForm('igv').build='file';if(a==='fasta'){state.igv.reference.index='';delete state.igv.reference.compressedIndex}}else if(root==='igv-track'){state.igv.tracks[Number(a)][b]=value;if(b==='path')state.igv.tracks[Number(a)].index=''}else if(root==='cutoff')markerPanels.replaceCutoff(a,Number(b),value);
  if(root==='resource'&&b==='panel')syncPanelPresets();
  if(root==='resource'&&b==='popfreq'&&a==='DNP')delete state.draft.dnp_frequency_acknowledgement;
@@ -866,20 +869,39 @@ function reviewControls(){
  return `<div class="review-block"><h3>${t('manualLoci')}</h3><p class="help">${t('manualLociScope')}</p>${selections}
   <div class="actions">${button(t('reviewCountTables'),'review-tables')}${selections?button(t('clearLocusSelections'),'clear-locus-reviews',{},'quiet'):''}</div></div>`;
 }
-async function openReviewTargets(){
- locusEditor=null;
- const draft=state.draft,revision=draftRevision;
- modal(t('reviewCountTables'),esc(t('loading')));
- const generation=modalRevision;
- const current=()=>draft===state.draft&&revision===draftRevision&&generation===modalRevision&&state.view==='new';
- try{
-  const preview=state.preview||await rpc('plan.preview',{draft:submittedDraft()});
+async function checkDraftPlan({review=false}={}){
+ if(startingDraft)return;
+ const version=++planCheckVersion,revision=draftRevision,draft=state.draft,page=resultSession.version;
+ // The review picker and Show planned steps validate the same draft. Only the
+ // latest request may publish a plan or report a failure, even across controls.
+ const cached=review&&!state.error&&state.preview;
+ if(!cached&&(state.preview||state.error)){setPlan(null);render()}
+ if(review){
+  locusEditor=null;
+  modal(t('reviewCountTables'),esc(t('loading')));
+ }
+ const dialog=modalRevision;
+ const current=()=>version===planCheckVersion&&draft===state.draft&&page===resultSession.version&&
+  (!review||dialog===modalRevision&&state.view==='new');
+ let preview;
+ try{preview=cached||await rpc('plan.preview',{draft:submittedDraft()})}
+ catch(error){
   if(!current())return;
-  state.preview=preview;render();
-  const targets=preview.reviewable_tables||[];
-  const items=targets.map((target,index)=>button(reviewTargetLabel(target),'review-table',{index})).join('');
-  modal(t('reviewCountTables'),items?`<p class="help">${t('manualLociScope')}</p><div class="actions">${items}</div>`:empty(t('noReviewTables')));
- }catch(error){if(current()){closeModal();throw error}}
+  if(review)closeModal();
+  if(revision===draftRevision)throw error;
+  return;
+ }
+ if(!current())return;
+ if(revision!==draftRevision){
+  if(review)closeModal();
+  toast(L.language==='it'?'La configurazione è cambiata. Verificala di nuovo.':'Configuration changed. Validate it again.');
+  return;
+ }
+ setPlan(preview);render();
+ if(!review)return;
+ const targets=preview.reviewable_tables||[];
+ const items=targets.map((target,index)=>button(reviewTargetLabel(target),'review-table',{index})).join('');
+ modal(t('reviewCountTables'),items?`<p class="help">${t('manualLociScope')}</p><div class="actions">${items}</div>`:empty(t('noReviewTables')));
 }
 function addReviewedLoci(editor,review){
  (review?.loci||[]).forEach((locus,i)=>{
@@ -892,9 +914,13 @@ function reusableReview(editor,source){
  const review=editor.draft.locus_reviews?.[source.step]?.[source.sample];
  if(review?.loci.length&&review.source_sha256===editor.digest)return review;
 }
+function currentReview(editor){
+ return editor===locusEditor&&editor.draft===state.draft&&editor.revision===draftRevision&&
+  editor.check===planCheckVersion&&editor.preview===state.preview?.preview_id&&state.view==='new';
+}
 function reuseLoci(index){
  const editor=locusEditor;
- if(!editor?.page||editor.draft!==state.draft||editor.revision!==draftRevision)return;
+ if(!editor?.page||!currentReview(editor))return;
  const review=reusableReview(editor,state.preview?.reviewable_tables[index]);
  if(!review)return;
  addReviewedLoci(editor,review);
@@ -902,12 +928,12 @@ function reuseLoci(index){
 }
 async function loadLocusPage(editor,offset,query){
  const sequence=++editor.sequence,generation=modalRevision;
- const current=()=>editor===locusEditor&&sequence===editor.sequence&&generation===modalRevision&&
-  editor.draft===state.draft&&editor.revision===draftRevision&&state.view==='new';
+ const current=()=>currentReview(editor)&&sequence===editor.sequence&&generation===modalRevision;
  try{
   const page=await rpc('plan.loci',{preview_id:editor.preview,step:editor.target.step,sample:editor.target.sample,offset,query});
   if(!current())return;
-  if(editor.digest&&editor.digest!==page.source_sha256)throw new Error(t('reviewSourceChanged'));
+  if(editor.digest&&editor.digest!==page.source_sha256)
+   throw Object.assign(new Error(t('reviewSourceChanged')),{code:'input_changed'});
   editor.digest=page.source_sha256;editor.page=page;editor.query=query;
   const rows=page.rows.map((row,index)=>{
    const key=JSON.stringify(row.locus),label=locusLabel(row.locus);
@@ -926,13 +952,14 @@ async function loadLocusPage(editor,offset,query){
    <div class="table-scroll"><table class="table"><caption>${offset+(rows?1:0)}–${offset+page.rows.length} / ${page.matched}</caption><thead><tr><th>${t('excludeLocus')}</th><th>REF</th><th>ALT</th><th>N_REF</th><th>N_ALT</th><th>N_Other</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}
    <p role="status" id="locus-count">${editor.selected.size} ${t('excludedLoci')}</p><p role="alert" id="locus-review-error"></p>`,
    button(t(cpi?'applyCpiLoci':'applyLocusSelection'),'apply-loci',{},'primary'),'review-tables');
- }catch(error){if(current()){if($('locus-review-error'))$('locus-review-error').textContent=humanError(error);else{closeModal();throw error}}}
+ }catch(error){if(current())reviewError(error)}
 }
 async function editLoci(index){
  const target=state.preview?.reviewable_tables?.[index];
  if(!target)return;
  const review=state.draft.locus_reviews?.[target.step]?.[target.sample];
- const editor={target,draft:state.draft,revision:draftRevision,preview:state.preview.preview_id,digest:review?.source_sha256,
+ const editor={target,draft:state.draft,revision:draftRevision,check:planCheckVersion,
+  preview:state.preview.preview_id,digest:review?.source_sha256,
   selected:new Map(),sequence:0};
  addReviewedLoci(editor,review);
  locusEditor=editor;
@@ -940,11 +967,10 @@ async function editLoci(index){
 }
 async function applyLoci(){
  const editor=locusEditor;
- if(!editor?.page)return;
+ if(!editor?.page||!currentReview(editor))return;
  const generation=modalRevision,sequence=++editor.sequence;
  const {step,sample}=editor.target;
- const current=()=>editor===locusEditor&&editor.draft===state.draft&&editor.revision===draftRevision&&
-  generation===modalRevision&&sequence===editor.sequence&&state.view==='new';
+ const current=()=>currentReview(editor)&&generation===modalRevision&&sequence===editor.sequence;
  try{
   const selection=[...editor.selected.values()];
   const preview=await rpc('plan.review_loci',{preview_id:editor.preview,step,sample,source_sha256:editor.digest,
@@ -959,7 +985,16 @@ async function applyLoci(){
    if(Object.keys(preview[key]).length)state.draft[key]=preview[key];else delete state.draft[key];
   }
   invalidate();state.preview=preview;closeModal();render();
- }catch(error){if(current())$('locus-review-error').textContent=humanError(error)}
+ }catch(error){if(current())reviewError(error)}
+}
+function reviewError(error){
+ // Editing errors are recoverable in the dialog. A lost input or expired
+ // token invalidates the plan itself, including the Start shortcut.
+ const field=$('locus-review-error');
+ if(field&&!['input_changed','input_unavailable','preview_expired'].includes(error.code)){
+  field.textContent=humanError(error);return;
+ }
+ setPlan(null);closeModal();throw error;
 }
 function familyReview(){
  const modules=selectedModules().filter(module=>Object.hasOwn(familyRoles,module));
@@ -993,7 +1028,7 @@ function renderNew(){
    </div>
    <div class="panel-body">${state.error?notice(state.error,'error'):''}${[renderInputs,renderAnalyses,renderParameters,renderReview][state.step]()}</div>
   </section>
-  <aside class="side-summary"><h3>${t('review')}</h3><dl><div><dt>${t('name')}</dt><dd>${esc(d.name)||'—'}</dd></div><div><dt>${t('samples')}</dt><dd>${draftSampleNames().length}</dd></div><div><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')||'—'}</dd></div><div class="wizard-outcomes"><dt>${t('expectedResults')}</dt><dd>${outcomes.length?`<ul>${outcomes.map(module=>`<li>${esc(moduleName(module))}</li>`).join('')}</ul>`:'—'}</dd></div></dl></aside>
+  <aside class="side-summary"><h3>${t('review')}</h3><dl><div><dt>${t('name')}</dt><dd id="draft-name-summary">${esc(d.name)||'—'}</dd></div><div><dt>${t('samples')}</dt><dd>${draftSampleNames().length}</dd></div><div><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')||'—'}</dd></div><div class="wizard-outcomes"><dt>${t('expectedResults')}</dt><dd>${outcomes.length?`<ul>${outcomes.map(module=>`<li>${esc(moduleName(module))}</li>`).join('')}</ul>`:'—'}</dd></div></dl></aside>
  </div>`
 }
 function wizardMessage(key){
@@ -1910,6 +1945,55 @@ async function persistProfile(name,remove=false){
 }
 function showConfirmation(title,message,action,data={}){modal(title,`<p>${esc(message)}</p>`,button(t('cancel'),'close-modal')+button(title,action,data,'primary'))}
 function safeSampleId(path,kind){let name=basename(path).replace(/\.[^.]+$/,'').replace(/[^A-Za-z0-9_-]/g,'_');if(!/^[A-Za-z]/.test(name))name='S_'+name;name=name.slice(0,42)||'Sample';let candidate=name,n=2;while(state.draft.samples.some(s=>s.id.toLowerCase()===candidate.toLowerCase()&&(s.kind===kind||(!s.kind.endsWith('-table')&&!kind.endsWith('-table')))))candidate=name+'_'+n++;return candidate}
+async function openArchiveDraft(operation,{id,module,counts}){
+ const page=resultSession.version,view=state.view,origin=state.runId,dialog=modalRevision;
+ const version=++draftLoadVersion,revision=draftRevision;
+ const current=()=>version===draftLoadVersion&&revision===draftRevision&&dialog===modalRevision&&
+  page===resultSession.version&&view===state.view&&origin===state.runId;
+ const caller=operation==='prepare-module'&&module.endsWith('-call');
+ const method=operation==='resume-calling'?'run.review_calling':
+  operation==='reuse-run'||caller?'run.reuse':'run.prepare';
+ const params={run_id:id||origin};
+ if(method==='run.prepare'){
+  params.module=module;
+  if(counts==='true')params.from_calling_tables=true;
+ }
+ let result;
+ try{result=await rpc(method,params)}
+ catch(error){
+  if(!current())return;
+  if($('modal-root').innerHTML)closeModal();
+  throw error;
+ }
+ if(!current())return;
+ if($('modal-root').innerHTML)closeModal();
+ applyDraft(result);
+ if(operation==='resume-calling')state.step=3;
+ if(operation==='prepare-module'){
+  if(caller){
+   delete state.draft.fetal_sex;state.draft.caller=module.startsWith('dnp')?'dnp':'snp';state.source='bam';
+   retainSamples(sample=>sample.kind==='bam'||state.draft.caller==='snp'&&sample.kind==='snp-pileup');
+   state.draft.branches={DNP:[],SNP:[]};
+  }else if(module==='fetal-sex'){
+   const fetal=state.draft.fetal_sex;
+   if(fetal?.source==='bam'){
+    if(maternalBams().length)state.step=1;
+   }else{
+    const needed=fetal&&Object.hasOwn(fetal,'autosomes')?2:1;
+    const ready=maternalTableIds().some(id=>{
+     const samples=state.draft.samples.filter(row=>row.id===id);
+     return samples.some(row=>row.kind==='snp-table')&&samples.filter(row=>row.kind==='dnp-table').length>=needed;
+    });
+    if(ready||fetal?.regional&&fetalRoles(fetal).every(([role])=>fetalTableRow(role,fetal[role])))state.step=1;
+   }
+  }else state.step=1;
+ }
+ const draft=state.draft;
+ await navigate('new');
+ if(state.draft!==draft||state.view!=='new')return;
+ if(operation==='resume-calling'&&state.step===3)await checkDraftPlan({review:true});
+ if(operation==='reuse-run')toast(t('rerunHelp'));
+}
 async function action(name,data,element){
  if(['reference-register','reference-download','reference-cancel'].includes(name))return referenceAction(name,data);
  if(name==='page-back')return pageBack();
@@ -1965,42 +2049,27 @@ async function action(name,data,element){
   modal(t('fromPreviousCalls'),['cpi','cpin','contamination','fetal-sex'].map(module=>
    button(moduleName(module),'prepare-module',{module,counts:'true'})).join(''));return;
  }
- if(name==='resume-calling'){
-  const origin=state.runId,version=++draftLoadVersion,revision=draftRevision;
-  const current=()=>version===draftLoadVersion&&revision===draftRevision&&state.runId===origin&&state.view==='archive';
-  let result;
-  try{result=await rpc('run.review_calling',{run_id:origin})}
-  catch(error){if(current())throw error;return}
-  if(!current())return;
-  applyDraft(result);state.step=3;
-  const draft=state.draft;
-  await navigate('new');
-  if(state.draft===draft&&state.view==='new'&&state.step===3)await openReviewTargets();
+ if(name==='confirm-archive-draft'){
+  if(Number(data.page)!==resultSession.version||Number(data.revision)!==draftRevision)return closeModal();
+  return openArchiveDraft(data.operation,data);
+ }
+ if(['reuse-run','prepare-module','resume-calling'].includes(name)){
+  if(!editedDraft())return openArchiveDraft(name,data);
+  const title={'reuse-run':'rerun','prepare-module':'prepareAnalysis','resume-calling':'resumeCalling'}[name];
+  showConfirmation(t(title),t('archiveReplace'),'confirm-archive-draft',{
+   operation:name,id:data.id||state.runId,module:data.module,counts:data.counts,
+   page:resultSession.version,revision:draftRevision,
+  });
   return;
  }
- if(name==='review-tables')return openReviewTargets();
+ if(name==='review-tables')return checkDraftPlan({review:true});
  if(name==='review-table')return editLoci(Number(data.index));
  if(name==='reuse-loci')return reuseLoci(Number(data.index));
  if(name==='review-page'&&locusEditor)return loadLocusPage(locusEditor,Number(data.offset),locusEditor.query);
  if(name==='review-search'&&locusEditor)return loadLocusPage(locusEditor,0,$('locus-query').value);
  if(name==='apply-loci')return applyLoci();
  if(name==='clear-locus-reviews'){delete state.draft.locus_reviews;delete state.draft.locus_review_families;invalidate();render();return}
- if(name==='validate-plan'){
-  if(startingDraft)return;
-  const version=++planCheckVersion,revision=draftRevision,draft=state.draft;
-  // Retire the token before awaiting the new check. The same paths may now be unavailable.
-  state.error='';
-  if(state.preview){state.preview=null;render()}
-  let result;
-  try{result=await rpc('plan.preview',{draft:submittedDraft()})}
-  catch(error){
-   if(version===planCheckVersion&&draft===state.draft&&revision===draftRevision)throw error;
-   return;
-  }
-  if(version!==planCheckVersion||draft!==state.draft)return;
-  if(revision!==draftRevision){toast(L.language==='it'?'La configurazione è cambiata. Verificala di nuovo.':'Configuration changed. Validate it again.');return}
-  state.preview=result;render();return;
- }
+ if(name==='validate-plan')return checkDraftPlan();
  if(name==='start-analysis'){
   const draft=state.draft,revision=draftRevision;
   if(startingDraft)return;
@@ -2111,40 +2180,9 @@ async function action(name,data,element){
  if(name==='curve-page'){const curve=state.curves.find(item=>item.file.id===data.id);if(curve&&!curve.error){state.curvePages[data.id]=Math.max(0,Math.min(Number(data.page)||0,Math.ceil(curve.rows.length/1000)-1));render()}return}
  if(name==='row-details')return openRowDetails(data.file,data.row);
  if(name==='modal-table-page')return openFile(state.modalTable.file.id,Number(data.offset));
- if(name==='reuse-run'){const version=++draftLoadVersion,revision=draftRevision;let result;try{result=await rpc('run.reuse',{run_id:data.id||state.runId})}catch(error){if(version===draftLoadVersion&&revision===draftRevision)throw error;return}if(version!==draftLoadVersion||revision!==draftRevision)return;applyDraft(result);await navigate('new');toast(t('rerunHelp'));return}
  if(name==='remove-run'){showConfirmation(t('removeFromList'),t('removeRunConfirm'),'confirm-remove-run',{id:data.id||state.runId});return}
  if(name==='confirm-remove-run'){await rpc('runs.remove',{run_id:data.id});await refreshJobs();closeModal();forgetRunPages(data.id);if(state.runId===data.id){state.run=null;state.runId=null;state.module=null}await loadRuns();render();toast(t('removedFromList'));return}
  if(name==='run-igv'){const version=resultSession.version;const selection=await rpc('run.igv',{run_id:state.runId,...(data.locus?{locus:data.locus}:{})});if(version!==resultSession.version||state.view!=='archive')return;rememberPage();closeModal();state.igv={reference:selection.reference,tracks:selection.tracks,locus:selection.locus||'all',loaded:false,padResultLocus:!!data.locus};await navigate('igv',{remember:false});return action('igv-load',{})}
- if(name==='prepare-module'){
-  const caller=data.module.endsWith('-call'),version=++draftLoadVersion,revision=draftRevision;
-  const origin=state.runId,dialog=modalRevision,fromCounts=data.counts==='true';
-  const current=()=>version===draftLoadVersion&&revision===draftRevision&&
-   (!fromCounts||dialog===modalRevision&&state.runId===origin&&state.view==='archive');
-  let result;
-  try{result=await rpc(caller?'run.reuse':'run.prepare',{run_id:state.runId,...(caller?{}:{module:data.module,...(data.counts==='true'?{from_calling_tables:true}:{})})})}
-  catch(error){if(current())throw error;return}
-  if(!current())return;
-  if(fromCounts)closeModal();
-  applyDraft(result);
-  if(caller){
-   delete state.draft.fetal_sex;state.draft.caller=data.module.startsWith('dnp')?'dnp':'snp';state.source='bam';
-   retainSamples(sample=>sample.kind==='bam'||state.draft.caller==='snp'&&sample.kind==='snp-pileup');
-   state.draft.branches={DNP:[],SNP:[]};
-  }else if(data.module==='fetal-sex'){
-   const fetal=state.draft.fetal_sex;
-   if(fetal?.source==='bam'){
-    if(maternalBams().length)state.step=1;
-   }else{
-    const needed=fetal&&Object.hasOwn(fetal,'autosomes')?2:1;
-    const ready=maternalTableIds().some(id=>{
-     const samples=state.draft.samples.filter(row=>row.id===id);
-     return samples.some(row=>row.kind==='snp-table')&&samples.filter(row=>row.kind==='dnp-table').length>=needed;
-    });
-    if(ready||fetal?.regional&&fetalRoles(fetal).every(([role])=>fetalTableRow(role,fetal[role])))state.step=1;
-   }
-  }else state.step=1;
-  return navigate('new');
- }
  if(name==='edit-defaults'){state.catalogDefaults=true;state.catalogType='parameters';state.catalogSearch='';return navigate('catalog')}
  if(name==='apply-profile'){
   const settings=profileSettings(state.profileChoice);
@@ -2274,6 +2312,7 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
   invalidate();render();return;
  }
  if(target.dataset.draft){state.draft[target.dataset.draft]=value;
+  if(target.dataset.draft==='name'&&$('draft-name-summary'))$('draft-name-summary').textContent=value||'—';
   if(target.dataset.draft==='caller'&&state.draft.fetal_sex?.panels&&value!=='both'){
    alignFetalPanels(state.draft.fetal_sex.panels,value.toUpperCase());
   }
@@ -2386,7 +2425,7 @@ async function changeLanguage(language){
 }
 function bind(){
  resultCurves.bind();
- document.addEventListener('click',async event=>{if(showCurvePoint(event.target,event))event.target.closest('[data-curve-point]').focus();const element=event.target.closest('[data-action]');if(!element||element.disabled)return;if(element.dataset.action==='modal-backdrop'){if(event.target===element)closeModal();return}event.preventDefault();const actionName=element.dataset.action;const longAction=['open-demo','confirm-open-demo','validate-plan','start-analysis','import-run','reuse-run','run-igv','confirm-remove-run','prepare-module','check-environment','check-updates','download-update','igv-load','export-diagnostics','reference-register','save-report'].includes(actionName);try{element.disabled=true;if(longAction){$('operation-indicator').textContent=t('loading');element.setAttribute?.('aria-busy','true');}await action(actionName,element.dataset,element)}catch(error){showError(error)}finally{element.disabled=false;if(longAction){$('operation-indicator').textContent='';element.removeAttribute?.('aria-busy');}}});
+ document.addEventListener('click',async event=>{if(showCurvePoint(event.target,event))event.target.closest('[data-curve-point]').focus();const element=event.target.closest('[data-action]');if(!element||element.disabled)return;if(element.dataset.action==='modal-backdrop'){if(event.target===element)closeModal();return}event.preventDefault();const actionName=element.dataset.action;const longAction=['open-demo','confirm-open-demo','validate-plan','start-analysis','import-run','reuse-run','confirm-archive-draft','run-igv','confirm-remove-run','prepare-module','check-environment','check-updates','download-update','igv-load','export-diagnostics','reference-register','save-report'].includes(actionName);try{element.disabled=true;if(longAction){$('operation-indicator').textContent=t('loading');element.setAttribute?.('aria-busy','true');}await action(actionName,element.dataset,element)}catch(error){showError(error)}finally{element.disabled=false;if(longAction){$('operation-indicator').textContent='';element.removeAttribute?.('aria-busy');}}});
  document.addEventListener('change',event=>{if(event.target.name==='language'&&event.target.checked){changeLanguage(event.target.value).catch(showError);return}onValue(event.target)});
  document.addEventListener('input',event=>{const el=event.target;if(el.dataset.search){const kind=el.dataset.search;const value=el.value;if(kind==='archive'){state.archiveSearch=value;requestArchivePage(0,true)}else if(kind==='catalog'){state.catalogSearch=value;refreshPreservingInput('catalog-search')}else resultSession.searchTable(value,showError);return}if(el.tagName==='INPUT'&&!['checkbox','radio'].includes(el.type))onValue(el)});
  document.addEventListener('keydown',event=>{if(curveKey(event))return;const dialog=$('modal-root').querySelector('[role=dialog]');if(dialog){if(event.key==='Escape'){closeModal();return}if(event.key==='Tab'){const nodes=[...dialog.querySelectorAll('button,input,select,summary,[tabindex="0"]')].filter(n=>!n.disabled);const first=nodes[0],last=nodes[nodes.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}}else if(event.key==='Enter'&&event.target.id==='igv-locus'){event.preventDefault();action('igv-search',{}).catch(showError)}});

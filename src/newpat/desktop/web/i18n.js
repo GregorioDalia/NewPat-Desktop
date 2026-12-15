@@ -282,6 +282,7 @@ const strings = {
  openDemo:['Apri demo','Open demo'],
  demoHelp:['La demo apre il riepilogo di un esperimento DNP e SNP già compilato. Da lì puoi avviare l’analisi.','The demo opens a DNP and SNP experiment ready for review. You can start the analysis from there.'],
  replaceDraft:['Vuoi scartare la bozza attuale e iniziare un nuovo esperimento?','Discard the current draft and start a new experiment?'],
+ archiveReplace:['Vuoi scartare la bozza attuale e continuare con l’esperimento selezionato?','Discard the current draft and continue with the selected experiment?'],
  demoReplace:['Aprendo la demo sostituirai la bozza di esperimento che stai preparando.','Opening the demo will replace your current experiment draft.'],
  demoExpected:['Risultati attesi della demo','Expected demo results'],
  demoLoci:['Per ciascuna analisi (DNP e SNP) sono attesi 3 loci per campione, con 100 letture per locus.','For each analysis (DNP and SNP), expect 3 loci per sample with 100 reads per locus.'],

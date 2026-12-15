@@ -629,6 +629,36 @@ def fetal_option_help(page):
     return help_text.inner_text().lower()
 
 
+def verify_review_recovery(page, probe, check, table):
+    """Recover a missing input through the review picker and retire a broken cached plan."""
+    hidden = table.with_suffix(".offline")
+    review = page.locator('[data-action="review-tables"]')
+    target = page.get_by_role("button", name=re.compile("Maternal-Y-SNP"))
+    alert = page.locator('#experiment-wizard [role="alert"]')
+    for action in ("validate-plan", "review-table"):
+        if action == "review-table":
+            review.click()
+            target.wait_for()
+        table.rename(hidden)
+        try:
+            if action == "review-table":
+                target.click()
+            else:
+                page.locator('[data-action="validate-plan"]').click()
+            alert.wait_for()
+            check(table.name in alert.inner_text() and not page.locator(".plan-list").count()
+                  and not probe.evaluate("NewPatApp.state.preview"),
+                  f"Missing Y input during {action} retires the old plan")
+        finally:
+            hidden.rename(table)
+        review.click()
+        target.wait_for()
+        page.locator('[role="dialog"] [data-action="close-modal"]').first.click()
+        check(not alert.count() and page.locator(".plan-list li").count() == 1
+              and probe.evaluate("!!NewPatApp.state.preview && !NewPatApp.state.error"),
+              f"Review after {action} publishes one valid plan without the obsolete error")
+
+
 def verify_fetal_sex_form(page, probe, picker, check, directory):
     start_new_experiment(page)
     for language, label, options, marker_question in (
@@ -719,6 +749,7 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         if mode == "regional":
             check(preview["steps"][0]["parameters"]["region_markers"] == {"autosomes": "SNP", "x": "SNP", "y": "SNP"},
                   "The regional import preserves all three SNP assignments in the validated plan")
+            verify_review_recovery(page, probe, check, regional["y"])
             page.locator('[data-action="review-tables"]').click()
             page.get_by_role("button", name=re.compile("Maternal-Y-SNP")).click()
             rows = page.locator("[data-locus-index]")
@@ -804,7 +835,14 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         "fetal_sex": {"id": "Maternal", **maternal_paths},
     }})
     page.locator('nav [data-view="archive"]').click()
-    page.locator('[data-action="reuse-run"][data-id="maternal-tables-legacy"]').click()
+    reuse = page.locator('[data-action="reuse-run"][data-id="maternal-tables-legacy"]')
+    reuse.click()
+    page.locator('[role="dialog"] [data-action="close-modal"]').first.click()
+    check(probe.evaluate("NewPatApp.state.preview.preview_id") == preview["preview_id"]
+          and probe.evaluate("NewPatApp.state.draft.samples") == identity_rows,
+          "Cancelling Run again preserves the five-table draft and its verified plan")
+    reuse.click()
+    page.locator('[data-action="confirm-archive-draft"]').click()
     check(page.locator("#source").input_value() == "tables"
           and page.locator("[data-sample]").count() == 3,
           "Run again restores the archived three-table experiment in the ordinary table register")
@@ -1084,6 +1122,11 @@ def run_verification(report_path, executable):
                 probe.wait("!!NewPatApp.state.draft.reference_id")
                 check(probe.evaluate("NewPatApp.state.draft.reference") == selection["reference"]["fasta"],
                       "A local FASTA registered in IGV can be selected in a new experiment")
+                name = page.locator("#experiment-name")
+                name.fill("Unfinished <study>")
+                check(page.locator("#draft-name-summary").inner_text() == name.input_value()
+                      and name.evaluate("field => field === document.activeElement"),
+                      "Editing the experiment name updates the sidebar without replacing the input")
                 page.locator('nav [data-view="igv"]').click()
                 page.locator("#igv-reference-assembly").select_option("file")
                 open_viewer = page.locator('[data-action="igv-load"]')
@@ -1332,7 +1375,15 @@ def run_verification(report_path, executable):
                 probe.wait("NewPatApp.state.run?.id==='archived-ui-fixture'&&!NewPatApp.state.module")
                 check(page.locator('.module-card h3').all_text_contents() == ["Conteggi e genotipi DNP"],
                       "Back from a module shows only the recorded caller in the result cards")
+                page.locator('details:has([data-action="prepare-module"]) summary').first.click()
+                page.locator('[data-action="prepare-module"][data-module="snp-call"]').click()
+                page.locator('[data-action="confirm-archive-draft"]').wait_for()
+                page.keyboard.press("Escape")
+                check(probe.evaluate("NewPatApp.state.draft.name") == "Unfinished <study>"
+                      and probe.evaluate("NewPatApp.state.draft.reference") == selection["reference"]["fasta"],
+                      "Cancelling Prepare analysis keeps the edited name and registered reference")
                 page.locator('[data-action="reuse-run"]').first.click()
+                page.locator('[data-action="confirm-archive-draft"]').click()
                 probe.wait("NewPatApp.state.view==='new'")
                 reused = probe.evaluate("NewPatApp.state.draft")
                 check(reused["samples"][0]["path"] == selection["tracks"][0]["path"] and reused["reference"] == selection["reference"]["fasta"], "Run again opens original recorded input selections")

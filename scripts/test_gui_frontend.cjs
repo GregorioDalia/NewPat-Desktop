@@ -45,6 +45,16 @@ async function startFresh(app){
  await app.action('navigate',{view:'new'});
  if(element('modal-root').innerHTML.includes('data-action="new-experiment"'))await app.action('new-experiment',{});
 }
+// Follow the same confirmation as the browser, including the selected run and module.
+function archiveConfirmation(){
+ const button=element('modal-root').innerHTML.match(/<button[^>]*data-action="confirm-archive-draft"[^>]*>/);
+ return button&&Object.fromEntries([...button[0].matchAll(/data-(\w+)="([^"]*)"/g)].map(([,k,v])=>[k,v]));
+}
+async function useArchiveDraft(app,operation,data){
+ await app.action(operation,data);
+ const confirm=archiveConfirmation();
+ if(confirm)await app.action(confirm.action,confirm);
+}
 async function checkSampleAssignments(app) {
  await app.action('new-experiment',{});
  app.onValue({type:'select-one',value:'tables',dataset:{field:'source'}});
@@ -301,6 +311,120 @@ function checkCurveNavigation(markup) {
         'At the last point an arrow key restores a dismissed tooltip without moving past the chart');
 }
 
+async function checkArchiveDraftChanges(app,defer){
+ const {state}=app,prior={...handlers},language=env.NewPatI18n.language;
+ await startFresh(app);
+ const personal=state.draft;
+ app.onValue({dataset:{draft:'name'},value:'Unfinished <study>'});
+ check(element('draft-name-summary').textContent===personal.name,'The sidebar follows name edits as plain text');
+ await app.loadRun(run.id);
+ const cases=[
+  ['reuse-run','run.reuse',{id:run.id}],
+  ['prepare-module','run.reuse',{module:'snp-call'}],
+  ['prepare-module','run.prepare',{module:'cpin'}],
+  ['prepare-module','run.prepare',{module:'contamination',counts:'true'}],
+  ['resume-calling','run.review_calling',{}],
+ ];
+ for(const [operation,method,data] of cases){
+  const label=operation+' '+(data.module||'');
+  for(const lang of ['en','it']){
+   env.NewPatI18n.setLanguage(lang);
+   const count=requests.length;
+   if(data.counts)await app.action('choose-count-analysis',{});
+   await app.action(operation,data);
+   const prompt=archiveConfirmation();
+   check(requests.length===count&&prompt?.operation===operation&&prompt.id===run.id&&
+    element('modal-root').innerHTML.includes(lang==='en'?'Discard the current draft':'Vuoi scartare la bozza'),
+    'Replacing a draft requires confirmation before '+label+' '+lang);
+   await app.action('close-modal',{});
+   check(state.draft===personal&&personal.name==='Unfinished <study>','Cancellation keeps the draft for '+label);
+  }
+  for(const fail of [false,true]){
+   const pending=defer();
+   handlers[method]=()=>pending.promise;
+   await app.action(operation,data);
+   const prompt=archiveConfirmation();
+   const loading=app.action(prompt.action,prompt);
+   await tick();
+   const request=requests.at(-1);
+   check(request.method===method&&request.params.run_id===run.id&&
+         (method!=='run.prepare'||(request.params.module===data.module&&
+           !!request.params.from_calling_tables===!!data.counts)),'Confirmed action preserves the choice for '+label);
+   // The user can dismiss a pending confirmation, then open a different result.
+   await app.action('close-modal',{});
+   await app.loadRun('other');
+   if(fail)pending.reject(new Error('Abandoned load'));else pending.resolve({name:'Old request'});
+   await loading;
+   check(state.view==='archive'&&state.runId==='other'&&state.draft===personal,
+         'Abandoned archive action ignored for '+label+' failure='+fail);
+   await app.loadRun(run.id);
+  }
+ }
+ await startFresh(app);
+ const pristine=state.draft;
+ for(const [operation,method,data] of cases){
+  await app.loadRun(run.id);
+  if(data.counts)await app.action('choose-count-analysis',{});
+  const waiting=defer();
+  handlers[method]=()=>waiting.promise;
+  const loading=app.action(operation,data);
+  await tick();
+  check(!archiveConfirmation()&&requests.at(-1).method===method,'No confirmation for an empty draft '+operation);
+  if(data.counts)await app.action('close-modal',{});
+  await app.loadRun('other');
+  waiting.resolve({name:'Abandoned draft'});
+  await loading;
+  check(state.runId==='other'&&state.view==='archive'&&state.draft===pristine,
+        'A late archive response cannot redirect a newer result '+operation+' '+(data.module||''));
+ }
+ Object.assign(handlers,prior);
+ env.NewPatI18n.setLanguage(language);
+}
+async function checkReviewPlanChanges(app,defer){
+ const {state}=app,original=handlers['plan.preview'];
+ await startFresh(app);
+ Object.assign(state.draft,{name:'Tables',caller:'tables',samples:[{id:'P',kind:'snp-table',path:'/p.tsv'}]});
+ state.step=3;
+ const preview={preview_id:'current',samples:[],steps:[],reviewable_tables:[]};
+ const missing=()=>Promise.reject(new Error('Missing p.tsv'));
+ for(const fail of [true,false]){
+  const waiting=defer();
+  handlers['plan.preview']=()=>waiting.promise;
+  const validating=app.action('validate-plan',{});
+  await tick();
+  handlers['plan.preview']=fail?missing:()=>preview;
+  if(fail){
+   await assert.rejects(app.action('review-tables',{}),/Missing p.tsv/);
+   waiting.resolve(preview);
+  }else{
+   state.error='Previous failure';
+   await app.action('review-tables',{});
+   await app.action('close-modal',{});
+   waiting.reject(new Error('Old failure'));
+  }
+  await validating;
+  check(fail?!state.preview:state.preview?.preview_id==='current'&&!state.error,
+        'The most recent review controls the plan and error, failure='+fail);
+  if(fail){
+   const count=requests.length;
+   await assert.rejects(app.action('start-analysis',{}),/Missing p.tsv/);
+   check(requests.slice(count).map(r=>r.method).join(',')==='plan.preview',
+         'Start validates again after a failed table review');
+  }
+ }
+ app.onValue({dataset:{draft:'name'},value:'Changed'});
+ const dismissed=defer();
+ handlers['plan.preview']=()=>dismissed.promise;
+ const opening=app.action('review-tables',{});
+ await tick();
+ await app.action('close-modal',{});
+ handlers['plan.preview']=missing;
+ await assert.rejects(app.action('validate-plan',{}),/Missing p.tsv/);
+ dismissed.resolve(preview);
+ await opening;
+ check(!state.preview&&!element('modal-root').innerHTML,'Dismissing the review prevents late restoration');
+ handlers['plan.preview']=original;
+}
 async function checkReviewScopes(app) {
   const {state} = app;
   const dialog = () => element('modal-root').innerHTML;
@@ -334,6 +458,20 @@ async function checkReviewScopes(app) {
   check(applied.step === 'snp_cpi_B' && JSON.stringify(applied.loci) === '[["chr1",3],["chr1",2]]' &&
         JSON.stringify(applied.reasons) === '["own reason","<note>"]' && source.loci.length === 1,
         'Only the chosen family receives the combined coordinates and their aligned reasons');
+  await app.action('review-table',{index:'1'});
+  let release;
+  handlers['plan.review_loci']=()=>new Promise(resolve=>{release=resolve});
+  const reviewing=app.action('apply-loci',{});
+  await tick();
+  const previous=handlers['plan.preview'];
+  handlers['plan.preview']=()=>({preview_id:'replacement',samples:[],steps:[]});
+  await app.action('validate-plan',{});
+  release({preview_id:'abandoned',locus_reviews:{},locus_review_families:{},steps:[]});
+  await reviewing;
+  check(state.preview.preview_id==='replacement'&&state.draft.locus_reviews?.snp_cpi_B,
+        'An obsolete review cannot overwrite the more recent validation or its exclusions');
+  await app.action('close-modal',{});
+  handlers['plan.preview']=previous;
 }
 
 const prenatal={file:{id:'prenatal',module:'cpi',name:'family_panel_1.tsv',kind:'table',cutoff:'A'},columns:[{key:'Iteration',label:'Minimum fetal reads'},{key:'log_CPI',label:'log₁₀(CPI)'},{key:'CPI',label:'CPI'},{key:'NotMismatch',label:'Matching sites'},{key:'Mismatch',label:'Mismatching sites'}],rows:[{Iteration:'2',log_CPI:'-3.123456789012345',CPI:'0.0007525631256789',NotMismatch:'12',Mismatch:'2'},{Iteration:'3',log_CPI:'0',CPI:'1',NotMismatch:'10',Mismatch:'0'},{Iteration:'4',log_CPI:'NA',CPI:'Inf',NotMismatch:'8',Mismatch:'1'}],total:3,has_more:false};
@@ -719,7 +857,7 @@ async function checkResultReads(app) {
      resources:{[a]:{panel:paths.autosomes}},
      fetal_sex:tables?{id,source:'sample-tables',regional:true,...paths}:
       {id,source:'bam',panels:{autosomes:a,x:{marker:x,path:paths.x},y:{marker:y,path:paths.y}}}});
-    await app.action('reuse-run',{id:'regional'});
+    await useArchiveDraft(app,'reuse-run',{id:'regional'});
     await app.action('step',{index:2});
     if(!qualified){
      check(app.state.step===1&&app.state.error,'Reusing an unsupported combination requires a new selection '+context);
@@ -893,6 +1031,8 @@ async function checkResultReads(app) {
  let passPreflight;handlers['plan.preview']=params=>new Promise(resolve=>{passPreflight=()=>resolve(previewOnStart(params))});
  const beforeStart=requests.length,launch=app.action('start-analysis',{});await tick();
  check(app.renderNew().includes('aria-busy="true"')&&app.renderNew().includes('check-spinner'),'Single-click start immediately shows its pending check');
+ await app.action('review-tables',{});
+ check(!element('modal-root').innerHTML,'Table review does not compete with an active launch');
  await app.action('start-analysis',{});passPreflight();await launch;handlers['plan.preview']=previewOnStart;
  check(requests.slice(beforeStart).map(r=>r.method).filter(m=>m==='plan.preview'||m==='analysis.start').join(',')==='plan.preview,analysis.start','Repeated clicks share one validated launch');
  check(app.state.view==='activity'&&requests.some(r=>r.method==='analysis.start'&&r.params.preview_id==='preview-1'),'Execution requires reviewed preview token');check(app.jobProgress(jobs[0])===50,'Observed phase progress, no fabricated overall completion');
@@ -1366,21 +1506,21 @@ async function checkResultReads(app) {
  handlers['runs.list']=originalList;await app.action('archive-page',{page:0});
  check(app.state.archiveListing.runs[0].id==='run-1','Retry reloads the same archive page');
  await app.loadRun('run-1');await app.action('result-module',{module:'snp-call|SNP'});const originalTable=handlers['runs.table'];let resolveOld;handlers['runs.table']=p=>p.query==='delayed'?new Promise(resolve=>{resolveOld=()=>resolve(originalTable({...p,query:''}))}):originalTable(p);app.state.tableSearch='delayed';const oldTable=app.loadTable(0);await tick();await app.action('result-module',{module:'cpin|DNP'});resolveOld();await oldTable;check(app.state.table.file.id==='sites','Delayed previous sample table cannot overwrite current module');handlers['runs.table']=originalTable;
- const originalReuse=handlers['run.reuse'];handlers['run.reuse']=()=>({name:'Historical',caller:'snp',samples:[{id:'A',path:'/a.pileup',kind:'snp-pileup'}],branches:{SNP:[]},scientific_settings:{'snp-call':{max_depth:7}}});await app.action('reuse-run',{});check(app.state.draft.branches.DNP.length===0&&app.state.draft.scientific_settings.cpin.min_coverage===null,'Reuse action normalizes sparse actual legacy response');handlers['run.reuse']=originalReuse;
+ const originalReuse=handlers['run.reuse'];handlers['run.reuse']=()=>({name:'Historical',caller:'snp',samples:[{id:'A',path:'/a.pileup',kind:'snp-pileup'}],branches:{SNP:[]},scientific_settings:{'snp-call':{max_depth:7}}});await useArchiveDraft(app,'reuse-run',{});check(app.state.draft.branches.DNP.length===0&&app.state.draft.scientific_settings.cpin.min_coverage===null,'Reuse action normalizes sparse actual legacy response');handlers['run.reuse']=originalReuse;
 
  const savedRun=app.state.run,savedOverview=app.state.overview;app.state.run={...run,execution:{cpus:2,memory_mb:4096,execution_mode:'serial'},settings:[{module:'snp-call',marker:'SNP',document:{parameters:{excluded_flags:1796,max_depth:0},constants:{ploidy:3,phred_error_probability:settings.workflows['snp-call'].constants.phred_error_probability.value}}}]};app.state.runTab='parameters';const recorded=app.renderRun();check(recorded.includes('Unmapped')&&recorded.includes('Secondary alignments')&&!recorded.includes('1796'),'Historical excluded read categories are human-readable');check(recorded.includes('4096')&&recorded.includes('Memory limit')&&recorded.includes('>3</div>'),'Archived execution and historical constant values displayed unchanged');check(recorded.includes('<math'),'Unchanged historical scientific formula uses mathematical typesetting');
  app.state.runTab='results';app.state.module=null;app.state.overview={modules:[{module:'cpin',marker:'DNP',status:'running',entries:[],files:[]}]};const pending=app.renderRun();check(!pending.includes('Results available')&&pending.includes('Running'),'Pending declared module does not imply available results');app.state.run=savedRun;app.state.overview=savedOverview;
  check(app.curveChart({...prenatal,has_more:true,total:2000}).includes('first 3'),'Partial scientific chart explicitly identifies truncation');
  const originalPreview=handlers['plan.preview'];let resolvePreview;handlers['plan.preview']=p=>new Promise(resolve=>{resolvePreview=()=>resolve(originalPreview(p))});const stalePreview=app.action('validate-plan',{});await tick();app.onValue({dataset:{draft:'name'},type:'text',value:'Changed while checking'});resolvePreview();await stalePreview;check(app.state.preview===null,'Editing during validation cannot activate a stale plan');handlers['plan.preview']=originalPreview;
 
- handlers['run.prepare']=p=>({name:'Additional analysis',caller:'tables',samples:[{id:'A',path:'/completed/counts.txt',kind:'dnp-table'}],branches:{DNP:[p.module]},families:{cpin:[{id:'F',mother:'A',father:'B',child:'C'}]},scientific_settings:{cpin:{min_coverage:6}}});await app.action('prepare-module',{module:'cpin'});check(app.state.draft.caller==='tables'&&app.selectedModules().join(',')==='cpin'&&app.state.step===1,'Additional analysis consumes existing counts without rerunning callers or prior modules');check(app.state.draft.scientific_settings.cpin.min_coverage===6&&app.state.source==='tables','Additional analysis preserves recorded settings and exposes family assignments');
+ handlers['run.prepare']=p=>({name:'Additional analysis',caller:'tables',samples:[{id:'A',path:'/completed/counts.txt',kind:'dnp-table'}],branches:{DNP:[p.module]},families:{cpin:[{id:'F',mother:'A',father:'B',child:'C'}]},scientific_settings:{cpin:{min_coverage:6}}});await useArchiveDraft(app,'prepare-module',{module:'cpin'});check(app.state.draft.caller==='tables'&&app.selectedModules().join(',')==='cpin'&&app.state.step===1,'Additional analysis consumes existing counts without rerunning callers or prior modules');check(app.state.draft.scientific_settings.cpin.min_coverage===6&&app.state.source==='tables','Additional analysis preserves recorded settings and exposes family assignments');
 
  const previousPrepare=handlers['run.prepare'];
  for(const [dnpId,snpId,step] of [['Mother','Father',0],['Mother','Mother',1]]){
   handlers['run.prepare']=()=>({name:'Prepare fetal sex',caller:'tables',
    samples:[{kind:'dnp-table',id:dnpId,path:'/counts/dnp.txt'},{kind:'snp-table',id:snpId,path:'/counts/y.txt'}],
    fetal_sex:{source:'sample-tables',id:'',dnp:'',y:''}});
-  await app.action('prepare-module',{module:'fetal-sex'});
+  await useArchiveDraft(app,'prepare-module',{module:'fetal-sex'});
   check(app.state.source==='tables'&&app.state.step===step,
         'Preparing fetal sex opens '+(step?'Analyses when one individual has both tables':'Inputs when table types belong to different people'));
  }
@@ -1533,8 +1673,8 @@ async function checkResultReads(app) {
  }
  const originalStart=handlers['analysis.start'],pendingStart=defer();handlers['analysis.start']=()=>pendingStart.promise;app.state.preview={preview_id:'starting'};const starting=app.action('start-analysis',{});await tick();await startFresh(app);pendingStart.resolve({id:'accepted-old',status:'running',run_id:'run-1'});await starting;
  check(app.state.view==='new'&&app.state.draft.name===''&&app.state.jobs.some(job=>job.id==='accepted-old'),'Late accepted start records the job without replacing the new experiment');handlers['analysis.start']=originalStart;
- await app.action('reuse-run',{id:'run-1'});check(app.state.draft.name==='Copy'&&app.state.draft.reference==='/ref.fa'&&app.state.draft.samples[0].id==='A','Deliberate rerun still retains the recorded configuration');
- await app.action('prepare-module',{module:'cpin'});check(app.state.draft.name==='Additional analysis'&&app.state.draft.families.cpin[0].id==='F'&&app.state.step===1,'Deliberate additional analysis still retains input and family configuration');
+ await useArchiveDraft(app,'reuse-run',{id:'run-1'});check(app.state.draft.name==='Copy'&&app.state.draft.reference==='/ref.fa'&&app.state.draft.samples[0].id==='A','Deliberate rerun still retains the recorded configuration');
+ await useArchiveDraft(app,'prepare-module',{module:'cpin'});check(app.state.draft.name==='Additional analysis'&&app.state.draft.families.cpin[0].id==='F'&&app.state.step===1,'Deliberate additional analysis still retains input and family configuration');
  handlers['runs.open_directory']=()=>({opened:true});handlers['diagnostics.export']=()=>({path:'/exports/diagnostics.zip',files:4,omitted:[]});
  await app.loadRun('run-1');check(element('main').innerHTML.includes('data-action="open-run-directory"')&&element('main').innerHTML.includes('data-action="export-diagnostics"'),'Run folder and diagnostic export are visible from the experiment');
  await app.action('open-run-directory',{id:'run-1'});check(requests.at(-1).method==='runs.open_directory'&&requests.at(-1).params.run_id==='run-1','Open folder passes the selected run identity');
@@ -1859,6 +1999,8 @@ async function checkResultReads(app) {
  const lateDemo=app.action('open-demo',{});await tick();await app.navigate('home');
  demoWait.resolve({preview_id:'late'});await lateDemo;
  check(app.state.view==='home'&&app.state.draft===pristine&&app.state.preview===null,'Late demo validation cannot redirect a user who navigated away');
+ await checkArchiveDraftChanges(app,defer);
+ await checkReviewPlanChanges(app,defer);
  await checkReviewScopes(app);
  await app.action('new-experiment',{});
  Object.assign(app.state.draft,{name:'Phase 1',caller:'snp',samples:[{id:'P',kind:'bam',path:'/p.bam'}],
@@ -1896,7 +2038,7 @@ async function checkResultReads(app) {
  Object.assign(app.state,archivedState);
  handlers['run.review_calling']=p=>{assert.equal(p.run_id,run.id);return continuation};
  handlers['plan.preview']=p=>({preview_id:'continued',samples:p.draft.samples,steps:[],reviewable_tables:[]});
- await app.action('resume-calling',{});
+ await useArchiveDraft(app,'resume-calling',{});
  check(app.state.view==='new'&&app.state.step===3&&app.state.preview?.preview_id==='continued'&&
    app.submittedDraft().calling_run===run.id&&app.submittedDraft().samples[0].path==='/p/counts.txt'&&
    !app.renderNew().includes('data-review-after-calling'),'Resuming from the archive reviews the count tables without a second caller');
