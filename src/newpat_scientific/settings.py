@@ -22,6 +22,14 @@ REGISTRY = Path(__file__).with_name("settings_data.json")
 GENOTYPE_COMBINATIONS = ("hom_hom", "hom_het", "het_hom", "het_het")
 
 
+class SettingError(ValidationError):
+    """Expose the failed field or constraint without translating the CLI diagnostic."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = "scientific." + code
+
+
 @lru_cache(maxsize=1)
 def _registry() -> dict:
     with REGISTRY.open(encoding="utf-8") as stream:
@@ -66,40 +74,40 @@ def normalize_settings(workflow: str, overrides: dict | None = None) -> dict:
                  or (kind == "integer" and type(value) is int)
                  or (kind == "number" and type(value) in (int, float)))
         if not valid:
-            raise ValidationError(f"{workflow}.{name}: atteso un valore {kind}.")
+            raise SettingError(f"{workflow}.{name}", f"{workflow}.{name}: atteso un valore {kind}.")
         if kind in ("integer", "number"):
             try:
                 finite = math.isfinite(value)
             except OverflowError:
                 finite = False
             if not finite:
-                raise ValidationError(f"{workflow}.{name}: il valore deve essere finito.")
+                raise SettingError(f"{workflow}.{name}", f"{workflow}.{name}: il valore deve essere finito.")
             low, high = definition.get("minimum"), definition.get("maximum")
             if low is not None and (value < low or
                                    (definition.get("exclusive_minimum") and value == low)):
-                raise ValidationError(f"{workflow}.{name}: valore inferiore al limite ammesso.")
+                raise SettingError(f"{workflow}.{name}", f"{workflow}.{name}: valore inferiore al limite ammesso.")
             if high is not None and value > high:
-                raise ValidationError(f"{workflow}.{name}: valore superiore al limite ammesso.")
+                raise SettingError(f"{workflow}.{name}", f"{workflow}.{name}: valore superiore al limite ammesso.")
         if "choices" in definition and value not in definition["choices"]:
-            raise ValidationError(f"{workflow}.{name}: scegliere fra {', '.join(definition['choices'])}.")
+            raise SettingError(f"{workflow}.{name}", f"{workflow}.{name}: scegliere fra {', '.join(definition['choices'])}.")
     if "heterozygous_min" in values:
         if not (values["homozygous_alt_max"] < values["heterozygous_min"] <=
                 values["heterozygous_max"] < values["homozygous_ref_min"]):
-            raise ValidationError("Soglie genotipiche sovrapposte: richiedono ALT < HET minimo <= HET massimo < REF.")
+            raise SettingError("genotypes", "Soglie genotipiche sovrapposte: richiedono ALT < HET minimo <= HET massimo < REF.")
     elif "homozygous_alt_max" in values and not (
             values["homozygous_alt_max"] < values["homozygous_ref_min"]):
-        raise ValidationError("La soglia omozigote ALT deve precedere quella REF.")
+        raise SettingError("homozygous", "La soglia omozigote ALT deve precedere quella REF.")
     if "log_cpi_lower" in values and values["log_cpi_lower"] >= values["log_cpi_upper"]:
-        raise ValidationError("La guida logCPI inferiore deve essere minore della superiore.")
+        raise SettingError("cpi_bounds", "La guida logCPI inferiore deve essere minore della superiore.")
     if values.get("redo_baq") and not values.get("baq", True):
-        raise ValidationError("redo_baq richiede baq=true.")
+        raise SettingError("baq", "redo_baq richiede baq=true.")
     if workflow in {"cpi", "fetal-sex"} and values["min_fetal_reads"] is None and values["min_fetal_percent"] is None:
         values["min_fetal_reads"] = 2
     if workflow == "fetal-sex" and (values["b_female_max"] >= values["b_male_min"]
                                     or values["c_female_max"] >= values["c_male_min"]):
-        raise ValidationError("Per i rapporti B e C il massimo femminile deve precedere il minimo maschile.")
+        raise SettingError("fetal_bounds", "Per i rapporti B e C il massimo femminile deve precedere il minimo maschile.")
     if workflow == "cpin" and not any(values[f"include_{pair}"] for pair in GENOTYPE_COMBINATIONS):
-        raise ValidationError("Selezionare almeno una combinazione genotipica madre–figlio.")
+        raise SettingError("mother_child", "Selezionare almeno una combinazione genotipica madre–figlio.")
     return values
 
 

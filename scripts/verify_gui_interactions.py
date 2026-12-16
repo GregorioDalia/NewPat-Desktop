@@ -730,7 +730,22 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         for key, (default, custom) in fractions.items():
             field = page.locator(f'[data-parameter="fetal-sex|{key}|draft"]')
             check(field.is_enabled() and field.input_value() == default, f"{key} defaults to {default}% in {mode} mode")
-            field.fill(custom)
+            field.fill("")
+            field.press_sequentially(custom.replace(".", ",") if mode == "combined" else custom)
+            field.press("Tab")
+        if mode == "combined":
+            optional = page.locator('[data-parameter="fetal-sex|min_fetal_percent|draft"]')
+            optional.fill("")
+            optional.press_sequentially("20e")
+            optional.press("Tab")
+            page.locator('[role="tab"][data-index="3"]').click()
+            page.locator('[data-action="validate-plan"]').click()
+            probe.wait("!!NewPatApp.state.error")
+            check(not probe.evaluate("NewPatApp.state.preview"),
+                  "An incomplete exponent cannot pass verification as an omitted parameter")
+            page.locator('[role="tab"][data-index="2"]').click()
+            check(optional.input_value() == "20e", "The incomplete exponent remains editable after review")
+            optional.fill("")
         edited = "b_female_max"
         page.locator(f'[data-parameter="fetal-sex|{edited}|draft"]').fill("0.05")
         page.locator('[role="tab"][data-index="3"]').click()

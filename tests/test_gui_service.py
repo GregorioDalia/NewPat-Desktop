@@ -433,6 +433,26 @@ class GuiPlanTests(GuiFixture):
 
 
 class GuiServiceTests(GuiFixture):
+    def test_scientific_errors_identify_the_field_in_plans_and_preferences(self):
+        service = self.service()
+        baseline = service.preferences_get()
+        for module, key, bad, code in (
+            ("cpin", "min_coverage", "20e", "cpin.min_coverage"),
+            ("cpi", "min_fetal_percent", -1, "cpi.min_fetal_percent"),
+            ("cpi", "log_cpi_upper", -10, "cpi_bounds"),
+            ("dnp-call", "max_depth", -1, "dnp-call.max_depth"),
+        ):
+            settings = {module: {key: bad}}
+            for method, params in (
+                ("plan.preview", {"draft": {**self.draft("tables", ["cpi", "cpin"]), "scientific_settings": settings}}),
+                ("preferences.save", {"preferences": {**baseline, "scientific_settings": settings}}),
+            ):
+                with self.subTest(method=method, key=key):
+                    with self.assertRaises(ValidationError) as error:
+                        service.call(method, params)
+                    self.assertEqual(error.exception.code, "scientific." + code)
+        self.assertEqual(service.preferences_get(), baseline)
+
     def test_resource_limits_identify_the_field_in_plans_and_preferences(self):
         service = self.service()
         baseline = service.preferences_get()

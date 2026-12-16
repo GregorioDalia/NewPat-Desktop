@@ -114,7 +114,7 @@ function responseError(payload,fallback){
   if(message)return Object.assign(new Error(message),{localized:true,code:payload.code,filename:payload.filename});
  }
  const key='error.'+(payload?.code||'');
- const translated=resourceRangeError(payload?.code)||t(key);
+ const translated=resourceRangeError(payload?.code)||parameterError(payload?.code)||t(key);
  return Object.assign(new Error(translated!==key?translated:(payload?.message||fallback)),{code:payload?.code,localized:translated!==key});
 }
 async function rpc(method,params={}){
@@ -365,6 +365,14 @@ function newExperiment(){
 }
 function submittedDraft(){
  const draft=clone({...state.draft,scientific_settings:draftSettings()}),markers=activeMarkers();
+ // Submit only active controls. Keep the unfiltered edits in the draft so the
+ // user can restore a branch without losing any unfinished input.
+ const modules=selectedModules();
+ for(const [module,settings] of Object.entries(draft.scientific_settings)){
+  if(!modules.includes(module))delete draft.scientific_settings[module];
+  else for(const key of Object.keys(settings))if(!parameterVisible(module,key))delete settings[key];
+ }
+ for(const key of Object.keys(draft.execution))if(!resourceVisible(key,modules))delete draft.execution[key];
  if(!canPauseCalling())delete draft.review_after_calling;
  if(!markerPanels.usesCustomAssembly())delete draft.custom_panel_assembly;
  for(const marker of ['DNP','SNP'])if(!markers.includes(marker))draft.branches[marker]=[];const selected=markers.flatMap(marker=>draft.branches[marker]||[]);if(!draft.samples.some(sample=>sample.kind==='bam')){draft.reference=null;delete draft.reference_id;delete draft.reference_genome}for(const module of ['cpi','cpin'])if(!selected.includes(module))draft.families[module]=[];for(const marker of ['DNP','SNP']){const branch=draft.branches[marker],resources=draft.resources[marker];if(!callerRuns(marker)&&!branch.includes('contamination'))delete resources.panel;if(!branch.some(module=>module==='cpi'||module==='cpin'))delete resources.popfreq;if(marker==='DNP'&&!resources.popfreq)delete draft.dnp_frequency_acknowledgement;if(!branch.includes('contamination'))delete resources.contamination_panel;if(!branch.includes('cpi'))delete resources.cpi_cutoffs;if(!branch.includes('cpin'))delete resources.cpin_panel;}return draft}
@@ -696,7 +704,7 @@ function draftSettings(){
  return {...settings,'fetal-sex':{...settings['fetal-sex'],...original}};
 }
 function draftSampleNames(){
- return [...new Set([...state.draft.samples.filter(row=>!row.fetal_only).map(row=>row.id),state.draft.fetal_sex?.id].filter(Boolean))];
+ return [...new Set([...state.draft.samples.filter(row=>!row.fetal_only).map(row=>row.id),state.draft.fetal_sex?.id].map(id=>id?.trim()).filter(Boolean))];
 }
 function canShareFetalTable(row){
  if(!Object.hasOwn(row,'fetal_only')||sexChromosomeTable(row))return false;
@@ -733,7 +741,36 @@ function renderFamilies(module){
 function renderAnalyses(){const d=state.draft,markers=activeMarkers(),selected=selectedModules();
  return `<h2>${t('whichAnalyses')}</h2><p class="muted section-gap">${t(d.caller==='tables'?'tableAnalyses':'optionalAnalyses')}</p><div class="grid ${markers.length>1?'two-columns':''} section-gap">${markers.map(m=>`<section class="branch"><div class="branch-header"><b>${m}</b><span class="badge neutral">${t(callerRuns(m)?'genotypes':'existingTables')}</span></div><div class="branch-body">${['contamination','cpi','cpin'].map(mod=>`<label class="check-row"><input type="checkbox" data-branch="${m}|${mod}" ${d.branches[m].includes(mod)?'checked':''}><span><b>${moduleName(mod)}</b><p>${t(mod+'Help')}</p></span></label>`).join('')}</div></section>`).join('')}${fetalOption()}</div>${selected.includes('cpi')?renderFamilies('cpi'):''}${selected.includes('cpin')?renderFamilies('cpin'):''}<div class="form-row">${markers.filter(m=>d.branches[m].some(a=>a==='cpi'||a==='cpin')).map(m=>fileField(t('population')+' '+m,'resource.'+m+'.popfreq',d.resources[m].popfreq,'table')).join('')}</div>${selected.some(mod=>mod==='cpi'||mod==='cpin')?`<p class="help">${esc(t('frequencyTableHelp'))}</p>`:''}${markerPanels.customAssembly()}${markerPanels.warning()}<details class="disclosure"><summary>${t('optionalPanels')}</summary><div class="details-body">${markers.map(m=>`<h3 class="section-gap">${m}</h3><div class="form-row">${d.branches[m].includes('contamination')?fileField(t('contaminationPanel'),'resource.'+m+'.contamination_panel',d.resources[m].contamination_panel,'table'):''}${d.branches[m].includes('cpin')?fileField(t('cpinPanel'),'resource.'+m+'.cpin_panel',d.resources[m].cpin_panel,'table'):''}</div>${d.branches[m].includes('cpi')?`<div class="section-title"><h3>${t('cpiPanels')}</h3>${button(t('addPanel'),'add-cutoff',{marker:m},'small','plus')}</div><p class="help">${t('allSitesHelp')}</p>${(d.resources[m].cpi_cutoffs||[]).map((c,i)=>`<div class="form-row">${input(t('name'),`cutoff-${m}-${i}`,c.label,`data-cutoff="${m}|${i}"`)}<div class="actions">${fileField(t('panel'),`cutoff.${m}.${i}`,c.path,'table')}${button(t('remove'),'remove-cutoff',{marker:m,index:i},'quiet small','close')}</div></div>`).join('')}`:''}`).join('')}</div></details>`}
 function phase(key){if(['min_base_quality','min_mapping_quality','max_depth','mapping_quality_adjustment','baq','redo_baq','count_overlaps','include_orphans','excluded_flags'].includes(key))return 'phasePileup';if(['err_const_snp','err_const_dnp','min_fetal_reads','min_fetal_percent','mismatch_probability_snp','mismatch_probability_dnp','min_child_reads','include_zero'].includes(key))return 'phaseEstimate';if(state.boot.fetal_classification.thresholds.includes(key)||['min_autosomal_sites','min_x_sites','min_y_sites','min_dnp_fraction_percent','min_snp_fraction_percent'].includes(key))return 'phaseClassification';if(key.startsWith('log_cpi_'))return 'phasePlot';return 'phaseSelection'}
-function parameterVisible(m,key,all=false){if(all)return true;if(phase(key)==='phasePileup'&&!state.draft.samples.some(s=>s.kind==='bam'))return false;if(['err_const_snp','mismatch_probability_snp'].includes(key)&&!activeMarkers().includes('SNP'))return false;if(['err_const_dnp','mismatch_probability_dnp'].includes(key)&&!activeMarkers().includes('DNP'))return false;return true}
+function parameterVisible(module,key,all=false){
+ if(all)return true;
+ if(phase(key)==='phasePileup')return state.draft.samples.some(s=>s.kind==='bam');
+ const marker=/^(?:err_const|mismatch_probability)_(snp|dnp)$/.exec(key)?.[1].toUpperCase();
+ return !marker||activeMarkers().includes(marker)&&state.draft.branches[marker].includes(module);
+}
+function resourceVisible(key,modules){
+ return !key.startsWith('dnp_')||modules.includes('dnp-call');
+}
+// A number input may drop the comma in 4,1 or expose an incomplete 20e as
+// an empty value. Parse the text ourselves. Keep invalid text for correction
+// and server validation, never serialize it as a nullable or automatic value.
+function numericInput(target,empty=null){
+ const raw=target.value;
+ if(target.validity?.badInput)return raw;
+ if(raw==='')return empty;
+ const normalized=raw.trim().replace(',','.');
+ if(!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(normalized))return raw;
+ const value=Number(normalized);
+ if(!Number.isFinite(value)||value===0&&/[1-9]/.test(normalized.split(/[eE]/)[0]))return raw;
+ return value;
+}
+function parameterError(code){
+ if(typeof code!=='string'||!code.startsWith('scientific.'))return '';
+ const [,module,key]=code.split('.');
+ const def=state.settings[module]?.parameters?.[key];
+ if(!def)return '';
+ const kind=def.type==='integer'?'parameterInteger':def.type==='number'?'parameterNumber':'parameterInvalid';
+ return moduleName(module)+' · '+t(kind).replace('{field}',L.field(key))+' '+range(def);
+}
 function range(def){
  if(def.choices)return def.choices.map(choiceLabel).join(' / ');
  const bounds=[];
@@ -767,7 +804,7 @@ function parameterRows(module,scope='draft',readonly=false,all=false){
    const control=readonly?`<b>${esc(formatValue(value))}</b>`:
     def.type==='boolean'?`<label class="check-row"><input type="checkbox" ${attrs} aria-label="${esc(L.field(key))}" ${value?'checked':''}><span>${t('enabled')}</span></label>`:
     def.choices?`<select class="input" ${attrs} aria-label="${esc(L.field(key))}">${def.choices.map(v=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(choiceLabel(v))}</option>`).join('')}</select>`:
-    `<input class="input" type="number" ${attrs} value="${esc(value)}" ${def.minimum!==undefined?`min="${def.minimum}"`:''} ${def.maximum!==undefined?`max="${def.maximum}"`:''} ${def.nullable?`placeholder="${esc(t('unspecified'))}"`:''} step="${def.type==='integer'?'1':'any'}" aria-label="${esc(L.field(key))}">`;
+    `<input class="input" type="text" inputmode="decimal" ${attrs} value="${esc(value)}" ${def.minimum!==undefined?`data-min="${def.minimum}"`:''} ${def.maximum!==undefined?`data-max="${def.maximum}"`:''} ${def.nullable?`placeholder="${esc(t('unspecified'))}"`:''} data-step="${def.type==='integer'?'1':'any'}" aria-label="${esc(L.field(key))}">`;
    const reset=readonly?'':locked?`<span class="badge neutral">${t('thresholdInactive')}</span>`:
     button(t('reset'),'reset-param',{module,key,scope},'quiet small');
    return `<div class="parameter-row"><div><h3>${esc(L.field(key))}</h3><p>${esc(L.description(key,def))}</p><dl class="parameter-meta">${meta}</dl></div><div class="parameter-value">${control}${reset}</div></div>${key==='excluded_flags'&&!readonly?flagsEditor(module,value,scope):''}`;
@@ -834,13 +871,14 @@ function executionFields(execution,scope='draft'){
  const it=L.language==='it',manual=customResources(execution),automatic=autoResourceValues(execution);
  const mode=select(it?'Profilo risorse':'Resource profile',scope+'-resource-mode',
   [['auto',t('automatic')],['manual',it?'Manuale':'Manual']],manual?'manual':'auto',`data-resource-mode="${scope}"`);
- const fields=resourceFields().filter(([key])=>scope!=='draft'||!key.startsWith('dnp_')||callerRuns('DNP'));
+ const modules=selectedModules();
+ const fields=resourceFields().filter(([key])=>scope!=='draft'||resourceVisible(key,modules));
  const limits=fields.map(([key,label,min,max])=>{
   const value=manual?execution[key]:automatic[key];
   const phaseLimit=key==='dnp_pileup_workers'||key==='dnp_r_workers';
   const empty=phaseLimit?(it?'Calcolato sui dati della fase':'Calculated from phase inputs'):key==='pids_limit'?(it?'Nessun limite aggiuntivo':'No additional limit'):
    (manual?t('automatic'):(it?'Disponibile all’avvio del motore':'Available when the engine starts'));
-  const attrs=manual?`type="number" min="${min}" max="${max}" step="${key==='cpus'?'any':'1'}" data-execution="${key}|${scope}"`:'readonly';
+  const attrs=manual?`type="text" inputmode="decimal" data-min="${min}" data-max="${max}" data-step="${key==='cpus'?'any':'1'}" data-execution="${key}|${scope}"`:'readonly';
   return input(t(label),scope+'-'+key,value??(!manual&&phaseLimit&&execution.execution_mode==='serial'?1:''),`${attrs} placeholder="${esc(empty)}"`);
  }).join('');
  const help=it?'CPU, memoria e processi indicano i limiti prima della ripartizione tra esperimenti. Il motore sceglie i processi di ogni fase in base ai dati e alle risorse assegnate.':'CPU, memory and workers are ceilings before sharing between experiments. The engine selects workers for each phase from its data and the assigned resources.';
@@ -2001,13 +2039,28 @@ async function savePreferenceValues(preferences,baseline){
  }
  return saved;
 }
+// Preserve edits made during the RPC without losing changes to other fields
+// merged by the service from a second session.
+function pendingPreferences(sent,current,saved){
+ if(JSON.stringify(sent)===JSON.stringify(current))return saved;
+ if(!current||typeof current!=='object'||Array.isArray(current))return current;
+ const result={...saved};
+ for(const key of Object.keys(current)){
+  if(JSON.stringify(sent?.[key])!==JSON.stringify(current[key]))
+   result[key]=pendingPreferences(sent?.[key],current[key],saved?.[key]);
+ }
+ return result;
+}
+let preferenceWrite=Promise.resolve();
 async function savePreferences(){
- const saved=await savePreferenceValues(state.preferences,state.baseline);
+ const sent=clone(state.preferences);
+ const saved=await savePreferenceValues(sent,state.baseline);
  if(saved.update_channel!==state.preferences.update_channel)state.update=null;
- state.preferences=clone(saved);state.baseline=clone(saved);
+ state.preferences=pendingPreferences(sent,state.preferences,saved);
+ state.baseline=clone(saved);
  state.environmentCheck=null;
  await rpc('ui.save',{preferences:{language:L.language,reduce_motion:!state.motion}});
- toast(t('saved'));
+ toast(t(JSON.stringify(state.preferences)===JSON.stringify(saved)?'saved':'savedWithPending'));
  if(['settings','environment'].includes(state.view)){
   await reloadResources();
   if(['settings','environment'].includes(state.view))render();
@@ -2318,7 +2371,10 @@ async function action(name,data,element){
   showConfirmation(t('removeProfile'),t('removeProfileQuestion')+' '+data.name,'confirm-remove-profile',{name:data.name});return;
  }
  if(name==='confirm-remove-profile')return persistProfile(data.name,true);
- if(name==='save-preferences')return savePreferences();
+ if(name==='save-preferences'){
+  preferenceWrite=preferenceWrite.catch(()=>{}).then(savePreferences);
+  return preferenceWrite;
+ }
  if(name==='load-resources'){try{await reloadResources()}finally{render()}return}
  if(name==='check-environment')return checkEnvironment();
  if(name==='preview-resources'){state.resourcePreview=await rpc('resources.preview',{memory_mib:Number(state.runtimeMemory??state.environment.runtime.configured?.memory_mib??state.environment.runtime.effective?.memory_mib),cpus:Number(state.runtimeCpus??state.environment.runtime.configured?.cpus??state.environment.runtime.effective?.cpus)});const r=state.resourcePreview;modal(t('resourceConfirm'),`<dl class="review-list"><dt>RAM · MiB</dt><dd>${format(r.before?.memory_mib,0)} → ${format(r.after.memory_mib,0)}</dd><dt>CPU</dt><dd>${format(r.before?.cpus,0)} → ${format(r.after.cpus,0)}</dd></dl>${(r.warnings||[]).map(w=>notice(w,'warning')).join('')}${r.affected_running?.length?`${notice(t('resourceRestart'),'warning')}<p class="section-gap">${esc(r.affected_running.join(', '))}</p><label class="check-row"><input type="checkbox" id="confirm-resource-restart"><span>${L.language==='it'?'Confermo il riavvio degli ambienti indicati':'I confirm restarting the listed environments'}</span></label>`:''}`,button(t('cancel'),'close-modal')+button(t('applyResources'),'apply-resources',{},'primary'));return}
@@ -2451,10 +2507,10 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
   clearMissingFetalInputs();invalidate();render();return;
  }
  if(target.dataset.sample!==undefined){
-  const sample=state.draft.samples[Number(target.dataset.sample)];
-  if(sample.id!==value){
-   if(!sample.fetal_only)unassignFamilySamples([sample.id,value]);
-   sample.id=value;
+  const sample=state.draft.samples[Number(target.dataset.sample)],id=value.trim();
+  if(sample.id!==id){
+   if(!sample.fetal_only)unassignFamilySamples([sample.id,id]);
+   sample.id=id;
    clearMissingFetalInputs();
    const summary=$('draft-samples-summary');
    if(summary)summary.textContent=String(draftSampleNames().length);
@@ -2471,7 +2527,7 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
  if(target.dataset.cutoff){const [m,index]=target.dataset.cutoff.split('|');state.draft.resources[m].cpi_cutoffs[Number(index)].label=value;invalidate();return}
  if(target.dataset.parameter){const [module,key,scope]=target.dataset.parameter.split('|');
   const def=state.settings[module].parameters[key];
-  const v=def.type==='boolean'?!!value:def.type==='string'?value:value===''?null:Number(value);
+  const v=def.type==='boolean'?!!value:def.type==='string'?value:numericInput(target);
   setParameter(module,key,scope,v);return;
  }
  if(target.dataset.flag){const [module,bit,scope]=target.dataset.flag.split('|');const dest=scope==='defaults'?(state.preferences.scientific_settings[module]??={}):state.draft.scientific_settings[module];const current=Object.hasOwn(dest,'excluded_flags')?Number(dest.excluded_flags):state.settings[module].parameters.excluded_flags.default;dest.excluded_flags=value?current|Number(bit):current&~Number(bit);invalidate();render();return}
@@ -2483,8 +2539,7 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
   const [key,scope]=target.dataset.execution.split('|'),dest=scope==='defaults'?state.preferences.execution:state.draft.execution;
   if(['execution_mode','input_hashes'].includes(key))dest[key]=value;
   else if(key==='performance_diagnostics')dest[key]=!!value;
-  else if(target.validity?.badInput||!Number.isFinite(Number(value)))dest[key]=value;
-  else dest[key]=value===''?(state.boot.execution_defaults?.[key]??null):Number(value);
+  else dest[key]=numericInput(target,state.boot.execution_defaults?.[key]??null);
   invalidate();if(key==='execution_mode')redrawResourceEditor(target);return;
  }
  if(target.dataset.preference){

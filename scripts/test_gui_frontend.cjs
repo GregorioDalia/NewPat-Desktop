@@ -78,6 +78,8 @@ async function checkSampleAssignments(app) {
   app.onValue({dataset:{family:module+'|0|mother'},value:'Mother'});
  }
  check(app.renderNew().includes('id="draft-samples-summary">3</dd>'),'Summary shows the initial sample count');
+ app.onValue({dataset:{sample:'0'},value:' Child '});
+ check(element('draft-samples-summary').textContent==='2'&&draft.samples[0].id==='Child','Outer spaces match the biological identifier used by the plan');
  app.onValue({dataset:{sample:'0'},value:'Child'});
  check(element('draft-samples-summary').textContent==='2','Matching sample names immediately count once');
  app.onValue({dataset:{sample:'1'},value:'Father'});
@@ -739,6 +741,7 @@ async function checkResultReads(app) {
   ['it','pdf_incomplete','Il PDF è incompleto. Ripetere l’esportazione.'],
   ['en','pdf_incomplete','The PDF is incomplete. Export it again.'],
   ['it','resources_expired','Ripetere l’anteprima delle risorse prima di applicare la modifica.'],
+  ['en','scientific.cpi_bounds','The lower log₁₀(CPI) threshold must be below the upper threshold.'],
   ['en','execution.execution_mode','Select automatic or serial execution mode.'],
   ['en','execution.performance_diagnostics','Enable or disable performance diagnostics.'],
   ['en','execution.input_hashes','Select automatic or full input verification.'],
@@ -1784,6 +1787,22 @@ async function checkResultReads(app) {
   check(app.state.step===0&&app.state.source==='bam'&&app.state.sampleKind==='bam'&&app.state.preview===null&&app.state.error===''&&element('modal-root').innerHTML==='','New experiment clears wizard and modal state after '+status);
   check(app.state.draft.scientific_settings['snp-call'].max_depth===250&&app.state.draft.execution.max_workers===2,'New experiment retains saved defaults, not last run or unsaved overrides after '+status);
  }
+ // The service saves 3 while the user edits 6. A second session also changes memory.
+ const saveHandler=handlers['preferences.save'];
+ let finishSave;
+ handlers['preferences.save']=({preferences})=>new Promise(resolve=>{
+  finishSave=()=>resolve({...preferences,execution:{...preferences.execution,memory_mb:512}});
+ });
+ app.state.preferences.execution.max_workers=3;
+ const inflight=app.action('save-preferences',{});
+ await tick();
+ app.state.preferences.execution.max_workers=6;
+ finishSave();await inflight;
+ check(app.state.preferences.execution.max_workers===6&&app.state.preferences.execution.memory_mb===512&&
+       app.state.baseline.execution.max_workers===3,'A delayed save preserves both an unsaved edit and an unrelated merged field');
+ handlers['preferences.save']=saveHandler;
+ await app.action('save-preferences',{});
+ check(app.state.baseline.execution.max_workers===6,'The pending edit is preserved by the next save');
  app.state.preferences=savedPreferences;app.state.baseline=savedBaseline;await startFresh(app);
  // Named profiles contain scientific and execution settings, and never the experiment inputs.
  const personalDepth=app.state.draft.scientific_settings['snp-call'].max_depth;
@@ -1957,8 +1976,31 @@ async function checkResultReads(app) {
  check(app.renderNew().includes('data-parameter="snp-call|other_fraction_max|draft"'),'Catalog search leaves wizard parameters visible');
  check(app.state.draft===wizard&&app.state.step===2&&!app.renderNew().includes('data-execution="dnp_block_mib|draft"'),'Returning to the wizard preserves its SNP draft and omits inapplicable DNP-only execution settings');
  const priorSnpBranches=wizard.branches.SNP;
+ wizard.scientific_settings['dnp-call'].max_depth=-1;
+ wizard.scientific_settings['snp-call'].min_base_quality=-1;
+ wizard.execution.dnp_r_workers=0;
+ wizard.scientific_settings.cpi.log_cpi_upper=-10;
+ const activeDraft=app.submittedDraft();
+ check(!('dnp-call' in activeDraft.scientific_settings)&&!('cpi' in activeDraft.scientific_settings)&&
+       !('min_base_quality' in activeDraft.scientific_settings['snp-call'])&&!('dnp_r_workers' in activeDraft.execution),
+       'Inapplicable modules, pileup options and resource fields stay out of an SNP pileup plan');
+ check(wizard.scientific_settings['dnp-call'].max_depth===-1&&wizard.execution.dnp_r_workers===0&&
+       wizard.scientific_settings.cpi.log_cpi_upper===-10,'Disabled modules retain their local drafts');
+ wizard.scientific_settings.cpi.log_cpi_upper=4;
  wizard.branches.SNP=['cpi','cpin'];
  const limitsPage=app.renderNew();
+ const coverage=value=>app.onValue({dataset:{parameter:'cpin|min_coverage|draft'},type:'text',value});
+ for(const value of ['20e','4,1.3','1,2,3','0x14','1e400','2e-500',' ']){
+  coverage(value);
+  check(app.submittedDraft().scientific_settings.cpin.min_coverage===value,
+        'Invalid numeric text reaches validation as invalid text, never an omitted value '+value);
+ }
+ coverage('2e1');check(app.submittedDraft().scientific_settings.cpin.min_coverage===20,'Complete exponents are valid');
+ coverage('');check(app.submittedDraft().scientific_settings.cpin.min_coverage===null,'A deliberate empty value is optional');
+ for(const value of ['4.1','4,1']){
+  app.onValue({dataset:{parameter:'cpin|log_cpi_upper|draft'},type:'text',value});
+  check(app.submittedDraft().scientific_settings.cpin.log_cpi_upper===4.1,'Decimal separator preserved '+value);
+ }
  for(const module of ['cpi','cpin'])for(const key of ['log_cpi_exclude_at_lower','log_cpi_include_at_upper']){
   check(limitsPage.includes('data-parameter="'+module+'|'+key+'|draft"')&&wizard.scientific_settings[module][key]===false,
         'CPI endpoint is configurable and initially inconclusive '+module+' '+key);
