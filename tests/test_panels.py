@@ -10,7 +10,7 @@ from newpat.adapters.panels import (
 )
 from newpat.errors import ValidationError
 from newpat_scientific.chromosomes import chromosome_region
-from newpat_scientific.panels import read_regional_panel, read_snp_list, require_bam_targets, write_snp_list
+from newpat_scientific.panels import read_position_panel, read_regional_panel, read_snp_list, require_bam_targets, write_snp_list
 
 
 class PanelTests(unittest.TestCase):
@@ -32,6 +32,16 @@ class PanelTests(unittest.TestCase):
                     "chr2\t20\t21\tAA\tCC",
                 ],
             )
+
+    def test_panel_positions_reject_python_digit_grouping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "panel.tsv"
+            for reader, locus in ((read_dnp_list, "chr1\t1_0\t11\tAC\tGT"),
+                                  (read_position_panel, "chr1\t10\t1_1"),
+                                  (read_snp_list, "chr\tpos\tref\talt\nchr1\t1_0\tA\tG")):
+                source.write_text(locus + "\n")
+                with self.subTest(reader=reader), self.assertRaises(ValidationError):
+                    reader(source)
 
     def test_dnp_panel_rejects_non_adjacent_positions(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

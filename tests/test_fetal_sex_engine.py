@@ -32,6 +32,18 @@ def test_fetal_sex_plan_requires_two_dnp_tables_and_one_snp_table():
         validate_plan(plan)
 
 
+@pytest.mark.parametrize("role,coordinates", [("autosomes", "chr1\t1_0\t11\tAC\tGT"), ("y", "chrY\t1_0\tC\tT")])
+def test_regional_coordinates_reject_python_numeric_separators_before_staging(tmp_path, role, coordinates):
+    request = request_at(tmp_path)
+    header = Path(request[role]).read_text().splitlines()[0]
+    source = tmp_path / "external.tsv"
+    source.write_text(f"{header}\n{coordinates}\t30\t0\t0\t30\n")
+    request[role] = str(source)
+    with pytest.raises(ValidationError, match=r"external.tsv: row 2, pos"):
+        prepare_fetal_sex(request)
+    assert not (tmp_path / "work").exists()
+
+
 def test_fetal_sex_rejects_swapped_x_and_autosomes_before_staging(tmp_path):
     request = request_at(tmp_path)
     request["autosomes"], request["x"] = request["x"], request["autosomes"]

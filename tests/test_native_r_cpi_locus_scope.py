@@ -73,6 +73,23 @@ class NativeCpiLocusScope(unittest.TestCase):
                             self.assertAlmostEqual(float(row["Log10_CPI"]), 5)
                             self.assertAlmostEqual(float(row["CPI"]), 100000)
 
+    def test_padded_maternal_chromosome_is_joined_to_the_validated_autosome(self):
+        for workflow in ("cpi", "cpin"):
+            for marker in ("SNP", "DNP"):
+                with self.subTest(workflow=workflow, marker=marker), tempfile.TemporaryDirectory() as tmp:
+                    sites = [("chr2", "0.999\t0.001", 5, 100), ("chr2", "0.99\t0.01", 5, 100)]
+                    result, out = run_case(Path(tmp), workflow, marker, sites,
+                                           count_chrom=('" chr2 "', "chr2", "chr2"))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    if workflow == "cpi":
+                        row, = table(out / "Summary_FetalFraction_CPI.csv", ",")
+                        self.assertEqual(row["N_sites_HET_child"], "2")
+                        self.assertAlmostEqual(float(row["Log10_CPI_medianFF"]), 5)
+                    else:
+                        row, = table(out / "Summary_Postnatal_CPI.txt")
+                        self.assertEqual(row["N_sites"], "2")
+                        self.assertAlmostEqual(float(row["Log10_CPI"]), 5)
+
     def test_population_aliases_preserve_autosomal_sites_and_indices(self):
         for workflow in ("cpi", "cpin"):
             for marker in ("SNP", "DNP"):

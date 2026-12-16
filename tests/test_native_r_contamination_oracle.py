@@ -12,6 +12,7 @@ import unittest
 from newpat_scientific.settings import settings_context
 
 from downstream_oracle_tables import alleles, coordinate as make_coordinate, coordinate_header, write_table
+from native_engine_helpers import execute_workflow
 from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
 from test_native_r_edge_cases import HELPERS, PAYLOAD, table
 
@@ -72,6 +73,36 @@ class ContaminationOracles(unittest.TestCase):
             else:
                 self.assertTrue(math.isclose(float(summary[column]), float(value), rel_tol=1e-12, abs_tol=1e-14),
                                 (name, column, value, summary[column]))
+
+    def test_external_count_coordinates_match_the_same_two_panel_loci(self):
+        for marker in ("SNP", "DNP"):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                panel = root / "panel.tsv"
+                sites = [make_coordinate(marker, number, f"chr{number}") for number in (1, 2)]
+                write_table(panel, coordinate_header(marker), sites)
+                header = (*coordinate_header(marker), "REF", "ALT", "N_REF", "N_ALT", "N_Other")
+                calls = [(*site, *alleles(marker), 100-alt, alt, 0) for site, alt in zip(sites, (1, 9))]
+                source = root / "control.txt"
+                write_table(source, header, calls)
+                original = source.read_bytes()
+                samples = [{"path": str(source), "name": source.name}]
+                for name, old, new in (("pad", b"chr2", b" chr2 "), ("quoted", b"chr2", b'"chr2"'),
+                                       ("position", b"\t20\t", b'\t"20"\t')):
+                    path = root / f"{name}.txt"
+                    path.write_bytes(original.replace(old, new))
+                    self.assertNotEqual(path.read_bytes(), original)
+                    samples.append({"path": str(path), "name": path.name})
+                before = {p: p.read_bytes() for p in root.iterdir()}
+                run = root / "run"
+                result = execute_workflow("contamination", run, panel=str(panel), samples=samples, marker_type=marker)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                summary = table(run / "output" / "contamination_summary.txt")
+                self.assertEqual({row["individuo"] for row in summary}, {"control", "pad", "quoted", "position"})
+                expected = {key: (n, Fraction(n, 100)) for key, n in zip(sites, (1, 9))}
+                for row in summary:
+                    self.check_sample(run / "output", row["individuo"], row, expected)
+                self.assertEqual(before, {p: p.read_bytes() for p in before})
 
     def test_exact_grid_at_and_on_both_sides_of_cutoffs(self):
         # Truth given directly in integer grid coordinates. The baseline Other

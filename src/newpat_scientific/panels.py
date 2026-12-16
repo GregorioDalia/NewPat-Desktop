@@ -9,7 +9,7 @@ from pathlib import Path
 
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.chromosomes import chromosome_region, prefix_alias
-from newpat_scientific.files import alignment_suffix, input_text, nonnegative_integer
+from newpat_scientific.files import alignment_suffix, input_text, nonnegative_integer, numeric_token
 
 
 @dataclass(frozen=True)
@@ -169,8 +169,8 @@ def read_dnp_list(path: Path, *, contigs=None, region=None, warnings=None) -> li
             if any(char in chromosome for char in (":", "|", "\0")):
                 raise ValidationError(f"DNP_list: cromosoma non rappresentabile alla riga {line_number}.")
             try:
-                pos1 = int(pos1_text)
-                pos2 = int(pos2_text)
+                pos1 = int(numeric_token(pos1_text))
+                pos2 = int(numeric_token(pos2_text))
             except ValueError as exc:
                 raise ValidationError(
                     f"DNP_list: coordinate non numeriche alla riga {line_number}."
@@ -272,7 +272,7 @@ def read_snp_list(path: Path, *, for_bed: bool = True, contigs=None, region=None
                 chromosome, position_text = coordinate.rsplit(":", 1)
             if headerless and not re.fullmatch(r"[0-9]+", position_text):
                 raise ValueError
-            position = int(position_text)
+            position = int(numeric_token(position_text))
         except ValueError as exc:
             raise ValidationError(
                 f"Lista SNP: coordinata non valida alla riga {line_number}: {coordinate}"
@@ -343,7 +343,7 @@ def read_position_panel(path: Path, marker_type: str = "DNP", *, contigs=None, r
             raise ValidationError(f"Pannello: mancano campi alla riga {number}.")
         chromosome = row[columns[0]].strip()
         try:
-            positions = [int(row[index]) for index in columns[1:]]
+            positions = [int(numeric_token(row[index])) for index in columns[1:]]
         except ValueError as exc:
             raise ValidationError(f"Pannello: coordinate non intere alla riga {number}.") from exc
         if (not chromosome or any(char.isspace() for char in chromosome) or min(positions) < 1

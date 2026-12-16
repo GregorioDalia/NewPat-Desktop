@@ -77,7 +77,7 @@ def input_text(path: Path, *, language: str = "it"):
 
 
 def table_rows(path: Path, required: set[str], context: str, *, whitespace: bool = False,
-               delimiter: str = "\t", language: str = "it"):
+               delimiter: str = "\t", language: str = "it", plain_tsv: bool = False):
     """Yield complete, uniquely named rows without retaining a whole input table."""
     with input_text(path, language=language) as handle:
         if whitespace:
@@ -97,7 +97,9 @@ def table_rows(path: Path, required: set[str], context: str, *, whitespace: bool
         first = next(rows, None)
         if first is None:
             raise ValidationError(f"Empty file: {path}" if language == "en" else f"File vuoto: {path}")
-        _, names = first
+        header_number, names = first
+        if plain_tsv:
+            _check_tsv_fields(names, path, header_number, language)
         missing = sorted(required - set(names))
         if missing:
             columns = ", ".join(missing)
@@ -107,6 +109,8 @@ def table_rows(path: Path, required: set[str], context: str, *, whitespace: bool
             raise ValidationError(f"{context}: empty or duplicate column names in {path.name}." if language == "en" else
                                   f"{context}: colonne vuote o duplicate in {path.name}.")
         for number, row in rows:
+            if plain_tsv:
+                _check_tsv_fields(row, path, number, language)
             if len(row) != len(names):
                 raise ValidationError(
                     f"{path.name}: row {number}, expected {len(names)} columns, found {len(row)}."
@@ -115,10 +119,17 @@ def table_rows(path: Path, required: set[str], context: str, *, whitespace: bool
             yield number, dict(zip(names, row, strict=True))
 
 
+def numeric_token(value: str) -> str:
+    """Exclude Python-only separators and Unicode digits before int, float or Decimal parsing."""
+    if "_" in value or not value.isascii():
+        raise ValueError
+    return value
+
+
 def nonnegative_integer(value: str, path: Path, number: int, column: str, *,
                         positive=False, language: str = "it") -> int:
     try:
-        parsed = Decimal(value)
+        parsed = Decimal(numeric_token(value))
         if (not parsed.is_finite() or not math.isfinite(float(parsed))
                 or parsed != parsed.to_integral_value() or parsed < (1 if positive else 0)):
             raise ValueError
@@ -137,6 +148,11 @@ def locus_key(row: dict, path: Path, number: int, marker_type: str | None = None
     if not chromosome or any(char.isspace() for char in chromosome):
         raise ValidationError(f"{path.name}: row {number}, invalid chromosome." if language == "en" else
                               f"{path.name}: riga {number}, cromosoma non valido.")
+    # Quotes remaining after decoding are literal data, not another layer of delimiters.
+    if chromosome.startswith(("'", '"')) or chromosome.endswith(("'", '"')):
+        raise ValidationError(f"{path.name}: row {number}, invalid quoting around the chromosome."
+                              if language == "en" else
+                              f"{path.name}: riga {number}, virgolette non valide attorno al cromosoma.")
     snp = marker_type == "SNP" or (marker_type is None and "pos" in row)
     positions = tuple(nonnegative_integer(row[name], path, number, name, positive=True, language=language)
                       for name in (("pos",) if snp else ("pos1", "pos2")))
@@ -162,7 +178,19 @@ def detect_marker_type(path: Path, *, whitespace: bool = True, language: str = "
 
 def require_count_input(path: Path, marker_type: str | None = None, *, cpi: bool = True,
                         contigs: set[str] | None = None, language: str = "it") -> list[dict]:
-    return _counts(path, cpi=cpi, marker_type=marker_type, contigs=contigs, language=language)
+    if contigs is None:
+        return _counts(path, cpi=cpi, marker_type=marker_type, language=language)
+    warnings, names = inspect_count_input(path, marker_type, cpi=cpi, language=language)
+    contigs.update(name.strip() for name in names)
+    return warnings
+
+
+def inspect_count_input(path: Path, marker_type: str | None, *, cpi: bool,
+                        language: str = "it") -> tuple[list[dict], set[str]]:
+    """Also return original names so staging detects padding before normalizing aliases."""
+    names = set()
+    warnings = _counts(path, cpi=cpi, marker_type=marker_type, contigs=names, language=language)
+    return warnings, names
 
 
 def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
@@ -182,10 +210,10 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
         required.add("total_count")
     module = "CPI" if cpi else "contamination"
     context = f"Invalid {module} input" if language == "en" else f"Input {module} non compatibile"
-    for number, row in table_rows(path, required, context, whitespace=cpi, language=language):
+    for number, row in table_rows(path, required, context, whitespace=cpi, language=language, plain_tsv=not cpi):
         key = locus_key(row, path, number, language=language)
         if contigs is not None:
-            contigs.add(key[0])
+            contigs.add(row["chr"])
         identity = (prefix_alias(key[0]), *key[1:]) if cpi else key
         if identity in seen:
             raise ValidationError(f"{path.name}: row {number}, duplicate coordinates: {key}." if language == "en" else
@@ -230,7 +258,7 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
                         "Supplied ratio_REF_ALT is missing despite REF/ALT reads; analyses use the observed counts."))
                 continue
             try:
-                ratio = float(raw)
+                ratio = float(numeric_token(raw))
                 if not math.isfinite(ratio) or not 0 <= ratio <= 1:
                     raise ValueError
             except ValueError as exc:
@@ -279,15 +307,41 @@ def _frequency_difference(ref: Decimal, alt: Decimal, path: Path, number: int, l
                                   f"{path.name}: riga {number}, impossibile rappresentare lo scarto esatto.") from exc
 
 
-def _check_frequency_fields(fields, path: Path, number: int, language: str) -> None:
-    # Both CPI scripts use unquoted TSV. Delimiters inside a decoded
+def _check_tsv_fields(fields, path: Path, number: int, language: str) -> None:
+    # Contamination and CPI frequencies use unquoted TSV. Delimiters inside a decoded
     # field would silently change row/column boundaries in read.table.
     if any(_UNSAFE_TSV_FIELD.search(field) for field in fields):
         raise ValidationError(
-            f"{path.name}: row {number}, frequency fields cannot contain tabs, line breaks or NUL."
+            f"{path.name}: row {number}, TSV fields cannot contain tabs, line breaks or NUL."
             if language == "en" else
-            f"{path.name}: riga {number}, i campi delle frequenze non possono contenere "
+            f"{path.name}: riga {number}, i campi TSV non possono contenere "
             "tabulazioni, ritorni a capo o NUL.")
+
+
+def has_tsv_quotes(source: Path) -> bool:
+    # The unquoted R readers would treat delimiters as literal text.
+    with source.open("rb") as handle:
+        return any(b'"' in chunk for chunk in iter(lambda: handle.read(128 * 1024), b""))
+
+
+def write_native_table(source: Path, target: Path, changes: dict[str, str], *, whitespace: bool = False):
+    """Reuse the validator's parser and change only chromosome spelling and field delimiters."""
+    with target.open("x", encoding="utf-8", newline="") as out:
+        # CPI count tables alone use R's whitespace separator and need quoting for embedded spaces.
+        writer = csv.writer(out, delimiter="\t", lineterminator="\n",
+                            quotechar='"' if whitespace else None,
+                            quoting=csv.QUOTE_ALL if whitespace else csv.QUOTE_NONE)
+        rows = table_rows(source, {"chr"}, "NewPat", whitespace=whitespace, plain_tsv=not whitespace)
+        header_written = False
+        for _, row in rows:
+            if not header_written:
+                writer.writerow(row.keys())
+                header_written = True
+            row["chr"] = changes.get(row["chr"], row["chr"])
+            writer.writerow(row.values())
+        if not header_written:
+            # Empty contamination tables represent a sample with no sites.
+            writer.writerow(tabular_header(source, whitespace=whitespace))
 
 
 def population_frequency_rows(path: Path, marker_type: str | None = None, *,
@@ -301,17 +355,9 @@ def population_frequency_rows(path: Path, marker_type: str | None = None, *,
                               f"{path.name}: frequenze {detected} incompatibili con {marker_type}.")
     coordinates = {"chr", "pos"} if detected == "SNP" else {"chr", "pos1", "pos2"}
     context = "Invalid population frequencies" if language == "en" else "Frequenze di popolazione non compatibili"
-    for number, row in table_rows(path, coordinates | {"Ref_f.pop", "Alt_f.pop"}, context, language=language):
-        if not seen:
-            _check_frequency_fields(row, path, 1, language)
-        _check_frequency_fields(row.values(), path, number, language)
+    for number, row in table_rows(path, coordinates | {"Ref_f.pop", "Alt_f.pop"}, context,
+                                  language=language, plain_tsv=True):
         key = locus_key(row, path, number, language=language)
-        # Quotation marks left on a chromosome after TSV decoding are
-        # literal characters, not another layer of delimiters to strip.
-        if key[0].startswith(("'", '"')) or key[0].endswith(("'", '"')):
-            raise ValidationError(f"{path.name}: row {number}, invalid quoting around the chromosome."
-                                  if language == "en" else
-                                  f"{path.name}: riga {number}, virgolette non valide attorno al cromosoma.")
         if contigs is not None:
             contigs.add(row["chr"])
         identity = (prefix_alias(key[0]), *key[1:])
@@ -325,7 +371,7 @@ def population_frequency_rows(path: Path, marker_type: str | None = None, *,
         for column in ("Ref_f.pop", "Alt_f.pop"):
             try:
                 # This decimal-comma mode is part of the native CPI interface.
-                token = row[column].replace(",", ".")
+                token = numeric_token(row[column]).replace(",", ".")
                 value = Decimal(token)
                 if not value.is_finite() or not 0 < value <= 1:
                     raise ValueError
@@ -494,8 +540,8 @@ def require_snp_pileup(path: Path, *, allow_empty: bool = False, generated: bool
                     "generato da un solo BAM con --output-QNAME senza campi extra."
                 )
             try:
-                depth = int(fields[3])
-                position = int(fields[1])
+                depth = int(numeric_token(fields[3]))
+                position = int(numeric_token(fields[1]))
                 if not fields[0] or position < 1 or depth < 0:
                     raise ValueError
             except ValueError as exc:

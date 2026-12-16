@@ -7,7 +7,7 @@ import unittest
 
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.files import (
-    require_contamination_input, require_dnp_input, require_population_frequencies,
+    require_contamination_input, require_count_input, require_dnp_input, require_population_frequencies,
     require_snp_pileup,
 )
 from newpat_scientific.panels import read_snp_list
@@ -35,6 +35,34 @@ class ScientificPreflightTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValidationError, "riga 2.*N_ALT"):
                     require_contamination_input(path)
                 self.assertEqual(path.read_bytes(), before)
+
+    def test_padded_names_return_canonical_contigs_and_never_hide_duplicate_loci(self):
+        path = self.counts('" chr1 "\t10\t11\t95\t5\t0', extra_header="\ttotal_count", extra_row="\t100")
+        original = path.read_bytes()
+        for cpi in (False, True):
+            with self.subTest(cpi=cpi):
+                path.write_bytes(original)
+                contigs = set()
+                require_count_input(path, "DNP", cpi=cpi, contigs=contigs)
+                self.assertEqual(contigs, {"chr1"})
+                path.write_bytes(original + original.splitlines(keepends=True)[1].replace(b'" chr1 "', b'chr1'))
+                with self.assertRaisesRegex(ValidationError, "coordinate duplicate"):
+                    require_count_input(path, "DNP", cpi=cpi)
+
+    def test_external_numbers_follow_native_syntax_in_both_languages(self):
+        for language, where in (("en", "row 2"), ("it", "riga 2")):
+            for field, invalid in (("pos1", "1_0"), ("pos2", "1_1"), ("N_REF", "9_5"),
+                                   ("N_ALT", "５"), ("ratio_REF_ALT", "0.9_5")):
+                with self.subTest(language=language, field=field):
+                    header = "chr pos1 pos2 REF ALT N_REF N_ALT N_Other ratio_REF_ALT".split()
+                    cells = ["chr1", "10", "11", "AA", "CC", "95", "5", "0", "0.95"]
+                    cells[header.index(field)] = invalid
+                    self.table.write_text("\t".join(header) + "\n" + "\t".join(cells) + "\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ValidationError, f"{where}.*{field}"):
+                        require_count_input(self.table, "DNP", cpi=False, language=language)
+            self.table.write_text("chr\tpos\tRef_f.pop\tAlt_f.pop\nchr1\t10\t0.99\t0.0_1\n")
+            with self.assertRaisesRegex(ValidationError, f"{where}.*Alt_f.pop"):
+                require_population_frequencies(self.table, language=language)
 
     def test_counts_zero_and_empty_rows_have_valid_no_information_semantics(self):
         require_contamination_input(self.counts("chr1\t10\t11\t0\t0\t0"))
@@ -152,10 +180,12 @@ class ScientificPreflightTests(unittest.TestCase):
                     require_contamination_input(self.table)
 
     def test_pileup_checks_later_rows_in_stream(self):
-        self.table.write_text("chr1\t10\tA\t1\t.\tI\tread1\n"
-                              "chr1\t11\tA\t-1\t.\tI\tread1\n", encoding="utf-8")
-        with self.assertRaisesRegex(ValidationError, "riga 2"):
-            require_snp_pileup(self.table)
+        for pos, depth in (("11", "-1"), ("1_1", "1"), ("11", "0_1")):
+            with self.subTest(pos=pos, depth=depth):
+                self.table.write_text("chr1\t10\tA\t1\t.\tI\tread1\n"
+                                      f"chr1\t{pos}\tA\t{depth}\t.\tI\tread1\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValidationError, "riga 2"):
+                    require_snp_pileup(self.table)
 
     def test_snp_normalization_preserves_original_and_records_exact_copy(self):
         self.table.write_text("pos\tref\talt\nchr1:10\ta\tg\n", encoding="utf-8")

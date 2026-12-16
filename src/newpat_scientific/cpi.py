@@ -11,7 +11,7 @@ from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
 from newpat_scientific.files import (
     FileIdentities,
-    require_count_input, require_file, require_population_frequencies, detect_marker_type,
+    inspect_count_input, require_file, require_population_frequencies, detect_marker_type,
     write_input_report,
 )
 from newpat_scientific.panels import read_position_panel, write_position_panel
@@ -128,8 +128,8 @@ def prepare_cpi(request: object) -> list[str]:
             raise ValidationError(f"Campione CPI inatteso o duplicato: {name}")
         source = require_file(_absolute_path(item["path"], "Output del caller"), "Output del caller")
         identities.claim_sample(source, name, "CPI")
-        count_contigs[name] = set()
-        warnings.extend(require_count_input(source, marker_type=marker, cpi=True, contigs=count_contigs[name]))
+        issues, count_contigs[name] = inspect_count_input(source, marker, cpi=True)
+        warnings.extend(issues)
         samples[name] = source
     if set(samples) != set(required_names):
         raise ValidationError("Mancano campioni richiesti dalle coppie CPI.")

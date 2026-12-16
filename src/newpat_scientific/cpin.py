@@ -10,7 +10,7 @@ from newpat_scientific.cpi_staging import CpiStaging
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.files import (
     FileIdentities,
-    detect_marker_type, require_count_input, require_file,
+    detect_marker_type, inspect_count_input, require_file,
     require_population_frequencies, write_input_report,
 )
 from newpat_scientific.panels import read_position_panel, write_position_panel
@@ -105,8 +105,8 @@ def prepare_cpin(request: object) -> list[str]:
             raise ValidationError("Nome di campione CPI postnatale inatteso o duplicato.")
         source = require_file(_absolute_path(item["path"], "Tabella di conteggi"), "Tabella di conteggi")
         identities.claim_sample(source, name, "CPI postnatale")
-        count_contigs[name] = set()
-        warnings.extend(require_count_input(source, marker_type, cpi=True, contigs=count_contigs[name]))
+        issues, count_contigs[name] = inspect_count_input(source, marker_type, cpi=True)
+        warnings.extend(issues)
         if any(warning.get("code") == "input.total_count_mismatch" for warning in warnings):
             raise ValidationError("CPI postnatale richiede total_count uguale a N_REF + N_ALT + N_Other.")
         samples[name] = source
