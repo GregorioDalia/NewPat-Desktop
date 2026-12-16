@@ -1,6 +1,6 @@
 """CLI and self-test processes share capacity across separate workspaces."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import multiprocessing
 import os
@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from newpat.cli import DockerComposeRunner
+from newpat.experiments.tracking import read_run_status
 from newpat.experiments.transport import DockerTransport, WslDockerTransport
 from newpat.paths import ProjectLayout
 from newpat.validation.self_test import self_test_runner
@@ -20,19 +21,47 @@ MEMORY_MIB = 15858
 TIMEOUT = 30
 
 
+def _simulated_engine():
+    """The two independent steps must leave the same verifiable outcome as a real run."""
+    sample = {"id": "sample_a", "kind": "bam", "path": "/inputs/sample.bam"}
+    plan = {"schema_version": 1, "samples": [sample], "steps": [
+        {"id": "dnp", "workflow": "dnp-call", "parameters": {"parallel": False},
+         "inputs": {"samples": [sample["id"]], "reference": "/inputs/ref.fa", "panel": "/inputs/dnp.tsv"}},
+        {"id": "snp_0001", "workflow": "snp-call", "parameters": {"mode": "bam"},
+         "inputs": {"sample": sample["id"], "reference": "/inputs/ref.fa", "panel": "/inputs/snp.tsv"}},
+    ]}
+    expected = [{"id": "dnp", "workflow": "dnp-call"},
+                {"id": "snp_0001", "workflow": "snp-call", "sample": sample["id"], "mode": "bam"}]
+    parameters = {"plan": plan, "expected_steps": expected, "sample_mapping": [
+        {"sample_id": sample["id"], "original_path": "sample.bam", "container_path": sample["path"]},
+    ]}
+    state = {"schema_version": 1, "interface": "workflow-plan-execution-v2", "status": "succeeded", "steps": [
+        {**expected[0], "status": "succeeded"},
+        {**expected[1], "status": "succeeded", "artifacts": {"snp-tables": [{"sample": sample["id"]}]},
+         "sample_mapping": {"sample": sample["id"], "mode": "bam", "path": sample["path"]}},
+    ]}
+    return parameters, state
+
+
 def _run_client(root, name, backend, prepared, admitted, release, repeat):
     os.environ.update(HOME=str(root), USERPROFILE=str(root), NEWPAT_BACKEND=backend)
     workspace = root / name
     layout = ProjectLayout(root / "project", workspace, workspace / "data",
                            workspace / "runs", root / "project" / "compose.yaml")
-    plan = {"steps": [{"id": "dnp", "workflow": "dnp-call"},
-                      {"id": "snp_0001", "workflow": "snp-call"}]}
+    parameters, state = _simulated_engine()
     snapshot = {"runtime": {"effective": {"cpus": CPU, "memory_mib": MEMORY_MIB}}}
 
+    @contextmanager
     def enter_run(run_name):
         directory = layout.new_run_dir("analysis", run_name)
-        return runner.record_run(directory, workflow="analysis", bundled_workflow="workflow-plan-all",
-                                 inputs=[], parameters={"plan": plan})
+        with runner.record_run(directory, workflow="analysis", bundled_workflow="workflow-plan-all",
+                               inputs=[], parameters=parameters):
+            yield
+            output = directory / "output" / "workflow"
+            output.mkdir()
+            (output / "workflow-state.json").write_text(json.dumps(state), encoding="utf-8")
+        if read_run_status(directory) != "succeeded":
+            raise AssertionError("The simulated engine outcome was not verified")
 
     def prepare():
         runner._image_id = "sha256:" + "a" * 64
