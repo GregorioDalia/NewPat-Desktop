@@ -310,37 +310,53 @@ def write_snp_list(records: list[SnpRecord], destination: Path) -> None:
             writer.writerow([row.chromosome, row.position, row.reference, row.alternative])
 
 
-def read_position_panel(path: Path, marker_type: str = "DNP", *, contigs=None, region=None, warnings=None) -> list[DnpRecord | SnpRecord]:
+def read_position_panel(path: Path, marker_type: str = "DNP", *, contigs=None, region=None, warnings=None,
+                        language: str = "it") -> list[DnpRecord | SnpRecord]:
     """Read typed coordinates, preserving optional alleles for downstream CPI."""
     if marker_type not in {"SNP", "DNP"}:
         raise ValidationError("Tipo marcatore non valido: usare SNP oppure DNP.")
-    with input_text(path) as handle:
+    with input_text(path, language=language) as handle:
         rows = [(number, next(csv.reader([line], delimiter="\t", strict=True)))
                 for number, line in enumerate(handle, 1) if line.strip()]
     if not rows:
         raise ValidationError(f"Pannello vuoto: {path}")
     if len(rows[0][1]) == 1:
-        rows = [(number, row[0].split()) for number, row in rows]
-    names = [re.sub(r"[^a-z0-9]", "", name.lower()) for name in rows[0][1]]
+        rows = [(number, row[0].split() if len(row) == 1 else row) for number, row in rows]
+    first_line, fields = rows[0]
+    names = [re.sub(r"[^a-z0-9]", "", name.lower()) for name in fields]
     if marker_type == "SNP" and (set(names) == {"pos", "ref", "alt"} or
-                                 (len(names) == 3 and ":" in rows[0][1][0])):
+                                 (len(names) == 3 and ":" in fields[0])):
         return read_snp_list(path, for_bed=False, contigs=contigs, region=region, warnings=warnings)
     coordinates = ["chr", "pos"] if marker_type == "SNP" else ["chr", "pos1", "pos2"]
+    width = len(names)
     if all(name in names for name in coordinates):
-        if any(names.count(name) != 1 for name in coordinates + [x for x in ("ref", "alt") if x in names]):
-            raise ValidationError(f"Colonne duplicate nel pannello: {path}")
+        labels = [field.strip().casefold() for field in fields]
+        if (not all(labels) or len(set(labels)) != width
+                or any(names.count(name) > 1 for name in (*coordinates, "ref", "alt"))):
+            raise ValidationError(f"{path.name}: row {first_line}, empty or duplicate panel column names."
+                                  if language == "en" else
+                                  f"{path.name}: riga {first_line}, colonne vuote o duplicate nel pannello.")
         columns = [names.index(name) for name in coordinates]
         if ("ref" in names) != ("alt" in names):
             raise ValidationError(f"Il pannello richiede entrambe le colonne REF e ALT: {path}")
         allele_columns = [names.index(name) for name in ("ref", "alt")] if "ref" in names else []
         rows = rows[1:]
     else:
-        columns = list(range(len(coordinates)))
-        allele_columns = [len(coordinates), len(coordinates) + 1] if len(rows[0][1]) == len(coordinates) + 2 else []
+        # Only a header can identify annotation columns. A headerless panel is
+        # either coordinates alone or coordinates followed by both alleles.
+        size = len(coordinates)
+        if width not in (size, size + 2):
+            raise ValidationError(f"{path.name}: row {first_line}, expected {size} or {size + 2} columns, found {width}."
+                                  if language == "en" else
+                                  f"{path.name}: riga {first_line}, attese {size} o {size + 2} colonne, trovate {width}.")
+        columns = list(range(size))
+        allele_columns = [size, size + 1] if width == size + 2 else []
     sites = _PanelSites(path, contigs, region, warnings)
     for number, row in rows:
-        if len(row) <= max(columns + allele_columns):
-            raise ValidationError(f"Pannello: mancano campi alla riga {number}.")
+        if len(row) != width:
+            raise ValidationError(f"{path.name}: row {number}, expected {width} columns, found {len(row)}."
+                                  if language == "en" else
+                                  f"{path.name}: riga {number}, attese {width} colonne, trovate {len(row)}.")
         chromosome = row[columns[0]].strip()
         try:
             positions = [int(numeric_token(row[index])) for index in columns[1:]]

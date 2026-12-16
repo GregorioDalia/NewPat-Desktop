@@ -327,7 +327,7 @@ def _families(entries, roles, refs, marker, language):
 
 
 def _check_postnatal_panel(path, marker, language):
-    records = read_position_panel(path, marker, region="autosomes")
+    records = read_position_panel(path, marker, region="autosomes", language=language)
     if any(not record.reference or not record.alternative for record in records):
         raise ValidationError("The postnatal CPI panel also requires REF and ALT alleles."
                               if language == "en" else
@@ -362,7 +362,7 @@ def _consumer_steps(inputs: _PlanInputs, branch: _Branch, analyses, caller_panel
         if selected_panel is not None:
             label = f"{marker} Contamination panel" if language == "en" else "Pannello Contamination " + marker
             target = inputs.bind(selected_panel, label, f"{prefix}-contamination-panel.tsv",
-                                 lambda path: read_position_panel(path, marker))
+                                 lambda path: read_position_panel(path, marker, language=language))
         if target is None:
             raise ValidationError(f"Le tabelle importate richiedono --{prefix}-contamination-panel.")
         selected = _contamination_samples(refs, prenatal, postnatal)
@@ -371,7 +371,7 @@ def _consumer_steps(inputs: _PlanInputs, branch: _Branch, analyses, caller_panel
                       "parameters": {"marker_type": marker}})
     if "cpi" in analyses:
         cutoff_mode, cutoffs = select_cpi_cutoffs(panel=None, cutoffs=branch.cutoffs,
-                                                 cutoff_map=None, marker_type=marker)
+                                                 cutoff_map=None, marker_type=marker, language=language)
         cutoff_label = "CPI cutoff" if language == "en" else "Cutoff CPI"
         mapped_cutoffs = [{"label": label, "path": inputs.bind(path, cutoff_label, f"{prefix}-cutoffs/{i}.tsv")}
                           for i, (label, path) in enumerate(cutoffs, 1)]

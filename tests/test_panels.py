@@ -43,6 +43,31 @@ class PanelTests(unittest.TestCase):
                 with self.subTest(reader=reader), self.assertRaises(ValidationError):
                     reader(source)
 
+    def test_position_panel_width_matches_each_declared_or_headerless_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "panel.tsv"
+            for marker, header, first, second in (
+                ("SNP", "chr\tpos", "chr1\t10", "chr2\t20"),
+                ("DNP", "chr\tpos1\tpos2", "chr1\t10\t11", "chr2\t20\t21"),
+            ):
+                extra = second.replace("chr2", "chr2\t19")
+                whitespace = header.replace("\t", " ")
+                for line, text in (
+                    (3, f"{header}\n{first}\n{extra}"),
+                    (3, f"{header}\tannotation\n{first}\tx\n{second}"),
+                    (3, f"{whitespace}\n{first}\n{extra}"),
+                    (2, f"{first}\n{extra}"),
+                    (1, extra),
+                ):
+                    source.write_text(text + "\n")
+                    for lang, word in (("en", "row"), ("it", "riga")):
+                        with self.subTest(marker=marker, text=text, lang=lang):
+                            with self.assertRaisesRegex(ValidationError, rf"panel\.tsv: {word} {line},"):
+                                read_position_panel(source, marker, language=lang)
+                source.write_text(f"{header}\tannotation\n{first}\tx\n{second}\ty\n")
+                records = read_position_panel(source, marker)
+                self.assertEqual([r.chromosome for r in records], ["chr1", "chr2"])
+
     def test_dnp_panel_rejects_non_adjacent_positions(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "DNP_list.txt"
