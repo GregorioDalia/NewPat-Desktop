@@ -99,6 +99,47 @@ def test_archived_exclusions_are_counted_once_and_details_are_scoped_to_the_resu
     assert reviewed["tables"][-1]["rows"] == [["chr1:15", "SNP", "trio_family"]]
 
 
+@pytest.mark.parametrize("module", ["cpi", "cpin"])
+def test_standalone_reports_resolve_role_prefix_before_matching_another_sample_id(tmp_path, module):
+    sample_ids = ["M01", "01"] + (["C04"] if module == "cpin" else [])
+    mapping = [{"sample_id": sid, "original_path": f"{sid}.txt"} for sid in sample_ids]
+    run = make_run(tmp_path, module, marker="SNP", mapping=mapping)
+    metadata = json.loads((run / "run.json").read_bytes())
+    metadata["parameters"].update(mother_prefix="M", father_prefix="", child_prefix="C")
+    write_json(run / "run.json", metadata)
+    parents = {"mother": {"sample": "01"}, "father": {"sample": "01"}}
+    if module == "cpi":
+        table(run / "output/Summary_FetalFraction_CPI.csv",
+              ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"], [["pair", "2", 5, 3]])
+        artifacts = {"cpi-pairs": [{"pair": "01:01", "native_pair": "pair", **parents}]}
+    else:
+        table(run / "output/Summary_Postnatal_CPI.txt",
+              ["Trio", "Marker_type", "CPI", "Log10_CPI", "N_sites", "Matching_sites",
+               "Mismatching_sites", "Mismatch_probability"], [["trio", "SNP", 100, 2, 3, 3, 0, "0.001"]])
+        artifacts = {"cpin-trios": [{"trio": "01:01:04", "native_trio": "trio",
+                                     **parents, "child": {"sample": "04"}}]}
+    validation(run, module, artifacts)
+    store = ResultsStore(tmp_path, language="en")
+    entry, = store.overview("example")["modules"][0]["entries"]
+    assert entry["family_label"] == " / ".join(f"{sid}.txt" for sid in sample_ids)
+    case, = report_cases(store, "example")
+    assert entry["family_label"] in case["label"]
+    for detailed in (False, True):
+        report = build_report(store, "example", case["id"], detailed=detailed)
+        assert [s["value"] for s in report["subjects"]] == [f"{sid} · {sid}.txt" for sid in sample_ids]
+
+
+def test_workflow_family_already_uses_full_sample_ids():
+    from newpat.desktop.result_files import index_artifacts
+
+    step = {"id": "standalone", "workflow": "cpi"}
+    pair = {"pair": "one", "native_pair": "pair", "mother": {"sample": "M"}, "father": {"sample": "F"}}
+    context = {"steps": [step], "samples": [{"id": name} for name in ("M", "MotherM", "F", "FatherF")],
+               "parameters": {}, "documents": [({"steps": [{**step, "artifacts": [pair]}]}, "output/workflow/", None)]}
+    _, (family,) = index_artifacts(context)
+    assert (family["mother"], family["father"]) == ("M", "F")
+
+
 def test_prenatal_case_has_its_own_guides_and_curve(tmp_path):
     run = make_run(tmp_path, "cpi")
     names = ["Selected", "Another"]

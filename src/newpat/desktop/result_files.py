@@ -93,12 +93,12 @@ def index_artifacts(context):
     def actual_sample(sample, role=None):
         if not isinstance(sample, str):
             return None
-        if sample in samples:
-            return sample
-        if role:
-            candidate = parameters.get(role + "_prefix", role.title()) + sample
-            if candidate in samples:
-                return candidate
+        # Standalone CPI stores suffixes, even if a different sample's full ID
+        # equals that suffix. Workflow bindings already contain complete IDs.
+        if role and standalone is not None:
+            prefix = parameters.get(role + "_prefix", role.title())
+            if isinstance(prefix, str) and prefix + sample in samples:
+                return prefix + sample
         return sample
 
     def visit(value, prefix, inherited, depth=0):
