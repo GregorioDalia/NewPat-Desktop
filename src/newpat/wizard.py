@@ -354,7 +354,9 @@ def run_wizard(
                             "n": "cpin", "f": "fetal_sex",
                         }[choice])
                         run_dir = method(**form.arguments())
-                    except KeyboardInterrupt:
+                    except KeyboardInterrupt as exc:
+                        for note in getattr(exc, "__notes__", ()):
+                            ui.message(f"Avviso: {note}", kind="warning")
                         interrupted_run = workflows.runner.last_run_dir
                         if isinstance(interrupted_run, Path) and interrupted_run != previous_run:
                             last_run = interrupted_run

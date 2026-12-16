@@ -590,8 +590,10 @@ def main(argv: list[str] | None = None) -> int:
     except (NewPatError, OSError) as exc:
         print(f"Errore: {exc}", file=sys.stderr)
         return 2
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as exc:
         print("\nEsecuzione interrotta.", file=sys.stderr)
+        for note in getattr(exc, "__notes__", ()):
+            print(f"Avviso: {note}", file=sys.stderr)
         return 130
     finally:
         activity.close()

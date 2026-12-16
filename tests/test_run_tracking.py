@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -191,6 +191,106 @@ class RunTrackingTests(unittest.TestCase):
                 raise KeyboardInterrupt()
         self.assertEqual(self.record("interrupted")["status"], "interrupted")
         self.assertIsNone(self.runner._record)
+
+    def test_cli_interrupt_preserves_cause_and_reports_save_failures(self):
+        from newpat.cli import main
+        from newpat.experiments.tracking import RunRecord
+
+        bam, reference, panel = self.bam_inputs()
+        original_save = RunRecord.save
+        original_write = self.runner._write
+        for failure in ("log", "command", "transient", "persistent"):
+            with self.subTest(failure=failure):
+                process = MagicMock()
+                process.stdout.__iter__.side_effect = KeyboardInterrupt()
+                process.poll.return_value = 130
+                stderr = io.StringIO()
+                errors = []
+
+                def save(record):
+                    final = bool(record.data["finished_at"])
+                    commands = record.data["commands"]
+                    command_finished = commands and commands[-1]["finished_at"]
+                    if ((failure == "command" and command_finished and not final)
+                            or (failure == "transient" and final and not errors)
+                            or (failure == "persistent" and final)):
+                        errors.append("run.json")
+                        raise OSError(5, "Input/output error")
+                    original_save(record)
+
+                def write(text, **kw):
+                    if failure == "log" and text.startswith("Annullamento richiesto"):
+                        errors.append("execution.log")
+                        raise OSError(5, "Input/output error")
+                    original_write(text, **kw)
+
+                with (redirect_stderr(stderr), redirect_stdout(self.output),
+                      patch("newpat.cli.ProjectLayout.discover", return_value=self.layout),
+                      patch("newpat.cli.activity_session", return_value=nullcontext()),
+                      patch("newpat.cli.DockerComposeRunner", return_value=self.runner),
+                      patch.object(self.runner, "_describe_bundled_engine"),
+                      patch.object(self.runner, "_write", side_effect=write),
+                      patch.object(RunRecord, "save", save),
+                      patch("newpat.experiments.runner.subprocess.Popen", return_value=process)):
+                    code = main(["snp-call", "--bam", str(bam), "--reference", str(reference),
+                                 "--panel", str(panel), "--run-name", failure])
+                self.assertEqual(code, 130, stderr.getvalue())
+                self.assertTrue(errors)
+                record = self.record(failure)
+                command, = record["commands"]
+                self.assertEqual(command["status"], "interrupted")
+                if failure == "command":
+                    self.assertIn("run.json", command["persistence_error"])
+                else:
+                    self.assertIn(errors[0], stderr.getvalue())
+                if failure == "persistent":
+                    self.assertEqual(len(errors), 2)
+                    self.assertIn("Input/output error", stderr.getvalue())
+                else:
+                    self.assertEqual(record["status"], "interrupted")
+                    self.assertEqual(record["error"]["type"], "KeyboardInterrupt")
+
+    def test_peer_stop_requires_confirmed_live_command_ownership_not_exit_code(self):
+        from newpat.experiments.recovery import ownership_labels
+
+        for mode in ("none", "live", "finished", "unconfirmed", "other-run"):
+            with self.subTest(mode=mode):
+                name = "peer-" + mode
+                run = self.layout.new_run_dir("test", name)
+                peer = DockerComposeRunner(self.layout, transport=DockerTransport())
+                process = MagicMock()
+                process.poll.return_value = 143
+
+                def finish():
+                    if mode != "none":
+                        data = self.record(name)
+                        target = data["commands"][0]["container_name"]
+                        observed = {"id": "c" * 64, "name": "/" + target, "image": data["runtime"]["image_id"],
+                                    "state": "exited" if mode == "finished" else "running",
+                                    "labels": ownership_labels(run, data["run_id"])}
+                        cleanup = {"status": "not_confirmed" if mode == "unconfirmed" else "removed"}
+                        with patch("newpat.experiments.recovery._inspect", return_value=observed), \
+                                patch.object(peer, "_stop_container", return_value=cleanup):
+                            peer.reconcile_run(run, stop=True)
+                        if mode == "other-run":
+                            journal = run / "recovery.json"
+                            content = json.loads(journal.read_bytes())
+                            content["observations"][0]["run_id"] = "d" * 32
+                            journal.write_text(json.dumps(content))
+                    return 143
+
+                process.wait.side_effect = finish
+                interrupted = mode == "live"
+                with redirect_stdout(self.output), patch(
+                    "newpat.experiments.runner.subprocess.Popen", return_value=process
+                ), self.assertRaises(KeyboardInterrupt if interrupted else RuntimeExecutionError):
+                    with self.runner.record_run(run, workflow="test", inputs=[], parameters={}):
+                        self.runner.run(["Rscript", "test.R"])
+                data = self.record(name)
+                stage, = data["commands"]
+                self.assertEqual(data["status"], "interrupted" if interrupted else "failed")
+                self.assertEqual(stage["status"], data["status"])
+                self.assertEqual(stage["returncode"], 143)
 
     def test_interrupt_stops_named_container_even_if_client_already_exited(self):
         self.inspection.side_effect = lambda *_: {"availability": "available", "owned": True,

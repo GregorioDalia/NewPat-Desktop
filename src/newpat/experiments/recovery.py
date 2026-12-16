@@ -12,12 +12,14 @@ import re
 import stat
 import subprocess
 import tempfile
+import time
 from typing import Any
 
 from newpat.errors import RuntimeExecutionError, ValidationError
 from newpat.experiments.engine_contract import PLAN_WORKFLOWS
 from newpat.preferences import settings_file_lock
 from newpat.processes import background_process_options
+from newpat.resources import ResourceLockBusy, resource_file_lock
 from newpat.experiments.tracking import read_run_metadata, read_run_status, utc_now
 
 
@@ -207,12 +209,53 @@ def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop:
         raise ValidationError(f"{exc} arresto non eseguito.") from exc
     workflow = record.get("bundled_workflow")
     graceful = isinstance(workflow, str) and workflow in PLAN_WORKFLOWS
-    for item in recoverable:
-        # A GUI worker can still be finalizing this run. Keep its runner state
-        # untouched and use the immutable ID verified above, never a reusable name.
-        item["cleanup"] = runner._stop_container(item["container_id"], graceful_stop=graceful)
-    _append_observation(destination, report)
+    # Multiple clients may stop concurrently. Hold a shared lease until the
+    # journal is durable, so a nonzero exit cannot outrun its stop evidence.
+    with resource_file_lock(run_dir / "recovery-stop.lock", exclusive=False):
+        report["run_id"] = record["run_id"]
+        for item in recoverable:
+            # Use the verified immutable ID, never a reusable name.
+            item["cleanup"] = runner._stop_container(item["container_id"], graceful_stop=graceful)
+        _append_observation(destination, report)
     return report
+
+
+def command_stopped_by_user(run_dir: Path, run_id: str, stage: dict) -> bool:
+    """Only credit confirmed stops of this live command, never an exit code alone."""
+    guard = run_dir / "recovery-stop.lock"
+    expected_id = stage["container_diagnostics"].get("container_id")
+    try:
+        if not guard.is_file():
+            return False
+        # The stop, removal and journal lock have separate 20, 15 and 5 s bounds.
+        deadline = time.monotonic() + 41
+        while True:
+            try:
+                with resource_file_lock(guard, exclusive=True):
+                    history = _recovery_history(run_dir / "recovery.json")
+                break
+            except ResourceLockBusy:
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.05)
+    except (OSError, ValidationError):
+        return False
+
+    for report in reversed(history):
+        items = report.get("containers")
+        if (report.get("run_id") != run_id or report.get("backend_matches") is not True
+                or report.get("stop_requested") is not True or not isinstance(items, list)):
+            continue
+        for item in items:
+            if (isinstance(item, dict) and item.get("owned") is True
+                    and item.get("container_name") == stage["container_name"]
+                    and isinstance(item.get("container_id"), str) and CONTAINER_ID.fullmatch(item["container_id"])
+                    and (not expected_id or expected_id == item["container_id"])
+                    and isinstance(item.get("state"), str) and item["state"] in LIVE_STATES
+                    and isinstance(item.get("cleanup"), dict)
+                    and item["cleanup"].get("status") in ("removed", "stopped")):
+                return True
+    return False
 
 
 def _append_observation(destination: Path, report: dict) -> None:

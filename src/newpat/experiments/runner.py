@@ -29,7 +29,7 @@ from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.performance import ContainerPerformanceObserver
 from newpat.experiments.progress import ProgressObserver, ProgressRenderer, ProgressSnapshot
 from newpat.experiments.recovery import (
-    incomplete_runs, ownership_labels, reconcile_run, reports_missing_container,
+    command_stopped_by_user, incomplete_runs, ownership_labels, reconcile_run, reports_missing_container,
 )
 from newpat.experiments.tracking import (
     RunOutcome, RunRecord, file_evidence, project_evidence, utc_now, verify_input_evidence,
@@ -194,6 +194,17 @@ class DockerComposeRunner:
             record.data["report_error"] = {"type": type(exc).__name__, "message": str(exc)}
             self._final_message(record, "Resoconto leggibile non creato. "
                                 "Risultati e run.json restano disponibili.\n")
+
+    def _save_terminal_record(self, record: RunRecord, error: BaseException | None) -> None:
+        try:
+            record.save()
+        except OSError:
+            if not isinstance(error, KeyboardInterrupt):
+                raise
+            # A transient I/O failure during cancellation must not leave the
+            # final run marked as running. Never retry the command itself.
+            record.save()
+            error.add_note("Stato finale salvato in run.json al secondo tentativo.")
 
     def _save_report_metadata(self, record: RunRecord) -> None:
         try:
@@ -687,7 +698,7 @@ class DockerComposeRunner:
                     with _finish_cleanup():
                         record.data["finished_at"] = utc_now()
                         try:
-                            record.save()
+                            self._save_terminal_record(record, execution_error)
                         except OSError as save_error:
                             persistence_error = f"run.json: {save_error}"
                             if execution_error is None:
@@ -869,6 +880,9 @@ class DockerComposeRunner:
                 )
             if stage["returncode"]:
                 diagnosis = stage["container_diagnostics"]["diagnosis"]
+                if (self._record is not None and diagnosis["kind"] != "oom_confirmed"
+                        and command_stopped_by_user(self._record.run_dir, self._record.data["run_id"], stage)):
+                    raise KeyboardInterrupt("Analisi annullata dall’utente.")
                 message = f"Il comando di esecuzione è terminato con codice {stage['returncode']}. {diagnosis['message']}"
                 if diagnosis["kind"] == "lima_vm_stopped":
                     raise RuntimeInterruptedError(message, code=diagnosis["kind"])
@@ -880,9 +894,10 @@ class DockerComposeRunner:
         except BaseException as exc:
             interrupted = isinstance(exc, (KeyboardInterrupt, SystemExit))
             with _finish_cleanup():
-                if interrupted:
-                    self._write("Annullamento richiesto. Attendere l'arresto del calcolo e il salvataggio dei log.\n")
                 stage["status"] = "interrupted" if interrupted or isinstance(exc, RuntimeInterruptedError) else "failed"
+                if interrupted:
+                    self._final_message(self._record, "Annullamento richiesto. Attendere l'arresto del calcolo "
+                                        "e il salvataggio dei log.\n")
                 if process is not None:
                     stage["returncode"] = process.poll()
             raise
@@ -905,12 +920,22 @@ class DockerComposeRunner:
                             stage["performance_diagnostics"] = {
                                 "enabled": True, "status": "partial", "reason": type(exc).__name__,
                             }
-                            self._write("Diagnostica prestazioni incompleta; consultare i file gia salvati.\n")
+                            self._final_message(self._record, "Diagnostica prestazioni incompleta. "
+                                                "Consultare i file gia salvati.\n")
                     if process is not None:
                         self._cleanup_command(process, stage, expected_labels, interrupted, oom_evidence)
                     stage["finished_at"] = utc_now()
                     if self._record:
-                        self._record.save()
+                        try:
+                            self._record.save()
+                        except OSError as exc:
+                            if stage["status"] not in ("interrupted", "failed"):
+                                raise
+                            # record_run will try the complete record again. The
+                            # cleanup write must not mask the command's cause.
+                            stage["persistence_error"] = f"run.json: {exc}"
+                            self._final_message(self._record, "Stato del comando non salvato. "
+                                                "Nuovo tentativo con il salvataggio finale di run.json.\n")
                 finally:
                     if progress_observer is not None:
                         try:
@@ -1016,8 +1041,8 @@ class DockerComposeRunner:
         if graceful is not None:
             cleanup["graceful_stop"] = graceful
         if cleanup["status"] == "not_confirmed":
-            self._write(
-                f"Arresto del container {container_name} non confermato; "
+            self._final_message(
+                self._record, f"Arresto del container {container_name} non confermato; "
                 "verificarne lo stato nel runtime NewPat.\n"
             )
         return cleanup
