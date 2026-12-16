@@ -222,6 +222,8 @@ Interactive charts and HTML export are available only for prenatal CPI. If a his
 
 The fastest way to see reads is to start with a covered site. In a result table with coordinates and available BAM and FASTA inputs, choose **View in IGV**. To open your own files, use **IGV viewer** and select the reference genome and its tracks. The information button beside the viewer title opens the official introduction in your system browser. Your local tracks stay in the NewPat window. [About IGV](https://igv.org/doc/webapp/)
 
+When you open an alignment from a result, NewPat checks the recorded sample and path, file identity, size and timestamps. It checks the SHA-256 digest when the experiment recorded one. For large inputs recorded without a digest this is a metadata check only. If the alignment has changed or an older experiment lacks the necessary identity records, restore the original or choose a track manually in IGV. Choosing a replacement manually clears the archived sample label.
+
 | Input | Matching index |
 | --- | --- |
 | Reference FASTA (`.fa` or `.fasta`) | Its `.fai`. The reference picker verifies or prepares both `.fai` and `.gzi` for BGZF. |

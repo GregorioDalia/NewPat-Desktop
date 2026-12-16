@@ -360,3 +360,47 @@ def test_archived_bgzf_rejects_valid_but_replaced_gzi(local_igv, tmp_path):
     gzi.write_bytes(struct.pack("<QQQ", 1, len(first), plain.stat().st_size))
     with pytest.raises(ValidationError, match="differisce"):
         local_igv.prepare({"reference": selection})
+
+
+@pytest.mark.parametrize("hashed", [True, False])
+def test_archive_track_binding_survives_reload_and_rejects_replaced_alignment(tmp_path, hashed):
+    from newpat.desktop.results import ResultsStore
+    from newpat.experiments.tracking import file_evidence
+    from test_gui_results import make_run, write_json
+
+    fasta, bam = _reference(tmp_path), _bam(tmp_path)
+    run = make_run(tmp_path, "dnp-call", mapping=[{"sample_id": "Mother", "original_path": str(bam)}])
+    meta = json.loads((run / "run.json").read_text())
+    evidence = file_evidence(bam)
+    if not hashed:
+        evidence["sha256"] = None
+    write_json(run / "run.json", {**meta, "inputs": [evidence]})
+    sample = {"id": "Mother", "kind": "bam", "path": str(bam)}
+    write_json(run / "gui.json", {"schema_version": 1, "draft": {"reference": str(fasta), "samples": [sample]}})
+    store = ResultsStore(tmp_path)
+    ref, tracks = store.igv_sources("example", pin_tracks=True)
+    registered = []
+
+    def register(path):
+        registered.append(path)
+        return {"url": f"http://127.0.0.1/resources/{len(registered)}"}
+
+    igv = LocalIGV(register, language="en")
+    selection = {"reference": ref, "tracks": tracks}
+    loaded = igv.prepare(selection)["sources"]
+    assert loaded["tracks"][0]["archive_input"] == tracks[0]["archive_input"]
+    assert bam in registered
+    registered.clear()
+    if hashed:
+        # A digest mismatch alone must fail, even with matching stat fields.
+        with pytest.raises(ValidationError, match="original alignment"):
+            igv.prepare({**selection, "tracks": [{**tracks[0], "archive_input": {
+                **tracks[0]["archive_input"], "sha256": "0" * 64}}]})
+    replacement = _bam(tmp_path, name="other", chromosome="X")
+    replacement.replace(bam)
+    for params in (selection, loaded, {**selection, "tracks": [{**tracks[0], "archive_input": {}}]}):
+        with pytest.raises(ValidationError, match="original alignment"):
+            igv.prepare(params)
+    assert bam not in registered
+    manual = igv.prepare({"reference": ref, "tracks": [{"path": str(bam)}]})
+    assert manual["tracks"][0]["name"] == bam.name

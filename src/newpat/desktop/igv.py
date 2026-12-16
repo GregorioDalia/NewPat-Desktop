@@ -222,6 +222,20 @@ class LocalIGV:
                       f"Panel chromosome {name} is missing from BAM {path.name}. Check the reference and the panel.")
         return len(references)
 
+    def _verify_archive_track(self, item, path, guard, identity):
+        """Check the selected run against the open alignment, before indexing or publishing its URL."""
+        binding = item.get("archive_input")
+        valid = (isinstance(binding, dict) and binding.get("path") == str(path)
+                 and binding.get("identity") == {k: str(v) for k, v in identity.items()})
+        if valid and binding.get("sha256") is not None:
+            valid = hashlib.file_digest(guard, "sha256").hexdigest() == binding["sha256"]
+            guard.seek(0)
+        if not valid:
+            self.fail(f"Impossibile confermare che {path.name} sia l’allineamento originale. "
+                      "Ripristina il file o seleziona manualmente una traccia in IGV.",
+                      f"Cannot verify {path.name} as the original alignment. "
+                      "Restore the original file or select a track manually in IGV.")
+
     def prepare(self, params, *, reference_cache=None, require_locus=False):
         reference = params.get("reference", {})
         if not isinstance(reference, dict):
@@ -298,7 +312,13 @@ class LocalIGV:
                               f"{fmt.upper()} tracks use a {names} index. FAI belongs to the FASTA reference.")
                 with path.open("rb") as guard:
                     handle_identity = input_stat_snapshot(os.fstat(guard.fileno()))
-                    identity = input_stat_snapshot(path.stat())
+                    current = path.stat()
+                    identity = input_stat_snapshot(current)
+                    if "archive_input" in item:
+                        if not os.path.samestat(os.fstat(guard.fileno()), current):
+                            self.fail("L’allineamento è cambiato durante l’apertura.",
+                                      "The alignment changed while opening it.")
+                        self._verify_archive_track(item, path, guard, identity)
                     if fmt == "bam":
                         self.check_bam_reference(path, fasta, fai, lengths, targets=required_contigs,
                                                  exact_names=build in ("grch37", "grch38"))
@@ -315,7 +335,10 @@ class LocalIGV:
                 prepared.append(track)
                 # A session stores original paths. Private resource paths and
                 # unrelated source sidecars must never be restored as trusted indexes.
-                sources["tracks"].append({"name": track["name"], "path": str(path), "format": fmt, "index": ""})
+                source = {"name": track["name"], "path": str(path), "format": fmt, "index": ""}
+                if "archive_input" in item:
+                    source["archive_input"] = item["archive_input"]
+                sources["tracks"].append(source)
                 continue
             index = item.get("index")
             suffixes = ((".tbi", ".csi") if path.name.lower().endswith((".gz", ".bgz"))

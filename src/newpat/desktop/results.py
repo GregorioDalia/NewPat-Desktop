@@ -848,9 +848,30 @@ class ResultsStore:
                   and isinstance(row.get("path"), str) and row["path"]]
         return reference if isinstance(reference, str) else None, tracks
 
-    def igv_sources(self, run_id):
+    def igv_sources(self, run_id, *, pin_tracks=False):
         context = self._context(run_id)
         fasta, tracks = self._igv_sources(context)
+        if pin_tracks and tracks:
+            metadata = context["metadata"]
+            _, failure = check_receipt(self.receipts, context["run"], metadata)
+            if failure:
+                raise ValidationError(translation((
+                    "Impossibile verificare gli input dell’esperimento. Seleziona i file manualmente in IGV.",
+                    "The experiment inputs cannot be verified. Select the files manually in IGV.",
+                ), self.language))
+            inputs = metadata.get("inputs")
+            evidence = {r["path"]: r for r in inputs if isinstance(r, dict)
+                        and isinstance(r.get("path"), str)} if isinstance(inputs, list) else {}
+            samples = {(s["biological_id"], s["path"]) for s in context["samples"]}
+            for track in tracks:
+                path = track["path"]
+                row = evidence.get(path) if (track["name"], path) in samples else None
+                # Preserve nanosecond stamps and filesystem IDs through the JS
+                # number boundary. An empty binding must never mean a manual file.
+                track["archive_input"] = {
+                    "path": path, "sha256": row.get("sha256"),
+                    "identity": {k: str(row.get(k)) for k in ("size_bytes", "mtime_ns", "ctime_ns", "device", "inode")},
+                } if row else {}
         reference = {"fasta": fasta, "index": ""}
         draft = context["gui"].get("draft")
         recorded = draft.get("reference_genome") if isinstance(draft, dict) else None

@@ -529,7 +529,7 @@ class GuiService:
 
     def run_igv(self, run_id: str, locus: str | None = None, *, run_token: str | None = None) -> dict:
         """Select recorded reference/BAM sources, preserving every original file."""
-        reference, tracks = self._results(run_id, run_token).igv_sources(run_id)
+        reference, tracks = self._results(run_id, run_token).igv_sources(run_id, pin_tracks=True)
         english = self.ui_get()["language"] == "en"
         if not reference.get("fasta") or not tracks:
             raise ValidationError("This experiment has no recorded FASTA reference and BAM inputs. Select the files in IGV."

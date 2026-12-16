@@ -381,7 +381,11 @@ class GuiPlanTests(GuiFixture):
             dnp_analyses=["contamination"], dnp_contamination_panel=self.dnp_panel, run_name="cli-igv")
         service = self.service()
         self.assertTrue(service.call("runs.get", {"run_id": run.name})["has_igv_inputs"])
-        self.assertEqual(service.call("run.igv", {"run_id": run.name}), {
+        selection = service.call("run.igv", {"run_id": run.name})
+        binding = selection["tracks"][0].pop("archive_input")
+        self.assertEqual(binding["sha256"], hashlib.sha256(bam.read_bytes()).hexdigest())
+        self.assertEqual(binding["identity"]["mtime_ns"], str(bam.stat().st_mtime_ns))
+        self.assertEqual(selection, {
             "reference": {"fasta": str(self.reference), "index": "",
                           "fasta_sha256": hashlib.sha256(self.reference.read_bytes()).hexdigest(),
                           "index_sha256": hashlib.sha256(Path(str(self.reference) + ".fai").read_bytes()).hexdigest()},
