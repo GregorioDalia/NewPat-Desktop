@@ -108,8 +108,9 @@ newpat_write_settings <- function(workflow, values, out_dir) {
 # Read NEWPAT marker tables while retaining base R's numeric NA handling.
 # Callers pin the chromosome column to character. With that class read.table
 # represents the token "NA" as NA_character_, and an empty field as "".
-newpat_read_marker_table <- function(..., chromosome_column="chr") {
-  x <- read.table(..., tryLogical=FALSE)
+# Python validates # as literal data, including at the start of an ID field.
+newpat_read_marker_table <- function(..., chromosome_column="chr", comment.char="") {
+  x <- read.table(..., comment.char=comment.char, tryLogical=FALSE)
   if (chromosome_column %in% names(x)) {
     chromosome <- x[[chromosome_column]]
     chromosome[is.na(chromosome)] <- "NA"

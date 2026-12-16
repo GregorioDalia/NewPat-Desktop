@@ -15,7 +15,7 @@ from test_native_r_edge_cases import table
 X_NAMES = ("X", "chrX", "CHRX", "NC_000023.10", "NC_000023.11", "CM000685.1", "CM000685.2")
 
 
-def run_case(root, workflow, marker, sites, *, explicit=False, hom=False, count_chrom=None):
+def run_case(root, workflow, marker, sites, *, explicit=False, hom=False, count_chrom=None, maternal_ids=None):
     coord = "chr\tpos" if marker == "SNP" else "chr\tpos1\tpos2"
     alleles = "A\tT" if marker == "SNP" else "AA\tTC"
     population = root / "freq.tsv"
@@ -38,6 +38,9 @@ def run_case(root, workflow, marker, sites, *, explicit=False, hom=False, count_
                     key = chrom + "\t" + key.split("\t", 1)[1]
                 alt = (mother_alt, father_alt, 50)[role]
                 out.write(f"{key}\t{alleles}\t{100-alt}\t{alt}\t0\t100\n")
+        if role == 0 and maternal_ids is not None:
+            rows = zip(("ID", *maternal_ids), path.read_text().splitlines(), strict=True)
+            path.write_text("".join(f"{tag}\t{row}\n" for tag, row in rows))
         samples.append({"name": path.name, "path": str(path)})
     options = (dict(pairs="M:F", cutoff_mode="panel" if explicit else "all",
                     cutoffs=[{"label": "", "path": str(panel)}] if explicit else [],
@@ -72,6 +75,27 @@ class NativeCpiLocusScope(unittest.TestCase):
                             self.assertEqual(row["N_sites"], "2")
                             self.assertAlmostEqual(float(row["Log10_CPI"]), 5)
                             self.assertAlmostEqual(float(row["CPI"]), 100000)
+
+    def test_maternal_id_starting_with_hash_does_not_hide_a_reviewed_site(self):
+        from newpat_scientific.locus_review import review_page
+
+        sites = [("chr1", "0.999\t0.001", 5, 100), ("chr2", "0.99\t0.01", 5, 100)]
+        for workflow in ("cpi", "cpin"):
+            for marker in ("SNP", "DNP"):
+                with self.subTest(workflow=workflow, marker=marker), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    result, out = run_case(root, workflow, marker, sites, maternal_ids=("row1", "#2"))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    reviewed = review_page(root / "MotherM.txt", marker)
+                    self.assertEqual(reviewed["total"], 2)
+                    if workflow == "cpi":
+                        row, = table(out / "Summary_FetalFraction_CPI.csv", ",")
+                        count, log_index = row["N_sites_HET_child"], row["Log10_CPI_medianFF"]
+                    else:
+                        row, = table(out / "Summary_Postnatal_CPI.txt")
+                        count, log_index = row["N_sites"], row["Log10_CPI"]
+                    self.assertEqual(int(count), reviewed["total"])
+                    self.assertAlmostEqual(float(log_index), 5)
 
     def test_padded_maternal_chromosome_is_joined_to_the_validated_autosome(self):
         for workflow in ("cpi", "cpin"):
