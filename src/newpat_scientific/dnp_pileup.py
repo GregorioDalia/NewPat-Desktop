@@ -8,6 +8,7 @@ private target BAM and index pairs. Scientific filters apply in mpileup.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import math
@@ -29,12 +30,16 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from newpat_scientific import progress
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.scratch import prepare_alignment_index, verify_reference_md5
+from newpat_scientific.scratch import existing_alignment_index, prepare_alignment_index, verify_reference_md5
 from newpat_scientific.files import alignment_index_suffixes, cram_reference_options, input_text, require_sidecar
 from newpat_scientific.panels import read_bam_dictionary, reference_lengths, require_bam_targets, require_reference_windows
 from newpat_scientific.settings import samtools_options, settings_from_environment
 
 MPILEUP_OPTIONS = ["--output-QNAME", "--no-output-ins", "--no-output-del", "--no-output-ends"]
+
+# A second samtools launch and a temporary selection rarely pay for tiny inputs.
+_SCAN_MIN_BYTES = 16 * 1024**2
+_SCAN_MAX_TARGET_BYTES = 64 * 1024**2
 
 
 class PileupError(RuntimeError):
@@ -387,8 +392,11 @@ def _validated_targets(bams, samples, bed, reference, staging, samtools, cancell
         verify_reference_md5(bam, md5s, reference, staging, lambda command: _tracked_execute(
             command, subprocess.DEVNULL, cancellation, document, {"stage": "reference-md5"}), samtools=samtools,
             cancelled=lambda: cancellation.signum is not None)
-    # Every alignment now has the same ordered sequence lengths.
-    for bam, sample in zip(bams, samples, strict=True):
+
+    # Keep index creation after the complete preflight. Use at most two of
+    # the admitted sample workers, without extra compression threads.
+    def prepare(bam, sample):
+        cancellation.check()
         try:
             index = prepare_alignment_index(bam, alignment_lengths, lambda command: _tracked_execute(
                 command, subprocess.DEVNULL, cancellation, document,
@@ -399,6 +407,19 @@ def _validated_targets(bams, samples, bed, reference, staging, samtools, cancell
                               f"Verificare integrità e ordinamento per coordinate. {exc}") from exc
         if index:
             sample["alignment_index"] = index
+
+    parallel = document.get("parallel")
+    if (parallel and parallel["workers"] >= 2 and os.name == "posix" and os.getenv("NEWPAT_INPUT_INDEX_DIR")
+            and all(bam.suffix.lower() == ".bam" for bam in bams)
+            and sum(sample["input_bytes"] >= _SCAN_MIN_BYTES for sample in samples) >= 2):
+        document["index_worker_limit"] = 2
+        # Submit one pair at a time so an error never starts the next pair.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for start in range(0, len(bams), 2):
+                list(pool.map(prepare, bams[start:start + 2], samples[start:start + 2]))
+    else:
+        for bam, sample in zip(bams, samples, strict=True):
+            prepare(bam, sample)
     return windows, lengths, targets, dictionary, all_coordinate_sorted
 
 
@@ -406,11 +427,12 @@ def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation,
     windows, lengths, targets, dictionary, all_coordinate_sorted = _validated_targets(
         bams, samples, bed, reference, staging, samtools, cancellation, document)
     parallel = document.get("parallel")
-    if parallel is None:
-        return [], "single-worker", {}, windows
-    parallel["planned_workers"] = min(parallel["workers"], len(targets))
+    if parallel is not None:
+        parallel["planned_workers"] = min(parallel["workers"], len(targets))
     if not all_coordinate_sorted:
         return [], "non-coordinate-header", {}, windows
+    if parallel is None:
+        return [], "single-worker", {}, windows
     selected = [name for name, _ in dictionary if name in targets]
     # ':' and region metacharacters can change -r interpretation. Exotic but
     # valid BAM names still work through the unpartitioned fallback.
@@ -540,12 +562,66 @@ def _parallel_chromosomes(contigs, command, staging, output, cancellation, docum
         path.unlink()
 
 
-def target_scan_command(samtools, bam, bed, target, reference, *, index=None):
+def target_scan_command(samtools, bam, bed, target, reference, *, index=None, write_index=True):
     """Select overlapping records in alignment order, using only an engine-built index."""
     access = ["-M", "-X"] if index else []
     inputs = [str(bam), index["path"]] if index else [str(bam)]
+    output_index = ["--write-index"] if write_index else []
     return [samtools, "view", "--no-PG", *cram_reference_options(bam, reference), *access,
-            "-b", "-L", str(bed), "--write-index", "-o", str(target), *inputs]
+            "-b", "-L", str(bed), *output_index, "-o", str(target), *inputs]
+
+
+def can_select_for_scan(bam, index):
+    """Only accelerate full scans with an engine-owned BAM index and a disk guard."""
+    return bool(index and bam.suffix.lower() == ".bam" and bam.stat().st_size >= _SCAN_MIN_BYTES
+                and sys.platform == "linux" and shutil.which("prlimit"))
+
+
+def _selection_limit(bam):
+    return min(_SCAN_MAX_TARGET_BYTES, bam.stat().st_size // 8)
+
+
+def select_for_scan(bam, index, bed, target, samtools, cancellation, document, sample_id):
+    """Keep the original alignment order and visit a read spanning several windows once.
+
+    No chromosome split and no index of the selected file. Bound this optional
+    copy even when a small panel happens to contain most of the reads.
+    """
+    limit = _selection_limit(bam)
+    record = {"stage": "scan-targets", "sample_id": sample_id, "selection_limit_bytes": limit}
+    with existing_alignment_index(bam) as private:
+        if private is None or str(private) != index["path"]:
+            raise ValidationError(f"{bam.name}: indice privato non più valido.")
+        guard = ["prlimit", f"--fsize={limit}", "--core=0", "--"]
+        command = target_scan_command(samtools, bam, bed, target, None, index=index, write_index=False)
+        _tracked_execute([*guard, *command], subprocess.DEVNULL, cancellation, document, record)
+    size = target.stat().st_size
+    if not 0 < size < limit:
+        raise PileupError(f"Unusable target selection for {bam.name}")
+    return size
+
+
+def _scan_inputs(bams, samples, bed, staging, samtools, cancellation, document):
+    """Use one access strategy for the batch, including on projection failure."""
+    if not all(can_select_for_scan(bam, sample.get("alignment_index"))
+               for bam, sample in zip(bams, samples, strict=True)):
+        return bams, "sequential-scan"
+    selected = []
+    try:
+        for number, (bam, sample) in enumerate(zip(bams, samples, strict=True), 1):
+            target = staging / f"scan-{number:04d}.bam"
+            selected.append(target)
+            with progress.phase("dnp-target-selection", workflow="dnp-call", sample_ids=[sample["sample_id"]]):
+                size = select_for_scan(bam, sample["alignment_index"], bed, target, samtools,
+                                       cancellation, document, sample["sample_id"])
+            sample.update(selected_bytes=size, staged_bytes=size)
+    except (OSError, PileupError) as exc:
+        cancellation.check()
+        document["selection_fallback"] = str(exc)
+        for path in selected:
+            path.unlink(missing_ok=True)
+        return bams, "sequential-scan"
+    return selected, "private-target-scan"
 
 
 def _stage_target_bam(bam, bed, target, samtools, cancellation, document, record, *, reference, metadata=None, index=None):
@@ -620,6 +696,8 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
     parallel = document.get("parallel")
     inputs = bams
     access = "sequential-scan"
+    if not contigs and reason in {"single-worker", "single-chromosome"}:
+        inputs, access = _scan_inputs(bams, samples, bed, staging, samtools, cancellation, document)
     if contigs:
         private = staging / "targets"
         try:
@@ -683,15 +761,18 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
 
 def _acquire_per_sample(bams, samples, bed, reference, staging, directory, cancellation, document, metadata, samtools):
     # Apply the same target, reference and alignment checks before launching any pileup.
-    _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document)
+    *_, sorted_inputs = _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document)
+    inputs, access = bams, "sequential-scan"
+    if sorted_inputs:
+        inputs, access = _scan_inputs(bams, samples, bed, staging, samtools, cancellation, document)
     tasks = []
     options = [samtools, "mpileup", "-l", str(bed), "-f", str(reference), *document["mpileup_options"]]
-    for index, (bam, sample) in enumerate(zip(bams, samples, strict=True), 1):
+    for index, (bam, sample) in enumerate(zip(inputs, samples, strict=True), 1):
         output = directory / f"sample-{index:04d}.pileup"
-        sample.update(strategy="sequential-scan", pileup=output.name)
+        sample.update(strategy=access, pileup=output.name)
         details = {"stage": "mpileup-sample", "sample_id": sample["sample_id"]}
         tasks.append(([*options, str(bam)], output, details))
-    document.update(index_access="sequential-scan", strategy="per-sample")
+    document.update(index_access=access, strategy="per-sample")
     parallel = document.get("parallel")
     if parallel is not None:
         parallel.update(tasks=len(tasks), planned_workers=min(len(tasks), parallel["workers"]))
@@ -699,7 +780,7 @@ def _acquire_per_sample(bams, samples, bed, reference, staging, directory, cance
         parallel["reason"] = "sample-budget"
         if (parallel["budget"].get("verify_depth_limit") and parallel["workers"] > 1
                 and not _guard_depth_pool(parallel, len(tasks))):
-            # The sample scans have no private indexes to probe for a depth bound.
+            # Per-sample pileups do not rely on a depth probe.
             parallel.update(workers=1, reason="depth-budget", depth_budget="single-worker")
     _write_json(metadata, document)
     with progress.phase("dnp-pileup", workflow="dnp-call", sample_ids=[sample["sample_id"] for sample in samples]):
@@ -758,7 +839,7 @@ def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, s
         "processes": [], "output_bytes": None,
         "elapsed_seconds": None,
         "timing_scope": "all acquisition work, including sequential selection and private target indexing",
-        "byte_scope": "input file sizes and sizes of successfully prepared target BAM/CSI pairs",
+        "byte_scope": "input file sizes and sizes of successfully prepared target BAMs and optional CSI files",
     }
     if parallel is not None:
         document["parallel"] = parallel

@@ -92,7 +92,7 @@ class SnpPreparation:
         if index:
             plan["alignment_index"] = index
         pileup_pool._write_json(metadata, plan)
-        if reason:
+        if reason and not (sorted_header and pileup_pool.can_select_for_scan(self.bam, index)):
             return 0, self.preparation_command
         return 0, [sys.executable, str(Path(__file__).resolve()), str(metadata), *self.preparation_command[2:]]
 
@@ -149,38 +149,52 @@ def _run_acquisition(metadata, arguments):
         estimate = max(256, 2 * (64 + (document["largest_target_length"] + 1048575) // 1048576))
         staged_output = staging / "pileup.txt"
         try:
-            with budget_path.open("xb") as handle:
-                pileup_pool._execute(["Rscript", "--vanilla", "-e", _R_BUDGET,
-                                      str(Path(__file__).with_name("parallel.R")), str(len(contigs)),
-                                      str(estimate)], handle, cancellation)
-            budget = json.loads(budget_path.read_text())
-            plan = pileup_pool._budget(budget)
-            available = max(0, (budget.get("memory_budget_mib") or 0) - (budget.get("coordinator_rss_mib") or 0)) / 2
-            plan["workers"] = min(plan["workers"], max(1, int(available // estimate)))
-            plan.update(tasks=len(contigs), planned_workers=plan["workers"], pool_rss_limit_mib=available,
-                        measurement="supervised-samtools")
-            document["parallel"] = plan
+            if document["strategy"] == "sequential-scan":
+                # The caller already assigned one worker. Use that single slot
+                # for selection and then mpileup, without another R budget query.
+                plan = document["parallel"]
+                plan.update(tasks=1, planned_workers=1, observed_max_processes=0,
+                            measurement="supervised-samtools")
+            else:
+                with budget_path.open("xb") as handle:
+                    pileup_pool._execute(["Rscript", "--vanilla", "-e", _R_BUDGET,
+                                          str(Path(__file__).with_name("parallel.R")), str(len(contigs)),
+                                          str(estimate)], handle, cancellation)
+                budget = json.loads(budget_path.read_text())
+                plan = pileup_pool._budget(budget)
+                available = max(0, (budget.get("memory_budget_mib") or 0) - (budget.get("coordinator_rss_mib") or 0)) / 2
+                plan["workers"] = min(plan["workers"], max(1, int(available // estimate)))
+                plan.update(tasks=len(contigs), planned_workers=plan["workers"], pool_rss_limit_mib=available,
+                            measurement="supervised-samtools")
+                document["parallel"] = plan
+                if plan["workers"] == 1:
+                    plan["reason"] = "single-worker-budget"
             completed = False
-            if plan["workers"] > 1:
+            index = document.get("alignment_index")
+            if plan["workers"] > 1 or pileup_pool.can_select_for_scan(bam, index):
                 # The input sidecars cannot prove which BAM bytes they index.
-                # Prepare indexed reads for this panel before starting any regional process.
-                fallback_reason = "target-index-unavailable"
+                fallback_reason = "target-index-unavailable" if plan["workers"] > 1 else "target-selection-failed"
                 try:
                     with TemporaryDirectory(prefix="targets-", dir=staging) as directory:
                         target = Path(directory) / "target.bam"
-                        record = {"stage": "scan-targets", "sample_id": bam.stem}
                         with progress.phase("snp-target-selection", workflow="snp-call", sample_ids=[bam.stem]):
-                            size, csi_bytes = pileup_pool._stage_target_bam(
-                                bam, bed, target, "samtools", cancellation, document, record,
-                                reference=reference, metadata=metadata, index=document.get("alignment_index"))
-                        document["staged_bytes"] = size + csi_bytes
-                        overlap_reason = pileup_pool.chromosome_overlap_reason(
-                            target, arguments[:-3], "samtools", cancellation, document, bam.stem)
+                            if plan["workers"] == 1:
+                                document["staged_bytes"] = pileup_pool.select_for_scan(
+                                    bam, index, bed, target, "samtools", cancellation, document, bam.stem)
+                            else:
+                                size, csi_bytes = pileup_pool._stage_target_bam(
+                                    bam, bed, target, "samtools", cancellation, document,
+                                    {"stage": "scan-targets", "sample_id": bam.stem},
+                                    reference=reference, metadata=metadata, index=index)
+                                document["staged_bytes"] = size + csi_bytes
+                        scan_reason = (plan["reason"] if plan["workers"] == 1 else
+                                       pileup_pool.chromosome_overlap_reason(
+                                           target, arguments[:-3], "samtools", cancellation, document, bam.stem))
                         with staged_output.open("xb") as handle:
-                            if overlap_reason:
+                            if scan_reason:
                                 # Keep HTSlib's overlap bookkeeping across chromosome boundaries.
                                 document.update(strategy="sequential-scan", index_access="private-target-scan")
-                                plan.update(reason=overlap_reason, workers=1)
+                                plan.update(reason=scan_reason, workers=1)
                                 fallback_reason = "private-target-read-failed"
                                 pileup_pool._tracked_execute(
                                     [*command[:-1], str(target)], handle, cancellation, document,
@@ -199,8 +213,6 @@ def _run_acquisition(metadata, arguments):
                     plan["reason"] = "memory-budget" if isinstance(exc, _PoolMemoryLimit) else fallback_reason
                     document["fallback_detail"] = str(exc)
                     print(f"SNP acquisition: retrying the sequential scan ({exc})", file=sys.stderr)
-            else:
-                plan["reason"] = "single-worker-budget"
             if not completed:
                 plan["workers"] = 1
                 document.update(strategy="sequential-scan", index_access="sequential-scan")

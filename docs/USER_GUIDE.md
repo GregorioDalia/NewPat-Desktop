@@ -117,7 +117,7 @@ For double-nucleotide polymorphism (DNP) calling, supply one or more BAM or CRAM
 | CRAM | Select the local FASTA used for encoding. NewPat supplies it to samtools for every decoding step, including target selection. Both callers verify available `@SQ M5` tags against local sequence digests before acquisition. |
 | Alignment indexes | The first caller builds a private index once per alignment for reuse within the experiment. Adjacent indexes remain optional and unchanged. NewPat uses BAI or CSI for BAM and CRAI for CRAM. [IGV](GUI.md#inspect-alignments-in-igv) builds a separate CRAI for a coordinate-sorted CRAM. |
 
-The reference dictionary is generated once per reference version in an experiment. With several inputs, DNPcall scans each alignment for the panel and produces one seven-column pileup per sample. With one input, chromosome workers can index the selected reads temporarily. Regional selection can seek with an index while serial pileup retains its ordinary traversal.
+The reference dictionary is generated once per reference version in an experiment. DNPcall produces one seven-column pileup per sample. It can use the private index to retrieve just the reads overlapping the panel, including in serial mode. If the temporary selection would be too large, NewPat scans the original alignment. With one input, chromosome workers can also index the selected reads temporarily.
 
 The DNP panel contains five space- or tab-separated fields per line, with an optional header: `chr pos1 pos2 REF ALT`. Use adjacent positions (`pos1 >= 2` and `pos2 = pos1 + 1`) and two-base alleles made of A, C, G or T. The reference and alignment must agree on the assembly and the names of target contigs. For chromosomes 1–22, X and Y, the panel can use either spelling, such as `1` or `chr1`. Repeated loci with the same alleles are counted once and logged. Conflicting alleles at the same locus stop the analysis.
 
@@ -135,7 +135,7 @@ Import one pileup per sample. Use a tab-separated file with the same number of f
 & $newpat snp-call --pileup ".\sample.pileup" --panel ".\snp-panel.tsv"
 ```
 
-SNPcall reads the selected alignment directly. For chromosome-level parallel processing it can index a temporary copy of the reads overlapping the panel.
+SNPcall can retrieve the reads overlapping the panel using the same private alignment index as DNPcall. It can scan these reads with one worker or index a temporary copy for chromosome-level parallel processing. See [resource settings](RESOURCES.md) for when NewPat scans the original alignment.
 
 `SNPcall_output.txt` records coordinates and alleles, `N_REF`, `N_ALT`, `N_Other`, `total_count`, the REF fraction among REF and ALT counts, natural-log genotype likelihoods (`GL0`, `GL1`, `GL2`), the assigned genotype (`GT`), indel discard counts and ratios, and paired `combined_bases` and `combined_counts` fields. `GT` can be `NA` when informative observations are absent or the other-base filter fails.
 

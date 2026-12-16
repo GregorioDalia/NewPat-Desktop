@@ -141,6 +141,22 @@ class DnpPileupTests(unittest.TestCase):
     def assert_no_intermediates(self):
         self.assertEqual(list(self.scratch.iterdir()), [])
 
+    def test_target_scan_requires_managed_bam_large_enough_and_a_file_limit(self):
+        bam = self.samples([True])[0]
+        index = {"path": "managed.bai"}
+        with patch.object(sys, "platform", "linux"), patch.object(shutil, "which", return_value="prlimit") as limiter:
+            self.assertFalse(dnp_pileup.can_select_for_scan(bam, index))
+            with bam.open("r+b") as handle:
+                handle.truncate(16 * 1024**2)
+            self.assertFalse(dnp_pileup.can_select_for_scan(bam, None))
+            self.assertTrue(dnp_pileup.can_select_for_scan(bam, index))
+            self.assertEqual(dnp_pileup._selection_limit(bam), 2 * 1024**2)
+            with patch.object(dnp_pileup, "_SCAN_MAX_TARGET_BYTES", 1024):
+                self.assertEqual(dnp_pileup._selection_limit(bam), 1024)
+            self.assertFalse(dnp_pileup.can_select_for_scan(bam.with_suffix(".cram"), index))
+            limiter.return_value = None
+            self.assertFalse(dnp_pileup.can_select_for_scan(bam, index))
+
     def test_per_sample_outputs_are_distinct_with_duplicate_basenames_and_no_source_index_access(self):
         bams = self.samples([True, False, True])
         for budget, workers in ((None, 1), ({"mode": "auto", "workers": 2}, 2),

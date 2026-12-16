@@ -11,7 +11,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from newpat_scientific import snp
+from newpat_scientific import dnp_pileup, snp
+from newpat_scientific.scratch import shared_input_indexes
 
 
 FAKE_SAMTOOLS = r'''
@@ -320,8 +321,7 @@ class SnpAcquisitionTests(unittest.TestCase):
                 self.output.unlink()
                 shutil.rmtree(self.command_log)
 
-    @unittest.skipUnless(shutil.which("samtools"), "real samtools required")
-    def test_real_mpileup_is_byte_identical_in_header_order(self):
+    def real_inputs(self):
         # Non-lexicographic BAM, reversed panel, overlapping target windows,
         # an uncovered chromosome, a discordant overlapping pair and depth cap.
         def samtools(*args):
@@ -343,6 +343,41 @@ class SnpAcquisitionTests(unittest.TestCase):
         panel = self.root / "SNP.tsv"
         panel.write_text("chr\tpos\tref\talt\n" + "".join(
             f"{c}\t{pos}\tA\tC\n" for c in reversed(self.contigs) for pos in (20, 21, 110)))
+        return fa, panel
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("samtools") and shutil.which("prlimit"),
+                         "real samtools and Linux file limit required")
+    def test_one_slot_uses_the_private_index_without_a_nested_budget_and_retries_clipped_reads(self):
+        fa, panel = self.real_inputs()
+        work = self.root / "one-slot"
+        prep = snp.prepare_snp(dict(schema_version=1, workflow="snp-call", mode="bam",
+            bam=str(self.bam), reference=str(fa), pileup=None, panel=str(panel),
+            work_dir=str(work), out_dir=str(self.root / "out"), scientific_settings={"max_depth": 3}))
+        subprocess.run(prep.preparation_command, check=True, capture_output=True)
+        expected = prep.generated_pileup.read_bytes()
+        self.assertTrue(expected)
+        self.index.write_bytes(b"corrupt")
+        with shared_input_indexes(work), patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0), \
+                patch.dict(os.environ, NEWPAT_PARALLEL_CHILD="1"), patch.object(dnp_pileup, "_execute") as budget:
+            for limit, access in ((65536, "private-target-scan"), (64, "sequential-scan")):
+                prep.generated_pileup.unlink()
+                code, command = prep.plan_acquisition(lambda a: subprocess.run(a, capture_output=True).returncode, work)
+                self.assertEqual(code, 0)
+                self.assertEqual(command[0], sys.executable)
+                with patch.object(dnp_pileup, "_selection_limit", return_value=limit):
+                    snp._run_acquisition(Path(command[2]), command[3:])
+                budget.assert_not_called()
+                report = json.loads((work / "snp-acquisition.json").read_text())
+                self.assertEqual(report["index_access"], access)
+                self.assertEqual(report["parallel"]["observed_max_processes"], 1)
+                self.assertEqual("fallback_detail" in report, limit == 64)
+                self.assertEqual(prep.generated_pileup.read_bytes(), expected)
+                self.assertEqual(self.index.read_bytes(), b"corrupt")
+                self.assertFalse(list(prep.generated_pileup.parent.glob(".snp-acquisition-*")))
+
+    @unittest.skipUnless(shutil.which("samtools"), "real samtools required")
+    def test_real_mpileup_is_byte_identical_in_header_order(self):
+        fa, panel = self.real_inputs()
         for i, settings in enumerate(({}, {"max_depth": 3, "baq": False, "min_base_quality": 1},
                                       {"include_orphans": True})):
             with self.subTest(settings=settings):

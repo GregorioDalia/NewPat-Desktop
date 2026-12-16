@@ -4,11 +4,16 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from newpat_scientific import dnp_pileup
 from newpat_scientific.dnp_pileup import generate_pileup
+from newpat_scientific.scratch import shared_input_indexes
 from newpat_scientific.settings import settings_context
 
 from native_engine_helpers import execute_workflow
@@ -130,6 +135,44 @@ class NativeDnpIndexes(unittest.TestCase):
             result = generate_pileup(bamlist, self.bed, self.reference, folder / "result",
                                      folder, folder / "evidence.json", budget=budget)
         return (folder / "result").read_bytes(), result
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("prlimit"), "Linux file limit required")
+    def test_bounded_sample_scans_reuse_only_private_indexes_and_retry_the_full_batch(self):
+        # Both BED windows intersect each read. Selection must neither duplicate
+        # records nor silently omit the second contig absent from the newer BAI.
+        expected = [samtools("mpileup", "-l", self.bed, "-f", self.reference, *dnp_pileup.MPILEUP_OPTIONS,
+                             "-d", "3", bam) for bam in self.bams]
+        self.set_indexes(("stale-newer", "corrupt"))
+        before = self.input_snapshot()
+        bamlist = self.root / "samples.list"
+        bamlist.write_text("".join(f"{bam}\n" for bam in self.bams))
+        with shared_input_indexes(self.root), patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0):
+            for mode, limits in (("auto", [65536, 65536]), ("serial", [65536, 64])):
+                folder = self.root / mode
+                folder.mkdir()
+                output = folder / "pileups"
+                with settings_context("dnp-call", {"max_depth": 3}, folder), \
+                        patch.object(dnp_pileup, "_selection_limit", side_effect=limits):
+                    report = generate_pileup(bamlist, self.bed, self.reference, output, folder,
+                                             folder / "evidence.json", budget={"mode": mode, "workers": 2},
+                                             per_sample=True)
+                self.assertEqual([(output / sample["pileup"]).read_bytes() for sample in report["samples"]], expected)
+                self.assertEqual(self.input_snapshot(), before)
+                self.assertFalse(report["external_indexes_used"])
+                self.assertFalse(list(folder.glob("indexed-*")))
+                self.assertEqual(len([r for r in report["processes"] if r["stage"] == "scan-targets"]), 2)
+                actions = [item["alignment_index"]["action"] for item in report["samples"]]
+                if mode == "auto":
+                    self.assertEqual(actions, ["generated", "generated"])
+                    self.assertEqual(report["index_worker_limit"], 2)
+                    self.assertEqual(report["index_access"], "private-target-scan")
+                    self.assertNotIn("selection_fallback", report)
+                else:
+                    self.assertEqual(actions, ["reused", "reused"])
+                    self.assertNotIn("index_worker_limit", report)
+                    self.assertEqual(report["parallel"]["observed_max_processes"], 1)
+                    self.assertEqual(report["index_access"], "sequential-scan")
+                    self.assertTrue(report["selection_fallback"])
 
     def test_each_sample_pileup_matches_its_own_samtools_scan_with_partial_and_empty_coverage(self):
         self.write_bam(self.bams[1], 1, self.contigs[:1])
