@@ -114,7 +114,7 @@ function responseError(payload,fallback){
   if(message)return Object.assign(new Error(message),{localized:true,code:payload.code,filename:payload.filename});
  }
  const key='error.'+(payload?.code||'');
- const translated=t(key);
+ const translated=resourceRangeError(payload?.code)||t(key);
  return Object.assign(new Error(translated!==key?translated:(payload?.message||fallback)),{code:payload?.code,localized:translated!==key});
 }
 async function rpc(method,params={}){
@@ -366,7 +366,7 @@ function newExperiment(){
 function submittedDraft(){
  const draft=clone({...state.draft,scientific_settings:draftSettings()}),markers=activeMarkers();
  if(!canPauseCalling())delete draft.review_after_calling;
- if(!draft.calling_run&&!draft.calling_source&&!markerPanels.hasCustomLists())delete draft.custom_panel_assembly;
+ if(!markerPanels.usesCustomAssembly())delete draft.custom_panel_assembly;
  for(const marker of ['DNP','SNP'])if(!markers.includes(marker))draft.branches[marker]=[];const selected=markers.flatMap(marker=>draft.branches[marker]||[]);if(!draft.samples.some(sample=>sample.kind==='bam')){draft.reference=null;delete draft.reference_id;delete draft.reference_genome}for(const module of ['cpi','cpin'])if(!selected.includes(module))draft.families[module]=[];for(const marker of ['DNP','SNP']){const branch=draft.branches[marker],resources=draft.resources[marker];if(!callerRuns(marker)&&!branch.includes('contamination'))delete resources.panel;if(!branch.some(module=>module==='cpi'||module==='cpin'))delete resources.popfreq;if(marker==='DNP'&&!resources.popfreq)delete draft.dnp_frequency_acknowledgement;if(!branch.includes('contamination'))delete resources.contamination_panel;if(!branch.includes('cpi'))delete resources.cpi_cutoffs;if(!branch.includes('cpin'))delete resources.cpin_panel;}return draft}
 function sexChromosomeTable(row){
  const fetal=state.draft.fetal_sex;
@@ -793,6 +793,15 @@ function resourceFields(){
   ['pids_limit','processLimit',16,1048576],['dnp_block_mib','blockSize',1,4096],['dnp_block_loci','blockLoci',1,1000000],
  ];
 }
+function resourceRangeError(code){
+ if(typeof code!=='string'||!code.startsWith('execution.')||!state.boot?.execution_maxima)return '';
+ const field=resourceFields().find(([key])=>code==='execution.'+key);
+ if(!field)return '';
+ const [key,label,min,max]=field;
+ const cpu=key==='cpus';
+ return t(cpu?'resourceNumberRange':'resourceIntegerRange')
+  .replace('{field}',t(label)).replace('{min}',cpu?min.toFixed(9):min).replace('{max}',max);
+}
 const manualResourceEditors=new WeakSet();
 function autoResourceValues(execution){
  const budget=state.environment?.automatic_analysis_budget;
@@ -1034,7 +1043,7 @@ function renderNew(){
    </div>
    <div class="panel-body">${state.error?notice(state.error,'error'):''}${[renderInputs,renderAnalyses,renderParameters,renderReview][state.step]()}</div>
   </section>
-  <aside class="side-summary"><h3>${t('review')}</h3><dl><div><dt>${t('name')}</dt><dd id="draft-name-summary">${esc(d.name)||'—'}</dd></div><div><dt>${t('samples')}</dt><dd>${draftSampleNames().length}</dd></div><div><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')||'—'}</dd></div><div class="wizard-outcomes"><dt>${t('expectedResults')}</dt><dd>${outcomes.length?`<ul>${outcomes.map(module=>`<li>${esc(moduleName(module))}</li>`).join('')}</ul>`:'—'}</dd></div></dl></aside>
+  <aside class="side-summary"><h3>${t('review')}</h3><dl><div><dt>${t('name')}</dt><dd id="draft-name-summary">${esc(d.name)||'—'}</dd></div><div><dt>${t('samples')}</dt><dd id="draft-samples-summary">${draftSampleNames().length}</dd></div><div><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')||'—'}</dd></div><div class="wizard-outcomes"><dt>${t('expectedResults')}</dt><dd>${outcomes.length?`<ul>${outcomes.map(module=>`<li>${esc(moduleName(module))}</li>`).join('')}</ul>`:'—'}</dd></div></dl></aside>
  </div>`
 }
 function wizardMessage(key){
@@ -2409,6 +2418,8 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
    if(!sample.fetal_only)unassignFamilySamples([sample.id,value]);
    sample.id=value;
    clearMissingFetalInputs();
+   const summary=$('draft-samples-summary');
+   if(summary)summary.textContent=String(draftSampleNames().length);
    invalidate();
   }
   return;

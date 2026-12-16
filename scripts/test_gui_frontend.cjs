@@ -77,8 +77,11 @@ async function checkSampleAssignments(app) {
   check(!row.mother&&row.father==='Father','Replacement needs a new mother in '+module);
   app.onValue({dataset:{family:module+'|0|mother'},value:'Mother'});
  }
+ check(app.renderNew().includes('id="draft-samples-summary">3</dd>'),'Summary shows the initial sample count');
  app.onValue({dataset:{sample:'0'},value:'Child'});
+ check(element('draft-samples-summary').textContent==='2','Matching sample names immediately count once');
  app.onValue({dataset:{sample:'1'},value:'Father'});
+ check(element('draft-samples-summary').textContent==='3','Separating names immediately restores the count');
  const trio=draft.families.cpin[0];
  check(!trio.father&&!trio.child&&trio.mother==='Mother','Exchanging names cannot transfer family roles');
  app.onValue({type:'select-one',value:'bam',dataset:{field:'source'}});
@@ -207,6 +210,22 @@ async function checkReusedTablePanels(app) {
   check(selected.cpi_cutoffs[0].label==='Cutoff_0.8'&&selected.cpi_cutoffs[0].path===selected.cpin_panel&&
         selected.popfreq.includes('/grch38/')&&selected.popfreq.includes('0.8'),
         'Both follow-up CPI panels and frequencies reach the submitted draft '+language);
+  await app.action('step',{index:1});
+  await choose('resource.SNP.cpin_panel','/local.tsv');
+  pick('custom','grch37');
+  await app.action('restore-marker-file',{key:'resource.SNP.cpin_panel'});
+  for(const index of [1,0]){
+   await app.action('step',{index});
+   const selector=app.renderNew().match(/id="custom-panel-assembly".*?<\/select>/)?.[0];
+   check(app.submittedDraft().custom_panel_assembly==='grch37'&&selector?.includes('value="grch37" selected'),
+         'Restoring the last preset keeps a local declaration editable on step '+index+' '+language);
+  }
+  await app.action('step',{index:3});
+  check(app.renderNew().includes(env.NewPatI18n.t('customPanelAssembly')+' · GRCh37'),
+        'The review shows the declaration sent with the linked counts '+language);
+  await app.action('step',{index:0});
+  pick('custom','');
+  check(!app.submittedDraft().custom_panel_assembly,'The user can withdraw a local declaration '+language);
   await app.action('step',{index:3});
   check(app.renderNew().includes(warning)&&app.renderNew().includes('GRCh38')&&app.renderNew().includes('Cutoff_0.8'),
         'The review names the active panel and explains the changed assembly '+language);
@@ -220,6 +239,8 @@ async function checkReusedTablePanels(app) {
   const cleared=app.submittedDraft().resources.SNP;
   check(cleared.cpi_cutoffs.length===0&&cleared.cpin_panel===null&&cleared.popfreq==='/my-frequencies.tsv',
         'Changing presets preserves deliberate removals and custom frequencies '+language);
+  check(app.renderNew().includes('id="custom-panel-assembly"'),
+        'Custom frequencies alone expose the assembly selector '+language);
   await app.action('step',{index:3});
   check(app.renderNew().includes(env.NewPatI18n.t('allEligibleSites'))&&!app.renderNew().includes(warning),
         'The review shows all sites when no filter is active and ignores inactive presets '+language);
@@ -232,6 +253,16 @@ async function checkReusedTablePanels(app) {
   await app.action('start-analysis',{});
   const launches=requests.slice(offset).filter(r=>r.method==='analysis.start');
   check(launches.length===1&&launches[0].params.preview_id==='changed','The advisory allows the reviewed plan to run '+language);
+  const inherited=handlers['run.prepare']();
+  inherited.calling_source.assembly=inherited.custom_panel_assembly='grch37';
+  handlers['run.prepare']=()=>inherited;
+  app.state.view='archive';app.state.runId=run.id;
+  await useArchiveDraft(app,'prepare-module',{module:'cpi',counts:'true'});
+  await app.action('step',{index:0});
+  pick('custom','');pick('build','grch38');
+  check(app.submittedDraft().custom_panel_assembly==='grch37'&&!app.renderNew().includes('id="custom-panel-assembly"')&&
+        app.renderNew().includes(env.NewPatI18n.t('callingAssembly')+' · GRCh37'),
+        'A declaration inherited with linked counts stays visible and locked '+language);
  }
  env.NewPatI18n.setLanguage(priorLanguage);
  Object.assign(handlers,previous);
@@ -703,6 +734,9 @@ async function checkResultReads(app) {
   ['it','pdf_incomplete','Il PDF è incompleto. Ripetere l’esportazione.'],
   ['en','pdf_incomplete','The PDF is incomplete. Export it again.'],
   ['it','resources_expired','Ripetere l’anteprima delle risorse prima di applicare la modifica.'],
+  ['en','execution.execution_mode','Select automatic or serial execution mode.'],
+  ['en','execution.performance_diagnostics','Enable or disable performance diagnostics.'],
+  ['en','execution.input_hashes','Select automatic or full input verification.'],
   ['en','diagnostics_zip','Save the diagnostics in a .zip archive.'],
   ['en','maintenance_busy','Wait for the analysis to finish before performing maintenance.'],
   ['en','reuse_missing','The previous configuration is missing file locations. Start a new experiment.'],
@@ -711,6 +745,23 @@ async function checkResultReads(app) {
   env.NewPatI18n.setLanguage(language);
   env.fetch=async()=>({ok:true,json:async()=>({error:{code,message:'verbatim tool output'}})});
   await assert.rejects(env.newpatRpc('updates.install'),error=>error.message===expected);
+ }
+ for(const [field,label,min,max] of [
+  ['cpus','cpuLimit','0.000000001',boot.execution_maxima.cpus],
+  ['memory_mb','memoryLimit',boot.execution_minima.memory_mb,boot.execution_maxima.memory_mb],
+  ['max_workers','maxWorkers',1,boot.execution_maxima.workers],
+  ['dnp_r_workers','dnpRWorkers',1,boot.execution_maxima.workers],
+  ['dnp_pileup_workers','dnpPileupWorkers',1,boot.execution_maxima.workers],
+  ['pids_limit','processLimit',16,1048576],['dnp_block_mib','blockSize',1,4096],['dnp_block_loci','blockLoci',1,1000000],
+ ]){
+  env.fetch=async()=>({ok:true,json:async()=>({error:{code:'execution.'+field,message:'original diagnostic'}})});
+  for(const language of ['it','en']){
+   env.NewPatI18n.setLanguage(language);
+   const phrase=field==='cpus'?(language==='en'?'a number':'un numero'):(language==='en'?'an integer':'un intero');
+   const range=language==='en'?min+' and '+max:min+' e '+max;
+   await assert.rejects(env.newpatRpc('plan.preview'),error=>error.localized&&
+     error.message.includes(env.NewPatI18n.t(label))&&error.message.includes(phrase)&&error.message.includes(range));
+  }
  }
  const inputName='cpi $& <file>.tsv';
  for(const [language,code,expected] of [

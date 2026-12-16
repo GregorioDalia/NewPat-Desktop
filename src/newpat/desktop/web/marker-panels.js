@@ -90,14 +90,17 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
    delete draft.dnp_frequency_acknowledgement;
   }
  }
- function hasCustomLists() {
+ function usesCustomAssembly() {
   const draft = state.draft, panels = draft.fetal_sex?.panels;
+  // Linked counts keep their declaration even after the last custom list is replaced.
+  if ((draft.calling_run || draft.calling_source) && draft.custom_panel_assembly) return true;
   const custom = path => path && !bundled(path);
   return custom(panels?.x?.path) || custom(panels?.y?.path) || activeMarkers().some(marker => {
    const files = draft.resources[marker], modules = draft.branches[marker];
    return callerRuns(marker) && custom(files.panel) ||
           modules.includes('contamination') && custom(files.contamination_panel) ||
           modules.includes('cpin') && custom(files.cpin_panel) ||
+          (modules.includes('cpi') || modules.includes('cpin')) && custom(files.popfreq) ||
           modules.includes('cpi') && files.cpi_cutoffs?.some(row => custom(row.path));
   });
  }
@@ -135,7 +138,7 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
   if (original) return '<p>' + esc(t('callingAssembly') + ' · ' + assemblyLabel(original)) + '</p>';
   const hint = assemblyHint();
   const declared = state.draft.custom_panel_assembly || '';
-  if (!hasCustomLists() && !(state.draft.calling_run && declared)) return hint;
+  if (!usesCustomAssembly()) return hint;
   const label = t('customPanelAssembly'), fixed = namedReference();
   const options = [['',t('assemblyUnspecified')], ...['grch37','grch38'].map(id => [id,assemblyLabel(id)])];
   const summary = label + ' · ' + (declared ? assemblyLabel(declared) : t('assemblyUnspecified'));
@@ -251,6 +254,6 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
   }
   return html;
  }
- return {picker, change, hasCustomLists, customAssembly, hint, restore, replaceCutoff, sync, warning, review,
+ return {picker, change, usesCustomAssembly, customAssembly, hint, restore, replaceCutoff, sync, warning, review,
          assemblyChange, needsConfirmation, rememberSource};
 };

@@ -433,6 +433,21 @@ class GuiPlanTests(GuiFixture):
 
 
 class GuiServiceTests(GuiFixture):
+    def test_resource_limits_identify_the_field_in_plans_and_preferences(self):
+        service = self.service()
+        baseline = service.preferences_get()
+        for key in ("cpus", "memory_mb", "max_workers", "pids_limit", "dnp_pileup_workers",
+                    "dnp_r_workers", "dnp_block_mib", "dnp_block_loci"):
+            for method, params in (
+                ("plan.preview", {"draft": {**self.draft(), "execution": {key: 0}}}),
+                ("preferences.save", {"preferences": {**baseline, "execution": {key: 0}}}),
+            ):
+                with self.subTest(method=method, key=key):
+                    with self.assertRaises(ValidationError) as error:
+                        service.call(method, params)
+                    self.assertEqual(error.exception.code, "execution." + key)
+        self.assertEqual(service.preferences_get(), baseline)
+
     def test_install_update_reports_actionable_codes_before_handoff(self):
         service = self.service()
         with patch("newpat.update_handoff.begin_update") as handoff:
