@@ -1990,15 +1990,33 @@ function renderEnvironment(){
 }
 function renderIgvNavigation(){
  const v=state.igv,n=v.navigation||{},disabled=v.loaded?'':'disabled',chromosomes=n.chromosomes||v.chromosomes||[];
- const controls=`<div class="igv-navigation-row">${select(t('chromosome'),'igv-chromosome',[['all',t('wholeGenome')],...chromosomes.filter(c=>c.name!=='all').map(c=>[c.name,c.name])],n.chromosome||'all',`data-field="igvChromosome" ${disabled}`)}<div class="field igv-region-field"><label for="igv-locus">${t('region')}</label><div class="file-field"><input id="igv-locus" class="input" value="${esc(v.locus||'all')}" placeholder="${esc(t('regionExample'))}" data-field="igvLocus" ${disabled}><button class="button" data-action="igv-search" ${disabled}>${icon('arrow')}${t('goRegion')}</button></div></div></div><div class="igv-navigation-actions"><div class="actions"><button class="button small" data-action="igv-back" ${v.loaded&&n.canBack?'':'disabled'}>${icon('back')}${t('previousRegion')}</button><button class="button small" data-action="igv-all" ${disabled}>${icon('home')}${t('backToGenome')}</button><button class="button small" data-action="igv-zoom-in" ${v.loaded&&n.canZoom?'':'disabled'} aria-label="${t('zoomIn')}">${icon('plus')}${t('zoomIn')}</button><button class="button small" data-action="igv-zoom-out" ${v.loaded&&n.canZoom?'':'disabled'} aria-label="${t('zoomOut')}">− ${t('zoomOut')}</button></div><button class="button quiet small" data-action="igv-save" ${disabled}>${icon('download')}${t('saveSession')}</button></div>`;
+ const locus=v.locusDraft?.value??(v.locus||'all');
+ return `<div class="igv-navigation-row">${select(t('chromosome'),'igv-chromosome',[['all',t('wholeGenome')],...chromosomes.filter(c=>c.name!=='all').map(c=>[c.name,c.name])],n.chromosome||'all',`data-field="igvChromosome" ${disabled}`)}<div class="field igv-region-field"><label for="igv-locus">${t('region')}</label><div class="file-field"><input id="igv-locus" class="input" value="${esc(locus)}" placeholder="${esc(t('regionExample'))}" data-field="igvLocus" ${disabled}><button class="button" data-action="igv-search" ${disabled}>${icon('arrow')}${t('goRegion')}</button></div></div></div><div id="igv-navigation-tools">${renderIgvTools()}</div>`;
+}
+function renderIgvTools(){
+ const v=state.igv,n=v.navigation||{},disabled=v.loaded?'':'disabled';
+ const controls=`<div class="igv-navigation-actions"><div class="actions"><button class="button small" data-action="igv-back" ${v.loaded&&n.canBack?'':'disabled'}>${icon('back')}${t('previousRegion')}</button><button class="button small" data-action="igv-all" ${disabled}>${icon('home')}${t('backToGenome')}</button><button class="button small" data-action="igv-zoom-in" ${v.loaded&&n.canZoom?'':'disabled'} aria-label="${t('zoomIn')}">${icon('plus')}${t('zoomIn')}</button><button class="button small" data-action="igv-zoom-out" ${v.loaded&&n.canZoom?'':'disabled'} aria-label="${t('zoomOut')}">− ${t('zoomOut')}</button></div><button class="button quiet small" data-action="igv-save" ${disabled}>${icon('download')}${t('saveSession')}</button></div>`;
  const wide=n.wholeGenome||Number.isFinite(n.start)&&Number.isFinite(n.end)&&n.end-n.start>=100000;
  const hasAlignment=(v.loadedSources?.tracks||[]).some(track=>/\.(bam|cram)$/i.test(track.path||'')||['bam','cram'].includes(String(track.format||'').toLowerCase()));
  const help=!v.loaded?(!v.reference.fasta?'igvSelectReference':'igvOpenFirst'):!hasAlignment?'igvAddAlignment':wide?'igvZoomHelp':'igvRegionHelp';
  return controls+`<p class="help igv-navigation-help" role="status">${t(help)}</p>`;
 }
+function resetIgvLocus(){
+ state.igv.locusDraft=null;
+ const field=$('igv-locus');
+ if(field)field.value=state.igv.locus||'all';
+}
 function syncIgvNavigation(n){
- if(!n)return;state.igv.navigation=n;state.igv.locus=n.locus||'all';
- if(state.view==='igv'&&state.igv.loaded&&$('igv-navigation'))$('igv-navigation').innerHTML=renderIgvNavigation();
+ if(!n)return;
+ const v=state.igv;
+ v.navigation=n;v.locus=n.locus||'all';
+ if(state.view!=='igv'||!v.loaded||!$('igv-navigation'))return;
+ // IGV can report the same move again when the tracks finish loading.
+ // Keep the search row mounted, including focus, selection and any unsent text.
+ $('igv-chromosome').value=n.chromosome||'all';
+ const field=$('igv-locus');
+ if(!v.locusDraft&&field.value!==v.locus)field.value=v.locus;
+ $('igv-navigation-tools').innerHTML=renderIgvTools();
 }
 function renderIGV(){
  const v=state.igv,loaded=v.loadedSources,dirty=v.loaded&&JSON.stringify({reference:v.reference,tracks:v.tracks})!==JSON.stringify({reference:loaded?.reference,tracks:loaded?.tracks});
@@ -2286,6 +2304,7 @@ async function navigate(view,{remember=true,keepRun=false}={}){
   igvNavigationUnsubscribe?.();
   igvNavigationUnsubscribe=null;
   window.NewPatIGV?.dispose();
+  state.igv.locusDraft=null;
   state.igv.loaded=false
  }
  state.error='';
@@ -2754,6 +2773,7 @@ async function action(name,data,element){
  if(name==='igv-add-track'){state.igv.tracks.push({name:'',path:'',index:''});render();return}
  if(name==='igv-remove-track'){state.igv.tracks.splice(Number(data.index),1);render();return}
  if(name==='igv-load'){
+  state.igv.locusDraft=null;
   const version=++igvLoadVersion;igvNavigationUnsubscribe?.();igvNavigationUnsubscribe=null;window.NewPatIGV?.dispose();state.igv.loaded=false;state.igv.navigation=null;render();$('igv-container').innerHTML=empty(t('viewerLoading'));
   const request=clone({reference:state.igv.reference,tracks:state.igv.tracks,locus:state.igv.locus||'all'});
   try{
@@ -2765,11 +2785,17 @@ async function action(name,data,element){
    render();igvNavigationUnsubscribe=window.NewPatIGV.onNavigation?.(syncIgvNavigation);
   }catch(error){if(state.view==='igv'&&version===igvLoadVersion){state.igv.loaded=false;$('igv-container').innerHTML=notice(humanError(error),'error')}throw error}return;
  }
- if(name==='igv-search'){await window.NewPatIGV.search(state.igv.locus);return}
- if(name==='igv-all'){await window.NewPatIGV.wholeGenome();return}
- if(name==='igv-back'){await window.NewPatIGV.back();return}
- if(name==='igv-zoom-in'){await window.NewPatIGV.zoomIn();return}
- if(name==='igv-zoom-out'){await window.NewPatIGV.zoomOut();return}
+ if(name==='igv-search'){
+  const draft=state.igv.locusDraft;
+  await window.NewPatIGV.search(draft?.value??state.igv.locus);
+  // A new edit may have begun while this request was queued.
+  if(draft&&state.igv.locusDraft===draft)resetIgvLocus();
+  return;
+ }
+ if(name==='igv-all'){resetIgvLocus();await window.NewPatIGV.wholeGenome();return}
+ if(name==='igv-back'){resetIgvLocus();await window.NewPatIGV.back();return}
+ if(name==='igv-zoom-in'){resetIgvLocus();await window.NewPatIGV.zoomIn();return}
+ if(name==='igv-zoom-out'){resetIgvLocus();await window.NewPatIGV.zoomOut();return}
  if(name==='igv-save'){const snapshot=await window.NewPatIGV.exportSession(),sources=state.igv.loadedSources||state.igv;await rpc('igv.session.save',{session:{schema_version:1,reference:sources.reference,tracks:sources.tracks,locus:snapshot.locus||state.igv.locus,view:snapshot}});return}
 }
 function onValue(target,typing=false){
@@ -2907,7 +2933,9 @@ function onValue(target,typing=false){
  if(target.dataset.field){const key=target.dataset.field;
   if(key==='source')return requestSource(target);
   if(key==='motion'){state.motion=value;return saveUi().catch(showError)}
-  if(key==='igvLocus'){state.igv.locus=value}else if(key==='igvChromosome'){window.NewPatIGV.search(value).catch(showError)}else if(key==='runtimeMemory'||key==='runtimeCpus'){state[key]=value;state.resourcePreview=null}else{state[key]=value;if(key==='archiveStatus'||key==='archiveMarker')return requestArchivePage(0).catch(showError);render()}return}
+  if(key==='igvLocus'){if(typing)state.igv.locusDraft={value};return}
+  if(key==='igvChromosome'){resetIgvLocus();window.NewPatIGV.search(value).catch(showError);return}
+  if(key==='runtimeMemory'||key==='runtimeCpus'){state[key]=value;state.resourcePreview=null}else{state[key]=value;if(key==='archiveStatus'||key==='archiveMarker')return requestArchivePage(0).catch(showError);render()}return}
  if(target.dataset.result){if(target.dataset.result==='module'){state.module=value;state.entry=0}else state.entry=Number(value);loadEntry().catch(showError);return}
 }
 let uiWrite=Promise.resolve(),languageWrite;
@@ -2946,7 +2974,10 @@ function bind(){
  document.addEventListener('click',async event=>{if(showCurvePoint(event.target,event))event.target.closest('[data-curve-point]').focus();const element=event.target.closest('[data-action]');if(!element||element.disabled)return;if(element.dataset.action==='modal-backdrop'){if(event.target===element)closeModal();return}event.preventDefault();const actionName=element.dataset.action;const longAction=['open-demo','confirm-open-demo','validate-plan','start-analysis','import-run','reuse-run','confirm-archive-draft','run-igv','confirm-remove-run','prepare-module','check-environment','check-updates','download-update','igv-load','export-diagnostics','reference-register','save-report'].includes(actionName);try{element.disabled=true;if(longAction){$('operation-indicator').textContent=t('loading');element.setAttribute?.('aria-busy','true');}await action(actionName,element.dataset,element)}catch(error){showError(error)}finally{element.disabled=false;if(longAction){$('operation-indicator').textContent='';element.removeAttribute?.('aria-busy');}}});
  document.addEventListener('change',event=>{if(event.target.name==='language'&&event.target.checked){changeLanguage(event.target.value).catch(showError);return}onValue(event.target)});
  document.addEventListener('input',event=>{const el=event.target;if(el.dataset.search){const kind=el.dataset.search;const value=el.value;if(kind==='archive'){state.archiveSearch=value;requestArchivePage(0,true)}else if(kind==='catalog'){state.catalogSearch=value;refreshPreservingInput('catalog-search')}else resultSession.searchTable(value,showError);return}if(el.tagName==='INPUT'&&!['checkbox','radio'].includes(el.type))onValue(el,true)});
- document.addEventListener('keydown',event=>{if(curveKey(event))return;const dialog=$('modal-root').querySelector('[role=dialog]');if(dialog){if(event.key==='Escape'){closeModal();return}if(event.key==='Tab'){const nodes=[...dialog.querySelectorAll('button,input,select,summary,[tabindex="0"]')].filter(n=>!n.disabled);const first=nodes[0],last=nodes[nodes.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}}else if(event.key==='Enter'&&event.target.id==='igv-locus'){event.preventDefault();action('igv-search',{}).catch(showError)}});
+ document.addEventListener('keydown',event=>{if(curveKey(event))return;const dialog=$('modal-root').querySelector('[role=dialog]');if(dialog){if(event.key==='Escape'){closeModal();return}if(event.key==='Tab'){const nodes=[...dialog.querySelectorAll('button,input,select,summary,[tabindex="0"]')].filter(n=>!n.disabled);const first=nodes[0],last=nodes[nodes.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}}else if(event.target.id==='igv-locus'){
+  if(event.key==='Enter'){event.preventDefault();action('igv-search',{}).catch(showError)}
+  if(event.key==='Escape'){event.preventDefault();resetIgvLocus()}
+ }});
 }
 async function poll(){
  try{
