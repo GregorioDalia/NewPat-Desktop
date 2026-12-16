@@ -76,6 +76,11 @@ def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, c
     empty_totals = 0
     first_empty_total = None
     for number, row in table_rows(path, set(markers) | set(COUNTS), label, language=language):
+        chromosome, *positions = locus_key(row, path, number, marker_type, language=language)
+        if caller_warnings is not None:
+            # Project the same key shown in manual review and write it into the staged copy.
+            # Standalone inputs go directly to R and still require an unpadded chromosome.
+            row["chr"] = chromosome
         region = chromosome_region(row["chr"])
         if region not in regions:
             if caller_warnings is not None and role in {"dnp", "y"}:
@@ -83,7 +88,6 @@ def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, c
             raise ValidationError(f"{path.name}: riga {number}, cromosoma non previsto per la tabella "
                                   f"«{_ITALIAN_REGIONS[role]}»." if language == "it" else
                                   f"{path.name}: chromosome on line {number} does not belong to {role}.")
-        chromosome, *positions = locus_key(row, path, number, marker_type, language=language)
         key = (primary_chromosome(chromosome), *positions)
         if key in seen:
             raise ValidationError(f"{path.name}: marcatore duplicato alle righe {seen[key]} e {number}."

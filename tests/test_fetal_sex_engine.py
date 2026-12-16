@@ -316,3 +316,29 @@ def test_registered_split_tables_normalize_only_zero_dnp_rows_and_keep_region_as
     with pytest.raises(ValidationError, match="total_count"):
         stage_calling_tables(tables, tmp_path / "invalid-stage")
     assert not (tmp_path / "invalid-stage").exists()
+
+
+@pytest.mark.parametrize("combined", [False, True])
+def test_region_projection_keeps_reviewed_loci_with_padded_chromosome_names(tmp_path, combined):
+    from newpat_scientific.fetal_sex import stage_calling_tables, validate_inputs
+    from newpat_scientific.locus_review import review_page
+
+    request = combined_request(tmp_path) if combined else request_at(tmp_path)
+    sources, originals = {}, {}
+    for role in (("dnp", "y") if combined else ROLES):
+        original = Path(request[role]).read_text()
+        padded = original.replace("chr1\t", " chr1\t", 1).replace("chrX\t", " chrX \t", 1).replace("chrY\t", "chrY \t", 1)
+        source = tmp_path / f"{role}.tsv"
+        source.write_text(padded)
+        sources[role] = source
+        originals[role] = source.read_bytes()
+    review = review_page(sources["y"], "SNP")
+    assert review["rows"][0]["locus"] == ["chrY", 3010000]
+    validate_inputs(**sources, project_regions=True)
+    staged, _, _ = stage_calling_tables(sources, tmp_path / "stage")
+    assert len(staged["y"].read_text().splitlines()) - 1 == review["total"]
+    for role, alias in ROLES.items():
+        assert staged[role].read_text() == (FIXTURE / "inputs" / f"Female_fetus_{alias}.txt").read_text()
+    assert {role: path.read_bytes() for role, path in sources.items()} == originals
+    with pytest.raises(ValidationError, match="does not belong"):
+        validate_inputs(**sources)
