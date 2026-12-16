@@ -86,7 +86,7 @@ def prepare_cpin(request: object) -> list[str]:
                                           request["father_prefix"], request["child_prefix"])
     population = require_file(_absolute_path(request["popfreq"], "Frequenze di popolazione"),
                               "Frequenze di popolazione")
-    marker_type = detect_marker_type(population)
+    marker_type = detect_marker_type(population, whitespace=False)
     if request.get("marker_type") not in (None, marker_type):
         raise ValidationError("Il tipo di marcatori CPI postnatale non corrisponde alle frequenze.")
     frequency_contigs = set()

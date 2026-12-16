@@ -41,11 +41,18 @@ class CpiStaging:
                 normalized.append((source, target))
             else:
                 shutil.copy2(source, target)
-        if self.frequency_changes:
+        if self.frequency_changes or _has_quotes(population):
             _write_table(population, native_population, self.frequency_changes, counts=False)
             normalized.append((population, native_population))
             population = native_population
         return population, normalized
+
+
+def _has_quotes(source: Path) -> bool:
+    # Even without aliases, quoted TSV needs decoding before R reads it
+    # with quote="". Keep the original path for already plain tables.
+    with source.open("rb") as handle:
+        return any(b'"' in chunk for chunk in iter(lambda: handle.read(128 * 1024), b""))
 
 
 def _write_table(source: Path, target: Path, changes: dict[str, str], *, counts: bool):
@@ -53,7 +60,8 @@ def _write_table(source: Path, target: Path, changes: dict[str, str], *, counts:
     # read.table uses whitespace for counts, so quote fields containing spaces.
     with target.open("x", encoding="utf-8", newline="") as out:
         writer = csv.writer(out, delimiter="\t", lineterminator="\n",
-                            quoting=csv.QUOTE_ALL if counts else csv.QUOTE_MINIMAL)
+                            quotechar='"' if counts else None,
+                            quoting=csv.QUOTE_ALL if counts else csv.QUOTE_NONE)
         for index, (_, row) in enumerate(table_rows(source, {"chr"}, "CPI", whitespace=counts)):
             if index == 0:
                 writer.writerow(row.keys())

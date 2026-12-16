@@ -72,6 +72,41 @@ class CpiEngineTests(unittest.TestCase):
             "prepared_sha256": hashlib.sha256(staged.read_bytes()).hexdigest(),
         }])
 
+    def test_population_quotes_are_decoded_once_for_native_tsv(self):
+        population = ('"chr"\tpos1\t"pos2"\t"Ref_f.pop"\tAlt_f.pop\t"source pos label"\r\n'
+                      '"chr1"\t"100"\t101\t"0,80"\t0,20\t"label ""A"""\r\n'
+                      'chr1\t200\t201\t1\t"1e-400"\tother\r\n').encode("utf-8-sig")
+        self.popfreq.write_bytes(population)
+        argv = prepare_cpi(self.request)
+        staged = Path(argv[argv.index("--popfreq") + 1])
+        self.assertNotEqual(staged, self.popfreq)
+        self.assertEqual(staged.read_bytes(),
+                         b'chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\tsource pos label\n'
+                         b'chr1\t100\t101\t0,80\t0,20\tlabel "A"\n'
+                         b'chr1\t200\t201\t1\t1e-400\tother\n')
+        self.assertEqual(self.popfreq.read_bytes(), population)
+        report = json.loads((self.run / "work/input-validation.json").read_text(encoding="utf-8"))
+        copy, = report["normalizations"]
+        self.assertEqual(copy["source_sha256"], hashlib.sha256(population).hexdigest())
+        self.assertEqual(copy["prepared_sha256"], hashlib.sha256(staged.read_bytes()).hexdigest())
+
+    def test_unrepresentable_population_fields_rejected_before_staging(self):
+        for separator in ("\t", "\n", "\r", "\0"):
+            for header in (True, False):
+                with self.subTest(separator=separator, header=header):
+                    unsafe = f'"one{separator}two"'
+                    name, value = (unsafe, "data") if header else ("annotation", unsafe)
+                    self.popfreq.write_bytes((f"chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\t{name}\n"
+                                              f"chr1\t100\t101\t0.8\t0.2\t{value}\n").encode())
+                    self.reject(self.request)
+
+    def test_ambiguous_chromosome_quotes_rejected_before_staging(self):
+        original = self.popfreq.read_bytes()
+        for chromosome in (b"'chr1'", b'chr1"', b'"""chr1"""'):
+            with self.subTest(chromosome=chromosome):
+                self.popfreq.write_bytes(original.replace(b"chr1", chromosome))
+                self.reject(self.request)
+
     def test_frequency_duplicates_rejected_without_panel_before_staging(self):
         self.popfreq.write_bytes(self.popfreq.read_bytes() + b"1\t100\t101\t0.8\t0.2\n")
         self.reject(self.request)

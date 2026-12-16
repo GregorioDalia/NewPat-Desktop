@@ -55,6 +55,24 @@ def run_case(root, workflow, marker, sites, *, explicit=False, hom=False, count_
 
 @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
 class NativeCpiLocusScope(unittest.TestCase):
+    def test_quoted_population_sites_survive_with_and_without_chromosome_aliases(self):
+        for workflow in ("cpi", "cpin"):
+            for marker in ("SNP", "DNP"):
+                for chrom, frequencies in (('"chr1"', '0.99\t0.01'), ('"1"', '"0,99"\t"0,01"')):
+                    with self.subTest(workflow=workflow, marker=marker, chrom=chrom), tempfile.TemporaryDirectory() as tmp:
+                        sites = [("chr1", "0.999\t0.001", 5, 100), (chrom, frequencies, 5, 100)]
+                        result, out = run_case(Path(tmp), workflow, marker, sites, count_chrom="chr1")
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        if workflow == "cpi":
+                            row, = table(out / "Summary_FetalFraction_CPI.csv", ",")
+                            self.assertEqual(row["N_sites_HET_child"], "2")
+                            self.assertAlmostEqual(float(row["Log10_CPI_medianFF"]), 5)
+                        else:
+                            row, = table(out / "Summary_Postnatal_CPI.txt")
+                            self.assertEqual(row["N_sites"], "2")
+                            self.assertAlmostEqual(float(row["Log10_CPI"]), 5)
+                            self.assertAlmostEqual(float(row["CPI"]), 100000)
+
     def test_population_aliases_preserve_autosomal_sites_and_indices(self):
         for workflow in ("cpi", "cpin"):
             for marker in ("SNP", "DNP"):

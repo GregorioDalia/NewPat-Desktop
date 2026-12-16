@@ -618,7 +618,7 @@ class Workflows:
             _validate_error_constant(err_const)
         input_dir = require_directory(input_dir, "Directory input CPI")
         popfreq = require_file(popfreq, "Tabella frequenze di popolazione")
-        marker_type = detect_marker_type(popfreq)
+        marker_type = detect_marker_type(popfreq, whitespace=False)
         require_population_frequencies(popfreq, marker_type)
         pairs, names = normalize_pairs(pairs, mother_prefix, father_prefix)
         mounts = InputMounts(self.layout)
@@ -764,7 +764,7 @@ class Workflows:
         from newpat_scientific.cpin import normalize_trios
         input_dir = require_directory(input_dir, "Directory input CPI postnatale")
         popfreq = require_file(popfreq, "Frequenze di popolazione CPI postnatale")
-        marker_type = detect_marker_type(popfreq)
+        marker_type = detect_marker_type(popfreq, whitespace=False)
         require_population_frequencies(popfreq, marker_type)
         trios, names = normalize_trios(trios, mother_prefix, father_prefix, child_prefix)
         mounts = InputMounts(self.layout)

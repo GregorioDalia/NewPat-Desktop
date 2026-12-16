@@ -19,6 +19,7 @@ _ALLELIC_COUNTS = {"REF", "ALT", "N_REF", "N_ALT", "N_Other"}
 CONTAMINATION_COLUMNS = {"chr", "pos1", "pos2"} | _ALLELIC_COUNTS
 DNP_OUTPUT_COLUMNS = CONTAMINATION_COLUMNS | {"total_count"}
 _FREQUENCY_TOLERANCE = Decimal("0.000001")
+_UNSAFE_TSV_FIELD = re.compile(r"[\t\r\n\x00]")
 
 
 def alignment_suffix(path: Path) -> str:
@@ -149,8 +150,8 @@ def _warning(path: Path, number: int, code: str, message: str) -> dict:
     return {"code": code, "path": str(path), "row": number, "message": message}
 
 
-def detect_marker_type(path: Path, *, language: str = "it") -> str:
-    columns = set(tabular_header(path, whitespace=True, language=language))
+def detect_marker_type(path: Path, *, whitespace: bool = True, language: str = "it") -> str:
+    columns = set(tabular_header(path, whitespace=whitespace, language=language))
     snp, dnp = "pos" in columns, {"pos1", "pos2"}.issubset(columns)
     if snp == dnp or "chr" not in columns:
         raise ValidationError(f"{path.name}: expected SNP chr/pos or DNP chr/pos1/pos2 coordinates."
@@ -278,11 +279,22 @@ def _frequency_difference(ref: Decimal, alt: Decimal, path: Path, number: int, l
                                   f"{path.name}: riga {number}, impossibile rappresentare lo scarto esatto.") from exc
 
 
+def _check_frequency_fields(fields, path: Path, number: int, language: str) -> None:
+    # Both CPI scripts use unquoted TSV. Delimiters inside a decoded
+    # field would silently change row/column boundaries in read.table.
+    if any(_UNSAFE_TSV_FIELD.search(field) for field in fields):
+        raise ValidationError(
+            f"{path.name}: row {number}, frequency fields cannot contain tabs, line breaks or NUL."
+            if language == "en" else
+            f"{path.name}: riga {number}, i campi delle frequenze non possono contenere "
+            "tabulazioni, ritorni a capo o NUL.")
+
+
 def population_frequency_rows(path: Path, marker_type: str | None = None, *,
                               contigs: set[str] | None = None, language: str = "it"):
     """Stream validated source decimals for both the engine and desktop review."""
     seen = set()
-    detected = detect_marker_type(path, language=language)
+    detected = detect_marker_type(path, whitespace=False, language=language)
     if marker_type is not None and detected != marker_type:
         raise ValidationError(f"{path.name}: {detected} frequencies are incompatible with {marker_type}."
                               if language == "en" else
@@ -290,7 +302,16 @@ def population_frequency_rows(path: Path, marker_type: str | None = None, *,
     coordinates = {"chr", "pos"} if detected == "SNP" else {"chr", "pos1", "pos2"}
     context = "Invalid population frequencies" if language == "en" else "Frequenze di popolazione non compatibili"
     for number, row in table_rows(path, coordinates | {"Ref_f.pop", "Alt_f.pop"}, context, language=language):
+        if not seen:
+            _check_frequency_fields(row, path, 1, language)
+        _check_frequency_fields(row.values(), path, number, language)
         key = locus_key(row, path, number, language=language)
+        # Quotation marks left on a chromosome after TSV decoding are
+        # literal characters, not another layer of delimiters to strip.
+        if key[0].startswith(("'", '"')) or key[0].endswith(("'", '"')):
+            raise ValidationError(f"{path.name}: row {number}, invalid quoting around the chromosome."
+                                  if language == "en" else
+                                  f"{path.name}: riga {number}, virgolette non valide attorno al cromosoma.")
         if contigs is not None:
             contigs.add(row["chr"])
         identity = (prefix_alias(key[0]), *key[1:])

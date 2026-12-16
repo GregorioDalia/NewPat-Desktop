@@ -69,6 +69,20 @@ class FrequencyReviewTests(GuiFixture):
         self.assertEqual(snapshot, self.selection)
         self.assertFalse(self.layout.runs_dir.exists())
 
+    def test_review_decodes_quoted_fields_and_rejects_embedded_separators(self):
+        header = '"chr"\tpos1\tpos2\t"Ref_f.pop"\tAlt_f.pop\t"source pos label"\n'
+        data = '"chr1"\t2\t3\t"0,20"\t0,8\t"Panel A"\n'
+        self.dnp_freq.write_text(header + data)
+        row, = self.page(mode="all")["rows"]
+        self.assertEqual((row["chr"], row["ref"], row["alt"], row["direction"]),
+                         ("chr1", "0,20", "0,8", "equal"))
+        self.dnp_freq.write_text(header + data.replace("Panel A", "Panel\tA"))
+        for language, location in (("it", "riga 2"), ("en", "row 2")):
+            self.gui.ui_save({"language": language, "reduce_motion": True})
+            with self.assertRaisesRegex(ValidationError, location) as caught:
+                self.page()
+            self.assertIn(self.dnp_freq.name, str(caught.exception))
+
     def test_no_differences_and_changed_file_on_filter(self):
         page = self.page()
         self.assertEqual(page["rows"], [])

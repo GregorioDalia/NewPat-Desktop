@@ -102,7 +102,7 @@ def prepare_cpi(request: object) -> list[str]:
         raise ValidationError("Workflow della richiesta CPI non valido.")
     popfreq = require_file(_absolute_path(request["popfreq"], "Frequenze di popolazione"),
                            "Frequenze di popolazione")
-    marker = detect_marker_type(popfreq)
+    marker = detect_marker_type(popfreq, whitespace=False)
     if request.get("marker_type") not in (None, "auto", marker):
         raise ValidationError("Tipo di marcatore diverso dalle frequenze di popolazione.")
     overrides = normalize_settings("cpi", request.get("scientific_settings", {}))
