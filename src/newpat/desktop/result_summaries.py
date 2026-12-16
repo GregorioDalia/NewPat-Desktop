@@ -57,8 +57,8 @@ def _cpi_guides(run, descriptor, workflow, language):
             keys = ("log_cpi_exclude_at_lower", "log_cpi_include_at_upper")
             flags = [params[name] for name in keys] if any(name in params for name in keys) else [False, False]
             if all(type(value) in (int, Decimal) for value in values) and all(type(flag) is bool for flag in flags):
-                lower, upper = map(Decimal, values)
-                if lower.is_finite() and upper.is_finite() and lower < upper:
+                lower, upper = map(_finite_log, values)
+                if lower is not None and upper is not None and lower < upper:
                     return _CpiGuides(lower, upper, *flags), None
     except (OSError, ValueError, KeyError, TypeError, InvalidOperation):
         pass
@@ -69,12 +69,14 @@ def _cpi_guides(run, descriptor, workflow, language):
 
 
 def _finite_log(value):
-    # The estimators compute binary64 values. The shortest round-trip decimal
-    # also compares equal to a user-entered bound such as 0.1.
+    # R writes both limits and estimates as round-trip binary64 numbers.
+    # Canonicalize both sides identically without merging adjacent doubles.
     try:
         number = float(value)
-        return Decimal(str(number)) if math.isfinite(number) else None
-    except (ValueError, TypeError, OverflowError):
+        if not math.isfinite(number) or (number == 0 and Decimal(value) != 0):
+            return None
+        return Decimal(str(number).removesuffix(".0"))
+    except (InvalidOperation, ValueError, TypeError, OverflowError):
         return None
 
 
@@ -448,10 +450,13 @@ def _add_conclusion(entry, group, run, guides, guide_note, language, summary_not
         return
     result.update(_cpi_result(row, group["module"], group["marker"], guides, guide_note, language,
                               summary_note=summary_note, run=run, curve=curve))
+    band = result["guide_band"]
+    if group["module"] == "cpin" and band:
+        # Keep the original table cell in raw_value, as for the prenatal log.
+        result["metrics"][1]["value"] = band["log_value"]
     if group["module"] == "cpi":
         metric = result["metrics"][0]
         value = _finite_log(row.get("Log10_CPI_medianFF"))
-        band = result["guide_band"]
         if value is None and band and _finite_log(row.get("CPI_medianFF")) != Decimal(band["log_value"]):
             value = Decimal(band["log_value"])
         if value is not None and metric["available"]:

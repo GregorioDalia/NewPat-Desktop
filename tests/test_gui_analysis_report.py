@@ -1,5 +1,6 @@
 """Case selection and printed values through the normal archived ResultsStore."""
 import json
+import math
 
 import pytest
 
@@ -438,6 +439,18 @@ def test_prenatal_desktop_and_both_reports_share_full_precision_verdict(tmp_path
         assert build_report(store, "example", case["id"], detailed=detailed)["headline"] == classification
 
 
+def _archive_cpi_summary(run, module, settings, values):
+    if module == "cpi":
+        summary = "output/Summary_FetalFraction_CPI.csv"
+        table(run / summary, ["Pair", "N_sites_mother", "N_sites_father", "CPI_medianFF", "Log10_CPI_medianFF"],
+              [[f"pair{i}", 2, 1, round(float(value), 3), value] for i, value in enumerate(values)])
+    else:
+        summary = "output/Summary_Postnatal_CPI.txt"
+        table(run / summary, ["Trio", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
+              [[f"trio{i}", 10 ** float(value), value, 2, 0.001] for i, value in enumerate(values)])
+    validation(run, module, {"summary": artifact(run, summary), "settings": artifact(run, settings)})
+
+
 @pytest.mark.parametrize("module", ["cpi", "cpin"])
 @pytest.mark.parametrize("lang", ["it", "en"])
 @pytest.mark.parametrize("exclude,include", [(False, False), (True, False), (False, True), (True, True)])
@@ -448,15 +461,7 @@ def test_each_verified_cpi_bound_has_independent_membership_in_desktop_and_repor
                   "log_cpi_exclude_at_lower": exclude, "log_cpi_include_at_upper": include}
     write_json(run / settings, {"schema_version": 1, "workflow": module, "parameters": parameters})
     values = ("-3", "-2.9999", "1.9999", "2")
-    if module == "cpi":
-        summary = "output/Summary_FetalFraction_CPI.csv"
-        table(run / summary, ["Pair", "N_sites_mother", "N_sites_father", "CPI_medianFF", "Log10_CPI_medianFF"],
-              [[f"pair{i}", 2, 1, round(float(value), 3), value] for i, value in enumerate(values)])
-    else:
-        summary = "output/Summary_Postnatal_CPI.txt"
-        table(run / summary, ["Trio", "CPI", "Log10_CPI", "N_sites", "Mismatch_probability"],
-              [[f"trio{i}", 10 ** float(value), value, 2, 0.001] for i, value in enumerate(values)])
-    validation(run, module, {"summary": artifact(run, summary), "settings": artifact(run, settings)})
+    _archive_cpi_summary(run, module, settings, values)
     store = ResultsStore(tmp_path, language=lang)
     entries = store.overview("example")["modules"][0]["entries"]
     expected = ["unfavorable" if exclude else "inconclusive", "inconclusive", "inconclusive",
@@ -472,6 +477,64 @@ def test_each_verified_cpi_bound_has_independent_membership_in_desktop_and_repor
             assert f"-3 {left} log₁₀(CPI) {right} 2" in detail["explanation"]
         else:
             assert "[-3, 2]" in detail["explanation"]
+
+
+@pytest.mark.parametrize("module", ["cpi", "cpin"])
+@pytest.mark.parametrize("magnitude", [4.1, 4.2])
+@pytest.mark.parametrize("decisive", [False, True, None], ids=["inconclusive", "decisive", "legacy"])
+def test_cpi_native_decimals_and_adjacent_values_in_archive_and_reports(tmp_path, module, magnitude, decisive):
+    run = make_run(tmp_path, module)
+    settings = "output/scientific-settings.json"
+    # Preserve the 17-digit numeric tokens produced by R, including the side of
+    # the decimal value on which each binary64 threshold falls.
+    flags = "" if decisive is None else (
+        f', "log_cpi_exclude_at_lower": {json.dumps(decisive)}, "log_cpi_include_at_upper": {json.dumps(decisive)}'
+    )
+    (run / settings).write_text(
+        f'{{"schema_version":1,"workflow":"{module}","parameters":{{'
+        f'"log_cpi_lower":{-magnitude:.17g},"log_cpi_upper":{magnitude:.17g}{flags}}}}}', encoding="utf-8")
+    values = [format(value, ".17g") for limit in (-magnitude, magnitude)
+              for value in (math.nextafter(limit, -math.inf), limit, math.nextafter(limit, math.inf))]
+    _archive_cpi_summary(run, module, settings, values)
+    expected = ["unfavorable", "unfavorable" if decisive else "inconclusive", "inconclusive",
+                "inconclusive", "favorable" if decisive else "inconclusive", "favorable"]
+    positions = ["below", "at_lower", "between", "between", "at_upper", "above"]
+    for language in ("it", "en"):
+        store = ResultsStore(tmp_path, language=language)
+        entries = store.overview("example")["modules"][0]["entries"]
+        assert [e["summary"]["guide_band"]["position"] for e in entries] == positions
+        assert [e["summary"]["conclusion"]["category"] for e in entries] == expected
+        cases = report_cases(store, "example")
+        for index, bound in ((1, "lower"), (4, "upper")):
+            entry = entries[index]
+            band = entry["summary"]["guide_band"]
+            exact = str(float(values[index]))
+            assert band[bound] == band["log_value"] == exact
+            assert entry["summary"]["metrics"][int(module == "cpin")]["value"] == exact
+            assert entry["row"]["Log10_CPI" if module == "cpin" else "Log10_CPI_medianFF"] == values[index]
+            for detailed in (False, True):
+                report = build_report(store, "example", cases[index]["id"], detailed=detailed)
+                assert report["outcome_category"] == expected[index]
+                assert report["headline"] == entry["summary"]["conclusion"]["title"]
+                displayed = exact.replace(".", ",") if language == "it" else exact
+                if detailed:
+                    assert displayed in report["explanation"]
+                if module == "cpin":
+                    assert report["facts"][int(detailed)]["value"] == displayed
+
+
+@pytest.mark.parametrize("lower,upper", [("-4", "1e309"), ("-4", "1e-500"), ("4", "4.0000000000000001")])
+def test_unrepresentable_or_indistinguishable_cpi_bounds_cannot_classify(tmp_path, lower, upper):
+    run = make_run(tmp_path, "cpin")
+    settings = "output/scientific-settings.json"
+    (run / settings).write_text(
+        f'{{"schema_version":1,"workflow":"cpin","parameters":{{"log_cpi_lower":{lower},"log_cpi_upper":{upper}}}}}',
+        encoding="utf-8")
+    _archive_cpi_summary(run, "cpin", settings, ["5"])
+    store = ResultsStore(tmp_path, language="en")
+    entry, = store.overview("example")["modules"][0]["entries"]
+    assert entry["summary"]["guide_band"] is None
+    assert entry["summary"]["conclusion"]["category"] == "nonassessable"
 
 
 @pytest.mark.parametrize("lower,upper,estimate", [(2, 3, 2), (-3, -2, -2), (0, 3, 0), (-3, 0, 0)])
