@@ -399,9 +399,23 @@ class ResultsStore:
             self._write_registry(registry)
             return True
 
+    def _local_identifier(self, path: Path) -> str:
+        relative = path.relative_to(self.root).as_posix()
+        # The leading ./ keeps even a folder named after an actual registry
+        # token unambiguously local when it is resolved by _run.
+        return "./" + relative if relative.startswith(IMPORTED_RUN_PREFIX) else relative
+
     def identifier_for_path(self, path: Path) -> str:
         if path.is_relative_to(self.root):
-            return path.relative_to(self.root).as_posix()
+            # Explicitly selected runs behind a traversal boundary need a
+            # registry entry too: the regular archive walk cannot find them.
+            parent = self.root
+            for name in path.relative_to(self.root).parts:
+                if name in ARCHIVE_INTERNAL_DIRECTORIES or (parent / "run.json").is_file():
+                    break
+                parent /= name
+            else:
+                return self._local_identifier(path)
         return IMPORTED_RUN_PREFIX + hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:32]
 
     def session_run_id(self, path: Path) -> str:
@@ -411,7 +425,7 @@ class ResultsStore:
                 "Cartella dell’esperimento non valida.", "Invalid experiment folder."
             ), self.language))
         identifier = self.identifier_for_path(path)
-        if path.is_relative_to(self.root):
+        if not identifier.startswith(IMPORTED_RUN_PREFIX):
             self._run(identifier)
         else:
             scoped_path(path, "run.json", file=True)
@@ -455,7 +469,7 @@ class ResultsStore:
         with settings_file_lock(self.registry_path):
             registry = self._registry()
             registry["imports"].update({key: value for key, value in imported.items()
-                                        if not Path(value).is_relative_to(self.root)})
+                                        if key.startswith(IMPORTED_RUN_PREFIX)})
             registry["hidden"] = sorted(set(registry["hidden"]) - set(imported.values()))
             self._write_registry(registry)
         return {"imported": list(imported), "count": len(imported)}
@@ -481,7 +495,7 @@ class ResultsStore:
                 directories[:] = []
                 imports.pop(path, None)  # An imported directory may now belong to this archive.
                 if str(path) not in hidden and not is_link(path / "run.json"):
-                    yield path.relative_to(self.root).as_posix(), path, False
+                    yield self._local_identifier(path), path, False
             else:
                 directories[:] = [name for name in directories
                                   if name not in ARCHIVE_INTERNAL_DIRECTORIES and not is_link(path / name)]

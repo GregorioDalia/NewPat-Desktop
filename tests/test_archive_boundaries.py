@@ -91,3 +91,52 @@ def test_parent_files_and_zip_prune_other_runs_and_receipts(tmp_path, imported):
     with pytest.raises(ValidationError, match="esperimenti"):
         app.export_run({"run_id": token})
     assert not dest.exists()
+
+
+@pytest.mark.parametrize("name", [
+    "backup", "imported-archive", "imported-archive/experiment", "output/case",
+    "work/case", "inputs/case", "results/case", "one/two/three",
+])
+@pytest.mark.parametrize("local", [True, False])
+def test_explicit_import_remains_visible_after_restart(tmp_path, local, name):
+    archive = tmp_path / "runs"
+    run = make_run(archive if local else tmp_path / "external", name=name)
+    original = (run / "run.json").read_bytes()
+    store = ResultsStore(archive)
+    token, = store.register_run(run)["imported"]
+    reopened = ResultsStore(archive)
+    card, = reopened.list_runs()["runs"]
+    assert card["id"] == token and card["status"] == "succeeded"
+    assert reopened.get_run(token)["name"] == "Esperimento è"
+    assert reopened.session_run_id(run) == token
+    assert reopened.remove_run(token)["outputs_preserved"]
+    assert reopened.list_runs()["total"] == 0
+    assert reopened.register_run(run)["imported"] == [token]
+    assert ResultsStore(archive).list_runs()["total"] == 1
+    assert (run / "run.json").read_bytes() == original
+
+
+def test_local_restore_named_after_registry_token_does_not_shadow_import(tmp_path):
+    archive = tmp_path / "archive"
+    store = ResultsStore(archive)
+    remote = make_run(tmp_path / "external")
+    token, = store.register_run(remote)["imported"]
+    copy = make_run(archive, name=token)
+    local, = store.register_run(copy)["imported"]
+    reopened = ResultsStore(archive)
+    assert local != token
+    assert {row["id"] for row in reopened.list_runs()["runs"]} == {token, local}
+    assert reopened._run(token) == remote
+    assert reopened._run(local) == copy
+
+
+def test_restored_nested_experiment_registered_only_on_explicit_selection(tmp_path):
+    root = tmp_path / "archive"
+    parent = make_run(root)
+    child = make_run(parent / "restored")
+    store = ResultsStore(root)
+    assert store.list_runs()["total"] == 1
+    child_id, = store.register_run(child)["imported"]
+    reopened = ResultsStore(root)
+    assert {r["id"] for r in reopened.list_runs()["runs"]} == {parent.name, child_id}
+    assert reopened._run(child_id) == child
