@@ -9,7 +9,7 @@ import json
 import math
 from pathlib import PurePosixPath, PureWindowsPath
 
-from newpat.desktop.report_charts import detail_charts, site_label
+from newpat.desktop.report_charts import detail_charts, sample_cpi_curve, site_label
 from newpat.desktop.result_fields import FIELDS, MISSING, column_description, read_count
 from newpat.errors import ValidationError
 from newpat_scientific.chromosomes import prefix_alias
@@ -460,6 +460,43 @@ def _prenatal_components(lang, entry, result, read_table):
                   f"Rows shown: {len(table['rows'])} of {table['total']}.")})
 
 
+def _prenatal_chart(curve, band, notes, t):
+    rows = curve["rows"]
+    if not rows:
+        return None
+    points = [(r.get("Iteration"), _number(r.get("Iteration")), _number(r.get("log_CPI"))) for r in rows]
+    if (any(x is None or y is None for _, x, y in points)
+            or any(b[1] - a[1] != 1 for a, b in zip(points, points[1:]))):
+        notes.append(t("La curva contiene soglie o valori non utilizzabili. Consulta la tabella originale.",
+                       "The curve contains unavailable thresholds or values. See the original table."))
+        return None
+
+    median = curve["file"].get("median_fetal_reads")
+    shown = sample_cpi_curve(points, median, band, _MAX_CURVE_POINTS)
+    if not shown:
+        notes.append(t("Il grafico ometterebbe soglie in prossimità dei valori di riferimento. Consulta la curva completa in NewPat.",
+                       "The chart would require skipping thresholds where the index crosses a reference value. "
+                       "View the full curve in NewPat."))
+        return None
+    sampled = len(shown) < len(rows)
+    chart = _chart(t("Indice per soglia di letture fetali", "Index by fetal read threshold"),
+                   "scatter" if sampled else "line",
+                   t("Letture fetali minime", "Minimum fetal reads"), "log₁₀(CPI)", shown)
+    caption = []
+    if sampled:
+        caption.append(t(f"Sono mostrate {len(shown)} soglie su {len(rows)}, compresi minimo e massimo. "
+                         "Consulta la curva completa in NewPat.",
+                         f"Showing {len(shown)} of {len(rows)} thresholds, including the minimum and maximum. "
+                         "View the full curve in NewPat."))
+    if median is not None and any(x == median for _, x, _ in shown):
+        chart["median_x"] = median
+        caption.append(t(f"Il cerchio indica la soglia mediana di {median} letture.",
+                         f"The ring marks the median threshold of {median} reads."))
+    if caption:
+        chart["caption"] = " ".join(caption)
+    return chart
+
+
 def _details(lang, case, entry, result, read_table):
     def t(it, en):
         return _text(lang, it, en)
@@ -518,24 +555,8 @@ def _details(lang, case, entry, result, read_table):
             result["chart"] = _chart(title, "bar", "", t("Numero di siti", "Site count"),
                                      [(m["label"], i, _number(m["value"])) for i, m in enumerate(counts)])
     if module == "cpi" and len(entry.get("curve_file_ids", [])) == 1:
-        curve = read_table(entry["curve_file_ids"][0], curve=True)
-        rows = curve["rows"]
-        points = [(r.get("Iteration"), _number(r.get("Iteration")), _number(r.get("log_CPI"))) for r in rows]
-        # Connecting points across an unavailable threshold would invent a curve segment.
-        if points and all(x is not None and y is not None for label, x, y in points) and all(
-                b[1] - a[1] == 1 for a, b in zip(points, points[1:])):
-            if len(points) > _MAX_CURVE_POINTS:
-                # Preserve the native endpoints and disclose the sampling of a dense curve.
-                last = len(points) - 1
-                points = [points[round(i * last / (_MAX_CURVE_POINTS - 1))] for i in range(_MAX_CURVE_POINTS)]
-                result["notes"].append(t(f"Il grafico mostra {len(points)} delle {len(rows)} soglie registrate, inclusi gli estremi.",
-                                         f"The chart shows {len(points)} of the {len(rows)} recorded thresholds, including both endpoints."))
-            result["chart"] = _chart(t("Indice per soglia di letture fetali", "Index by fetal read threshold"), "line",
-                                     t("Letture fetali minime", "Minimum fetal reads"), "log₁₀(CPI)", points)
-        elif points:
-            result["notes"].append(t("La curva contiene soglie o valori non utilizzabili. Consulta la tabella originale.",
-                                     "The curve contains unavailable thresholds or values. See the original table."))
-        table = curve
+        table = read_table(entry["curve_file_ids"][0], curve=True)
+        result["chart"] = _prenatal_chart(table, entry["summary"].get("guide_band"), result["notes"], t)
         keys = (("Iteration", "log_CPI", "N_sites_HET_child", "N_sites_HOM_child")
                 if "Include_homozygous_child" in entry["row"] else
                 ("Iteration", "log_CPI", "InfSites_mother", "InfSites_father"))

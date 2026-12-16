@@ -149,15 +149,22 @@
       })}});
       return figure(out, chart.caption, points.length <= 12);
     }
-    if (chart.kind !== 'line') return null;
+    if (chart.kind !== 'line' && chart.kind !== 'scatter') return null;
     const width = 391, height = 102, x = axis(points.map(p => p.x)), y = axis(points.map(p => p.y));
     const xy = points.map(p => ({x: 1 + width * x.position(p.x), y: 2 + height * (1 - y.position(p.y))}));
     const shapes = [2, 2 + height / 2, 2 + height].map(at => ({
       type: 'line', x1: 0, y1: at, x2: width + 2, y2: at, lineWidth: 0.5, lineColor: line,
     }));
-    // Points and their positions are the observations reported for the selected curve.
-    shapes.push({type: 'polyline', points: xy, lineWidth: 1.7, lineColor: ink});
-    for (const p of xy) shapes.push({type: 'ellipse', x: p.x, y: p.y, r1: 1.6, r2: 1.6, color: ink});
+    // Never draw a continuous segment across omitted thresholds.
+    if (chart.kind === 'line' && xy.length > 1) {
+      shapes.push({type: 'polyline', points: xy, lineWidth: 1.7, lineColor: ink});
+    }
+    const radius = chart.kind === 'scatter' ? 1.1 : 1.6;
+    for (const p of xy) shapes.push({type: 'ellipse', x: p.x, y: p.y, r1: radius, r2: radius, color: ink});
+    const median = xy[points.findIndex(p => p.x === chart.median_x)];
+    if (median) {
+      shapes.push({type: 'ellipse', x: median.x, y: median.y, r1: 4.5, r2: 4.5, lineWidth: 1.5, lineColor: accent});
+    }
     const yLabels = y.min === y.max ? ['', tick(y.min, language), ''] :
       [tick(y.max, language), '', tick(y.min, language)];
     out.push(

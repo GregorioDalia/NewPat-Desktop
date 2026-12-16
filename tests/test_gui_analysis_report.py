@@ -364,6 +364,59 @@ def test_origin_does_not_treat_missing_contamination_counts_as_zero_or_repeat_a_
     assert ("in 1 sito informativo" if lang == "it" else "across 1 informative site") in single
 
 
+def _dense_prenatal_report(tmp_path, language, values, median):
+    run = make_run(tmp_path, "cpi")
+    summary = "output/Summary_FetalFraction_CPI.csv"
+    table(run / summary,
+          ["Pair", "CPI_medianFF", "Log10_CPI_medianFF", "N_sites_mother", "N_sites_father"],
+          [["family", values[median - 2], values[median - 2], 5, 3]])
+    settings = "output/scientific-settings.json"
+    write_json(run / settings, {"schema_version": 1, "workflow": "cpi",
+                                "parameters": {"log_cpi_lower": -3, "log_cpi_upper": 3}})
+    path = "output/curves/family_panel_1.tsv"
+    table(run / path, ["Iteration", "log_CPI", "InfSites_father"],
+          [[i, value, 2] for i, value in enumerate(values, 2)])
+    curve = artifact(run, path, cutoff=None, prenatal_support={"median_fetal_reads": median, "paternal_used_at_median": 2})
+    validation(run, "cpi", {"cpi-pairs": [{"pair": "one", "native_pair": "family", "curves": [curve]}],
+                            "summary": artifact(run, summary), "settings": artifact(run, settings)})
+    store = ResultsStore(tmp_path, language=language)
+    case, = report_cases(store, "example")
+    return build_report(store, "example", case["id"], detailed=True)
+
+
+@pytest.mark.parametrize("language", ["en", "it"])
+def test_dense_cpi_chart_keeps_median_extremes_and_both_sides_of_guide_crossings(tmp_path, language):
+    values = [5] * 2199
+    values[1100] = -7
+    values[42] = -9
+    values[77] = 9
+    values[137] = 3  # Exactly on the custom guide, not on the default guide.
+    report = _dense_prenatal_report(tmp_path, language, values, 1102)
+    assert report["facts"][0]["value"] == "-7"
+    chart = report["chart"]
+    assert chart["kind"] == "scatter" and chart["median_x"] == 1102
+    assert "120" in chart["caption"] and "2199" in chart["caption"] and "1102" in chart["caption"]
+    assert ("thresholds" if language == "en" else "soglie") in chart["caption"]
+    shown = [p["x"] for p in chart["points"]]
+    assert len(shown) == 120 and shown == sorted(set(shown))
+    assert {2, 43, 44, 45, 79, 138, 139, 140, 1101, 1102, 1103, 2200} <= set(shown)
+    assert all(p["y"] == values[int(p["x"]) - 2] for p in chart["points"])
+    assert any(p["label"].endswith(" 1102") for p in report["charts"][1]["points"])
+
+
+def test_dense_cpi_chart_keeps_median_even_on_a_flat_curve(tmp_path):
+    chart = _dense_prenatal_report(tmp_path, "en", [5] * 2199, 1102)["chart"]
+    assert chart["median_x"] == 1102
+    assert any(p["x"] == 1102 for p in chart["points"])
+
+
+def test_too_many_cpi_crossings_omit_chart_instead_of_hiding_changes(tmp_path):
+    report = _dense_prenatal_report(tmp_path, "en", [4, -4] * 61, 55)
+    assert report["chart"] is None
+    assert any("thresholds" in note and "skipping" in note for note in report["notes"])
+    assert report["table"]["rows"] and report["facts"][0]["value"] == "-4"
+
+
 def test_prenatal_chart_does_not_interpolate_across_an_absent_threshold(tmp_path):
     run = make_run(tmp_path, "cpi")
     table(run / "output/Summary_FetalFraction_CPI.csv",
