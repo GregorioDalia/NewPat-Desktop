@@ -57,6 +57,44 @@ def read_result_json(path: Path, max_bytes=_MAX_JSON, *, parse_float=float, expe
     return value
 
 
+def public_label(value):
+    # An imported archive can use a host path as a display name. Only its filename
+    # belongs on a portable report. Preserve names and the GUI's family separator.
+    parts = []
+    for label in str(value).split(" / "):
+        windows = PureWindowsPath(label)
+        # A family such as M:F or a panel such as A:Test is not a drive path.
+        if (windows.drive and "/" in label) or "\\" in label:
+            label = windows.name
+        elif PurePosixPath(label).is_absolute() or label.startswith(("~/", "../", "./")):
+            label = PurePosixPath(label).name
+        parts.append(label)
+    return " / ".join(parts)
+
+
+def case_digest(run_id, group, source, entry, subject=None, reviews=None):
+    """Use one selection identity in the result selector and both PDF formats."""
+    summary = entry["summary"]
+    row = entry.get("row", {})
+    marker = group["marker"] or row.get("Marker_type") or ""
+    step_id = source.get("step_id") or entry.get("step_id")
+    if "caller_label" in entry:
+        # The localized region label changes with the language. Bind the raw role.
+        subject = [entry.get("sample_label") or source["name"], entry.get("region")]
+    identity = [run_id, group["module"], marker, step_id, source["id"], entry.get("row_number"),
+                entry.get("family_id"), entry.get("sample_id"), subject, row, summary.get("guide_band"),
+                [(m["key"], m["value"]) for m in summary["metrics"]]]
+    if entry.get("family_context"):
+        identity.append(entry["family_context"])
+    if "row" in entry and source.get("recorded_sha256") is not None:
+        identity.append(source["recorded_sha256"])
+    if summary.get("guide_note"):
+        identity.append("unverified_cpi_guides")
+    if reviews:
+        identity.append(reviews)
+    return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
 def family_label(family, samples):
     if not family:
         return None

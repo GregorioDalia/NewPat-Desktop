@@ -569,6 +569,9 @@ def verify_result_reports(page, picker, directory, evidence, check):
                 check(len(table_pages) > 1 and all("Cromosoma" in p for p in table_pages)
                       and coords == [(str(pos), str(pos + 1)) for pos in range(100, 4501, 100)],
                       "Each postnatal DNP appears once, in order, with repeated column headers across PDF pages")
+                reference = prepared.value.json()["result"]["results"][0]["case_id"][:12]
+                check(all(reference in p for p in text.split("\f") if p.strip()),
+                      "Each page of the detailed trio report retains its case reference")
                 source = " ".join(text.partition("Origine dei dati")[2].split())
             check(record["pages"] == 1 if kind == "summary" else record["pages"] >= 1,
                   f"The {kind} PDF has the required page count")
@@ -614,6 +617,11 @@ def verify_grouped_reports(page, picker, directory, evidence, check):
             modules = [model["module"] for model in models]
             check(len(set(modules)) == 2 and all(module in "\n".join(pages) for module in modules),
                   f"Both selected modules remain individually identifiable in the {kind} PDF")
+            references = [model["case_id"][:12] for model in models]
+            check(all(sum(ref in p for ref in references) == 1 for p in pages)
+                  and all(ref in p for module, ref in zip(modules, references, strict=True)
+                          for p in pages if module in p),
+                  f"Each {kind} PDF page identifies its own result, including continuation pages")
             text = " ".join(" ".join(pages).split())
             warning = models[0]["explanation"]
             sections = 2 if kind == "combined" else 1

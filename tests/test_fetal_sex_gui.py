@@ -376,6 +376,10 @@ def test_three_regional_panels_dispatch_and_reopen(tmp_path, autosomes, x, y):
     observed.append({"id": consumer["id"], "workflow": "fetal-sex", "status": "succeeded"})
     (archive / "workflow-state.json").write_text(json.dumps({"schema_version": 1, "status": "succeeded",
         "interface": "workflow-plan-execution-v2", "steps": observed}))
+    groups = service._results().overview(run.name)["modules"]
+    entries = [entry for group in groups if group["module"].endswith("-call") for entry in group["entries"]]
+    assert {e["region"] for e in entries} == {"autosomes", "x", "y"}
+    assert len({e["label"] for e in entries}) == 3
     next_draft = service.run_prepare(run.name, "fetal-sex", from_calling_tables=True)
     assert next_draft["caller"] == "tables"
     assert next_draft["fetal_sex"] == {"id": "Mother", "source": "sample-tables", "regional": True, **original_paths}

@@ -263,8 +263,6 @@
       for (const note of notes) content.push({text: note, fontSize: short ? 9 : 10,
         color: muted, margin: [0, short ? 5 : 3, 0, 0]});
     }
-    if (short && model.case_id) content.push(cell(l.caseId + '  ' + plain(model.case_id).slice(0, 12),
-      {fontSize: 9, color: muted, margin: [0, 12, 0, 0]}));
     return content;
   }
 
@@ -281,27 +279,29 @@
     if (combined && (!Array.isArray(summaries) || summaries.length !== results.length ||
         summaries.some((item, i) => item.run_id !== bundle.run_id || item.language !== bundle.language ||
           item.case_id !== results[i].case_id))) throw new Error(l.unavailable);
-    const content = [];
-    // Each selected result uses its standalone layout. Append a summary and/or its detailed section in order.
-    for (const [i, result] of results.entries()) {
+    // A pdfmake section owns every page of one case, including continuations
+    // of long tables. The summary and details share the same reference.
+    const content = results.map((result, i) => {
+      const section = [];
       if (short || combined) {
-        const section = {id: 'newpat-summary-' + i, stack: caseContent(summaries[i], true, l.summary, l)};
-        if (content.length) section.pageBreak = 'before';
-        content.push(section);
+        section.push({id: 'newpat-summary-' + i, stack: caseContent(summaries[i], true, l.summary, l)});
       }
       if (!short) {
         const details = caseContent(result, false, l.detailed, l);
-        if (content.length) details[0].pageBreak = 'before';
-        content.push(...details);
+        if (combined) details[0].pageBreak = 'before';
+        section.push(...details);
       }
-    }
+      const reference = result.case_id ? l.caseId + '  ' + plain(result.case_id).slice(0, 12) : '';
+      return {section, header: () => ({margin: [47, 26, 47, 0], stack: [
+        {columns: [{svg: logo, width: 99},
+          {width: '*', text: reference, alignment: 'center', fontSize: 9, color: muted},
+          {width: 125, text: l.research, alignment: 'right', fontSize: 10, color: muted}]},
+        {canvas: [{type: 'line', x1: 0, y1: 9, x2: 501, y2: 9, lineWidth: 0.65, lineColor: line}]},
+      ]})};
+    });
     return {
       info: {title, author: 'NewPat', subject: plain(model.module || model.run_name)}, language: model.language,
       pageSize: 'A4', pageMargins: [47, 76, 47, 54], defaultStyle: {font: 'Roboto', fontSize: 10.5, color: ink},
-      header: () => ({margin: [47, 26, 47, 0], stack: [
-        {columns: [{svg: logo, width: 99}, {width: '*', text: l.research, alignment: 'right', fontSize: 10, color: muted}]},
-        {canvas: [{type: 'line', x1: 0, y1: 9, x2: 501, y2: 9, lineWidth: 0.65, lineColor: line}]},
-      ]}),
       footer: (page, pages) => {
         if (short && pages !== results.length) throw new Error(l.overflow);
         const version = plain(model.version);

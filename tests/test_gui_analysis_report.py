@@ -277,6 +277,42 @@ def test_detailed_postnatal_table_contains_all_loci_including_excluded_rows(tmp_
     assert len(preview["points"]) == 8 and "the first 8 of 801" in preview["caption"]
 
 
+@pytest.mark.parametrize("names", [("aligned.bam", "aligned.bam"), ("研究一.bam", "研究二.bam")])
+def test_caller_identity_survives_duplicate_filenames_and_unsupported_pdf_glyphs(tmp_path, names):
+    ids = ("CaseA", "CaseB")
+    mapping = [{"sample_id": sid, "original_path": f"/private/{i}/{name}"}
+               for i, (sid, name) in enumerate(zip(ids, names, strict=True))]
+    run = make_run(tmp_path, "dnp-call", mapping=mapping)
+    files = []
+    for i, sid in enumerate(ids, 1):
+        path = f"output/individual_outputs/full_output_sample_{i:04d}.txt"
+        table(run / path, ["chr", "pos1", "pos2", "GT", "total_count"],
+              [["chr1", 50, 51, "0/0" if i == 1 else "0/1", 50]])
+        files.append(artifact(run, path, sample=sid, native_name=f"sample_{i:04d}"))
+    table(run / "output/summary/output_AllGenotypes.txt",
+          ["chr", "pos1", "pos2", "GT_sample_0001", "GT_sample_0002"], [["chr1", 50, 51, "0/0", "0/1"]])
+    validation(run, "dnp-call", {"dnp-tables": files})
+    for language in ("it", "en"):
+        store = ResultsStore(tmp_path, language=language)
+        group, = store.overview("example")["modules"]
+        matrix = store.table("example", group["matrix_file_ids"][0])
+        assert len({c["label"] for c in matrix["columns"][3:]}) == 2
+        cases = report_cases(store, "example")
+        assert len({case["id"][:12] for case in cases}) == 2
+        for i, (entry, case) in enumerate(zip(group["entries"], cases, strict=True)):
+            ref = case["id"][:12]
+            assert all(value in entry["label"] for value in (ids[i], names[i], ref))
+            assert all(value in case["label"] for value in (ids[i], ref))
+            for detailed in (False, True):
+                result = build_report(store, "example", case["id"], detailed=detailed)
+                assert "private" not in json.dumps(result) and ids[i] in result["subject"]
+                if names[0] != names[1]:
+                    assert ("U+4E00" if i == 0 else "U+4E8C") in result["subject"]
+                if detailed:
+                    assert ref in result["archive_entry"] and ids[i] in result["archive_entry"]
+                    assert result["table"]["rows"][0][-2] == ("0/0" if i == 0 else "0/1")
+
+
 @pytest.mark.parametrize(("module", "file"), [("dnp-call", "full_output_sample_0001.txt"), ("snp-call", "SNPcall_output.txt")])
 def test_callers_and_summaries_report_only_completed_steps(tmp_path, module, file):
     run = make_run(tmp_path, module, marker="DNP" if module.startswith("dnp") else "SNP")

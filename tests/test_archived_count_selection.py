@@ -40,6 +40,34 @@ def maternal_calling(case, marker):
     return case.stage(draft)
 
 
+def test_review_checkpoint_identifies_regional_callers_in_results_and_reports(case):
+    from newpat.desktop.analysis_report import build_report, report_cases
+
+    run = maternal_calling(case, "SNP")
+    store = case.service()._results()
+    references = []
+    for language, regions in (("en", ("Autosomes", "Chromosome X", "Chromosome Y")),
+                              ("it", ("Autosomi", "Cromosoma X", "Cromosoma Y"))):
+        store.language = language
+        group, = store.overview(run.name)["modules"]
+        entries = {e["region"]: e for e in group["entries"] if e["sample_id"] == "Plasma"}
+        assert set(entries) == {"autosomes", "x", "y"}
+        cases = {c["file_id"]: c for c in report_cases(store, run.name)}
+        refs = set()
+        for role, name in zip(("autosomes", "x", "y"), regions, strict=True):
+            entry = entries[role]
+            choice = cases[entry["file_id"]]
+            ref = choice["id"][:12]
+            refs.add(ref)
+            report = build_report(store, run.name, choice["id"], detailed=True)
+            assert all(token in report["subject"] for token in ("Plasma", name))
+            assert report["archive_entry"] == entry["label"]
+            assert all(token in entry["label"] and token in choice["label"] for token in ("Plasma", name, ref))
+        assert len(refs) == 3
+        references.append(refs)
+    assert references[0] == references[1]
+
+
 def reseal(case, run):
     # Simulate another version's recorded inventory, not a damaged receipt.
     metadata = json.loads((run / "run.json").read_bytes())

@@ -13,7 +13,9 @@ from newpat.desktop.result_fields import (
     FIELDS, MODULE_LABELS, column_description, display_metric, marker_types,
     prenatal_support_fields, read_count, summary_metric, translation,
 )
-from newpat.desktop.result_files import family_label, family_lookup, is_prenatal_curve, read_result_json, scoped_path
+from newpat.desktop.result_files import (
+    case_digest, family_label, family_lookup, is_prenatal_curve, public_label, read_result_json, scoped_path,
+)
 from newpat.desktop.result_tables import open_table
 
 _SUMMARIES = {
@@ -263,8 +265,34 @@ def _missing_receipt_entry(group, source, context, language):
     return True
 
 
-def _add_genotypes(group, context, step_status, language, calling_stats):
+def _caller_regions(context):
+    """Read the recorded panel and downstream bindings, never infer a region from a filename."""
+    if context["metadata"].get("workflow") != "analysis":
+        return {}
+    parameters = context["parameters"]
+    regions = {}
+    # Pausing for review archives just the callers. Its checkpoint retains
+    # the exact producer and sample selected for each maternal table.
+    checkpoint = parameters.get("calling_review")
+    roles = checkpoint.get("maternal_tables") if isinstance(checkpoint, dict) else None
+    for step in parameters["plan"]["steps"]:
+        if step["workflow"] in {"snp-call", "dnp-call"} and step.get("parameters", {}).get("panel_region"):
+            regions[step["id"], None] = step["parameters"]["panel_region"]
+        if step["workflow"] == "fetal-sex":
+            roles = step["inputs"]
+    if isinstance(roles, dict) and "autosomes" in roles:
+        for region in ("autosomes", "x", "y"):
+            ref = roles.get(region)
+            if isinstance(ref, dict) and isinstance(ref.get("step"), str) and isinstance(ref.get("sample"), str):
+                regions[ref["step"], ref["sample"]] = region
+    return regions
+
+
+def _add_genotypes(run_id, group, context, step_status, language, calling_stats):
     relevant = group["files"]
+    regions = _caller_regions(context)
+    region_names = {"autosomes": ("Autosomi", "Autosomes"), "x": ("Cromosoma X", "Chromosome X"),
+                    "y": ("Cromosoma Y", "Chromosome Y")}
     # Keep shared plots interleaved with sample plots in archive order.
     shared, plots = [], {}
     for position, descriptor in enumerate(relevant):
@@ -285,13 +313,23 @@ def _add_genotypes(group, context, step_status, language, calling_stats):
             distribution = [display_metric(k, str(genotype_counts.get(gt, 0)) if genotype_counts is not None else None, language)
                             for k, gt in (("hom_ref", "0/0"), ("heterozygous", "0/1"), ("hom_alt", "1/1"))]
             sample_plots = plots.get(f.get("sample_id"), ())
-            group["entries"].append({
+            step_id = f.get("step_id")
+            region = regions.get((step_id, f.get("sample_id")), regions.get((step_id, None)))
+            name = f.get("sample_label") or f["name"]
+            identifier = public_label(f.get("sample_id") or "")
+            if identifier and identifier != name and not name.startswith(identifier + " · "):
+                name = identifier + " · " + name
+            if region in region_names:
+                name = translation(region_names[region], language) + " · " + name
+            entry = {
                 "sample_id": f.get("sample_id"), "sample_label": f.get("sample_label"),
-                "label": f.get("sample_label") or f["name"], "file_id": f["id"], **stats, "metrics": metrics,
+                "caller_label": name, "region": region, "file_id": f["id"], **stats, "metrics": metrics,
                 "summary": {"kind": "genotypes", "step_status": step_status.get(f.get("step_id")),
                             "metrics": [*metrics[:3], *distribution]},
                 "plot_file_ids": [file_id for _, file_id in merge(shared, sample_plots)],
-            })
+            }
+            entry["label"] = name + " · " + case_digest(run_id, group, f, entry)[:12]
+            group["entries"].append(entry)
         except (OSError, ValueError) as exc:
             group["warnings"].append(str(exc))
     matrices = {"output_AllGenotypes.txt", "SNPcall_AllGenotypes.txt", "merged_genotypes.tsv"}
@@ -607,7 +645,7 @@ def build_overview(run_id, context, files, artifact_index, module, marker, *, la
                 "The summary requires verified results. The original files remain available.",
             ), language))
         elif group["module"] in {"dnp-call", "snp-call"}:
-            _add_genotypes(group, context, step_status, language, calling_stats)
+            _add_genotypes(run_id, group, context, step_status, language, calling_stats)
         else:
             _add_tables(group, context, artifact_index, language, max_rows)
     return {"run_id": run_id, "modules": list(groups.values()), "warnings": context["warnings"],

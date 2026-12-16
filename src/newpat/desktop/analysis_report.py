@@ -4,13 +4,11 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-import hashlib
-import json
 import math
-from pathlib import PurePosixPath, PureWindowsPath
 
 from newpat.desktop.report_charts import detail_charts, sample_cpi_curve, site_label
 from newpat.desktop.result_fields import FIELDS, MISSING, column_description, read_count
+from newpat.desktop.result_files import case_digest, public_label
 from newpat.errors import ValidationError
 from newpat_scientific.chromosomes import prefix_alias
 from newpat_scientific.locus_review import exclusion_reasons
@@ -48,21 +46,6 @@ class PostnatalSiteBudget:
 
 def _text(language, it, en):
     return en if language == "en" else it
-
-
-def _public_label(value):
-    # An imported archive can use a host path as a display name. Only its filename
-    # belongs on a portable report. Preserve names and the GUI's family separator.
-    parts = []
-    for label in str(value).split(" / "):
-        windows = PureWindowsPath(label)
-        # A family such as M:F or a panel such as A:Test is not a drive path.
-        if (windows.drive and "/" in label) or "\\" in label:
-            label = windows.name
-        elif PurePosixPath(label).is_absolute() or label.startswith(("~/", "../", "./")):
-            label = PurePosixPath(label).name
-        parts.append(label)
-    return " / ".join(parts)
 
 
 def _display(value, description, language, *, concise=False, guides=None):
@@ -110,17 +93,21 @@ def _pair(label, value):
     return {"label": label, "value": str(value)}
 
 
-def _panel_label(entry, language):
-    """Distinguish redacted, unprintable and abbreviated panel identifiers."""
-    original = entry["cutoff"]
-    public = _public_label(original)
+def _public_label(value):
+    public = public_label(value)
     # Use the portable Latin subset of the bundled fonts. Keep commonly used
     # Greek and Cyrillic letters, and spell out other glyphs as code points.
     def printable(c):
         return c.isprintable() and (ord(c) <= 0x17F or "Α" <= c <= "ω" or "А" <= c <= "я"
                                     or c in "–—‘’“”…−")
 
-    label = "".join(c if printable(c) else f"U+{ord(c):04X} " for c in public).rstrip()
+    return "".join(c if printable(c) else f"U+{ord(c):04X} " for c in public).rstrip()
+
+
+def _panel_label(entry, language):
+    """Distinguish redacted, unprintable and abbreviated panel identifiers."""
+    original = entry["cutoff"]
+    label = _public_label(original)
     # The short PDF truncates the entire selection to 42 characters. Put the
     # same source row as in the result selector first, before any truncation.
     if label != original or len(label) > 33:
@@ -299,7 +286,8 @@ def _cases(store, run_id, *, notes=None, snapshot=None):
             if row.get("Marker_type") and marker != row["Marker_type"]:
                 continue
             family = entry.get("family_id")
-            subject = entry.get("sample_label") or entry.get("family_label") or entry.get("label") or source["name"]
+            subject = (entry.get("caller_label") or entry.get("sample_label") or entry.get("family_label")
+                       or entry.get("label") or source["name"])
             subject = _public_label(subject)
             if family and _public_label(family) != subject:
                 subject = f"{_public_label(family)} ({subject})"
@@ -308,20 +296,12 @@ def _cases(store, run_id, *, notes=None, snapshot=None):
             if entry.get("cutoff"):
                 selection.append(_text(lang, "Pannello", "Panel") + " " + _panel_label(entry, lang))
             step_id = source.get("step_id") or entry.get("step_id")
-            identity = [run_id, group["module"], marker, step_id, source["id"], entry.get("row_number"),
-                        family, entry.get("sample_id"), subject, row, summary.get("guide_band"),
-                        [(m["key"], m["value"]) for m in summary["metrics"]]]
-            if entry.get("family_context"):
-                identity.append(entry["family_context"])
-            if "row" in entry and source.get("recorded_sha256") is not None:
-                identity.append(source["recorded_sha256"])
-            if summary.get("guide_note"):
-                identity.append("unverified_cpi_guides")
-            if applied := _case_reviews(record, step_id, group["module"], entry):
-                identity.append(applied)
-            case_id = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            case_id = case_digest(run_id, group, source, entry, subject,
+                                  _case_reviews(record, step_id, group["module"], entry))
             selection = " · ".join(selection)
             label = " · ".join(str(s) for s in (group["label"], marker, entry.get("family_context_label"), subject, selection) if s)
+            if entry.get("caller_label"):
+                label += " · " + case_id[:12]
             case = dict(id=case_id, label=label, module=group["module"], marker=marker, subject=subject,
                         selection=selection, step_id=step_id, file_id=source["id"], row_number=entry.get("row_number"))
             if entry.get("family_context"):
@@ -718,7 +698,9 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
             if sample_id:
                 label = _public_label(labels.get(sample_id, sample_id))
                 identifier = _public_label(sample_id)
-                result["subjects"].append(_pair(t(it, en), identifier if identifier == label else f"{identifier} · {label}"))
+                if identifier != label and not label.startswith(identifier + " · "):
+                    label = f"{identifier} · {label}"
+                result["subjects"].append(_pair(t(it, en), label))
     if result["subjects"]:
         result["subject"] = _public_label(entry["family_id"])
     elif entry.get("family_context"):

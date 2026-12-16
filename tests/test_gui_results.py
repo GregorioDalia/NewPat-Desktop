@@ -244,7 +244,8 @@ def test_native_dnp_aliases_map_to_recorded_samples_not_list_position(archive):
         artifact(run, "output/individual_outputs/full_output_sample_0002.txt", sample="paternal", native_name="sample_0002")]})
     store = ResultsStore(archive)
     first, second = store.overview("example")["modules"][0]["entries"]
-    assert first["sample_id"] == "maternal" and first["label"] == "Mother.bam"
+    assert first["sample_id"] == "maternal" and first["sample_label"] == "Mother.bam"
+    assert first["label"].startswith("maternal · Mother.bam · ")
     assert summary_metrics(first)["hom_ref"] == "1" and summary_metrics(second)["hom_alt"] == "1"
     plots = [f for f in store.files("example") if f["kind"] == "pdf"]
     assert [p["sample_id"] for p in plots] == ["maternal", "paternal"]

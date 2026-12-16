@@ -136,6 +136,8 @@ For a CPI, select the pair or trio and confirm **Apply to this family**. Other f
 
 Open an experiment and choose **Export PDF report**. Select the results to include by analysis, sample or family, marker and panel. NewPat appends each selection to one PDF in the order shown. Five selected results produce five separate summary pages in the same file.
 
+Every PDF page carries a short result reference. For SNP and DNP genotyping, match this reference to the sample selector in **Results** or to the PDF selection list. Both identify the sample by ID and filename, with the region when recorded. This distinguishes files with the same name and separate autosomal, X and Y results from a single sample. The detailed report repeats the selection under **Data sources**. Names can include Unicode codes for characters outside the PDF font.
+
 - **Summary report** gives each selected result one A4 page, identifies its samples and explains the outcome in everyday language.
 - **Detailed report** starts each result on a fresh page and includes its recorded measurements, available graphs and source table excerpts. Each section takes the pages it needs. When NewPat can link an informative site to the archived marker, original BAM or CRAM alignments and reference, the section can also include a local IGV view with genomic coordinates. Output tables alone cannot reconstruct aligned reads. Original tables in the archive contain all rows.
 - **Summary and details** places each result’s summary immediately before its detailed section.

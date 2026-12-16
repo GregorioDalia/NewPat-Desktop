@@ -24,7 +24,7 @@ from newpat.desktop.result_fields import (
 )
 from newpat.desktop.result_files import (
     CPI_CURVE_NAME, family_label, family_lookup, index_artifacts, is_link, is_prenatal_curve, read_result_json,
-    sample_aliases, scoped_path,
+    public_label, sample_aliases, scoped_path,
 )
 from newpat.desktop.result_summaries import build_overview
 from newpat.desktop.result_tables import PageIndexCache, _TableChanged, open_table, read_table_page, stat_signature
@@ -745,14 +745,17 @@ class ResultsStore:
         metadata = read_run_metadata(run)
         parameters = metadata.get("parameters")
         parameters = parameters if isinstance(parameters, dict) else {}
-        samples = [{"id": s["sample_id"], "label": s["original_name"], "filename": original_basename(s["original_path"]),
+        samples = [{"id": s["sample_id"], "label": public_label(s["original_name"]), "filename": original_basename(s["original_path"]),
                     "path": s["original_path"], "role": s["role"]} for s in sample_rows(metadata)]
         mapping = parameters.get("sample_mapping")
         biological_ids = {item["sample_id"]: item["biological_id"] for item in mapping
                           if isinstance(item, dict) and isinstance(item.get("sample_id"), str)
                           and isinstance(item.get("biological_id"), str) and item["biological_id"]} if isinstance(mapping, list) else {}
+        repeated = Counter(s["label"] for s in samples)
         for sample in samples:
             sample["biological_id"] = biological_ids.get(sample["id"], sample["id"])
+            if repeated[sample["label"]] > 1:
+                sample["label"] = public_label(sample["id"]) + " · " + sample["label"]
         warnings, steps, documents = [], [], []
         gui = _gui_metadata(run, metadata, warnings=warnings, language=self.language)
         workflow = metadata.get("workflow")
