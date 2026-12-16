@@ -930,18 +930,25 @@ def verify_resumed_parameter_edit(page, probe, app, check, *, delay_resources):
     page.locator('nav [data-view="home"]').click()
     resume = page.locator('[data-action="resume-draft"]')
     resume.wait_for()
-    # The click handler re-enables this button after both background reads finish.
-    resume.evaluate("button => { window.__qaResume = button }")
+    # Home may replace its cards between locating the button and dispatching
+    # the click. Only the element that received the click tracks both reads.
+    probe.evaluate("""() => {
+        window.__qaResume = null;
+        document.addEventListener('click', event => {
+            window.__qaResume = event.target.closest('[data-action="resume-draft"]');
+        }, {capture: true, once: true});
+    }""")
     with patch.object(owner, method, side_effect=delayed_reply):
         try:
             resume.click()
-            check(arrived.wait(timeout=5) and field.input_value() == initial,
+            check(arrived.wait(timeout=5) and probe.evaluate("window.__qaResume?.disabled === true")
+                  and field.input_value() == initial,
                   f"Resuming a draft preserves {initial!r} while {method} is pending")
             field.select_text()
             page.keyboard.type("1")
         finally:
             release.set()
-        probe.wait("!window.__qaResume.disabled")
+        probe.wait("window.__qaResume?.disabled === false")
     page.keyboard.type("2")
     check(field.input_value() == "12" and field.evaluate("el => el === document.activeElement")
           and probe.evaluate("NewPatApp.state.draft.scientific_settings['dnp-call'].min_mapping_quality") == 12,
