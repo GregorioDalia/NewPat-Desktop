@@ -74,6 +74,8 @@ If a panel or table is missing, complete the selection or choose **Continue othe
 
 **New experiment** starts with the defaults in Preferences. If you have edited a draft, confirm before replacing it or cancel to keep your selections. **Run again** opens a fresh draft with an existing run's input files and settings. Review those paths and reapply any manual locus exclusions before starting it. See the [input and command reference](USER_GUIDE.md) for panel formats and sample roles.
 
+Check the results folder in **Review** after verifying the plan. If the data or results folder changes, verify again before starting. This also applies when another window changes the folders.
+
 You can submit another experiment while one is running. Each has its own progress, stop control and output directory. The desktop uses measured CPU and memory capacity to decide how many experiments it can prepare together. Additional experiments appear as **Queued** and can be cancelled from **Activity**. When inputs are ready, NewPat starts the calculation once both CPU and memory are available. An experiment can also wait specifically for those resources.
 
 During DNP pileup preparation, a yellow notice in **Activity** explains a reduction from the planned to the assigned worker count. Opening the saved experiment shows how the BAMs were read. If you requested a worker count for DNP pileup or R calculation, the saved details show a yellow notice when the phase received fewer workers. The notice gives both counts and the recorded reason when available. A lower observed peak alone does not trigger a warning.
@@ -88,7 +90,7 @@ In the **Parameters** step, save a named profile to reuse your scientific settin
 
 For BAM or CRAM experiments and the **IGV viewer**, choose **GRCh37 / hg19**, **GRCh38 / hg38**, or a custom local reference. Use the exact FASTA used for alignment and panels designed for its coordinates. The analysis records the selected file. When reopening an experiment, IGV uses the reference recorded for that run.
 
-For custom DNP or SNP lists, set **Declared assembly of custom lists** to the build supplied with the lists. A GRCh37 list requires a GRCh37 FASTA and a GRCh38 list requires a GRCh38 FASTA. Both builds support local registration and download. Changing the reference leaves your declaration in place.
+For custom DNP or SNP lists, set **Declared assembly of custom lists** to the build supplied with the lists. A GRCh37 list requires a GRCh37 FASTA and a GRCh38 list requires a GRCh38 FASTA. Both builds support local registration and download. Changing the reference leaves your declaration in place. The same field applies to custom population frequencies. When you reuse counts, check the assembly inherited from the original calling experiment. To use another build, select compatible counts.
 
 During preview, NewPat checks the declaration against the reference, the bundled files, unambiguous build labels in list filenames (such as `panel_hg38.tsv`) and complete coordinate matches to bundled lists. The check also covers external copies of the bundled frequency files. Repeated identical rows count as one site when matching a complete list. A conflict or a file change during verification blocks the preview. For **Other or unspecified**, verify the assembly with the provider. A few matching positions or a chromosome prefix cannot establish the build. Analyses using only count tables, including the review after calling, need no FASTA.
 
@@ -154,7 +156,7 @@ Select the marker branch and the sample, pair or trio in **Experiments and resul
 
 The results screen and both PDF formats show the same conclusion for each pair or trio. At the default settings a log₁₀(CPI) below −4 gives **PATERNITY EXCLUSION**, a value from −4 through +4 gives **INCONCLUSIVE**, and a value above +4 gives **PATERNITY ATTRIBUTION**. **CPI NOT CALCULABLE** includes the reason when the calculation had no usable result.
 
-Under **Parameters**, prenatal and postnatal CPI each have two independent options, both off by default. **Exclusion at the lower bound** applies when log₁₀(CPI) equals a negative lower limit. **Attribution at the upper bound** applies when it equals a positive upper limit. Zero remains inconclusive. The reference band uses square brackets for limits included in the inconclusive interval and parentheses for limits outside it. For example, (−4, +4] means that −4 gives exclusion and +4 remains inconclusive. [Command-line settings](USER_GUIDE.md#configure-cpi-interpretation)
+Under **Parameters**, prenatal and postnatal CPI each have two independent options, both off by default. **Exclusion at the lower bound** applies when log₁₀(CPI) equals a negative lower limit. **Attribution at the upper bound** applies when it equals a positive upper limit. Zero remains inconclusive. The reference band uses square brackets for limits included in the inconclusive interval and parentheses for limits outside it. For example, (−4, +4] means that −4 gives exclusion and +4 remains inconclusive. [Command-line settings](USER_GUIDE.md#configure-cpi-interpretation) NewPat compares the unrounded estimate and the saved limits at the same precision as R. Two numbers that look identical after rounding can fall on different sides of a limit.
 
 NewPat reads the verified settings saved with the analysis. When the archived settings predate both options, NewPat keeps both limits inconclusive. If only one of the two options is recorded, the interpretation is unavailable. For an older prenatal summary too close to a limit to classify after rounding, NewPat checks the recorded median threshold and verified curve. If these cannot resolve the result it asks the operator to rerun the analysis.
 
@@ -213,6 +215,8 @@ The whole-genome overview shows the chromosomes. Use **Zoom in** on a covered re
 Select **Check environment** to run a fresh check. The previous result clears while the check runs. If the check fails, NewPat shows guidance in the selected language and retains the technical details. After changing the virtual machine settings, run the check again.
 
 **Check for updates** checks the selected channel separately. A newer release may lack a package for your system or installation method. NewPat then looks for another compatible release newer than your installed version. If none is available, it reports that the channel has no compatible update.
+
+Cancel before confirming installation to keep using the current version. Once you confirm, wait for the package check and the installer request. If NewPat asks you to close the window, close it once. If verification fails, follow the error message before trying again.
 
 If the downloaded file has changed or is missing, download it again. If the update channel changed in another session, check the current channel in Preferences and search again.
 

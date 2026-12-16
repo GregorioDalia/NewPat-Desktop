@@ -993,7 +993,7 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/cpi.py",
-        "sha256": "0023e63de148152f5275433f31b9c0f2e7c66b26fda00deaf63ecc9525417e23",
+        "sha256": "20b16fbda880c699063538119849010435c2c41ef0177ceec479675933443105",
         "source_lines": [
           1,
           216
@@ -1001,10 +1001,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "9567f7a1ee82e296d698de1bf8299bca30784b6521edd9a5f50c2b9962e1dc83",
+            "sha256": "3753aa71a18dafe2a06b7df574444683a4cc4ce3b6dc29acb044ad442ad72ce4",
             "source_lines": [
               1,
-              501
+              522
             ]
           },
           {
@@ -1017,10 +1017,10 @@
           },
           {
             "path": "src/newpat_scientific/cpi_staging.py",
-            "sha256": "0ebd8b8cff1b412fae19379209c0ec5c7d30b4695ada4ca1f3067d00ddc64823",
+            "sha256": "464f3e4fcc0e673b709fcdec894fe3432b6d8b658758237955d47badeee790e4",
             "source_lines": [
               1,
-              61
+              69
             ]
           }
         ]
@@ -1080,15 +1080,15 @@
               111,
               129
             ],
-            "sha256": "a3a19d4dddddaf5cab85432f9fa8684902cf1e41f78fb2b88570228dcfeb2076"
+            "sha256": "203d42793b51abb1bb92299ecec0651a8a9a6f4e016afa22b5e39c891ecbbcb1"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              259,
-              289
+              272,
+              302
             ],
-            "sha256": "a3a19d4dddddaf5cab85432f9fa8684902cf1e41f78fb2b88570228dcfeb2076"
+            "sha256": "203d42793b51abb1bb92299ecec0651a8a9a6f4e016afa22b5e39c891ecbbcb1"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
@@ -1096,7 +1096,7 @@
               150,
               161
             ],
-            "sha256": "3e1a0818dcdbee316c02aa4a9a46214a2f425cc51d93a19798f9c050d053749f"
+            "sha256": "01e8a54cf0eaf113b325a774ca525492ca147636d8d9689e958779603780bd8e"
           },
           {
             "path": "src/newpat/desktop/admission.py",

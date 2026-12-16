@@ -29,6 +29,8 @@ A workflow has a top-level run record and an `output/workflow/` folder. Its `pla
 
 Check the overall status as well as the step status. A failed or interrupted workflow can contain valid results from earlier steps. A pending step may become `blocked`; an interrupted step may be `cancelled`. When NewPat cannot verify the workflow state, the report identifies the uncertainty. Scientific interpretation requires suitable reference data and review of any quality warnings.
 
+If the engine finishes but NewPat cannot read the final workflow inventory, the run can show `failed` with error code `unverified`. Check the results drive and file permissions before deciding whether to repeat the run. A recorded failure or interruption retains its original cause even if the inventory subsequently becomes inaccessible.
+
 If the last write to `execution.log` fails, the desktop flags the incomplete log separately. Check the experiment status and `log_error` in `run.json`. If NewPat cannot start the stop request, the experiment remains active and you can retry.
 
 Find input validation in `work/input-validation.json`. Single analyses can record quality warnings in `work/scientific-validation.json`; workflows report them under the step's `artifacts.quality_warnings`. [Validation guide](INPUT_VALIDATION.md)
@@ -71,6 +73,8 @@ For new DNP/DNP/SNP and SNP/SNP/SNP runs, compare the [desktop result](GUI.md#se
 With **Review loci after calling**, the first experiment stores the producer steps in its plan and the pending analyses under `parameters.calling_review` in `run.json`. The desktop verifies the receipt, the saved draft and the caller output tables on resumption. Keep the experiment in place. **Review loci and continue** opens a second draft with the count tables, family roles and settings. Its `calling_run` identifies the original experiment. Each phase has its own status and outputs.
 
 **New analysis from calling tables** stores the parent experiment and selected module in `calling_source`. Both routes recheck the original count tables when you preview and start the new analysis. For a mixed analysis keep the imported count tables as well as the caller outputs. If the original analysis requires a receipt and lacks an imported table’s SHA-256 digest, start a new experiment and select the table explicitly. For older archives without receipts, the desktop can detect a change since you opened the new draft, but cannot prove who produced the table.
+
+New desktop runs record the declared and detected assemblies, when available, in the experiment parameters covered by the receipt. Removing the optional interface snapshot cannot change that recorded assembly. An assembly inferred solely from lists used with imported tables is a hint about the lists. Check the original source of the counts to establish their build.
 
 ### Manual exclusions
 

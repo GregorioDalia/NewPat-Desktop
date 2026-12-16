@@ -65,7 +65,7 @@ Puoi combinare BAM e CRAM nello stesso esperimento. Per i CRAM scegli il FASTA l
 
 Le liste DNP e SNP in GRCh37 (hg19) richiedono un FASTA GRCh37, quelle in GRCh38 (hg38) un FASTA GRCh38. Per entrambi puoi registrare il file locale o scegliere **Scarica da UCSC**. Per BAM o CRAM verifica anche che sia la stessa versione usata per l’allineamento.
 
-Se carichi liste tue, imposta **Assembly dichiarato per le liste personalizzate**. NewPat segnala eventuali conflitti con il FASTA, le indicazioni univoche nel nome del file o le coordinate di un’intera lista predefinita. Con **Altro o non specificato** verifica l’assembly alla fonte. I singoli siti non bastano per riconoscerlo. Per analizzare solo tabelle di conteggi puoi proseguire senza FASTA.
+Se carichi liste tue, imposta **Assembly dichiarato per le liste personalizzate**. NewPat segnala eventuali conflitti con il FASTA, le indicazioni univoche nel nome del file o le coordinate di un’intera lista predefinita. Con **Altro o non specificato** verifica l’assembly alla fonte. I singoli siti non bastano per riconoscerlo. Per analizzare solo tabelle di conteggi puoi proseguire senza FASTA. Il campo vale anche per le frequenze personalizzate. Se riusi conteggi con un assembly già stabilito dal calling, scegli file compatibili con quel riferimento.
 
 Per un nuovo CPI da BAM o CRAM scegli un pannello con soli autosomi da 1 a 22. Per il sesso fetale i pannelli X e Y si indicano separatamente.
 
@@ -79,7 +79,7 @@ Per i cutoff 0,3, 0,5 e 0,8 di ciascun assembly trovi rispettivamente 58, 54 e 4
 
 Il filtro sulle letture Other è indipendente dalla verifica delle frequenze. Nei due CPI, con le impostazioni iniziali, il 10% esatto è ammesso. Puoi cambiare il limite nei parametri.
 
-Puoi sostituire i singoli file. Se cambi il pannello di calling con uno tuo, scegli anche le frequenze corrispondenti. I file personalizzati restano selezionati quando cambi assembly o cutoff. Verificane la compatibilità oppure scegli **Usa il file predefinito** per ripristinare il singolo file.
+Puoi sostituire i singoli file. Se cambi il pannello di calling con uno tuo, scegli anche le frequenze corrispondenti. I file personalizzati restano selezionati quando cambi assembly o cutoff. Verificane la compatibilità oppure scegli **Usa il file predefinito** per ripristinare il singolo file. Nelle tabelle delle frequenze separa le colonne con tabulazioni. Puoi racchiudere i campi tra virgolette doppie. Ad esempio, `"chr2"` e `chr2` indicano lo stesso cromosoma.
 
 Se riusi conteggi importati, verifica in **Riepilogo** quale pannello verrà applicato al CPI. Se la lista precedente suggerisce un assembly diverso, controlla il riferimento con cui sono stati prodotti i conteggi. Il nome della lista da solo non basta per determinarlo.
 
@@ -87,7 +87,7 @@ Se riusi conteggi importati, verifica in **Riepilogo** quale pannello verrà app
 
 Per **Contaminazione**, scegli il pannello dei siti e controlla che ogni tabella riporti le coordinate, gli alleli `REF` e `ALT` e i conteggi `N_REF`, `N_ALT` e `N_Other`. Se manca una colonna, NewPat indica il file e la colonna da recuperare. Usa la tabella completa prodotta dal programma di calling. Il pannello serve a selezionare i siti.
 
-Per il **CPI prenatale** e il **CPI postnatale**, l’intervallo inconclusivo del log₁₀(CPI) comprende per impostazione predefinita entrambi gli estremi, −4 e +4. In **Parametri** puoi attivare separatamente **Esclusione sul limite inferiore** e **Attribuzione sul limite superiore**. La prima opzione vale se il valore coincide con un limite inferiore negativo, la seconda se coincide con un limite superiore positivo. Con la sola prima opzione e i limiti predefiniti, −4 dà esclusione e +4 resta inconclusivo. Il CPI calcolato rimane invariato.
+Per il **CPI prenatale** e il **CPI postnatale**, l’intervallo inconclusivo del log₁₀(CPI) comprende per impostazione predefinita entrambi gli estremi, −4 e +4. In **Parametri** puoi attivare separatamente **Esclusione sul limite inferiore** e **Attribuzione sul limite superiore**. La prima opzione vale se il valore coincide con un limite inferiore negativo, la seconda se coincide con un limite superiore positivo. Con la sola prima opzione e i limiti predefiniti, −4 dà esclusione e +4 resta inconclusivo. Il CPI calcolato rimane invariato. NewPat confronta il valore e i limiti prima dell’arrotondamento per la visualizzazione. Due numeri che sullo schermo sembrano uguali possono quindi trovarsi da parti diverse del limite.
 
 ### Esplorare e condividere il grafico del CPI prenatale
 
@@ -138,6 +138,8 @@ Se il salvataggio fallisce, mantieni aperta la finestra del report. I risultati 
 
 ### Conservare e recuperare un esperimento
 
+Dopo la verifica del piano controlla in **Riepilogo** la cartella dei risultati. Se la cartella dei dati o dei risultati cambia, anche da un’altra finestra, ripeti la verifica prima di avviare l’esperimento.
+
 Per un backup conserva la cartella completa dell’esperimento, la cartella dati dell’installazione e i file originali. Per le nuove analisi la cartella dati contiene la ricevuta di integrità, separata dai risultati. Lo ZIP esportato da solo non consente di ripristinare questa verifica. [Dettagli sul backup](RUNS.md#back-up-and-reopen-an-experiment)
 
 | Cosa vedi | Come procedere |
@@ -147,6 +149,8 @@ Per un backup conserva la cartella completa dell’esperimento, la cartella dati
 | Risultati importati non accessibili | Controlla il disco, la cartella e i permessi di lettura. Riapri l’archivio quando i file sono di nuovo disponibili. |
 | Verifica di integrità fallita | Controlla il file indicato e la cartella dati attiva. Le azioni per riutilizzare i conteggi e generare il PDF possono mancare. Riapri la copia originale verificata oppure ripeti l’analisi dagli ingressi originali. |
 | Interruzione non riuscita alla chiusura | Controlla **Attività** e riprova a interrompere l’analisi prima di chiudere. |
+| Calcolo terminato con esito non verificabile | Controlla che il disco dei risultati sia disponibile e di avere accesso ai file dell’esperimento prima di ripetere il calcolo. |
+| Installazione di un aggiornamento | Puoi annullare prima della conferma. Dopo la conferma attendi la verifica del pacchetto. Se NewPat ti chiede di chiudere la finestra, chiudila per consentire l’aggiornamento. |
 | Pacchetto di aggiornamento mancante o modificato | Scarica di nuovo il pacchetto. Se il canale è cambiato in un’altra sessione, verifica la scelta in **Preferenze** e ripeti la ricerca. |
 | Controllo degli aggiornamenti incompleto | Apri **Dettagli tecnici**. NewPat esamina tutte le pagine delle release. Se il controllo scade, le pagine si sovrappongono o GitHub limita le richieste, riprova più tardi con **Controlla aggiornamenti**. |
 
