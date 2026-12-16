@@ -21,6 +21,7 @@ from newpat.desktop.references import identify_assembly, reference_files, refere
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences
 from newpat.scientific_options import effective_config, normalize_config
+from newpat_scientific.errors import LocalizedValidationError
 from newpat_scientific.files import detect_marker_type
 from newpat_scientific.locus_review import cpi_loci, filter_counts, imported_table_ids, required_regions
 from newpat_scientific.panels import read_dnp_list, read_snp_positions
@@ -40,9 +41,9 @@ class _DraftFields:
     english: bool
 
     def error(self, label: str | tuple[str, str], it: str, en: str) -> ValidationError:
-        if isinstance(label, tuple):
-            label = label[1] if self.english else label[0]
-        return ValidationError(f"{label}: {en if self.english else it}")
+        italian, english = label if isinstance(label, tuple) else (label, label)
+        return LocalizedValidationError("draft.field", "en" if self.english else "it",
+                                        it=f"{italian}: {it}", en=f"{english}: {en}")
 
     def object(self, value: Any, label, allowed: set[str] | None = None) -> dict:
         if not isinstance(value, dict) or any(not isinstance(key, str) for key in value):
@@ -146,10 +147,10 @@ def _check_named_reference(entry, inputs, caller, language, panel_build=None):
 
 def _fetal_inputs(fetal, language, inputs, registered):
     form = _DraftFields(language == "en")
-    label = "Fetal sex" if form.english else "Sesso fetale"
+    label = ("Sesso fetale", "Fetal sex")
     fetal = form.object(fetal, label, {"id", "source", "dnp", "autosomes", "x", "y", "downstream_dnp", "panels", "regional"})
-    sample_id = form.text(fetal.get("id"), "Maternal cfDNA sample ID" if language == "en" else
-                      "ID del campione di cfDNA materno", maximum=48)
+    sample_id = form.text(fetal.get("id"), ("ID del campione di cfDNA materno", "Maternal cfDNA sample ID"),
+                          maximum=48)
     use_registered = fetal.get("source") == "sample-tables"
     if "source" in fetal and not use_registered:
         if fetal["source"] != "bam" or set(fetal) - {"id", "source", "panels"}:
@@ -159,7 +160,8 @@ def _fetal_inputs(fetal, language, inputs, registered):
             panels = form.object(fetal["panels"], label, {"autosomes", "x", "y"})
             choices = {"autosomes": panels.get("autosomes")}
             for role in ("x", "y"):
-                row = form.object(panels.get(role), f"{label} {role.upper()}", {"marker", "path"})
+                row = form.object(panels.get(role), tuple(f"{name} {role.upper()}" for name in label),
+                                  {"marker", "path"})
                 choices[role] = {"marker": row.get("marker"), "path": form.path(row.get("path"), role.upper())}
             inputs["fetal_panels"] = choices
         return (sample_id,)

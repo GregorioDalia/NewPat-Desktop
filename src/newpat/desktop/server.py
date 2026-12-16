@@ -25,6 +25,7 @@ from urllib.parse import unquote, urlsplit
 
 from newpat.errors import DesktopMessageError, InputValidationError, NewPatError
 from newpat.experiments.tracking import input_stat_snapshot
+from newpat_scientific.errors import LocalizedValidationError
 
 MAX_RPC_BYTES = 2 * 1024 * 1024
 MAX_PDF_BYTES = 512 * 1024 * 1024
@@ -52,6 +53,8 @@ def _reject_nonfinite_json(value):
 
 def _error_payload(exc):
     payload = {"code": getattr(exc, "code", type(exc).__name__), "message": str(exc)}
+    if isinstance(exc, LocalizedValidationError):
+        payload["translations"] = exc.translations
     if isinstance(exc, InputValidationError):
         payload["filename"] = exc.filename
     return payload

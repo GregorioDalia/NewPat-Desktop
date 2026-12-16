@@ -188,6 +188,14 @@ class DesktopTransportTests(unittest.TestCase):
                 self.assertEqual(result["error"]["code"], "ValidationError")
                 self.assertIn(expected, result["error"]["message"])
 
+    def test_draft_error_keeps_both_languages_without_repeating_validation(self):
+        self.server.dispatcher = lambda method, params: prepare_analysis(params, None)
+        _, _, body = self.rpc({"method": "plan.preview", "params": {"name": ""}})
+        error = json.loads(body)["error"]
+        self.assertEqual(error["code"], "draft.field")
+        self.assertEqual(error["translations"]["it"], error["message"])
+        self.assertEqual(error["translations"]["en"], "Experiment name: enter a valid value.")
+
     def test_input_error_preserves_the_filename_separately_from_the_original_message(self):
         def dispatch(method, params):
             raise InputValidationError("input_unavailable", "Input non disponibile.", filename="cpi & α.txt")

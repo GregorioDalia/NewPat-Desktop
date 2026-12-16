@@ -123,6 +123,16 @@ class GuiPlanTests(GuiFixture):
                 with self.assertRaisesRegex(ValidationError, fetal):
                     service.plan_preview(draft)
 
+    def test_duplicate_sample_id_is_identified_in_both_preview_languages(self):
+        draft = self.draft("tables", dnp=["cpin"])
+        draft["samples"][1]["id"] = "plasma"
+        for language, phrase in (("en", "Duplicate sample ID"), ("it", "ID campione duplicato")):
+            with self.subTest(language=language), self.assertRaisesRegex(
+                    ValidationError, phrase + ".*plasma") as failure:
+                prepare_analysis(draft, self.layout, language=language)
+            self.assertEqual(failure.exception.code, "sample.duplicate_id")
+            self.assertEqual(failure.exception.translations[language], str(failure.exception))
+
     def test_inactive_autosomal_caller_reports_regional_panel_error_in_preview_language(self):
         for language, expected in (("en", "maternal BAM"), ("it", "BAM materno")):
             with self.subTest(language=language):
@@ -160,6 +170,10 @@ class GuiPlanTests(GuiFixture):
                                 prepare_analysis(draft, self.layout, Preferences(), language=lang)
                             self.assertIn(path.name, str(error.exception))
                             self.assertIn(expected, str(error.exception))
+                            if "total_count" in expected:
+                                self.assertEqual(error.exception.code, "input.total_count_mismatch")
+                                self.assertIn(it, error.exception.translations["it"])
+                                self.assertIn(en, error.exception.translations["en"])
                             self.assertEqual(path.read_bytes(), content)
             finally:
                 path.write_bytes(previous)
@@ -739,6 +753,35 @@ class GuiServiceTests(GuiFixture):
         saved = service.call("preferences.save", {"preferences": requested, "baseline": original})
         self.assertEqual(saved["update_channel"], "testing")
         self.assertEqual(saved["execution"]["max_workers"], 3)
+
+    def test_profile_saves_check_the_entire_snapshot_but_merge_other_profiles(self):
+        profile = {"scientific_settings": {"cpin": {"min_coverage": 10, "log_cpi_upper": 5}}, "execution": {}}
+        self.store.save(Preferences(parameter_profiles={"Study.A": profile, "B": profile}))
+        service = self.service()
+        original = service.preferences_get()
+        peer = deepcopy(original)
+        peer["parameter_profiles"]["Study.A"]["scientific_settings"]["cpin"]["log_cpi_upper"] = 7
+        self.service().preferences_save(peer, baseline=original, profile_name="Study.A")
+        requested = deepcopy(original)
+        requested["parameter_profiles"]["Study.A"]["scientific_settings"]["cpin"]["min_coverage"] = 15
+        for changes, name in ((requested, "Study.A"), (requested, None), (original, "Study.A")):
+            with self.subTest(name=name), self.assertRaises(DesktopMessageError) as conflict:
+                service.preferences_save(changes, baseline=original, profile_name=name)
+            self.assertEqual(conflict.exception.code, "preferences_conflict")
+            self.assertEqual(self.store.load().to_dict(), peer)
+
+        independent = deepcopy(original)
+        independent["parameter_profiles"]["B"]["execution"]["max_workers"] = 3
+        saved = service.preferences_save(independent, baseline=original, profile_name="B")
+        self.assertEqual(saved["parameter_profiles"]["B"], independent["parameter_profiles"]["B"])
+        self.assertEqual(saved["parameter_profiles"]["Study.A"], peer["parameter_profiles"]["Study.A"])
+        deleted = deepcopy(saved)
+        del deleted["parameter_profiles"]["Study.A"]
+        self.service().preferences_save(deleted, baseline=saved, profile_name="Study.A")
+        with self.assertRaises(DesktopMessageError) as conflict:
+            service.call("preferences.save", {"preferences": saved, "baseline": saved, "profile_name": "Study.A"})
+        self.assertEqual(conflict.exception.code, "preferences_conflict")
+        self.assertEqual(self.store.load().to_dict(), deleted)
 
     def test_new_storage_roots_retire_plans_even_when_saved_from_another_window(self):
         for key in ("runs_dir", "data_dir"):

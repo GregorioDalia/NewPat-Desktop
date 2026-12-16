@@ -10,6 +10,7 @@ from newpat.errors import ValidationError
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
 from newpat.experiments.workflow_inputs import bind_alignment, bind_reference, sample_presentation, select_cpi_cutoffs
 from newpat_scientific.chromosomes import chromosome_region
+from newpat_scientific.errors import LocalizedValidationError
 from newpat.validation.files import FileIdentities, require_file, require_snp_pileup
 from newpat_scientific.files import alignment_suffix, require_count_input, require_population_frequencies
 from newpat_scientific.panels import read_dnp_list, read_position_panel, read_regional_panel, read_snp_positions
@@ -208,9 +209,15 @@ class _PlanInputs:
             raise ValidationError("Ogni campione richiede ID e percorso.")
         identifier, source = entry
         if not isinstance(identifier, str) or not _ID.fullmatch(identifier):
-            raise ValidationError("ID campione: 1-48 lettere ASCII, numeri, '-' o '_', iniziando con una lettera.")
+            raise LocalizedValidationError(
+                "sample.invalid_id", language,
+                it="ID campione: 1-48 lettere ASCII, numeri, '-' o '_', iniziando con una lettera.",
+                en="Sample ID: use 1–48 ASCII letters, digits, '-' or '_', starting with a letter.")
         if identifier.casefold() in branch_ids:
-            raise ValidationError(f"ID campione duplicato nella stessa analisi: {identifier}")
+            raise LocalizedValidationError(
+                "sample.duplicate_id", language,
+                it=f"ID campione duplicato nella stessa analisi: {identifier}",
+                en=f"Duplicate sample ID in the same analysis: {identifier}")
         branch_ids.add(identifier.casefold())
         # External tables have separate plan identities; biological IDs are
         # shared between SNP and DNP branches only by explicit declaration.

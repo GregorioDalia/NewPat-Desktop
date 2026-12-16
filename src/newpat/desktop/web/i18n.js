@@ -320,6 +320,7 @@ const strings = {
  changeSource:['Cambia sorgente','Change input source'],
  discardInputs:['Il cambio rimuoverà dalla bozza i campioni e le impostazioni incompatibili, compresi gli eventuali ruoli familiari associati e il riferimento FASTA non utilizzabile. I file sul disco rimarranno intatti. Vuoi continuare?','Changing the input source will remove incompatible samples and settings from the draft, including any associated family roles and any FASTA reference that cannot be used. Files on disk will be kept. Continue?'],
  replaceDraft:['Vuoi scartare la bozza attuale e iniziare un nuovo esperimento?','Discard the current draft and start a new experiment?'],
+ resumeDraft:['Riprendi bozza','Resume draft'],
  archiveReplace:['Vuoi scartare la bozza attuale e continuare con l’esperimento selezionato?','Discard the current draft and continue with the selected experiment?'],
  demoReplace:['Aprendo la demo sostituirai la bozza di esperimento che stai preparando.','Opening the demo will replace your current experiment draft.'],
  demoExpected:['Risultati attesi della demo','Expected demo results'],

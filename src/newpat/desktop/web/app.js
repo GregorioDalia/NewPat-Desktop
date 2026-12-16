@@ -109,6 +109,9 @@ function experimentMessage(code,filename){
 }
 function responseError(payload,fallback){
  if(typeof payload==='string')return new Error(payload);
+ const diagnostic=payload?.translations?.[L.language];
+ if(payload?.code&&typeof diagnostic==='string')
+  return Object.assign(new Error(diagnostic),{localized:true,code:payload.code,translations:payload.translations});
  if(payload?.filename){
   const message=experimentMessage(payload.code,payload.filename);
   if(message)return Object.assign(new Error(message),{localized:true,code:payload.code,filename:payload.filename});
@@ -525,7 +528,8 @@ function renderHome(){
  const parameterCount=Object.values(state.settings).reduce((n,group)=>n+Object.keys(group.parameters||{}).length,0);
  const constantCount=Object.values(state.settings).reduce((n,group)=>n+Object.keys(group.constants||{}).length,0);
  const tools=[['igv',t('igvHelp')],['catalog',`${parameterCount} ${t('parameters').toLowerCase()} · ${constantCount} ${t('constants').toLowerCase()}`]];
- return heading(t('welcome'),t('welcomeCopy'),button(t('new'),'navigate',{view:'new'},'primary','plus'))+`
+ const resume=editedDraft()?button(t('resumeDraft'),'resume-draft',{},'','arrow'):'';
+ return heading(t('welcome'),t('welcomeCopy'),resume+button(t('new'),'navigate',{view:'new'},'primary','plus'))+`
   <section class="panel"><div class="panel-header"><h2>${t('recent')}</h2>${button(t('allExperiments'),'navigate',{view:'archive'},'quiet','arrow')}</div>${runRows(state.recentRuns)}</section>
   <div class="grid two-columns section-gap">${tools.map(([view,description])=>`<button class="home-card" data-action="navigate" data-view="${view}"><span class="icon-box">${icon(view)}</span><span><strong>${t(view)}</strong><small>${esc(description)}</small></span>${icon('arrow')}</button>`).join('')}</div>`;
 }
@@ -1950,7 +1954,7 @@ function humanError(error){
 function showError(error){
  const message=humanError(error);
  if(state.view==='new'){
-  state.errorSource=error?.localized?{code:error.code,filename:error.filename}:null;
+  state.errorSource=error?.localized?{code:error.code,filename:error.filename,translations:error.translations}:null;
   state.error=message;render();revealWizardTop();
  }else toast(message);
 }
@@ -2170,9 +2174,9 @@ async function navigate(view,{remember=true,keepRun=false}={}){
   }
  }catch(error){showError(error)}
 }
-async function savePreferenceValues(preferences,baseline){
+async function savePreferenceValues(preferences,baseline,profileName){
  const originalChannel=baseline.update_channel;
- const saved=await rpc('preferences.save',{preferences,baseline});
+ const saved=await rpc('preferences.save',{preferences,baseline,profile_name:profileName});
  // The service revokes offers on a change from the submitted baseline,
  // even when a second session has already saved our pending channel.
  if(saved.update_channel!==originalChannel)state.update=null;
@@ -2214,12 +2218,18 @@ async function savePreferences(){
    if(active.selectionStart!=null)next.setSelectionRange(active.selectionStart,active.selectionEnd);
   }
  }
- await rpc('ui.save',{preferences:{language:L.language,reduce_motion:!state.motion}});
+ await saveUi();
  toast(t(JSON.stringify(state.preferences)===JSON.stringify(state.baseline)?'saved':'savedWithPending'));
  if(['settings','environment'].includes(state.view)){
   await reloadResources();
   if(['settings','environment'].includes(state.view))render();
  }
+}
+function sameProfile(expected,actual){
+ if(expected===actual)return true;
+ if(!expected||!actual||typeof expected!=='object'||typeof actual!=='object')return false;
+ const keys=Object.keys(expected);
+ return keys.length===Object.keys(actual).length&&keys.every(key=>Object.hasOwn(actual,key)&&sameProfile(expected[key],actual[key]));
 }
 async function persistProfile(name,remove=false){
  const baseline=state.baseline;
@@ -2238,7 +2248,12 @@ async function persistProfile(name,remove=false){
  const requested={...baseline,parameter_profiles:profiles,default_profile:defaultProfile};
  // Persist the named profile independently from unsaved edits in Settings.
  try{
-  const saved=await savePreferenceValues(requested,baseline);
+  $('toast').classList.remove('visible');$('toast').textContent='';
+  const saved=await savePreferenceValues(requested,baseline,name);
+  const returned=saved.parameter_profiles;
+  const matches=returned&&(remove?!Object.hasOwn(returned,name):
+   Object.hasOwn(returned,name)&&sameProfile(profiles[name],returned[name]));
+  if(!matches)throw responseError({code:'preferences_conflict'});
   const nextBaseline=clone(saved);
   for(const [key,value] of Object.entries(saved)){
    if(key==='parameter_profiles'||JSON.stringify(state.preferences[key])===JSON.stringify(baseline[key])){
@@ -2249,6 +2264,7 @@ async function persistProfile(name,remove=false){
   if(remove&&state.preferences.default_profile===name)state.preferences.default_profile='';
   if(remove&&nextBaseline.default_profile===name)nextBaseline.default_profile='';
   state.baseline=nextBaseline;state.profileChoice=remove?'':name;
+  if(state.errorSource?.code==='preferences_conflict'){state.error='';state.errorSource=null}
   closeModal();render();toast(t('saved'));
  }catch(error){closeModal();throw error;}
 }
@@ -2315,6 +2331,7 @@ async function action(name,data,element){
   return data.view==='new'?newExperiment():navigate(data.view);
  }
  if(name==='new-experiment')return newExperiment();
+ if(name==='resume-draft')return navigate('new');
  if(name==='archive-page')return requestArchivePage(Math.max(0,Number(data.page)));
  if(name==='retry-boot')return boot();
  if(name==='close-modal')return closeModal();
@@ -2723,14 +2740,21 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
  if(target.dataset.trackName!==undefined){state.igv.tracks[Number(target.dataset.trackName)].name=value;return}
  if(target.dataset.field){const key=target.dataset.field;
   if(key==='source')return requestSource(target);
-  if(key==='igvLocus'){state.igv.locus=value}else if(key==='igvChromosome'){window.NewPatIGV.search(value).catch(showError)}else if(key==='runtimeMemory'||key==='runtimeCpus'){state[key]=value;state.resourcePreview=null}else{state[key]=value;if(key==='archiveStatus'||key==='archiveMarker')return requestArchivePage(0).catch(showError);if(key!=='motion')render();else rpc('ui.save',{preferences:{language:L.language,reduce_motion:!value}}).catch(showError)}return}
+  if(key==='motion'){state.motion=value;return saveUi().catch(showError)}
+  if(key==='igvLocus'){state.igv.locus=value}else if(key==='igvChromosome'){window.NewPatIGV.search(value).catch(showError)}else if(key==='runtimeMemory'||key==='runtimeCpus'){state[key]=value;state.resourcePreview=null}else{state[key]=value;if(key==='archiveStatus'||key==='archiveMarker')return requestArchivePage(0).catch(showError);render()}return}
  if(target.dataset.result){if(target.dataset.result==='module'){state.module=value;state.entry=0}else state.entry=Number(value);loadEntry().catch(showError);return}
 }
-let languageWrite=Promise.resolve();
+let uiWrite=Promise.resolve(),languageWrite;
+function saveUi(language){
+ // Motion and Settings also store the language. Read the last successful
+ // language only when this write reaches the front of the queue.
+ const reduce_motion=!state.motion;
+ uiWrite=uiWrite.catch(()=>{}).then(()=>rpc('ui.save',{preferences:{language:language??L.language,reduce_motion}}));
+ return uiWrite;
+}
 async function changeLanguage(language){
- const preferences={language,reduce_motion:!state.motion};
  // Native radio arrows can change the selection again before the first save finishes.
- const write=languageWrite.catch(()=>{}).then(()=>rpc('ui.save',{preferences}));
+ const write=saveUi(language);
  languageWrite=write;
  try{await write}catch(error){
   if(write===languageWrite)render();

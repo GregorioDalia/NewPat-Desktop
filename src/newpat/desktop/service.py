@@ -155,11 +155,12 @@ class GuiService:
             self._baseline = value
         return value.to_dict()
 
-    def preferences_save(self, preferences: dict, baseline: dict | None = None) -> dict:
+    def preferences_save(self, preferences: dict, baseline: dict | None = None,
+                         profile_name: str | None = None) -> dict:
         value = Preferences.from_dict(preferences)
         with self._lock:
             original = Preferences.from_dict(baseline) if baseline is not None else self._baseline
-        if original is None:
+        if original is None or (profile_name is not None and baseline is None):
             raise DesktopMessageError("preferences_open", "Aprire le preferenze prima di salvarle.")
 
         def validate(merged):
@@ -168,7 +169,7 @@ class GuiService:
                 raise DesktopMessageError("preferences_busy", "Attendere il completamento dell’analisi prima di cambiare le cartelle.")
             merged.effective_layout(self.base_layout)
 
-        saved = self.preferences_store.save(value, baseline=original, validate=validate)
+        saved = self.preferences_store.save(value, baseline=original, profile_name=profile_name, validate=validate)
         with self._lock:
             self._baseline = saved
             if original.update_channel != saved.update_channel:

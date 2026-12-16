@@ -12,7 +12,7 @@ import shlex
 from typing import NamedTuple
 
 from newpat_scientific.chromosomes import prefix_alias
-from newpat_scientific.errors import ValidationError
+from newpat_scientific.errors import LocalizedValidationError, ValidationError
 
 
 _ALLELIC_COUNTS = {"REF", "ALT", "N_REF", "N_ALT", "N_Other"}
@@ -232,10 +232,10 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
                 row["total_count"], path, number, "total_count", language=language)
             if total is not None and total != sum(counts):
                 if cpi:
-                    raise ValidationError(
-                        f"{path.name}: row {number}, total_count differs from N_REF + N_ALT + N_Other."
-                        if language == "en" else
-                        f"{path.name}: riga {number}, total_count diverso da N_REF + N_ALT + N_Other.")
+                    raise LocalizedValidationError(
+                        "input.total_count_mismatch", language,
+                        it=f"{path.name}: riga {number}, total_count diverso da N_REF + N_ALT + N_Other.",
+                        en=f"{path.name}: row {number}, total_count differs from N_REF + N_ALT + N_Other.")
                 warnings.append(_warning(path, number, "input.total_count_mismatch",
                     "total_count differs from N_REF + N_ALT + N_Other; supplied values are preserved."))
         for name in ("REF", "ALT"):

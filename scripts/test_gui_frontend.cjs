@@ -638,6 +638,30 @@ async function checkReviewScopes(app) {
 
 const prenatal={file:{id:'prenatal',module:'cpi',name:'family_panel_1.tsv',kind:'table',cutoff:'A'},columns:[{key:'Iteration',label:'Minimum fetal reads'},{key:'log_CPI',label:'log₁₀(CPI)'},{key:'CPI',label:'CPI'},{key:'NotMismatch',label:'Matching sites'},{key:'Mismatch',label:'Mismatching sites'}],rows:[{Iteration:'2',log_CPI:'-3.123456789012345',CPI:'0.0007525631256789',NotMismatch:'12',Mismatch:'2'},{Iteration:'3',log_CPI:'0',CPI:'1',NotMismatch:'10',Mismatch:'0'},{Iteration:'4',log_CPI:'NA',CPI:'Inf',NotMismatch:'8',Mismatch:'1'}],total:3,has_more:false};
 
+async function checkUiWrites(app) {
+ const initial=env.NewPatI18n.language,other=initial==='en'?'it':'en',motion=app.state.motion;
+ const save=handlers['ui.save'],writes=[];
+ let release;
+ handlers['ui.save']=({preferences})=>{
+  writes.push(preferences);
+  if(writes.length===1)return new Promise(resolve=>{release=()=>resolve(preferences)});
+  return preferences;
+ };
+ const switching=app.changeLanguage(other);
+ await tick();
+ const toggling=app.onValue({dataset:{field:'motion'},type:'checkbox',checked:!motion});
+ const saving=app.action('save-preferences',{});
+ await tick();
+ check(writes.length===1,'Motion and Settings wait for an outstanding language write');
+ release();
+ await Promise.all([switching,toggling,saving]);
+ check(writes.length===3&&writes.every(p=>p.language===other)&&writes.slice(1).every(p=>p.reduce_motion===motion),
+       'All queued writes keep the newly saved language and the selected motion preference');
+ handlers['ui.save']=save;
+ app.state.motion=motion;
+ await app.changeLanguage(initial);
+}
+
 async function checkResultReads(app) {
   const prior = {...handlers};
   const {state} = app;
@@ -874,6 +898,7 @@ async function checkResultReads(app) {
  check(app.state.boot.version==='0.9.0','Bootstrap uses actual version');check(element('main').innerHTML.includes('Famiglia α &lt;test&gt;'),'Archive name HTML escaped');check(app.state.draft.samples.length===0,'No embedded demonstration samples');
  for(const view of ['home','new','activity','archive','catalog','settings','environment','igv']){await app.navigate(view);check(element('main').innerHTML.length>300,'Render '+view)}
  await app.navigate('settings');
+ await checkUiWrites(app);
  await app.navigate('environment');
  const priorEnvironment=app.state.environment,priorResourceLanguage=env.NewPatI18n.language;
  const originalCheck=handlers['environment.check'];
@@ -1846,6 +1871,28 @@ async function checkResultReads(app) {
        'A second click on New experiment asks before discarding edited inputs');
  await app.action('close-modal',{});
  check(app.state.draft.name==='Keep my experiment','Cancelling keeps the draft intact');
+ inProgress.samples=[{id:'P',kind:'bam',path:'/private/P.bam'}];
+ inProgress.scientific_settings.cpin.min_coverage=37;
+ app.state.step=3;
+ const checkpoint=app.state.preview={preview_id:'keep',steps:[]};
+ await app.navigate('home');
+ check(element('main').innerHTML.includes('data-action="resume-draft"'),'Overview offers to resume the edited draft');
+ await app.action('resume-draft',{});
+ check(app.state.view==='new'&&app.state.step===3&&app.state.preview===checkpoint&&app.state.draft===inProgress&&
+       inProgress.samples[0].path==='/private/P.bam'&&inProgress.scientific_settings.cpin.min_coverage===37,
+       'Resume preserves wizard step, files, parameters and existing review');
+ const translations={it:'Padre: inserire un valore valido.',en:'Father: enter a valid value.'};
+ const validation={dataset:{action:'validate-plan'},closest(selector){return selector==='[data-action]'?this:null}};
+ env.fetch=async()=>({ok:true,json:async()=>({error:{code:'draft.field',translations}})});
+ await events.click[0]({target:validation,preventDefault(){}});
+ env.fetch=initialTransport;
+ const beforeErrorLanguage=env.NewPatI18n.language;
+ for(const lang of ['en','it']){
+  await app.changeLanguage(lang);
+  check(app.state.error===translations[lang]&&element('main').innerHTML.includes(translations[lang]),
+        'Visible field errors can be translated without running a new preview: '+lang);
+ }
+ await app.changeLanguage(beforeErrorLanguage);
  await startFresh(app);
  check(app.state.draft!==inProgress&&app.state.draft.name==='','Confirmation replaces the draft');
  // A pending directory choice can be saved after a successful check in the wizard.
@@ -1935,6 +1982,16 @@ async function checkResultReads(app) {
  await app.action('new-profile',{});element('profile-name').value=profileName;
  await app.action('save-profile',{});
  check(element('modal-root').innerHTML.includes('confirm-save-profile')&&profile.scientific_settings['snp-call'].max_depth===117,'Saving an existing name requires confirmation before replacement');
+ handlers['preferences.save']=({baseline,profile_name})=>{
+  check(profile_name===profileName,'Explicit saves identify the exact profile under review');
+  return baseline;
+ };
+ await assert.rejects(app.action('confirm-save-profile',{name:profileName}),error=>error.code==='preferences_conflict');
+ check(!element('toast').textContent&&app.state.draft.scientific_settings['snp-call'].max_depth===201&&
+       app.state.baseline.parameter_profiles[profileName]===profile,'A mismatched reply cannot confirm a profile save');
+ handlers['preferences.save']=saveHandler;
+ await app.action('new-profile',{});element('profile-name').value=profileName;
+ await app.action('save-profile',{});
  await app.action('confirm-save-profile',{name:profileName});
  app.onValue({dataset:{preference:'default_profile'},type:'select-one',value:profileName});
  await app.action('save-preferences',{});await app.action('new-experiment',{});
