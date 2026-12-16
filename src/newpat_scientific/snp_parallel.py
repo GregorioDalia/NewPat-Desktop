@@ -80,6 +80,7 @@ class _ProbeWindow:
     def __init__(self, cancellation):
         self.cancellation = cancellation
         self.deadline = time.monotonic() + _PROBE_SECONDS
+        self.index_seconds = 0.0
 
     @property
     def signum(self):
@@ -100,7 +101,9 @@ class _ProbeWindow:
                 lambda args: _run_process(args, directory, log, self.cancellation),
                 cancelled=lambda: self.cancellation.signum is not None)
         finally:
-            self.deadline += time.monotonic() - started
+            elapsed = time.monotonic() - started
+            self.deadline += elapsed
+            self.index_seconds += elapsed
 
 
 def _indexed_observations(source, positions, reference, directory, identifier, probe, fasta=None, *,
@@ -127,8 +130,8 @@ def _indexed_observations(source, positions, reference, directory, identifier, p
     with bed.open("x", encoding="utf-8") as handle:
         for chrom, position in positions:
             handle.write(f"{chrom}\t{position - 2}\t{position + 1}\n")
-    # Both callers will need the sorted input's private index. Admission can
-    # build it once here; standalone coverage measurements keep their bounded scan.
+    # Managed callers need this index even when only one sample fits. Reuse
+    # it for the optional probe. Outside a managed run keep the bounded scan.
     with ExitStack() as stack:
         target, index = source, source_index
         command = ["samtools", "bedcov", "-g", "0x704", "-c", "--max-depth", str(_PROBE_DEPTH)]
@@ -251,12 +254,21 @@ def _query_budget(steps, samples, directory, cancellation):
             estimates[step["id"]] = {"basis": "fixed-capacity-serial", "memory_mib": None, "estimate_seconds": 0.0}
             continue
         source = Path(samples[step["inputs"]["sample"]])
+        # Only a managed experiment can pass a prepared index on to the caller.
+        prepared = {} if os.getenv("NEWPAT_INPUT_INDEX_DIR") else None
+        index_before = probe.index_seconds
         started = time.monotonic()
         try:
-            size, evidence = _sample_estimate(step, source, directory, probe)
+            size, evidence = _sample_estimate(step, source, directory, probe, admission_indexes=prepared)
         except (OSError, ValidationError, UnicodeError):
             # Normal execution retains the detailed scientific/input error.
             size, evidence = None, {"basis": "sample-size-unavailable"}
+        # Keep the entire preparation visible in estimate_seconds. The index
+        # component is already included, even on an inconclusive probe.
+        if probe.index_seconds > index_before:
+            record = (prepared or {}).get(step["id"])
+            evidence["index_seconds"] = probe.index_seconds - index_before
+            evidence["index_action"] = record["action"] if record else "unavailable"
         estimates[step["id"]] = {**evidence, "estimate_seconds": time.monotonic() - started,
                                  "memory_mib": (size + _MIB - 1) // _MIB if size else None}
     if cancellation.signum is not None:

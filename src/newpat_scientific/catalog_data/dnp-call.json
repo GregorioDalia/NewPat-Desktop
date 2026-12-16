@@ -2070,10 +2070,10 @@
       "evidence": {
         "path": "src/newpat_scientific/snp_parallel.py",
         "source_lines": [
-          420,
-          475
+          432,
+          487
         ],
-        "sha256": "ebd0e39c6a45ccd4236b4d04b9264da9073f165507fa7eabf219c1741ce351a6",
+        "sha256": "d268c1c082ea0746ec708508f7fd178bebcbee1d2054d6ac92d0d2c41b3fff8b",
         "dependencies": [
           {
             "path": "src/newpat_scientific/caller_budget.py",

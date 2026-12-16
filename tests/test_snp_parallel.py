@@ -182,7 +182,7 @@ class SnpParallelTests(unittest.TestCase):
         sizes = [1400, 1400, 400, 400, 400]
         for index in (3, 4):
             self.plan["steps"].append({**self.plan["steps"][2], "id": f"snp{index}"})
-        def estimate(step, source, directory, probe):
+        def estimate(step, source, directory, probe, *, admission_indexes):
             return sizes[int(step["id"][-1])] * 1024**2, {"basis": "fixture"}
         run = self.root / "weighted"
         with patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=estimate):
@@ -196,7 +196,7 @@ class SnpParallelTests(unittest.TestCase):
 
     def test_unknown_first_preserves_inner_budget_and_runs_apart_from_two_small_samples(self):
         run = self.root / "heterogeneous"
-        def estimate(step, source, directory, probe):
+        def estimate(step, source, directory, probe, *, admission_indexes):
             size = None if step["id"] == "snp0" else 800 * 1024**2
             return size, {"basis": "fixture"}
         with patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=estimate):
@@ -431,12 +431,75 @@ class SnpParallelTests(unittest.TestCase):
                 self.assertEqual((indexes["probe"]["format"], indexes["probe"]["action"]), (fmt.upper(), "generated"))
                 self.assertEqual(measure("private-alignment-index"), scanned)
 
+                # Ordinary sample scheduling can prepare the same required index
+                # without overlap admission, then lend it to the caller.
+                directory = work / "batch"
+                directory.mkdir()
+                steps = [{**step, "id": name, "inputs": {**step["inputs"], "sample": name}}
+                         for name in ("first", "second")]
+                samples = {item["id"]: str(source) for item in steps}
+                with shared_input_indexes(work), patch.dict(os.environ, self.environment), patch(
+                        "newpat_scientific.snp_parallel._small_bam_records", return_value=None):
+                    budget, _ = _query_budget(steps, samples, directory, _Cancellation())
+                    self.assertEqual(budget["workers"], 2)
+                    estimates = json.loads((directory / "sample-estimates.json").read_text())
+                    for name, result in estimates.items():
+                        self.assertEqual(result["index_access"], "private-alignment-index")
+                        self.assertEqual((result["observations"], result["peak_depth_bound"]), (22, 4))
+                        self.assertEqual((directory / f"coverage-{name}.tsv").read_bytes(), scanned[1])
+                        self.assertFalse((directory / f"coverage-{name}-selection.log").exists())
+                    first = estimates["first"]
+                    self.assertEqual(first["index_action"], "generated")
+                    self.assertGreater(first["index_seconds"], 0)
+                    self.assertLessEqual(first["index_seconds"], first["estimate_seconds"])
+                    self.assertNotIn("index_seconds", estimates["second"])
+                    reused = prepare_alignment_index(source, lengths, lambda args: self.fail("duplicate indexing"))
+                    self.assertEqual((reused["format"], reused["action"]), (fmt.upper(), "reused"))
+
+    def test_failed_required_index_never_admits_a_sample_or_uses_an_external_index(self):
+        source = self.root / "unusable.bam"
+        source.touch()
+        Path(str(source) + ".bai").write_bytes(b"untrusted")
+        reference = self.root / "ref.fa"
+        Path(str(reference) + ".fai").write_text("chr1\t10000\t0\t60\t61\n")
+        steps = [{**s, "inputs": {**s["inputs"], "reference": str(reference)}, "parameters": {"mode": "bam"}}
+                 for s in self.plan["steps"][:2]]
+        samples = {s["inputs"]["sample"]: str(source) for s in steps}
+        from newpat_scientific.executor import _run_process
+
+        def run(command, work, log, cancellation):
+            if command[0] == "Rscript":
+                return _run_process(command, work, log, cancellation)
+            if "-H" in command:
+                Path(command[-2]).write_text("@HD\tSO:coordinate\n@SQ\tSN:chr1\tLN:10000\n")
+                return 0
+            self.assertEqual(command[:2], ["samtools", "index"])
+            self.assertIsInstance(cancellation, _Cancellation)
+            return 1
+
+        work = self.root / "failed-index"
+        work.mkdir()
+        with shared_input_indexes(work), patch.dict(os.environ, self.environment), patch(
+                "newpat_scientific.executor._run_process", side_effect=run):
+            budget, _ = _query_budget(steps, samples, work, _Cancellation())
+            self.assertEqual(budget["workers"], 1)
+            with existing_alignment_index(source) as private:
+                self.assertIsNone(private)
+        estimates = json.loads((work / "sample-estimates.json").read_text())
+        self.assertEqual(len(estimates), 2)
+        for item in estimates.values():
+            self.assertIsNone(item["memory_mib"])
+            self.assertEqual(item["index_action"], "unavailable")
+            self.assertLessEqual(item["index_seconds"], item["estimate_seconds"])
+        self.assertEqual(Path(str(source) + ".bai").read_bytes(), b"untrusted")
+
     def test_required_indexing_preserves_remaining_probe_time_and_parent_cancellation(self):
         cancel = _Cancellation()
         with patch("newpat_scientific.snp_parallel.time.monotonic", side_effect=[10, 12, 72, 74, 76]), \
                 patch("newpat_scientific.snp_parallel.prepare_alignment_index", return_value=None):
             probe = _ProbeWindow(cancel)
             probe.prepare_required_index(self.root / "reads.bam", {}, self.root, "sample")
+            self.assertEqual(probe.index_seconds, 60)
             self.assertIsNone(probe.signum)
             self.assertEqual(probe.signum, signal.SIGTERM)
         with patch("newpat_scientific.snp_parallel.prepare_alignment_index") as build:
@@ -649,9 +712,27 @@ class SnpParallelTests(unittest.TestCase):
             # A killed child can briefly remain a zombie until the host reaps it.
             status = Path(f"/proc/{pid}/stat")
             deadline = time.monotonic() + 3
-            while status.exists() and status.read_text().split()[2] != "Z" and time.monotonic() < deadline:
+            while True:
+                # The kernel can reap the process between a separate existence
+                # check and the read, or after the descriptor has been opened.
+                try:
+                    record = status.read_text()
+                except (FileNotFoundError, ProcessLookupError):
+                    break
+                if record.rsplit(")", 1)[1].split()[0] == "Z":
+                    break
+                self.assertLess(time.monotonic(), deadline, f"Live orphan {pid}")
                 time.sleep(.05)
-            self.assertTrue(not status.exists() or status.read_text().split()[2] == "Z", f"Live orphan {pid}")
+
+    def test_descendant_check_accepts_reaping_but_rejects_a_live_worker(self):
+        (self.root / "descendant.pid").write_text("12345")
+        for missing in (FileNotFoundError, ProcessLookupError):
+            with self.subTest(missing=missing), patch.object(Path, "read_text", side_effect=["12345", missing()]):
+                self.assert_descendants_stopped(self.root)
+        with patch.object(Path, "read_text", side_effect=["12345", "12345 (R worker) S 1"]), \
+                patch("time.monotonic", side_effect=[10, 14]):
+            with self.assertRaisesRegex(AssertionError, "Live orphan 12345"):
+                self.assert_descendants_stopped(self.root)
 
     def test_failure_stops_running_siblings_and_does_not_start_pending_sample(self):
         run = self.root / "failed"
