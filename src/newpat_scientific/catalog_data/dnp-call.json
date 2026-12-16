@@ -1179,9 +1179,9 @@
         "path": "src/newpat_scientific/presentation.py",
         "source_lines": [
           1,
-          428
+          455
         ],
-        "sha256": "c0dc54d330adc08e8f44c43e24b9e9929f1ea8637fb53f53be196d78d9c0a6e4",
+        "sha256": "fa7d3802001616e12642a7a25a4b630e078ec4825f0b5cf2e6d420dca973ac5a",
         "dependencies": [
           {
             "path": "src/newpat_scientific/presentation.R",
@@ -1286,10 +1286,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              300,
-              307
+              301,
+              308
             ],
-            "sha256": "cf032a685c00ce9e9df5e37111f36b3060c04355352c42d8fb7e83c91287f06d"
+            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1409,10 +1409,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              270,
-              272
+              271,
+              273
             ],
-            "sha256": "cf032a685c00ce9e9df5e37111f36b3060c04355352c42d8fb7e83c91287f06d"
+            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
           }
         ]
       }
@@ -1443,18 +1443,18 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              250,
-              267
+              251,
+              268
             ],
-            "sha256": "cf032a685c00ce9e9df5e37111f36b3060c04355352c42d8fb7e83c91287f06d"
+            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              1041,
-              1057
+              1042,
+              1058
             ],
-            "sha256": "cf032a685c00ce9e9df5e37111f36b3060c04355352c42d8fb7e83c91287f06d"
+            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
           }
         ]
       }
@@ -1687,10 +1687,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              269,
-              276
+              270,
+              277
             ],
-            "sha256": "cf032a685c00ce9e9df5e37111f36b3060c04355352c42d8fb7e83c91287f06d"
+            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1751,18 +1751,18 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              112,
-              130
+              113,
+              131
             ],
-            "sha256": "cf032a685c00ce9e9df5e37111f36b3060c04355352c42d8fb7e83c91287f06d"
+            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              277,
-              307
+              278,
+              308
             ],
-            "sha256": "cf032a685c00ce9e9df5e37111f36b3060c04355352c42d8fb7e83c91287f06d"
+            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
@@ -1792,9 +1792,9 @@
             "path": "src/newpat/desktop/admission.py",
             "source_lines": [
               1,
-              549
+              558
             ],
-            "sha256": "21cf9d2170bc175c9f2ad34666468629631c3e9d57a5ca62557f5edb8b814108"
+            "sha256": "70c0b5608b62b6253b2da6101de1d83af8eacce34f20df94eb5ce82523f45d56"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -2051,10 +2051,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              286,
-              299
+              287,
+              300
             ],
-            "sha256": "cf032a685c00ce9e9df5e37111f36b3060c04355352c42d8fb7e83c91287f06d"
+            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
           }
         ]
       }
