@@ -234,11 +234,15 @@ def test_gui_upgrade_recovery(page, upgrade_session, channel, version, platform,
 
 
 @pytest.mark.parametrize("channel,version,count", [("testing", "1.1.0", 300)])
-@pytest.mark.parametrize("platform", [
-    "windows-zip-x86_64", "windows-bootstrap-x86_64", "linux-x86_64", "darwin-arm64", "darwin-x86_64",
+@pytest.mark.parametrize("platform,source", [
+    ("windows-zip-x86_64", False), ("windows-bootstrap-x86_64", False),
+    ("linux-x86_64", False), ("linux-x86_64", True),
+    ("darwin-arm64", False), ("darwin-x86_64", False),
 ])
 @pytest.mark.parametrize("language", ["it", "en"])
-def test_gui_revokes_verified_download_and_obsolete_feed(page, upgrade_session, monkeypatch, platform, language):
+def test_gui_revokes_verified_download_and_obsolete_feed(
+    page, upgrade_session, monkeypatch, platform, source, language,
+):
     """Keep the real package checks, but never start a helper, installer or Finder."""
     service, _, _ = upgrade_session
     mac = platform.startswith("darwin")
@@ -251,7 +255,8 @@ def test_gui_revokes_verified_download_and_obsolete_feed(page, upgrade_session, 
     elif not mac:
         monkeypatch.setattr("newpat.linux_update.os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 1000}))
         monkeypatch.setattr("newpat.linux_update.require_supported_host", lambda: None)
-        monkeypatch.setattr("newpat.linux_update.APP", ROOT)
+        if not source:
+            monkeypatch.setattr("newpat.linux_update.APP", ROOT)
         monkeypatch.setattr("newpat.linux_update.subprocess", SimpleNamespace(Popen=blocked))
 
     def button(action):

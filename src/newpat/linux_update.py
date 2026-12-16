@@ -137,12 +137,12 @@ def start_linux_update(package: Path, expected_sha256: str, expected_size: int,
     package = Path(package).absolute()
     if sys.platform != "linux" or os.geteuid() == 0:
         raise LinuxUpdateError("Avviare l'aggiornamento dall'applicazione Linux con il proprio utente.")
-    if project_dir is None or Path(project_dir).resolve() != APP:
-        raise LinuxUpdateError("L'aggiornamento guidato richiede il pacchetto installato. "
-                               + manual_install_command(package))
     verify_package(package, expected_sha256, expected_size)
     if before_handoff is not None:
         before_handoff()
+    if project_dir is None or Path(project_dir).resolve() != APP:
+        raise LinuxUpdateError("L'aggiornamento guidato richiede il pacchetto installato. "
+                               + manual_install_command(package))
     missing = [str(path) for path in (PKEXEC, APT, TERMINAL, PYTHON) if not os.access(path, os.X_OK)]
     if missing:
         raise LinuxManualInstallRequired(

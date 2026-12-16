@@ -242,10 +242,35 @@ class LinuxUpdateTests(unittest.TestCase):
         self.assertEqual(list(actual.iterdir()), [])
         self.assertEqual(actual.stat().st_mode & 0o777, 0o755)
 
-    def test_source_checkout_does_not_auto_install_system_package(self):
-        with patch.object(update, "require_supported_host"), patch.object(update.os, "geteuid", return_value=1000), \
-                self.assertRaisesRegex(update.LinuxUpdateError, "pacchetto installato"):
-            update.start_linux_update(self.package, self.checksum, self.size, project_dir=self.root)
+    def test_manual_installation_requires_current_package_and_channel(self):
+        from newpat.errors import NewPatError
+
+        original = self.package.read_bytes()
+        with (patch.object(update, "require_supported_host"),
+              patch.object(update.os, "geteuid", return_value=1000),
+              patch.object(update.os, "access", return_value=False),
+              patch.object(update.subprocess, "Popen") as launch):
+            for project in (self.root, update.APP):
+                for fault in ("intact", "changed", "missing", "channel"):
+                    with self.subTest(project=project, fault=fault):
+                        self.package.write_bytes(original)
+                        channel = Mock()
+                        if fault == "changed":
+                            self.package.write_bytes(b"?" * self.size)
+                        elif fault == "missing":
+                            self.package.unlink()
+                        elif fault == "channel":
+                            channel.side_effect = NewPatError("Channel changed")
+                        expected = {"intact": update.LinuxUpdateError, "channel": NewPatError}
+                        with self.assertRaises(expected.get(fault, update.LinuxPackageError)) as caught:
+                            update.start_linux_update(self.package, self.checksum, self.size,
+                                                      project_dir=project, before_handoff=channel)
+                        self.assertEqual(update.manual_install_command(self.package) in str(caught.exception),
+                                         fault == "intact")
+                        self.assertEqual(channel.call_count, int(fault in ("intact", "channel")))
+                        if project == self.root and fault == "intact":
+                            self.assertIn("pacchetto installato", str(caught.exception))
+            launch.assert_not_called()
 
     def test_handoff_waits_then_installs_prepares_and_reopens_as_original_user(self):
         completed = subprocess.CompletedProcess([], 0)
