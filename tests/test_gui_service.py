@@ -199,6 +199,38 @@ class GuiPlanTests(GuiFixture):
                 path.write_bytes(previous)
         self.assertFalse(self.layout.runs_dir.exists())
 
+    def test_shared_family_counts_require_tabs_for_contamination_participants_only(self):
+        for marker in ("SNP", "DNP"):
+            for module in ("cpi", "cpin"):
+                draft = self.draft("tables", **{marker.lower(): ["contamination", module]})
+                paths = {s["id"]: Path(s["path"]) for s in draft["samples"]}
+                # Plasma is a prenatal participant but is not tested for contamination.
+                plasma = paths["Plasma"]
+                plasma.write_text(plasma.read_text().replace("\t", " "))
+                prepared = prepare_analysis(draft, self.layout)
+                self.assertEqual([s["workflow"] for s in prepared.preview["steps"]], ["contamination", module])
+                participants = ("Father",) if module == "cpi" else ("Mother", "Father", "Child")
+                for role in participants:
+                    path = paths[role]
+                    header, row = path.read_text().splitlines()
+                    for index in (1, 2):
+                        lines = [header, row]
+                        lines[index - 1] = lines[index - 1].replace("\t", " ")
+                        contents = "\n".join(lines) + "\n"
+                        path.write_text(contents)
+                        for language, words in (("en", ("Contamination", "tabs", f"row {index}")),
+                                                ("it", ("Contaminazione", "tabulazioni", f"riga {index}"))):
+                            with self.subTest(marker=marker, module=module, role=role, line=index, language=language):
+                                with self.assertRaises(ValidationError) as error:
+                                    prepare_analysis(draft, self.layout, language=language)
+                                for text in (*words, path.name):
+                                    self.assertIn(text, str(error.exception))
+                                self.assertEqual(path.read_text(), contents)
+                                self.assertFalse(self.layout.runs_dir.exists())
+                        cpi_only = self.draft("tables", **{marker.lower(): [module]})
+                        self.assertEqual(prepare_analysis(cpi_only, self.layout).preview["steps"][0]["workflow"], module)
+                    path.write_text(f"{header}\n{row}\n")
+
     def test_contamination_requires_alleles_in_counts_even_with_a_complete_panel(self):
         for marker in ("SNP", "DNP"):
             draft = self.draft("tables", **{marker.lower(): ["contamination"]})

@@ -99,7 +99,7 @@ def table_rows(path: Path, required: set[str], context: str, *, whitespace: bool
             raise ValidationError(f"Empty file: {path}" if language == "en" else f"File vuoto: {path}")
         header_number, names = first
         if plain_tsv:
-            _check_tsv_fields(names, path, header_number, language)
+            _check_tsv_fields(names, path, header_number, language, context)
         missing = sorted(required - set(names))
         if missing:
             columns = ", ".join(missing)
@@ -110,7 +110,7 @@ def table_rows(path: Path, required: set[str], context: str, *, whitespace: bool
                                   f"{context}: colonne vuote o duplicate in {path.name}.")
         for number, row in rows:
             if plain_tsv:
-                _check_tsv_fields(row, path, number, language)
+                _check_tsv_fields(row, path, number, language, context)
             if len(row) != len(names):
                 raise ValidationError(
                     f"{path.name}: row {number}, expected {len(names)} columns, found {len(row)}."
@@ -208,7 +208,7 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
     required = coordinates | _ALLELIC_COUNTS
     if cpi:
         required.add("total_count")
-    module = "CPI" if cpi else "contamination"
+    module = "CPI" if cpi else ("Contamination" if language == "en" else "Contaminazione")
     context = f"Invalid {module} input" if language == "en" else f"Input {module} non compatibile"
     for number, row in table_rows(path, required, context, whitespace=cpi, language=language, plain_tsv=not cpi):
         key = locus_key(row, path, number, language=language)
@@ -307,7 +307,7 @@ def _frequency_difference(ref: Decimal, alt: Decimal, path: Path, number: int, l
                                   f"{path.name}: riga {number}, impossibile rappresentare lo scarto esatto.") from exc
 
 
-def _check_tsv_fields(fields, path: Path, number: int, language: str) -> None:
+def _check_tsv_fields(fields, path: Path, number: int, language: str, context: str) -> None:
     # Contamination and CPI frequencies use unquoted TSV. Delimiters inside a decoded
     # field would silently change row/column boundaries in read.table.
     if any(_UNSAFE_TSV_FIELD.search(field) for field in fields):
@@ -316,6 +316,12 @@ def _check_tsv_fields(fields, path: Path, number: int, language: str) -> None:
             if language == "en" else
             f"{path.name}: riga {number}, i campi TSV non possono contenere "
             "tabulazioni, ritorni a capo o NUL.")
+
+    if len(fields) == 1 and " " in fields[0]:
+        raise ValidationError(
+            f"{context}. {path.name}: row {number}, separate columns with tabs."
+            if language == "en" else
+            f"{context}. {path.name}: riga {number}, separare le colonne con tabulazioni.")
 
 
 def has_tsv_quotes(source: Path) -> bool:

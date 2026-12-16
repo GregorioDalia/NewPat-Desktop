@@ -448,8 +448,8 @@
       "applies_to": "all",
       "origin": "NewPat scientific runtime",
       "description": {
-        "it": "NewPat richiede REF e ALT direttamente in ciascuna tabella dei conteggi. Prima delle copie verifica che ogni tabella corrisponda a un individuo distinto. Nei piani con CPI prenatale seleziona il presunto padre di ogni coppia. Con CPI postnatale seleziona madre, presunto padre e figlio di ciascun trio. I piani misti usano l’unione dei campioni selezionati. Senza famiglie CPI si usano i campioni indicati nel ramo. I nomi interni non possono iniziare con un punto o coincidere con summary.txt. Nei pannelli di posizioni con intestazione, ogni riga deve avere lo stesso numero di campi delle intestazioni. Senza intestazione, usa le sole coordinate oppure aggiungi sia REF sia ALT.",
-        "en": "NewPat requires REF and ALT in each count table. Before staging it checks that each table represents a distinct individual. Plans with prenatal CPI select the alleged father of each pair. With postnatal CPI they select the mother, alleged father and child of each trio. Mixed plans use the union of eligible samples. Without CPI families the branch uses the selected samples. Staged filenames cannot start with a dot or match summary.txt. In a position panel with a header, each row must have the same number of fields as the header. Without a header, supply coordinates alone or include both REF and ALT."
+        "it": "NewPat richiede REF e ALT direttamente in ciascuna tabella dei conteggi. Prima delle copie verifica che ogni tabella corrisponda a un individuo distinto. Nei piani con CPI prenatale seleziona il presunto padre di ogni coppia. Con CPI postnatale seleziona madre, presunto padre e figlio di ciascun trio. I piani misti usano l’unione dei campioni selezionati. Senza famiglie CPI si usano i campioni indicati nel ramo. I nomi interni non possono iniziare con un punto o coincidere con summary.txt. Nei pannelli di posizioni con intestazione, ogni riga deve avere lo stesso numero di campi delle intestazioni. Senza intestazione, usa le sole coordinate oppure aggiungi sia REF sia ALT. L’anteprima verifica il formato a tabulazioni anche per le tabelle condivise con il CPI.",
+        "en": "NewPat requires REF and ALT in each count table. Before staging it checks that each table represents a distinct individual. Plans with prenatal CPI select the alleged father of each pair. With postnatal CPI they select the mother, alleged father and child of each trio. Mixed plans use the union of eligible samples. Without CPI families the branch uses the selected samples. Staged filenames cannot start with a dot or match summary.txt. In a position panel with a header, each row must have the same number of fields as the header. Without a header, supply coordinates alone or include both REF and ALT. Preview also checks the tab-separated format for count tables shared with CPI."
       },
       "evidence": {
         "path": "src/newpat_scientific/contamination.py",
@@ -461,10 +461,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "811aea18c12d0bce862869a393b60f141b0de5741c3f64f1b6519bbbc344c827",
+            "sha256": "2fa8c379a2e4dc8f520be9b4026f0687f137fa3a96cf893dd839bf5343977cf9",
             "source_lines": [
               1,
-              568
+              574
             ]
           },
           {
@@ -477,10 +477,10 @@
           },
           {
             "path": "src/newpat/experiments/analysis_plan.py",
-            "sha256": "84c5b69474ef1bd95ff5a40c9bfbd2edc1893e48370564cd9cfe81ce5a3db031",
+            "sha256": "6476d52d4c99ff9e6f678ed2d74149a03f9cbc61bb17699aec245f92bc99475d",
             "source_lines": [
-              344,
-              378
+              346,
+              386
             ]
           }
         ]

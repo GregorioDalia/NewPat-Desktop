@@ -191,6 +191,7 @@ class _PlanInputs:
         self.files: list[Path] = []
         self.mapping: list[dict] = []
         self.samples: list[dict] = []
+        self.table_paths: dict[str, Path] = {}
         self.references: dict[str, dict[str, dict]] = {"DNP": {}, "SNP": {}}
         self._known_ids: set[str] = set()
         self._file_ids = FileIdentities()
@@ -259,6 +260,7 @@ class _PlanInputs:
                 self.files.append(path)
             else:
                 require_count_input(path, branch, cpi=cpi, language=self.language)
+                self.table_paths[plan_id] = path
                 if shared:
                     target = shared["container_path"]
                 else:
@@ -373,6 +375,12 @@ def _consumer_steps(inputs: _PlanInputs, branch: _Branch, analyses, caller_panel
         if target is None:
             raise ValidationError(f"Le tabelle importate richiedono --{prefix}-contamination-panel.")
         selected = _contamination_samples(refs, prenatal, postnatal)
+        # Shared tables already passed the whitespace-based CPI reader. Check
+        # the TSV contract only for imports actually sent to Contamination.
+        if prenatal or postnatal:
+            for ref in selected:
+                if "step" not in ref:
+                    require_count_input(inputs.table_paths[ref["sample"]], marker, cpi=False, language=language)
         steps.append({"id": f"{prefix}_contamination", "workflow": "contamination",
                       "inputs": {"samples": selected, "panel": target},
                       "parameters": {"marker_type": marker}})
