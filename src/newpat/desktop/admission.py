@@ -399,6 +399,7 @@ class CoordinatedComposeRunner(DockerComposeRunner):
             if self._admission is not None and self._record is not None and self._record.data.get("commands"):
                 stage = self._record.data["commands"][-1]
                 cleanup = stage.get("container_cleanup", {}).get("status")
-                if stage.get("started_at") and cleanup not in {"removed", "stopped", "absent"}:
+                if stage.get("started_at") and ("client_cleanup_error" in stage
+                        or cleanup not in {"removed", "stopped", "absent"}):
                     self._admission.unconfirmed_cleanup = True
                     self.admission_warning = True

@@ -156,12 +156,13 @@ class DockerComposeRunner:
                 # A deferred flush must not replace a persisted result or its cause.
                 self._log_failure(record, exc)
 
-    def _final_message(self, record: RunRecord, text: str) -> None:
+    def _final_message(self, record: RunRecord | None, text: str) -> None:
         """Only terminal diagnostics are optional. Earlier log errors still fail the run."""
         try:
             self._write(text)
         except OSError as exc:
-            self._log_failure(record, exc)
+            if record is not None:
+                self._log_failure(record, exc)
 
     def _finalize_status(self, record: RunRecord, status: str) -> None:
         """Set the terminal status before saving run metadata and its report."""
@@ -906,35 +907,7 @@ class DockerComposeRunner:
                             }
                             self._write("Diagnostica prestazioni incompleta; consultare i file gia salvati.\n")
                     if process is not None:
-                        if "container_diagnostics" not in stage:
-                            stage["container_diagnostics"] = inspect_container(self, container_name, expected_labels)
-                        observed = stage["container_diagnostics"]
-                        if oom_evidence is not None:
-                            observed["cgroup_oom_kill"] = oom_evidence
-                        observed["diagnosis"] = diagnose(observed, stage["returncode"], interrupted=interrupted)
-                        if observed.get("owned") is True:
-                            # Never pass a reusable name after an inspection. A
-                            # concurrent replacement cannot redirect our cleanup.
-                            stage["container_cleanup"] = self._stop_container(observed["container_id"])
-                        else:
-                            stage["container_cleanup"] = {
-                                "status": "absent" if observed.get("availability") == "absent" else "not_confirmed",
-                                "reason": observed.get("reason", "ownership_not_verified"),
-                            }
-                            if stage["container_cleanup"]["status"] == "not_confirmed":
-                                self._write("Identita del container non verificabile: arresto automatico non eseguito. "
-                                            "Consultare la verifica delle esecuzioni prima di modificare le risorse.\n")
-                        if process.poll() is None:
-                            try:
-                                process.terminate()
-                                try:
-                                    process.wait(timeout=10)
-                                except subprocess.TimeoutExpired:
-                                    process.kill()
-                                    process.wait(timeout=5)
-                            except (OSError, subprocess.SubprocessError) as cleanup_error:
-                                stage["client_cleanup_error"] = str(cleanup_error)
-                                self._write("Arresto del processo di collegamento al runtime non confermato; consultare execution.log.\n")
+                        self._cleanup_command(process, stage, expected_labels, interrupted, oom_evidence)
                     stage["finished_at"] = utc_now()
                     if self._record:
                         self._record.save()
@@ -944,6 +917,55 @@ class DockerComposeRunner:
                             progress_observer.stop("cancelled" if interrupted else stage["status"])
                         except Exception as exc:
                             stage["progress"]["unavailable_reason"] = type(exc).__name__
+
+    def _finish_client(self, process, stage: dict) -> None:
+        try:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError) as exc:
+            stage["client_cleanup_error"] = str(exc)
+            self._final_message(self._record, "Arresto del processo di collegamento al runtime non confermato. "
+                                "Consultare execution.log.\n")
+
+    def _cleanup_command(self, process, stage, expected_labels, interrupted, oom_evidence):
+        name = stage["container_name"]
+        observed = stage.get("container_diagnostics")
+        client_checked = False
+        if observed is None:
+            observed = inspect_container(self, name, expected_labels)
+            # If Compose was still starting a container when interrupted, the
+            # first negative observation is provisional. Wait for the producer
+            # to exit, then check ownership again before releasing its budget.
+            if observed.get("availability") == "absent":
+                self._finish_client(process, stage)
+                client_checked = True
+                if "client_cleanup_error" not in stage:
+                    observed = inspect_container(self, name, expected_labels)
+            stage["container_diagnostics"] = observed
+        if oom_evidence is not None:
+            observed["cgroup_oom_kill"] = oom_evidence
+        observed["diagnosis"] = diagnose(observed, stage["returncode"], interrupted=interrupted)
+        if observed.get("owned") is True:
+            # Never pass a reusable name after an inspection.
+            cleanup = self._stop_container(observed["container_id"])
+        else:
+            cleanup = {
+                "status": "absent" if observed.get("availability") == "absent" else "not_confirmed",
+                "reason": observed.get("reason", "ownership_not_verified"),
+            }
+            if cleanup["status"] == "not_confirmed":
+                self._final_message(self._record, "Identita del container non verificabile: arresto automatico non "
+                                    "eseguito. Consultare la verifica delle esecuzioni prima di modificare le risorse.\n")
+        if not client_checked:
+            self._finish_client(process, stage)
+        if "client_cleanup_error" in stage and cleanup["status"] == "absent":
+            cleanup = {"status": "not_confirmed", "reason": "client_cleanup_error"}
+        stage["container_cleanup"] = cleanup
 
     def _stop_container(self, container_name: str, *, graceful_stop: bool | None = None) -> dict[str, Any]:
         if graceful_stop is None:

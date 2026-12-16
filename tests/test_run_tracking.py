@@ -249,6 +249,46 @@ class RunTrackingTests(unittest.TestCase):
         self.assertEqual(self.runner.last_run_dir, run)
         self.assertIsNone(self.runner._record)
 
+    def test_interrupt_rechecks_initial_absence_after_the_client_exits(self):
+        for state, expected in (("absent", "absent"), ("owned", "removed"),
+                                ("foreign", "not_confirmed"), ("timeout", "not_confirmed")):
+            with self.subTest(state=state):
+                name = "late-" + state
+                run = self.layout.new_run_dir("test", name)
+                process = MagicMock()
+                process.stdout.__iter__.side_effect = KeyboardInterrupt()
+                process.poll.return_value = None
+                if state == "timeout":
+                    process.wait.side_effect = subprocess.TimeoutExpired("client", 10)
+                observations = []
+
+                def inspect(_runner, container_name, labels):
+                    observations.append((container_name, labels.copy()))
+                    if len(observations) == 1:
+                        return {"availability": "absent", "owned": False}
+                    process.wait.assert_called_once_with(timeout=10)
+                    self.assertEqual(observations[0], observations[1])
+                    if state == "absent":
+                        return {"availability": "absent", "owned": False}
+                    return {"availability": "available", "owned": state == "owned", "container_id": "b" * 64}
+
+                self.inspection.side_effect = inspect
+                with redirect_stdout(self.output), patch(
+                    "newpat.experiments.runner.subprocess.Popen", return_value=process,
+                ), patch.object(self.runner, "_stop_container", return_value={"status": "removed"}) as stop:
+                    with self.assertRaises(KeyboardInterrupt):
+                        with self.runner.record_run(run, workflow="test", inputs=[], parameters={}):
+                            self.runner.run(["Rscript", "test.R"])
+                process.terminate.assert_called_once()
+                self.assertEqual(len(observations), 1 if state == "timeout" else 2)
+                if state == "owned":
+                    stop.assert_called_once_with("b" * 64)
+                else:
+                    stop.assert_not_called()
+                stage, = self.record(name)["commands"]
+                self.assertEqual(stage["status"], "interrupted")
+                self.assertEqual(stage["container_cleanup"]["status"], expected)
+
     def test_interrupt_bounds_client_kill_wait_and_keeps_original_interrupt(self):
         self.inspection.side_effect = lambda *_: {"availability": "available", "owned": True,
                                                  "container_id": "a" * 64}
