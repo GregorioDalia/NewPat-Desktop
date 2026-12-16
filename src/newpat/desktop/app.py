@@ -20,6 +20,7 @@ import zipfile
 from newpat import __version__
 from newpat.branding import PRODUCT_NAME
 from newpat.errors import DesktopMessageError, ValidationError
+from newpat.paths import inside_experiment
 from newpat.update_handoff import HANDOFF_EXIT_CODE
 from .host import native_host
 from .reference_downloads import ReferenceDownloads
@@ -31,6 +32,10 @@ from .service import GuiService
 @contextmanager
 def _export_destination(destination: Path, *, english=False):
     """Expose only a complete export, including when replacing an existing file."""
+    # Also protect other experiments, including imports outside the archive.
+    if inside_experiment(destination.parent.resolve()):
+        raise ValidationError("Save the file outside existing experiments." if english else
+                              "Salva il file fuori dalle cartelle degli esperimenti esistenti.")
     try:
         with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as out:
             temporary = Path(out.name)

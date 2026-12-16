@@ -69,7 +69,7 @@ class GuiService:
 
     @property
     def layout(self) -> ProjectLayout:
-        return self.preferences_store.load().effective_layout(self.base_layout)
+        return self.preferences_store.load().effective_layout(self.base_layout, reading_archive=True)
 
     def _results(self):
         layout = self.layout
@@ -121,7 +121,7 @@ class GuiService:
 
     def bootstrap(self) -> dict:
         preferences = self.preferences_get()
-        layout = Preferences.from_dict(preferences).effective_layout(self.base_layout)
+        layout = Preferences.from_dict(preferences).effective_layout(self.base_layout, reading_archive=True)
         return {"version": __version__, "settings": {"schema_version": 1, "workflows": describe_settings()},
                 "catalog": load_catalog(), "preferences": preferences,
                 "marker_panels": marker_catalog(),
@@ -359,7 +359,7 @@ class GuiService:
                 "locus_review_families": draft.get("locus_review_families", {})}
 
     def _check_storage(self, prepared):
-        if prepared.layout != self.layout:
+        if prepared.layout != self.preferences_store.load().effective_layout(self.base_layout):
             raise DesktopMessageError("storage_changed",
                                       "Le cartelle dei dati o dei risultati sono cambiate. Verifica di nuovo l’esperimento.")
 

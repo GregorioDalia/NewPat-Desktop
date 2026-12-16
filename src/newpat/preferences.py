@@ -256,7 +256,8 @@ class Preferences:
         return replace(self, **updates)
 
     def effective_layout(self, base: ProjectLayout,
-                         directory_overrides: Mapping[str, Path] | None = None) -> ProjectLayout:
+                         directory_overrides: Mapping[str, Path] | None = None, *,
+                         reading_archive=False) -> ProjectLayout:
         """Saved directories override installed defaults; explicit CLI flags win."""
         overrides = dict(directory_overrides or {})
         if overrides.keys() - {"data_dir", "runs_dir"}:
@@ -266,7 +267,7 @@ class Preferences:
             for key in ("data_dir", "runs_dir")
         }
         layout = replace(base, **updates)
-        layout.validate_storage_roots()
+        layout.validate_storage_roots(reading_archive=reading_archive)
         return layout
 
     def to_dict(self) -> dict[str, Any]:

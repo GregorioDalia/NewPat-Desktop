@@ -15,6 +15,15 @@ ARCHIVE_INTERNAL_DIRECTORIES = frozenset({"output", "work", "inputs", ".git"})
 IMPORTED_RUN_PREFIX = "imported-"
 
 
+def inside_experiment(directory: Path) -> bool:
+    """Check a resolved destination, including ancestors of not-yet-created folders."""
+    return any((base / "run.json").is_file() for base in (directory, *directory.parents))
+
+
+class ExperimentStorageError(ValidationError):
+    code = "storage_in_experiment"
+
+
 @dataclass(frozen=True)
 class ProjectLayout:
     project_dir: Path
@@ -47,7 +56,7 @@ class ProjectLayout:
         layout.validate_storage_roots()
         return layout
 
-    def validate_storage_roots(self) -> None:
+    def validate_storage_roots(self, *, reading_archive=False) -> None:
         roots = {
             "progetto": self.project_dir.resolve(),
             "dati": resolve_storage_path(self.data_dir),
@@ -67,6 +76,14 @@ class ProjectLayout:
                         f"senza sovrapporsi: {path}; {other}"
                     )
         validate_managed_directories(self)
+        # Keep older installations readable so users can repair their preferences.
+        # Saving preferences and starting new runs still check both trees.
+        if not reading_archive:
+            for path in (roots["dati"], roots["risultati"]):
+                if inside_experiment(path):
+                    raise ExperimentStorageError(
+                        f"Scegli cartelle per dati e risultati esterne agli esperimenti esistenti: {path}"
+                    )
 
     def ensure_storage_dirs(self) -> None:
         self.validate_storage_roots()

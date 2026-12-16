@@ -908,11 +908,18 @@ class ResultsStore:
         if output.is_dir():
             for directory, directories, files in os.walk(output, followlinks=False):
                 current = Path(directory)
+                # A nested run remains independent, even when it predates the
+                # storage checks or was restored under another run's output.
+                if "run.json" in files:
+                    directories.clear()
+                    continue
                 directories[:] = sorted(name for name in directories if not is_link(current / name)
-                                        and name not in {"work", "inputs", "parallel", "__pycache__"})
+                                        and name.casefold() not in {"work", "inputs", "parallel", "__pycache__",
+                                                                    "result-integrity", ".git"})
                 for name in sorted(files):
                     path = current / name
-                    if is_link(path) or not path.is_file():
+                    if (name.casefold().startswith("receipts.sqlite3") or is_link(path)
+                            or not path.is_file()):
                         continue
                     paths.append(path)
         # Standalone runs keep artifact identities and quality warnings here;

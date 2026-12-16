@@ -119,6 +119,7 @@ const strings = {
  "error.plan.dnp-call.overlapping_reads":["DNPcall: due letture sovrapposte possono avere lo stesso identificativo (QNAME) alla stessa posizione. Nei parametri di DNPcall disattiva «Conta entrambe le letture sovrapposte» e imposta «Qualità minima delle basi» ad almeno 1.", "DNPcall: overlapping mates can share a read name (QNAME) at the same position. In the DNPcall settings, turn off “Count both overlapping reads” and set “Minimum base quality” to at least 1."],
  "error.ui_request":["Richiesta dell’interfaccia non valida.", "Invalid interface request."],
  "error.preferences_open":["Aprire le preferenze prima di salvarle.", "Open the preferences before saving them."],
+ "error.storage_in_experiment":["Scegli cartelle per dati e risultati esterne agli esperimenti esistenti.", "Choose data and results folders outside existing experiments."],
  "error.preferences_busy":["Attendere il completamento dell’analisi prima di cambiare le cartelle.", "Wait for the analysis to finish before changing folders."],
  "error.ui_invalid":["Preferenze dell’interfaccia non valide.", "Invalid interface preferences."],
  "error.ui_read":["Impossibile leggere le preferenze dell’interfaccia.", "Could not read the interface preferences."],
