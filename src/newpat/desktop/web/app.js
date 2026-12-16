@@ -120,7 +120,7 @@ function responseError(payload,fallback){
  const translated=resourceRangeError(payload?.code)||parameterError(payload?.code)||t(key);
  return Object.assign(new Error(translated!==key?translated:(payload?.message||fallback)),{code:payload?.code,localized:translated!==key});
 }
-function archiveChanged(params,version,method){
+function archiveChanged(params,version,method,code='archive_changed'){
  if(version!==resultSession.version)return;
  if(!params.run_token&&(method!=='runs.remove'||state.view!=='archive'||state.run))return;
  if(state.view==='archive'&&state.run&&state.run.run_token!==params.run_token)return;
@@ -128,17 +128,22 @@ function archiveChanged(params,version,method){
  resultSession.clearEntry();
  Object.assign(state,{run:null,runId:null,overview:null,files:[],module:null,archivePage:0});
  navigate('archive',{remember:false});
- toast(t('error.archive_changed'));
+ toast(t('error.'+code));
 }
 async function rpc(method,params={}){
  const version=resultSession.version;
+ if(method==='runs.table'&&!params.diagnostic&&state.runId===params.run_id){
+  const file=state.files.find(f=>f.id===params.file_id);
+  const expected=currentGroup()?.files?.find(f=>f.id===params.file_id)?.recorded_sha256||file?.recorded_sha256||file?.table_version;
+  if(expected)params={...params,expected_version:expected};
+ }
  const id=++requestId,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),method==='updates.download'?7200000:method==='environment.check'?600000:method==='references.register'?3600000:method.startsWith('dialog.')?600000:180000);
  try{
   const response=await fetch('../api',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({id,method,params}),signal:controller.signal,credentials:'same-origin'});
   let message;
   try{message=await response.json()}catch{throw new Error(t('connectionError'))}
-  if(message.error?.code==='archive_changed')archiveChanged(params,version,method);
+  if(['archive_changed','table_changed'].includes(message.error?.code))archiveChanged(params,version,method,message.error.code);
   if(message.error)throw responseError(message.error,t('operationError'));
   if(!response.ok)throw new Error(t('connectionError'));
   return message.result??message;
@@ -1658,7 +1663,7 @@ function rowLocus(row){
  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(last)||start<1||last<start)return null;
  return String(chromosome)+':'+start+'-'+last;
 }
-function tableView(table,{compact=false,all=state.allColumns}={}){if(!table)return empty(t('noResults'));const columns=shownColumns(table,all);return `<div class="table-scroll" tabindex="0" role="region" aria-label="${esc(table.file?.label||t('results'))}"><table class="table result-table"><caption>${format(table.matched,0)} / ${format(table.total,0)} ${t('rows')}</caption><thead><tr>${columns.map(c=>`<th scope="col" title="${esc(c.description||'')}">${esc(c.label)}${c.unit&&!['proportion','log10','%','percentage_points'].includes(c.unit)?`<small> ${esc(c.unit)}</small>`:''}</th>`).join('')}<th scope="col">${t('details')}</th></tr></thead><tbody>${table.rows.map((row,i)=>`<tr>${columns.map(col=>`<td>${resultCell(row[col.key],col)}</td>`).join('')}<td><div class="actions">${button(t('details'),'row-details',{file:table.file.id,row:table.row_numbers?.[i]??table.offset+i},'quiet small','arrow')}${state.run?.has_igv_inputs&&rowLocus(row)?button(t('viewInIgv'),'run-igv',{locus:rowLocus(row)},'quiet small','igv'):''}</div></td></tr>`).join('')}</tbody></table>${!table.rows.length?empty(t('noRows')):''}</div>${compact?'':`<div class="pager"><span>${format(table.rows.length?table.offset+1:0,0)}–${format(Math.min(table.offset+table.rows.length,table.matched),0)} / ${format(table.matched,0)}</span><div class="actions"><button class="button small" data-action="table-page" data-offset="${Math.max(0,table.offset-table.limit)}" ${table.offset===0?'disabled':''}>${t('previous')}</button><button class="button small" data-action="table-page" data-offset="${table.offset+table.limit}" ${table.has_more?'':'disabled'}>${t('next')}</button></div></div>`}`}
+function tableView(table,{compact=false,all=state.allColumns}={}){if(!table)return empty(t('noResults'));const columns=shownColumns(table,all);return `<div class="table-scroll" tabindex="0" role="region" aria-label="${esc(table.file?.label||t('results'))}"><table class="table result-table"><caption>${format(table.matched,0)} / ${format(table.total,0)} ${t('rows')}</caption><thead><tr>${columns.map(c=>`<th scope="col" title="${esc(c.description||'')}">${esc(c.label)}${c.unit&&!['proportion','log10','%','percentage_points'].includes(c.unit)?`<small> ${esc(c.unit)}</small>`:''}</th>`).join('')}<th scope="col">${t('details')}</th></tr></thead><tbody>${table.rows.map((row,i)=>`<tr>${columns.map(col=>`<td>${resultCell(row[col.key],col)}</td>`).join('')}<td><div class="actions">${button(t('details'),'row-details',{file:table.file.id,row:table.row_numbers?.[i]??table.offset+i},'quiet small','arrow')}${!table.file?.diagnostic&&state.run?.has_igv_inputs&&rowLocus(row)?button(t('viewInIgv'),'run-igv',{locus:rowLocus(row)},'quiet small','igv'):''}</div></td></tr>`).join('')}</tbody></table>${!table.rows.length?empty(t('noRows')):''}</div>${compact?'':`<div class="pager"><span>${format(table.rows.length?table.offset+1:0,0)}–${format(Math.min(table.offset+table.rows.length,table.matched),0)} / ${format(table.matched,0)}</span><div class="actions"><button class="button small" data-action="table-page" data-offset="${Math.max(0,table.offset-table.limit)}" ${table.offset===0?'disabled':''}>${t('previous')}</button><button class="button small" data-action="table-page" data-offset="${table.offset+table.limit}" ${table.has_more?'':'disabled'}>${t('next')}</button></div></div>`}`}
 function renderCurve(table){
  return resultCurves.renderCurve(table,state.curveModes,state.curvePages);
 }
@@ -2225,11 +2230,12 @@ async function saveReport(data){
  }
 }
 function safeLocalUrl(url){const parsed=new URL(url,location.href);if(parsed.origin!==location.origin||!['http:','https:'].includes(parsed.protocol))throw new Error(t('operationError'));return parsed.href}
+function tableWarning(table){return table.file?.diagnostic?notice(t('diagnosticTable'),'warning'):''}
 function showTableDialog(table){
  state.modalTable=table;
  const pager=`<div class="pager"><span>${format(table.rows.length?table.offset+1:0,0)}–${format(table.offset+table.rows.length,0)} / ${format(table.total,0)} ${t('rows')}</span><div class="actions"><button class="button small" data-action="modal-table-page" data-offset="${Math.max(0,table.offset-100)}" ${!table.offset?'disabled':''}>${t('previous')}</button><button class="button small" data-action="modal-table-page" data-offset="${table.offset+100}" ${table.has_more?'':'disabled'}>${t('next')}</button></div></div>`;
  const region=currentGroup()?.matrix_labels?.[table.file.id];
- modal([table.file.label||table.file.name,region].filter(Boolean).join(' · '),tableView(table,{compact:true,all:true})+pager,button(t('download'),'export-file',{id:table.file.id},'','download'),'close-modal');
+ modal([table.file.label||table.file.name,region].filter(Boolean).join(' · '),tableWarning(table)+tableView(table,{compact:true,all:true})+pager,button(t('download'),'export-file',{id:table.file.id},'','download'),'close-modal');
 }
 async function readDialog(method,params){
  const request=++modalRevision,version=resultSession.version,entry=resultSession.entryVersion;
@@ -2237,6 +2243,7 @@ async function readDialog(method,params){
  const current=()=>request===modalRevision&&version===resultSession.version&&
   entry===resultSession.entryVersion&&run===state.runId&&tab===state.runTab;
  try{
+  if(method==='runs.table'&&archiveBlocked()&&(state.module==='files'||state.runTab==='provenance'))params={...params,diagnostic:true};
   const result=await rpc(method,{...runParams(),...params});
   if(current())return result;
  }catch(error){
@@ -2263,7 +2270,7 @@ async function openRowDetails(file,row){
  const table=await readDialog('runs.table',{file_id:file,offset:Number(row),limit:1});
  if(!table?.rows[0])return;
  const back=state.modalTable?.file.id===file&&$('modal-root').innerHTML;
- modal(t('siteDetails'),resultRowDetails(table.rows[0],table.columns),
+ modal(t('siteDetails'),tableWarning(table)+resultRowDetails(table.rows[0],table.columns),
   button(t('download'),'export-file',{id:file},'','download'),back?'back-to-table':'close-modal');
 }
 async function navigate(view,{remember=true,keepRun=false}={}){

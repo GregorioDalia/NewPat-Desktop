@@ -191,6 +191,8 @@ const strings = {
  "updateStatus.revealing":["Verifica del pacchetto per il Finder…", "Checking the package before showing it in Finder…"],
  "error.update_search_again":["Ripetere la ricerca degli aggiornamenti.", "Check for updates again."],
  "error.update_download_first":["Scaricare e verificare l’aggiornamento prima di installarlo.", "Download and verify the update before installing it."],
+ "error.table_changed":["La tabella è cambiata. Riapri l’esperimento per verificare i risultati.", "The table has changed. Reopen the experiment to verify the results."],
+ diagnosticTable:["File originale per la diagnosi. L’integrità dei risultati non è verificata.", "Original file for diagnostics. Result integrity has not been verified."],
  "error.archive_changed":["L’archivio o l’esperimento è cambiato. Seleziona di nuovo l’esperimento dall’archivio.", "The archive or experiment has changed. Select the experiment again from the archive."],
  "error.results_pending":["I risultati dell’esperimento non sono ancora disponibili.", "The experiment results are not available yet."],
  "error.storage_changed":["Le cartelle dei dati o dei risultati sono cambiate. Verifica di nuovo l’esperimento.", "The data or results folder has changed. Review the experiment again."],

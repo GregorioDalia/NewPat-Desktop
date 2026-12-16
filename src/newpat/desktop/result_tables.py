@@ -27,6 +27,11 @@ def stat_signature(info):
     return info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_dev, info.st_ino
 
 
+def table_version(info):
+    """Opaque change token for historical files without a recorded digest."""
+    return hashlib.sha256(repr(stat_signature(info)).encode("ascii")).hexdigest()
+
+
 def _lines(stream):
     while line := stream.readline(_MAX_LINE + 1):
         if len(line) > _MAX_LINE:
@@ -114,6 +119,12 @@ class PageIndexCache:
                 self._indexes.move_to_end(key)
             return index
 
+    def verified(self, path, stamp, digest):
+        # Only successfully checked pages with a non-null digest can
+        # establish identity. Diagnostic reads use a separate null key.
+        with self._lock:
+            return any(key[:3] == (path, stamp, digest) for key in self._indexes)
+
     def put(self, key, index):
         with self._lock:
             self._indexes[key] = index
@@ -190,16 +201,22 @@ def _indexed_page(index, stream, columns, records, offset, limit, needle, allowe
     return rows, numbers
 
 
-def read_table_page(path, offset, limit, query, filters, *, indexes, verify, recorded_digest, mismatch, changed):
-    """Verified reads always scan the table and check the archive digest when present."""
+def read_table_page(path, offset, limit, query, filters, *, indexes, verify, recorded_digest, mismatch, changed,
+                    expected_version=None):
+    """Reports always rescan. Interactive pages reuse verification only for the same open-file identity."""
     expected = recorded_digest if verify else None
     with _table_stream(path, expected, mismatch) as (stream, source):
         opened = os.fstat(source.fileno())
         stamp = stat_signature(opened)
+        cacheable = not verify and bool(opened.st_ino and opened.st_ctime_ns) and stream.seekable()
+        if not verify and recorded_digest is not None and not (
+                cacheable and indexes.verified(path, stamp, recorded_digest)):
+            if hashlib.file_digest(source, "sha256").hexdigest() != recorded_digest:
+                raise _TableChanged(mismatch)
+            stream.seek(0)
         columns, records = _records(path, stream)
         needle, allowed = query.casefold(), _column_filters(columns, filters)
         key = (path, stamp, recorded_digest, needle, allowed)
-        cacheable = not verify and bool(opened.st_ino and opened.st_ctime_ns) and stream.seekable()
         cached = indexes.get(key) if cacheable else None
         if cached is None:
             index, rows, numbers = _scan_page(stream, columns, records, offset, limit, needle, allowed, cacheable)
@@ -209,6 +226,8 @@ def read_table_page(path, offset, limit, query, filters, *, indexes, verify, rec
         named = path.stat()
         # Compare change times on the same handle. On Windows stat(path) and
         # fstat(fd) can report different kinds of change time for the same file.
+        if (expected_version is not None and expected_version != (recorded_digest or table_version(named))):
+            raise _TableChanged(mismatch)
         if (stat_signature(os.fstat(source.fileno())) != stamp or not os.path.samestat(opened, named)
                 or (named.st_size, named.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns)):
             raise _TableChanged(changed)

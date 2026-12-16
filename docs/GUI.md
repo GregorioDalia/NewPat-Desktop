@@ -194,6 +194,8 @@ For new experiments completed by the desktop or CLI, NewPat keeps a receipt in t
 
 If verification fails, check the warning and the file it identifies. Original files that are still readable remain accessible. **Export PDF report**, **Review loci and continue** and **New analysis from calling tables** are unavailable while the archive has an integrity warning. Reopen the verified original with its data directory or rerun the analysis from the inputs. [What to back up](RUNS.md#back-up-and-reopen-an-experiment)
 
+If a table changes while the experiment is open, a new page, filter or row request can return you to the archive. Reopen the experiment to check the results again. If verification fails, open the table under **Original files** for diagnostics. A warning stays visible in the table and row dialogs. Tables with a recorded digest are checked against it. Older tables without a digest are checked for changes in file identity, size and timestamps within the open session.
+
 Archives created before receipts were introduced retain their existing verification information. NewPat checks recorded genotype-table digests before showing the caller’s counts. If a stored prenatal curve fails verification, other readable cases remain available. When saving a PDF, the desktop checks the selected cases again and verifies the recorded digests of the detail tables used in the report. A historical archive with no receipt cannot establish independent provenance for its inventory.
 
 ## Inspect prenatal CPI curves

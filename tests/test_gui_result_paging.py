@@ -174,3 +174,74 @@ def test_concurrent_requests_use_independent_file_positions(tmp_path):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(verify, [(tag, offset) for offset in (0, 460, 110, 700) for tag in (0, 1, 0, 2)]))
+
+
+def test_interactive_verified_table_reuses_digest_and_rejects_replaced_result(tmp_path, monkeypatch, rows_read):
+    from newpat.errors import DesktopMessageError
+    from test_gui_results import artifact, validation
+
+    run = make_run(tmp_path)
+    path = run / "output/cells.tsv"
+    table(path, ["number", "sample"], ([i, "Mother"] for i in range(1200)))
+    relative = "output/cells.tsv"
+    original = artifact(run, relative)
+    validation(run, "contamination", {"sites": original})
+    store = ResultsStore(tmp_path, language="en")
+    file = file_named(store, path.name)
+    digest = file["recorded_sha256"]
+    calls = []
+    real_digest = result_tables.hashlib.file_digest
+
+    def counted(stream, *args, **kwargs):
+        if stream.name == str(path):
+            calls.append(stream.name)
+        return real_digest(stream, *args, **kwargs)
+
+    monkeypatch.setattr(result_tables.hashlib, "file_digest", counted)
+
+    def read(**kw):
+        return store.table("example", file["id"], expected_version=digest, **kw)
+
+    assert read()["total"] == 1200
+    assert read(offset=600, limit=1)["rows"][0]["sample"] == "Mother"
+    assert rows_read[-1] < 256
+    assert read(query="Mother")["matched"] == 1200
+    assert len(calls) == 1
+    # Replace even with size and mtime identical. Diagnostic browsing must
+    # neither silently reuse a digest nor confer trust on the new bytes.
+    stamp = path.stat()
+    copy = path.with_suffix(".tmp")
+    copy.write_bytes(path.read_bytes().replace(b"Mother", b"Father"))
+    os.utime(copy, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    copy.replace(path)
+    diagnostic = store.table("example", file["id"], diagnostic=True)
+    assert diagnostic["file"]["diagnostic"] and diagnostic["rows"][0]["sample"] == "Father"
+    for query in ("", "Father"):
+        with pytest.raises(DesktopMessageError) as changed:
+            read(query=query)
+        assert changed.value.code == "table_changed"
+    # Even a new inventory must not switch the previous window's version.
+    validation(run, "contamination", {"sites": artifact(run, relative)})
+    with pytest.raises(DesktopMessageError) as changed:
+        read()
+    assert changed.value.code == "table_changed"
+    assert store.table("example", file["id"])["rows"][0]["sample"] == "Father"
+
+
+def test_unsigned_table_version_covers_replacement_and_removal(tmp_path):
+    from newpat.errors import DesktopMessageError
+
+    run = make_run(tmp_path)
+    path = run / "output/legacy.tsv"
+    table(path, ["GT"], [["0/0"]])
+    store = ResultsStore(tmp_path)
+    file = file_named(store, path.name)
+    params = {"expected_version": file["table_version"]}
+    assert store.table("example", file["id"], **params)["rows"] == [{"GT": "0/0"}]
+    table(path, ["GT"], [["0/1"], ["1/1"]])
+    for removed in (False, True):
+        if removed:
+            path.unlink()
+        with pytest.raises(DesktopMessageError) as changed:
+            store.table("example", file["id"], **params)
+        assert changed.value.code == "table_changed"

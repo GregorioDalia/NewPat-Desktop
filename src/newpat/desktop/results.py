@@ -27,7 +27,7 @@ from newpat.desktop.result_files import (
     public_label, sample_aliases, scoped_path,
 )
 from newpat.desktop.result_summaries import build_overview
-from newpat.desktop.result_tables import PageIndexCache, _TableChanged, open_table, read_table_page, stat_signature
+from newpat.desktop.result_tables import PageIndexCache, _TableChanged, open_table, read_table_page, stat_signature, table_version
 from newpat.errors import DesktopMessageError, ValidationError
 from newpat.experiments.tracking import (
     WORKFLOW_STEPS, read_run_metadata, read_run_status, read_workflow_state, recorded_client_version,
@@ -1181,7 +1181,15 @@ class ResultsStore:
         return descriptors
 
     def files(self, run_id) -> list[dict]:
-        return self._file_descriptors(run_id)
+        # Bind unsigned files to this window's inventory, keeping physical
+        # timestamps and file IDs out of portable scientific summaries.
+        context = self._context(run_id)
+        files = self._file_descriptors(run_id, context)
+        for file in files:
+            if file["kind"] == "table" and not file.get("recorded_sha256"):
+                path = scoped_path(context["run"], file["relative_path"], file=True)
+                file["table_version"] = table_version(path.stat())
+        return files
 
     def caller_count_tables(self, run_id, successful_steps, sample_ids):
         """Resolve reusable native counts from one inventory and check recorded hashes."""
@@ -1321,12 +1329,33 @@ class ResultsStore:
                 raise ValidationError(str(exc) if isinstance(exc, _TableChanged) else unavailable) from exc
             raise
 
-    def table(self, run_id, file_id, offset=0, limit=100, query="", filters=None) -> dict:
+    def table(self, run_id, file_id, offset=0, limit=100, query="", filters=None, *,
+              expected_version=None, diagnostic=False) -> dict:
         self._page(offset, limit)
-        path, descriptor = self._file(run_id, file_id)
-        return self._table_page(run_id, path, descriptor, offset, limit, query, filters)
+        descriptor = None
+        try:
+            path, descriptor = self._file(run_id, file_id)
+            if diagnostic is True:
+                # Originals remain readable for diagnosis, detached from
+                # analytical summaries and visibly marked by the viewer.
+                descriptor = {**descriptor, "diagnostic": True}
+            elif expected_version is not None and expected_version != (
+                    descriptor.get("recorded_sha256") or table_version(path.stat())):
+                raise _TableChanged("Table version changed")
+            return self._table_page(run_id, path, descriptor, offset, limit, query, filters,
+                                    expected_version=expected_version)
+        except (OSError, ValueError) as exc:
+            if expected_version is None or diagnostic is True:
+                raise
+            if isinstance(exc, (_TableChanged, OSError)) or descriptor is None:
+                raise DesktopMessageError("table_changed", translation((
+                    "La tabella è cambiata. Riapri l’esperimento per verificare i risultati.",
+                    "The table has changed. Reopen the experiment to verify the results.",
+                ), self.language)) from exc
+            raise
 
-    def _table_page(self, run_id, path, descriptor, offset, limit, query, filters, *, verify=False):
+    def _table_page(self, run_id, path, descriptor, offset, limit, query, filters, *, verify=False,
+                    expected_version=None):
         if descriptor["kind"] != "table":
             raise ValueError(translation((
                 "Il risultato selezionato non è una tabella.", "The selected result is not a table."
@@ -1341,7 +1370,8 @@ class ResultsStore:
                                 "The result changed while reading. Refresh the page."), self.language)
         columns, result, row_numbers, total, matched = read_table_page(
             path, offset, limit, query, filters or {}, indexes=self._table_indexes, verify=verify,
-            recorded_digest=descriptor.get("recorded_sha256"), mismatch=mismatch, changed=changed)
+            recorded_digest=None if descriptor.get("diagnostic") else descriptor.get("recorded_sha256"),
+            mismatch=mismatch, changed=changed, expected_version=expected_version)
         context = self._context(run_id)
         # A biological ID can itself be another sample's native alias.
         # Always resolve against the original mapping, independent of artifact order.
