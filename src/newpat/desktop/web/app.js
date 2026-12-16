@@ -730,6 +730,66 @@ function unassignFamilySamples(ids){
   }
  }
 }
+async function addSamples(){
+ const {sampleKind:kind,draft}=state,revision=draftRevision;
+ const current=()=>draft===state.draft&&revision===draftRevision&&kind===state.sampleKind;
+ let paths;
+ try{paths=await choosePath(null,kind==='bam'?'bam':kind==='snp-pileup'?'pileup':'table',true)}
+ catch(error){if(current())throw error;return}
+ if(!current())return;
+ const initialCount=draft.samples.length;
+ for(const path of paths){
+  if(draft.samples.some(sample=>sample.path===path))continue;
+  const id=safeSampleId(path,kind);
+  unassignFamilySamples([id]);
+  draft.samples.push({id,path,kind});
+ }
+ if(draft.samples.length===initialCount)return;
+ // Choosing a file type alone must never change a verified analysis.
+ if(kind==='snp-pileup'&&draft.caller==='dnp'){
+  const keepDnp=draft.branches.DNP.length||draft.fetal_sex?.source==='bam';
+  draft.caller=keepDnp&&maternalBams().length?'both':'snp';
+  syncPanelPresets();
+ }
+ invalidate();
+ render();
+}
+function acceptsSample(source,sample){
+ return source==='mixed'||(source==='tables')===sample.kind.endsWith('-table');
+}
+function dropsFetalSelection(source){
+ const fetal=state.draft.fetal_sex;
+ return fetal&&(source==='bam'&&fetal.source!=='bam'||source==='tables'&&fetal.source==='bam');
+}
+function requestSource(target){
+ const source=target.value,draft=state.draft;
+ if(source===state.source)return;
+ if(dropsFetalSelection(source)||draft.samples.some(sample=>!acceptsSample(source,sample))||
+    source==='tables'&&(draft.reference||draft.reference_id||draft.reference_genome)){
+  // Restore immediately so closing the dialog (including Escape) leaves no pending selection.
+  target.value=state.source;
+  showConfirmation(t('changeSource'),t('discardInputs'),'confirm-source',{source,revision:draftRevision});
+  return;
+ }
+ changeSource(source);
+}
+function changeSource(source){
+ const draft=state.draft;
+ state.source=source;
+ if(dropsFetalSelection(source))delete draft.fetal_sex;
+ if(source==='tables'){
+  draft.caller='tables';
+  draft.reference=null;
+  delete draft.reference_id;
+  delete draft.reference_genome;
+  referenceForms.delete(draft);
+ }else if(draft.caller==='tables')draft.caller='dnp';
+ state.sampleKind=source==='tables'?'dnp-table':'bam';
+ if(source!=='mixed')retainSamples(sample=>acceptsSample(source,sample));
+ syncPanelPresets();
+ invalidate();
+ render();
+}
 function retainSamples(keep){
  const removed=state.draft.samples.filter((row,index)=>!keep(row,index));
  unassignFamilySamples(removed.filter(s=>!s.fetal_only).map(s=>s.id));
@@ -2173,7 +2233,12 @@ async function action(name,data,element){
  if(name==='review-frequencies')return reviewFrequencies(data);
  if(name==='restore-marker-file'){markerPanels.restore(data.key);invalidate();render();return}
  if(name==='clear-path'){setPath(data.key,null);render();return}
- if(name==='add-samples'){const kind=state.sampleKind,draft=state.draft,revision=draftRevision;let paths;try{paths=await choosePath(null,kind==='bam'?'bam':kind==='snp-pileup'?'pileup':'table',true)}catch(error){if(draft===state.draft&&revision===draftRevision)throw error;return}if(draft!==state.draft||revision!==draftRevision)return;for(const path of paths){if(state.draft.samples.some(s=>s.path===path))continue;const id=safeSampleId(path,kind);unassignFamilySamples([id]);draft.samples.push({id,path,kind})}if(paths.length)invalidate();render();return}
+ if(name==='add-samples')return addSamples();
+ if(name==='confirm-source'){
+  closeModal();
+  if(state.view==='new'&&String(draftRevision)===data.revision)changeSource(data.source);
+  return;
+ }
  if(name==='remove-sample'){retainSamples((row,index)=>index!==Number(data.index));invalidate();render();return}
  if(name==='skip-fetal')return skipFetalStep();
  if(name==='step'){
@@ -2562,11 +2627,9 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
   state.preferences[key]=value;return;
  }
  if(target.dataset.trackName!==undefined){state.igv.tracks[Number(target.dataset.trackName)].name=value;return}
- if(target.dataset.field){const key=target.dataset.field;if(key==='source'){
-  state.source=value;
-  const fetal=state.draft.fetal_sex;
-  if(fetal&&(value==='bam'&&fetal.source!=='bam'||value==='tables'&&fetal.source==='bam'))delete state.draft.fetal_sex;
-  state.draft.caller=value==='tables'?'tables':state.draft.caller==='tables'?'dnp':state.draft.caller;state.sampleKind=value==='tables'?'dnp-table':'bam';if(value==='tables'){retainSamples(s=>s.kind.endsWith('-table'));state.draft.reference=null;delete state.draft.reference_id;delete state.draft.reference_genome;referenceForms.delete(state.draft)}else if(value==='bam')retainSamples(s=>!s.kind.endsWith('-table'));syncPanelPresets();invalidate();render()}else if(key==='igvLocus'){state.igv.locus=value}else if(key==='igvChromosome'){window.NewPatIGV.search(value).catch(showError)}else if(key==='runtimeMemory'||key==='runtimeCpus'){state[key]=value;state.resourcePreview=null}else{state[key]=value;if(key==='archiveStatus'||key==='archiveMarker')return requestArchivePage(0).catch(showError);if(key==='sampleKind'&&value==='snp-pileup'&&state.draft.caller==='dnp'){state.draft.caller='snp';invalidate()}if(key!=='motion')render();else rpc('ui.save',{preferences:{language:L.language,reduce_motion:!value}}).catch(showError)}return}
+ if(target.dataset.field){const key=target.dataset.field;
+  if(key==='source')return requestSource(target);
+  if(key==='igvLocus'){state.igv.locus=value}else if(key==='igvChromosome'){window.NewPatIGV.search(value).catch(showError)}else if(key==='runtimeMemory'||key==='runtimeCpus'){state[key]=value;state.resourcePreview=null}else{state[key]=value;if(key==='archiveStatus'||key==='archiveMarker')return requestArchivePage(0).catch(showError);if(key!=='motion')render();else rpc('ui.save',{preferences:{language:L.language,reduce_motion:!value}}).catch(showError)}return}
  if(target.dataset.result){if(target.dataset.result==='module'){state.module=value;state.entry=0}else state.entry=Number(value);loadEntry().catch(showError);return}
 }
 let languageWrite=Promise.resolve();

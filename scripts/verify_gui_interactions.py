@@ -896,6 +896,20 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir,
     picker.paths = [Path(alignment["reference"]["fasta"])]
     page.locator('[data-action="choose-path"][data-key="reference"]').click()
     probe.wait("Boolean(NewPatApp.state.draft.reference)")
+    saved_inputs = probe.evaluate("NewPatApp.state.draft")
+    page.locator("#source").press("ArrowDown")
+    page.locator('[data-action="confirm-source"]').wait_for()
+    page.keyboard.press("Escape")
+    check(page.locator("#source").input_value() == "bam" and probe.evaluate("NewPatApp.state.draft") == saved_inputs,
+          "Dismissing a keyboard source change keeps the sample name, BAM and reference")
+    picker.paths = []
+    page.locator("#sample-kind").select_option("snp-pileup")
+    with page.expect_response(lambda response: response.request.method == "POST"
+                              and response.request.post_data_json.get("method") == "dialog.open"):
+        page.locator('[data-action="add-samples"]').click()
+    page.locator("#sample-kind").select_option("bam")
+    check(probe.evaluate("NewPatApp.state.draft") == saved_inputs,
+          "Cancelling a pileup picker leaves the DNP caller and draft unchanged")
     picker.paths = [dnp]
     page.locator('[data-action="choose-path"][data-key="resource.DNP.panel"]').click()
     probe.wait("Boolean(NewPatApp.state.draft.resources.DNP.panel)")

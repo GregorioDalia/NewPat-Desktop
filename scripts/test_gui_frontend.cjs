@@ -46,9 +46,58 @@ async function startFresh(app){
  if(element('modal-root').innerHTML.includes('data-action="new-experiment"'))await app.action('new-experiment',{});
 }
 // Follow the same confirmation as the browser, including the selected run and module.
-function archiveConfirmation(){
- const button=element('modal-root').innerHTML.match(/<button[^>]*data-action="confirm-archive-draft"[^>]*>/);
+function confirmationData(action){
+ const button=element('modal-root').innerHTML.match(new RegExp('<button[^>]*data-action="'+action+'"[^>]*>'));
  return button&&Object.fromEntries([...button[0].matchAll(/data-(\w+)="([^"]*)"/g)].map(([,k,v])=>[k,v]));
+}
+function archiveConfirmation(){return confirmationData('confirm-archive-draft')}
+async function selectSource(app,value){
+ app.onValue({dataset:{field:'source'},type:'select-one',value});
+ const confirm=confirmationData('confirm-source');
+ if(confirm)await app.action(confirm.action,confirm);
+}
+async function checkInputTransitions(app){
+ await app.action('new-experiment',{});
+ const draft=app.state.draft;
+ draft.caller='dnp';
+ draft.samples=[{id:'Chosen',kind:'bam',path:'/a.bam'}];
+ draft.reference='/reference.fasta';
+ draft.branches.DNP=['cpi'];
+ draft.families.cpi=[{id:'p',mother:'Chosen',father:''}];
+ const preview=app.state.preview={preview_id:'keep'};
+ const initial=JSON.stringify(draft);
+ const kind=value=>app.onValue({dataset:{field:'sampleKind'},type:'select-one',value});
+ kind('snp-pileup');
+ for(const paths of [[],['/a.bam']]){
+  dialogPaths=paths;
+  await app.action('add-samples',{});
+  check(JSON.stringify(draft)===initial&&app.state.preview===preview,'No new pileup leaves the verified plan intact');
+ }
+ const original=handlers['dialog.open'];
+ handlers['dialog.open']=()=>{throw new Error('dialog failed')};
+ await assert.rejects(app.action('add-samples',{}),/servizio locale|local service/);
+ handlers['dialog.open']=original;
+ kind('bam');
+ check(JSON.stringify(draft)===initial&&app.state.preview===preview,'Failed pileup selection retains DNP and family');
+ const selector={dataset:{field:'source'},type:'select-one',value:'tables'};
+ app.onValue(selector);
+ check(selector.value==='bam'&&confirmationData('confirm-source')&&JSON.stringify(draft)===initial,'Restore selection before confirming loss of input files');
+ await app.action('close-modal',{});
+ check(JSON.stringify(draft)===initial&&app.state.preview===preview,'Dismissing a source change preserves all draft inputs and preview');
+ app.onValue({dataset:{field:'source'},value:'mixed'});
+ check(app.state.source==='mixed'&&!confirmationData('confirm-source')&&draft.samples.length===1,'Non-destructive mixed input change is immediate');
+ kind('snp-pileup');
+ dialogPaths=['/new.pileup','/new.pileup'];
+ await app.action('add-samples',{});
+ check(draft.samples.length===2&&draft.caller==='both'&&app.selectedModules().includes('cpi')&&app.state.preview===null,
+       'A new pileup activates SNP once while keeping the configured DNP analysis');
+ await selectSource(app,'tables');
+ check(draft.caller==='tables'&&!draft.samples.length&&!draft.reference&&!draft.families.cpi[0].mother,'Confirmed change clears only incompatible inputs and roles');
+ await app.action('new-experiment',{});
+ kind('snp-pileup');
+ await app.action('add-samples',{});
+ check(app.state.draft.caller==='snp'&&app.state.draft.samples.length===1,'Adding just a pileup selects SNP');
+ dialogPaths=[];
 }
 async function useArchiveDraft(app,operation,data){
  await app.action(operation,data);
@@ -87,6 +136,8 @@ async function checkSampleAssignments(app) {
  const trio=draft.families.cpin[0];
  check(!trio.father&&!trio.child&&trio.mother==='Mother','Exchanging names cannot transfer family roles');
  app.onValue({type:'select-one',value:'bam',dataset:{field:'source'}});
+ check(confirmationData('confirm-source')&&trio.mother==='Mother','Discarding table inputs requires confirmation');
+ await app.action('confirm-source',confirmationData('confirm-source'));
  check(!trio.mother&&!draft.families.cpi[0].mother,'Filtering out the selected tables invalidates both families');
 }
 async function checkBundledPanels(app) {
@@ -151,7 +202,7 @@ async function checkBundledPanels(app) {
  await app.action('restore-marker-file',{key:'resource.DNP.popfreq'});
  check(DNP.popfreq.includes('0.8')&&!draft.dnp_frequency_acknowledgement,'Restored DNP frequencies require a fresh confirmation');
  app.onValue({type:'checkbox',dataset:{fetalOption:'true'},checked:false});
- app.onValue({dataset:{field:'source'},value:'tables'});
+ await selectSource(app,'tables');
  draft.samples=[{id:'P',kind:'snp-table',path:'/p.tsv'}];
  check(!SNP.panel&&SNP.cpi_cutoffs.length===1&&SNP.cpi_cutoffs[0].path===SNP.cpin_panel&&
        SNP.cpin_panel===SNP.contamination_panel,'Imported tables use the autosomal panel for downstream modules');
@@ -879,6 +930,7 @@ async function checkResultReads(app) {
  check(app.state.preferences.execution.dnp_block_loci===64,'Clearing a required block field restores the execution default');
  resourceMode('auto');
  check(app.state.preferences.execution.dnp_pileup_workers===null&&app.state.preferences.execution.dnp_r_workers===null&&app.state.preferences.execution.cpus===null,'Automatic clears explicit caps for the next run');
+ await checkInputTransitions(app);
  await checkSampleAssignments(app);
  await checkBundledPanels(app);
  await checkFrequencyReview(app);
@@ -1430,7 +1482,7 @@ async function checkResultReads(app) {
  await assert.rejects(app.action('igv-about',{}),/browser predefinito/);
  await app.changeLanguage('en');check(env.NewPatI18n.language==='en'&&requests.some(r=>r.method==='ui.save'&&r.params.preferences.language==='en'),'Language choice persisted');await app.navigate('new');check(element('main').innerHTML.includes('Add samples')&&!element('main').innerHTML.includes('Aggiungi campioni'),'Main workflow translated to English');
  check(app.choiceLabel('both')==='Both site selections'&&env.NewPatI18n.t('frequencyDomain').includes('zero is excluded'),'English scientific labels carry the same meaning');
- app.onValue({dataset:{field:'source'},type:'select-one',value:'tables'});check(app.state.draft.caller==='tables'&&app.state.draft.samples.length===0,'Tables path excludes raw input calling');app.state.sampleKind='dnp-table';dialogPaths=['/counts/A.txt'];await app.action('add-samples',{});app.onValue({dataset:{branch:'DNP|cpin'},type:'checkbox',checked:true});check(app.selectedModules().join(',')==='cpin','Tables-only CPIN does not run DNP or SNP');
+ await selectSource(app,'tables');check(app.state.draft.caller==='tables'&&app.state.draft.samples.length===0,'Tables path excludes raw input calling');app.state.sampleKind='dnp-table';dialogPaths=['/counts/A.txt'];await app.action('add-samples',{});app.onValue({dataset:{branch:'DNP|cpin'},type:'checkbox',checked:true});check(app.selectedModules().join(',')==='cpin','Tables-only CPIN does not run DNP or SNP');
  await app.navigate('settings');await app.action('save-preferences',{});check(requests.some(r=>r.method==='preferences.save'&&r.params.baseline),'Preferences save uses concurrency baseline');await app.navigate('environment');app.state.runtimeMemory=4096;app.state.runtimeCpus=2;await app.action('preview-resources',{});check(!requests.some(r=>r.method==='resources.apply'),'Resource preview makes no mutation');await app.action('apply-resources',{});check(requests.at(-2).method==='resources.apply'&&requests.at(-2).params.confirmed,'Resources apply only confirmed preview');await app.action('check-updates',{});await app.action('download-update',{});await app.action('confirm-install-update',{});check(requests.at(-1).method==='app.close','Successful install handoff requests native close');
  const afterHandoff=requests.length;
  await app.action('start-analysis',{});
