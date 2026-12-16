@@ -61,11 +61,16 @@ def _run_client(root, name, backend, prepared, admitted, release, repeat):
             output = directory / "output" / "workflow"
             output.mkdir()
             for step in state["steps"]:
-                relative = f"steps/{step['id']}/output/table.tsv"
+                alias = Path(parameters["sample_mapping"][0]["container_path"]).stem
+                name = (f"individual_outputs/full_output_{alias}.txt"
+                        if step["workflow"] == "dnp-call" else "table.tsv")
+                relative = f"steps/{step['id']}/output/{name}"
                 table = output / relative
                 table.parent.mkdir(parents=True)
                 table.write_bytes(b"synthetic\n")
                 entry = {"sample": "sample_a", "path": relative, "sha256": hashlib.sha256(table.read_bytes()).hexdigest()}
+                if step["workflow"] == "dnp-call":
+                    entry["native_name"] = alias
                 step.update(exit_code=0, artifacts={step["workflow"][:3] + "-tables": [entry]})
             (output / "workflow-state.json").write_text(json.dumps(state), encoding="utf-8")
         if read_run_status(directory) != "succeeded":
