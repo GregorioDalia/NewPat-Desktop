@@ -480,15 +480,15 @@
         ]
       ],
       "description": {
-        "it": "Il motore elabora tre tabelle regionali SNP o DNP dello stesso campione di cfDNA materno. Nel percorso combinato storico divide i DNP autosomici e X e riceve i conteggi SNP Y in una tabella distinta.",
-        "en": "The engine processes three regional SNP or DNP tables from one maternal cfDNA sample. The historical combined path splits autosomal and X DNPs and receives Y SNPs in a separate table."
+        "it": "Il motore elabora tre tabelle regionali SNP o DNP dello stesso campione di cfDNA materno. Nel percorso combinato storico divide i DNP autosomici e X e riceve i conteggi SNP Y in una tabella distinta. Quando seleziona le righe per regione, NewPat elimina gli spazi esterni dal nome del cromosoma. Prima di accettare il risultato confronta i conteggi dei siti Y coperti e inclusi con le singole righe.",
+        "en": "The engine processes three regional SNP or DNP tables from one maternal cfDNA sample. The historical combined path splits autosomal and X DNPs and receives Y SNPs in a separate table. When selecting rows by region, NewPat trims surrounding whitespace from chromosome names. It checks the covered and included Y site counts against individual rows before accepting the result."
       },
       "evidence": {
         "path": "src/newpat_scientific/fetal_sex.py",
-        "sha256": "41ccd10ccbc2e91b75c16b05f24ca24699d9aef81fb1fe38a4cd3690093177e5",
+        "sha256": "dffc6cd30f87c988e0752b00f982777085719bc0aa55db0a90767062d2b93892",
         "source_lines": [
           1,
-          324
+          349
         ],
         "dependencies": [
           {
@@ -527,9 +527,9 @@
             "path": "src/newpat_scientific/settings.R",
             "source_lines": [
               1,
-              197
+              198
             ],
-            "sha256": "e11edd557c56163c654e800f92c3daeaa1dda4f9cd66edbc7f7649f6da950239"
+            "sha256": "a2e313f7bfffbdedbb7b0b03a960290d1e1210447e4158f1eee9ed5f88444079"
           }
         ]
       }
