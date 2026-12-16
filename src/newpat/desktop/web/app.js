@@ -387,6 +387,7 @@ function normalizeDraft(value){const base=blankDraft(''),draft=clone(value.draft
 function applyDraft(value){state.profileChoice='';++draftLoadVersion;state.draft=normalizeDraft(value);
  const fetal=state.draft.fetal_sex;
  if(fetal?.source==='bam')selectMaternalBam(fetal,fetal.id);
+ reserveRegionalTables();
  markerPanels.rememberSource(state.draft);state.source=state.draft.caller==='tables'?'tables':state.draft.samples.some(sample=>sample.kind.endsWith('-table'))?'mixed':'bam';state.sampleKind=state.source==='tables'?(state.draft.samples.find(s=>s.kind.endsWith('-table'))?.kind||'dnp-table'):'bam';state.step=0;invalidate()}
 function editedDraft(){
  if(!state.draft)return false;
@@ -405,6 +406,7 @@ function submittedDraft(){
  const draft=clone({...state.draft,scientific_settings:draftSettings()}),markers=activeMarkers();
  // Submit only active controls. Keep the unfiltered edits in the draft so the
  // user can restore a branch without losing any unfinished input.
+ if(!draft.fetal_sex)draft.samples=draft.samples.filter(row=>!row.fetal_only);
  const modules=selectedModules();
  for(const [module,settings] of Object.entries(draft.scientific_settings)){
   if(!modules.includes(module))delete draft.scientific_settings[module];
@@ -417,6 +419,12 @@ function submittedDraft(){
 function sexChromosomeTable(row){
  const fetal=state.draft.fetal_sex;
  return Boolean(fetal?.regional&&row.id===fetal.id&&(row.path===fetal.x||row.path===fetal.y));
+}
+// A regional X or Y assignment is exclusive. Keep that restriction on the
+// actual row when its role, sample ID or source changes. The operator can
+// explicitly share an imported table again under Samples.
+function reserveRegionalTables(){
+ for(const row of state.draft.samples)if(sexChromosomeTable(row))row.fetal_only=true;
 }
 function activeMarkers(){
  const {caller,samples}=state.draft;
@@ -656,18 +664,23 @@ function missingFetalRoles(fetal){
  return fetal.source==='sample-tables'?fetalRoles(fetal)
   .filter(([role])=>!fetalTableRow(role,fetal[role])).map(([,label])=>t(label)):[];
 }
-function skipFetalStep(){
- const d=state.draft;
- if(!d.fetal_sex||!canSkipFetal())return;
- // Never route a reserved sex chromosome table into CPI or contamination.
- const fetal=d.fetal_sex;
- const unused=fetal.downstream_dnp&&fetal[fetal.downstream_dnp==='x'?'autosomes':'x'];
- d.samples=d.samples.filter(row=>!row.fetal_only&&!sexChromosomeTable(row)&&!(row.id===fetal.id&&row.path===unused));
+function removeFetalAnalysis(){
+ const d=state.draft,fetal=d.fetal_sex;
+ if(!fetal)return;
+ reserveRegionalTables();
+ if(fetal.downstream_dnp){
+  const unused=fetal[fetal.downstream_dnp==='x'?'autosomes':'x'];
+  for(const row of d.samples)if(row.id===fetal.id&&row.path===unused)row.fetal_only=true;
+ }
  if(d.locus_reviews){
   delete d.locus_reviews.fetal_sex;
   if(!Object.keys(d.locus_reviews).length)delete d.locus_reviews;
  }
  delete d.fetal_sex;
+}
+function skipFetalStep(){
+ if(!state.draft.fetal_sex||!canSkipFetal())return;
+ removeFetalAnalysis();
  closeModal();invalidate();showWizardStep(1);
 }
 function fetalOption(){
@@ -844,7 +857,7 @@ function requestSource(target){
 function changeSource(source){
  const draft=state.draft;
  state.source=source;
- if(dropsFetalSelection(source))delete draft.fetal_sex;
+ if(dropsFetalSelection(source))removeFetalAnalysis();
  if(source==='tables'){
   draft.caller='tables';
   draft.reference=null;
@@ -2760,23 +2773,25 @@ function onValue(target,typing=false){const value=target.type==='checkbox'?targe
   if(target.dataset.draft==='caller')syncPanelPresets();
   invalidate();if(target.dataset.draft==='caller')render();return}
  if(target.dataset.fetalOption||target.dataset.fetalSource){
-  if(!value)delete state.draft.fetal_sex;
-  else if(value==='bam'||target.dataset.fetalOption&&maternalBams().length)useFetalBam();
-  else state.draft.fetal_sex=emptyFetalSample();
+  removeFetalAnalysis();
+  if(value){
+   if(value==='bam'||target.dataset.fetalOption&&maternalBams().length)useFetalBam();
+   else state.draft.fetal_sex=emptyFetalSample();
+  }
   invalidate();render();
   $(target.dataset.fetalOption?'fetal-option':'fetal-input-source')?.focus({preventScroll:true});return;
  }
  if(target.dataset.fetalLayout){
   const {id,y}=state.draft.fetal_sex;
   state.draft.fetal_sex={source:'sample-tables',id,y,...(value==='combined'?{dnp:''}:{autosomes:'',x:''}),...(value==='regional'?{regional:true}:{})};
-  clearMissingFetalInputs();invalidate();render();return;
+  clearMissingFetalInputs();reserveRegionalTables();invalidate();render();return;
  }
  if(target.dataset.fetalRole){
   const role=target.dataset.fetalRole,fetal=state.draft.fetal_sex,row=fetalTableRow(role,value);
   fetal[role]=row?row.path:'';
   if(fetal.regional&&role==='autosomes'&&!fetalTableRow('x',fetal.x))fetal.x='';
   if(role==='autosomes'||role==='x')delete fetal.downstream_dnp;
-  invalidate();render();return;
+  reserveRegionalTables();invalidate();render();return;
  }
  if(target.dataset.fetalDownstream){const fetal=state.draft.fetal_sex;if(value)fetal.downstream_dnp=value;else delete fetal.downstream_dnp;invalidate();return}
  if(target.dataset.shareFetalTable!==undefined){

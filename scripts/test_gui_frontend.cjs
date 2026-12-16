@@ -1216,6 +1216,34 @@ async function checkResultReads(app) {
  const withoutFetal=app.submittedDraft();
  check(!withoutFetal.fetal_sex&&withoutFetal.branches.DNP.includes('cpi')&&withoutFetal.samples.length===1&&
        withoutFetal.samples[0].path==='/counts/dnp.txt','Skipping the incomplete module leaves regional Y out of downstream tables');
+ for(const lang of ['it','en'])for(const action of ['uncheck','skip','rename','switch']){
+  env.NewPatI18n.setLanguage(lang);
+  await app.action('new-experiment',{});
+  await selectSource(app,'tables');
+  const draft=app.state.draft;
+  draft.name='External';
+  draft.samples=['a','x','y','other'].map((key,i)=>({kind:i<2?'dnp-table':'snp-table',
+   id:i<3?'Plasma':'Other',path:'/qa/'+key+'.tsv'}));
+  draft.branches.SNP=['contamination'];
+  await app.action('step',{index:1});chooseSex(true);
+  app.onValue({value:'Plasma',dataset:{fetalId:'true'}});
+  app.onValue({value:'regional',dataset:{fetalLayout:'true'}});
+  setRole('autosomes','/qa/a.tsv');setRole('x','/qa/x.tsv');setRole('y','/qa/y.tsv');
+  if(action==='rename')app.onValue({value:'OtherID',dataset:{sample:'2'}});
+  if(action==='switch')app.onValue({value:'Other',dataset:{fetalId:'true'}});
+  if(action==='skip'){
+   await app.action('remove-sample',{index:1});
+   await app.action('skip-fetal',{});
+  }else chooseSex(false);
+  const snpInputs=()=>app.submittedDraft().samples.filter(s=>s.kind==='snp-table').map(s=>s.path);
+  const context=lang+' '+action;
+  check(!draft.fetal_sex&&snpInputs().join()==='/qa/other.tsv','Contamination keeps only Other '+context);
+  const index=draft.samples.findIndex(s=>s.path==='/qa/y.tsv');
+  check(draft.samples[index].fetal_only,'Y remains available for explicit reassignment '+context);
+  app.onValue({type:'checkbox',checked:true,dataset:{shareFetalTable:String(index)}});
+  check(snpInputs().join()==='/qa/y.tsv,/qa/other.tsv','Reassignment requires explicit sharing '+context);
+ }
+ env.NewPatI18n.setLanguage(initialWizardLanguage);
  await app.action('new-experiment',{});
  app.state.draft.name='Maternal BAM';
  app.state.draft.samples=[{id:'Plasma',kind:'bam',path:'/mother.bam'}];
