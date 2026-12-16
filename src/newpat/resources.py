@@ -430,27 +430,48 @@ def admission_directory(home: Path, runtime: dict) -> Path:
     return home / ".newpat" / "desktop-scheduling" / identity
 
 
-def _reserved_wsl_distributions(home: Path) -> set[str]:
-    """Read running reservations under the same queue lock used for admission."""
+def _wsl_ticket_distro(contents: bytes | None, backup: bytes | None) -> str:
+    """Resolve the same reservation identity for admission, updates and WSL restart."""
     from newpat.experiments.transport import WslDockerTransport
+
+    try:
+        try:
+            ticket = json.loads(contents or b"{}")
+        except (ValueError, RecursionError):
+            ticket = None
+        recorded = ticket.get("wsl_distro") if isinstance(ticket, dict) else None
+        distro = json.loads(backup) if backup is not None else recorded
+        if not isinstance(distro, str) or (recorded is not None and (
+                not isinstance(recorded, str) or distro.casefold() != recorded.casefold())):
+            raise ValueError
+        return WslDockerTransport(distro).distro
+    except (ValueError, RecursionError, ValidationError) as exc:
+        raise RuntimeExecutionError(
+            "Distribuzione WSL della prenotazione non verificabile. Verificare le distribuzioni "
+            "coinvolte e ripristinare i file originali prima di riprovare.", code="admission_failed") from exc
+
+
+def _reserved_wsl_distributions(home: Path) -> set[str]:
+    """Read both representations under the same queue lock used for admission."""
     from newpat.preferences import settings_file_lock
 
     directory = admission_directory(home, {"backend": "wsl"})
     reserved = set()
     try:
         with settings_file_lock(directory / "admission"):
-            for path in directory.iterdir():
-                if path.suffix != ".json":
-                    continue
-                ticket = json.loads(_config_bytes(path) or b"")
-                if not isinstance(ticket, dict) or ticket.get("state") not in ("preparing", "ready", "running"):
-                    raise ValueError
-                if ticket["state"] == "running":
-                    distro = ticket.get("wsl_distro")
-                    if not isinstance(distro, str):
+            paths = {p.with_suffix(".json") for p in directory.iterdir() if p.suffix in {".json", ".wsl"}}
+            for path in paths:
+                contents = _config_bytes(path)
+                backup = _config_bytes(path.with_suffix(".wsl"))
+                if backup is None:
+                    # An older preparation may not have a separate identity.
+                    ticket = json.loads(contents or b"")
+                    if not isinstance(ticket, dict) or ticket.get("state") not in ("preparing", "ready", "running"):
                         raise ValueError
-                    reserved.add(WslDockerTransport(distro).distro.casefold())
-    except (OSError, ValueError, RecursionError, ValidationError) as exc:
+                    if ticket["state"] != "running":
+                        continue
+                reserved.add(_wsl_ticket_distro(contents, backup).casefold())
+    except (OSError, ValueError, RecursionError, ValidationError, RuntimeExecutionError) as exc:
         raise RuntimeExecutionError(
             "Impossibile identificare le distribuzioni WSL con risorse prenotate. Riavvio interrotto."
         ) from exc

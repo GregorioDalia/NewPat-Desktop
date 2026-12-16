@@ -9,7 +9,7 @@ from unittest.mock import ANY, Mock, patch
 from newpat.desktop.admission import DesktopAdmission
 from newpat.desktop.jobs import JobManager
 from newpat.desktop.plan import PreparedAnalysis
-from newpat.errors import DesktopMessageError
+from newpat.errors import DesktopMessageError, RuntimeExecutionError
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.transport import WslDockerTransport
 from newpat.resources import analysis_session, ResourceLockBusy, update_session
@@ -220,6 +220,37 @@ class UpdateExclusionTests(GuiRuntimeFixture):
                 self.rejected("update_runtime_busy", "updates.download", offer_id="a")
                 self.assertTrue(unknown.path.exists())
             idle.assert_not_called()
+
+    def test_wsl_missing_grant_and_conflicting_backup_block_update_and_new_job(self):
+        ticket = self.orphan(WslDockerTransport("Research").metadata)
+        backup = ticket.path.with_suffix(".wsl")
+        current = WslDockerTransport("Other")
+        with (patch.dict(os.environ, NEWPAT_BACKEND="wsl"),
+              patch("newpat.desktop.admission.DockerTransport.from_environment", return_value=current),
+              patch("newpat.desktop.admission._project_idle", return_value=False) as idle,
+              patch("newpat.desktop.admission.time.sleep")):
+            backup.write_text('"Other"')
+            self.rejected("update_runtime_busy", "updates.download", offer_id="a")
+            next_job = DesktopAdmission(current.metadata, "waiting")
+            with next_job.registration(), self.assertRaises(RuntimeExecutionError):
+                next_job.try_admit(4, 4096, ExecutionOptions(), idle)
+            idle.assert_not_called()
+            self.assertTrue(ticket.path.exists())
+            backup.write_text('"RESEARCH"')
+            self.rejected("update_runtime_busy", "updates.download", offer_id="a")
+            idle.assert_called_once_with(ANY, "previous", wsl_distro="RESEARCH")
+            ticket.path.unlink()
+            self.rejected("update_runtime_busy", "updates.install", offer_id="a", confirmed=True)
+            with next_job.registration():
+                self.assertIsNone(next_job.try_admit(4, 4096, ExecutionOptions(), idle))
+            idle.assert_called_with("previous", wsl_distro="RESEARCH")
+            self.assertTrue(backup.exists())
+            idle.reset_mock()
+            idle.return_value = True
+            with update_session():
+                self.assertFalse(backup.exists())
+            self.assertEqual(idle.call_count, 2)
+            self.launch.assert_not_called()
 
     def test_shared_wsl_queue_checks_original_distribution_and_never_starts_it(self):
         ticket = self.orphan(WslDockerTransport("Old").metadata)

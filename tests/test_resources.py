@@ -330,6 +330,28 @@ class WslResourcesTests(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), self.original)
         self.assertTrue(custom.path.is_file())
 
+    def test_wsl_restart_protects_orphan_identity_even_when_primary_is_lost(self):
+        old = DesktopAdmission(WslDockerTransport("Research").metadata, "old", home=self.home)
+        with old.registration():
+            self.assertIsNotNone(old.try_admit(4, 4096, ExecutionOptions(), None))
+            old.unconfirmed_cleanup = True
+        self.running.return_value = ("NewPat-Desktop", "Research")
+        preview = self.manager.preview(8192, 4)
+        backup = old.path.with_suffix(".wsl")
+        with (patch.object(self.manager, "_wsl") as execute,
+              patch.object(ResourceManager, "_docker", autospec=True, return_value="newpat-run-old") as docker):
+            backup.write_text('"Other"')
+            with self.assertRaises(RuntimeExecutionError):
+                self.manager.apply(preview, confirmed=True, restart_confirmed=True)
+            docker.assert_not_called()
+            backup.write_text('"RESEARCH"')
+            old.path.unlink()
+            with self.assertRaisesRegex(RuntimeExecutionError, "Research"):
+                self.manager.apply(preview, confirmed=True, restart_confirmed=True)
+            self.assertEqual(docker.call_args.args[0].transport.distro, "Research")
+            execute.assert_not_called()
+            self.assertEqual(self.config.read_bytes(), self.original)
+
     def test_restart_ignores_stopped_reserved_and_unrelated_wsl_distributions(self):
         custom = DesktopAdmission(WslDockerTransport("Research-Only").metadata, "old", home=self.home)
         with custom.registration():

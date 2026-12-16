@@ -19,7 +19,8 @@ from newpat.experiments.transport import DockerTransport, WslDockerTransport
 from newpat.preferences import settings_file_lock
 from newpat.processes import background_process_options
 from newpat.resources import (
-    ResourceLockBusy, ResourceManager, _config_bytes, admission_directory, analysis_reservation,
+    ResourceLockBusy, ResourceManager, _config_bytes, _wsl_ticket_distro, admission_directory,
+    analysis_reservation,
     fixed_execution_budget, resource_file_lock,
 )
 
@@ -99,7 +100,7 @@ class _Orphan:
     distro: str | None
     damaged: bool
     daemon_id: str | None
-    daemon_backup: bytes | None
+    identity_backup: bytes | None
 
 
 def _parse_ticket(contents):
@@ -147,6 +148,7 @@ class DesktopAdmission:
         self.directory = admission_directory(self.home, runtime)
         self.id = job_id
         self.path = self.directory / (job_id + ".json")
+        self._identity_suffix = {"native": ".daemon", "wsl": ".wsl"}.get(self.backend)
         # Aliases have distinct target directories but can refer to one daemon.
         # Serialize their grants even before the runtime identity is known.
         guard_dir = self.directory.parent if self.backend == "native" else self.directory
@@ -167,7 +169,7 @@ class DesktopAdmission:
         for folder in directories:
             if folder.exists():
                 # A surviving identity also covers loss of the allocation file.
-                suffixes = {".json", ".daemon"} if self.backend == "native" else {".json"}
+                suffixes = {".json", self._identity_suffix}
                 yield from {path.with_suffix(".json") for path in folder.iterdir() if path.suffix in suffixes}
 
     @staticmethod
@@ -181,10 +183,8 @@ class DesktopAdmission:
             path.replace(path.with_suffix(f".{uuid.uuid4().hex}.invalid"))
         else:
             path.unlink(missing_ok=True)
-        if self.wsl_distro:
-            path.with_suffix(".wsl").unlink(missing_ok=True)
-        if self.backend == "native":
-            path.with_suffix(".daemon").unlink(missing_ok=True)
+        if self._identity_suffix:
+            path.with_suffix(self._identity_suffix).unlink(missing_ok=True)
         path.with_suffix(".owner").unlink(missing_ok=True)
         path.with_suffix(".tmp").unlink(missing_ok=True)
 
@@ -205,7 +205,8 @@ class DesktopAdmission:
         try:
             with resource_file_lock(owner, exclusive=True):
                 with settings_file_lock(self.guard):
-                    if self.path.exists() or (self.backend == "native" and self.path.with_suffix(".daemon").exists()):
+                    if self.path.exists() or (
+                            self._identity_suffix and self.path.with_suffix(self._identity_suffix).exists()):
                         raise ValidationError("Identificativo di esperimento già registrato.")
                     if self.backend == "native":
                         self._write(self.directory / ".native", True)
@@ -223,15 +224,13 @@ class DesktopAdmission:
                     with settings_file_lock(self.guard):
                         if not self.unconfirmed_cleanup:
                             self.path.unlink(missing_ok=True)
-                            if self.backend == "native":
-                                self.path.with_suffix(".daemon").unlink(missing_ok=True)
+                            if self._identity_suffix:
+                                self.path.with_suffix(self._identity_suffix).unlink(missing_ok=True)
         finally:
             # Owner filenames are unique. Without a registration no other
             # client will ever open this file again.
             if not self.path.exists():
                 owner.unlink(missing_ok=True)
-                if self.wsl_distro:
-                    self.path.with_suffix(".wsl").unlink(missing_ok=True)
 
     @staticmethod
     def _has_owner(path):
@@ -241,42 +240,30 @@ class DesktopAdmission:
         except ResourceLockBusy:
             return True
 
-    @staticmethod
-    def _orphan_distro(path, contents):
-        # A legacy ticket may still identify its distribution even when the
-        # resource grant is incomplete. Never assume the current distribution.
-        try:
-            backup = _config_bytes(path.with_suffix(".wsl"))
-            distro = json.loads(backup) if backup is not None else json.loads(contents)["wsl_distro"]
-            if not isinstance(distro, str):
-                raise ValueError
-            return WslDockerTransport(distro).distro
-        except (ValueError, KeyError, TypeError, RecursionError, ValidationError) as exc:
-            raise RuntimeExecutionError("Distribuzione WSL della prenotazione non verificabile.",
-                                        code="admission_failed") from exc
-
     def _peer_ticket(self, path, orphans, *, require_unowned=False):
         contents = _config_bytes(path)
-        backup = _config_bytes(path.with_suffix(".daemon")) if self.backend == "native" else None
+        backup = _config_bytes(path.with_suffix(self._identity_suffix)) if self._identity_suffix else None
         if contents is None and backup is None:
             return None
         row = _parse_ticket(contents) if contents is not None else None
         # A durable grant cannot become a harmless preparation merely by
         # losing its state field, even when the owner process has exited.
-        if backup is not None and row is not None and row["state"] != "running":
+        if self.backend == "native" and backup is not None and row is not None and row["state"] != "running":
             row = None
+        distro = None
+        if self.wsl_distro and (backup is not None or row is None or row["state"] == "running"):
+            distro = _wsl_ticket_distro(contents, backup)
         if self._has_owner(path):
             if require_unowned:
                 raise ResourceLockBusy("Prenotazione attiva.")
             if row is None:
                 raise RuntimeExecutionError("Prenotazione attiva non leggibile.", code="admission_failed")
-            if backup is not None:
+            if self.backend == "native" and backup is not None:
                 row["docker_daemon_id"] = _native_ticket_daemon(contents, backup)
             return row
         if row is not None and row["state"] != "running":
             self._remove(path)
             return None
-        distro = self._orphan_distro(path, contents) if self.wsl_distro else None
         daemon = _native_ticket_daemon(contents, backup) if self.backend == "native" else None
         orphans.append(_Orphan(path, contents, distro, row is None, daemon, backup))
         return row or {"state": "running", "cpus": None, "memory_mib": None}
@@ -303,9 +290,8 @@ class DesktopAdmission:
                     # the two runtime probes. Only retire what we observed.
                     if _config_bytes(path) != ticket.contents or self._has_owner(path):
                         continue
-                    if self.wsl_distro and self._orphan_distro(path, ticket.contents) != ticket.distro:
-                        continue
-                    if self.backend == "native" and _config_bytes(path.with_suffix(".daemon")) != ticket.daemon_backup:
+                    if (self._identity_suffix and
+                            _config_bytes(path.with_suffix(self._identity_suffix)) != ticket.identity_backup):
                         continue
                     self._remove(path, quarantine=ticket.damaged and ticket.contents is not None)
                     retired += 1
