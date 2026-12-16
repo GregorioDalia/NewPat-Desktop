@@ -455,7 +455,8 @@ class RunReportTests(unittest.TestCase):
         self.assertIn("Non avviata", html)
 
     def test_report_uses_the_effective_status_of_the_workflow(self):
-        self.metadata.update(workflow="dnp-contamination", status="succeeded")
+        # Isolate a workflow failure from a contradictory client error.
+        self.metadata.update(workflow="dnp-contamination", status="succeeded", error=None)
         self.save()
         workflow = self.root / "output/workflow"
         workflow.mkdir(parents=True)
@@ -468,6 +469,14 @@ class RunReportTests(unittest.TestCase):
         write_run_report(self.root)
         html = (self.root / "run-report.html").read_text(encoding="utf-8")
         self.assertIn("Stato</pre></td><td><pre>Non riuscita", html)
+        self.assertNotIn("Stato</pre></td><td><pre>Completata", html)
+
+    def test_report_does_not_promote_a_success_with_a_recorded_error(self):
+        self.metadata["status"] = "succeeded"
+        self.save()
+        write_run_report(self.root)
+        html = (self.root / "run-report.html").read_text(encoding="utf-8")
+        self.assertIn("Stato</pre></td><td><pre>Non verificabile", html)
         self.assertNotIn("Stato</pre></td><td><pre>Completata", html)
 
     def test_legacy_metadata_remains_readable_and_has_no_invented_sample_identity(self):

@@ -533,7 +533,7 @@
               218,
               271
             ],
-            "sha256": "a0fc9e8b647d2daff74cc70c7a9da29b03855cd95b2fecae7161b8dbe1c34e6a"
+            "sha256": "6a5307edc8e7eae9ca93599f7a72e9c91d13ee87d1c2d0d72049192de756b8b0"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -571,9 +571,9 @@
             "path": "src/newpat/desktop/admission.py",
             "source_lines": [
               1,
-              475
+              563
             ],
-            "sha256": "82c51cf00d176316d52872b750f837d3914b84e36d0046136626656bc7a61b8c"
+            "sha256": "0c2dcd316f3f78fdce0f5096d2fbb440ac0ddd94a55f3e9d57e33df831d97a6f"
           }
         ]
       }
