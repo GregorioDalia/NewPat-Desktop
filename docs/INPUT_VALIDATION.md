@@ -49,6 +49,8 @@ The [desktop DNP frequency review](GUI.md#choose-bundled-panels) shows every non
 
 `work/input-validation.json` records warnings, normalizations and checksums of the original and normalized panels. In a plan, each step owns its `work` directory. Warnings also appear in the log. Errors identify the file and, where possible, the row or column. After correcting an input, start a new run so the failed run remains available.
 
+Prenatal CPI panel names are text identifiers. Commas, equal signs, double quotes and control characters are reserved. Both CPI modules match chromosome aliases such as `2` and `chr2` between panels and frequencies even when no corresponding count row survives. Missing required frequency rows still fail validation.
+
 ## Output checks and numerical quality
 
 Standalone analyses and plans verify expected files, schemas, sample correspondence and applicable scientific settings before reporting success. Distinguish expected missing values from numerical problems.
@@ -57,6 +59,8 @@ Standalone analyses and plans verify expected files, schemas, sample corresponde
 | --- | --- |
 | An estimate is `NA` with no informative sites, or standard deviation is `NA` with one site | Expected in these cases. |
 | Contamination | Per-site fractions must be finite and in [0, 1]. The count, arithmetic mean and sample standard deviation must agree with the site table for each sample. Require `NA` when the mean or standard deviation is undefined. |
+| Prenatal and postnatal CPI | Require unique, valid autosomal coordinates within each site table. Prenatal HET read counts must reproduce the number of contributing sites at each curve threshold. |
+| Prenatal CPI at an Other fraction limit of 1 | If a shared paternal site has only Other reads, R can report a missing candidate count. NewPat reconciles that count from the filtered shared coordinates only when the maternal count agrees and the zero denominator is confirmed. The site remains unassigned. The native summary is preserved in the step’s work directory when corrected. |
 | Unexpected missing estimate in other modules | `output.missing_estimate` warning. |
 | Nonfinite estimates in other modules, including with zero sites | `output.nonfinite` warning. |
 | Blank or nonnumeric text in a required numeric field | Output validation error. |

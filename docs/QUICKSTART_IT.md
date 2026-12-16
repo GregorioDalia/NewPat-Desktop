@@ -61,6 +61,8 @@ Le indicazioni da qui in avanti riguardano la **1.0 in sviluppo**. In **Nuovo es
 
 ### Scegliere allineamenti e riferimento
 
+Per tornare a un esperimento che hai già modificato, scegli **Panoramica → Riprendi bozza** nella stessa finestra. Ritrovi il passaggio in cui ti eri fermato. Se chiudi la finestra, perdi la bozza.
+
 Se cambiando la sorgente in **File di input** rischi di perdere campioni o impostazioni, NewPat chiede conferma. Scegli **Annulla** per conservare la bozza. Per usare insieme allineamenti e tabelle scegli la modalità mista. Se selezioni il tipo di file pileup, il piano cambia solo quando aggiungi effettivamente un nuovo file.
 
 Puoi combinare BAM e CRAM nello stesso esperimento. Per i CRAM scegli il FASTA locale usato per la codifica. NewPat genera indici privati per gli allineamenti e lascia intatti quelli già presenti. Nel desktop puoi scegliere anche un FASTA compresso con gzip o uno ZIP con un solo FASTA. Per i dati della demo usa sempre il riferimento incluso.
@@ -70,6 +72,8 @@ Le liste DNP e SNP in GRCh37 (hg19) richiedono un FASTA GRCh37, quelle in GRCh38
 Se carichi liste tue, imposta **Assembly dichiarato per le liste personalizzate**. NewPat segnala eventuali conflitti con il FASTA, le indicazioni univoche nel nome del file o le coordinate di un’intera lista predefinita. Con **Altro o non specificato** verifica l’assembly alla fonte. I singoli siti non bastano per riconoscerlo. Per analizzare solo tabelle di conteggi puoi proseguire senza FASTA. Il campo vale anche per le frequenze personalizzate. Se riusi conteggi con un assembly già stabilito dal calling, scegli file compatibili con quel riferimento.
 
 Per un nuovo CPI da BAM o CRAM scegli un pannello con soli autosomi da 1 a 22. Per il sesso fetale i pannelli X e Y si indicano separatamente.
+
+Se passi dalle tabelle agli input misti e torni alle tabelle, i pannelli compatibili del CPI prenatale conservano nomi e ordine. Prima di avviare l’analisi, controlla nel **Riepilogo** i file indicati per ciascuna famiglia e marcatore.
 
 ### Scegliere i pannelli predefiniti
 
@@ -132,6 +136,8 @@ Se stai impostando un esperimento con calling e analisi successive, in **Riepilo
 
 Per esportare i risultati, apri l’esperimento e scegli **Esporta report PDF**. Spunta le analisi da includere e controlla campione o famiglia, marcatori e pannello. Con **Report sintetico** ogni risultato ha una pagina propria. Con **Report dettagliato** ogni risultato inizia su una nuova pagina, con lo spazio necessario per grafici e tabelle. **Sintesi e dettagli** inserisce ogni sintesi subito prima dei relativi dettagli. Premi **Salva PDF** una volta. Con **Report sintetico** e un risultato per ciascuna delle tre analisi DNP, Contaminazione e CPI prenatale ottieni un unico PDF di tre pagine.
 
+Scegli nomi distinti per i pannelli del CPI prenatale. Evita virgole, segni di uguale, virgolette doppie e caratteri di controllo. `001` e `1` sono nomi diversi. Nel PDF il numero di riga rimanda alla tabella dei risultati quando un nome è abbreviato o mascherato. Alcuni caratteri sono indicati con il loro codice Unicode.
+
 Nel grafico del CPI prenatale del PDF dettagliato, un cerchio indica la soglia mediana verificata. Oltre 120 soglie, il grafico mostra punti separati e indica quante soglie rappresenta. Conserva gli estremi, il minimo e il massimo, la soglia mediana quando disponibile e i valori ai due lati dei passaggi per lo zero e per i limiti verificati. Se questi punti superano il limite, il PDF spiega perché il grafico è stato omesso. Apri la curva interattiva per esaminare tutte le soglie.
 
 Se il salvataggio fallisce, mantieni aperta la finestra del report. I risultati selezionati e il formato rimangono impostati. Controlla il messaggio, scegli una destinazione scrivibile e riprova con **Salva PDF**. Se invece compare un avviso di integrità, segui le indicazioni qui sotto.
@@ -158,6 +164,8 @@ Per un backup conserva la cartella completa dell’esperimento, la cartella dati
 | Interruzione non riuscita alla chiusura | Controlla **Attività** e riprova a interrompere l’analisi prima di chiudere. |
 | Calcolo terminato con esito non verificabile | Controlla che il disco dei risultati sia disponibile e di avere accesso ai file dell’esperimento prima di ripetere il calcolo. |
 | Aggiornamenti e analisi | Puoi cercare nuove versioni in qualsiasi momento. Per scaricare o installare un aggiornamento attendi la fine di tutte le analisi, comprese quelle in coda. Durante il download, la verifica e l’installazione non puoi avviare altre analisi. |
+| Installazione guidata indisponibile su Ubuntu | Copia il comando dal riquadro di aggiornamento. Prima di eseguirlo, attendi la fine di tutte le analisi e chiudi tutte le finestre di NewPat. |
+| Un’altra finestra ha modificato o eliminato il profilo | Per mantenere separati i tuoi valori, salvali con un nome diverso. Per verificare quelli correnti, riapri le preferenze. |
 | Installazione di un aggiornamento | Puoi annullare prima della conferma. Dopo la conferma attendi la verifica del pacchetto. Se NewPat ti chiede di chiudere la finestra, chiudila per consentire l’aggiornamento. |
 | Pacchetto di aggiornamento mancante o modificato | Scarica di nuovo il pacchetto. Se il canale è cambiato in un’altra sessione, verifica la scelta in **Preferenze** e ripeti la ricerca. |
 | Controllo degli aggiornamenti incompleto | Apri **Dettagli tecnici**. NewPat esamina tutte le pagine delle release. Se il controllo scade, le pagine si sovrappongono o GitHub limita le richieste, riprova più tardi con **Controlla aggiornamenti**. |

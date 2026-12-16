@@ -34,6 +34,8 @@ If changing **Input files** would remove samples or settings, NewPat asks for co
 
 For **Contamination** from imported counts, select the matching panel and check each [count table](INPUT_VALIDATION.md#file-requirements). Each file must contain `REF` and `ALT`, even when the panel lists both alleles. If NewPat reports a missing column, select a complete table from the original caller.
 
+Switching from tables to mixed inputs and back keeps compatible prenatal CPI panels, their order and the names you chose. In **Review**, check the files listed for each family and marker before starting.
+
 ### Choose bundled panels
 
 In **Input files**, open **Bundled panels**. A named reference fixes the assembly. For a custom FASTA, a pileup or imported tables, select the assembly matching your data. The lists and their population frequencies are available offline for GRCh37 and GRCh38. Choose an **Autosomal cutoff** separately for DNP and SNP. NewPat leaves that choice to you.
@@ -51,6 +53,8 @@ For CPI, NewPat pairs the selected list with its frequency table. In **Analysis*
 **Bundled DNP frequencies are under review.** Supply another table or confirm use of the original values in **Analysis**. A different preset or a fresh draft requires a new confirmation. NewPat preserves the supplied values. The Other read filter is independent of this check. Both CPI analyses accept an Other fraction of exactly 10% under the default settings.
 
 Use **Browse** to replace one file. Replacing the calling panel clears the previously paired bundled frequencies. Select matching frequencies for your custom panel. NewPat keeps custom files when the assembly or cutoff changes, so verify their compatibility. Choose **Use bundled file** beside a field to restore that file.
+
+Give each named prenatal CPI panel a distinct name. Avoid commas, equal signs, double quotes and control characters. NewPat treats names such as `001` and `1` as different text. In PDF reports, a row number links shortened or masked names to the results table. Some characters appear as Unicode codes.
 
 ### Select fetal sex inputs
 
@@ -74,6 +78,8 @@ If a panel or table is missing, complete the selection or choose **Continue othe
 
 ### Run more experiments
 
+To return to an edited experiment in the same window, choose **Overview → Resume draft**. This returns you to the step you left. Closing the window discards the draft.
+
 **New experiment** starts with the defaults in Preferences. If you have edited a draft, confirm before replacing it or cancel to keep your selections. **Run again** opens a fresh draft with an existing run's input files and settings. Review those paths and reapply any manual locus exclusions before starting it. See the [input and command reference](USER_GUIDE.md) for panel formats and sample roles.
 
 Check the results folder in **Review** after verifying the plan. If the data or results folder changes, verify again before starting. This also applies when another window changes the folders.
@@ -87,6 +93,8 @@ Desktop and CLI sessions of the same user share capacity on the same runtime. Ex
 Under **Parameters → Experiment resources**, you can set CPU, memory and worker limits for a run and save them in a profile. Finished and interrupted jobs move to **Finished this session**. **Remove from list** clears the card and its archive listing while preserving the files.
 
 In the **Parameters** step, save a named profile to reuse your scientific settings and execution limits. Select and apply a profile to change those values on the current draft. Sample files, reference, panels and family roles belong to the experiment. You can replace or remove a saved profile and choose a default for new experiments in **Preferences**.
+
+If a second window changed or removed the profile you are replacing, NewPat warns you before saving. Save under another name to keep your values separately, or reopen Preferences and check the current profile.
 
 Named profiles have a **Profile** label to distinguish them from **General preferences**. When saving a name, repeated spaces count as a single space. NewPat asks before replacing an existing profile. If older profiles have the same displayed name, select the numbered entry you want and check its values before replacing it.
 
@@ -231,6 +239,8 @@ Select **Check environment** to run a fresh check. The previous result clears wh
 **Check for updates** checks the selected channel separately. A newer release may lack a package for your system or installation method. NewPat then looks for another compatible release newer than your installed version. If none is available, it reports that the channel has no compatible update.
 
 You can check for new versions while analyses run. Wait for all analyses to finish, including queued jobs, before downloading or installing a package. During download, verification and installation, NewPat blocks new analyses. If the update stops before the installer starts, you can retry it or return to your experiment. A verified package waiting for your confirmation does not block analyses.
+
+On Ubuntu, if guided installation is unavailable, the update panel displays a command you can copy. Wait for every analysis to end and close all NewPat windows before running it.
 
 Cancel before confirming installation to keep using the current version. Once you confirm, wait for the package check and the installer request. If NewPat asks you to close the window, close it once. If verification fails, follow the error message before trying again.
 
