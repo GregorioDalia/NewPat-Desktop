@@ -988,20 +988,20 @@
       "applies_to": "all",
       "origin": "NewPat scientific runtime",
       "description": {
-        "it": "Gli input sono validati prima delle copie. I tipi SNP/DNP non si mescolano; gli originali restano invariati. Cartelle sovrapposte, collisioni e risultati preesistenti sono rifiutati. Le copie di lavoro allineano i nomi degli autosomi fra campioni, frequenze e pannelli. Un locus ripetuto nella stessa tabella di conteggi o frequenze blocca il calcolo anche se cambia il prefisso chr. I valori che iniziano con # nelle colonne aggiuntive delle tabelle di conteggio vengono letti come dati.",
-        "en": "Inputs are validated before staging. SNP/DNP types cannot be mixed; originals remain unchanged. Overlapping directories, collisions and existing outputs are rejected. Working copies align autosomal names across samples, frequencies and panels. Duplicate loci within one count or frequency table stop the calculation even when the chr prefix differs. Values beginning with # in additional count table columns are read as data."
+        "it": "Gli input sono validati prima delle copie. I tipi SNP/DNP non si mescolano; gli originali restano invariati. Cartelle sovrapposte, collisioni e risultati preesistenti sono rifiutati. Le copie di lavoro allineano i nomi degli autosomi fra campioni, frequenze e pannelli. Un locus ripetuto nella stessa tabella di conteggi o frequenze blocca il calcolo anche se cambia il prefisso chr. I valori che iniziano con # nelle colonne aggiuntive delle tabelle di conteggio vengono letti come dati. I nomi dei pannelli CPI non possono contenere virgole, segni di uguale, virgolette doppie o caratteri di controllo.",
+        "en": "Inputs are validated before staging. SNP/DNP types cannot be mixed; originals remain unchanged. Overlapping directories, collisions and existing outputs are rejected. Working copies align autosomal names across samples, frequencies and panels. Duplicate loci within one count or frequency table stop the calculation even when the chr prefix differs. Values beginning with # in additional count table columns are read as data. CPI panel names cannot contain commas, equal signs, double quotes or control characters."
       },
       "evidence": {
         "path": "src/newpat_scientific/cpi.py",
-        "sha256": "0b169cf88520f676fcab6d973d19302d89cba9f43e0ede8d2909a92526f2f903",
+        "sha256": "17478ea8fc8a8e4324442e6e6da99e3b9b1e59389bfe580021f344e5451df2a6",
         "source_lines": [
           1,
-          216
+          227
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "631e40da4d42d3075d7c4c23ef56506a219b601cfbebde7162e758b96ecf0c9b",
+            "sha256": "811aea18c12d0bce862869a393b60f141b0de5741c3f64f1b6519bbbc344c827",
             "source_lines": [
               1,
               568
@@ -1017,10 +1017,10 @@
           },
           {
             "path": "src/newpat_scientific/cpi_staging.py",
-            "sha256": "b5dd9e8778911d82643d2e705bc654a0c565a61f3c66ff266eff3126ed2012f8",
+            "sha256": "110c63bcabf38e56950bd8243e921a2e754e391d37f15ff05f12c06a6737a6dc",
             "source_lines": [
               1,
-              48
+              54
             ]
           }
         ]
@@ -1072,7 +1072,7 @@
               218,
               271
             ],
-            "sha256": "d4651d45832d1d037768f7a2d377511a47dcd260bf5d9929fe10c4cd4beb9e4d"
+            "sha256": "a0fc9e8b647d2daff74cc70c7a9da29b03855cd95b2fecae7161b8dbe1c34e6a"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1080,7 +1080,7 @@
               111,
               129
             ],
-            "sha256": "1b29d2f4c5484a32e955598a934b9af96c2e89c72fd5e2716de562b58b33ad62"
+            "sha256": "ea0a6da4d9c99523ac65975cec24dc69bbdf642e2f97de46949b0067d88ab95f"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1088,23 +1088,23 @@
               276,
               306
             ],
-            "sha256": "1b29d2f4c5484a32e955598a934b9af96c2e89c72fd5e2716de562b58b33ad62"
+            "sha256": "ea0a6da4d9c99523ac65975cec24dc69bbdf642e2f97de46949b0067d88ab95f"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              154,
-              165
+              157,
+              168
             ],
-            "sha256": "f9d72aaeaf548b572625aa6c65b317ddc98bb8b14d38f94108d1e04761a46336"
+            "sha256": "4131b1013e0729e37941c8716eaa37ed1898d0746733015588680821e7e41bfd"
           },
           {
             "path": "src/newpat/desktop/admission.py",
             "source_lines": [
               1,
-              405
+              454
             ],
-            "sha256": "f8ae0f77e638ab7873a13516d078268709ecb3b2523f58bebba83a22cbdfc9a0"
+            "sha256": "9feef39fae1d5a344dfc928f94b6de878b215743087e7ffcd35fa5585bd1e2cb"
           }
         ]
       }
@@ -1124,15 +1124,25 @@
       "applies_to": "all",
       "origin": "NewPat scientific runtime",
       "description": {
-        "it": "Il controllo verifica file, identità, colonne e conteggi. Per ogni coppia e pannello registra i siti paterni utilizzati alla soglia minima e alla soglia di supporto mediano. Segnala i candidati esclusi alla soglia minima per frequenza di popolazione mancante o genotipo paterno non assegnato. Un risultato NA atteso in assenza di dati è distinto da zero.",
-        "en": "The output check verifies files, identities, columns and counts. For each pair and panel it records the number of paternal sites used at the minimum and median-support thresholds. It reports candidates excluded at the minimum threshold because the population frequency is missing or the paternal genotype is unassigned. With no contributing data, an expected NA remains distinct from zero."
+        "it": "Il controllo verifica file, identità, colonne e conteggi. Per ogni coppia e pannello registra i siti paterni utilizzati alla soglia minima e alla soglia di supporto mediano. Segnala i candidati esclusi alla soglia minima per frequenza di popolazione mancante o genotipo paterno non assegnato. Un risultato NA atteso in assenza di dati è distinto da zero. Con limite Other pari a 1, un sito paterno ammesso con sole letture Other rimane tra i candidati, senza genotipo né contributo al CPI. Se il conteggio dei candidati manca, NewPat lo ricostruisce dai siti condivisi dopo i filtri e conserva la sintesi originale.",
+        "en": "The output check verifies files, identities, columns and counts. For each pair and panel it records the number of paternal sites used at the minimum and median-support thresholds. It reports candidates excluded at the minimum threshold because the population frequency is missing or the paternal genotype is unassigned. With no contributing data, an expected NA remains distinct from zero. At an Other limit of 1, a qualifying paternal site with only Other reads remains a candidate with no genotype or CPI contribution. If the candidate count is missing, NewPat reconciles it from shared sites after filtering and retains the original summary."
       },
       "evidence": {
         "path": "src/newpat_scientific/outputs.py",
-        "sha256": "5019c8e5053a594ffec8bd8f8ebab489eaa7cb8bf3537979df9b4437671e22a3",
+        "sha256": "62cf33409413aa42695a55655db60ea3b0a96128d810dccd5d4ae64dd6c510aa",
         "source_lines": [
           1,
-          839
+          872
+        ],
+        "dependencies": [
+          {
+            "path": "src/newpat_scientific/cpi.py",
+            "sha256": "17478ea8fc8a8e4324442e6e6da99e3b9b1e59389bfe580021f344e5451df2a6",
+            "source_lines": [
+              230,
+              335
+            ]
+          }
         ]
       }
     },
