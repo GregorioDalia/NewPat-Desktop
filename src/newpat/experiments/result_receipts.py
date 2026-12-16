@@ -84,8 +84,9 @@ def record_receipt(db: Path, run: Path, metadata: dict) -> None:
             _confirm_inventory(run, relative, before)
 
 
-def check_receipt(db: Path | None, run: Path, metadata: dict) -> tuple[bool, str | None]:
-    """Return whether a receipt is expected and the unverified component, if any."""
+def check_receipt(db: Path | None, run: Path, metadata: dict, *,
+                  verified: dict[str, str] | None = None) -> tuple[bool, str | None]:
+    """Check identity and inventory, optionally retaining its verified digest for export."""
     error = metadata.get("error")
     if "input_verification_error" in metadata or (
             isinstance(error, dict) and error.get("code") in ("input_changed", "input_unavailable")):
@@ -114,6 +115,10 @@ def check_receipt(db: Path | None, run: Path, metadata: dict) -> tuple[bool, str
         if _identity(metadata, version=version) != identity or not expected:
             return True, "run.json"
         relative = _inventory_path(metadata)
-        return True, None if _digest(run, relative) == row[1] else relative
+        if _digest(run, relative) != row[1]:
+            return True, relative
+        if verified is not None:
+            verified[relative] = row[1]
+        return True, None
     except (OSError, sqlite3.Error, ValueError):
         return True, "receipt"

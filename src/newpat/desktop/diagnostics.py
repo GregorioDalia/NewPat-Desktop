@@ -24,6 +24,7 @@ from newpat import __version__
 from newpat.branding import PRODUCT_NAME
 from newpat.distribution import UNIX_DIRECTORY
 from newpat.errors import DesktopMessageError, ValidationError
+from newpat.paths import inside_experiment
 from .result_files import is_link, scoped_path
 
 
@@ -161,7 +162,8 @@ def _snapshot_json(path: Path, limit: int) -> bytes:
     return (json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode("utf-8")
 
 
-def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | None = None) -> dict:
+def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | None = None,
+                 registered_roots: frozenset[Path] = frozenset()) -> dict:
     """Write one atomic ZIP, using only allowlisted metadata and log paths."""
     destination = Path(destination).expanduser()
     if is_link(destination):
@@ -172,12 +174,24 @@ def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | 
     protected = [layout.project_dir, layout.data_dir, layout.runs_dir]
     if run_dir is not None:
         protected.append(run_dir)
-    if any(destination.is_relative_to(Path(root).resolve()) for root in protected):
+    if (any(destination.is_relative_to(Path(root).resolve()) for root in protected)
+            or inside_experiment(destination.parent)
+            or any(parent in registered_roots for parent in destination.parents)):
         raise DesktopMessageError("diagnostics_folder", "Salva la diagnostica fuori dalle cartelle dell’applicazione, dei dati e dei risultati.")
 
     files: list[tuple[str, bytes]] = []
     observations: list[dict] = []
     total = 0
+
+    def nested_run(root: Path, directory: Path) -> bool:
+        # Imported experiments can occupy a step directory or an intermediate
+        # folder. A desktop draft may exist before its run record is written.
+        for component in directory.relative_to(root).parts:
+            root /= component
+            if (root in registered_roots or (root / "run.json").is_file()
+                    or (root / "gui.json").is_file()):
+                return True
+        return False
 
     def collect(root: Path, relative: str, prefix: str):
         nonlocal total
@@ -187,7 +201,7 @@ def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | 
             if is_link(root) or root.resolve() != root:
                 raise ValueError("linked diagnostic root")
             path = scoped_path(root, relative)
-            if not path.exists():
+            if not path.exists() or nested_run(root, path.parent):
                 return
             if not stat.S_ISREG(path.stat().st_mode):
                 raise ValueError("not a regular file")
@@ -239,11 +253,11 @@ def write_bundle(destination: Path, layout, *, resources: dict, run_dir: Path | 
             collect(run_dir, relative, "experiment")
         try:
             steps = scoped_path(run_dir, "output/workflow/steps")
-            if steps.is_dir():
+            if steps.is_dir() and not nested_run(run_dir, steps):
                 with os.scandir(steps) as stream:
                     candidates = list(islice(stream, MAX_STEPS + 1))
                 for entry in sorted(candidates[:MAX_STEPS], key=lambda item: item.name):
-                    if not entry.is_dir(follow_symlinks=False):
+                    if not entry.is_dir(follow_symlinks=False) or nested_run(run_dir, Path(entry.path)):
                         continue
                     for relative in STEP_FILES:
                         collect(run_dir, "output/workflow/steps/" + entry.name + "/" + relative, "experiment")

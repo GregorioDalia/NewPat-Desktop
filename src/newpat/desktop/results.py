@@ -422,6 +422,10 @@ class ResultsStore:
     def _imports(self) -> dict[str, str]:
         return self._registry()["imports"]
 
+    def registered_roots(self) -> frozenset[Path]:
+        """Registered paths are already absolute. Never probe every external drive."""
+        return frozenset(Path(path) for path in self._imports().values())
+
     def _write_registry(self, value):
         self.registry_path.parent.mkdir(parents=True, exist_ok=True)
         if is_link(self.registry_path):
@@ -939,9 +943,11 @@ class ResultsStore:
                     if step["workflow"] == "dnp-call" and step["status"] == "succeeded":
                         verify_dnp_tables(context["parameters"], step.get("artifacts"), step["id"], sealed=sealed)
 
-    def _integrity_warnings(self, context, status):
+    def _integrity_warnings(self, context, status, *, zip_digests=None):
         run = context["run"]
-        sealed, failure = check_receipt(self.receipts, run, context["metadata"])
+        sealed, failure = check_receipt(self.receipts, run, context["metadata"], verified=zip_digests)
+        if not sealed and zip_digests is not None:
+            return []  # Preserve historical exports without independent receipts.
         if not failure:
             try:
                 self._check_dnp_bindings(context)
@@ -1006,6 +1012,8 @@ class ResultsStore:
                                 matches = False
                             if not matches:
                                 warnings.append(error(relative, step_id))
+                            elif zip_digests is not None:
+                                zip_digests[relative] = digest
                 for item in value.values():
                     if isinstance(item, (list, dict)):
                         verify(item, prefix, step_id)
@@ -1266,14 +1274,26 @@ class ResultsStore:
                 f"The count table {path.name} has changed since the experiment was verified."
             ), self.language))
 
-    def export_paths(self, run_id) -> list[tuple[Path, str]]:
-        """Validate the in-scope files for one export using a single inventory."""
+    def export_paths(self, run_id, *, digests=None) -> list[tuple[Path, str]]:
+        """Validate one export and optionally retain verified output hashes for ZIP readback."""
         context = self._context(run_id)
         expected = {"run.json"}
         metadata = context["metadata"]
-        if metadata.get("result_receipt") == 1 and metadata.get("status") == "succeeded":
-            expected.add("output/workflow/workflow-state.json" if metadata["workflow"] in WORKFLOW_STEPS
-                         else "work/scientific-validation.json")
+        if metadata.get("status") == "succeeded":
+            # Use the recorded terminal outcome even when a damaged inventory
+            # makes the observed status unreadable. Partial runs remain recoverable.
+            if digests is None:
+                digests = {}
+            if self._integrity_warnings(context, "succeeded", zip_digests=digests):
+                raise ValidationError(translation((
+                    "Impossibile verificare tutti i risultati. Lo ZIP non è stato salvato. "
+                    "Ripristina l’esperimento con la sua ricevuta o salva i file leggibili singolarmente.",
+                    "Could not verify all results. The ZIP was not saved. "
+                    "Restore the experiment with its receipt or save readable files individually.",
+                ), self.language))
+            if metadata.get("result_receipt") == 1:
+                expected.add("output/workflow/workflow-state.json" if metadata["workflow"] in WORKFLOW_STEPS
+                             else "work/scientific-validation.json")
         index = index_artifacts(context, expected_outputs=expected)
         files = self._file_descriptors(run_id, context, artifact_index=index, exporting=True)
         if expected.difference(item["relative_path"] for item in files):

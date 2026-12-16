@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import base64
 import binascii
+import hashlib
 import io
 import json
 import logging
@@ -170,18 +171,33 @@ class DesktopApplication:
         if destination.is_relative_to(store._run(run_id)):
             raise ValidationError("Save the archive outside the original experiment folder." if english else
                                   "Salva l’archivio fuori dalla cartella dell’esperimento originale.")
-        paths = store.export_paths(run_id)
+        digests = {}
+        paths = store.export_paths(run_id, digests=digests)
         expected = [(relative, path.stat().st_size) for path, relative in paths]
+        # Supplement the recorded scientific digests with snapshots of logs,
+        # metadata and historical files that have no independent receipt.
+        for path, relative in paths:
+            if relative not in digests:
+                with path.open("rb") as source:
+                    digests[relative] = hashlib.file_digest(source, "sha256").hexdigest()
         with _selected_export(self.service, params, destination, english) as temporary:
             with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
                 for path, relative in paths:
                     archive.write(path, relative)
-            # Check the completed central directory against the in-scope
-            # inventory before publishing the temporary file.
-            with zipfile.ZipFile(temporary) as saved:
-                if [(entry.filename, entry.file_size) for entry in saved.infolist()] != expected:
-                    raise ValidationError("Incomplete results ZIP. Check the original files and try again." if english else
-                                          "ZIP dei risultati incompleto. Controlla i file originali e riprova.")
+            # Read back the actual bytes. Names, sizes and even a valid CRC
+            # can all agree when a different file was written to the archive.
+            invalid = ("Incomplete or altered results ZIP. Check the original files and try again." if english else
+                       "ZIP dei risultati incompleto o alterato. Controlla i file originali e riprova.")
+            try:
+                with zipfile.ZipFile(temporary) as saved:
+                    if [(entry.filename, entry.file_size) for entry in saved.infolist()] != expected:
+                        raise ValidationError(invalid)
+                    for entry in saved.infolist():
+                        with saved.open(entry) as stream:
+                            if hashlib.file_digest(stream, "sha256").hexdigest() != digests[entry.filename]:
+                                raise ValidationError(invalid)
+            except zipfile.BadZipFile as exc:
+                raise ValidationError(invalid) from exc
         return {"path": str(destination), "files": len(paths)}
 
     def report_cases(self, params):
@@ -325,9 +341,10 @@ class DesktopApplication:
         if params and set(params) - {"run_token"} != {"run_id"}:
             raise ValidationError("Invalid diagnostics request." if english else
                                   "Richiesta diagnostica non valida.")
-        run_dir = None
+        run_dir = store = None
         if "run_id" in params:
-            run_dir = _selected_store(self.service, params)._run(params["run_id"])
+            store = _selected_store(self.service, params)
+            run_dir = store._run(params["run_id"])
         destination = self.host.save_file(
             "Save diagnostics · logs and environment information" if english else
             "Salva la diagnostica · log e informazioni sull’ambiente",
@@ -347,8 +364,13 @@ class DesktopApplication:
         except Exception as exc:
             resources = {"status": "unavailable", "error": str(exc)}
         if run_dir is not None and "run_token" in params:
-            _selected_store(self.service, params)
-        return write_bundle(Path(destination), layout, resources=resources, run_dir=run_dir)
+            store = _selected_store(self.service, params)
+        if store is not None:
+            roots = store.registered_roots()
+        else:
+            roots = self.service.diagnostic_roots() if hasattr(self.service, "diagnostic_roots") else frozenset()
+        return write_bundle(Path(destination), layout, resources=resources, run_dir=run_dir,
+                            registered_roots=roots)
 
     @staticmethod
     def _local_file(value, label):

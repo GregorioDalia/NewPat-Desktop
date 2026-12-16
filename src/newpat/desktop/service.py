@@ -84,10 +84,17 @@ class GuiService:
     def layout(self) -> ProjectLayout:
         return self.preferences_store.load().effective_layout(self.base_layout, reading_archive=True)
 
+    def _registry_path(self) -> Path:
+        return self.preferences_store.path.with_name("gui-imports.json")
+
+    def diagnostic_roots(self) -> frozenset[Path]:
+        """Read the registry even when settings prevent opening the archive."""
+        from newpat.desktop.results import ResultsStore
+        return ResultsStore(self.base_layout.runs_dir, registry_path=self._registry_path()).registered_roots()
+
     def _results(self, run_id=None, run_token=None):
         layout = self.layout
-        key = (layout.runs_dir, self.ui_get()["language"],
-               self.preferences_store.path.with_name("gui-imports.json"), layout.data_dir)
+        key = (layout.runs_dir, self.ui_get()["language"], self._registry_path(), layout.data_dir)
         from newpat.desktop.results import ResultsStore
         with self._lock:
             if key != self._results_key:

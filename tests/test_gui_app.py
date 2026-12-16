@@ -45,7 +45,7 @@ def app(tmp_path):
             if (run_id, file_id) != ("run", "file"):
                 raise ValueError("Unknown file")
             return tmp_path / "run" / "original.tsv"
-        def export_paths(self, run_id):
+        def export_paths(self, run_id, *, digests=None):
             return [(self.file_path(run_id, "file"), "output/original.tsv")]
     service = SimpleNamespace(_results=lambda: Store(), release_handoff=Mock(), jobs=SimpleNamespace(close_if_idle=Mock(return_value=()), stop_accepting=Mock()),
                               call=lambda *_: {"active": False, "jobs": []})
