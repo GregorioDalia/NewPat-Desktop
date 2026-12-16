@@ -93,9 +93,9 @@ Se riusi conteggi importati, verifica in **Riepilogo** quale pannello verrà app
 
 ### Contaminazione da tabelle e interpretazione del CPI
 
-Per **Contaminazione**, scegli il pannello dei siti e controlla che ogni tabella riporti le coordinate, gli alleli `REF` e `ALT` e i conteggi `N_REF`, `N_ALT` e `N_Other`. Se manca una colonna, NewPat indica il file e la colonna da recuperare. Usa la tabella completa prodotta dal programma di calling. Il pannello serve a selezionare i siti.
+Per **Contaminazione**, scegli il pannello dei siti e controlla che ogni tabella riporti le coordinate, gli alleli `REF` e `ALT` e i conteggi `N_REF`, `N_ALT` e `N_Other`. Se manca una colonna, NewPat indica il file e la colonna da recuperare. Usa la tabella completa prodotta dal programma di calling. Il pannello serve a selezionare i siti. Nel **Riepilogo**, verifica il piano e controlla i campioni indicati sotto ciascun passaggio di Contaminazione. Da sola, l’analisi considera tutti i campioni selezionati per quel marcatore. Con il CPI prenatale considera i presunti padri, con il postnatale i membri dei trii. Un campione condiviso viene considerato una sola volta per marcatore.
 
-Per il **CPI prenatale** e il **CPI postnatale**, l’intervallo inconclusivo del log₁₀(CPI) comprende per impostazione predefinita entrambi gli estremi, −4 e +4. In **Parametri** puoi attivare separatamente **Esclusione sul limite inferiore** e **Attribuzione sul limite superiore**. La prima opzione vale se il valore coincide con un limite inferiore negativo, la seconda se coincide con un limite superiore positivo. Con la sola prima opzione e i limiti predefiniti, −4 dà esclusione e +4 resta inconclusivo. Il CPI calcolato rimane invariato. NewPat confronta il valore e i limiti prima dell’arrotondamento per la visualizzazione. Due numeri che sullo schermo sembrano uguali possono quindi trovarsi da parti diverse del limite.
+Per il **CPI prenatale** e il **CPI postnatale**, l’intervallo inconclusivo del log₁₀(CPI) comprende per impostazione predefinita entrambi gli estremi, −4 e +4. In **Parametri** puoi attivare separatamente **Esclusione sul limite inferiore** e **Attribuzione sul limite superiore**. La prima opzione vale se il valore coincide con un limite inferiore negativo, la seconda se coincide con un limite superiore positivo. Con la sola prima opzione e i limiti predefiniti, −4 dà esclusione e +4 resta inconclusivo. Il CPI calcolato rimane invariato. NewPat confronta il valore e i limiti prima dell’arrotondamento per la visualizzazione. Due numeri che sullo schermo sembrano uguali possono quindi trovarsi da parti diverse del limite. Nel piano verificato trovi anche la soglia superiore del log₁₀(CPI) per il passaggio prenatale.
 
 ### Esplorare e condividere il grafico del CPI prenatale
 
@@ -152,7 +152,7 @@ Se il salvataggio fallisce, mantieni aperta la finestra del report. I risultati 
 
 Dopo la verifica del piano controlla in **Riepilogo** la cartella dei risultati. Se la cartella dei dati o dei risultati cambia, anche da un’altra finestra, ripeti la verifica prima di avviare l’esperimento.
 
-Per un backup conserva la cartella completa dell’esperimento, la cartella dati dell’installazione e i file originali. Per le nuove analisi la cartella dati contiene la ricevuta di integrità, separata dai risultati. Lo ZIP esportato da solo non consente di ripristinare questa verifica. [Dettagli sul backup](RUNS.md#back-up-and-reopen-an-experiment)
+Per un backup conserva la cartella completa dell’esperimento, la cartella dati dell’installazione e i file originali. Per le nuove analisi la cartella dati contiene la ricevuta di integrità, separata dai risultati. Lo ZIP esportato da solo non consente di ripristinare questa verifica. [Dettagli sul backup](RUNS.md#back-up-and-reopen-an-experiment) Per un esperimento completato con ricevuta, se la verifica dei risultati fallisce NewPat conserva lo ZIP precedente. Puoi salvare i singoli file ancora leggibili. Salva la diagnostica fuori dalle cartelle degli esperimenti, compresi quelli importati.
 
 | Cosa vedi | Come procedere |
 | --- | --- |

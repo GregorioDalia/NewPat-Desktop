@@ -151,7 +151,7 @@ The other-base filter uses `N_Other / (N_REF + N_ALT + N_Other)`. The per-site e
 & $newpat contamination --input ".\sample-counts.txt" --panel ".\dnp-panel.txt"
 ```
 
-In each SNP or DNP branch, NewPat uses the selected families to decide which samples to analyze for contamination. Prenatal CPI selects the alleged father. Postnatal CPI selects the mother, alleged father and child. When families share a sample, NewPat estimates it once and displays it under each applicable role in the desktop results and PDF. With Contamination alone, NewPat analyzes all selected samples. The resulting per-sample tables are retained in the archive.
+In each SNP or DNP branch, NewPat uses the selected families to decide which samples to analyze for contamination. Prenatal CPI selects the alleged father. Postnatal CPI selects the mother, alleged father and child. When families share a sample, NewPat estimates it once and displays it under each applicable role in the desktop results and PDF. With Contamination alone, NewPat analyzes all selected samples. The resulting per-sample tables are retained in the archive. In readable individual tables, `Sample` identifies the analyzed sample. An input column with the same name, including a different capitalization, keeps its canonical values under an `Input_` prefix and a numeric suffix if needed.
 
 New CPI analyses check that each calling panel supplying a selected family contains only autosomal markers (chromosomes 1–22). This also applies to optional prenatal cutoff lists and postnatal marker lists. The error identifies the file, row and locus before calling starts. When using previously computed count tables, CPI records excluded non-autosomal coordinates in its scientific output.
 

@@ -32,7 +32,7 @@ The two prenatal selections overlap. The trio has three contributing sites, each
 
 If changing **Input files** would remove samples or settings, NewPat asks for confirmation. Cancel to keep the draft, or use mixed inputs to retain both types of files. Choosing a pileup in the file type list leaves the analysis unchanged until you add a new file. Adding an SNP pileup enables SNP calling. If DNP calling is already selected for BAM or CRAM samples, both callers remain selected. Removing the last pileup keeps that choice for the remaining alignments. Select **DNP only** to return to DNP calling alone.
 
-For **Contamination** from imported counts, select the matching panel and check each [count table](INPUT_VALIDATION.md#file-requirements). Each file must contain `REF` and `ALT`, even when the panel lists both alleles. If NewPat reports a missing column, select a complete table from the original caller.
+For **Contamination** from imported counts, select the matching panel and check each [count table](INPUT_VALIDATION.md#file-requirements). Each file must contain `REF` and `ALT`, even when the panel lists both alleles. If NewPat reports a missing column, select a complete table from the original caller. In **Review**, verify the plan and check the sample list under each Contamination step. With Contamination alone, NewPat includes all samples selected for that marker. Prenatal CPI selects the alleged fathers. Postnatal CPI selects the members of each trio. Shared samples appear once per marker.
 
 Switching from tables to mixed inputs and back keeps the prenatal CPI panels, their order and the names you chose. It also keeps a postnatal panel selected with **Browse**. In **Review**, check the files listed for each family and marker before starting.
 
@@ -102,7 +102,7 @@ Named profiles have a **Profile** label to distinguish them from **General prefe
 
 A profile stores the values for every module, even if you have switched it off. Complete or reset any unfinished fields before saving a profile. Only active modules contribute to the analysis plan.
 
-In prenatal CPI and fetal sex, a blank minimum read count stays blank in a profile. If both fetal read filters are blank, the verified plan uses a minimum of two reads. Setting only a percentage applies only that percentage. Check both filters in **Review** after verifying the plan. A previously saved count of two remains explicit until you clear it and save the profile again.
+In prenatal CPI and fetal sex, a blank minimum read count stays blank in a profile. If both fetal read filters are blank, the verified plan uses a minimum of two reads. Setting only a percentage applies only that percentage. Check both filters in **Review** after verifying the plan. A previously saved count of two remains explicit until you clear it and save the profile again. For prenatal CPI, also check the upper log₁₀(CPI) limit in the verified step.
 
 ## Choose a reference genome
 
@@ -190,7 +190,7 @@ If the CPI summary is missing or differs from its archived SHA-256 digest, the c
 
 ### Result integrity on reopening and export
 
-For new experiments completed by the desktop or CLI, NewPat keeps a receipt in the installation’s data directory. It links the experiment identity and parameters to the engine inventory, which contains SHA-256 digests of the scientific outputs. NewPat checks the recorded output bytes on reopening, when preparing a report and before saving the PDF.
+For new experiments completed by the desktop or CLI, NewPat keeps a receipt in the installation’s data directory. It links the experiment identity and parameters to the engine inventory, which contains SHA-256 digests of the scientific outputs. NewPat checks the recorded output bytes on reopening, when preparing a report and before saving the PDF. For a completed experiment with a receipt, NewPat also checks the results before publishing a ZIP. If verification fails, any existing ZIP is preserved. You can still save readable originals individually.
 
 If verification fails, check the warning and the file it identifies. Original files that are still readable remain accessible. **Export PDF report**, **Review loci and continue** and **New analysis from calling tables** are unavailable while the archive has an integrity warning. Reopen the verified original with its data directory or rerun the analysis from the inputs. [What to back up](RUNS.md#back-up-and-reopen-an-experiment)
 
@@ -234,19 +234,19 @@ When you open an alignment from a result, NewPat checks the recorded sample and 
 
 For a plain FASTA or indexed annotation, place its matching index alongside the file or select it explicitly. The BGZF reference picker verifies or prepares the required index pair. NewPat reads small BAM tracks in full. For larger BAMs and all CRAMs, the installed runtime scans the coordinate-sorted alignment and builds a private, whole-file CSI or CRAI for this viewer session. Preparation can take time on large files. The same index can be reused for navigation and report figures while its source identity matches. You can open the reference on its own; add an alignment track to view sample reads. A reported contig length mismatch calls for checking which reference assembly was used for alignment.
 
-Select a chromosome from the list of names in the loaded reference. If both `1` and `chr1` are present, each opens its own sequence and alignments. Enter a locus in the form `chromosome:start-end`, then choose **Go to region**. For example, `1:100000-101000` describes the interval only if the reference uses `1` as a contig name. Coverage depends on your sample. Select `X` by name when the reference labels it `X`.
+Select a chromosome from the list of names in the loaded reference. If both `1` and `chr1` are present, each opens its own sequence and alignments. Enter a locus in the form `chromosome:start-end`, then choose **Go to region**. For example, `1:100000-101000` describes the interval only if the reference uses `1` as a contig name. Coverage depends on your sample. Select `X` by name when the reference labels it `X`. While a region loads, you can type the next interval. Press Enter to search or Esc to restore the current coordinates.
 
 The whole-genome overview shows the chromosomes. Use **Zoom in** on a covered region to see individual reads. The previous-region and overview controls return to an earlier view or the whole genome. Saving the IGV session records the local file configuration and view. IGV reads large local inputs by range.
 
 ## Settings and diagnostics
 
-**Preferences** covers language, reduced motion, folders, scientific defaults and resource settings. The catalog explains scientific parameters, constants and formulas. **Environment and help** provides checks and diagnostic export, even when an experiment fails before producing results. To locate a run, use its open-folder action.
+**Preferences** covers language, reduced motion, folders, scientific defaults and resource settings. The catalog explains scientific parameters, constants and formulas. **Environment and help** provides checks and diagnostic export, even when an experiment fails before producing results. To locate a run, use its open-folder action. Save diagnostics outside all experiment folders, including those you imported from another location.
 
 Select **Check environment** to run a fresh check. The previous result clears while the check runs. If the check fails, NewPat shows guidance in the selected language and retains the technical details. After changing the virtual machine settings, run the check again.
 
 **Check for updates** checks the selected channel separately. A newer release may lack a package for your system or installation method. NewPat then looks for another compatible release newer than your installed version. If none is available, it reports that the channel has no compatible update.
 
-You can check for new versions while analyses run. Wait for all analyses to finish, including queued jobs, before downloading or installing a package. During download, verification and installation, NewPat blocks new analyses. If the update stops before the installer starts, you can retry it or return to your experiment. A verified package waiting for your confirmation does not block analyses.
+You can check for new versions while analyses run. Wait for all analyses to finish, including queued jobs, before downloading or installing a package. During download, verification and installation, NewPat blocks new analyses. If the update stops before the installer starts, you can retry it or return to your experiment. A verified package waiting for your confirmation does not block analyses. If the client closes while an analysis is starting, wait for the runtime check to finish. See [run recovery](RUNS.md) to check or stop a pending calculation.
 
 On Ubuntu, if guided installation is unavailable, the update panel displays a command you can copy. Wait for every analysis to end and close all NewPat windows before running it.
 

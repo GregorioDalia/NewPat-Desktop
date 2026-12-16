@@ -111,7 +111,7 @@ The managed-file inventory distinguishes distributed components from user files.
 
 ## Maintenance and removal
 
-**Environment and help → Installation and storage** displays owned resources and their sizes. Active resources and the most recent prior environment are protected. For the guided setup, the following PowerShell commands locate the installed launcher and display the inventory:
+**Environment and help → Installation and storage** displays owned resources and their sizes. Active resources and the most recent prior environment are protected. For a ZIP installation, maintenance also protects the archives and environment of a pending update. Complete the update from the local shortcut before repairing or restoring the installation. If an old terminal refers to a previous version, reopen maintenance from the active version. For the guided setup, the following PowerShell commands locate the installed launcher and display the inventory:
 
 ```powershell
 $appDir = (Get-ItemProperty -LiteralPath 'HKCU:\Software\NewPat\desktop' -Name app_dir).app_dir
