@@ -1685,6 +1685,18 @@ async function downloadUpdate(){
   }
  }finally{refreshAfterUpdate()}
 }
+async function installUpdate(offer_id){
+ try{return await rpc('updates.install',{offer_id,confirmed:true})}
+ catch(error){
+  // The worker may already be waiting even if the local reply was lost.
+  // Read its acknowledgement without starting a second installer.
+  if(!error.code||error.code==='handoff_pending'){
+   const pending=await rpc('updates.handoff_status',{offer_id}).catch(()=>null);
+   if(pending?.close_required===true)return pending;
+  }
+  throw error;
+ }
+}
 async function handoffUpdate(reveal,offerId){
  const update=state.update;
  if(!update?.downloaded||update.status!=='verified'||(offerId&&offerId!==update.offer_id))return;
@@ -1705,7 +1717,7 @@ async function handoffUpdate(reveal,offerId){
  let result;
  try{
   result=reveal?await rpc('updates.reveal',{offer_id:update.offer_id}):
-                await rpc('updates.install',{offer_id:update.offer_id,confirmed:true});
+                await installUpdate(update.offer_id);
  }catch(error){
   if(await expireUpdate(update,error)){refreshAfterUpdate();return}
   if(error.code==='update_package'||error.code==='update_download_first'){

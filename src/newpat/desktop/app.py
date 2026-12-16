@@ -390,10 +390,14 @@ class DesktopApplication:
                      "app.close": self._request_close}
         if method in callbacks:
             return callbacks[method](params)
-        if sys.platform == "win32" and method in ("updates.install", "installation.maintain"):
+        if sys.platform == "win32" and method in ("updates.install", "installation.maintain", "updates.handoff_status"):
             # Both Windows workers wait for the same PID and exit code. Never
             # let one close authorize two workers, even after a declined close.
             with self._handoff_lock:
+                if method == "updates.handoff_status":
+                    if self._windows_handoff != "ready":
+                        return {"close_required": False}
+                    return self.service.call(method, params)
                 if self._windows_handoff is not None:
                     raise DesktopMessageError("handoff_pending", "Chiudi e riapri NewPat prima di riprovare.")
                 result = self.service.call(method, params)

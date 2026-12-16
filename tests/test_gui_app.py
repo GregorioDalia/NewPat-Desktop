@@ -193,6 +193,8 @@ def test_handoff_requires_acknowledgement_and_completed_windows_close(
     app.service.jobs.close_if_idle.side_effect = lambda: ("one",) if active else ()
 
     def service_call(method, params=None):
+        if method == "updates.handoff_status":
+            return {"close_required": operation == "updates.install"}
         assert method == operation and params == {"confirmed": True}
         if scenario == "not_started":
             return {"status": "not_started", "close_required": False}
@@ -201,6 +203,9 @@ def test_handoff_requires_acknowledgement_and_completed_windows_close(
     def window(url, on_close, **kwargs):
         nonlocal active
         result = app.call(operation, {"confirmed": True})
+        if scenario != "linux":
+            recovered = app.call("updates.handoff_status", {"offer_id": "test"})
+            assert recovered["close_required"] == (operation == "updates.install" and scenario != "not_started")
         if scenario == "post_failed":
             app.host.request_close = lambda: False
             with pytest.raises(ValidationError):
@@ -214,6 +219,8 @@ def test_handoff_requires_acknowledgement_and_completed_windows_close(
                 app.call(operation, {"confirmed": True})
         if scenario != "no_callback":
             assert on_close()
+        if scenario not in ("linux", "ordinary_close"):
+            assert not app.call("updates.handoff_status", {"offer_id": "test"})["close_required"]
         return 1 if scenario == "window_failed" else 0
 
     app.host.run_window = window

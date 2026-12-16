@@ -514,6 +514,9 @@ class GuiServiceTests(GuiFixture):
         def request(token):
             return service.call("updates.install", {"offer_id": token, "confirmed": True})
 
+        def close_required(token):
+            return service.call("updates.handoff_status", {"offer_id": token})["close_required"]
+
         with (patch.object(service, "_downloaded_update", return_value=(offer, self.root / "trial.deb")),
               patch("newpat.update_handoff.begin_update") as launch,
               ThreadPoolExecutor(max_workers=1) as pool):
@@ -529,12 +532,15 @@ class GuiServiceTests(GuiFixture):
             first = pool.submit(request, "first")
             try:
                 self.assertTrue(entered.wait(5))
+                self.assertFalse(close_required("first"))
                 with self.assertRaises(DesktopMessageError) as error:
                     request("first")
                 self.assertEqual(error.exception.code, "handoff_pending")
             finally:
                 release.set()
             self.assertTrue(first.result(timeout=5)["close_required"])
+            self.assertTrue(close_required("first"))
+            self.assertFalse(close_required("another"))
             # New offers cannot start another worker while this process is still alive.
             with self.assertRaises(DesktopMessageError) as error:
                 request("another")

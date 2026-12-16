@@ -491,3 +491,33 @@ def test_gui_update_blocks_demo_until_launch_refused(page, upgrade_session, monk
     button("start-analysis").wait_for()
     assert button("start-analysis").is_enabled()
     assert service.jobs.list() == []
+
+
+@pytest.mark.parametrize("channel,version,count", [("stable", "1.1.0", 300)])
+@pytest.mark.parametrize("platform", ["windows-zip-x86_64", "windows-bootstrap-x86_64"])
+@pytest.mark.parametrize("language", ["en"])
+def test_gui_lost_install_reply_recovers_windows_close(page, upgrade_session, monkeypatch):
+    from newpat.desktop import app as desktop
+
+    monkeypatch.setattr(desktop, "sys", SimpleNamespace(platform="win32"))
+    launch = Mock(return_value=True)
+    monkeypatch.setattr("newpat.update_handoff.begin_update", launch)
+    close = Mock(return_value=True)
+    monkeypatch.setattr(DesktopApplication, "_request_close", close)
+
+    def lose_reply(route):
+        if route.request.method == "POST" and route.request.post_data_json["method"] == "updates.install":
+            assert route.fetch().json()["result"]["status"] == "handoff_started"
+            route.abort("connectionreset")
+        else:
+            route.fallback()
+
+    page.route("**/api", lose_reply)
+    for action in ("check-updates", "download-update", "install-update"):
+        page.locator(f'[data-action="{action}"]').first.click()
+    with page.expect_response(lambda r: r.request.method == "POST" and
+                               r.request.post_data_json["method"] == "app.close"):
+        page.locator('[data-action="confirm-install-update"]').click()
+    assert page.evaluate("NewPatApp.state.update.status") == "handoff_started"
+    launch.assert_called_once()
+    close.assert_called_once_with({})

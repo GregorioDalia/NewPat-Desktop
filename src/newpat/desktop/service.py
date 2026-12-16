@@ -107,6 +107,7 @@ class GuiService:
             "installation.maintain": self.installation_maintain,
             "updates.check": self.updates_check, "updates.download": self.updates_download,
             "updates.install": self.updates_install, "updates.reveal": self.updates_reveal,
+            "updates.handoff_status": self.updates_handoff_status,
         }
         if method in handlers:
             return handlers[method](**params)
@@ -993,12 +994,19 @@ class GuiService:
                 raise self._revoke_download(offer_id, downloaded) from exc
             if started:
                 with self._lock:
-                    self._handoff_pending = lease.pop_all()
+                    self._handoff_pending = (offer_id, lease.pop_all())
             return {"status": "handoff_started" if started else "not_started", "close_required": bool(started)}
+
+    def updates_handoff_status(self, offer_id: str) -> dict:
+        """Permit close only for the exact offer whose worker acknowledged launch."""
+        with self._lock:
+            pending = self._handoff_pending
+            return {"close_required": pending is not None and pending[0] == offer_id}
 
     def release_handoff(self):
         """Keep other clients out until this window has actually closed."""
         with self._lock:
-            lease, self._handoff_pending = self._handoff_pending, None
-        if lease:
+            pending, self._handoff_pending = self._handoff_pending, None
+        if pending:
+            _, lease = pending
             lease.close()
