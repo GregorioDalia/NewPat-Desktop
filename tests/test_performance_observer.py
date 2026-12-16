@@ -333,7 +333,8 @@ class RunnerObserverTests(unittest.TestCase):
             self.runner, "_stop_container", side_effect=lambda _: events.append("remove") or {"status": "removed"},
         ):
             try:
-                with self.runner.record_run(run, workflow="dnp-call", inputs=[], parameters={},
+                mapping = [{"sample_id": "sample_0001", "container_path": "/inputs/sample_0001.bam"}]
+                with self.runner.record_run(run, workflow="dnp-call", inputs=[], parameters={"sample_mapping": mapping},
                                              bundled_workflow="dnp-call"):
                     self.runner.run(["python3", "engine"])
                     if not self.runner.dry_run:
