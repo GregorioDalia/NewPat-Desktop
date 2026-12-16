@@ -122,12 +122,20 @@
       return (v / scale - min / scale) / (max / scale - min / scale);
     }};
   }
-  function tick(number, language) {
+  function tick(number, language, digits = 5) {
     if (number === 0) return '0';
     const size = Math.abs(number);
     return new Intl.NumberFormat(language, {
-      maximumSignificantDigits: 5, notation: size && (size < 0.001 || size >= 1000000) ? 'scientific' : 'standard',
+      maximumSignificantDigits: digits, notation: size && (size < 0.001 || size >= 1000000) ? 'scientific' : 'standard',
     }).format(number);
+  }
+  function axisLabels({min, max}, language) {
+    if (min === max) return [tick(min, language)];
+    // Up to 17 significant digits distinguish adjacent finite binary64 values.
+    for (let digits = 5; ; digits++) {
+      const labels = [tick(min, language, digits), tick(max, language, digits)];
+      if (labels[0] !== labels[1] || digits === 17) return labels;
+    }
   }
   function figure(parts, caption, keepTogether = true) {
     if (caption) parts.push(cell(caption, {fontSize: 9.5, color: muted, margin: [0, 4, 0, 0]}));
@@ -150,7 +158,11 @@
       return figure(out, chart.caption, points.length <= 12);
     }
     if (chart.kind !== 'line' && chart.kind !== 'scatter') return null;
-    const width = 391, height = 102, x = axis(points.map(p => p.x)), y = axis(points.map(p => p.y));
+    const x = axis(points.map(p => p.x)), y = axis(points.map(p => p.y));
+    const [xmin, xmax] = axisLabels(x, language), [ymin, ymax] = axisLabels(y, language);
+    const yLabels = y.min === y.max ? ['', ymin, ''] : [ymax, '', ymin];
+    const labelWidth = Math.max(60, ...yLabels.map(label => label.length * 5 + 6));
+    const width = Math.min(391, 490 - labelWidth), height = 102;
     const xy = points.map(p => ({x: 1 + width * x.position(p.x), y: 2 + height * (1 - y.position(p.y))}));
     const shapes = [2, 2 + height / 2, 2 + height].map(at => ({
       type: 'line', x1: 0, y1: at, x2: width + 2, y2: at, lineWidth: 0.5, lineColor: line,
@@ -165,15 +177,13 @@
     if (median) {
       shapes.push({type: 'ellipse', x: median.x, y: median.y, r1: 4.5, r2: 4.5, lineWidth: 1.5, lineColor: accent});
     }
-    const yLabels = y.min === y.max ? ['', tick(y.min, language), ''] :
-      [tick(y.max, language), '', tick(y.min, language)];
     out.push(
       {text: plain(chart.y_label), fontSize: 9.5, color: muted, margin: [0, 0, 0, 5]},
-      {columns: [{width: 60, stack: yLabels.map((label, i) => ({text: label || ' ', fontSize: 8.5,
+      {columns: [{width: labelWidth, stack: yLabels.map((label, i) => ({text: label || ' ', fontSize: 8.5,
         margin: [0, 0, 4, i < yLabels.length - 1 ? height / 2 - 10 : 0], alignment: 'right'}))},
         {width: width + 2, stack: [{canvas: shapes}, x.min === x.max ?
-          {text: tick(x.min, language), alignment: 'center', fontSize: 8.5} :
-          {columns: [{text: tick(x.min, language)}, {text: tick(x.max, language), alignment: 'right'}], fontSize: 8.5},
+          {text: xmin, alignment: 'center', fontSize: 8.5} :
+          {columns: [{text: xmin}, {text: xmax, alignment: 'right'}], fontSize: 8.5},
         {text: plain(chart.x_label), alignment: 'center', fontSize: 9.5, color: muted, margin: [0, 3, 0, 0]}]}]},
     );
     return figure(out, chart.caption);

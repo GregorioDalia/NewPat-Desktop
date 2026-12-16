@@ -452,6 +452,22 @@ def verify_archive_pages(page, probe, service, methods, check):
           "Returning from the result keeps the query, marker and matching old experiment")
 
 
+def verify_narrow_report_axes(page, check):
+    if not shutil.which("pdftotext"):
+        return
+    for language, decimal in (("en", "."), ("it", ",")):
+        charts = [{"title": "CPI", "kind": "line", "x_label": "X", "y_label": "Y",
+                   "points": [{"x": i, "y": sign * value} for i, value in enumerate((3.99998, 4, 4.00002))]}
+                  for sign in (-1, 1)]
+        model = dict(language=language, module="CPI", run_id="run", run_name="Example",
+                     notes=[], metrics=[], charts=charts)
+        encoded = page.evaluate("model => NewPatReports.render(model, 'detailed')", model)
+        text = subprocess.check_output(["pdftotext", "-", "-"], input=base64.b64decode(encoded)).decode()
+        check(all(value.replace(".", decimal) in text.split()
+                  for value in ("-4.00002", "-3.99998", "3.99998", "4.00002")),
+              f"Detailed PDF distinguishes both ends of a narrow range at each CPI limit in {language}")
+
+
 def verify_long_report_identifiers(page, model, check):
     model["run_name"] = "E" * 600
     model["subject"] = "F" * 600
@@ -558,6 +574,7 @@ def verify_result_reports(page, picker, directory, evidence, check):
                   f"The {kind} PDF has the required page count")
         evidence["report_exports"].append(record)
     picker.report_path = None
+    verify_narrow_report_axes(page, check)
     verify_long_report_identifiers(page, prepared.value.json()["result"]["results"][0], check)
     return source
 
