@@ -136,6 +136,25 @@ def _check_cpi_summary_settings(row: dict, request: dict, settings: dict, path: 
             raise PlanExecutionError("execution.output", f"{path.name}: row {number}, {column} differs from the request.")
 
 
+def _cpi_scales_agree(raw: float, log_value: float) -> bool:
+    """Check R's exported 10^log_value without recomputing a potentially overflowing power."""
+    if not math.isfinite(log_value) or math.isnan(raw) or raw < 0:
+        return False
+    # Both columns can be rounded to 15 significant digits by write.table.
+    # This allowance is for serialization only, never for a decision threshold.
+    margin = max(2e-14, 5e-14 * abs(log_value))
+    if raw == 0:
+        return log_value <= math.log10(math.ulp(0.0)) - math.log10(2) + margin
+    if raw == math.inf:
+        return log_value >= math.log10(sys.float_info.max) - margin
+    difference = log_value - math.log10(raw)
+    if raw < sys.float_info.min:
+        # A subnormal product can round half a step either side of raw.
+        half_step = (math.ulp(raw) / raw) / 2
+        return math.log10(1 - half_step) - margin <= difference <= math.log10(1 + half_step) + margin
+    return abs(difference) <= margin
+
+
 def _verify_postnatal_sites(path: Path, summary: dict, counts: dict) -> None:
     """Reconcile the one trio estimate against its selected, eligible site rows."""
     columns = {"Status", "Genotype_combination", "Paternity_status", "Paternity_Index", "Mismatch",
@@ -208,17 +227,7 @@ def _verify_postnatal_sites(path: Path, summary: dict, counts: dict) -> None:
         raise PlanExecutionError("execution.output", "Invalid postnatal trio CPI.") from exc
     if not math.isclose(published, log_cpi, abs_tol=tolerance, rel_tol=5e-14):
         raise PlanExecutionError("execution.output", "Postnatal log10(CPI) disagrees with the eligible site indices.")
-    # A raw product can overflow or underflow while the log sum remains usable.
-    if raw == 0:
-        consistent = published <= math.log10(math.ulp(0.0)) - math.log10(2) + tolerance
-    elif raw == math.inf:
-        consistent = published >= math.log10(sys.float_info.max) - tolerance
-    elif math.isfinite(raw) and raw > 0:
-        quantization = math.log10(1 + math.ulp(raw) / raw)
-        consistent = math.isclose(math.log10(raw), published, abs_tol=max(quantization, tolerance), rel_tol=5e-14)
-    else:
-        consistent = False
-    if not consistent:
+    if not _cpi_scales_agree(raw, published):
         raise PlanExecutionError("execution.output", "Postnatal CPI and log10(CPI) disagree.")
 
 
@@ -434,7 +443,7 @@ def _prenatal_curve_support(curve: Path, iterations: Path, hom_path: Path, summa
             raise PlanExecutionError("execution.output", f"{curve.name}: invalid CPI at row {number}.") from exc
         if (not math.isfinite(het_log) or not math.isclose(recorded_hom, hom_log, abs_tol=1e-10, rel_tol=1e-12)
                 or (not het and het_log != 0)
-                or (father and (math.isnan(raw) or raw < 0 or not math.isfinite(log_value)
+                or (father and (not _cpi_scales_agree(raw, log_value)
                                 or not math.isclose(log_value, het_log + recorded_hom, abs_tol=1e-10, rel_tol=1e-12)))
                 or (not father and (row["CPI"], row["log_CPI"]) != ("NA", "NA"))):
             raise PlanExecutionError("execution.output", f"{curve.name}: invalid CPI components at row {number}.")

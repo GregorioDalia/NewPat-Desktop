@@ -26,9 +26,9 @@ class ScientificOutputTests(unittest.TestCase):
                         "work_dir": str(self.root / "work"), "out_dir": str(self.output)}
 
     def settings(self, workflow):
-        from newpat_scientific.settings import defaults, describe_settings
+        from newpat_scientific.settings import normalize_settings, describe_settings
         (self.output / "scientific-settings.json").write_text(json.dumps({
-            "schema_version": 1, "workflow": workflow, "parameters": defaults(workflow),
+            "schema_version": 1, "workflow": workflow, "parameters": normalize_settings(workflow),
             "constants": describe_settings(workflow)["constants"]}))
 
     def snp(self, ratio, ref=1):
@@ -171,6 +171,49 @@ class ScientificOutputTests(unittest.TestCase):
                 (["NaN"], 0, "NA"), (["NA"], 0, "NA"), ([0.02], "Inf", "NA")]:
             with self.subTest(values=values, mean=mean, sd=sd), self.assertRaises(PlanExecutionError):
                 verify(values, mean, sd)
+
+    def test_prenatal_raw_cpi_must_agree_with_log_even_when_both_exports_match(self):
+        self.settings("cpi")
+        request = {"workflow": "cpi", "pairs": "M:F", "marker_type": "SNP", "cutoff_mode": "all",
+                   "work_dir": str(self.root / "work"), "out_dir": str(self.output)}
+        pair = "MotherM-FatherF_SNPs"
+        for name in ("plots", "curves"):
+            (self.output / name).mkdir()
+        for name in ("All_CPIplots.pdf", f"{pair}_CPIplot.pdf"):
+            (self.output / "plots" / name).write_bytes(b"%PDF-1.7")
+        (self.output / f"{pair}_HOM_child_sites.txt").write_text(
+            "chr\tpos\tPaternal_allele\tFather_genotype\tMismatch\tPaternity_Index\n")
+
+        def write_row(path, row):
+            with path.open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=row, delimiter="," if path.suffix == ".csv" else "\t")
+                writer.writeheader()
+                writer.writerow(row)
+
+        def verify(raw, log):
+            components = dict(N_sites_HET_child=1, N_sites_HOM_child=0, Matching_HET_child=1,
+                              Mismatching_HET_child=0, Matching_HOM_child=0, Mismatching_HOM_child=0,
+                              Log10_CPI_HET_child=log, Log10_CPI_HOM_child=0)
+            iteration = dict(Iteration=2, InfSites_mother=1, InfSites_father=1, Mismatch=0, NotMismatch=1,
+                             CPI=raw, log_CPI=log, **components)
+            write_row(self.output / f"{pair}_CPI_iterations.csv", iteration)
+            write_row(self.output / "curves" / f"{pair}_panel_1.tsv", dict(iteration, Cutoff="ALL", HET_with_frequency=1))
+            write_row(self.output / "Summary_FetalFraction_CPI.csv", dict(
+                Pair=pair, Marker_type="SNP", Include_homozygous_child="FALSE", Min_coverage="NA",
+                Max_other_fraction=0.1, Min_fetal_reads=2, Min_fetal_percent="NA", Error_constant=0.001,
+                N_sites_mother=1, N_sites_father=1, Median_fetal_fraction_raw=0.1, Median_fetal_fraction_percent=10,
+                Max_logCPI=log, Min_logCPI=log, Median_logCPI=log, Mean_logCPI=log, CPI_medianFF=log,
+                Log10_CPI_medianFF=log, **components))
+            return validate_standalone_outputs(request)
+
+        for raw, log in [("12589.2541179417", 4.1), (1, 0), ("Inf", 320), (0, -324),
+                         ("9.99988867182683e-321", -320), ("9.88131291682493e-324", -323)]:
+            with self.subTest(raw=raw, log=log):
+                self.assertEqual(verify(raw, log)["quality_warnings"], [])
+        for raw, log in [(2, 4.1), (0, 4.1), ("Inf", 4.1), ("NaN", 4.1), (-1, 4.1),
+                         (0, -323), ("4.94065645841247e-324", -323), ("Inf", 308)]:
+            with self.subTest(raw=raw, log=log), self.assertRaisesRegex(PlanExecutionError, "invalid CPI components"):
+                verify(raw, log)
 
     def test_cpin_summary_and_provenance_must_match_requested_settings(self):
         from newpat_scientific.settings import normalize_settings, describe_settings
