@@ -933,6 +933,17 @@ async function checkResultReads(app) {
     await tick();
     check(state.view === 'archive' && !state.run && !state.table && !state.overview && !state.files.length,
           'A stale table request closes the previous experiment instead of displaying a namesake');
+    const missing = {id:'imported-'+'a'.repeat(32), token:''};
+    await app.action('remove-run', missing);
+    check(dialog().includes('confirm-remove-run'), 'Offer to forget a missing import');
+    const beforeRefresh = requests.length;
+    env.fetch = async (url, options) => JSON.parse(options.body).method === 'runs.remove'
+      ? {ok:false, json:async () => ({error:{code:'archive_changed'}})}
+      : savedFetch(url, options);
+    await assert.rejects(app.action('confirm-remove-run', missing), {code:'archive_changed'});
+    await tick();
+    check(!dialog() && requests.slice(beforeRefresh).some(r => r.method === 'runs.list'),
+          'A returned import closes its stale dismissal dialog and refreshes the archive');
   } finally {env.fetch = savedFetch}
   Object.assign(handlers, prior);
   await app.navigate('home');

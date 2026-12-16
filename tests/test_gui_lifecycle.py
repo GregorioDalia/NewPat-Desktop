@@ -502,6 +502,35 @@ def test_missing_import_can_be_dismissed_without_touching_moved_data(recorded, t
     assert json.loads((moved / "run.json").read_bytes()) == metadata
 
 
+@pytest.mark.parametrize("restored_id", ["initial", "replacement"])
+def test_missing_import_dismissal_must_not_hide_a_returned_record(recorded, tmp_path, restored_id):
+    _, metadata, layout = recorded
+    external = tmp_path / "external"
+    original = {**metadata, "status": "succeeded", "run_id": "initial"}
+    write(external / "run.json", original)
+    preferences = PreferencesStore(tmp_path / "prefs.json")
+    service = GuiService(layout, preferences_store=preferences)
+    added = service.call("runs.import", {"path": str(external)})
+    identifier, = added["imported"]
+    moved = tmp_path / "moved"
+    external.rename(moved)
+    row, = service.call("runs.list", {"run_id": identifier})["runs"]
+    assert row["can_remove"] and not row.get("run_token")
+
+    if restored_id == "initial":
+        moved.rename(external)
+    else:
+        write(external / "run.json", {**original, "run_id": restored_id})
+    with pytest.raises(DesktopMessageError) as error:
+        service.call("runs.remove", {"run_id": identifier})
+    assert error.value.code == "archive_changed"
+    reopened = GuiService(layout, preferences_store=preferences)
+    current, = reopened.call("runs.list", {"run_id": identifier})["runs"]
+    assert current["status"] == "succeeded" and current["run_token"]
+    assert reopened.call("runs.remove", {"run_id": identifier, "run_token": current["run_token"]})["removed"]
+    assert json.loads((external / "run.json").read_bytes())["run_id"] == restored_id
+
+
 def test_two_desktop_windows_keep_both_dismissed_cards(recorded, tmp_path, monkeypatch):
     _, metadata, layout = recorded
     registry = tmp_path / "prefs/gui-imports.json"

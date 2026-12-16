@@ -120,8 +120,9 @@ function responseError(payload,fallback){
  const translated=resourceRangeError(payload?.code)||parameterError(payload?.code)||t(key);
  return Object.assign(new Error(translated!==key?translated:(payload?.message||fallback)),{code:payload?.code,localized:translated!==key});
 }
-function archiveChanged(params,version){
- if(version!==resultSession.version||!params.run_token)return;
+function archiveChanged(params,version,method){
+ if(version!==resultSession.version)return;
+ if(!params.run_token&&(method!=='runs.remove'||state.view!=='archive'||state.run))return;
  if(state.view==='archive'&&state.run&&state.run.run_token!==params.run_token)return;
  closeModal();
  resultSession.clearEntry();
@@ -137,7 +138,7 @@ async function rpc(method,params={}){
    body:JSON.stringify({id,method,params}),signal:controller.signal,credentials:'same-origin'});
   let message;
   try{message=await response.json()}catch{throw new Error(t('connectionError'))}
-  if(message.error?.code==='archive_changed')archiveChanged(params,version);
+  if(message.error?.code==='archive_changed')archiveChanged(params,version,method);
   if(message.error)throw responseError(message.error,t('operationError'));
   if(!response.ok)throw new Error(t('connectionError'));
   return message.result??message;
@@ -516,8 +517,7 @@ function requestArchivePage(page,debounce=false){
 const runSampleCount=run=>run.sample_count??run.samples?.length??0;
 function runRowActions(run){
  const data={id:run.id,token:run.run_token||''};
- // An unreadable card has no verified identity. Keep the existing dismissal
- // action for missing imports, whose IDs are already tied to their paths.
+ // Without a token the service may only forget an import that is still missing.
  const open=run.status==='unreadable'&&!run.run_token?notice(run.warning||t('unreadable'),'warning'):
   button(t('openResults'),'open-run',data,'small result-link','arrow')+
   button(t('rerun'),'reuse-run',data,'quiet small','play');

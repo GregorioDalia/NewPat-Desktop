@@ -31,7 +31,7 @@ from newpat.desktop.jobs import JobManager
 from newpat.desktop.marker_panels import historical_calling_build, historical_table_panel_build, marker_catalog
 from newpat.desktop.plan import prepare_analysis
 from newpat.desktop.result_tables import PageIndexCache
-from newpat.paths import ProjectLayout
+from newpat.paths import IMPORTED_RUN_PREFIX, ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore, settings_file_lock
 from newpat.resources import ResourceLockBusy, ResourceManager, analysis_reservation, fixed_execution_budget, update_session
 from newpat.scientific_options import effective_config, normalize_config
@@ -468,7 +468,11 @@ class GuiService:
 
     def run_remove(self, run_id: str, *, run_token: str | None = None) -> dict:
         store = self._results(run_id, run_token)
-        if store.forget_missing_import(run_id):
+        if run_token is None and isinstance(run_id, str) and run_id.startswith(IMPORTED_RUN_PREFIX):
+            # An unavailable card only authorizes forgetting a missing path.
+            # Never fall through to hiding whichever record now occupies it.
+            if not store.forget_missing_import(run_id):
+                raise store.archive_changed()
             return {"removed": True, "run_id": run_id, "outputs_preserved": True}
         path, metadata = store._metadata(run_id)
         token = store._selection_token(path, metadata)
