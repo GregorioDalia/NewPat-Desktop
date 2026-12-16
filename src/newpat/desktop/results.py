@@ -341,11 +341,15 @@ class ResultsStore:
                     "Esperimento importato non registrato.", "The imported experiment is not registered."
                 ), self.language))
             path = Path(records[run_id])
-            if is_link(path) or not path.is_absolute() or path.resolve() != path:
+            try:
+                valid = path.is_absolute() and not is_link(path) and path.resolve() == path
+            except RuntimeError:
+                # Python 3.12 reports a symlink loop in an ancestor as RuntimeError.
+                valid = False
+            if not valid:
                 raise ValueError(translation((
                     "Cartella importata non valida.", "Invalid imported folder."
                 ), self.language))
-            path = path.resolve()
         else:
             path = scoped_path(self.root, run_id)
         if not path.is_dir():

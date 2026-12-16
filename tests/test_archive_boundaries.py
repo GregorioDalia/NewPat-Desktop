@@ -145,3 +145,37 @@ def test_restored_nested_experiment_registered_only_on_explicit_selection(tmp_pa
     reopened = ResultsStore(root)
     assert {r["id"] for r in reopened.list_runs()["runs"]} == {parent.name, child_id}
     assert reopened._run(child_id) == child
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_external_parent_loop_is_isolated_even_in_filters_and_pages(tmp_path, hidden):
+    root = tmp_path / "runs"
+    local = make_run(root, name="local")
+    external = make_run(tmp_path / "volume", name="external")
+    store = ResultsStore(root)
+    key, = store.register_run(external)["imported"]
+    if hidden:
+        store.remove_run(key)
+    parent = external.parent
+    backup = parent.rename(tmp_path / "saved")
+    try:
+        parent.symlink_to(parent.name, target_is_directory=True)
+    except OSError:
+        pytest.skip("Directory symlinks are unavailable")
+    try:
+        reopened = ResultsStore(root)
+        page = reopened.list_runs(limit=1)
+        assert page["total"] == (1 if hidden else 2)
+        assert page["runs"][0]["id"] == local.name
+        assert reopened.list_runs(query="local", status="succeeded")["total"] == 1
+        tail = reopened.list_runs(offset=1, limit=1)["runs"]
+        if hidden:
+            assert not tail
+        else:
+            assert tail[0]["id"] == key and tail[0]["status"] == "unreadable"
+            assert not tail[0]["can_remove"]
+    finally:
+        parent.unlink()
+        backup.rename(parent)
+    assert store.register_run(external)["imported"] == [key]
+    assert ResultsStore(root).list_runs(status="succeeded")["total"] == 2
