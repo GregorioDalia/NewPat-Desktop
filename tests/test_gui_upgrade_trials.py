@@ -521,3 +521,45 @@ def test_gui_lost_install_reply_recovers_windows_close(page, upgrade_session, mo
     assert page.evaluate("NewPatApp.state.update.status") == "handoff_started"
     launch.assert_called_once()
     close.assert_called_once_with({})
+
+
+@pytest.mark.parametrize("channel,version,count", [("stable", "1.0.10", 300)])
+@pytest.mark.parametrize("platform", ["linux-x86_64"])
+@pytest.mark.parametrize("language", ["en", "it"])
+def test_linux_manual_help_survives_navigation_but_not_revocation(
+    page, upgrade_session, monkeypatch, language,
+):
+    from newpat import linux_update
+
+    service, _, _ = upgrade_session
+    blocked = Mock(side_effect=AssertionError("Unexpected OS handoff"))
+    monkeypatch.setattr("newpat.update_handoff.begin_update", begin_update)
+    monkeypatch.setattr(linux_update, "require_supported_host", lambda: None)
+    monkeypatch.setattr(linux_update, "APP", ROOT)
+    monkeypatch.setattr(linux_update, "os", SimpleNamespace(
+        **{**vars(os), "geteuid": lambda: 1000, "access": lambda *args: False}
+    ))
+    monkeypatch.setattr(linux_update, "subprocess", SimpleNamespace(Popen=blocked))
+
+    def click(action):
+        page.locator(f'[data-action="{action}"]').first.click()
+
+    click("check-updates")
+    click("download-update")
+    click("install-update")
+    click("confirm-install-update")
+    command = page.locator("[data-manual-command]")
+    command.wait_for()
+    package, = service._downloads.values()
+    assert command.text_content() == linux_update.manual_install_command(package)
+    wording = "Installazione guidata non disponibile" if language == "it" else "Guided installation is unavailable"
+    assert wording in page.locator("#update-panel").inner_text()
+    for view in ("home", "environment"):
+        page.locator(f'nav [data-view="{view}"]').click()
+    assert command.text_content() == linux_update.manual_install_command(package)
+    package.unlink()
+    click("install-update")
+    click("confirm-install-update")
+    page.locator('[data-action="download-update"]').wait_for()
+    assert not command.count() and not service._downloads
+    blocked.assert_not_called()

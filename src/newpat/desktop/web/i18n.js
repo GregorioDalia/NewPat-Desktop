@@ -273,6 +273,10 @@ const strings = {
  checkUpdates:['Controlla aggiornamenti','Check for updates'],
  downloadAndVerify:['Scarica e verifica','Download and verify'],
  installAndClose:['Installa e chiudi NewPat','Install and close NewPat'],
+ installLinuxManualHelp:[
+  'Installazione guidata non disponibile. Manca il terminale o l’autorizzazione grafica. Puoi riprovare oppure copiare il comando qui sotto. Prima di eseguirlo, attendi la fine delle analisi e chiudi tutte le sessioni di NewPat.',
+  'Guided installation is unavailable. The terminal or graphical authorization service is missing. Retry or copy the command below. Before running it, wait for all analyses to finish and close every NewPat session.'
+ ],
  installMacUpdateHelp:['Pacchetto verificato. Mostralo nel Finder, attendi la fine degli esperimenti e chiudi tutte le sessioni NewPat. Poi apri il file .pkg nel Finder per installarlo.','Package verified. Show it in Finder, wait for your experiments to finish and quit all NewPat sessions. Then open the .pkg file in Finder to install it.'],
  showInFinder:['Mostra nel Finder','Show in Finder'],
  showInFinderFailed:['Se il Finder non mostra il pacchetto, premi ⇧⌘G nel Finder e incolla il percorso indicato. Se il file è stato spostato, ripeti il controllo e il download.','If Finder cannot show the package, press ⇧⌘G in Finder and paste the path shown. If the file has moved, check for updates and download it again.'],

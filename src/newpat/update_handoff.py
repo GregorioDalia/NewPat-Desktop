@@ -21,6 +21,14 @@ from .distribution import CHANNEL, UNIX_DIRECTORY
 HANDOFF_EXIT_CODE = 85
 
 
+class ManualInstallRequired(NewPatError):
+    """A verified package needs a manual step. Keep the command separate from UI text."""
+
+    def __init__(self, message, command):
+        super().__init__(message)
+        self.command = command
+
+
 class UpdatePackageError(NewPatError):
     """Only integrity or file errors invalidate a previously verified download."""
 
@@ -265,7 +273,10 @@ def begin_update(offer, downloaded: Path, project_dir: Path, *, before_handoff=N
             before_handoff()
         return _start_windows_update(offer, package, project_dir)
     package = _canonical_package(downloaded)
-    from .linux_update import LinuxPackageError, LinuxUpdateError, start_linux_update
+    from .linux_update import (
+        LinuxManualInstallRequired, LinuxPackageError, LinuxUpdateError,
+        manual_install_command, start_linux_update,
+    )
     if offer.asset.platform != "linux-x86_64":
         raise NewPatError("Il pacchetto selezionato non e destinato a Linux x86_64.")
     try:
@@ -273,6 +284,8 @@ def begin_update(offer, downloaded: Path, project_dir: Path, *, before_handoff=N
         # and hardlink checks. Do not hash the same package twice in this process.
         return start_linux_update(package, offer.asset.sha256, offer.asset.size,
                                   parent_pid=os.getpid(), project_dir=project_dir, before_handoff=before_handoff)
+    except LinuxManualInstallRequired as exc:
+        raise ManualInstallRequired(str(exc), manual_install_command(package)) from exc
     except LinuxPackageError as exc:
         raise UpdatePackageError(str(exc)) from exc
     except LinuxUpdateError as exc:

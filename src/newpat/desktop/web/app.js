@@ -1766,6 +1766,7 @@ async function handoffUpdate(reveal,offerId){
  }else{
   // Consent is final. Dismiss both confirmation actions before the first
   // await so neither Escape nor Cancel can suggest a cancelled launch.
+  delete update.manualCommand;
   update.status='preparing_install';
   closeModal();
   if(state.view==='environment')render();
@@ -1783,6 +1784,7 @@ async function handoffUpdate(reveal,offerId){
   if(reveal&&error.code==='update_finder')throw new Error(t('showInFinderFailed'));
   throw error;
  }
+ if(result.status==='manual_install'&&result.command)update.manualCommand=result.command;
  update.status=result.close_required?'handoff_started':'verified';
  refreshAfterUpdate();
  if(result.close_required)await rpc('app.close');
@@ -1799,6 +1801,10 @@ function renderUpdate(){
   let action=button(t('downloadAndVerify'),'download-update',{},'primary','download');
   if(analysisBusy())action=notice(t('error.update_after_run'),'warning');
   else if(u.downloaded){
+   if(u.manualCommand){
+    content+=notice(t('installLinuxManualHelp'),'warning')+
+     `<pre class="path" tabindex="0" data-manual-command>${esc(u.manualCommand)}</pre>`;
+   }
    if(u.offer.asset?.platform?.startsWith('darwin-')){
     content+=`<p>${t('installMacUpdateHelp')}</p><p class="path">${esc(u.downloaded.path)}</p>`;
     action=button(t('showInFinder'),'reveal-update',{},'primary','archive');

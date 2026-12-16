@@ -39,6 +39,10 @@ class LinuxUpdateError(RuntimeError):
     """A handoff that leaves the downloaded package available for retry."""
 
 
+class LinuxManualInstallRequired(LinuxUpdateError):
+    """The package was verified, but a graphical installer cannot start."""
+
+
 class LinuxPackageError(LinuxUpdateError):
     """The cached DEB can no longer be used for installation."""
 
@@ -140,9 +144,11 @@ def start_linux_update(package: Path, expected_sha256: str, expected_size: int,
         before_handoff()
     missing = [str(path) for path in (PKEXEC, APT, TERMINAL, PYTHON) if not os.access(path, os.X_OK)]
     if missing:
-        raise LinuxUpdateError("Il sistema non dispone del terminale o dell'autorizzazione grafica richiesti. "
-                               "Chiudere NewPat e installare il pacchetto verificato con: "
-                               + manual_install_command(package))
+        raise LinuxManualInstallRequired(
+            "Il sistema non dispone del terminale o dell'autorizzazione grafica richiesti. "
+            "Attendere la fine delle analisi e chiudere tutte le sessioni NewPat. "
+            "Per installare il pacchetto verificato eseguire " + manual_install_command(package)
+        )
     if not LOCK.is_file() or MARKER.exists():
         raise LinuxUpdateError("La configurazione del pacchetto e' incompleta. "
                                "Completare prima la precedente operazione APT.")

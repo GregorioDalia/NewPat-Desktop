@@ -993,7 +993,7 @@ class GuiService:
     def updates_install(self, offer_id: str, confirmed: bool = False) -> dict:
         if confirmed is not True:
             raise DesktopMessageError("update_confirmation", "Confermare l’installazione dell’aggiornamento verificato.")
-        from newpat.update_handoff import UpdatePackageError, begin_update
+        from newpat.update_handoff import ManualInstallRequired, UpdatePackageError, begin_update
         with self._update_operation() as lease:
             offer, downloaded = self._downloaded_update(offer_id)
             if offer.asset.platform.startswith("darwin-"):
@@ -1001,6 +1001,8 @@ class GuiService:
             try:
                 started = begin_update(offer, downloaded, self.layout.project_dir,
                                        before_handoff=lambda: self._recheck_download(offer_id, downloaded))
+            except ManualInstallRequired as exc:
+                return {"status": "manual_install", "command": exc.command, "close_required": False}
             except UpdatePackageError as exc:
                 raise self._revoke_download(offer_id, downloaded) from exc
             if started:
