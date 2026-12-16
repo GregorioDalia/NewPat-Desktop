@@ -333,7 +333,18 @@ def _add_genotypes(run_id, group, context, step_status, language, calling_stats)
         except (OSError, ValueError) as exc:
             group["warnings"].append(str(exc))
     matrices = {"output_AllGenotypes.txt", "SNPcall_AllGenotypes.txt", "merged_genotypes.tsv"}
-    group["matrix_file_ids"] = [f["id"] for f in relevant if f["name"] in matrices]
+    matrix_files = [f for f in relevant if f["name"] in matrices]
+    group["matrix_file_ids"] = [f["id"] for f in matrix_files]
+    # One marker group may contain independent autosomal, X and Y calls.
+    # Label the producer of each matrix, regardless of the active sample.
+    labels = {}
+    for matrix in matrix_files:
+        step_id = matrix.get("step_id")
+        region = regions.get((step_id, matrix.get("sample_id")), regions.get((step_id, None)))
+        if region in region_names:
+            labels[matrix["id"]] = translation(region_names[region], language)
+    if labels:
+        group["matrix_labels"] = labels
 
 
 @dataclass

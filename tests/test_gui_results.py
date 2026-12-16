@@ -1100,3 +1100,19 @@ def test_archive_lookup_by_exact_id_excludes_hidden_history(archive, monkeypatch
     assert index.call_count == 1
     assert store.list_runs(run_id="../case-1")["total"] == 0
     assert store.get_run("case-1")["id"] == "case-1"  # Removal preserved the original files.
+
+
+@pytest.mark.parametrize("language,names", [
+    ("it", ["Cromosoma X", "Cromosoma Y", "Autosomi"]),
+    ("en", ["Chromosome X", "Chromosome Y", "Autosomes"]),
+])
+def test_comparison_matrices_follow_recorded_regions_not_lexical_order(language, names):
+    from newpat.desktop.result_summaries import _add_genotypes
+
+    steps = [{"id": name, "workflow": "snp-call", "parameters": {"panel_region": region}}
+             for name, region in zip(("second", "third", "first"), ("x", "y", "autosomes"))]
+    context = {"metadata": {"workflow": "analysis"}, "parameters": {"plan": {"steps": steps}}}
+    group = {"files": [{"kind": "table", "name": "SNPcall_AllGenotypes.txt",
+                        "id": str(i), "step_id": step["id"]} for i, step in enumerate(steps)]}
+    _add_genotypes("run", group, context, {}, language, None)
+    assert [group["matrix_labels"][key] for key in group["matrix_file_ids"]] == names
