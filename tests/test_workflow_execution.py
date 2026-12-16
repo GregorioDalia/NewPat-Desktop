@@ -144,6 +144,7 @@ class WorkflowExecutionTests(unittest.TestCase):
                             "\t".join([*iteration_fields, "Cutoff", "HET_with_frequency"]) + "\n", encoding="utf-8")
                         stem = native_pair + (f"_panel_{index}" if len(cutoffs) > 1 else "")
                         (output / f"{stem}_CPI_iterations.csv").write_text(",".join(iteration_fields) + "\n")
+                        (output / f"{stem}_HET_child_sites.txt").write_text("chr\tpos1\tpos2\tfetal_reads\n")
                         (output / f"{stem}_HOM_child_sites.txt").write_text(
                             "chr\tpos1\tpos2\tPaternal_allele\tFather_genotype\tMismatch\tPaternity_Index\n")
                         row = {name: "NA" for name in columns}
@@ -497,7 +498,8 @@ class WorkflowExecutionTests(unittest.TestCase):
         self.assertEqual([entry["cutoff"] for entry in pairs[0]["summary_rows"]], ["Full", "Subset"])
         for pair in pairs:
             for index, curve in enumerate(pair["curves"], 1):
-                for field, suffix in (("hom_sites", "_HOM_child_sites.txt"), ("iterations", "_CPI_iterations.csv")):
+                for field, suffix in (("hom_sites", "_HOM_child_sites.txt"), ("het_sites", "_HET_child_sites.txt"),
+                                      ("iterations", "_CPI_iterations.csv")):
                     entry = curve[field]
                     table = self.run / entry["path"]
                     self.assertEqual(table.name, f"{pair['native_pair']}_panel_{index}{suffix}")
@@ -598,7 +600,7 @@ class WorkflowExecutionTests(unittest.TestCase):
         for mutation in ("summary_missing", "settings_missing", "pair_missing", "combined_missing", "wrong_pair", "wrong_cutoff",
                          "wrong_marker", "wrong_read_threshold", "wrong_error_constant",
                          "duplicate_row", "missing_column", "invalid_pdf", "unexpected_pdf", "outside_pdf",
-                         "missing_hom_audit", "extra_iteration", "invalid_hom_summary"):
+                         "missing_hom_audit", "missing_het_audit", "extra_iteration", "invalid_hom_summary"):
             with self.subTest(mutation=mutation):
                 self.run = self.root / f"cpi_{mutation}"
                 self.add_cpi(imported=True, mode="named")
@@ -612,6 +614,8 @@ class WorkflowExecutionTests(unittest.TestCase):
                         summary.unlink()
                     elif mutation == "missing_hom_audit":
                         next(output.glob("*_HOM_child_sites.txt")).unlink()
+                    elif mutation == "missing_het_audit":
+                        next(output.glob("*_HET_child_sites.txt")).unlink()
                     elif mutation == "extra_iteration":
                         audit = next(output.glob("*_CPI_iterations.csv"))
                         audit.write_text(audit.read_text() * 2)

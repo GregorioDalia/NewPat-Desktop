@@ -23,6 +23,12 @@ class CpiStaging:
                 key = prefix_alias(name)
                 if names.setdefault(key, name) != name:
                     names[key] = "chr" + key
+        # A panel can still require frequencies after the last count row
+        # for a chromosome was excluded. Keep the counts' spelling first.
+        for raw in sorted(frequencies):
+            name = raw.strip()
+            if chromosome_region(name) == "autosomes":
+                names.setdefault(prefix_alias(name), name)
         self.contigs.update(names.values())
 
         def changes(contigs):

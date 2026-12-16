@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from newpat_scientific.outputs import validate_standalone_outputs
+from downstream_oracle_tables import alleles, coordinate, coordinate_header, write_calls, write_table
 from native_engine_helpers import execute_workflow
 from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
 from test_native_r_edge_cases import table
@@ -113,6 +114,46 @@ class NativeCpiLocusScope(unittest.TestCase):
                         row, = table(out / "Summary_Postnatal_CPI.txt")
                         self.assertEqual(row["N_sites"], "2")
                         self.assertAlmostEqual(float(row["Log10_CPI"]), 5)
+
+    def test_panel_autosome_absent_from_all_counts_still_requires_its_frequency(self):
+        for workflow in ("cpi", "cpin"):
+            for marker in ("SNP", "DNP"):
+                with self.subTest(workflow=workflow, marker=marker), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    panel, pop = root / "panel.tsv", root / "freq.tsv"
+                    first, second = coordinate(marker, 1), coordinate(marker, 2, "chr2")
+                    write_table(panel, (*coordinate_header(marker), "REF", "ALT"),
+                                [(*key, *alleles(marker)) for key in (first, second)])
+                    calls = {"MotherM": (96, 4, 0), "FatherF": (50, 50, 0)}
+                    if workflow == "cpi":
+                        options = dict(pairs="M:F", cutoff_mode="panel",
+                                       cutoffs=[{"label": "", "path": str(panel)}])
+                    else:
+                        calls["ChildC"] = (50, 50, 0)
+                        options = dict(trios="M:F:C", markers=str(panel), child_prefix="Child")
+                    samples = []
+                    for name, counts in calls.items():
+                        path = root / f"{name}.txt"
+                        write_calls(path, marker, [(1, counts)])
+                        samples.append({"path": str(path), "name": path.name})
+                    rows = [(*first, .75, .25), (*coordinate(marker, 2, "2"), .75, .25)]
+                    for size in (1, 2):
+                        write_table(pop, (*coordinate_header(marker), "Ref_f.pop", "Alt_f.pop"), rows[:size])
+                        run = root / str(size)
+                        result = execute_workflow(workflow, run, marker_type=marker, samples=samples,
+                                                  popfreq=str(pop), mother_prefix="Mother",
+                                                  father_prefix="Father", **options)
+                        if size == 1:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn("Missing population frequencies", result.stdout + result.stderr)
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            if workflow == "cpi":
+                                row, = table(run / "output/Summary_FetalFraction_CPI.csv", ",")
+                                self.assertEqual((row["N_sites_HET_child"], row["CPI_medianFF"]), ("1", "0.301"))
+                            else:
+                                row, = table(run / "output/Summary_Postnatal_CPI.txt")
+                                self.assertEqual((row["N_sites"], row["CPI"]), ("1", "2"))
 
     def test_population_aliases_preserve_autosomal_sites_and_indices(self):
         for workflow in ("cpi", "cpin"):

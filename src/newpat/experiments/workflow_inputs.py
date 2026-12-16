@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 from newpat.errors import ValidationError
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
 from newpat.validation.files import FileIdentities, require_file, require_sidecar
+from newpat_scientific.cpi import validate_cutoff_label
 from newpat_scientific.files import alignment_index_suffixes, alignment_suffix
 from newpat_scientific.panels import read_position_panel
 from newpat_scientific.reference_index import verify_layout
@@ -121,8 +122,7 @@ def select_cpi_cutoffs(
     for label, source in requested_cutoffs:
         label = label.strip()
         if panel is None:
-            if not label or any(c in label for c in ",=") or any(ord(c) < 32 for c in label):
-                raise ValidationError("Etichetta cutoff non valida: evitare virgole e '='.")
+            validate_cutoff_label(label, language=language)
             if label in labels:
                 raise ValidationError(f"Etichetta cutoff duplicata: {label}")
             labels.add(label)

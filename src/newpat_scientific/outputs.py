@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from array import array
+from collections import Counter
 import csv
 import hashlib
 from itertools import zip_longest
@@ -11,6 +12,7 @@ import math
 from pathlib import Path
 import sys
 
+from newpat_scientific.chromosomes import chromosome_region, prefix_alias
 from newpat_scientific.errors import PlanExecutionError, ValidationError
 from newpat_scientific.files import (
     DNP_OUTPUT_COLUMNS, locus_key, nonnegative_integer, require_columns,
@@ -155,6 +157,24 @@ def _cpi_scales_agree(raw: float, log_value: float) -> bool:
     return abs(difference) <= margin
 
 
+def _cpi_site_rows(path: Path, summary: dict, columns: set[str], context: str):
+    """Check all coordinates, including excluded rows in the postnatal audit."""
+    marker = summary["Marker_type"]
+    coordinates = {"chr", "pos"} if marker == "SNP" else {"chr", "pos1", "pos2"}
+    seen = set()
+    for line, row in table_rows(path, columns | coordinates, context):
+        chromosome, *positions = locus_key(row, path, line, marker)
+        if chromosome_region(chromosome) == "autosomes":
+            chromosome = prefix_alias(chromosome)
+        elif row.get("Status", "eligible") == "eligible":
+            raise PlanExecutionError("execution.output", f"{path.name}: non-autosomal CPI site at row {line}.")
+        key = (chromosome, *positions)
+        if key in seen:
+            raise PlanExecutionError("execution.output", f"{path.name}: duplicate locus at row {line}.")
+        seen.add(key)
+        yield line, row
+
+
 def _verify_postnatal_sites(path: Path, summary: dict, counts: dict) -> None:
     """Reconcile the one trio estimate against its selected, eligible site rows."""
     columns = {"Status", "Genotype_combination", "Paternity_status", "Paternity_Index", "Mismatch",
@@ -162,7 +182,7 @@ def _verify_postnatal_sites(path: Path, summary: dict, counts: dict) -> None:
     observed = dict.fromkeys(counts, 0)
 
     def site_logs():
-        for line, site in table_rows(path, columns, "Postnatal CPI sites"):
+        for line, site in _cpi_site_rows(path, summary, columns, "Postnatal CPI sites"):
             if site["Status"] == "mother_child_incompatible":
                 observed["Maternal_incompatible_sites"] += 1
             if site["Status"] != "eligible":
@@ -345,13 +365,12 @@ def _summary_agrees(reported: str, estimate: float | None) -> bool:
 
 def _prenatal_hom_sites(path: Path, summary: dict) -> tuple[int, int, float]:
     """Check the fixed HOM contribution independently of the number of HET iterations."""
-    coordinates = {"pos1", "pos2"} if summary["Marker_type"] == "DNP" else {"pos"}
-    columns = {"chr", *coordinates, "Paternal_allele", "Father_genotype", "Mismatch", "Paternity_Index"}
+    columns = {"Paternal_allele", "Father_genotype", "Mismatch", "Paternity_Index"}
     sites = mismatches = 0
 
     def site_logs():
         nonlocal sites, mismatches
-        for line, row in table_rows(path, columns, "Prenatal HOM sites"):
+        for line, row in _cpi_site_rows(path, summary, columns, "Prenatal HOM sites"):
             try:
                 pi = float(row["Paternity_Index"])
             except ValueError as exc:
@@ -389,11 +408,21 @@ def _prenatal_hom_sites(path: Path, summary: dict) -> tuple[int, int, float]:
     return sites, mismatches, log_hom
 
 
-def _prenatal_curve_support(curve: Path, iterations: Path, hom_path: Path, summary: dict, cutoff: str) -> dict:
+def _prenatal_curve_support(curve: Path, iterations: Path, hom_path: Path, het_path: Path,
+                            summary: dict, cutoff: str) -> dict:
     """Reconcile the exported HET and HOM contributions with their dense curve and site table."""
     hom, hom_mismatch, hom_log = _prenatal_hom_sites(hom_path, summary)
     reads = summary["Min_fetal_reads"]
     minimum = 1 if reads == "NA" else int(float(reads))
+    # HET rows represent the sites at the first threshold. A site with k
+    # fetal reads contributes through iteration k, including k itself.
+    het_reads = Counter()
+    for line, site in _cpi_site_rows(het_path, summary, {"fetal_reads"}, "Prenatal HET sites"):
+        count = nonnegative_integer(site["fetal_reads"], het_path, line, "fetal_reads", positive=True)
+        if count < minimum:
+            raise PlanExecutionError("execution.output", f"{het_path.name}: HET site below threshold at row {line}.")
+        het_reads[count] += 1
+    active_het = het_reads.total()
     maternal = nonnegative_integer(summary["N_sites_mother"], curve, 1, "N_sites_mother")
     candidates = nonnegative_integer(summary["N_sites_father"], curve, 1, "N_sites_father")
     if candidates > maternal:
@@ -416,6 +445,9 @@ def _prenatal_curve_support(curve: Path, iterations: Path, hom_path: Path, summa
                   (*_CHILD_COUNTS, "InfSites_mother", "InfSites_father", "Mismatch", "NotMismatch", "Iteration", "HET_with_frequency")}
         threshold, mother, father = (counts[key] for key in ("Iteration", "InfSites_mother", "InfSites_father"))
         het, matching, mismatch = (counts[key] for key in ("N_sites_HET_child", "Matching_HET_child", "Mismatching_HET_child"))
+        if het != active_het:
+            raise PlanExecutionError("execution.output", f"{het_path.name}: HET sites differ from curve at row {number}.")
+        active_het -= het_reads[threshold]
         with_frequency = counts["HET_with_frequency"]
         limit = nonnegative_integer(row.get("HET_numeric_limit", "0"), curve, number, "HET_numeric_limit")
         if previous is None:
@@ -455,6 +487,8 @@ def _prenatal_curve_support(curve: Path, iterations: Path, hom_path: Path, summa
         if 2 * remaining >= maternal:
             upper = entry
         previous, previous_log = monotone, log_value
+    if active_het:
+        raise PlanExecutionError("execution.output", f"{het_path.name}: HET reads exceed the exported curve.")
     if maternal and lower is None:
         raise PlanExecutionError("execution.output", f"{curve.name}: missing curve for informative maternal sites.")
     median_log = het_log = None
@@ -535,13 +569,12 @@ def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path
             audits = {"iterations": _artifact(iterations, root, output_dir), "hom_sites": _artifact(hom_sites, root, output_dir)}
             expected_audits.update((iterations.name, hom_sites.name))
             het_sites = output_dir / f"{stem}_HET_child_sites.txt"
-            if het_sites.is_file():
-                audits["het_sites"] = _artifact(het_sites, root, output_dir)
-                expected_audits.add(het_sites.name)
+            audits["het_sites"] = _artifact(het_sites, root, output_dir)
+            expected_audits.add(het_sites.name)
             numeric_sites = output_dir / f"{stem}_numeric_exclusions.tsv"
             if numeric_sites.is_file():
                 audits["numeric_exclusions"] = _artifact(numeric_sites, root, output_dir)
-            support = _prenatal_curve_support(curve, iterations, hom_sites, row, cutoff if cutoff is not None else "ALL")
+            support = _prenatal_curve_support(curve, iterations, hom_sites, het_sites, row, cutoff if cutoff is not None else "ALL")
             curves_for_pair.append({"cutoff": cutoff, "prenatal_support": support, **curve_artifact, **audits})
             context = {"Pair": pair["native_pair"], "Cutoff": cutoff or "ALL"}
             for field, reason in (("missing_frequency", "no population frequency"),

@@ -81,7 +81,7 @@ Single-module native requests combine local IDs with filename prefixes. For exam
 
 In `workflow analyze`, repeat `--dnp-cpi-cutoff LABEL PATH` or `--snp-cpi-cutoff LABEL PATH` for the relevant branch. Each option binds a coordinate panel to the named selection. The label is for reporting and does not change a read threshold. Inspect the resulting order and paths in `work/engine-plan.json` using the [example dry run](USER_GUIDE.md#plan-an-analysis-with-the-example-tables).
 
-Cutoff labels must be unique. Commas, `=`, control characters and leading or trailing whitespace are invalid. Optional `err_const` overrides the error constant for the selected marker type and must be in `(0, 1]`. The configurable defaults are `err_const_snp = 0.001` and `err_const_dnp = 0.00008923`. Both exclude zero.
+Cutoff labels must be unique. Commas, `=`, double quotes (`"`), control characters and leading or trailing whitespace are invalid. Optional `err_const` overrides the error constant for the selected marker type and must be in `(0, 1]`. The configurable defaults are `err_const_snp = 0.001` and `err_const_dnp = 0.00008923`. Both exclude zero.
 
 ## Example: DNPcall, Contamination and CPI
 
@@ -212,7 +212,9 @@ R keeps its native pair IDs in the CSV and PDFs. The step state maps each declar
 | `panel` | One row per pair, with the normalized panel path in `Cutoff` |
 | `named` | One row per pair and label using the label declared in the plan |
 
-The script writes `Summary_FetalFraction_CPI.csv`, one PDF per pair and `All_CPIplots.pdf` in `plots`, and curves for each pair and panel in `curves`. The curves use intervals of equivalent thresholds. Each pair and panel also exports a full threshold series in `*_CPI_iterations.csv` and the presumed homozygous fetal sites in `*_HOM_child_sites.txt`. For multiple panels the filenames include the one-based panel index. The executor checks the summary columns, expected pair and cutoff combinations, and presence and PDF headers of required plots. For each supported point the executor also checks that the linear CPI and its base-10 logarithm agree, even when the curve and iteration files match. It accounts for output precision and for products outside the representable range. These checks do not change the thresholds. An incomplete CSV, duplicate rows or missing plots prevent completion. These structural checks do not determine the biological plausibility of a value.
+The script writes `Summary_FetalFraction_CPI.csv`, one PDF per pair and `All_CPIplots.pdf` in `plots`, and curves for each pair and panel in `curves`. The curves use intervals of equivalent thresholds. Each pair and panel also exports a full threshold series in `*_CPI_iterations.csv` and two site tables, `*_HET_child_sites.txt` and `*_HOM_child_sites.txt`. The executor checks coordinate validity and uniqueness in the site tables. At each iteration it compares the HET site count with the number of HET rows whose `fetal_reads` reach that threshold. For multiple panels the filenames include the one-based panel index. The executor checks the summary columns, expected pair and cutoff combinations, and presence and PDF headers of required plots. For each supported point the executor also checks that the linear CPI and its base-10 logarithm agree, even when the curve and iteration files match. It accounts for output precision and for products outside the representable range. These checks do not change the thresholds. An incomplete CSV, duplicate rows or missing plots prevent completion. These structural checks do not determine the biological plausibility of a value.
+
+At `other_fraction_max=1`, a paternal site with only Other reads can pass coverage and overlap an informative maternal site. It remains a candidate with an unassigned genotype and contributes no PI. If R returns `NA` for `N_sites_father` in this case, the adapter counts the shared sites from the staged tables using the same panel and filters. It requires a matching maternal count and at least one such paternal site. The original CSV remains in `work/native-Summary_FetalFraction_CPI.csv`. The adapter supplies the candidate count in the output summary and leaves all estimates unchanged.
 
 <a id="cpin-preparation-and-trio-identity"></a>
 
@@ -222,7 +224,7 @@ Postnatal CPI accepts SNP or DNP tables, matching population frequencies and exp
 
 The four `include_*` flags in `scientific_settings` control compatible mother–child genotype combinations. At least one combination must be enabled. The optional `min_coverage` threshold applies to total reads independently in each of the three samples. The engine prepares shared tables once. `trio_mapping` links the plan ID, the three roles and the native trio identifier.
 
-The tab-separated `Summary_Postnatal_CPI.txt` has one row per trio. It reports `N_sites`, `CPI`, `Log10_CPI`, site counts by genotype combination and the effective settings. Each `<Trio>_sites.txt` in the output directory records which sites contributed and why other sites were excluded. Zero eligible sites gives `N_sites=0` and `NA` for both indices. Successful mappings appear in `artifacts.cpin-trios`.
+The tab-separated `Summary_Postnatal_CPI.txt` has one row per trio. It reports `N_sites`, `CPI`, `Log10_CPI`, site counts by genotype combination and the effective settings. Each `<Trio>_sites.txt` in the output directory records which sites contributed and why other sites were excluded. The executor checks coordinates and uniqueness even on excluded rows, then compares eligible counts and indices with the summary. Zero eligible sites gives `N_sites=0` and `NA` for both indices. Successful mappings appear in `artifacts.cpin-trios`.
 
 ### Evidence and states
 
@@ -251,7 +253,7 @@ CPI records `pair_mapping` before preparing files or starting R. This map contai
 | `cpi-pairs` | Pairs with `pair`, `mother`, `father`, `native_pair`, `plot` and `summary_rows` |
 | `combined-plot` | Path and SHA-256 of `All_CPIplots.pdf` |
 
-`pair` keeps the plan ID and `mother` and `father` keep their input references. `plot` records the pair PDF path and checksum. Each entry in `summary_rows` contains `row`, numbered from 1 excluding the CSV header, and `cutoff`, which is `null` in all-sites mode, the internal path for a single panel or the declared label for a named panel. The mapping preserves the native scientific output files.
+`pair` keeps the plan ID and `mother` and `father` keep their input references. `plot` records the pair PDF path and checksum. Each entry in `summary_rows` contains `row`, numbered from 1 excluding the CSV header, and `cutoff`, which is `null` in all-sites mode, the internal path for a single panel or the declared label for a named panel. The mapping refers to the published files. The [prenatal CPI adapter](#cpi-preparation-and-pair-identity) retains the original CSV separately when it supplies a missing paternal candidate count.
 
 An error or interruption stops the plan and marks every unstarted step `blocked`, including independent steps. Earlier results remain available. An R process that exits zero but omits required outputs cannot complete a step. These states describe technical execution. Scientific interpretation of the sample and model is a separate task.
 

@@ -2,6 +2,7 @@
 
 import csv
 from fractions import Fraction
+import json
 import math
 from pathlib import Path
 import statistics
@@ -190,6 +191,39 @@ class PrenatalOracles(unittest.TestCase):
                             self.assertAlmostEqual(float(point["log_CPI"]), math.log10(expected))
                         if not count:
                             self.assertEqual(summary["CPI_medianFF"], "NA")
+
+    def test_other_only_father_is_an_unassigned_candidate_without_pi(self):
+        for marker in ("SNP", "DNP"):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                mother, father, population = (root / name for name in ("MotherM.txt", "FatherF.txt", "freq.tsv"))
+                # Site 2 has only Other reads. Site 3 fails paternal coverage,
+                # 4 has no frequency, 5 no father, 6-8 fail maternal selection.
+                write_calls(mother, marker, [(i, (96, 4, 0)) for i in range(1, 6)] +
+                            [(6, (50, 50, 0)), (7, (0, 0, 100)), (8, (98, 2, 0))])
+                write_calls(father, marker, [(1, (50, 50, 0)), (2, (0, 0, 100)), (3, (0, 0, 9)),
+                            (4, (50, 50, 0)), (6, (0, 0, 100)), (7, (0, 0, 100)), (8, (0, 0, 100))])
+                write_table(population, (*coordinate_header(marker), "Ref_f.pop", "Alt_f.pop"),
+                            [(*coordinate(marker, i), .75, .25) for i in (1, 2, 3, 5, 6, 7, 8)])
+                original = father.read_bytes()
+                run = root / "run"
+                result = execute_workflow(
+                    "cpi", run, marker_type=marker,
+                    samples=[{"path": str(p), "name": p.name} for p in (mother, father)],
+                    pairs="M:F", mother_prefix="Mother", father_prefix="Father",
+                    popfreq=str(population), cutoff_mode="all", cutoffs=[],
+                    scientific_settings={"min_coverage": 10, "other_fraction_max": 1, "min_fetal_percent": 3})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                summary, = native.table(run / "output/Summary_FetalFraction_CPI.csv", ",")
+                self.assertEqual((summary["N_sites_mother"], summary["N_sites_father"],
+                                  summary["N_sites_HET_child"], summary["CPI_medianFF"]), ("5", "3", "1", "0.301"))
+                raw, = native.table(run / "work/native-Summary_FetalFraction_CPI.csv", ",")
+                self.assertEqual(raw, {**summary, "N_sites_father": "NA"})
+                self.assertEqual(father.read_bytes(), original)
+                report = json.loads((run / "work/scientific-validation.json").read_text())
+                support = report["artifacts"]["cpi-pairs"][0]["curves"][0]["prenatal_support"]
+                self.assertEqual((support["unassigned_father"], support["missing_frequency"],
+                                  support["paternal_used_at_median"]), (1, 1, 1))
 
     def test_invalid_frequency_or_count_produces_no_summary(self):
         # Zero is invalid for an explicitly supplied allele frequency. It would

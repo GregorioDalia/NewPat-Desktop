@@ -312,6 +312,9 @@ def run_validated_request(request: dict, script: Path, native_arguments: list[st
             if request["workflow"] == "fetal-sex":
                 from newpat_scientific.fetal_sex import publish_outputs
                 publish_outputs(request)
+            elif request["workflow"] == "cpi":
+                from newpat_scientific.cpi import publish_cpi_summary
+                publish_cpi_summary(request)
             artifacts = validate_standalone_outputs(request)
             if cancellation.signum is not None:
                 validation_state["outcome"] = "cancelled"

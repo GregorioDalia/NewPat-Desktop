@@ -22,7 +22,7 @@ import tempfile
 import time
 
 from newpat_scientific.contamination import prepare_contamination
-from newpat_scientific.cpi import prepare_cpi
+from newpat_scientific.cpi import prepare_cpi, publish_cpi_summary
 from newpat_scientific.cpin import prepare_cpin
 from newpat_scientific.fetal_sex import prepare_fetal_sex, publish_outputs as publish_fetal_sex_outputs, stage_calling_tables
 from newpat_scientific.settings import normalize_settings, settings_context
@@ -488,6 +488,8 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
         with phase("output-validation", workflow=step["workflow"], step=step["id"]):
             if step["workflow"] == "fetal-sex":
                 publish_fetal_sex_outputs(request)
+            elif step["workflow"] == "cpi":
+                publish_cpi_summary(request)
             artifacts = _collect_outputs(step, request, root, output)
         with phase("presentation-finalization", workflow=step["workflow"], step=step["id"]):
             presentation = finish_presentation(request, root)

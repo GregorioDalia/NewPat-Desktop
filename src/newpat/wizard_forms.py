@@ -11,6 +11,7 @@ from typing import Any, Callable
 from newpat.adapters.panels import read_dnp_list, read_snp_positions
 from newpat.errors import Cancelled, ValidationError
 from newpat.scientific_options import edit_scientific_settings
+from newpat_scientific.cpi import validate_cutoff_label
 from newpat_scientific.files import require_population_frequencies
 from newpat_scientific.panels import read_position_panel as read_typed_panel
 from newpat.experiments.options import ExecutionOptions
@@ -274,7 +275,7 @@ class WorkflowForm:
             "mother_prefix": "Il nome del file e' prefisso + identificativo materno + .txt. Esempio: Mother + A1 diventa MotherA1.txt. :vuoto elimina il prefisso.",
             "father_prefix": "Il nome del file e' prefisso + identificativo paterno + .txt. Esempio: Father + A1 diventa FatherA1.txt. :vuoto elimina il prefisso.",
             "popfreq": "Scegliere la tabella delle frequenze di popolazione, separata da tabulazioni, con coordinate chr/pos (SNP) oppure chr/pos1/pos2 (DNP), Ref_f.pop e Alt_f.pop.",
-            "cutoffs": "Per ciascun gruppo di siti inserire prima un'etichetta, poi il percorso del file di coordinate. Esempio di etichetta: pannello_A. Non usare virgole o '=' nell'etichetta.",
+            "cutoffs": "Per ciascun gruppo di siti inserire prima un'etichetta, poi il percorso del file di coordinate. Esempio di etichetta: pannello_A. Non usare virgole, '=' o virgolette doppie nell'etichetta.",
             "cutoff_file": "Scegliere il file di coordinate per l'etichetta appena inserita: chr, pos per SNP oppure chr, pos1, pos2 per DNP. Il pannello può anche includere REF e ALT.",
             "cutoff_map": "Inserire etichetta=percorso, separando i gruppi con una virgola. Esempio: pannello_A=panels/a.txt,pannello_B=panels/b.txt. I file devono contenere le coordinate dello stesso tipo SNP/DNP delle tabelle.",
             "err_const": "Lasciare vuoto per usare la costante SNP o DNP dei parametri scientifici. Un valore esplicito sovrascrive la costante del tipo di marcatori selezionato per questa analisi.",
@@ -407,8 +408,7 @@ class WorkflowForm:
                         if current or not field.required:
                             return current
                         continue
-                    if any(c in label for c in ",=") or any(ord(c) < 32 for c in label):
-                        raise ValidationError("Etichetta cutoff non valida: evitare virgole e '='.")
+                    validate_cutoff_label(label)
                     if label in {item[0] for item in current}:
                         raise ValidationError("Etichetta cutoff duplicata.")
                     source = self._read(Field("cutoff_file", "File cutoff", "file", check=check_count_panel))

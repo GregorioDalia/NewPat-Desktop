@@ -267,6 +267,7 @@ class WorkflowPlanTests(unittest.TestCase):
             ("named", [], "plan.cutoff_mode"),
             ("all", [{"label": "", "path": "/inputs/p.tsv"}], "plan.cutoff_mode"),
             ("panel", [{"label": "named", "path": "/inputs/p.tsv"}], "plan.cutoff_label"),
+            ("named", [{"label": '"Group A"', "path": "/inputs/p.tsv"}], "plan.cutoff_label"),
             ("named", [{"label": "bad=name", "path": "/inputs/p.tsv"}], "plan.cutoff_label"),
         ):
             with self.subTest(mode=mode, cutoffs=cutoffs):

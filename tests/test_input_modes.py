@@ -383,6 +383,7 @@ class InputModeTests(unittest.TestCase):
         panel = self.write("panel.tsv", "chr\tpos1\tpos2\nchr1\t100\t101\n")
         for options in ({"panel": panel, "cutoffs": [("Full", panel)]},
                         {"cutoffs": []}, {"cutoff_map": ""}, {"cutoff_map": "Full="},
+                        {"cutoffs": [('"Group A"', panel)]}, {"cutoff_map": f'"Group A"={panel}'},
                         {"cutoffs": [("bad,label", panel)]}):
             with self.subTest(options=options), self.assertRaises(ValidationError):
                 self.workflows.cpi(**args, **options)

@@ -181,6 +181,8 @@ class ScientificOutputTests(unittest.TestCase):
             (self.output / name).mkdir()
         for name in ("All_CPIplots.pdf", f"{pair}_CPIplot.pdf"):
             (self.output / "plots" / name).write_bytes(b"%PDF-1.7")
+        het = self.output / f"{pair}_HET_child_sites.txt"
+        het.write_text("chr\tpos\tfetal_reads\nchr1\t10\t2\n")
         (self.output / f"{pair}_HOM_child_sites.txt").write_text(
             "chr\tpos\tPaternal_allele\tFather_genotype\tMismatch\tPaternity_Index\n")
 
@@ -215,6 +217,12 @@ class ScientificOutputTests(unittest.TestCase):
             with self.subTest(raw=raw, log=log), self.assertRaisesRegex(PlanExecutionError, "invalid CPI components"):
                 verify(raw, log)
 
+        for data in ("", "chr1\t10\t123", "chr1\t10\t1", "chr1\tbad\t2", "chr1\t0\t2",
+                     "chr1\t10\t2\n1\t10\t2", "chr1\t10\t1.5", "chrX\t10\t2"):
+            with self.subTest(data=data), self.assertRaises(PlanExecutionError):
+                het.write_text(f"chr\tpos\tfetal_reads\n{data}\n")
+                verify(1, 0)
+
     def test_cpin_summary_and_provenance_must_match_requested_settings(self):
         from newpat_scientific.settings import normalize_settings, describe_settings
         request = {"workflow": "cpin", "trios": "M:F:C", "marker_type": "SNP",
@@ -240,11 +248,11 @@ class ScientificOutputTests(unittest.TestCase):
 
         write_rows(row)
         sites = self.output / f"{native}_sites.txt"
-        table = ("Status\tGenotype_combination\tPaternity_status\tPaternity_Index\tMismatch"
+        table = ("chr\tpos\tStatus\tGenotype_combination\tPaternity_status\tPaternity_Index\tMismatch"
                  "\tRequired_paternal_allele\tPaternal_transmission\tRef_f.pop\tAlt_f.pop\n"
-                 "eligible\thom_het\tmatch\t2\tFALSE\tREF\t1\t0.5\t0.5\n"
-                 "eligible\thet_het\tno_obligatory_allele\t1\tNA\tNA\tNA\t0.5\t0.5\n"
-                 "mother_child_incompatible\tNA\tNA\tNA\tNA\tNA\tNA\t0.5\t0.5\n")
+                 "chr1\t10\teligible\thom_het\tmatch\t2\tFALSE\tREF\t1\t0.5\t0.5\n"
+                 "chr1\t20\teligible\thet_het\tno_obligatory_allele\t1\tNA\tNA\tNA\t0.5\t0.5\n"
+                 "chr1\t30\tmother_child_incompatible\tNA\tNA\tNA\tNA\tNA\tNA\t0.5\t0.5\n")
         sites.write_text(table)
         artifacts = validate_standalone_outputs(request)
         self.assertIn("scientific-settings", artifacts)
@@ -259,7 +267,9 @@ class ScientificOutputTests(unittest.TestCase):
         with self.assertRaisesRegex(PlanExecutionError, "duplicate"):
             validate_standalone_outputs(request)
         write_rows(row)
-        for changed in (table.replace("no_obligatory_allele", "mismatch"), table.replace("match\t2", "match\t4"),
+        for changed in (table.replace("chr1\t20", "1\t10"), table.replace("chr1\t30", "chr1\t10"),
+                        table.replace("chr1\t20", "chr1\tbad"), table.replace("chr1\t10", "chr1\t0"),
+                        table.replace("no_obligatory_allele", "mismatch"), table.replace("match\t2", "match\t4"),
                         table.replace("NA\tNA\tNA\tNA", "NA\tNA\t1\tNA")):
             sites.write_text(changed)
             with self.assertRaises(PlanExecutionError):

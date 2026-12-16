@@ -14,6 +14,7 @@ from pathlib import PurePosixPath
 import re
 import unicodedata
 
+from newpat_scientific.cpi import validate_cutoff_label
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.fetal_sex import input_roles as fetal_sex_roles
 from newpat_scientific.locus_review import imported_table_ids, validate_review
@@ -126,10 +127,13 @@ def _cutoffs(value: object, mode: object, label: str) -> list[dict]:
         name = entry["label"]
         if not isinstance(name, str) or name != name.strip() or (
             mode == "panel" and name != ""
-        ) or (mode == "named" and not name) or any(
-            char in ",=" or unicodedata.category(char) == "Cc" for char in name
         ):
             _fail("plan.cutoff_label", f"{label}: invalid cutoff label.")
+        if mode == "named":
+            try:
+                validate_cutoff_label(name, language="en")
+            except ValidationError as exc:
+                _fail("plan.cutoff_label", f"{label}: {exc}")
         if name in labels:
             _fail("plan.duplicate", f"{label}: duplicate cutoff label {name}.")
         labels.add(name)

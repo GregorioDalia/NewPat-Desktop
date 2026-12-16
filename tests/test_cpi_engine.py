@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from newpat_scientific.cpi import normalize_pairs, prepare_cpi
+from newpat_scientific.cpi import normalize_pairs, prepare_cpi, publish_cpi_summary
 from newpat_scientific.errors import ValidationError
 
 
@@ -71,6 +71,28 @@ class CpiEngineTests(unittest.TestCase):
             "source_sha256": hashlib.sha256(original).hexdigest(),
             "prepared_sha256": hashlib.sha256(staged.read_bytes()).hexdigest(),
         }])
+
+    def test_only_confirmed_missing_paternal_counts_are_published(self):
+        request = {**self.request, "marker_type": "DNP", "scientific_settings": {"other_fraction_max": 1},
+                   "cutoff_mode": "named", "cutoffs": [{"label": "Group A", "path": str(self.panel)}]}
+        prepare_cpi(request)
+        summary = self.run / "output/Summary_FetalFraction_CPI.csv"
+        original = (b'"Pair","Cutoff","N_sites_mother","N_sites_father","CPI_medianFF"\n'
+                    b'"MotherA-FatherB_DNPs","Group A",1,NA,NA\n'
+                    b'"MotherA-FatherC_DNPs","Group A",1,1,1.255\n')
+        summary.write_bytes(original)
+        with self.assertRaisesRegex(ValidationError, "unable to reconcile"):
+            publish_cpi_summary(request)
+        self.assertEqual(summary.read_bytes(), original)
+        father = self.run / "work/inputs/FatherB.txt"
+        father.write_bytes(self.sample_bytes.replace(b"98 2 0", b"0 0 100"))
+        summary.write_bytes(original.replace(b",1,NA,", b",2,NA,"))
+        with self.assertRaisesRegex(ValidationError, "unable to reconcile"):
+            publish_cpi_summary(request)
+        summary.write_bytes(original)
+        publish_cpi_summary(request)
+        self.assertEqual(summary.read_bytes(), original.replace(b",1,NA,", b",1,1,"))
+        self.assertEqual((self.run / "work/native-Summary_FetalFraction_CPI.csv").read_bytes(), original)
 
     def test_population_quotes_are_decoded_once_for_native_tsv(self):
         population = ('"chr"\tpos1\t"pos2"\t"Ref_f.pop"\tAlt_f.pop\t"source pos label"\r\n'
@@ -267,7 +289,7 @@ class CpiEngineTests(unittest.TestCase):
         cases = [(None, []), ([], []), ("other", []), ("all", [valid]), ("panel", []),
                  ("panel", [valid]), ("panel", [valid, valid]), ("named", []), ("named", None),
                  ("named", [{}]), ("named", [{**valid, "extra": 1}]), ("named", [valid, valid])]
-        for label in (None, [], "", "A=B", "A,B", "A\nB", "A\x7fB"):
+        for label in (None, [], "", "A=B", "A,B", '"Group A"', 'Group "A"', "A\nB", "A\x7fB"):
             cases.append(("named", [{**valid, "label": label}]))
         for mode, cutoffs in cases:
             with self.subTest(mode=mode, cutoffs=cutoffs):
