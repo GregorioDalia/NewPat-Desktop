@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
+from newpat_scientific.files import require_count_input
+from newpat_scientific.presentation import _copy_table
 from newpat_scientific.settings import settings_context
 
 from downstream_oracle_tables import alleles, coordinate as make_coordinate, coordinate_header, write_table
@@ -50,6 +52,68 @@ def write_samples(inputs, marker):
 
 @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
 class ContaminationOracles(unittest.TestCase):
+    def test_imported_sample_values_are_not_rebound_to_matching_aliases(self):
+        for order in ((2, 1), (1, 2)):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                panel = root / "panel.tsv"
+                write_table(panel, ("chr", "pos"), [("1", 37)])
+                labels = {f"table_{i:04d}": f"table_{n:04d}.tsv" for i, n in enumerate(order, 1)}
+                header = ("sample", "SourceID", "chr", "pos", "REF", "ALT", "N_REF", "N_ALT", "N_Other")
+                samples = []
+                for alias, n in zip(labels, order, strict=True):
+                    source = root / labels[alias]
+                    write_table(source, header, [(source.stem, f"S{n}", "1", 37, "A", "T", 97-n, 3+n, 0)])
+                    self.assertEqual(require_count_input(source, "SNP", cpi=False), [])
+                    samples.append({"path": str(source), "name": alias + ".txt"})
+                originals = {p: p.read_bytes() for p in root.iterdir()}
+                run = root / "run"
+                result = execute_workflow("contamination", run, panel=str(panel), samples=samples,
+                                          marker_type="SNP", presentation={"samples": labels, "pairs": {}})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(originals, {p: p.read_bytes() for p in originals})
+                out, display = run / "output", run / "output/presentation"
+                self.assertEqual(table(display / "sample-map.tsv"), [
+                    {"internal_id": key, "original_name": name, "display_name": name} for key, name in labels.items()])
+                self.assertEqual(table(display / "Contamination_summary.txt"), [
+                    dict(row, individuo=labels[row["individuo"]]) for row in table(out / "contamination_summary.txt")])
+                for alias, name in labels.items():
+                    native, = table(out / f"contamination_{alias}.txt")
+                    self.assertEqual({key: native[key] for key in header}, table(root / name)[0])
+                    readable, = display.glob(f"*__{alias}_*_Contamination.txt")
+                    row, = table(readable)
+                    self.assertEqual(row.pop("Sample"), name)
+                    row["sample"] = row.pop("Input_sample")
+                    self.assertEqual(row, native)
+
+    def test_reimport_readable_calls_preserves_both_sample_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            panel = root / "panel.tsv"
+            write_table(panel, ("chr", "pos"), [("1", 37), ("1", 38)])
+            calls, exported = root / "calls.txt", root / "Display_SNP.txt"
+            write_table(calls, ("chr", "pos", "REF", "ALT", "N_REF", "N_ALT", "N_Other"),
+                        [("1", 37, "A", "T", 97, 3, 0), ("1", 38, "A", "T", 96, 4, 0)])
+            _copy_table(calls, exported, {}, sample="Display.bam")
+            original = exported.read_bytes()
+            self.assertEqual(require_count_input(exported, "SNP", cpi=False), [])
+            run = root / "run"
+            result = execute_workflow("contamination", run, panel=str(panel), marker_type="SNP",
+                                      samples=[{"path": str(exported), "name": "table_0001.txt"}],
+                                      presentation={"samples": {"table_0001": exported.name}, "pairs": {}})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(exported.read_bytes(), original)
+            out = run / "output"
+            self.assertEqual(table(out / "contamination_summary.txt")[0]["mean_contamination"], "0.035")
+            native = table(out / "contamination_table_0001.txt")
+            self.assertEqual([row["Sample"] for row in native], ["Display.bam", "Display.bam"])
+            readable, = (out / "presentation").glob("*_Contamination.txt")
+            rows = table(readable)
+            for row in rows:
+                self.assertEqual(row["Sample"], exported.name)
+                row["Sample"] = row.pop("Input_Sample")
+            self.assertEqual(rows, native)
+
     def check_sample(self, output, name, summary, expected):
         rows = table(output / f"contamination_{name}.txt")
         # Keep chromosome as a string and both DNP positions in the key.

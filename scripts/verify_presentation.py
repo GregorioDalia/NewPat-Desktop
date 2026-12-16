@@ -65,18 +65,31 @@ def check_readable(run: Path, *, artifact_root: Path | None = None) -> dict:
                 raise ValueError("Unexpected excluded chromosome export without a canonical audit table")
             continue
         expected = read_table(native)
-        headers = expected[0][:]
-        expected[0] = [config["replacements"].get(value, value) if value.startswith("GT_") else value
-                       for value in headers]
-        for row in expected[1:]:
-            for number, header in enumerate(headers):
-                if header in {"Pair", "Trio", "individuo", "sample"}:
-                    row[number] = config["replacements"].get(row[number], row[number])
+        actual = read_table(readable)
+        headers = expected[0]
         if export["sample"]:
+            # Only the leading label is generated. Imported fields retain
+            # their position and values, including previous Sample labels.
+            if not actual or len(actual[0]) != len(headers) + 1:
+                raise ValueError(f"Unexpected individual table headers: {source}")
+            for number, header in enumerate(headers):
+                if header.casefold() == "sample":
+                    label = actual[0][number + 1]
+                    if (not re.fullmatch(rf"Input_{re.escape(header)}(?:_[1-9][0-9]*)?", label)
+                            or sum(name.casefold() == label.casefold() for name in actual[0]) != 1):
+                        raise ValueError(f"Ambiguous input sample column: {source}")
+                    headers[number] = label
             expected[0].insert(0, "Sample")
             for row in expected[1:]:
                 row.insert(0, config["samples"][export["sample"]])
-        if read_table(readable) != expected:
+        else:
+            expected[0] = [config["replacements"].get(value, value) if value.startswith("GT_") else value
+                           for value in headers]
+            for row in expected[1:]:
+                for number, header in enumerate(headers):
+                    if header in {"Pair", "Trio", "individuo", "sample"}:
+                        row[number] = config["replacements"].get(row[number], row[number])
+        if actual != expected:
             raise ValueError(f"Readable table changed a scientific field: {source}")
     extracted = {}
     for source, export in config["plots"].items():

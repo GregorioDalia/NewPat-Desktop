@@ -160,10 +160,13 @@ def prepare_presentation(request: dict, script: Path, arguments: list[str]) -> l
     output, work = Path(request["out_dir"]), Path(request["work_dir"])
     directory = output / "presentation"
     directory.mkdir(exist_ok=False)
+    workflow = request["workflow"]
     samples = _unique_labels(value["samples"])
     pairs = _pair_map(request, samples, value["pairs"])
     replacements = {**samples, **pairs}
-    replacements.update({f"GT_{key}": f"GT_{label}" for key, label in samples.items()})
+    # Only the callers generate GT_<id> headers. Elsewhere GT_A can itself be a sample ID.
+    if workflow in {"snp-call", "dnp-call"}:
+        replacements.update({f"GT_{key}": f"GT_{label}" for key, label in samples.items()})
     plots = {}
     tables = {}
 
@@ -173,7 +176,6 @@ def prepare_presentation(request: dict, script: Path, arguments: list[str]) -> l
             record["optional"] = True
         (plots if kind == "plot" else tables)[source] = record
 
-    workflow = request["workflow"]
     if workflow == "dnp-call":
         for identity, label in samples.items():
             stem = _filename(label, identity)
@@ -237,6 +239,23 @@ def prepare_presentation(request: dict, script: Path, arguments: list[str]) -> l
     return ["Rscript", str(Path(__file__).with_suffix(".R")), *arguments]
 
 
+def _individual_headers(headers: list[str]) -> list[str]:
+    """Reserve Sample for this export, even when reimporting a previous copy."""
+    used = {name.casefold() for name in headers}
+    result = ["Sample"]
+    for name in headers:
+        if name.casefold() == "sample":
+            candidate = f"Input_{name}"
+            suffix = 2
+            while candidate.casefold() in used:
+                candidate = f"Input_{name}_{suffix}"
+                suffix += 1
+            used.add(candidate.casefold())
+            name = candidate
+        result.append(name)
+    return result
+
+
 def _copy_table(source: Path, target: Path, replacements: dict[str, str], *, sample: str | None = None) -> None:
     delimiter = "," if source.suffix == ".csv" else "\t"
     with source.open(encoding="utf-8-sig", newline="") as source_stream:
@@ -244,18 +263,23 @@ def _copy_table(source: Path, target: Path, replacements: dict[str, str], *, sam
         headers = next(reader, None)
         if headers is None:
             raise PlanExecutionError("presentation.table", f"Tabella senza intestazione: {source.name}")
-        if sample is not None and "Sample" in headers:
-            raise PlanExecutionError("presentation.table", "La tabella scientifica contiene già una colonna Sample.")
-        identity_columns = [index for index, header in enumerate(headers)
-                            if header in {"Pair", "Trio", "individuo", "sample"}]
-        output_headers = [_spreadsheet_label(replacements.get(header, header)) if header.startswith("GT_") else header
-                          for header in headers]
-        sample_prefix = [] if sample is None else [_spreadsheet_label(sample)]
+        if sample is not None:
+            # Individual tables carry the identity in the export record. All
+            # source columns are data, even when they resemble internal IDs.
+            identity_columns = []
+            output_headers = _individual_headers(headers)
+            sample_prefix = [_spreadsheet_label(sample)]
+        else:
+            identity_columns = [index for index, header in enumerate(headers)
+                                if header in {"Pair", "Trio", "individuo", "sample"}]
+            output_headers = [_spreadsheet_label(replacements.get(header, header)) if header.startswith("GT_") else header
+                              for header in headers]
+            sample_prefix = []
         destination = target.open("x", encoding="utf-8", newline="")
         try:
             with destination:
                 writer = csv.writer(destination, delimiter=delimiter, lineterminator="\n")
-                writer.writerow((["Sample"] if sample_prefix else []) + output_headers)
+                writer.writerow(output_headers)
                 for row in reader:
                     if len(row) != len(headers):
                         raise PlanExecutionError("presentation.table", f"Tabella non rettangolare: {source.name}")
@@ -372,6 +396,9 @@ def _interpretation_notes(workflow: str) -> str:
             "Per i siti inclusi, Paternity_status distingue match, mismatch e assenza di un allele paterno "
             "obbligato quando madre e figlio sono entrambi eterozigoti.</p>"),
         "contamination": (
+            "<p>Nelle tabelle individuali Sample identifica il campione analizzato. Le eventuali colonne "
+            "omonime del file di ingresso mantengono i valori originali della tabella canonica e sono indicate "
+            "con il prefisso Input_ e, se necessario, un suffisso numerico.</p>"
             "<p>Le stime di contaminazione sono frazioni: 0,025 corrisponde al 2,5%. La tabella di riepilogo separa "
             "i campioni e riporta anche il numero di loci usati. Un campione senza loci informativi mantiene "
             "le stime NA; non deve essere interpretato come contaminazione nulla.</p>"),
