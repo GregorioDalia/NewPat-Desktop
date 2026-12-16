@@ -383,7 +383,10 @@ class UpdateDiscoveryTests(unittest.TestCase):
                 items[0] = release_fixture("1.0.1")[0]
             self.network.add_json(f"{API}/releases?per_page=100&page={page}", items)
         last = f"{API}/releases?per_page=100&page=4"
-        for response, status in ((b'[{"id":399}]', "incomplete"), (b"[false]", "invalid_metadata"),
+        for response, status in ((b'[{"id":399}]', "incomplete"),
+                                 (b'[{"id":101}]', "incomplete"),  # Seen on page one.
+                                 (b'[{"id":401},{"id":401}]', "incomplete"),
+                                 (b"[false]", "invalid_metadata"),
                                  (URLError("offline"), "offline"),
                                  (HTTPError(last, 429, "retry", {}, None), "rate_limited")):
             with self.subTest(status=status):

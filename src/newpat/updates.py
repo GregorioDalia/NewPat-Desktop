@@ -281,7 +281,7 @@ class UpdateClient:
         # the catalogue under the original time budget before offering anything.
         offset = requests = 0
         per_page = 100
-        previous_ids = set()
+        seen_ids: set[int] = set()
         while self.max_pages is None or requests < self.max_pages:
             page = offset // per_page + 1
             requests += 1
@@ -296,10 +296,15 @@ class UpdateClient:
                 continue
             _required(isinstance(batch, list) and len(batch) <= per_page and all(isinstance(item, dict) for item in batch),
                       "Elenco delle release non valido.")
-            ids = {item["id"] for item in batch if type(item.get("id")) is int}
-            if previous_ids.intersection(ids):
-                raise UpdateError("Controllo aggiornamenti incompleto: elenco delle release cambiato.", status="incomplete")
-            previous_ids = ids
+            # Reordering can repeat an ID several pages later and silently skip
+            # a newer release. Never offer a candidate from a partial catalogue.
+            for item in batch:
+                release_id = item.get("id")
+                if type(release_id) is int:
+                    if release_id in seen_ids:
+                        raise UpdateError("Controllo aggiornamenti incompleto: elenco delle release cambiato.",
+                                          status="incomplete")
+                    seen_ids.add(release_id)
             yield from batch
             if len(batch) < per_page:
                 return
