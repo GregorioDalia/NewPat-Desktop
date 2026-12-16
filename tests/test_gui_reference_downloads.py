@@ -272,3 +272,51 @@ def test_accepted_cancel_after_index_write_prevents_registration(downloads_manag
     root = catalog.path.parent / "reference-genomes"
     assert not catalog.entries and not (root / "hg19.partial").exists()
     assert (root / "hg19").exists() is cached
+
+
+@pytest.mark.parametrize("build,language,error,diagnostic", [
+    ("grch37", "it", RuntimeError, "Riprova"), ("grch38", "en", OSError, "Try again"),
+])
+def test_failure_to_start_a_transfer_is_visible_and_retryable(
+        downloads_manager, monkeypatch, build, language, error, diagnostic):
+    manager, catalog = downloads_manager
+    monkeypatch.setitem(downloads.SOURCES, build, replace(SOURCE, name=downloads.SOURCES[build].name))
+    params = {"build": build, "language": language}
+
+    def unavailable(thread):
+        raise error("Cannot start a new thread")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(downloads.threading.Thread, "start", unavailable)
+        with pytest.raises(ValidationError, match=diagnostic) as exc:
+            manager.call("start", params)
+    state = manager.call("status", params)
+    assert state["status"] == "failed" and state["error"] == str(exc.value)
+    assert manager.call("cancel", params) == state
+    assert not catalog.entries
+    assert manager.call("start", params)["status"] == "downloading"
+    result = wait_for(manager, "ready", build)
+    assert result["error"] is None and catalog.entries == [result["entry"]]
+
+
+@pytest.mark.parametrize("build,language,diagnostic", [
+    ("grch37", "it", "in chiusura"), ("grch38", "en", "closing"),
+])
+def test_late_desktop_transfer_after_close_never_starts(
+        downloads_manager, monkeypatch, build, language, diagnostic):
+    from newpat.desktop.app import DesktopApplication
+
+    _, catalog = downloads_manager
+    service = SimpleNamespace(reference_catalog=lambda lang: catalog,
+                              jobs=SimpleNamespace(close_if_idle=lambda: ()))
+    app = DesktopApplication(host=object(), service=service)
+    params = {"build": build, "language": language}
+    monkeypatch.setattr(downloads.threading.Thread, "start", lambda thread: pytest.fail("worker started"))
+    try:
+        assert app.on_close()
+        with pytest.raises(ValidationError, match=diagnostic):
+            app.call("references.download", params)
+        assert app.call("references.download_status", params)["status"] == "idle"
+        assert not catalog.entries
+    finally:
+        app.server.close()

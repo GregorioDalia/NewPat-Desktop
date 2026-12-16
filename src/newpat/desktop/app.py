@@ -411,6 +411,8 @@ class DesktopApplication:
 
     def on_close(self):
         accepted = self._can_close()
+        if accepted:
+            self.reference_downloads.close()
         if self._windows_handoff == "closing":
             self._windows_handoff = "approved" if accepted else "cancelled"
         return accepted
@@ -465,12 +467,12 @@ class DesktopApplication:
                 finally:
                     # An exceptional native exit can skip on_close while an
                     # HTTP request is still verifying files in another thread.
+                    self.reference_downloads.close()
                     self.service.jobs.stop_accepting()
             if code == 0 and self._windows_handoff == "approved":
                 return HANDOFF_EXIT_CODE
             return code
         finally:
-            self.reference_downloads.close()
             logger.removeHandler(handler)
             handler.close()
 
