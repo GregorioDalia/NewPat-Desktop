@@ -531,20 +531,36 @@ def test_gui_lost_install_reply_recovers_windows_close(page, upgrade_session, mo
 @pytest.mark.parametrize("channel,version,count", [("stable", "1.0.10", 300)])
 @pytest.mark.parametrize("platform", ["linux-x86_64"])
 @pytest.mark.parametrize("language", ["en", "it"])
+@pytest.mark.parametrize("reason,it,en", [
+    ("missing", "Manca un componente", "A required installation component is missing"),
+    ("source", "versione installata dal pacchetto Ubuntu", "installed from the Ubuntu package"),
+    ("launch_failed", "Impossibile aprire il terminale", "terminal could not be opened"),
+    ("unconfirmed", "Il terminale non ha confermato", "terminal did not confirm"),
+])
 def test_linux_manual_help_survives_navigation_but_not_revocation(
-    page, upgrade_session, monkeypatch, language,
+    page, upgrade_session, monkeypatch, language, reason, it, en, tmp_path,
 ):
     from newpat import linux_update
+    from newpat.resources import analysis_session
 
-    service, _, _ = upgrade_session
-    blocked = Mock(side_effect=AssertionError("Unexpected OS handoff"))
+    service, _, cache = upgrade_session
+    terminal = Mock(return_value=Mock(poll=Mock(return_value=1)))
+    if reason == "launch_failed":
+        terminal.side_effect = OSError("Terminal unavailable")
+    lock = tmp_path / "activity.lock"
+    lock.touch()
     monkeypatch.setattr("newpat.update_handoff.begin_update", begin_update)
     monkeypatch.setattr(linux_update, "require_supported_host", lambda: None)
-    monkeypatch.setattr(linux_update, "APP", ROOT)
+    if reason != "source":
+        monkeypatch.setattr(linux_update, "APP", ROOT)
+    monkeypatch.setattr(linux_update, "LOCK", lock)
+    monkeypatch.setattr(linux_update, "MARKER", tmp_path / "marker")
+    monkeypatch.setattr(linux_update, "_cache_directory", lambda: cache)
+    monkeypatch.setattr(linux_update, "_process_identity", lambda pid: "123")
     monkeypatch.setattr(linux_update, "os", SimpleNamespace(
-        **{**vars(os), "geteuid": lambda: 1000, "access": lambda *args: False}
+        **{**vars(os), "geteuid": lambda: 1000, "access": lambda *args: reason != "missing"}
     ))
-    monkeypatch.setattr(linux_update, "subprocess", SimpleNamespace(Popen=blocked))
+    monkeypatch.setattr(linux_update, "subprocess", SimpleNamespace(Popen=terminal, DEVNULL=-3))
 
     def click(action):
         page.locator(f'[data-action="{action}"]').first.click()
@@ -559,6 +575,14 @@ def test_linux_manual_help_survives_navigation_but_not_revocation(
     assert command.text_content() == linux_update.manual_install_command(package)
     wording = "Installazione guidata non disponibile" if language == "it" else "Guided installation is unavailable"
     assert wording in page.locator("#update-panel").inner_text()
+    assert (it if language == "it" else en) in page.locator("#update-panel").inner_text()
+    with analysis_session():
+        pass
+    if reason in ("launch_failed", "unconfirmed"):
+        directory, = cache.glob("handoff-*")
+        assert (directory / "cancel").is_file()
+    else:
+        assert not list(cache.glob("handoff-*"))
     for view in ("home", "environment"):
         page.locator(f'nav [data-view="{view}"]').click()
     assert command.text_content() == linux_update.manual_install_command(package)
@@ -567,4 +591,4 @@ def test_linux_manual_help_survives_navigation_but_not_revocation(
     click("confirm-install-update")
     page.locator('[data-action="download-update"]').wait_for()
     assert not command.count() and not service._downloads
-    blocked.assert_not_called()
+    assert terminal.call_count == int(reason in ("launch_failed", "unconfirmed"))

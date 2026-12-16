@@ -1023,7 +1023,8 @@ class GuiService:
                 started = begin_update(offer, downloaded, self.layout.project_dir,
                                        before_handoff=lambda: self._recheck_download(offer_id, downloaded))
             except ManualInstallRequired as exc:
-                return {"status": "manual_install", "command": exc.command, "close_required": False}
+                return {"status": "manual_install", "command": exc.command,
+                        "reason": exc.reason, "close_required": False}
             except UpdatePackageError as exc:
                 raise self._revoke_download(offer_id, downloaded) from exc
             if started:

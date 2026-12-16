@@ -131,6 +131,24 @@ class LinuxUpdateTests(unittest.TestCase):
             self.assertEqual(update.run_handoff(pending[0]), 1)
         run.assert_not_called()
 
+    def test_unconfirmed_terminal_cannot_offer_a_package_changed_during_launch(self):
+        def modify(*args):
+            self.package.write_bytes(b"?" * self.size)
+            return False
+
+        with (patch.object(update, "require_supported_host"),
+              patch.object(update.os, "geteuid", return_value=1000),
+              patch.object(update.os, "access", return_value=True),
+              patch.object(update, "LOCK", self.lock), patch.object(update, "MARKER", self.marker),
+              patch.object(update, "_cache_directory", return_value=self.root),
+              patch.object(update, "_process_identity", return_value="123"),
+              patch.object(update.subprocess, "Popen"),
+              patch.object(update, "_wait_for_acknowledgement", side_effect=modify),
+              self.assertRaises(update.LinuxPackageError)):
+            update.start_linux_update(self.package, self.checksum, self.size, project_dir=update.APP)
+        directory, = self.root.glob("handoff-*")
+        self.assertTrue((directory / "cancel").is_file())
+
     def test_timeout_and_interrupt_cancel_the_pending_handoff(self):
         for phase in ("timeout", "interrupt_wait", "interrupt_spawn", "spawn_error"):
             expected = KeyboardInterrupt if phase.startswith("interrupt") else update.LinuxUpdateError

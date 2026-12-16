@@ -24,9 +24,10 @@ HANDOFF_EXIT_CODE = 85
 class ManualInstallRequired(NewPatError):
     """A verified package needs a manual step. Keep the command separate from UI text."""
 
-    def __init__(self, message, command):
+    def __init__(self, message, command, *, reason):
         super().__init__(message)
         self.command = command
+        self.reason = reason
 
 
 class UpdatePackageError(NewPatError):
@@ -281,11 +282,11 @@ def begin_update(offer, downloaded: Path, project_dir: Path, *, before_handoff=N
         raise NewPatError("Il pacchetto selezionato non e destinato a Linux x86_64.")
     try:
         # The Linux entry point verifies the file itself, including regular-file
-        # and hardlink checks. Do not hash the same package twice in this process.
+        # and hardlink checks, before launch and again after any failed handshake.
         return start_linux_update(package, offer.asset.sha256, offer.asset.size,
                                   parent_pid=os.getpid(), project_dir=project_dir, before_handoff=before_handoff)
     except LinuxManualInstallRequired as exc:
-        raise ManualInstallRequired(str(exc), manual_install_command(package)) from exc
+        raise ManualInstallRequired(str(exc), manual_install_command(package), reason=exc.reason) from exc
     except LinuxPackageError as exc:
         raise UpdatePackageError(str(exc)) from exc
     except LinuxUpdateError as exc:

@@ -277,9 +277,14 @@ const strings = {
  checkUpdates:['Controlla aggiornamenti','Check for updates'],
  downloadAndVerify:['Scarica e verifica','Download and verify'],
  installAndClose:['Installa e chiudi NewPat','Install and close NewPat'],
+ installLinuxManualTitle:['Installazione guidata non disponibile.', 'Guided installation is unavailable.'],
+ 'installLinuxReason.source':['L’aggiornamento guidato richiede la versione installata dal pacchetto Ubuntu.', 'Guided updates require NewPat to be installed from the Ubuntu package.'],
+ 'installLinuxReason.missing':['Manca un componente necessario per l’installazione guidata.', 'A required installation component is missing.'],
+ 'installLinuxReason.launch_failed':['Impossibile aprire il terminale di aggiornamento.', 'The update terminal could not be opened.'],
+ 'installLinuxReason.unconfirmed':['Il terminale non ha confermato l’avvio dell’aggiornamento.', 'The terminal did not confirm that the update started.'],
  installLinuxManualHelp:[
-  'Installazione guidata non disponibile. Manca il terminale o l’autorizzazione grafica. Puoi riprovare oppure copiare il comando qui sotto. Prima di eseguirlo, attendi la fine delle analisi e chiudi tutte le sessioni di NewPat.',
-  'Guided installation is unavailable. The terminal or graphical authorization service is missing. Retry or copy the command below. Before running it, wait for all analyses to finish and close every NewPat session.'
+  'Puoi riprovare oppure copiare il comando qui sotto. Prima di eseguirlo, attendi la fine delle analisi e chiudi tutte le sessioni di NewPat.',
+  'Retry or copy the command below. Before running it, wait for all analyses to finish and close every NewPat session.'
  ],
  installMacUpdateHelp:['Pacchetto verificato. Mostralo nel Finder, attendi la fine degli esperimenti e chiudi tutte le sessioni NewPat. Poi apri il file .pkg nel Finder per installarlo.','Package verified. Show it in Finder, wait for your experiments to finish and quit all NewPat sessions. Then open the .pkg file in Finder to install it.'],
  showInFinder:['Mostra nel Finder','Show in Finder'],

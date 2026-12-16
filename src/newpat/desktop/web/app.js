@@ -1813,6 +1813,7 @@ async function handoffUpdate(reveal,offerId){
   // Consent is final. Dismiss both confirmation actions before the first
   // await so neither Escape nor Cancel can suggest a cancelled launch.
   delete update.manualCommand;
+  delete update.manualReason;
   update.status='preparing_install';
   closeModal();
   if(state.view==='environment')render();
@@ -1830,7 +1831,10 @@ async function handoffUpdate(reveal,offerId){
   if(reveal&&error.code==='update_finder')throw new Error(t('showInFinderFailed'));
   throw error;
  }
- if(result.status==='manual_install'&&result.command)update.manualCommand=result.command;
+ if(result.status==='manual_install'&&result.command){
+  update.manualCommand=result.command;
+  update.manualReason=result.reason;
+ }
  update.status=result.close_required?'handoff_started':'verified';
  refreshAfterUpdate();
  if(result.close_required)await rpc('app.close');
@@ -1848,7 +1852,8 @@ function renderUpdate(){
   if(analysisBusy())action=notice(t('error.update_after_run'),'warning');
   else if(u.downloaded){
    if(u.manualCommand){
-    content+=notice(t('installLinuxManualHelp'),'warning')+
+    const reason='installLinuxReason.'+u.manualReason;
+    content+=notice([t('installLinuxManualTitle'),Object.hasOwn(L.strings,reason)?t(reason):'',t('installLinuxManualHelp')].join(' '),'warning')+
      `<pre class="path" tabindex="0" data-manual-command>${esc(u.manualCommand)}</pre>`;
    }
    if(u.offer.asset?.platform?.startsWith('darwin-')){

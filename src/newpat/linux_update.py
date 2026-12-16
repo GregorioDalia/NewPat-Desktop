@@ -43,6 +43,10 @@ class LinuxUpdateError(RuntimeError):
 class LinuxManualInstallRequired(LinuxUpdateError):
     """The package was verified, but a graphical installer cannot start."""
 
+    def __init__(self, message: str, *, reason: str = "missing"):
+        super().__init__(message)
+        self.reason = reason
+
 
 class LinuxPackageError(LinuxUpdateError):
     """The cached DEB can no longer be used for installation."""
@@ -137,19 +141,24 @@ def start_linux_update(package: Path, expected_sha256: str, expected_size: int,
     package = Path(package).absolute()
     if sys.platform != "linux" or os.geteuid() == 0:
         raise LinuxUpdateError("Avviare l'aggiornamento dall'applicazione Linux con il proprio utente.")
-    verify_package(package, expected_sha256, expected_size)
-    if before_handoff is not None:
-        before_handoff()
-    if project_dir is None or Path(project_dir).resolve() != APP:
-        raise LinuxUpdateError("L'aggiornamento guidato richiede il pacchetto installato. "
-                               + manual_install_command(package))
-    missing = [str(path) for path in (PKEXEC, APT, TERMINAL, PYTHON) if not os.access(path, os.X_OK)]
-    if missing:
-        raise LinuxManualInstallRequired(
-            "Il sistema non dispone del terminale o dell'autorizzazione grafica richiesti. "
-            "Attendere la fine delle analisi e chiudere tutte le sessioni NewPat. "
-            "Per installare il pacchetto verificato eseguire " + manual_install_command(package)
+
+    def recheck():
+        verify_package(package, expected_sha256, expected_size)
+        if before_handoff is not None:
+            before_handoff()
+
+    def manual(reason, message):
+        return LinuxManualInstallRequired(
+            message + " Attendere la fine delle analisi e chiudere tutte le sessioni NewPat. "
+            "Per installare il pacchetto verificato eseguire " + manual_install_command(package),
+            reason=reason,
         )
+
+    recheck()
+    if project_dir is None or Path(project_dir).resolve() != APP:
+        raise manual("source", "L'aggiornamento guidato richiede il pacchetto installato.")
+    if not all(os.access(path, os.X_OK) for path in (PKEXEC, APT, TERMINAL, PYTHON)):
+        raise manual("missing", "Manca un componente necessario per l'installazione guidata.")
     if not LOCK.is_file() or MARKER.exists():
         raise LinuxUpdateError("La configurazione del pacchetto e' incompleta. "
                                "Completare prima la precedente operazione APT.")
@@ -172,6 +181,7 @@ def start_linux_update(package: Path, expected_sha256: str, expected_size: int,
     _write_json(request_path, request)
     _write_json(directory / "state.json", {"phase": "waiting_for_application", "package": str(package)})
     acknowledged = False
+    launch_error = None
     try:
         process = subprocess.Popen(
             [str(TERMINAL), "-e", str(PYTHON), "-I", "-B", str(helper), "--request", str(request_path)],
@@ -180,9 +190,7 @@ def start_linux_update(package: Path, expected_sha256: str, expected_size: int,
         )
         acknowledged = _wait_for_acknowledgement(directory, parents, process)
     except OSError as exc:
-        _write_json(directory / "state.json", {"phase": "failed", "error": str(exc)})
-        raise LinuxUpdateError("Impossibile aprire il terminale di aggiornamento. "
-                               + manual_install_command(package)) from exc
+        launch_error = exc
     finally:
         # A detached terminal can already be running when Popen itself is
         # interrupted. Cancel even when the caller never received its handle.
@@ -190,10 +198,15 @@ def start_linux_update(package: Path, expected_sha256: str, expected_size: int,
             (directory / "cancel").touch(mode=0o600)
     if acknowledged:
         return True
-    _write_json(directory / "state.json", {"phase": "failed", "error": "Avvio del terminale non confermato."})
-    raise LinuxUpdateError("Avvio del terminale di aggiornamento non confermato. NewPat rimane aperto. "
-                           "Chiudere NewPat e installare il pacchetto verificato con: "
-                           + manual_install_command(package))
+    _write_json(directory / "state.json", {
+        "phase": "failed", "error": str(launch_error) if launch_error else "Avvio del terminale non confermato.",
+    })
+    # The file or channel may have changed during the handshake. Offer a manual
+    # command only after cancelling the worker and checking both again.
+    recheck()
+    if launch_error:
+        raise manual("launch_failed", "Impossibile aprire il terminale di aggiornamento.") from launch_error
+    raise manual("unconfirmed", "Avvio del terminale di aggiornamento non confermato. NewPat rimane aperto.")
 
 
 def _wait_for_acknowledgement(directory: Path, parents: list[dict], process) -> bool:
