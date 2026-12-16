@@ -251,6 +251,20 @@ def prepare_fetal_sex(request: dict, *, caller_warnings=(), caller_normalization
     return argv
 
 
+def _y_site_counts(records, path: Path, include_zero: bool) -> tuple[int, int, int]:
+    """Count Y sites in one pass, checking the recorded flags against the selected policy."""
+    total = covered = included = 0
+    for number, row in records:
+        has_reads = nonnegative_integer(row["Y_reads"], path, number, "Y_reads", language="en") > 0
+        used = include_zero or has_reads
+        if row["Covered"] != str(has_reads).upper() or row["Included"] != str(used).upper():
+            raise ValidationError(f"{path.name}: row {number}, inconsistent Covered or Included flag.")
+        total += 1
+        covered += has_reads
+        included += used
+    return total, covered, included
+
+
 def validate_tables(request: dict, directory: Path) -> None:
     values = normalize_settings("fetal-sex", request.get("scientific_settings"))
     path = directory / SUMMARY
@@ -303,7 +317,14 @@ def validate_tables(request: dict, directory: Path) -> None:
         extra = {"Y_reads", "Covered", "Included"} if role == "y" else {
             "ratio_Ref_mother", "ratio_Other", "fetal_reads", "fetal_percent"}
         audit = directory / SITE_TABLES[role]
-        actual = sum(1 for _ in table_rows(audit, set(_marker_columns(markers[role])) | set(COUNTS) | extra, role))
+        records = table_rows(audit, set(_marker_columns(markers[role])) | set(COUNTS) | extra, role)
+        if role == "y":
+            actual, covered, included = _y_site_counts(records, audit, values["include_zero_coverage_y"])
+            for field, measured in (("N_Y_covered_sites", covered), ("N_Y_sites_used", included)):
+                if nonnegative_integer(row[field], path, number, field, language="en") != measured:
+                    raise ValidationError(f"Fetal-sex summary {field} differs from the Y site table.")
+        else:
+            actual = sum(1 for _ in records)
         if count != actual:
             raise ValidationError(f"Fetal-sex summary differs from the {role} site table.")
 

@@ -189,6 +189,22 @@ def _percent(value, language, *, minimum=None):
     return (formatted.replace(".", ",") if language == "it" else formatted) + " %"
 
 
+def _consistent_y_counts(row):
+    # Older summaries may omit the total. Whenever available, it must bound
+    # the number of Y sites used for both the minimum and the ratio calculations.
+    if "N_Y_sites" not in row:
+        return True
+    total = read_count(row["N_Y_sites"])
+    used = read_count(row.get("N_Y_sites_used"))
+    covered = read_count(row.get("N_Y_covered_sites", 0))
+    if None in (total, used, covered) or not covered <= used <= total:
+        return False
+    if "Include_zero_coverage_Y" in row:
+        expected = {"TRUE": total, "FALSE": covered if "N_Y_covered_sites" in row else None}
+        return used == expected.get(row["Include_zero_coverage_Y"])
+    return True
+
+
 def interpret_fetal(row, params, language, *, run=None, sites=None):
     """Apply the gates recorded for this experiment, leaving the native ratios intact."""
     def t(it, en):
@@ -204,6 +220,9 @@ def interpret_fetal(row, params, language, *, run=None, sites=None):
     if not params:
         return insufficient(t("Impossibile verificare il riepilogo o le soglie registrate.",
                               "The summary or recorded thresholds could not be verified."))
+    if not _consistent_y_counts(row):
+        return insufficient(t("I conteggi dei siti Y nel riepilogo sono incoerenti.",
+                              "The Y site counts in the summary are inconsistent."))
     # The original DNP/DNP/SNP output has no regional marker columns.
     markers = {role: row[f"Marker_{role}"] for role in QUALIFIED_MARKERS if f"Marker_{role}" in row}
     if markers and markers not in RATIO_COMBINATIONS:

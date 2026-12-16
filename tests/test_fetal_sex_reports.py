@@ -548,3 +548,24 @@ def test_ratio_only_archive_does_not_gain_todays_fraction_defaults(tmp_path):
     assert "fraction_percent" not in archived
     doc["parameters"]["min_dnp_fraction_percent"] = 0.5
     assert conclusion()["value"] == "Not assessable"
+
+
+@pytest.mark.parametrize("language", ["en", "it"])
+@pytest.mark.parametrize(("total", "used", "covered", "include"), [
+    ("9", "10", "0", "TRUE"), ("10", "10", "11", "TRUE"), ("10", "n/a", "0", "TRUE"),
+    ("11", "10", "0", "TRUE"), ("10", "10", "0", "FALSE"),
+])
+def test_inconsistent_archived_y_counts_block_classification(tmp_path, language, total, used, covered, include):
+    from newpat.desktop.fetal_interpretation import interpret_fetal
+    from newpat_scientific.settings import normalize_settings
+
+    params = normalize_settings("fetal-sex")
+    sites = _autosomal_counts(tmp_path, "DNP", [(198, 2, 2)] * 30)
+    row = {"N_A_sites": "30", "N_X_sites": "10", "N_Y_sites": "10",
+           "N_Y_sites_used": "10", "N_Y_covered_sites": "0", "Include_zero_coverage_Y": "TRUE", "Fetal_reads_A": "60",
+           "Fetal_reads_X": "20", "Reads_Y": "0", "Ratio_A": "1", "Ratio_B": "0", "Ratio_C": "0"}
+    assert interpret_fetal(row, params, language, run=tmp_path, sites=sites)["value"] == "F"
+    row.update(N_Y_sites=total, N_Y_sites_used=used, N_Y_covered_sites=covered, Include_zero_coverage_Y=include)
+    outcome = interpret_fetal(row, params, language, run=tmp_path, sites=sites)
+    assert outcome["category"] == "nonassessable"
+    assert ("incoerenti" if language == "it" else "inconsistent") in outcome["explanation"]

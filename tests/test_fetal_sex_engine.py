@@ -109,6 +109,33 @@ def test_fetal_sex_validates_sample_settings_and_site_counts(tmp_path):
     with pytest.raises(ValidationError, match="autosomes site table"):
         validate_tables(request, out)
 
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("N_Y_sites_used", "11"), ("N_Y_sites_used", "9"), ("N_Y_sites_used", "n/a"),
+    ("N_Y_sites_used", "9.5"), ("N_Y_sites_used", "-1"), ("N_Y_covered_sites", "1"),
+])
+def test_used_and_covered_counts_must_match_the_y_table(tmp_path, field, value):
+    out = tmp_path / "output"
+    shutil.copytree(FIXTURE / "outputs/Female_fetus", out)
+    summary = out / "Fetal_sex_summary.txt"
+    header, data = summary.read_text().splitlines()
+    row = data.split("\t")
+    row[header.split("\t").index(field)] = value
+    summary.write_text(header + "\n" + "\t".join(row) + "\n")
+    with pytest.raises(ValidationError, match=field):
+        validate_tables(request_at(tmp_path), out)
+
+
+@pytest.mark.parametrize("flags", ["TRUE\tTRUE", "FALSE\tFALSE", "FALSE\tNA"])
+def test_y_site_flags_must_match_read_coverage_and_policy(tmp_path, flags):
+    out = tmp_path / "output"
+    shutil.copytree(FIXTURE / "outputs/Female_fetus", out)
+    table = out / "Y_sites.txt"
+    table.write_text(table.read_text().replace("FALSE\tTRUE", flags, 1))
+    with pytest.raises(ValidationError, match="Y_sites.txt: row 2"):
+        validate_tables(request_at(tmp_path), out)
+
+
 def combined_request(root):
     request = request_at(root)
     autosomes = Path(request.pop("autosomes"))
