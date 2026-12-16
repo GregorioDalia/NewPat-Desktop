@@ -57,6 +57,7 @@ class GuiService:
         self._update_offers = {}
         self._update_revision = 0
         self._downloads = {}
+        self._handoff_pending = False
         self._baseline = None
         self._results_key = None
         self._results_store = None
@@ -945,9 +946,20 @@ class GuiService:
         if self.jobs.active()["active"]:
             raise DesktopMessageError("update_after_run", "Attendere il termine dell’analisi prima dell’aggiornamento.")
         from newpat.update_handoff import UpdatePackageError, begin_update
+        # A launched helper waits for this process to exit. Reserve the entire
+        # session before verification, without holding the lock during I/O.
+        with self._lock:
+            if self._handoff_pending:
+                raise DesktopMessageError("handoff_pending", "Chiudi e riapri NewPat prima di riprovare.")
+            self._handoff_pending = True
+        started = False
         try:
-            result = begin_update(offer, downloaded, self.layout.project_dir,
-                                  before_handoff=lambda: self._recheck_download(offer_id, downloaded))
+            started = begin_update(offer, downloaded, self.layout.project_dir,
+                                   before_handoff=lambda: self._recheck_download(offer_id, downloaded))
         except UpdatePackageError as exc:
             raise self._revoke_download(offer_id, downloaded) from exc
-        return {"status": "handoff_started" if result else "not_started", "close_required": bool(result)}
+        finally:
+            if not started:
+                with self._lock:
+                    self._handoff_pending = False
+        return {"status": "handoff_started" if started else "not_started", "close_required": bool(started)}

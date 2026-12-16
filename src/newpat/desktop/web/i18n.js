@@ -159,6 +159,8 @@ const strings = {
  "updateStatus.unsupported_updater":["Serve un programma di aggiornamento più recente. Consulta le release ufficiali di NewPat.", "A newer updater is required. Check the official NewPat releases."],
  "updateStatus.invalid_metadata":["Impossibile verificare i dati dell’aggiornamento. Riprova più tardi.", "The update information could not be verified. Try again later."],
  "updateStatus.verified":["Pacchetto scaricato e verificato.", "Package downloaded and verified."],
+ "updateStatus.preparing_install":["Preparazione dell’aggiornamento in corso. NewPat si chiuderà al termine della verifica.", "Preparing the update. NewPat will close when verification is complete."],
+ "updateStatus.handoff_started":["Richiesta di aggiornamento inviata. Chiudi NewPat se la finestra rimane aperta.", "Update requested. Close NewPat if the window stays open."],
  "updateStatus.checking":["Controllo degli aggiornamenti in corso…", "Checking for updates…"],
  "updateStatus.downloading":["Download e verifica del pacchetto in corso…", "Downloading and verifying the package…"],
  "updateStatus.failed":["Controllo degli aggiornamenti non riuscito. Riprova.", "The update check failed. Try again."],

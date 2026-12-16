@@ -1564,33 +1564,42 @@ async function downloadUpdate(){
  if(state.view==='environment')render();
 }
 async function handoffUpdate(reveal,offerId){
- const update=state.update,revision=modalRevision;
- if(!update?.downloaded||(offerId&&offerId!==update.offer_id))return;
+ const update=state.update;
+ if(!update?.downloaded||update.status!=='verified'||(offerId&&offerId!==update.offer_id))return;
+ if(!reveal){
+  // Consent is final. Dismiss both confirmation actions before the first
+  // await so neither Escape nor Cancel can suggest a cancelled launch.
+  update.status='preparing_install';
+  closeModal();
+  if(state.view==='environment')render();
+ }
  let result;
  try{
   result=reveal?await rpc('updates.reveal',{offer_id:update.offer_id}):
                 await rpc('updates.install',{offer_id:update.offer_id,confirmed:true});
  }catch(error){
-  if(!reveal&&revision===modalRevision)closeModal();
   if(await expireUpdate(update,error))return;
   if(error.code==='update_package'||error.code==='update_download_first'){
    delete update.downloaded;update.status='download_failed';update.message=humanError(error);
-   if(state.view==='environment')render();
   }else if(reveal)throw new Error(t('showInFinderFailed'));
+  else update.status=error.code==='handoff_pending'?'handoff_started':'verified';
+  if(state.view==='environment')render();
   throw error;
  }
  if(!reveal){
-  if(revision===modalRevision)closeModal();
+  update.status=result.close_required?'handoff_started':'verified';
+  if(state.view==='environment')render();
   if(result.close_required)await rpc('app.close');
  }
 }
 function renderUpdate(){
- const u=state.update, check=button(t('checkUpdates'),'check-updates',{},'','activity');
+ const u=state.update,installing=u?.status==='preparing_install'||u?.status==='handoff_started';
+ const check=installing?'':button(t('checkUpdates'),'check-updates',{},'','activity');
  let content=u?`<p role="status">${esc(updateMessage(u.status))}</p>`:`<p class="help">${t('updateChannel')}: ${t(state.preferences.update_channel)}</p>`;
- if(u?.message&&!['available','up_to_date','no_eligible_release','verified','downloading'].includes(u.status)){
+ if(!installing&&u?.message&&!['available','up_to_date','no_eligible_release','verified','downloading'].includes(u.status)){
   content+=`<details class="disclosure"><summary>${t('experimentDiagnostic')}</summary><pre>${esc(u.message)}</pre></details>`;
  }
- if(u?.offer){
+ if(!installing&&u?.offer){
   content+=`<p class="section-gap"><b>NewPat ${esc(u.offer.version)}</b> · ${esc(t(u.offer.channel))}</p>`;
   let action=u.status==='downloading'?'':button(t('downloadAndVerify'),'download-update',{},'primary','download');
   if(u.downloaded){
@@ -2318,7 +2327,10 @@ async function action(name,data,element){
  if(name==='check-updates')return checkUpdates();
  if(name==='download-update')return downloadUpdate();
  if(name==='reveal-update')return handoffUpdate(true);
- if(name==='install-update'){showConfirmation(L.language==='it'?'Installa aggiornamento':'Install update',L.language==='it'?`Installare NewPat ${state.update.offer.version} e chiudere l’app?`:`Install NewPat ${state.update.offer.version} and close the app?`,'confirm-install-update',{offer:state.update.offer_id});return}
+ if(name==='install-update'){
+  if(state.update?.status!=='verified')return;
+  showConfirmation(L.language==='it'?'Installa aggiornamento':'Install update',L.language==='it'?`Installare NewPat ${state.update.offer.version} e chiudere l’app?`:`Install NewPat ${state.update.offer.version} and close the app?`,'confirm-install-update',{offer:state.update.offer_id});return;
+ }
  if(name==='confirm-install-update')return handoffUpdate(false,data.offer);
  if(name==='maintain'){const item=[...(state.installation.runtimes||[]),...(state.installation.cache||[])].find(i=>i.id===data.target)||state.installation.recovery;showConfirmation(data.operation==='cleanup'?t('remove'):(L.language==='it'?'Ripara installazione':'Repair installation'),`${item.name||''} ${item.path||''}\n${item.reason||''}\n${L.language==='it'?'NewPat verrà chiuso per questa operazione.':'NewPat will close for this operation.'}`,'confirm-maintain',{operation:data.operation,target:data.target});return}
  if(name==='confirm-maintain'){const r=await rpc('installation.maintain',{operation:data.operation,target:data.target,confirmed:true});closeModal();if(r.close_required)await rpc('app.close');return}

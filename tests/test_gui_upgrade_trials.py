@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.request import Request
@@ -380,3 +381,73 @@ def test_gui_discards_verified_offer_when_sessions_choose_same_channel(page, upg
     button("download-update").click()
     button("install-update").wait_for()
     assert page.evaluate("window.NewPatApp.state.update.offer_id") != token
+
+
+@pytest.mark.parametrize("channel,version,count", [("stable", "1.1.0", 300)])
+@pytest.mark.parametrize("platform", ["linux-x86_64", "windows-zip-x86_64", "windows-bootstrap-x86_64"])
+@pytest.mark.parametrize("language", ["it", "en"])
+def test_gui_install_confirmation_is_consumed_once(
+        page, upgrade_session, monkeypatch, platform, language):
+    """The launcher is simulated. Never give the desktop a real installer or close request."""
+    release = threading.Event()
+
+    def delayed_launch(*args, **kwargs):
+        assert release.wait(15)
+        return True
+
+    launcher = Mock(side_effect=DesktopMessageError("update_after_run", "Busy"))
+    monkeypatch.setattr("newpat.update_handoff.begin_update", launcher)
+    close = Mock(return_value={"closing": True})
+    monkeypatch.setattr(DesktopApplication, "_request_close", close)
+    page.expose_function("installerStarted", lambda: launcher.called)
+    page.expose_function("closeRequested", lambda: close.called)
+
+    def button(name):
+        return page.locator(f'[data-action="{name}"]')
+
+    button("check-updates").click()
+    button("download-update").click()
+    install, confirm = button("install-update"), button("confirm-install-update")
+    for cancel in ("button", "escape"):
+        install.click()
+        if cancel == "button":
+            page.get_by_role("button", name="Cancel" if language == "en" else "Annulla", exact=True).click()
+        else:
+            page.keyboard.press("Escape")
+        confirm.wait_for(state="detached")
+        launcher.assert_not_called()
+        close.assert_not_called()
+
+    # An error before launch must preserve the verified package for a deliberate retry.
+    install.click()
+    confirm.click()
+    page.locator("#toast").filter(has_text="analysis" if language == "en" else "analisi").wait_for()
+    launcher.assert_called_once()
+    close.assert_not_called()
+    launcher.reset_mock()
+    launcher.side_effect = delayed_launch
+    install.click()
+    confirm.click()
+    try:
+        page.wait_for_function("() => installerStarted()")
+        assert not page.locator('[role="dialog"]').count()
+        page.keyboard.press("Escape")
+        page.evaluate("() => NewPatApp.action('install-update', {})")
+        assert not page.locator('[role="dialog"]').count()
+        assert not install.count() and not confirm.count() and not button("check-updates").count()
+        progress = "Preparing the update" if language == "en" else "Preparazione dell’aggiornamento"
+        assert page.locator('[role="status"]').filter(has_text=progress).is_visible()
+        if platform == "linux-x86_64":
+            # A second client cannot bypass the UI by repeating the confirmed RPC.
+            error = page.evaluate("""() => newpatRpc('updates.install', {
+                offer_id: NewPatApp.state.update.offer_id, confirmed: true
+            }).catch(error => error.code)""")
+            assert error == "handoff_pending"
+        close.assert_not_called()
+    finally:
+        release.set()
+    page.wait_for_function("() => NewPatApp.state.update.status === 'handoff_started'")
+    page.wait_for_function("() => closeRequested()")
+    launcher.assert_called_once()
+    close.assert_called_once_with({})
+    assert not install.count()

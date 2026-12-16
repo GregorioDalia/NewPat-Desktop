@@ -464,6 +464,49 @@ class GuiServiceTests(GuiFixture):
                 self.assertEqual(error.exception.code, "update_after_run")
             handoff.assert_not_called()
 
+    def test_only_one_installer_can_wait_for_the_desktop_session(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        service = self.service()
+        entered, release = threading.Event(), threading.Event()
+        offer = Mock()
+        offer.asset.platform = "linux-x86_64"
+
+        def delayed_launch(*args, **kwargs):
+            entered.set()
+            self.assertTrue(release.wait(10))
+            return True
+
+        def request(token):
+            return service.call("updates.install", {"offer_id": token, "confirmed": True})
+
+        with (patch.object(service, "_downloaded_update", return_value=(offer, self.root / "trial.deb")),
+              patch("newpat.update_handoff.begin_update") as launch,
+              ThreadPoolExecutor(max_workers=1) as pool):
+            # Both a refusal and a launcher error must allow the next explicit attempt.
+            launch.return_value = False
+            self.assertFalse(request("first")["close_required"])
+            launch.side_effect = ValidationError("Terminal unavailable")
+            with self.assertRaisesRegex(ValidationError, "Terminal unavailable"):
+                request("first")
+
+            launch.reset_mock()
+            launch.side_effect = delayed_launch
+            first = pool.submit(request, "first")
+            try:
+                self.assertTrue(entered.wait(5))
+                with self.assertRaises(DesktopMessageError) as error:
+                    request("first")
+                self.assertEqual(error.exception.code, "handoff_pending")
+            finally:
+                release.set()
+            self.assertTrue(first.result(timeout=5)["close_required"])
+            # New offers cannot start another worker while this process is still alive.
+            with self.assertRaises(DesktopMessageError) as error:
+                request("another")
+            self.assertEqual(error.exception.code, "handoff_pending")
+            launch.assert_called_once()
+
     def test_update_check_keeps_the_latest_channel_and_reports_unsupported_platforms(self):
         from newpat.updates import UpdateAsset, UpdateCheck, UpdateError, UpdateOffer
 
