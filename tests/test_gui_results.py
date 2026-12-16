@@ -750,7 +750,10 @@ def test_export_roundtrip_preserves_scientific_identity_details_and_warnings(arc
             assert exported.read(name) == (run / name).read_bytes()
         exported.extractall(restored)
     reopened = ResultsStore(restored_root)
-    assert reopened.get_run("example") == store.get_run("example")
+    original, copied = store.get_run("example"), reopened.get_run("example")
+    # Same scientific identity, separate physical archives.
+    assert original.pop("run_token") != copied.pop("run_token")
+    assert original == copied
     assert reopened.overview("example") == before
     assert reopened.table("example", entry["site_file_id"]) == store.table("example", entry["site_file_id"])
 

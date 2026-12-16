@@ -779,6 +779,26 @@ async function checkResultReads(app) {
   await tick();
   wait.fail();
   await assert.rejects(current, /Superseded request/);
+  const token = 'a'.repeat(64), start = requests.length;
+  handlers['runs.get'] = () => ({...run, run_token:token});
+  await app.action('open-run', {id:run.id, token});
+  await app.action('result-module', {module:'snp-call|SNP'});
+  await app.action('export-file', {id:'calling'});
+  await app.action('export-run', {});
+  await app.refreshOpenedRun();
+  const linked = requests.slice(start).filter(r => r.params.run_id);
+  check(linked.length >= 9 && linked.every(r => r.params.run_token === token),
+        'The archive row, detail, table, exports and refresh share one experiment selection');
+  const savedFetch = env.fetch;
+  try {
+    env.fetch = async (url, options) => JSON.parse(options.body).method === 'runs.table'
+      ? {ok:false, json:async () => ({error:{code:'archive_changed'}})}
+      : savedFetch(url, options);
+    await app.loadTable();
+    await tick();
+    check(state.view === 'archive' && !state.run && !state.table && !state.overview && !state.files.length,
+          'A stale table request closes the previous experiment instead of displaying a namesake');
+  } finally {env.fetch = savedFetch}
   Object.assign(handlers, prior);
   await app.navigate('home');
   await app.changeLanguage('it');

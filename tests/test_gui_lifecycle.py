@@ -10,7 +10,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from newpat.errors import ValidationError
+from newpat.errors import DesktopMessageError, ValidationError
+from newpat.desktop.app import DesktopApplication
 from newpat.desktop.lifecycle import RunObserver
 from newpat.desktop.results import ResultsStore
 from newpat.desktop.service import GuiService
@@ -339,6 +340,96 @@ def test_fresh_startup_record_is_not_probed_or_declared_abandoned(recorded):
     assert result["status"] == "unknown" and result["status_reason"] == "checking"
     assert not check._pending
     check.reconcile.assert_not_called()
+
+
+def test_archive_window_pins_every_operation_to_the_selected_experiment(recorded, tmp_path):
+    run, metadata, layout = recorded
+    metadata.update(status="succeeded", run_id="first")
+    write(run / "run.json", metadata)
+    other = tmp_path / "other" / run.name
+    write(other / "run.json", metadata)
+    preferences = PreferencesStore(tmp_path / "prefs.json")
+    first = GuiService(layout, preferences_store=preferences)
+    second = GuiService(layout, preferences_store=preferences)
+    card, = first.call("runs.list")["runs"]
+    chosen = {"run_id": card["id"], "run_token": card["run_token"]}
+    assert first.call("runs.get", chosen)["name"] == metadata["run_name"]
+    file_id = first.call("runs.files", chosen)[0]["id"]
+    host = Mock()
+    app = DesktopApplication(service=first, host=host)
+    try:
+        # Even the same run UUID and relative directory in an archive copy
+        # must not silently replace the folder currently on screen.
+        before = second.preferences_get()
+        second.preferences_save({**before, "runs_dir": str(other.parent)}, baseline=before)
+        file = {"file_id": file_id}
+        for method, extra in [
+            ("runs.get", {}), ("runs.overview", {}), ("runs.files", {}), ("runs.resources", {}),
+            ("runs.table", file), ("runs.curve", file), ("run.reuse", {}), ("run.review_calling", {}),
+            ("run.prepare", {"module": "cpi"}), ("run.igv", {}), ("runs.remove", {}),
+            ("files.url", file), ("files.export", file), ("curves.export", file), ("runs.export", {}),
+            ("reports.cases", {}), ("reports.prepare", {"kind": "combined"}), ("reports.igv", {}),
+            ("reports.save", {"kind": "summary", "case_ids": ["a" * 64], "data_base64": "QQ=="}),
+            ("runs.open_directory", {}), ("diagnostics.export", {}),
+        ]:
+            with pytest.raises(DesktopMessageError) as error:
+                app.call(method, {**chosen, **extra})
+            assert error.value.code == "archive_changed", method
+        host.save_file.assert_not_called()
+        fresh, = first.call("runs.list")["runs"]
+        assert fresh["run_token"] != card["run_token"]
+        reopened = first.call("runs.get", {**chosen, "run_token": fresh["run_token"]})
+        assert reopened["run_token"] == fresh["run_token"]
+
+        # Replacing a record in place also invalidates the old selection.
+        write(other / "run.json", {**metadata, "run_id": "replacement"})
+        with pytest.raises(DesktopMessageError, match="archivio"):
+            first.call("runs.get", {**chosen, "run_token": fresh["run_token"]})
+    finally:
+        app.server.close()
+
+
+def test_archive_selection_survives_status_changes_but_not_switch_during_save(recorded, tmp_path):
+    run, metadata, layout = recorded
+    prefs = PreferencesStore(tmp_path / "prefs.json")
+    first = GuiService(layout, preferences_store=prefs, run_observer=observer(recorded))
+    second = GuiService(layout, preferences_store=prefs)
+    current = first.call("runs.get", {"run_id": run.name})
+    chosen = {"run_id": run.name, "run_token": current["run_token"]}
+    write(run / "run.json", {**metadata, "status": "succeeded"})
+    assert first.call("runs.get", chosen)["status"] == "succeeded"
+    other = tmp_path / "other" / run.name
+    write(other / "run.json", metadata)
+    destination = tmp_path / "study.zip"
+    destination.write_bytes(b"already saved")
+
+    def change_root(*_):
+        before = second.preferences_get()
+        second.preferences_save({**before, "runs_dir": str(other.parent)}, baseline=before)
+        return destination
+
+    app = DesktopApplication(service=first, host=SimpleNamespace(save_file=change_root))
+    try:
+        with pytest.raises(DesktopMessageError) as error:
+            app.call("runs.export", chosen)
+        assert error.value.code == "archive_changed"
+        assert destination.read_bytes() == b"already saved"
+    finally:
+        app.server.close()
+
+
+def test_external_import_selection_stays_on_its_own_folder_after_switch(recorded, tmp_path):
+    _, metadata, layout = recorded
+    external = tmp_path / "import" / "example"
+    write(external / "run.json", {**metadata, "run_name": "external", "status": "succeeded"})
+    service = GuiService(layout, preferences_store=PreferencesStore(tmp_path / "prefs.json"))
+    added = service.call("runs.import", {"path": str(external)})
+    chosen = {"run_id": added["imported"][0], "run_token": added["first_run_token"]}
+    before = service.preferences_get()
+    another = tmp_path / "other"
+    write(another / "example" / "run.json", metadata)
+    service.preferences_save({**before, "runs_dir": str(another)}, baseline=before)
+    assert service.call("runs.get", chosen)["name"] == "external"
 
 
 def test_missing_import_can_be_dismissed_without_touching_moved_data(recorded, tmp_path):

@@ -91,17 +91,24 @@ window.NewPatResultSession = function createResultSession({
     }
   }
 
-  async function readRun(id) {
-    const params = {run_id: id};
+  function runParams(id = state.runId, token = state.run?.run_token) {
+    return token ? {run_id: id, run_token: token} : {run_id: id};
+  }
+
+  async function readRun(id, token) {
+    // All parts of the view must refer to the same selection, even if a
+    // different window switches archives while this request is in flight.
+    const record = rpc('runs.get', runParams(id, token));
+    const params = runParams(id, token || (await record).run_token || null);
     const [run, overview, inventory] = await Promise.all([
-      rpc('runs.get', params), rpc('runs.overview', params), rpc('runs.files', params),
+      record, rpc('runs.overview', params), rpc('runs.files', params),
     ]);
     return {run, overview, files: inventory.files || inventory};
   }
 
-  async function loadRun(id, remember = true) {
+  async function loadRun(id, remember = true, token = null) {
     const version = invalidate();
-    const snapshot = await whileCurrent(readRun(id), () => version === runVersion);
+    const snapshot = await whileCurrent(readRun(id, token), () => version === runVersion);
     if (!snapshot) return;
     if (remember && (state.view !== 'archive' || state.runId !== id || !state.run)) rememberPage();
     clearEntry();
@@ -114,7 +121,7 @@ window.NewPatResultSession = function createResultSession({
   }
 
   function readTable(file, offset, query) {
-    return rpc('runs.table', {run_id: state.runId, file_id: file, offset, limit: 100, query});
+    return rpc('runs.table', {...runParams(), file_id: file, offset, limit: 100, query});
   }
 
   function renderResults() {
@@ -161,7 +168,7 @@ window.NewPatResultSession = function createResultSession({
     const version = entryVersion;
     const tableRequest = tableVersion;
     const curves = curveIds.map(id =>
-      rpc('runs.curve', {run_id: state.runId, file_id: id})
+      rpc('runs.curve', {...runParams(), file_id: id})
         .catch(error => ({file: {id}, error: humanError(error)}))
     );
     const result = await whileCurrent(Promise.all([
@@ -210,7 +217,7 @@ window.NewPatResultSession = function createResultSession({
     const version = languageChanged ? invalidate() : runVersion;
     const current = () => request === refreshVersion && version === runVersion &&
       state.view === 'archive' && state.runId === id && state.run && !dialogOpen();
-    const snapshot = await whileCurrent(readRun(id), current);
+    const snapshot = await whileCurrent(readRun(id, state.run.run_token), current);
     if (!snapshot) return;
     const {run, overview, files} = state;
     if (!languageChanged && JSON.stringify(snapshot) === JSON.stringify({run, overview, files})) return;
@@ -224,7 +231,7 @@ window.NewPatResultSession = function createResultSession({
   return {
     get version() { return runVersion; },
     get entryVersion() { return entryVersion; },
-    currentGroup, currentEntry, selection, selectPrevious, invalidate, clearEntry,
+    currentGroup, currentEntry, runParams, selection, selectPrevious, invalidate, clearEntry,
     loadRun, loadEntry, loadTable, searchTable, refreshOpenedRun,
   };
 };

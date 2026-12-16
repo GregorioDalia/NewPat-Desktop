@@ -142,6 +142,8 @@ For prenatal and postnatal CPI, Contamination and Fetal Sex, NewPat checks the s
 
 Open **Settings used → Resources by phase** in a saved experiment to see the run limits, the workers assigned to each recorded phase and the reason for a reduction when available. The observed peak counts simultaneous tasks or samtools processes. Peaks from different phases can occur at different times. **At least** marks a lower bound from partial records. A missing measurement stays unavailable. Opening these details reads saved logs and leaves the original inputs untouched.
 
+If another window changes the archive while you are viewing an experiment, NewPat checks that the next request still refers to the same experiment in the same folder. If the selection has changed, select the experiment again from the archive before reading tables, reusing inputs or exporting results.
+
 Use **Open existing results** to add an existing run folder to the archive. NewPat records its location. **Remove from list** hides the entry and leaves its files on disk. You can register that folder again.
 
 If NewPat cannot read an imported experiment, you can still open the other entries. Check the drive and the folder permissions, then reopen the archive. If `run.json` is missing, you can remove the reference. If access is denied, NewPat keeps the reference so you can recover it when access returns.

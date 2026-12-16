@@ -239,7 +239,7 @@ class DesktopServer:
                         params = json.loads(base64.b64decode(header, validate=True))
                     except (ValueError, UnicodeError) as exc:
                         raise DesktopMessageError("pdf_metadata", "Invalid report metadata.") from exc
-                    if (not isinstance(params, dict) or set(params) - {"verification"} != {"language", "run_id", "kind", "selection"}
+                    if (not isinstance(params, dict) or set(params) - {"verification", "run_token"} != {"language", "run_id", "kind", "selection"}
                             or not all(isinstance(v, str) for v in params.values())):
                         raise DesktopMessageError("pdf_metadata", "Invalid report metadata.")
                     with tempfile.TemporaryFile() as stream:

@@ -26,7 +26,7 @@ const resultSession=window.NewPatResultSession({
  dialogOpen:() => Boolean($('modal-root').innerHTML),
  selectionLost:() => toast(t('resultSelectionLost')),
 });
-const {currentGroup,currentEntry,loadRun,loadEntry,loadTable,refreshOpenedRun}=resultSession;
+const {currentGroup,currentEntry,runParams,loadRun,loadEntry,loadTable,refreshOpenedRun}=resultSession;
 
 function pageLocation(){
  const page={view:state.view,scroll:window.scrollY||0};
@@ -35,7 +35,7 @@ function pageLocation(){
   page.list={archivePage:state.archivePage,archiveSearch:state.archiveSearch,archiveStatus:state.archiveStatus,archiveMarker:state.archiveMarker};
  }
  if(state.view==='archive'&&state.run){
-  Object.assign(page,{runId:state.runId,root:state.baseline?.runs_dir||state.boot.layout.runs_dir,
+  Object.assign(page,{runId:state.runId,token:state.run.run_token,root:state.baseline?.runs_dir||state.boot.layout.runs_dir,
    tab:state.runTab,allColumns:state.allColumns,...resultSession.selection()});
   if(state.modalTable&&$('modal-root').innerHTML)page.tableDialog={id:state.modalTable.file.id,offset:state.modalTable.offset};
  }
@@ -76,7 +76,7 @@ async function pageBack(){
  const page=pageTrail.pop()||{view:'home'};
  if(page.runId){
   if(page.root!==(state.baseline?.runs_dir||state.boot.layout.runs_dir))return navigate('archive',{remember:false});
-  const cached=state.run?.id===page.runId,version=resultSession.version+1;
+  const cached=state.run?.id===page.runId&&state.run.run_token===page.token,version=resultSession.version+1;
   await navigate('archive',{remember:false,keepRun:cached});
   if(state.view!=='archive'||resultSession.version!==version)return;
   if(!cached){
@@ -85,7 +85,7 @@ async function pageBack(){
     const match=await rpc('runs.list',{run_id:page.runId,offset:0,limit:1});
     if(resultSession.version!==version||!match.runs.some(run=>run.id===page.runId))return;
    }
-   if(!await loadRun(page.runId,false))return;
+   if(!await loadRun(page.runId,false,page.token))return;
   }
   await restoreResultsPage(page);
  }else{
@@ -117,9 +117,31 @@ function responseError(payload,fallback){
  const translated=resourceRangeError(payload?.code)||parameterError(payload?.code)||t(key);
  return Object.assign(new Error(translated!==key?translated:(payload?.message||fallback)),{code:payload?.code,localized:translated!==key});
 }
+function archiveChanged(params,version){
+ if(version!==resultSession.version||!params.run_token)return;
+ if(state.view==='archive'&&state.run&&state.run.run_token!==params.run_token)return;
+ closeModal();
+ resultSession.clearEntry();
+ Object.assign(state,{run:null,runId:null,overview:null,files:[],module:null,archivePage:0});
+ navigate('archive',{remember:false});
+ toast(t('error.archive_changed'));
+}
 async function rpc(method,params={}){
+ const version=resultSession.version;
  const id=++requestId,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),method==='updates.download'?7200000:method==='environment.check'?600000:method==='references.register'?3600000:method.startsWith('dialog.')?600000:180000);
- try{const response=await fetch('../api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,method,params}),signal:controller.signal,credentials:'same-origin'});let message;try{message=await response.json()}catch{throw new Error(t('connectionError'))}if(message.error)throw responseError(message.error,t('operationError'));if(!response.ok)throw new Error(t('connectionError'));return message.result??message;}catch(error){if(error.name==='AbortError'||error instanceof TypeError)throw new Error(t('connectionError'));throw error;}finally{clearTimeout(timer)}
+ try{
+  const response=await fetch('../api',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({id,method,params}),signal:controller.signal,credentials:'same-origin'});
+  let message;
+  try{message=await response.json()}catch{throw new Error(t('connectionError'))}
+  if(message.error?.code==='archive_changed')archiveChanged(params,version);
+  if(message.error)throw responseError(message.error,t('operationError'));
+  if(!response.ok)throw new Error(t('connectionError'));
+  return message.result??message;
+ }catch(error){
+  if(error.name==='AbortError'||error instanceof TypeError)throw new Error(t('connectionError'));
+  throw error;
+ }finally{clearTimeout(timer)}
 }
 window.newpatRpc=rpc;
 function button(label,action,data={},kind='',ic=''){return `<button class="button ${kind}" data-action="${action}" ${Object.entries(data).map(([k,v])=>`data-${k}="${esc(v)}"`).join(' ')}>${ic?icon(ic):''}${esc(label)}</button>`}
@@ -489,7 +511,16 @@ function requestArchivePage(page,debounce=false){
  return refresh();
 }
 const runSampleCount=run=>run.sample_count??run.samples?.length??0;
-function runRows(runs){if(!runs.length)return empty(t('noRuns'),t('noRunsCopy'),button(t('openFolder'),'import-run',{},'','archive'));return `<div class="table-scroll" tabindex="0"><table class="table"><thead><tr><th>${t('name')}</th><th>${t('date')}</th><th>${t('analysis')}</th><th>${t('status')}</th><th><span class="screen-reader-only">${t('open')}</span></th></tr></thead><tbody>${runs.map(r=>`<tr><td><b>${esc(r.name||r.id)}</b><small>${runSampleCount(r)} ${t(runSampleCount(r)===1?'sample':'samples').toLowerCase()} · ${esc((r.markers||[]).join(' / '))}</small></td><td>${date(r.started_at)}</td><td>${esc((r.modules||[r.workflow]).map(m=>moduleName(typeof m==='string'?m:m.module)).join(' · '))}</td><td>${runBadge(r)}</td><td><div class="actions">${button(t('openResults'),'open-run',{id:r.id},'small result-link','arrow')}${button(t('rerun'),'reuse-run',{id:r.id},'quiet small','play')}${r.can_remove===true?button(t('removeFromList'),'remove-run',{id:r.id},'quiet small','close'):''}</div></td></tr>`).join('')}</tbody></table></div>`}
+function runRowActions(run){
+ const data={id:run.id,token:run.run_token||''};
+ // An unreadable card has no verified identity. Keep the existing dismissal
+ // action for missing imports, whose IDs are already tied to their paths.
+ const open=run.status==='unreadable'&&!run.run_token?notice(run.warning||t('unreadable'),'warning'):
+  button(t('openResults'),'open-run',data,'small result-link','arrow')+
+  button(t('rerun'),'reuse-run',data,'quiet small','play');
+ return open+(run.can_remove===true?button(t('removeFromList'),'remove-run',data,'quiet small','close'):'');
+}
+function runRows(runs){if(!runs.length)return empty(t('noRuns'),t('noRunsCopy'),button(t('openFolder'),'import-run',{},'','archive'));return `<div class="table-scroll" tabindex="0"><table class="table"><thead><tr><th>${t('name')}</th><th>${t('date')}</th><th>${t('analysis')}</th><th>${t('status')}</th><th><span class="screen-reader-only">${t('open')}</span></th></tr></thead><tbody>${runs.map(r=>`<tr><td><b>${esc(r.name||r.id)}</b><small>${runSampleCount(r)} ${t(runSampleCount(r)===1?'sample':'samples').toLowerCase()} · ${esc((r.markers||[]).join(' / '))}</small></td><td>${date(r.started_at)}</td><td>${esc((r.modules||[r.workflow]).map(m=>moduleName(typeof m==='string'?m:m.module)).join(' · '))}</td><td>${runBadge(r)}</td><td><div class="actions">${runRowActions(r)}</div></td></tr>`).join('')}</tbody></table></div>`}
 function renderHome(){
  const parameterCount=Object.values(state.settings).reduce((n,group)=>n+Object.keys(group.parameters||{}).length,0);
  const constantCount=Object.values(state.settings).reduce((n,group)=>n+Object.keys(group.constants||{}).length,0);
@@ -1950,7 +1981,7 @@ async function chooseReport(){
  const revision=modalRevision;
  const current=()=>revision===modalRevision&&version===resultSession.version&&state.view==='archive'&&state.runId===runId&&L.language===language;
  let result;
- try{result=await rpc('reports.cases',{run_id:runId,language})}
+ try{result=await rpc('reports.cases',{...runParams(),language})}
  catch(error){if(current()){closeModal();throw error}return}
  if(!current())return;
  let notes=(result.notes||[]).map(message=>notice(message,'warning')).join('');
@@ -1978,6 +2009,7 @@ async function storeReportPdf(selection,pdf){
   for(let j=0;j<chunk.length;j++)bytes[j]=chunk.charCodeAt(j);
   parts.push(bytes);
  }
+ const version=resultSession.version;
  const {case_ids,...metadata}=selection;
  metadata.selection=case_ids.length===1?case_ids[0]:'combined';
  const encoded=new TextEncoder().encode(JSON.stringify(metadata));
@@ -1988,13 +2020,14 @@ async function storeReportPdf(selection,pdf){
    'Content-Type':'application/pdf','X-NewPat-Report':header},body:new Blob(parts,{type:'application/pdf'})});
   message=await response.json();
  }catch{throw new Error(t('connectionError'))}
+ if(message.error?.code==='archive_changed')archiveChanged(metadata,version);
  if(!response.ok||message.error)throw responseError(message.error,t('connectionError'));
  return message.result;
 }
 async function addReportIgv(bundle,selection,current,signal){
  let views={};
  try{
-  const response=await rpc('reports.igv',{run_id:selection.run_id,language:selection.language,case_ids:selection.case_ids});
+  const response=await rpc('reports.igv',{...runParams(selection.run_id,selection.run_token),language:selection.language,case_ids:selection.case_ids});
   views=response.views;
  }catch{/* Archived results remain reportable when IGV inputs are unavailable. */}
  for(const result of bundle.results){
@@ -2021,7 +2054,7 @@ async function saveReport(data){
  const boxes=reportSelection(),caseIds=boxes.filter(box=>box.checked).map(box=>box.value);
  if(!caseIds.length){status.textContent=t('chooseReportResult');boxes[0]?.focus();return}
  const kind=$('report-combined').checked?'combined':$('report-detailed').checked?'detailed':'summary';
- const selection={run_id:data.run,language:data.language,case_ids:caseIds,kind};
+ const selection={...runParams(),language:data.language,case_ids:caseIds,kind};
  const controller=new AbortController();
  reportCaptureController=controller;
  field.disabled=true;
@@ -2061,7 +2094,7 @@ async function readDialog(method,params){
  const current=()=>request===modalRevision&&version===resultSession.version&&
   entry===resultSession.entryVersion&&run===state.runId&&tab===state.runTab;
  try{
-  const result=await rpc(method,{run_id:run,...params});
+  const result=await rpc(method,{...runParams(),...params});
   if(current())return result;
  }catch(error){
   if(current())throw error;
@@ -2213,7 +2246,7 @@ async function persistProfile(name,remove=false){
 }
 function showConfirmation(title,message,action,data={}){modal(title,`<p>${esc(message)}</p>`,button(t('cancel'),'close-modal')+button(title,action,data,'primary'))}
 function safeSampleId(path,kind){let name=basename(path).replace(/\.[^.]+$/,'').replace(/[^A-Za-z0-9_-]/g,'_');if(!/^[A-Za-z]/.test(name))name='S_'+name;name=name.slice(0,42)||'Sample';let candidate=name,n=2;while(state.draft.samples.some(s=>s.id.toLowerCase()===candidate.toLowerCase()&&(s.kind===kind||(!s.kind.endsWith('-table')&&!kind.endsWith('-table')))))candidate=name+'_'+n++;return candidate}
-async function openArchiveDraft(operation,{id,module,counts}){
+async function openArchiveDraft(operation,{id,module,counts,token}){
  const page=resultSession.version,view=state.view,origin=state.runId,dialog=modalRevision;
  const version=++draftLoadVersion,revision=draftRevision;
  const current=()=>version===draftLoadVersion&&revision===draftRevision&&dialog===modalRevision&&
@@ -2221,7 +2254,7 @@ async function openArchiveDraft(operation,{id,module,counts}){
  const caller=operation==='prepare-module'&&module.endsWith('-call');
  const method=operation==='resume-calling'?'run.review_calling':
   operation==='reuse-run'||caller?'run.reuse':'run.prepare';
- const params={run_id:id||origin};
+ const params=runParams(id||origin,token);
  if(method==='run.prepare'){
   params.module=module;
   if(counts==='true')params.from_calling_tables=true;
@@ -2330,7 +2363,7 @@ async function action(name,data,element){
   if(!editedDraft())return openArchiveDraft(name,data);
   const title={'reuse-run':'rerun','prepare-module':'prepareAnalysis','resume-calling':'resumeCalling'}[name];
   showConfirmation(t(title),t('archiveReplace'),'confirm-archive-draft',{
-   operation:name,id:data.id||state.runId,module:data.module,counts:data.counts,
+   operation:name,id:data.id||state.runId,token:data.token??state.run?.run_token??'',module:data.module,counts:data.counts,
    page:resultSession.version,revision:draftRevision,
   });
   return;
@@ -2399,15 +2432,15 @@ async function action(name,data,element){
  }
  if(name==='confirm-cancel-job'){await rpc('jobs.cancel',{job_id:data.id});closeModal();return refreshJobs()}
  if(name==='open-run'){
-  if(!data.job)return loadRun(data.id);
+  if(!data.job)return loadRun(data.id,true,data.token);
   const version=resultSession.invalidate(),result=await rpc('jobs.result_id',{job_id:data.job});
-  if(version===resultSession.version)return loadRun(result.run_id);
+  if(version===resultSession.version)return loadRun(result.run_id,true,result.run_token);
   return;
  }
- if(name==='import-run'){const paths=await choosePath(null,'directory');if(paths.length){const result=await rpc('runs.import',{path:paths[0]});const id=result.imported?.[0];if(id)return loadRun(id);await navigate('archive')}return}
+ if(name==='import-run'){const paths=await choosePath(null,'directory');if(paths.length){const result=await rpc('runs.import',{path:paths[0]});const id=result.imported?.[0];if(id)return loadRun(id,true,result.first_run_token);await navigate('archive')}return}
  if(name==='phase-resources'){
   const run=state.run,rev=modalRevision;
-  const data=await rpc('runs.resources',{run_id:run.id});
+  const data=await rpc('runs.resources',runParams());
   if(state.view==='archive'&&state.run===run&&state.runTab==='parameters'&&rev===modalRevision)
    modal(t('phaseResources'),phaseResourceMarkup(data));
   return;
@@ -2420,10 +2453,10 @@ async function action(name,data,element){
  }
  if(name==='table-page')return loadTable(Number(data.offset));
  if(name==='open-file')return openFile(data.id);
- if(name==='export-file'){await rpc('files.export',{run_id:state.runId,file_id:data.id});return}
+ if(name==='export-file'){await rpc('files.export',{...runParams(),file_id:data.id});return}
  if(name==='export-curve'){
   if(currentGroup()?.module!=='cpi'||!state.curves.some(item=>item.file.id===data.id&&!item.error))return;
-  const saved=await rpc('curves.export',{run_id:state.runId,file_id:data.id});
+  const saved=await rpc('curves.export',{...runParams(),file_id:data.id});
   if(!saved.cancelled)toast(t('curveHtmlSaved'));
   return;
  }
@@ -2434,8 +2467,8 @@ async function action(name,data,element){
   return;
  }
  if(name==='save-report')return saveReport(data);
- if(name==='export-run'){await rpc('runs.export',{run_id:state.runId});return}
- if(name==='open-run-directory'){await rpc('runs.open_directory',{run_id:data.id});return}
+ if(name==='export-run'){await rpc('runs.export',runParams());return}
+ if(name==='open-run-directory'){await rpc('runs.open_directory',runParams(data.id));return}
  if(name==='open-demo'||name==='confirm-open-demo'){
   if(name==='open-demo'&&editedDraft()){
    showConfirmation(t('openDemo'),t('demoReplace'),'confirm-open-demo');return;
@@ -2459,14 +2492,14 @@ async function action(name,data,element){
   if(!result.cancelled&&result.path)modal(t('exampleSaved'),`<p class="path">${esc(result.path)}</p>`);
   return;
  }
- if(name==='export-diagnostics'){const result=await rpc('diagnostics.export',data.id?{run_id:data.id}:{});if(!result.cancelled&&result.path)toast(t('diagnosticsSaved'));return}
+ if(name==='export-diagnostics'){const result=await rpc('diagnostics.export',data.id?runParams(data.id):{});if(!result.cancelled&&result.path)toast(t('diagnosticsSaved'));return}
  if(name==='curve-mode'){if(['combined','separate'].includes(data.mode)&&state.curves.some(item=>item.file.id===data.id&&!item.error)){state.curveModes[data.id]=data.mode;render()}return}
  if(name==='curve-page'){const curve=state.curves.find(item=>item.file.id===data.id);if(curve&&!curve.error){state.curvePages[data.id]=Math.max(0,Math.min(Number(data.page)||0,Math.ceil(curve.rows.length/1000)-1));render()}return}
  if(name==='row-details')return openRowDetails(data.file,data.row);
  if(name==='modal-table-page')return openFile(state.modalTable.file.id,Number(data.offset));
- if(name==='remove-run'){showConfirmation(t('removeFromList'),t('removeRunConfirm'),'confirm-remove-run',{id:data.id||state.runId});return}
- if(name==='confirm-remove-run'){await rpc('runs.remove',{run_id:data.id});await refreshJobs();closeModal();forgetRunPages(data.id);if(state.runId===data.id){state.run=null;state.runId=null;state.module=null}await loadRuns();render();toast(t('removedFromList'));return}
- if(name==='run-igv'){const version=resultSession.version;const selection=await rpc('run.igv',{run_id:state.runId,...(data.locus?{locus:data.locus}:{})});if(version!==resultSession.version||state.view!=='archive')return;rememberPage();closeModal();state.igv={reference:selection.reference,tracks:selection.tracks,locus:selection.locus||'all',loaded:false,padResultLocus:!!data.locus};await navigate('igv',{remember:false});return action('igv-load',{})}
+ if(name==='remove-run'){showConfirmation(t('removeFromList'),t('removeRunConfirm'),'confirm-remove-run',{id:data.id||state.runId,token:data.token??state.run?.run_token??''});return}
+ if(name==='confirm-remove-run'){await rpc('runs.remove',runParams(data.id,data.token));await refreshJobs();closeModal();forgetRunPages(data.id);if(state.runId===data.id){state.run=null;state.runId=null;state.module=null}await loadRuns();render();toast(t('removedFromList'));return}
+ if(name==='run-igv'){const version=resultSession.version;const selection=await rpc('run.igv',{...runParams(),...(data.locus?{locus:data.locus}:{})});if(version!==resultSession.version||state.view!=='archive')return;rememberPage();closeModal();state.igv={reference:selection.reference,tracks:selection.tracks,locus:selection.locus||'all',loaded:false,padResultLocus:!!data.locus};await navigate('igv',{remember:false});return action('igv-load',{})}
  if(name==='edit-defaults'){state.catalogDefaults=true;state.catalogType='parameters';state.catalogSearch='';return navigate('catalog')}
  if(name==='apply-profile'){
   const settings=profileSettings(state.profileChoice);

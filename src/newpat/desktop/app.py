@@ -50,6 +50,23 @@ def _export_destination(destination: Path, *, english=False):
         temporary.unlink(missing_ok=True)
 
 
+def _selected_store(service, params):
+    # Older hosts and direct, single-operation callers pass a plain run ID.
+    if "run_token" in params:
+        return service._results(params.get("run_id"), params["run_token"])
+    return service._results()
+
+
+@contextmanager
+def _selected_export(service, params, destination, english):
+    with _export_destination(destination, english=english) as temporary:
+        yield temporary
+        # A native Save dialog or a long ZIP write may span an archive switch.
+        # Fail before the temporary export replaces the user's destination.
+        if "run_token" in params:
+            _selected_store(service, params)
+
+
 class DesktopApplication:
     def __init__(self, layout=None, *, host=None, service=None, assets=None):
         self.host = host or native_host()
@@ -81,7 +98,7 @@ class DesktopApplication:
         return {"paths": [str(p) for p in result or []]}
 
     def _result_file(self, params):
-        return self.service._results().file_path(params["run_id"], params["file_id"])
+        return _selected_store(self.service, params).file_path(params["run_id"], params["file_id"])
 
     def file_url(self, params):
         path = self._result_file(params)
@@ -95,7 +112,7 @@ class DesktopApplication:
                                     attachment=path.suffix.lower() not in safe)
 
     def export_file(self, params):
-        store = self.service._results()
+        store = _selected_store(self.service, params)
         run = store._run(params["run_id"])
         path = store.file_path(params["run_id"], params["file_id"])
         english = self._english()
@@ -107,16 +124,16 @@ class DesktopApplication:
             raise ValidationError("Save the copy outside the original experiment folder." if english else
                                   "Salva la copia fuori dalla cartella dell’esperimento originale.")
         # The native Save dialog requests overwrite confirmation.
-        with _export_destination(destination, english=english) as temporary:
+        with _selected_export(self.service, params, destination, english) as temporary:
             shutil.copyfile(path, temporary)
         return {"path": str(destination), "name": destination.name}
 
     def export_curve(self, params):
         from .curve_export import curve_html, exportable_curve
 
-        store = self.service._results()
+        store = _selected_store(self.service, params)
         english = store.language == "en"
-        if set(params) != {"run_id", "file_id"}:
+        if set(params) - {"run_token"} != {"run_id", "file_id"}:
             raise ValidationError("Invalid chart selection." if english else "Selezione del grafico non valida.")
         run_id, file_id = params["run_id"], params["file_id"]
         run = store._run(run_id)
@@ -135,12 +152,12 @@ class DesktopApplication:
                                   "Salva il grafico fuori dall’archivio degli esperimenti.")
         # Re-read the recorded results after the dialog. Never save HTML supplied by the frontend.
         html = curve_html(store, run_id, file_id)
-        with _export_destination(destination, english=english) as temporary:
+        with _selected_export(self.service, params, destination, english) as temporary:
             temporary.write_bytes(html.encode("utf-8"))
         return {"path": str(destination), "name": destination.name}
 
     def export_run(self, params):
-        store = self.service._results()
+        store = _selected_store(self.service, params)
         run_id = params["run_id"]
         name = PRODUCT_NAME + "_" + re.sub(r"[^\w.-]+", "_", run_id) + "_results.zip"
         english = self._english()
@@ -154,7 +171,7 @@ class DesktopApplication:
             raise ValidationError("Save the archive outside the original experiment folder." if english else
                                   "Salva l’archivio fuori dalla cartella dell’esperimento originale.")
         paths = store.export_paths(run_id)
-        with _export_destination(destination, english=english) as temporary:
+        with _selected_export(self.service, params, destination, english) as temporary:
             with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
                 for path, relative in paths:
                     archive.write(path, relative)
@@ -163,7 +180,7 @@ class DesktopApplication:
     def report_cases(self, params):
         from .analysis_report import report_case_options
 
-        return report_case_options(self.service._results(), params["run_id"])
+        return report_case_options(_selected_store(self.service, params), params["run_id"])
 
     def prepare_report(self, params):
         from .report_bundle import build_bundle, selected_ids
@@ -171,7 +188,7 @@ class DesktopApplication:
         kind = params.get("kind")
         if kind not in ("summary", "detailed", "combined"):
             raise DesktopMessageError("pdf_metadata", "Unknown report format.")
-        store = self.service._results()
+        store = _selected_store(self.service, params)
         ids = selected_ids(params, store.language == "en")
         bundle = build_bundle(store, params["run_id"], ids, kind, prepared=self._prepared_reports)
         return bundle if "case_ids" in params or kind == "combined" else bundle["results"][0]
@@ -180,7 +197,7 @@ class DesktopApplication:
         from .report_bundle import selected_ids
         from .report_igv import report_igv_views
 
-        store = self.service._results()
+        store = _selected_store(self.service, params)
         case_ids = selected_ids(params, store.language == "en")
         views = report_igv_views(store, params["run_id"], case_ids, self.server.register,
                                  bam_indexes=getattr(self.server, "bam_indexes", None))
@@ -209,7 +226,7 @@ class DesktopApplication:
         if (kind not in ("summary", "detailed", "combined") or not isinstance(selection, str)
                 or (selection != "combined" and not re.fullmatch(r"[0-9a-f]{64}", selection))):
             raise ValidationError("Invalid report selection." if english else "Selezione del referto non valida.")
-        store = self.service._results()
+        store = _selected_store(self.service, params)
         run = store._run(run_id)
         size = stream.seek(0, os.SEEK_END)
         stream.seek(max(0, size - 1024))
@@ -232,7 +249,7 @@ class DesktopApplication:
         if destination.is_relative_to(run) or destination.is_relative_to(store.root):
             raise ValidationError("Save the report outside the experiment archive." if english else
                                   "Salva il referto fuori dall’archivio degli esperimenti.")
-        with _export_destination(destination, english=english) as temporary:
+        with _selected_export(self.service, params, destination, english) as temporary:
             with temporary.open("wb") as output:
                 shutil.copyfileobj(stream, output, length=256 * 1024)
             self._prepared_reports.verify(store, params)
@@ -287,9 +304,9 @@ class DesktopApplication:
     def open_run_directory(self, params):
         from .diagnostics import open_directory
 
-        if set(params) != {"run_id"}:
+        if set(params) - {"run_token"} != {"run_id"}:
             raise DesktopMessageError("folder_select", "Seleziona un esperimento per aprirne la cartella.")
-        directory = self.service._results()._run(params["run_id"])
+        directory = _selected_store(self.service, params)._run(params["run_id"])
         open_directory(directory)
         return {"opened": True}
 
@@ -298,12 +315,12 @@ class DesktopApplication:
         from .diagnostics import write_bundle
 
         english = self._english()
-        if set(params) - {"run_id"}:
+        if params and set(params) - {"run_token"} != {"run_id"}:
             raise ValidationError("Invalid diagnostics request." if english else
                                   "Richiesta diagnostica non valida.")
         run_dir = None
         if "run_id" in params:
-            run_dir = self.service._results()._run(params["run_id"])
+            run_dir = _selected_store(self.service, params)._run(params["run_id"])
         destination = self.host.save_file(
             "Save diagnostics · logs and environment information" if english else
             "Salva la diagnostica · log e informazioni sull’ambiente",
@@ -322,6 +339,8 @@ class DesktopApplication:
             resources = self.service.resources_get()
         except Exception as exc:
             resources = {"status": "unavailable", "error": str(exc)}
+        if run_dir is not None and "run_token" in params:
+            _selected_store(self.service, params)
         return write_bundle(Path(destination), layout, resources=resources, run_dir=run_dir)
 
     @staticmethod

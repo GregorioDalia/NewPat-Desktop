@@ -73,7 +73,7 @@ class GuiService:
     def layout(self) -> ProjectLayout:
         return self.preferences_store.load().effective_layout(self.base_layout, reading_archive=True)
 
-    def _results(self):
+    def _results(self, run_id=None, run_token=None):
         layout = self.layout
         key = (layout.runs_dir, self.ui_get()["language"],
                self.preferences_store.path.with_name("gui-imports.json"), layout.data_dir)
@@ -84,7 +84,12 @@ class GuiService:
                                        else ResultsStore(key[0], language=key[1], registry_path=key[2],
                                                          data_dir=key[3], status_observer=self.run_observer.observe))
                 self._results_key = key
-            return self._results_store
+            store = self._results_store
+        # Check and serve the request using the very same archive, even if a
+        # second window saves different preferences between those operations.
+        if run_token is not None:
+            store.verify_selection(run_id, run_token)
+        return store
 
     def call(self, method: str, params: dict | None = None):
         if not isinstance(method, str) or (params is not None and not isinstance(params, dict)):
@@ -117,7 +122,9 @@ class GuiService:
                           "runs.files": "files", "runs.table": "table", "runs.curve": "curve",
                           "runs.overview": "overview", "runs.import": "register_run"}
         if method in result_methods:
-            return getattr(self._results(), result_methods[method])(**params)
+            arguments = params.copy()
+            store = self._results(arguments.get("run_id"), arguments.pop("run_token", None))
+            return getattr(store, result_methods[method])(**arguments)
         if method in self.host:
             return self.host[method](deepcopy(params))
         raise KeyError(method)
@@ -415,11 +422,11 @@ class GuiService:
             return admission["requested_options"]
         return metadata.get("execution_options", {})
 
-    def review_calling(self, run_id: str) -> dict:
-        return resume_calling_review(self._results(), run_id, self.ui_get()["language"])
+    def review_calling(self, run_id: str, *, run_token: str | None = None) -> dict:
+        return resume_calling_review(self._results(run_id, run_token), run_id, self.ui_get()["language"])
 
-    def run_reuse(self, run_id: str) -> dict:
-        store = self._results()
+    def run_reuse(self, run_id: str, *, run_token: str | None = None) -> dict:
+        store = self._results(run_id, run_token)
         run, metadata = store.reuse_snapshot(run_id)
         draft = run.get("draft")
         if isinstance(draft, dict):
@@ -448,8 +455,8 @@ class GuiService:
         except (KeyError, TypeError, ValueError) as exc:
             raise DesktopMessageError("reuse_missing", "La configurazione precedente non contiene tutti i collegamenti ai file. Creare un nuovo esperimento.") from exc
 
-    def run_remove(self, run_id: str) -> dict:
-        store = self._results()
+    def run_remove(self, run_id: str, *, run_token: str | None = None) -> dict:
+        store = self._results(run_id, run_token)
         if store.forget_missing_import(run_id):
             return {"removed": True, "run_id": run_id, "outputs_preserved": True}
         path, metadata = store._metadata(run_id)
@@ -468,7 +475,9 @@ class GuiService:
         if not job["run_id"]:
             raise DesktopMessageError("results_pending", "I risultati dell’esperimento non sono ancora disponibili.")
         path = Path(job["results_root"]) / job["run_id"]
-        return {"run_id": self._results().session_run_id(path)}
+        store = self._results()
+        run_id = store.session_run_id(path)
+        return {"run_id": run_id, "run_token": store.selection_token(run_id)}
 
     def job_remove(self, job_id: str) -> dict:
         job = self.jobs.get(job_id)
@@ -486,9 +495,9 @@ class GuiService:
         self.jobs.discard(job_id)
         return {"removed": True, "run_id": job["run_id"], "archive_id": archive_id, "outputs_preserved": True}
 
-    def run_igv(self, run_id: str, locus: str | None = None) -> dict:
+    def run_igv(self, run_id: str, locus: str | None = None, *, run_token: str | None = None) -> dict:
         """Select recorded reference/BAM sources, preserving every original file."""
-        reference, tracks = self._results().igv_sources(run_id)
+        reference, tracks = self._results(run_id, run_token).igv_sources(run_id)
         english = self.ui_get()["language"] == "en"
         if not reference.get("fasta") or not tracks:
             raise ValidationError("This experiment has no recorded FASTA reference and BAM inputs. Select the files in IGV."
@@ -523,7 +532,7 @@ class GuiService:
                 fetal["downstream_dnp"] = recorded["downstream_dnp"]
         return fetal
 
-    def run_prepare(self, run_id: str, module: str, from_calling_tables: bool = False) -> dict:
+    def run_prepare(self, run_id: str, module: str, from_calling_tables: bool = False, *, run_token: str | None = None) -> dict:
         """Prepare an analysis using its recorded input mode.
 
         Output identities come from the results adapter's validated artifact
@@ -532,7 +541,7 @@ class GuiService:
         """
         if module not in {"contamination", "cpi", "cpin", "fetal-sex"}:
             raise DesktopMessageError("counts_module", "Scegliere un modulo disponibile per le tabelle di conteggi.")
-        store = self._results()
+        store = self._results(run_id, run_token)
         run, metadata = store.reuse_snapshot(run_id)
         # A standalone fetal run is defined by its own recorded role mapping.
         # A loose GUI draft next to the result cannot change those identities.

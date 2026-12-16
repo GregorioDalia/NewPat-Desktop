@@ -28,7 +28,7 @@ from newpat.desktop.result_files import (
 )
 from newpat.desktop.result_summaries import build_overview
 from newpat.desktop.result_tables import PageIndexCache, _TableChanged, open_table, read_table_page, stat_signature
-from newpat.errors import ValidationError
+from newpat.errors import DesktopMessageError, ValidationError
 from newpat.experiments.tracking import (
     WORKFLOW_STEPS, read_run_metadata, read_run_status, read_workflow_state, recorded_client_version, workflow_steps,
 )
@@ -354,6 +354,30 @@ class ResultsStore:
         scoped_path(path, "run.json", file=True)
         return path
 
+    @staticmethod
+    def _selection_token(run, metadata):
+        # A local archive ID is relative to the configured root. Keep the
+        # resolved directory and the immutable identity of this run together.
+        # run.json itself is replaced repeatedly while an analysis runs.
+        info = run.stat()
+        identity = [str(run), info.st_dev, info.st_ino, metadata.get("run_id"),
+                    metadata.get("workflow"), metadata.get("started_at"), metadata.get("run_name")]
+        return hashlib.sha256(json.dumps(identity).encode("ascii")).hexdigest()
+
+    def selection_token(self, run_id):
+        return self._selection_token(*self._metadata(run_id))
+
+    def verify_selection(self, run_id, token):
+        try:
+            if isinstance(token, str) and token == self.selection_token(run_id):
+                return
+        except (OSError, ValueError):
+            pass
+        raise DesktopMessageError("archive_changed", translation((
+            "L’archivio o l’esperimento è cambiato. Seleziona di nuovo l’esperimento dall’archivio.",
+            "The archive or experiment has changed. Select the experiment again from the archive.",
+        ), self.language))
+
     # Existing indented archives may exceed the writer limit but fit compactly.
     _REGISTRY_BYTES = 4 * 1024 * 1024
 
@@ -479,6 +503,7 @@ class ResultsStore:
             ), self.language))
         selected = selected.resolve()
         imported = {}
+        first_run_token = None
         for directory, directories, files in os.walk(selected, followlinks=False):
             current = Path(directory)
             directories[:] = [name for name in sorted(directories) if not is_link(current / name)
@@ -487,7 +512,9 @@ class ResultsStore:
                 continue
             directories[:] = []
             scoped_path(current, "run.json", file=True)
-            read_run_metadata(current)
+            metadata = read_run_metadata(current)
+            if first_run_token is None:
+                first_run_token = self._selection_token(current, metadata)
             imported[self.identifier_for_path(current)] = str(current)
         if not imported:
             raise ValueError(translation((
@@ -501,7 +528,7 @@ class ResultsStore:
                                         if key.startswith(IMPORTED_RUN_PREFIX)})
             registry["hidden"] = sorted(set(registry["hidden"]) - set(imported.values()))
             self._write_registry(registry)
-        return {"imported": list(imported), "count": len(imported)}
+        return {"imported": list(imported), "count": len(imported), "first_run_token": first_run_token}
 
     @staticmethod
     def _page(offset, limit):
@@ -801,7 +828,8 @@ class ResultsStore:
         version = recorded_client_version(source)
         reference, tracks = self._igv_sources(ctx)
         has_igv_inputs = bool(reference and tracks)
-        return {"id": run_id, "name": name, "workflow": md.get("workflow"), **state,
+        return {"id": run_id, "run_token": self._selection_token(ctx["run"], md),
+                "name": name, "workflow": md.get("workflow"), **state,
                 "has_igv_inputs": has_igv_inputs, "started_at": md.get("started_at"),
                 "finished_at": md.get("finished_at"), "version": version,
                 "sample_count": len({s["biological_id"] for s in ctx["samples"]}),
