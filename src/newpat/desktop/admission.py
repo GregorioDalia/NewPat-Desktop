@@ -97,6 +97,7 @@ class _Orphan:
     contents: bytes
     distro: str | None
     damaged: bool
+    daemon_id: str | None
 
 
 def _parse_ticket(contents):
@@ -223,7 +224,12 @@ class DesktopAdmission:
             self._remove(path)
             return None
         distro = self._orphan_distro(path, contents) if self.wsl_distro else None
-        orphans.append(_Orphan(path, contents, distro, row is None))
+        daemon = None
+        if self.backend == "native" and row is not None and "docker_daemon_id" in row:
+            daemon = row["docker_daemon_id"]
+            if not isinstance(daemon, str) or not daemon.strip():
+                raise RuntimeExecutionError("Identità del motore non verificabile.", code="admission_failed")
+        orphans.append(_Orphan(path, contents, distro, row is None, daemon))
         return row or {"state": "running", "cpus": None, "memory_mib": None}
 
     def _check_orphans(self, paths, recent, runtime_idle):
@@ -236,7 +242,12 @@ class DesktopAdmission:
                 continue
             previously_idle = self._orphan_checks.pop(ticket, False)
             path = ticket.path
-            idle = runtime_idle(path.stem, wsl_distro=ticket.distro) if self.wsl_distro else runtime_idle(path.stem)
+            if ticket.daemon_id:
+                idle = runtime_idle(path.stem, daemon_id=ticket.daemon_id)
+            elif ticket.distro:
+                idle = runtime_idle(path.stem, wsl_distro=ticket.distro)
+            else:
+                idle = runtime_idle(path.stem)
             if previously_idle and idle:
                 with settings_file_lock(self.guard):
                     # Another client could have replaced or reclaimed it during
@@ -278,7 +289,7 @@ class DesktopAdmission:
             if any(path.suffix == ".json" for path in self.directory.iterdir()):
                 raise ResourceLockBusy("Prenotazioni ancora presenti.")
 
-    def try_admit(self, cpus, memory, options, runtime_idle, *, queued=0):
+    def try_admit(self, cpus, memory, options, runtime_idle, *, queued=0, daemon_id=None):
         orphans = []
         with settings_file_lock(self.guard):
             running, waiting, earlier = [], [], False
@@ -313,13 +324,15 @@ class DesktopAdmission:
                           "memory_mib": allocation.memory_mib, "participants": allocation.participants}
                 if self.wsl_distro:
                     record["wsl_distro"] = self.wsl_distro
+                elif self.backend == "native" and daemon_id:
+                    record["docker_daemon_id"] = daemon_id
                 self._write(self.path, record)
                 return allocation
         self._check_orphans(orphans, recent, runtime_idle)
         return None
 
 
-def _project_idle(transport, job_id, *, wsl_distro=None, language="it"):
+def _project_idle(transport, job_id, *, wsl_distro=None, daemon_id=None, language="it"):
     # Docker Compose labels scientific containers with our unique project.
     # Exited containers no longer consume the running quota.
     command = ["docker", "ps", "--all", "--quiet", "--filter",
@@ -335,15 +348,21 @@ def _project_idle(transport, job_id, *, wsl_distro=None, language="it"):
             if not ResourceManager(transport).wsl_distribution_running():
                 return True
         # docker ps needs no client paths, especially inside a different distribution.
-        result = subprocess.run(transport.command(command, {}),
-                                stdin=subprocess.DEVNULL, capture_output=True, check=True,
-                                timeout=8, **background_process_options())
+        def probe(args):
+            return subprocess.run(transport.command(args, {}), stdin=subprocess.DEVNULL,
+                                  capture_output=True, check=True, timeout=8,
+                                  **background_process_options()).stdout.strip()
+
+        # An empty listing from a different daemon is not an idle observation.
+        # Check both times, including after a named context was repointed.
+        if probe(command):
+            return False
+        return daemon_id is None or probe(["docker", "info", "--format", "{{.ID}}"]) == daemon_id.encode()
     except (OSError, subprocess.SubprocessError, ValidationError, RuntimeExecutionError) as exc:
         message = ("Cannot confirm that the previous experiment has stopped. Check the runtime and retry."
                    if language == "en" else
                    "Impossibile verificare l’arresto dell’esperimento precedente. Controlla il runtime e riprova.")
         raise RuntimeExecutionError(message) from exc
-    return not result.stdout.strip()
 
 
 def require_idle_queue(home: Path, backend: str):
@@ -366,8 +385,9 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         self._after_admission = after_admission
         self._scheduling_language = language
 
-    def _project_idle(self, job_id, *, wsl_distro=None):
-        return _project_idle(self._transport, job_id, wsl_distro=wsl_distro, language=self._scheduling_language)
+    def _project_idle(self, job_id, *, wsl_distro=None, daemon_id=None):
+        return _project_idle(self._transport, job_id, wsl_distro=wsl_distro, daemon_id=daemon_id,
+                             language=self._scheduling_language)
 
     def _base_command(self):
         command = super()._base_command()
@@ -419,7 +439,8 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         waiting = False
         while True:
             allocation = self._admission.try_admit(cpu, memory, requested, self._project_idle,
-                                                   queued=self._queued_siblings())
+                                                   queued=self._queued_siblings(),
+                                                   daemon_id=(data.get("runtime") or {}).get("docker_daemon_id"))
             if allocation is not None:
                 break
             self._wait_for_admission(not waiting)

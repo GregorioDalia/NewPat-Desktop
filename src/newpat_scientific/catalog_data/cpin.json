@@ -918,9 +918,9 @@
             "path": "src/newpat/desktop/admission.py",
             "source_lines": [
               1,
-              454
+              475
             ],
-            "sha256": "9feef39fae1d5a344dfc928f94b6de878b215743087e7ffcd35fa5585bd1e2cb"
+            "sha256": "82c51cf00d176316d52872b750f837d3914b84e36d0046136626656bc7a61b8c"
           }
         ]
       }

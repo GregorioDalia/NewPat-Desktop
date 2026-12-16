@@ -79,6 +79,27 @@ class UpdateExclusionTests(GuiRuntimeFixture):
             self.assertFalse(ticket.path.exists())
             self.launch.assert_called_once()
 
+    def test_repointed_native_context_does_not_retire_a_running_reservation(self):
+        ticket = DesktopAdmission({"backend": "native"}, "previous")
+        with ticket.registration():
+            self.assertIsNotNone(ticket.try_admit(4, 4096, ExecutionOptions(), None, daemon_id="alpha"))
+            ticket.unconfirmed_cleanup = True
+        original = ticket.path.read_bytes()
+        empty, alpha, beta = Mock(stdout=b""), Mock(stdout=b"alpha\n"), Mock(stdout=b"beta\n")
+        with (patch("newpat.desktop.admission.subprocess.run") as inspect,
+              patch("newpat.desktop.admission.time.sleep")):
+            for observations in ([empty, beta], [empty, alpha, empty, beta], [empty, OSError()]):
+                inspect.side_effect = observations
+                self.rejected("update_runtime_busy", "updates.install", offer_id="a", confirmed=True)
+                self.assertEqual(inspect.call_args.args[0], ["docker", "info", "--format", "{{.ID}}"])
+                self.assertEqual(ticket.path.read_bytes(), original)
+                self.launch.assert_not_called()
+            inspect.side_effect = [empty, alpha, empty, alpha]
+            self.launch.return_value = True
+            self.assertTrue(self.gui.updates_install("a", confirmed=True)["close_required"])
+            self.assertFalse(ticket.path.exists())
+            self.launch.assert_called_once()
+
     def test_changed_reservation_cannot_be_removed_or_authorize_an_update(self):
         ticket = self.orphan()
         with (patch("newpat.desktop.admission._project_idle", return_value=True),
