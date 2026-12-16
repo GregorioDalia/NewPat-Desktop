@@ -1,6 +1,7 @@
 """Job lifecycle regressions with local records and a simulated engine."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
+import io
 import json
 from pathlib import Path
 import threading
@@ -543,6 +544,82 @@ class JobRecoveryTests(GuiRuntimeFixture):
                 for source in (result, record, archived):
                     self.assertEqual(source["status"], status)
                     self.assertEqual(source["log_error"], "execution.log (OSError, errno 5)")
+
+    def test_cancellation_between_verification_and_process_creation_never_launches(self):
+        self.enterContext(patch("newpat.experiments.tracking.platform.platform", return_value="test"))
+        for point in ("native_check", "launch"):
+            entered, release = threading.Event(), threading.Event()
+
+            def pause():
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError
+
+            class Delayed(OfflineRunner):
+                _run_command = DockerComposeRunner._run_command
+
+                def _check_native_target(self, measured=None):
+                    if point == "native_check":
+                        pause()
+
+                def _start_command(self, stage):
+                    if point == "launch":
+                        pause()
+                    return super()._start_command(stage)
+
+            with self.subTest(point=point), patch("subprocess.Popen") as launch:
+                manager = JobManager(runner_factory=Delayed)
+                job_id = manager.start(prepare_analysis(self.draft(), self.layout))["id"]
+                try:
+                    self.assertTrue(entered.wait(5))
+                    self.assertTrue(manager.cancel(job_id)["cancel_requested"])
+                finally:
+                    release.set()
+                    result = manager.wait(job_id, 5)
+                launch.assert_not_called()
+                self.assertEqual(result["status"], "interrupted")
+                self.assertFalse(result["admission_warning"])
+                self.assertFalse(manager._get(job_id).runner._admission.path.exists())
+                record = read_run_metadata(self.layout.runs_dir / result["run_id"])
+                self.assertEqual(record["status"], "interrupted")
+                self.assertFalse(any(c["started_at"] for c in record["commands"]))
+
+    def test_late_stop_during_cleanup_preserves_observed_failure(self):
+        self.enterContext(patch("newpat.experiments.tracking.platform.platform", return_value="test"))
+        for code, expected in ((137, "oom_confirmed"), (17, "failed")):
+            entered, release = threading.Event(), threading.Event()
+
+            class Delayed(OfflineRunner):
+                _run_command = DockerComposeRunner._run_command
+
+                def _stop_container(self, name):
+                    entered.set()
+                    if not release.wait(5):
+                        raise TimeoutError
+                    return {"status": "removed"}
+
+            process = Mock(stdout=io.StringIO(""))
+            process.poll.return_value = process.wait.return_value = code
+            observed = {"owned": True, "availability": "available", "container_id": "a" * 64,
+                        "state": {"status": "exited", "exit_code": code, "oom_killed": code == 137}}
+            with (self.subTest(code=code), patch("subprocess.Popen", return_value=process),
+                  patch("newpat.experiments.runner.inspect_container", return_value=observed)):
+                manager = JobManager(runner_factory=Delayed)
+                job_id = manager.start(prepare_analysis(self.draft(), self.layout))["id"]
+                try:
+                    self.assertTrue(entered.wait(5))
+                    result = manager.cancel(job_id)
+                    self.assertEqual(result["status"], "finalizing")
+                    self.assertFalse(result["cancel_requested"])
+                finally:
+                    release.set()
+                    result = manager.wait(job_id, 5)
+                record = read_run_metadata(self.layout.runs_dir / result["run_id"])
+                self.assertEqual((result["status"], result["error_code"]), ("failed", expected))
+                self.assertEqual((record["status"], record["error"]["code"]), ("failed", expected))
+                command, = record["commands"]
+                self.assertEqual(command["status"], "failed")
+                self.assertEqual(command["container_diagnostics"]["diagnosis"]["kind"], expected)
 
     def test_stop_worker_start_failure_can_be_retried_without_duplicate_stops(self):
         entered, stopped = threading.Event(), threading.Event()

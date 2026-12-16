@@ -751,6 +751,18 @@ class DockerComposeRunner:
         with self._analysis_session():
             self._run_command(command, working_dir=working_dir)
 
+    def _start_command(self, stage):
+        """Create the client at the point where a GUI cancellation must serialize."""
+        return subprocess.Popen(
+            stage["argv"], cwd=self.layout.project_dir, env=self._environment(),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace", bufsize=1,
+            **background_process_options(),
+        )
+
+    def _command_failed(self) -> None:
+        """Notify interactive runners before diagnostics and cleanup can block."""
+
     def _run_command(
         self, command: Iterable[str | PurePosixPath], *, working_dir: PurePosixPath | None = None
     ) -> None:
@@ -824,12 +836,7 @@ class DockerComposeRunner:
         oom_evidence = None
         interrupted = False
         try:
-            process = subprocess.Popen(
-                docker_command, cwd=self.layout.project_dir, env=self._environment(),
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                text=True, encoding="utf-8", errors="replace", bufsize=1,
-                **background_process_options(),
-            )
+            process = self._start_command(stage)
             if progress_directory is not None:
                 try:
                     from newpat.run_report import sample_rows
@@ -866,6 +873,8 @@ class DockerComposeRunner:
                         if event and int(event[2]) > int(event[1]):
                             oom_evidence = {"before": int(event[1]), "after": int(event[2]), "source": "engine"}
             stage["returncode"] = process.wait()
+            if stage["returncode"]:
+                self._command_failed()
             with _finish_cleanup():
                 stage["container_diagnostics"] = inspect_container(self, container_name, expected_labels)
                 stage["container_diagnostics"] = settle_oom_observation(

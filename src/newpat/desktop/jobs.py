@@ -229,6 +229,28 @@ class GuiRunner(CoordinatedComposeRunner):
         self._preparation_progress("checking-inputs", completed, total)
         super()._hash_progress(path, completed, total)
 
+    def _verify_inputs(self, phase):
+        super()._verify_inputs(phase)
+        if phase == "before_execution":
+            # The final native daemon check can outlast a stop request.
+            self._cancel_point()
+
+    def _start_command(self, stage):
+        # Serialize just the final decision and process creation with cancel().
+        # Keep disk writes and the potentially slow engine probes outside the lock.
+        with self.job.lock:
+            if self.job.cancel_event.is_set():
+                # The intent to launch was already journaled. No container was
+                # started, so the reservation can be released without a probe.
+                stage["started_at"] = None
+                self._cancel_point()
+            return super()._start_command(stage)
+
+    def _command_failed(self):
+        with self.job.lock:
+            if not self.job.cancel_event.is_set():
+                self.job.status = "finalizing"
+
     def _finalize_status(self, record, status):
         # The last input hash is still cancellable. Once a terminal result is
         # chosen, reject later stop requests while its report is being written.
@@ -268,7 +290,11 @@ class GuiRunner(CoordinatedComposeRunner):
         self._cancel_point()
         try:
             result = super().run(*args, **kwargs)
-        except Exception:
+        except Exception as exc:
+            # Positive Docker evidence takes precedence even if a stop request
+            # was in flight before the client reported its exit.
+            if getattr(exc, "code", None) == "oom_confirmed":
+                raise
             # Stopping the positively identified container unblocks stdout. Keep
             # the same interrupted status as the CLI's KeyboardInterrupt path.
             self._cancel_point()
