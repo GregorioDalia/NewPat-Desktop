@@ -185,3 +185,36 @@ class SnapshotRestoreTests(GuiRuntimeFixture):
                             load()
                         if version < 3:
                             self.assertEqual(caught.exception.code, "reuse_missing")
+
+    def test_restore_with_original_alignment_and_reference_indexes(self):
+        from test_gui_igv import create_alignment_fixture
+
+        fixture = create_alignment_fixture(self.root / "indexed", chromosomes=("chr1",))
+        track, = fixture["tracks"]
+        reference = fixture["reference"]
+        draft = self.draft("dnp")
+        draft["samples"] = [{"id": "Mother", "kind": "bam", "path": track["path"]}]
+        draft["reference"] = reference["fasta"]
+        manager = JobManager(runner_factory=OfflineRunner)
+        service = self.service(jobs=manager)
+        preview = service.plan_preview(draft)
+        job = service.analysis_start(preview["preview_id"])
+        outcome = manager.wait(job["id"], 10)
+        self.assertEqual(outcome["status"], "succeeded", outcome)
+        run = self.layout.runs_dir / outcome["run_id"]
+        restored = shutil.copytree(run, self.root / "restored")
+        (restored / "gui.json").unlink()
+        metadata = json.loads((restored / "run.json").read_bytes())
+        expected = {track["path"], track["index"], reference["fasta"], reference["index"], str(self.dnp_panel)}
+        self.assertEqual({row["path"] for row in metadata["inputs"]}, expected)
+        self.assertEqual({row["host_path"] for row in metadata["input_mounts"]}, expected)
+        key, = service.call("runs.import", {"path": str(restored)})["imported"]
+        reopened = self.service()
+        self.assertFalse(reopened._results().get_run(key)["warnings"])
+        repeat = reopened.run_reuse(key)
+        self.assertEqual(repeat["reference"], reference["fasta"])
+        self.assertEqual(repeat["samples"], draft["samples"])
+        self.assertEqual(reopened.plan_preview(repeat)["steps"], preview["steps"])
+        followup = reopened.run_prepare(key, "contamination", from_calling_tables=True)
+        self.assertEqual(followup["samples"][0]["id"], "Mother")
+        self.assertEqual(followup["resources"]["DNP"]["contamination_panel"], str(self.dnp_panel))
