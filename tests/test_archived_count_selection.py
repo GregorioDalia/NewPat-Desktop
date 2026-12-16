@@ -101,7 +101,7 @@ def test_sealed_count_selection_requires_one_recorded_digest_per_role(case, chan
     with patch("newpat.experiments.result_receipts.completed_workflow_digest", return_value=digest):
         reseal(case, run)
     service = case.service()
-    assert not service.call("runs.get", {"run_id": run.name})["warnings"]
+    assert any(w["code"] == "archive.integrity" for w in service.call("runs.get", {"run_id": run.name})["warnings"])
     with pytest.raises(ValidationError):
         service.run_prepare(run.name, "fetal-sex", from_calling_tables=True)
     with pytest.raises(ValidationError):
@@ -205,3 +205,85 @@ def test_standalone_linked_fetal_inputs_checked_against_receipt(case, combined):
         service.run_prepare(run.name, "fetal-sex")
     (run / "gui.json").unlink()
     assert "calling_source" not in service.run_reuse(run.name)
+
+
+def dnp_inventory(case, standalone):
+    """Two distinct sample results with the paths used by the bundled caller."""
+    if standalone:
+        runner = DockerComposeRunner(case.layout, dry_run=True, transport=DockerTransport(dry_run=True))
+        run = Workflows(case.layout, runner).dnp_call(
+            bams=[Path(s["path"]) for s in case.samples[:2]], reference=case.reference, panel=case.dnp_panel)
+        metadata = json.loads((run / "run.json").read_bytes())
+        tables = []
+        for n, row in enumerate(metadata["parameters"]["sample_mapping"], 1):
+            name = row["sample_id"]
+            path = f"output/individual_outputs/full_output_{name}.txt"
+            (run / path).parent.mkdir(exist_ok=True)
+            (run / path).write_bytes(Path(case.tables["DNP"][n - 1]["path"]).read_bytes())
+            tables.append(artifact(run, path, sample=name, native_name=name))
+        validation(run, "dnp-call", {"dnp-tables": tables})
+        inventory = run / "work/scientific-validation.json"
+        state = json.loads(inventory.read_bytes())
+        step = state
+    else:
+        draft = case.draft("dnp", ["contamination"])
+        draft["samples"] = draft["samples"][:2]
+        run = case.stage(draft)
+        metadata = json.loads((run / "run.json").read_bytes())
+        inventory = run / "output/workflow/workflow-state.json"
+        state = json.loads(inventory.read_bytes())
+        step, = state["steps"]
+    metadata.update(result_receipt=1, run_id="controlled", status="succeeded")
+    write_json(run / "run.json", metadata)
+    return run, metadata, inventory, state, step["artifacts"]["dnp-tables"]
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+@pytest.mark.parametrize("change", ["control", "swap", "swap-with-alias", "wrong-alias", "omitted"])
+def test_dnp_identity_bound_before_receipt_and_rechecked_when_reopening(case, standalone, change):
+    from newpat.desktop.analysis_report import report_cases
+    from newpat.errors import RuntimeExecutionError
+
+    # Distinct table contents keep the digest associated with each physical file.
+    maternal = Path(case.tables["DNP"][0]["path"])
+    maternal.write_bytes(maternal.read_bytes().replace(b"50\t50", b"49\t51"))
+    run, metadata, inventory, state, tables = dnp_inventory(case, standalone)
+    first, second = tables
+    assert first["sha256"] != second["sha256"]
+    root = run if standalone else inventory.parent
+    if change == "omitted":
+        (root / first["path"]).unlink()
+        tables.pop(0)
+    elif change == "wrong-alias":
+        first["native_name"] = second["native_name"]
+    elif change.startswith("swap"):
+        for key in ["path", "sha256"] + (["native_name"] if change == "swap-with-alias" else []):
+            first[key], second[key] = second[key], first[key]
+    write_json(inventory, state)
+    service = case.service()
+    store = service._results()
+    if change == "control":
+        record_receipt(store.receipts, run, metadata)
+        assert not store.get_run(run.name)["warnings"]
+        assert len(report_cases(store, run.name)) == 2
+        draft = service.run_prepare(run.name, "contamination", from_calling_tables=True)
+        assert {s["id"]: Path(s["path"]) for s in draft["samples"]} == {
+            table["sample"]: root / table["path"] for table in tables}
+        return
+    with pytest.raises(RuntimeExecutionError) as error:
+        record_receipt(store.receipts, run, metadata)
+    assert error.value.code == "unverified"
+    # Simulate the same malformed inventory accepted by an earlier writer.
+    target = "completed_standalone_digest" if standalone else "completed_workflow_digest"
+    with patch("newpat.experiments.result_receipts." + target,
+               return_value=hashlib.sha256(inventory.read_bytes()).hexdigest()):
+        record_receipt(store.receipts, run, metadata)
+    record = store.get_run(run.name)
+    assert any(w["code"] == "archive.integrity" for w in record["warnings"])
+    assert not report_cases(store, run.name)
+    assert not store.overview(run.name)["modules"][0]["entries"]
+    with pytest.raises(ValidationError):
+        service.run_prepare(run.name, "contamination", from_calling_tables=True)
+    with pytest.raises(ValidationError):
+        list(store.caller_count_tables(run.name, {record["steps"][0]["id"]},
+                                       {r["id"] for r in record["samples"]}))

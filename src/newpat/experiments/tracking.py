@@ -11,7 +11,7 @@ import sys
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterator
 
 from newpat import __version__
@@ -321,6 +321,53 @@ def _verify_artifacts(run_dir: Path, value, *, output="output/", work="work/", s
     return any(relative.startswith(output) for relative in checked)
 
 
+def verify_dnp_tables(parameters: dict, artifacts: dict, step_id: str | None, *, sealed=True) -> None:
+    """Bind each DNP result to its own mounted alignment, including regional steps."""
+    invalid = "Tabelle DNP non coerenti con i campioni e gli alias degli allineamenti"
+    mapping = parameters.get("sample_mapping")
+    tables = artifacts.get("dnp-tables") if isinstance(artifacts, dict) else None
+    if not sealed and not tables:
+        return  # Older runs may have no per-sample inventory.
+    if (not isinstance(mapping, list) or not mapping
+            or any(not isinstance(row, dict) or not isinstance(row.get("sample_id"), str) for row in mapping)
+            or not isinstance(tables, list) or not tables or any(not isinstance(row, dict) for row in tables)):
+        raise ValueError(invalid)
+    mounts = {row["sample_id"]: row.get("container_path") for row in mapping}
+    plan = parameters.get("plan")
+    if step_id is not None and isinstance(plan, dict):
+        step = next((s for s in plan["steps"] if s["id"] == step_id), None)
+        if not step or step["workflow"] != "dnp-call":
+            raise ValueError(invalid)
+        expected = step["inputs"]["samples"]
+    else:
+        expected = list(mounts)
+    expected_ids = set(expected)
+    if len(mounts) != len(mapping) or (sealed and [row.get("sample") for row in tables] != expected):
+        raise ValueError(invalid)
+    prefix = f"steps/{step_id}/output/" if step_id is not None else "output/"
+    aliases = set()
+    for table in tables:
+        sample = table.get("sample")
+        if not isinstance(sample, str) or sample not in expected_ids or sample not in mounts:
+            raise ValueError(invalid)
+        mounted = mounts[sample]
+        if isinstance(mounted, str) and mounted:
+            # The engine uses the mounted BAM/CRAM stem, not the sample's
+            # position within a step (X can select just sample_0003).
+            alias = PurePosixPath(mounted).stem
+        elif not sealed:
+            alias = table.get("native_name")
+            if not alias:
+                continue  # No independent alias was recorded.
+        else:
+            raise ValueError(invalid)
+        if (not isinstance(alias, str) or alias in aliases or table.get("native_name", alias) != alias
+                or table.get("path") != f"{prefix}individual_outputs/full_output_{alias}.txt"
+                or sealed and not table.get("sha256")):
+            raise ValueError(invalid)
+        aliases.add(alias)
+
+
 def completed_standalone_digest(run_dir: Path, metadata: dict) -> str:
     """Seal the bytes we validated, never a second read of a replaceable inventory."""
     validation, content = _metadata_snapshot(run_dir, "work/scientific-validation.json", MAX_RUN_METADATA_BYTES)
@@ -329,9 +376,11 @@ def completed_standalone_digest(run_dir: Path, metadata: dict) -> str:
     if (validation.get("workflow") != workflow or validation.get("status") != "validated"
             or not isinstance(artifacts, dict) or not _verify_artifacts(run_dir, artifacts)):
         raise ValueError("Inventario finale dei risultati non valido o incompleto")
-    if workflow in ("snp-call", "dnp-call"):
-        tables = artifacts.get("snp-tables" if workflow == "snp-call" else "dnp-tables")
-        if (not isinstance(tables, list) or not tables or (workflow == "snp-call" and len(tables) != 1)
+    if workflow == "dnp-call":
+        verify_dnp_tables(metadata["parameters"], artifacts, None)
+    if workflow == "snp-call":
+        tables = artifacts.get("snp-tables")
+        if (not isinstance(tables, list) or len(tables) != 1
                 or any(not isinstance(table, dict) or not table.get("path", "").startswith("output/")
                        for table in tables)):
             raise ValueError("Tabelle di risultato mancanti o non coerenti con il modulo")
@@ -364,17 +413,17 @@ def _require_step_outputs(step: dict, planned: dict | None, parameters: dict) ->
 
     if module not in ("dnp-call", "snp-call"):
         require_file(artifacts.get("summary"))
-    if module in ("dnp-call", "snp-call", "contamination"):
+    if module == "dnp-call":
+        verify_dnp_tables(parameters, artifacts, step["id"])
+    elif module in ("snp-call", "contamination"):
         if module == "snp-call":
             # _workflow_snapshot has already checked the SNP sample mapping.
             expected = [step["sample_mapping"]["sample"]]
         elif planned:
-            expected = (inputs["samples"] if module == "dnp-call" else
-                        [ref["sample"] for ref in inputs["samples"]])
+            expected = [ref["sample"] for ref in inputs["samples"]]
         else:
             expected = [row["sample_id"] for row in parameters["sample_mapping"]
-                        if module != "contamination" or not parameters.get("include_contamination")
-                        or row.get("role") == "father"]
+                        if not parameters.get("include_contamination") or row.get("role") == "father"]
         key = module.removesuffix("-call") + "-tables"
         for table in entries(key, "sample", expected):
             require_file(table)

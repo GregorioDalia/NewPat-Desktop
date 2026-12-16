@@ -47,7 +47,8 @@ class CallingReviewTests(GuiRuntimeFixture):
             ids = fields["samples"] if marker == "DNP" else [fields["sample"]]
             artifacts = []
             for sid in ids:
-                filename = f"full_output_{sid}.txt" if marker == "DNP" else "SNPcall_output.txt"
+                alias = Path(next(x["path"] for x in plan["samples"] if x["id"] == sid)).stem
+                filename = f"individual_outputs/full_output_{alias}.txt" if marker == "DNP" else "SNPcall_output.txt"
                 rel = f"steps/{step['id']}/output/{filename}"
                 dest = workflow / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -56,7 +57,8 @@ class CallingReviewTests(GuiRuntimeFixture):
                 if step["id"].startswith("fetal_"):
                     data = data.replace(b"chr1", ("chr" + step["id"][6].upper()).encode())
                 dest.write_bytes(data)
-                artifacts.append({"sample": sid, "path": rel, "sha256": hashlib.sha256(data).hexdigest()})
+                artifacts.append({"sample": sid, "path": rel, "sha256": hashlib.sha256(data).hexdigest(),
+                                  **({"native_name": alias} if marker == "DNP" else {})})
             steps.append({"id": step["id"], "workflow": step["workflow"], "status": "succeeded", "exit_code": 0,
                           "artifacts": {marker.lower() + "-tables": artifacts}})
             if marker == "SNP":

@@ -30,7 +30,8 @@ from newpat.desktop.result_summaries import build_overview
 from newpat.desktop.result_tables import PageIndexCache, _TableChanged, open_table, read_table_page, stat_signature
 from newpat.errors import DesktopMessageError, ValidationError
 from newpat.experiments.tracking import (
-    WORKFLOW_STEPS, read_run_metadata, read_run_status, read_workflow_state, recorded_client_version, workflow_steps,
+    WORKFLOW_STEPS, read_run_metadata, read_run_status, read_workflow_state, recorded_client_version,
+    verify_dnp_tables, workflow_steps,
 )
 from newpat.paths import ARCHIVE_INTERNAL_DIRECTORIES, IMPORTED_RUN_PREFIX
 from newpat.preferences import settings_file_lock
@@ -898,9 +899,29 @@ class ResultsStore:
                 "markers": sorted({m for s in ctx["steps"] if s["marker"] for m in marker_types(s["marker"])}),
                 "warnings": ctx["warnings"]}
 
+    @staticmethod
+    def _check_dnp_bindings(context):
+        sealed = context["metadata"].get("result_receipt") == 1
+        for document, _, standalone in context["documents"]:
+            if standalone:
+                if standalone["module"] == "dnp-call" and standalone["status"] == "succeeded":
+                    verify_dnp_tables(context["parameters"], document.get("artifacts"), None, sealed=sealed)
+            else:
+                for step in document["steps"]:
+                    if step["workflow"] == "dnp-call" and step["status"] == "succeeded":
+                        verify_dnp_tables(context["parameters"], step.get("artifacts"), step["id"], sealed=sealed)
+
     def _integrity_warnings(self, context, status):
         run = context["run"]
         sealed, failure = check_receipt(self.receipts, run, context["metadata"])
+        if not failure:
+            try:
+                self._check_dnp_bindings(context)
+            except ValueError:
+                return [{"code": "archive.integrity", "message": translation((
+                    "Le tabelle DNP non corrispondono ai campioni registrati. Controlla l’esperimento originale.",
+                    "DNP tables do not match the recorded samples. Check the original experiment."
+                ), self.language)}]
         if not sealed:
             return []
         if failure == "inputs":
@@ -1135,6 +1156,11 @@ class ResultsStore:
             "Le tabelle di calling non sono identificate in modo univoco. Riapri l’esperimento originale verificato.",
             "The calling tables cannot be uniquely verified. Reopen the original verified experiment.",
         ), self.language)
+        # This is a fresh read of the inventory, after the archive overview.
+        try:
+            self._check_dnp_bindings(context)
+        except ValueError as exc:
+            raise ValidationError(invalid) from exc
         selected = {}
         paths = set()
         for document, prefix, standalone in context["documents"]:

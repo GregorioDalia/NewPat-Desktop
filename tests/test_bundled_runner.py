@@ -24,9 +24,13 @@ IMAGE_ID = "sha256:" + "a" * 64
 
 def write_success_inventory(run, workflow):
     """Produce the validated outputs a successful mock engine must return."""
-    path = "output/result.txt"
+    path = ("output/individual_outputs/full_output_sample_0001.txt" if workflow == "dnp-call"
+            else "output/result.txt")
+    (run / path).parent.mkdir(exist_ok=True)
     (run / path).write_bytes(b"fixture")
     item = {"path": path, "sha256": hashlib.sha256(b"fixture").hexdigest()}
+    if workflow == "dnp-call":
+        item.update(sample="sample_0001", native_name="sample_0001")
     key = {"snp-call": "snp-tables", "dnp-call": "dnp-tables"}.get(workflow, "tables")
     (run / "work/scientific-validation.json").write_text(json.dumps({
         "schema_version": 1, "workflow": workflow, "status": "validated", "artifacts": {key: [item]},
@@ -634,7 +638,10 @@ class BundledRunnerTests(unittest.TestCase):
     def test_callers_run_with_pinned_engine_without_client_scientific_sources(self):
         for workflow in ("snp-call", "dnp-call", "cpi", "cpin"):
             with self.subTest(workflow=workflow):
-                run, context = self.begin(f"{workflow}-bundled", workflow=workflow)
+                params = {}
+                if workflow == "dnp-call":
+                    params["sample_mapping"] = [{"sample_id": "sample_0001", "container_path": "/inputs/sample_0001.bam"}]
+                run, context = self.begin(f"{workflow}-bundled", workflow=workflow, parameters=params)
                 with redirect_stdout(self.stdout), patch.object(
                     self.runner, "_capture", side_effect=self.captured(),
                 ), patch("newpat.experiments.runner.subprocess.Popen", return_value=self.process()) as popen:

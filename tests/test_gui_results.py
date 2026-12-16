@@ -1040,13 +1040,14 @@ def test_archive_shows_applied_loci_only_while_the_engine_inventory_matches_its_
     run = make_run(archive, "dnp-contamination")
     metadata = json.loads((run / "run.json").read_text())
     metadata.update(result_receipt=1, run_id="reviewed-run")
+    metadata["parameters"]["sample_mapping"][0]["container_path"] = "/inputs/sample_0001.bam"
     write_json(run / "run.json", metadata)
     workflow_root = run / "output/workflow"
     relative = "steps/contamination/output/Summary.txt"
     table(workflow_root / relative, ["Sample", "N_sites"], [["A", 2]])
     review = {"A": {"source_sha256": "a" * 64, "filtered_sha256": "b" * 64,
                     "loci": [["chr1", 10, 11]], "total": 3, "retained": 2}}
-    counts = "steps/dnp/output/full_output_A.txt"
+    counts = "steps/dnp/output/individual_outputs/full_output_sample_0001.txt"
     details = "steps/contamination/output/contamination_A.txt"
     for filename in (counts, details):
         table(workflow_root / filename, ["chr", "pos1", "pos2"], [["chr1", 10, 11]])
