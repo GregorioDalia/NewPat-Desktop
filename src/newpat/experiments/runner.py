@@ -589,14 +589,22 @@ class DockerComposeRunner:
         if (bundled_workflow is not None and bundled_workflow not in BUNDLED_WORKFLOW_INTERFACES
                 and bundled_workflow not in PLAN_WORKFLOWS):
             raise ValidationError(f"Workflow incorporato non supportato: {bundled_workflow}")
-        record = RunRecord(run_dir, workflow, parameters, transport=self._transport.metadata)
-        self.last_run_dir = run_dir
+        # A published "preparing" run must already be protected from stale
+        # run recovery, even when acquiring the runtime lock was slow.
+        lifetime = ExitStack()
         self.admission_warning = False
+        self.last_run_dir = None
+        try:
+            lifetime.enter_context(self._analysis_session())
+            record = RunRecord(run_dir, workflow, parameters, transport=self._transport.metadata)
+        except BaseException:
+            self._release_resources(lifetime)
+            raise
+        self.last_run_dir = run_dir
         self._record = record
         self._bundled_workflow = bundled_workflow
         # A wizard can reuse this runner after WSL has stopped between analyses.
         self._backend_ready = False
-        lifetime = ExitStack()
         finalized = False
         persistence_error = None
         execution_error = None
@@ -606,7 +614,6 @@ class DockerComposeRunner:
                     # The initial run record already exists. Opening the log
                     # must go through the same failure path as other setup.
                     logs.enter_context(self._execution_log(record))
-                    lifetime.enter_context(self._analysis_session())
                     self._write(f"NewPat {workflow}: {run_dir}\n")
                     self._write_sample_mapping(parameters)
                     self.layout.ensure_storage_dirs()

@@ -83,9 +83,11 @@ class Job:
         with self.lock:
             status = "finalizing" if self.status in _TERMINAL and not self.done.is_set() else self.status
             error = self.error or {}
+            # During preparation only the runner knows when run.json has been published.
+            run_dir = self.run_dir or getattr(self.runner, "last_run_dir", None)
             return {"id": self.id, "name": self.name, "status": status,
                     "created_at": self.created_at, "finished_at": self.finished_at,
-                    "run_id": self.run_dir.name if self.run_dir else None,
+                    "run_id": run_dir.name if run_dir else None,
                     "results_root": str(self.prepared.layout.runs_dir),
                     "review_after_calling": self.prepared.draft.get("review_after_calling", False),
                     "progress": deepcopy(self.progress),
@@ -228,8 +230,6 @@ class GuiRunner(CoordinatedComposeRunner):
 
     @contextmanager
     def record_run(self, run_dir, *, parameters, **kwargs):
-        with self.job.lock:
-            self.job.run_dir = Path(run_dir)
         gui = {"schema_version": 1, "name": self.job.name,
                "draft": deepcopy(self.job.prepared.draft),
                "execution": self.options.as_dict(),
@@ -242,6 +242,8 @@ class GuiRunner(CoordinatedComposeRunner):
         assembly = {key: gui["draft"][key] for key in ("custom_panel_assembly", "detected_panel_assembly")
                     if gui["draft"].get(key)}
         with super().record_run(run_dir, parameters={**parameters, **assembly}, **kwargs) as record:
+            with self.job.lock:
+                self.job.run_dir = record.run_dir
             self._cancel_point()
             self.job.prepared.assert_inputs_unchanged()
             yield record

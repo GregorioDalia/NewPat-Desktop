@@ -107,8 +107,8 @@ class RunObserver:
             stamp = (path / "run.json").stat()
         except OSError:
             return self._result("unknown", recorded, "unavailable")
-        # RunRecord is created just before the client takes its execution lock.
-        # Do not contend with that short startup window or a fresh status write.
+        # Avoid unnecessary runtime probes during startup or a fresh status write.
+        # The shared execution lock protects live runs regardless of their age.
         if time.time() - stamp.st_mtime < 5:
             return self._result("unknown", recorded, "checking")
         key = (str(path.resolve()), _record_version(stamp), recorded)

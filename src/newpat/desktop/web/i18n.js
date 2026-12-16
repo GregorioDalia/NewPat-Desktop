@@ -186,6 +186,7 @@ const strings = {
  "error.invalid_request":["La richiesta non è valida.", "The request is invalid."],
  "experimentError.input_changed":["Il file «{file}» è cambiato. Controllalo e verifica di nuovo l’esperimento.", "The file “{file}” has changed. Check it and review the experiment again."],
  "experimentError.input_unavailable":["Il file «{file}» non è disponibile. Controlla che sia accessibile e verifica di nuovo l’esperimento.", "The file “{file}” is unavailable. Check that you can open it and review the experiment again."],
+ "experimentError.admission_failed":["NewPat non ha potuto inserire l’esperimento in coda. Riprova tra poco. Se il problema persiste, controlla i permessi della cartella .newpat.","NewPat could not queue the experiment. Try again shortly. If the problem persists, check permissions on the .newpat folder."],
  "experimentError.start_failed":["NewPat non è riuscito ad avviare l’esperimento. Riprova.", "NewPat could not start the experiment. Try again."],
  "experimentError.interrupted":["L’analisi è stata interrotta. I risultati disponibili possono essere parziali.", "The analysis was interrupted. Available results may be incomplete."],
  "experimentError.unverified":["NewPat non ha potuto verificare l’esito finale. Consulta il registro tecnico dell’esperimento.", "NewPat could not verify the final outcome. Check the experiment’s technical log."],

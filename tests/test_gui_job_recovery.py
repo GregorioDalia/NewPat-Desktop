@@ -380,7 +380,54 @@ class JobRecoveryTests(GuiRuntimeFixture):
         start.assert_not_called()
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["error"], "busy")
+        self.assertEqual(result["error_code"], "admission_failed")
         self.assertFalse(result["admission_warning"])
+        self.assertIsNone(result["run_id"])
+        service = self.service(jobs=manager)
+        with self.assertRaises(DesktopMessageError) as error:
+            service.job_result_id(job["id"])
+        self.assertEqual(error.exception.code, "results_pending")
+        self.assertEqual(service.call("runs.list")["total"], 0)
+        self.assertTrue(service.job_remove(job["id"])["removed"])
+
+    def test_preparing_record_is_only_published_under_the_execution_lock(self):
+        paused, resume, locked, finish = (threading.Event() for _ in range(4))
+
+        class SlowStart(OfflineRunner):
+            @contextmanager
+            def _analysis_session(self):
+                paused.set()
+                if not resume.wait(10):
+                    raise TimeoutError
+                with super()._analysis_session():
+                    yield
+
+            def _prepare_runtime(self):
+                locked.set()
+                if not finish.wait(10):
+                    raise TimeoutError
+
+        manager = JobManager(runner_factory=SlowStart)
+        observer = self.service()
+        job_id = manager.start(prepare_analysis(self.draft(), self.layout))["id"]
+        try:
+            self.assertTrue(paused.wait(5))
+            self.assertIsNone(manager.get(job_id)["run_id"])
+            self.assertEqual(observer.call("runs.list")["total"], 0)
+            self.assertFalse(list(self.layout.runs_dir.glob("*/run.json")))
+            resume.set()
+            self.assertTrue(locked.wait(5))
+            key = manager.get(job_id)["run_id"]
+            self.assertTrue(key)
+            self.assertEqual(read_run_metadata(self.layout.runs_dir / key)["status"], "preparing")
+            with self.assertRaises(ValidationError):
+                observer.run_remove(key)
+        finally:
+            resume.set()
+            finish.set()
+            result = manager.wait(job_id, 10)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(self.service().call("runs.list")["total"], 1)
 
     def test_record_while_hashing_identifies_backend_before_any_runtime_command(self):
         class CaptureRunner(OfflineRunner):

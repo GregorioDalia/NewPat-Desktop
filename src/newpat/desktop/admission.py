@@ -266,7 +266,10 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         registration = ExitStack()
         try:
             if not self.dry_run:
-                registration.enter_context(self._admission.registration(requested))
+                try:
+                    registration.enter_context(self._admission.registration(requested))
+                except (OSError, ValidationError, ResourceLockBusy) as exc:
+                    raise RuntimeExecutionError(str(exc), code="admission_failed") from exc
             with super().record_run(*args, **kwargs) as record:
                 yield record
         finally:
