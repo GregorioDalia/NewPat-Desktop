@@ -171,10 +171,17 @@ class DesktopApplication:
             raise ValidationError("Save the archive outside the original experiment folder." if english else
                                   "Salva l’archivio fuori dalla cartella dell’esperimento originale.")
         paths = store.export_paths(run_id)
+        expected = [(relative, path.stat().st_size) for path, relative in paths]
         with _selected_export(self.service, params, destination, english) as temporary:
             with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
                 for path, relative in paths:
                     archive.write(path, relative)
+            # Check the completed central directory against the in-scope
+            # inventory before publishing the temporary file.
+            with zipfile.ZipFile(temporary) as saved:
+                if [(entry.filename, entry.file_size) for entry in saved.infolist()] != expected:
+                    raise ValidationError("Incomplete results ZIP. Check the original files and try again." if english else
+                                          "ZIP dei risultati incompleto. Controlla i file originali e riprova.")
         return {"path": str(destination), "files": len(paths)}
 
     def report_cases(self, params):

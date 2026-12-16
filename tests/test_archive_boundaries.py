@@ -179,3 +179,50 @@ def test_external_parent_loop_is_isolated_even_in_filters_and_pages(tmp_path, hi
         backup.rename(parent)
     assert store.register_run(external)["imported"] == [key]
     assert ResultsStore(root).list_runs(status="succeeded")["total"] == 2
+
+
+@pytest.mark.parametrize("imported", [True, False])
+@pytest.mark.parametrize("fault", ["list", "skip", "truncate"])
+def test_incomplete_zip_never_replaces_previous_export(tmp_path, monkeypatch, imported, fault):
+    import os
+    from pathlib import Path
+
+    store = ResultsStore(tmp_path / "archive", language="en")
+    run = make_run(tmp_path / "elsewhere" if imported else store.root)
+    folder = run / "output" / "tables"
+    folder.mkdir()
+    table = folder / "sites.tsv"
+    table.write_bytes(b"scientific results")
+    token, = store.register_run(run)["imported"]
+    app = DesktopApplication.__new__(DesktopApplication)
+    app.service = SimpleNamespace(_results=lambda: store, ui_get=lambda: {"language": "en"})
+    dest = tmp_path / "results.zip"
+    app.host = SimpleNamespace(save_file=lambda *_: dest)
+    app.export_run({"run_id": token})
+    original = dest.read_bytes()
+    with zipfile.ZipFile(dest) as saved:
+        assert saved.read("output/tables/sites.tsv") == table.read_bytes()
+    scan = os.scandir
+    write = zipfile.ZipFile.write
+
+    def denied(path):
+        if path == folder or path == str(folder):
+            raise PermissionError("offline")
+        return scan(path)
+
+    def interrupted(archive, path, relative):
+        if Path(path) != table:
+            return write(archive, path, relative)
+        if fault == "truncate":
+            archive.writestr(relative, b"partial")
+
+    with monkeypatch.context() as patch:
+        if fault == "list":
+            patch.setattr(os, "scandir", denied)
+            assert [item["relative_path"] for item in store.files(token)] == ["run.json"]
+        else:
+            patch.setattr(zipfile.ZipFile, "write", interrupted)
+        with pytest.raises(ValidationError, match="ZIP"):
+            app.export_run({"run_id": token})
+    assert dest.read_bytes() == original and table.read_bytes() == b"scientific results"
+    assert app.export_run({"run_id": token})["files"] == 2

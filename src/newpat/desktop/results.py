@@ -1068,7 +1068,7 @@ class ResultsStore:
                       recorded_parameters=context["parameters"], error=_archived_error(context["metadata"]))
         return record
 
-    def _file_descriptors(self, run_id, context=None, *, artifact_index=None):
+    def _file_descriptors(self, run_id, context=None, *, artifact_index=None, exporting=False):
         context = context or self._context(run_id)
         run = context["run"]
         index, families = artifact_index if artifact_index is not None else index_artifacts(context)
@@ -1076,9 +1076,19 @@ class ResultsStore:
         by_family_id = family_lookup(families, "id")
         aliases = sample_aliases(index)
         paths = []
+
+        def incomplete(error):
+            raise ValidationError(translation((
+                "Impossibile elencare tutti i risultati. Controlla i permessi di lettura e riprova. Lo ZIP non è stato salvato.",
+                "Could not list all results. Check read permissions and try again. The ZIP was not saved.",
+            ), self.language)) from error
+
+        # Browsing can show the accessible files. Export must not silently
+        # replace an existing ZIP with only that subset.
         output = scoped_path(run, "output")
         if output.is_dir():
-            for directory, directories, files in os.walk(output, followlinks=False):
+            for directory, directories, files in os.walk(output, followlinks=False,
+                                                          onerror=incomplete if exporting else None):
                 current = Path(directory)
                 # An interrupted desktop submission can leave only gui.json,
                 # before its run record exists. Neither belongs to this run.
@@ -1090,10 +1100,12 @@ class ResultsStore:
                                                                     "result-integrity", ".git"})
                 for name in sorted(files):
                     path = current / name
-                    if (name.casefold().startswith("receipts.sqlite3") or is_link(path)
-                            or not path.is_file()):
+                    if name.casefold().startswith("receipts.sqlite3") or is_link(path):
                         continue
-                    paths.append(path)
+                    if path.is_file():
+                        paths.append(path)
+                    elif exporting and not path.exists():
+                        incomplete(FileNotFoundError(path))
         # Standalone runs keep artifact identities and quality warnings here;
         # retain that evidence when exported results are opened elsewhere.
         # Other work files remain private and are not included in the export.
@@ -1135,7 +1147,9 @@ class ResultsStore:
             display = samples.get(sample, {}).get("label", sample)
             try:
                 size = path.stat().st_size
-            except FileNotFoundError:
+            except FileNotFoundError as exc:
+                if exporting:
+                    incomplete(exc)
                 continue
             descriptors.append({"id": hashlib.sha256(relative.encode("utf-8")).hexdigest()[:32],
                                 "relative_path": relative, "name": path.name, "kind": _file_kind(path),
@@ -1228,7 +1242,7 @@ class ResultsStore:
         """Validate the in-scope files for one export using a single inventory."""
         context = self._context(run_id)
         return [(scoped_path(context["run"], item["relative_path"], file=True), item["relative_path"])
-                for item in self._file_descriptors(run_id, context)]
+                for item in self._file_descriptors(run_id, context, exporting=True)]
 
     def _file(self, run_id, file_id):
         if not isinstance(file_id, str) or not re.fullmatch(r"[a-f0-9]{32}", file_id):
