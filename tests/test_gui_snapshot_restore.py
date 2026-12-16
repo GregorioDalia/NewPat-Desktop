@@ -21,8 +21,10 @@ class TrioRunner(OfflineRunner):
         table(root / summary, ["Trio", "Marker_type", "CPI", "Log10_CPI", "N_sites", "Matching_sites",
                                "Mismatching_sites", "Mismatch_probability"],
               [["trio", "SNP", "8", "0.903089986991944", "3", "3", "0", "0.001"]])
+        sites = f"steps/{step['id']}/output/trio_sites.txt"
+        table(root / sites, ["chr", "pos"], [["chr1", i] for i in range(1, 4)])
         step["artifacts"] = {"summary": artifact(root, summary), "cpin-trios": [
-            {"trio": family["id"], "native_trio": "trio",
+            {"trio": family["id"], "native_trio": "trio", "sites": artifact(root, sites),
              **{role: family[role] for role in ("mother", "father", "child")}}]}
         write_json(root / "workflow-state.json", state)
 

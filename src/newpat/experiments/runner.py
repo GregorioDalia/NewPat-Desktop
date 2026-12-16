@@ -558,7 +558,11 @@ class DockerComposeRunner:
         return image_id, architecture
 
     def _prepare_runtime(self) -> None:
-        os_type = self._capture(["docker", "info", "--format", "{{.OSType}}"])
+        # A named context can be repointed to another daemon without changing
+        # its name. Capture the native engine identity in the existing probe.
+        native = self._transport.backend == "native"
+        fields = "{{.OSType}} {{.ID}}" if native else "{{.OSType}}"
+        os_type, _, daemon = self._capture(["docker", "info", "--format", fields]).partition(" ")
         if os_type != "linux":
             raise RuntimeExecutionError("Il runtime NewPat richiede Docker con container Linux.",
                                         code="runtime_check_failed")
@@ -568,6 +572,7 @@ class DockerComposeRunner:
         if self._record:
             self._record.data["runtime"] = {
                 **self._transport.metadata,
+                **({"docker_daemon_id": daemon} if native and daemon else {}),
                 "requested_image": image_name, "image_id": image_id,
                 "os": os_type, "architecture": architecture,
             }

@@ -1025,10 +1025,16 @@ def test_archive_shows_applied_loci_only_while_the_engine_inventory_matches_its_
     table(workflow_root / relative, ["Sample", "N_sites"], [["A", 2]])
     review = {"A": {"source_sha256": "a" * 64, "filtered_sha256": "b" * 64,
                     "loci": [["chr1", 10, 11]], "total": 3, "retained": 2}}
-    state = {"schema_version": 1, "interface": "workflow-plan-execution-v2", "status": "succeeded", "steps": [
-        {"id": "dnp", "workflow": "dnp-call", "status": "succeeded"},
-        {"id": "contamination", "workflow": "contamination", "status": "succeeded", "locus_reviews": review,
-         "artifacts": {"summary": artifact(workflow_root, relative)}}]}
+    counts = "steps/dnp/output/full_output_A.txt"
+    details = "steps/contamination/output/contamination_A.txt"
+    for filename in (counts, details):
+        table(workflow_root / filename, ["chr", "pos1", "pos2"], [["chr1", 10, 11]])
+    state = {"schema_version": 1, "interface": "workflow-plan-execution-v2", "status": "succeeded", "exit_code": 0, "steps": [
+        {"id": "dnp", "workflow": "dnp-call", "status": "succeeded", "exit_code": 0,
+         "artifacts": {"dnp-tables": [artifact(workflow_root, counts, sample="A")]}},
+        {"id": "contamination", "workflow": "contamination", "status": "succeeded", "exit_code": 0, "locus_reviews": review,
+         "artifacts": {"summary": artifact(workflow_root, relative),
+                       "contamination-tables": [artifact(workflow_root, details, sample="A")]}}]}
     state_file = workflow_root / "workflow-state.json"
     write_json(state_file, state)
     store = ResultsStore(archive, data_dir=archive.parent)

@@ -30,6 +30,26 @@ from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore
 
 
+def write_completed_calls(output, steps):
+    """Supply the terminal evidence for locally simulated GUI jobs."""
+    records = []
+    for step in steps:
+        record = dict(step, status="succeeded", exit_code=0)
+        if step["workflow"] == "dnp-call":
+            tables = []
+            for index, sample in enumerate(step["inputs"]["samples"], 1):
+                relative = f"steps/{step['id']}/output/individual_outputs/full_output_sample_{index:04d}.txt"
+                path = output / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"chr\tpos1\tpos2\tGT\ttotal_count\nchr1\t2\t3\t0/0\t7\n")
+                tables.append({"sample": sample, "path": relative, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+            record["artifacts"] = {"dnp-tables": tables}
+        records.append(record)
+    state = {"schema_version": 1, "interface": "workflow-plan-execution-v2",
+             "status": "succeeded", "exit_code": 0, "steps": records}
+    (output / "workflow-state.json").write_text(json.dumps(state), encoding="utf-8")
+
+
 class GuiFixture(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -1174,10 +1194,7 @@ class GuiJobTests(GuiRuntimeFixture):
                     self._cancel_point()
                 self._cancel_point()
                 plan = json.loads((self.last_run_dir / "work/engine-plan.json").read_text(encoding="utf-8"))
-                state = {"schema_version": 1, "interface": "workflow-plan-execution-v2", "status": "succeeded",
-                         "steps": [{"id": step["id"], "workflow": step["workflow"], "status": "succeeded"}
-                                   for step in plan["steps"]]}
-                (output / "workflow-state.json").write_text(json.dumps(state), encoding="utf-8")
+                write_completed_calls(output, plan["steps"])
         manager = JobManager(runner_factory=PausedRunner, reconcile=lambda *_a, **_k: {"containers": []})
         service = self.service(jobs=manager)
         def launch():
@@ -1600,10 +1617,7 @@ with ticket.registration():
                         output = self.last_run_dir / "output" / "workflow"
                         output.mkdir()
                         steps = self._record.data["parameters"]["plan"]["steps"]
-                        state = {"schema_version": 1, "interface": "workflow-plan-execution-v2",
-                                 "status": "succeeded",
-                                 "steps": [{**step, "status": "succeeded"} for step in steps]}
-                        (output / "workflow-state.json").write_text(json.dumps(state), encoding="utf-8")
+                        write_completed_calls(output, steps)
 
                 manager = JobManager(runner_factory=LocalRunner)
                 with patch.object(RunRecord, "save", pause_before_final_save):
@@ -1771,10 +1785,7 @@ with ticket.registration():
                 output = runner.last_run_dir / "output" / "workflow"
                 output.mkdir()
                 steps = runner._record.data["parameters"]["plan"]["steps"]
-                (output / "workflow-state.json").write_text(json.dumps({
-                    "schema_version": 1, "interface": "workflow-plan-execution-v2", "status": "succeeded",
-                    "steps": [dict(step, status="succeeded") for step in steps],
-                }))
+                write_completed_calls(output, steps)
 
         class LocalTransport(DockerTransport):
             backend = "lima"

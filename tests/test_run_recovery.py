@@ -3,6 +3,7 @@ from threading import Barrier
 from contextlib import nullcontext, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -30,7 +31,7 @@ class RunRecoveryTests(unittest.TestCase):
         self.container_id = "b" * 64
         self.record = {
             "schema_version": 1, "run_id": "c" * 32, "run_name": "incomplete",
-            "status": "running", "transport": {"backend": "native"},
+            "status": "running", "transport": self.runner._transport.metadata,
             "bundled_workflow": "workflow-plan", "runtime": {"image_id": "sha256:" + "d" * 64},
             "commands": [{"container_name": self.name, "status": "running"}],
         }
@@ -177,7 +178,43 @@ class RunRecoveryTests(unittest.TestCase):
             self.assertTrue(self.runner.reconcile_run(self.run)["backend_matches"])
             inspect.assert_called_once()
 
+    def test_native_target_change_refuses_inspection_and_cleanup(self):
+        for variable in ("DOCKER_CONTEXT", "DOCKER_HOST"):
+            overrides = {"DOCKER_CONTEXT": "", "DOCKER_HOST": "", variable: "original"}
+            with self.subTest(variable=variable), patch.dict(os.environ, overrides):
+                self.record["transport"] = self.runner._transport.metadata
+                self.assertNotIn("original", json.dumps(self.record["transport"]))
+                self.save_record()
+                os.environ[variable] = "other"
+                with patch("newpat.experiments.recovery.subprocess.run") as query:
+                    self.assertFalse(self.runner.reconcile_run(self.run)["backend_matches"])
+                    with self.assertRaises(ValidationError):
+                        self.runner.reconcile_run(self.run, stop=True)
+                    query.assert_not_called()
+
+    def test_same_context_changed_daemon_or_missing_proof_cannot_confirm_absence(self):
+        missing = subprocess.CompletedProcess("inspect", 1, stdout="", stderr="No such container: " + self.name)
+        for daemon in ("other", "", None):
+            with self.subTest(daemon=daemon):
+                if daemon is None:
+                    self.record["transport"] = {"backend": "native"}
+                    del self.record["runtime"]["docker_daemon_id"]
+                    response = missing
+                else:
+                    self.record["runtime"]["docker_daemon_id"] = "original"
+                    response = subprocess.CompletedProcess("info", 0, stdout=daemon, stderr="")
+                self.save_record()
+                with patch("newpat.experiments.recovery.subprocess.run", return_value=response):
+                    item, = self.runner.reconcile_run(self.run)["containers"]
+                    self.assertIn(item["state"], ("identity_mismatch", "unavailable"))
+                    with self.assertRaises(ValidationError):
+                        self.runner.reconcile_run(self.run, stop=True)
+        self.assertFalse((self.run / "recovery.json").exists())
+
     def test_absent_and_unreachable_are_distinct(self):
+        self.record["runtime"]["docker_daemon_id"] = "original"
+        self.save_record()
+        self.enterContext(patch("newpat.experiments.recovery._native_daemon_matches", return_value=True))
         for error, state in (("Error: No such container: " + self.name, "absent"),
                              ("Error response from daemon: No such object: " + self.name, "absent"),
                              ("Error: No such container: another-run", "unavailable"),
@@ -198,20 +235,24 @@ class RunRecoveryTests(unittest.TestCase):
                 self.assertEqual(result["status"], status)
 
     def test_confirmed_absence_makes_repeated_cli_stop_a_read_only_success(self):
+        self.record["runtime"]["docker_daemon_id"] = "original"
+        self.save_record()
+        info = subprocess.CompletedProcess("info", 0, stdout="original\n", stderr="")
         output = io.StringIO()
         before = (self.run / "run.json").read_bytes()
         missing = subprocess.CompletedProcess("inspect", 1, stdout="", stderr="No such container: " + self.name)
         with patch("newpat.cli.ProjectLayout.discover", return_value=self.layout), \
                 patch("newpat.cli.activity_session", return_value=nullcontext()), \
                 patch("newpat.cli.DockerComposeRunner", return_value=self.runner), \
-                patch("newpat.experiments.recovery.subprocess.run", return_value=missing) as calls, \
+                patch("newpat.experiments.recovery.subprocess.run", side_effect=[info, missing]) as calls, \
                 redirect_stdout(output):
             result = main(["runs", "stop", "--run", str(self.run), "--yes", "--json"])
         self.assertEqual(result, 0)
         [report] = json.loads(output.getvalue())
         self.assertEqual(report["containers"][0]["state"], "absent")
         self.assertTrue(report["stop_requested"])
-        self.assertEqual(calls.call_count, 1)
+        self.assertEqual(calls.call_count, 2)
+        self.assertEqual(calls.call_args_list[0].args[0], ["docker", "info", "--format", "{{.ID}}"])
         self.assertEqual(calls.call_args.args[0][:3], ["docker", "container", "inspect"])
         self.assertEqual((self.run / "run.json").read_bytes(), before)
         self.assertFalse((self.run / "recovery.json").exists())
@@ -268,6 +309,19 @@ class RunRecoveryTests(unittest.TestCase):
             self.record["status"] = "succeeded"
             self.save_record()
             self.assertEqual(self.runner.incomplete_runs(), [])
+
+    def test_scan_finds_grouped_runs_once_without_descending_into_results(self):
+        nested = self.layout.runs_dir / "2026" / "Sessione 2" / self.run.name
+        nested.parent.mkdir(parents=True)
+        self.run.rename(nested)
+        for internal in (nested / "subfolder", self.layout.runs_dir / "work"):
+            internal.mkdir()
+            (internal / "run.json").write_text(json.dumps(self.record))
+        with patch("newpat.experiments.recovery.subprocess.run", return_value=self.answer()) as inspect:
+            [report] = self.runner.incomplete_runs()
+        self.assertEqual(Path(report["run_dir"]), nested.resolve())
+        self.assertEqual(report["recorded_status"], "running")
+        inspect.assert_called_once()
 
     def test_successful_run_with_unfinished_cleanup_remains_recoverable(self):
         self.record["status"] = "succeeded"

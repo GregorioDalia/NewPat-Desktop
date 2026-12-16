@@ -55,13 +55,13 @@ class CallingReviewTests(GuiRuntimeFixture):
                     data = data.replace(b"chr1", ("chr" + step["id"][6].upper()).encode())
                 dest.write_bytes(data)
                 artifacts.append({"sample": sid, "path": rel, "sha256": hashlib.sha256(data).hexdigest()})
-            steps.append({"id": step["id"], "workflow": step["workflow"], "status": "succeeded",
+            steps.append({"id": step["id"], "workflow": step["workflow"], "status": "succeeded", "exit_code": 0,
                           "artifacts": {marker.lower() + "-tables": artifacts}})
             if marker == "SNP":
                 path = next(x["path"] for x in plan["samples"] if x["id"] == ids[0])
                 steps[-1]["sample_mapping"] = {"mode": "bam", "sample": ids[0], "path": path}
         state = {"schema_version": 1, "interface": "workflow-plan-execution-v2",
-                 "status": "succeeded", "steps": steps}
+                 "status": "succeeded", "exit_code": 0, "steps": steps}
         (workflow / "workflow-state.json").write_text(json.dumps(state), encoding="utf-8")
         metadata.update(result_receipt=1, status="succeeded")
         (root / "run.json").write_text(json.dumps(metadata), encoding="utf-8")

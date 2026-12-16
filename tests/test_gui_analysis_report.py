@@ -49,6 +49,7 @@ def test_archived_exclusions_are_counted_once_and_details_are_scoped_to_the_resu
     metadata.update(result_receipt=1, run_id="reviewed-run")
     source = plan_for("SNP", called=False)
     source["steps"].pop(1)
+    source["steps"][0]["inputs"]["samples"].pop()  # The two reported parents.
     source["steps"][-1]["id"] = "snp_cpin_Family"
     del source["presentation"]
     plan = validate_plan(source)["plan"]
@@ -71,13 +72,15 @@ def test_archived_exclusions_are_counted_once_and_details_are_scoped_to_the_resu
                                  "Matching_sites", "Mismatching_sites", "Mismatch_probability"],
           [["native-trio", "SNP", "8", "0.903089986991944", "3", "3", "0", "0.001"]])
     audit = {"source_sha256": "a" * 64, "filtered_sha256": "b" * 64, "total": 3, "retained": 2}
-    trio = {"trio": "trio_family", "native_trio": "native-trio",
+    sites = "steps/snp_cpin_Family/output/trio_sites.txt"
+    table(workflow_root / sites, ["chr", "pos"], [["chr1", i] for i in range(1, 4)])
+    trio = {"trio": "trio_family", "native_trio": "native-trio", "sites": artifact(workflow_root, sites),
             **{role: {"sample": role} for role in ("mother", "father", "child")}}
-    state = {"schema_version": 1, "interface": "workflow-plan-execution-v2", "status": "succeeded", "steps": [
-        {"id": "contamination", "workflow": "contamination", "status": "succeeded",
+    state = {"schema_version": 1, "interface": "workflow-plan-execution-v2", "status": "succeeded", "exit_code": 0, "steps": [
+        {"id": "contamination", "workflow": "contamination", "status": "succeeded", "exit_code": 0,
          "locus_reviews": {"mother": {**audit, "loci": [["chr1", 10]], "reasons": ["Low coverage"]}},
-         "artifacts": {"summary": artifact(workflow_root, summary), "tables": tables}},
-        {"id": "snp_cpin_Family", "workflow": "cpin", "status": "succeeded",
+         "artifacts": {"summary": artifact(workflow_root, summary), "contamination-tables": tables}},
+        {"id": "snp_cpin_Family", "workflow": "cpin", "status": "succeeded", "exit_code": 0,
          "locus_reviews": {sid: {**audit, "loci": [["1" if sid == "father" else "chr1", 15]]}
                            for sid in ("mother", "father", "child")},
          "artifacts": {"summary": artifact(workflow_root, cpin), "cpin-trios": [trio]}}]}

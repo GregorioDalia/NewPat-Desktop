@@ -96,7 +96,10 @@ def test_sealed_count_selection_requires_one_recorded_digest_per_role(case, chan
     else:
         step["artifacts"]["unrelated"] = step["artifacts"].pop("dnp-tables")
     write_json(inventory, state)
-    reseal(case, run)
+    # Historical engines could seal an inventory that would now be rejected at completion.
+    digest = hashlib.sha256(inventory.read_bytes()).hexdigest()
+    with patch("newpat.experiments.result_receipts.completed_workflow_digest", return_value=digest):
+        reseal(case, run)
     service = case.service()
     assert not service.call("runs.get", {"run_id": run.name})["warnings"]
     with pytest.raises(ValidationError):

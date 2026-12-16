@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import platform
+import stat
 import subprocess
 import sys
 import uuid
@@ -172,7 +173,7 @@ def run_owned_path(run_dir: Path, relative: str) -> Path:
     path = run_dir
     for component in Path(relative).parts:
         path = path / component
-        if path.is_symlink():
+        if path.is_symlink() or path.is_junction():
             raise ValueError(f"Percorso collegato non consultabile: {relative}")
     if not path.resolve().is_relative_to(run_dir):
         raise ValueError(f"Percorso esterno alla cartella del run: {relative}")
@@ -279,33 +280,45 @@ def read_workflow_state(run_dir: Path, workflow: str, metadata: dict | None = No
     return _workflow_snapshot(run_dir, metadata)[0]
 
 
-def _verify_artifacts(run_dir: Path, value, depth: int = 0) -> bool:
-    """Check all declared files, including nested outputs, against their recorded digests."""
-    if depth > 32:
-        raise ValueError("Struttura dell’inventario troppo complessa")
-    found_output = False
-    if isinstance(value, dict):
-        if "path" in value or "sha256" in value:
-            relative = value.get("path")
-            if (not isinstance(relative, str) or not relative.startswith(("output/", "work/"))
-                    or "\\" in relative or ".." in relative.split("/") or ":" in relative):
-                raise ValueError("Percorso di risultato non valido")
-            path = run_owned_path(run_dir, relative)
-            if not path.is_file():
-                raise ValueError(f"Risultato non disponibile: {relative}")
-            with path.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != value.get("sha256"):
+def _verify_artifacts(run_dir: Path, value, *, output="output/", work="work/", snapshots=None) -> bool:
+    """Verify each declared file once, including nested and repeated references."""
+    checked = {}
+    scopes = (output, work) if work else (output,)
+
+    def visit(entry, depth=0):
+        if depth > 32:
+            raise ValueError("Struttura dell’inventario troppo complessa")
+        if isinstance(entry, dict):
+            if "path" in entry or "sha256" in entry:
+                relative = entry.get("path")
+                if (not isinstance(relative, str) or not relative.startswith(scopes)
+                        or "\\" in relative or ":" in relative
+                        or any(part in ("", ".", "..") for part in relative.split("/"))):
+                    raise ValueError("Percorso di risultato non valido")
+                if relative not in checked:
+                    path = run_owned_path(run_dir, relative)
+                    try:
+                        info = path.stat()
+                    except FileNotFoundError as exc:
+                        raise ValueError(f"Risultato non disponibile: {relative}") from exc
+                    if not stat.S_ISREG(info.st_mode):
+                        raise ValueError(f"Risultato non disponibile: {relative}")
+                    if snapshots is not None:
+                        snapshots[path] = input_stat_snapshot(info)
+                    with path.open("rb") as stream:
+                        checked[relative] = hashlib.file_digest(stream, "sha256").hexdigest()
+                if checked[relative] != entry.get("sha256"):
                     raise ValueError(f"Impronta del risultato non coerente: {relative}")
-            found_output = relative.startswith("output/")
-        children = value.values()
-    elif isinstance(value, list):
-        children = value
-    else:
-        return False
-    for child in children:
-        if _verify_artifacts(run_dir, child, depth + 1):
-            found_output = True
-    return found_output
+            for key, child in entry.items():
+                # Warning locations describe source rows, not output files.
+                if depth or key != "quality_warnings":
+                    visit(child, depth + 1)
+        elif isinstance(entry, list):
+            for child in entry:
+                visit(child, depth + 1)
+
+    visit(value)
+    return any(relative.startswith(output) for relative in checked)
 
 
 def completed_standalone_digest(run_dir: Path, metadata: dict) -> str:
@@ -325,11 +338,104 @@ def completed_standalone_digest(run_dir: Path, metadata: dict) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+def _require_step_outputs(step: dict, planned: dict | None, parameters: dict) -> None:
+    """Require each planned result even if both the file and its entry disappeared."""
+    module = step["workflow"]
+    prefix = f"steps/{step['id']}/output/"
+    artifacts = step.get("artifacts")
+    if not isinstance(artifacts, dict):
+        raise ValueError(f"Inventario mancante per il passaggio {step['id']}")
+    inputs = planned["inputs"] if planned else {}
+    used = set()
+
+    def require_file(item):
+        path = item.get("path") if isinstance(item, dict) else None
+        if (not isinstance(path, str) or not path.startswith(prefix)
+                or path.startswith(prefix + "presentation/") or path in used):
+            raise ValueError(f"Risultato mancante o duplicato nel passaggio {step['id']}")
+        used.add(path)
+
+    def entries(key, field, expected):
+        rows = artifacts.get(key)
+        if (not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows)
+                or [row.get(field) for row in rows] != expected):
+            raise ValueError(f"Inventario {key} non coerente con il piano")
+        return rows
+
+    if module not in ("dnp-call", "snp-call"):
+        require_file(artifacts.get("summary"))
+    if module in ("dnp-call", "snp-call", "contamination"):
+        if module == "snp-call":
+            # _workflow_snapshot has already checked the SNP sample mapping.
+            expected = [step["sample_mapping"]["sample"]]
+        elif planned:
+            expected = (inputs["samples"] if module == "dnp-call" else
+                        [ref["sample"] for ref in inputs["samples"]])
+        else:
+            expected = [row["sample_id"] for row in parameters["sample_mapping"]
+                        if module != "contamination" or not parameters.get("include_contamination")
+                        or row.get("role") == "father"]
+        key = module.removesuffix("-call") + "-tables"
+        for table in entries(key, "sample", expected):
+            require_file(table)
+    elif module == "fetal-sex":
+        sites = artifacts.get("fetal-sex-sites")
+        if not isinstance(sites, dict) or set(sites) != {"autosomes", "x", "y"}:
+            raise ValueError("Tabelle regionali incomplete")
+        for table in sites.values():
+            require_file(table)
+    elif module == "cpin":
+        for trio in entries("cpin-trios", "trio", [row["id"] for row in inputs["trios"]]):
+            require_file(trio.get("sites"))
+    elif module == "cpi":
+        pairs = ([row["id"] for row in inputs["pairs"]] if planned else
+                 [row["pair_id"] for row in parameters["pair_mapping"]])
+        cutoffs = (inputs if planned else parameters)["cutoffs"]
+        mode = (planned["parameters"] if planned else parameters)["cutoff_mode"]
+        require_file(artifacts.get("combined-plot"))
+        for pair in entries("cpi-pairs", "pair", pairs):
+            require_file(pair.get("plot"))
+            curves = pair.get("curves")
+            if (not isinstance(curves, list) or len(curves) != max(1, len(cutoffs))
+                    or any(not isinstance(curve, dict) for curve in curves)
+                    or mode == "named" and [c.get("cutoff") for c in curves] != [c["label"] for c in cutoffs]):
+                raise ValueError("Curve CPI non coerenti con i pannelli richiesti")
+            for curve in curves:
+                require_file(curve)
+                require_file(curve.get("iterations"))
+                require_file(curve.get("hom_sites"))
+                require_file(curve.get("het_sites"))
+
+
 def completed_workflow_digest(run_dir: Path, metadata: dict) -> str:
-    """Only seal the exact bytes that passed the plan and terminal-state checks."""
+    """Verify output bytes at completion, without hashing them on every status poll."""
     state, content = _workflow_snapshot(run_dir, metadata)
     if state["status"] != "succeeded":
         raise ValueError(f"Stato finale del workflow: {state['status']}")
+    for record in (state, *state["steps"]):
+        if (type(record.get("exit_code")) is not int or record["exit_code"] != 0
+                or record.get("error") is not None):
+            raise ValueError("Esito del workflow non coerente con i codici di uscita")
+    root = run_owned_path(run_dir, "output/workflow")
+    snapshots = {}
+    parameters = metadata["parameters"]
+    plan = parameters["plan"] if metadata["workflow"] == "analysis" else {}
+    planned = {step["id"]: step for step in plan.get("steps", [])}
+    for step in state["steps"]:
+        _require_step_outputs(step, planned.get(step["id"]), parameters)
+        prefix = f"steps/{step['id']}/"
+        if not _verify_artifacts(root, step["artifacts"], output=prefix + "output/",
+                                 work=prefix + "work/", snapshots=snapshots):
+            raise ValueError(f"Inventario incompleto per il passaggio {step['id']}")
+    for section in ("snp_summary", "presentation"):
+        if state.get(section) and not _verify_artifacts(
+                root, state[section], output=section + "/", work=None, snapshots=snapshots):
+            raise ValueError(f"Inventario incompleto per {section}")
+    # Recheck cheap change indicators after the last file. The first table
+    # could disappear or be replaced while we hash the remaining outputs.
+    for path, before in snapshots.items():
+        if input_stat_snapshot(path.stat()) != before:
+            raise ValueError(f"Risultato modificato durante la verifica: {path.name}")
     return hashlib.sha256(content).hexdigest()
 
 

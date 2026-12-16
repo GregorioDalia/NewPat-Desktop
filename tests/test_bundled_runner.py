@@ -215,7 +215,7 @@ class BundledRunnerTests(unittest.TestCase):
 
     def captured(self, description=None):
         return [
-            "linux", '{"services":{"scientific":{"image":"configured:custom"}}}',
+            "linux native-daemon", '{"services":{"scientific":{"image":"configured:custom"}}}',
             json.dumps({"id": IMAGE_ID, "os": "linux", "architecture": "amd64"}),
             "R version fixture\nsamtools fixture",
             json.dumps(engine_metadata() if description is None else description),
@@ -646,6 +646,8 @@ class BundledRunnerTests(unittest.TestCase):
                 self.assertEqual(record["status"], "succeeded")
                 self.assertEqual(record["bundled_workflow"], workflow)
                 self.assertEqual(record["runtime"]["image_id"], IMAGE_ID)
+                self.assertEqual(record["runtime"]["docker_daemon_id"], "native-daemon")
+                self.assertEqual(record["runtime"]["docker_target_sha256"], record["transport"]["docker_target_sha256"])
                 self.assertEqual(record["runtime"]["engine"]["workflow_interfaces"][workflow],
                                  engine_metadata()["workflow_interfaces"][workflow])
                 self.assertEqual(record["source"]["role"], "client")

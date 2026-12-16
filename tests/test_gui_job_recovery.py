@@ -16,7 +16,7 @@ from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.tracking import read_run_metadata
 from newpat.experiments.transport import DockerTransport, WslDockerTransport
 from newpat.preferences import settings_file_lock
-from test_gui_service import GuiRuntimeFixture
+from test_gui_service import GuiRuntimeFixture, write_completed_calls
 
 
 class OfflineRunner(GuiRunner):
@@ -32,12 +32,7 @@ class OfflineRunner(GuiRunner):
     def _run_command(self, command, *, working_dir=None):
         output = self.last_run_dir / "output" / "workflow"
         output.mkdir()
-        state = {"schema_version": 1, "interface": "workflow-plan-execution-v2",
-                 "status": "succeeded", "steps": [
-                     {**step, "status": "succeeded"}
-                     for step in self._record.data["parameters"]["plan"]["steps"]
-                 ]}
-        (output / "workflow-state.json").write_text(json.dumps(state), encoding="utf-8")
+        write_completed_calls(output, self._record.data["parameters"]["plan"]["steps"])
 
 
 class JobRecoveryTests(GuiRuntimeFixture):
@@ -183,14 +178,42 @@ class JobRecoveryTests(GuiRuntimeFixture):
                 super()._run_command(command, **kwargs)
                 path = self.last_run_dir / "output" / "workflow" / "workflow-state.json"
                 state = json.loads(path.read_bytes())
+                step, = state["steps"]
+                tables = step["artifacts"]["dnp-tables"]
+                first = path.parent / tables[0]["path"]
                 if fault == "mismatch":
-                    state["steps"][0]["status"] = "failed"
+                    step["status"] = "failed"
+                elif fault == "exit":
+                    state["exit_code"] = 2
+                elif fault == "step_exit":
+                    step["exit_code"] = False
+                elif fault == "missing":
+                    first.unlink()
+                elif fault == "changed":
+                    first.write_bytes(first.read_bytes().replace(b"0/0", b"1/1"))
+                elif fault == "missing_entry":
+                    first.unlink()
+                    tables.pop(0)
+                elif fault == "empty":
+                    step["artifacts"].clear()
+                elif fault == "duplicate":
+                    tables[0]["path"] = tables[1]["path"]
+                elif fault == "no_digest":
+                    del tables[0]["sha256"]
+                elif fault == "wrong_scope":
+                    tables[0]["path"] = "steps/other/output/foreign.tsv"
+                    foreign = path.parent / tables[0]["path"]
+                    foreign.parent.mkdir(parents=True)
+                    foreign.write_bytes(first.read_bytes())
+                elif fault == "nested":
+                    step["artifacts"]["plots"] = [dict(tables[0], sha256="0" * 64)]
                 elif fault != "truncated":
                     state["status"] = fault
                 path.write_text("{" if fault == "truncated" else json.dumps(state), encoding="utf-8")
 
         manager = JobManager(runner_factory=InconsistentEngine)
-        for fault in ("truncated", "running", "failed", "cancelled", "mismatch"):
+        for fault in ("truncated", "running", "failed", "cancelled", "mismatch", "exit", "step_exit",
+                      "missing", "changed", "missing_entry", "empty", "duplicate", "no_digest", "wrong_scope", "nested"):
             with self.subTest(fault=fault):
                 job = manager.start(prepare_analysis(self.draft(), self.layout))
                 result = manager.wait(job["id"], 10)
@@ -201,7 +224,9 @@ class JobRecoveryTests(GuiRuntimeFixture):
                     self.assertEqual(row["status"], "failed")
                 receipt = check_receipt(receipt_database(self.layout.data_dir), run, read_run_metadata(run))
                 self.assertEqual(receipt, (True, "receipt"))
-                self.assertIn("failed: RuntimeExecutionError", (run / "execution.log").read_text(encoding="utf-8"))
+                log = (run / "execution.log").read_text(encoding="utf-8")
+                self.assertIn("failed: RuntimeExecutionError", log)
+                self.assertNotIn("succeeded: analysis", log)
                 self.assertTrue(any(w["code"] == "archive.integrity" for w in archive["warnings"]))
 
     def test_lost_access_after_verified_outcome_does_not_reclassify_finished_job(self):
@@ -450,7 +475,7 @@ class JobRecoveryTests(GuiRuntimeFixture):
         record = read_run_metadata(run)
         self.assertEqual(record["status"], "preparing")
         self.assertEqual(record["commands"], [])
-        self.assertEqual(record["transport"], {"backend": "native"})
+        self.assertEqual(record["transport"], DockerTransport().metadata)
         with patch("newpat.experiments.recovery._inspect", side_effect=AssertionError):
             for transport, expected in ((WslDockerTransport("Other"), "unknown"),
                                         (DockerTransport(), "interrupted")):

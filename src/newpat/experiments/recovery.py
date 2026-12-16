@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import stat
@@ -17,6 +18,7 @@ from typing import Any
 
 from newpat.errors import RuntimeExecutionError, ValidationError
 from newpat.experiments.engine_contract import PLAN_WORKFLOWS
+from newpat.paths import ARCHIVE_INTERNAL_DIRECTORIES
 from newpat.preferences import settings_file_lock
 from newpat.processes import background_process_options
 from newpat.resources import ResourceLockBusy, resource_file_lock
@@ -144,12 +146,39 @@ def _recovery_history(destination: Path) -> list:
         raise ValidationError("Il precedente recovery.json non è leggibile o ha un formato non supportato.") from exc
 
 
+def _native_daemon_matches(runner, expected: str) -> bool:
+    """A context name alone cannot identify the Docker daemon behind it."""
+    try:
+        environment = runner._environment()
+        result = subprocess.run(
+            runner._transport.command(["docker", "info", "--format", "{{.ID}}"], environment),
+            env=environment, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=20, check=False, stdin=subprocess.DEVNULL, **background_process_options(),
+        )
+        return result.returncode == 0 and result.stdout.strip() == expected
+    except (OSError, subprocess.SubprocessError, ValueError, RuntimeExecutionError, ValidationError):
+        return False
+
+
 def _observe_containers(runner, run_dir: Path, record: dict, status: str, *, stop: bool) -> dict[str, Any]:
     transport = record.get("transport", {})
     current = runner._transport.metadata
     backend_matches = isinstance(transport, dict) and all(
         transport.get(key) == current.get(key) for key in ("backend", "wsl_distro", "lima_home", "lima_instance")
     )
+    runtime = record.get("runtime")
+    runtime = runtime if isinstance(runtime, dict) else {}
+    native = current.get("backend") == "native"
+    daemon = runtime.get("docker_daemon_id")
+    verified_daemon = False
+    if native and backend_matches:
+        target = transport.get("docker_target_sha256")
+        if target is not None:
+            backend_matches = bool(target and target == current.get("docker_target_sha256"))
+        if backend_matches and record["commands"] and daemon is not None:
+            verified_daemon = (isinstance(daemon, str) and bool(daemon)
+                               and _native_daemon_matches(runner, daemon))
+            backend_matches = verified_daemon
     report = {
         "run_dir": str(run_dir), "run_name": record.get("run_name", run_dir.name),
         "recorded_status": status, "observed_at": utc_now(),
@@ -158,14 +187,19 @@ def _observe_containers(runner, run_dir: Path, record: dict, status: str, *, sto
     run_id = record.get("run_id")
     valid_id = isinstance(run_id, str) and re.fullmatch(r"[0-9a-f]{32}", run_id)
     expected_labels = ownership_labels(run_dir, run_id) if valid_id else {}
-    image = record.get("runtime", {}).get("image_id") if isinstance(record.get("runtime"), dict) else None
+    image = runtime.get("image_id")
     for name in dict.fromkeys(command["container_name"] for command in record["commands"]):
         item: dict[str, Any] = {"container_name": name, "owned": False}
         report["containers"].append(item)
         if not backend_matches:
-            item.update(state="identity_mismatch", error="Il run appartiene a un altro backend.")
+            item.update(state="identity_mismatch", error="Impossibile confermare il runtime del run.")
             continue
         observed = _inspect(runner, name)
+        if native and observed["state"] == "absent" and not verified_daemon:
+            # Older records may still positively identify a live container via
+            # its labels. Absence on an unverified daemon proves nothing.
+            item.update(state="unavailable", error="Identità del motore Docker non verificata.")
+            continue
         item["state"] = observed["state"]
         if observed.get("error"):
             item["error"] = observed["error"]
@@ -281,7 +315,16 @@ def incomplete_runs(runner) -> list[dict[str, Any]]:
     reports = []
     if not runner.layout.runs_dir.is_dir():
         return reports
-    for path in sorted(runner.layout.runs_dir.glob("*/run.json")):
+    # Match the archive's grouping folders, never descending into a run's
+    # contents or crossing a symlink or a Windows junction.
+    for directory, directories, files in os.walk(runner.layout.runs_dir, followlinks=False):
+        path = Path(directory) / "run.json"
+        if "run.json" not in files:
+            directories[:] = sorted(name for name in directories
+                                    if name not in ARCHIVE_INTERNAL_DIRECTORIES
+                                    and not (path.parent / name).is_junction())
+            continue
+        directories.clear()
         try:
             run_dir, record = _load_record(runner, path.parent)
             cleanup_pending = any(

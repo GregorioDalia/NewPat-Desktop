@@ -665,6 +665,29 @@ class SnpParallelTests(unittest.TestCase):
         self.assertFalse((run / "steps/snp2").exists())
         self.assert_descendants_stopped(run)
 
+    def test_killed_worker_keeps_signal_code_in_step_and_batch(self):
+        run = self.root / "killed"
+        original_poll = subprocess.Popen.poll
+        killed = []
+
+        def poll(process):
+            if (not killed and "--worker" in process.args
+                    and Path(process.args[-1]).name == "job-snp0.json"
+                    and (run / "steps/snp0/work/descendant.pid").is_file()):
+                killed.append(process)
+                process.kill()
+            return original_poll(process)
+
+        with patch.object(subprocess.Popen, "poll", poll):
+            state = self.execute(run, NEWPAT_MAX_WORKERS="2", SNP_FIXTURE_MODE="fail")
+        self.assertEqual([p.returncode for p in killed], [-signal.SIGKILL])
+        self.assertEqual(state["exit_code"], 137)
+        self.assertEqual(state["steps"][0]["exit_code"], 137)
+        self.assertEqual(state["steps"][0]["error"]["code"], "execution.worker")
+        self.assertEqual([s["status"] for s in state["steps"]], ["failed", "cancelled", "blocked"])
+        self.assertEqual(state, json.loads((run / "workflow-state.json").read_text()))
+        self.assert_descendants_stopped(run)
+
     def test_cleanup_read_error_preserves_original_worker_failure_and_stops_siblings(self):
         original_read = Path.read_text
 

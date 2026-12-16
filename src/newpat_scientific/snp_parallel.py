@@ -499,8 +499,12 @@ def _run_step_pool(steps, state, root, scripts, cancellation, directory, atomic_
                 # Intermediate states are worker-owned and may be replaced on
                 # Windows/WSL host mounts. Progress already uses its own events;
                 # only read the final state once its writer has exited.
+                if code < 0:
+                    # POSIX reports signals as negative return codes. Keep the
+                    # same shell convention for both the step and the batch.
+                    code = 128 - code
                 if code:
-                    state["exit_code"] = code if code > 0 else 128 - code
+                    state["exit_code"] = code
                 _merge_record(record, record_path)
                 changed = True
                 log.close()
@@ -508,7 +512,7 @@ def _run_step_pool(steps, state, root, scripts, cancellation, directory, atomic_
                 if code or record.get("status") != "succeeded":
                     _kill_group(process, signal.SIGKILL)
                     if record.get("status") not in {"failed", "cancelled"}:
-                        record.update(status="failed", exit_code=code if code > 0 else 2, finished_utc=_utc(),
+                        record.update(status="failed", exit_code=code or 2, finished_utc=_utc(),
                                       error={"code": "execution.worker", "message": "Worker exited without a successful result."})
                     state["exit_code"] = record.get("exit_code") or 2
                     atomic_json(root / "workflow-state.json", state)

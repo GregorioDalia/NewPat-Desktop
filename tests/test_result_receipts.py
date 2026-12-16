@@ -219,3 +219,94 @@ def test_standalone_inventory_checked_before_success_and_sealed_from_one_read(tm
         runner._finalize_status(record, "failed")
         assert metadata["status"] == "failed"
         assert check_receipt(db, run, metadata) == (True, "receipt")
+
+
+@pytest.mark.parametrize("damage", ["control", "changed_curve", "missing_curve", "wrong_label",
+                                    "missing_pair", "missing_summary", "missing_sites", "missing_het",
+                                    "missing_index", "changed_during_verification"])
+def test_workflow_receipt_requires_planned_pairs_panels_and_nested_files(tmp_path, damage, monkeypatch):
+    from newpat.errors import RuntimeExecutionError
+    from newpat.experiments.tracking import read_run_status
+    from test_workflow_five_modules import plan_for
+
+    run = make_run(tmp_path / "runs", "analysis")
+    root = run / "output/workflow"
+    plan = plan_for("SNP", called=False)
+    plan.pop("presentation")
+    step = plan["steps"][1]
+    plan["steps"] = [step]
+    labels = ["First", "Second"]
+    step["inputs"]["cutoffs"] = [{"label": label, "path": f"/input/{label}.txt"} for label in labels]
+    step["parameters"]["cutoff_mode"] = "named"
+    metadata = json.loads((run / "run.json").read_bytes())
+    metadata.update(result_receipt=1, run_id="prenatal", parameters={"plan": plan,
+        "expected_steps": [{"id": step["id"], "workflow": "cpi"}],
+        "sample_mapping": [{"sample_id": s["id"], "container_path": s["path"], "original_path": s["path"]}
+                           for s in plan["samples"]]})
+
+    def output(name, scope="steps/prenatal/output"):
+        relative = f"{scope}/{name}"
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name)
+        return artifact(root, relative)
+
+    curves = [dict(output(label + ".tsv"), cutoff=label, iterations=output(label + ".csv"),
+                   hom_sites=output(label + ".txt"), het_sites=output(label + "-HET.txt")) for label in labels]
+    pair = {"pair": "prenatal_family", "plot": output("pair.pdf"), "curves": curves}
+    artifacts = {"summary": output("summary.txt"), "combined-plot": output("plots.pdf"),
+                 "cpi-pairs": [pair], "quality_warnings": [{"path": "/input/source.tsv", "row": 1}]}
+    state = {"schema_version": 1, "interface": "workflow-plan-execution-v2", "status": "succeeded", "exit_code": 0,
+             "presentation": {"index": output("index.html", "presentation")},
+             "steps": [{"id": "prenatal", "workflow": "cpi", "status": "succeeded", "exit_code": 0,
+                        "artifacts": artifacts}]}
+    if damage == "changed_curve":
+        (root / curves[0]["path"]).write_bytes(b"changed")
+    elif damage == "missing_curve":
+        curves.pop()
+    elif damage == "wrong_label":
+        curves[1]["cutoff"] = labels[0]
+    elif damage == "missing_pair":
+        artifacts["cpi-pairs"].clear()
+    elif damage == "missing_summary":
+        del artifacts["summary"]
+    elif damage == "missing_sites":
+        del curves[1]["hom_sites"]
+    elif damage == "missing_het":
+        del curves[1]["het_sites"]
+    elif damage == "missing_index":
+        (root / state["presentation"]["index"]["path"]).unlink()
+    elif damage == "changed_during_verification":
+        original_open = Path.open
+
+        def remove_first_when_hashing_last(path, *args, **kwargs):
+            if path == root / state["presentation"]["index"]["path"]:
+                (root / curves[0]["path"]).unlink()
+            return original_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", remove_first_when_hashing_last)
+    inventory = root / "workflow-state.json"
+    write_json(inventory, state)
+    db = receipt_database(tmp_path)
+    if damage != "control":
+        with pytest.raises(RuntimeExecutionError) as failure:
+            record_receipt(db, run, metadata)
+        assert failure.value.code == "unverified"
+        assert not db.exists()
+        return
+
+    reads = []
+    original = Path.open
+
+    def observe(path, *args, **kwargs):
+        if path.is_relative_to(root):
+            reads.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observe)
+    record_receipt(db, run, metadata)
+    assert len(set(reads)) == len(reads) and inventory in reads
+    assert root / curves[-1]["path"] in reads
+    reads.clear()
+    assert read_run_status(run, metadata) == "succeeded"
+    assert reads == [inventory]
