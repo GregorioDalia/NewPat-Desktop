@@ -10,7 +10,7 @@ from pathlib import Path
 
 from newpat.desktop.fetal_interpretation import fetal_settings, interpret_fetal
 from newpat.desktop.result_fields import (
-    FIELDS, MISSING, MODULE_LABELS, column_description, display_metric, marker_types,
+    FIELDS, MODULE_LABELS, column_description, display_metric, marker_types,
     prenatal_support_fields, read_count, summary_metric, translation,
 )
 from newpat.desktop.result_files import family_label, family_lookup, is_prenatal_curve, read_result_json, scoped_path
@@ -383,7 +383,9 @@ def _paternal_support(row, curves):
     if "Include_homozygous_child" in row:
         het = read_count(row.get("N_sites_HET_child"))
         hom = read_count(row.get("N_sites_HOM_child"))
-        if het is not None and hom is not None and row.get("CPI_medianFF") not in MISSING:
+        # Zero contributing sites explains an NA index. A HOM-only panel
+        # without informative maternal sites has no median threshold at all.
+        if read_count(row.get("N_sites_mother")) and het is not None and hom is not None:
             row["paternal_used_at_median"] = str(het + hom)
     elif len(counts) == 1:
         row["paternal_used_at_median"] = str(counts[0])

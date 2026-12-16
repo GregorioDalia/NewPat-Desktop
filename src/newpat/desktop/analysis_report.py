@@ -198,6 +198,9 @@ def _result_basis(case, entry, language):
             if used is None:
                 return t("La coppia non ha una stima utilizzabile alla soglia mediana di letture fetali.",
                          "The pair has no usable estimate at the median fetal read threshold.")
+            if used == 0:
+                return t(f"{pair}, {maternal_basis} Nessun sito dei gruppi HET e HOM ha contribuito al CPI alla soglia mediana.",
+                         f"{pair}, {maternal_basis} No HET or HOM sites contributed to the CPI at the median threshold.")
             het = read_count(entry["row"].get("N_sites_HET_child"))
             hom = read_count(entry["row"].get("N_sites_HOM_child"))
             return t(f"Il confronto alla soglia mediana di letture fetali si basa su {sites(used)}. "

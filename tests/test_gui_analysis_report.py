@@ -654,6 +654,41 @@ def test_legacy_corrupt_curve_does_not_hide_other_families_in_one_summary(tmp_pa
     assert build_report(store, "example", last["id"])["outcome_category"] == "favorable"
 
 
+@pytest.mark.parametrize("language,reason,basis", [
+    ("it", "Nessun sito paterno utilizzabile", "Nessun sito dei gruppi HET e HOM"),
+    ("en", "No usable paternal site", "No HET or HOM sites"),
+])
+def test_prenatal_zero_contributors_are_distinct_from_candidates_and_absent_median(tmp_path, language, reason, basis):
+    run = make_run(tmp_path, "cpi", marker="SNP")
+    summary = "output/Summary_FetalFraction_CPI.csv"
+    settings = "output/scientific-settings.json"
+    write_json(run / settings, {"schema_version": 1, "workflow": "cpi",
+                                "parameters": {"log_cpi_lower": -4, "log_cpi_upper": 4}})
+    table(run / summary,
+          ["Pair", "N_sites_mother", "N_sites_father", "CPI_medianFF", "Log10_CPI_medianFF",
+           "Include_homozygous_child", "N_sites_HET_child", "N_sites_HOM_child"],
+          [["no-contributor", 1, 1, "NA", "NA", "TRUE", 0, 0],
+           ["no-median", 0, 0, "NA", "NA", "TRUE", 0, 1],
+           ["missing-count", 1, 1, "NA", "NA", "TRUE", "NA", 0]])
+    validation(run, "cpi", {"summary": artifact(run, summary), "settings": artifact(run, settings)})
+    store = ResultsStore(tmp_path, language=language)
+    zero, no_median, incomplete = store.overview("example")["modules"][0]["entries"]
+    assert zero["row"]["N_sites_father"] == "1"
+    assert zero["row"]["paternal_used_at_median"] == "0"
+    assert reason in zero["summary"]["conclusion"]["explanation"]
+    for entry in (no_median, incomplete):
+        assert "paternal_used_at_median" not in entry["row"]
+        assert reason not in entry["summary"]["conclusion"]["explanation"]
+    case = report_cases(store, "example")[0]
+    for detailed in (False, True):
+        report = build_report(store, "example", case["id"], detailed=detailed)
+        assert report["outcome_category"] == "nonassessable"
+        assert reason in report["explanation"]
+        assert any(metric["value"] == "0" for metric in report["facts"])
+        if detailed:
+            assert basis in report["result_basis"]
+
+
 def test_revised_prenatal_pdf_uses_valid_sites_and_only_the_selected_hom_panel(tmp_path):
     run = make_run(tmp_path, "cpi", marker="SNP")
     settings = "output/scientific-settings.json"
