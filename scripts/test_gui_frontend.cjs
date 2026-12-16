@@ -1975,6 +1975,22 @@ async function checkResultReads(app) {
  await app.navigate('settings');await app.action('edit-defaults',{});app.state.catalogSearch='deliberately unmatched';await app.action('page-back',{});await app.action('page-back',{});
  check(app.renderNew().includes('data-parameter="snp-call|other_fraction_max|draft"'),'Catalog search leaves wizard parameters visible');
  check(app.state.draft===wizard&&app.state.step===2&&!app.renderNew().includes('data-execution="dnp_block_mib|draft"'),'Returning to the wizard preserves its SNP draft and omits inapplicable DNP-only execution settings');
+ for(const scope of ['draft','defaults']){
+  const edit=value=>app.onValue({dataset:{parameter:'snp-call|excluded_flags|'+scope},type:'text',value});
+  const toggle=checked=>app.onValue({dataset:{flag:'snp-call|8|'+scope},type:'checkbox',checked});
+  const target=(scope==='draft'?wizard:app.state.preferences).scientific_settings;
+  const previous=target['snp-call'];
+  target['snp-call']={...previous};
+  for(const [text,expected] of [['20e','20e'],['',null],['4,5',4.5],['-1',-1],['65536',65536],['4294967296',4294967296]]){
+   edit(text);toggle(true);toggle(false);
+   check(target['snp-call'].excluded_flags===expected,'A stale flag event cannot rewrite '+scope+' mask '+text);
+  }
+  edit('0');toggle(true);
+  check(target['snp-call'].excluded_flags===8,'Flag editing resumes at the lower mask bound '+scope);
+  edit('65535');toggle(false);
+  check(target['snp-call'].excluded_flags===65527,'Clearing one flag preserves other bits at the upper mask bound '+scope);
+  if(previous===undefined)delete target['snp-call'];else target['snp-call']=previous;
+ }
  const priorSnpBranches=wizard.branches.SNP;
  wizard.scientific_settings['dnp-call'].max_depth=-1;
  wizard.scientific_settings['snp-call'].min_base_quality=-1;

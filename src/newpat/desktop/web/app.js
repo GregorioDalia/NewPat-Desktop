@@ -690,8 +690,10 @@ function setParameter(module,key,scope,value){
  }
  dest[key]=value;
  if(key==='excluded_flags'){
+  const valid=validFlagMask(module,value);
   for(const box of document.querySelectorAll(`[data-flag^="${module}|"][data-flag$="|${scope}"]`)){
-   box.checked=Boolean(Number(value)&Number(box.dataset.flag.split('|')[1]));
+   box.disabled=!valid;
+   box.checked=valid&&Boolean(value&Number(box.dataset.flag.split('|')[1]));
   }
  }
  invalidate();
@@ -813,11 +815,16 @@ function parameterRows(module,scope='draft',readonly=false,all=false){
 }
 const readFlags=[1,2,4,8,16,32,64,128,256,512,1024,2048];
 function flagLabel(bit){return t('readFlag.'+bit)}
+// Bitwise operators silently truncate fractional values and coerce invalid text to zero.
+function validFlagMask(module,value){
+ const {minimum,maximum}=state.settings[module].parameters.excluded_flags;
+ return Number.isInteger(value)&&value>=minimum&&value<=maximum;
+}
 function flagsEditor(module,value,scope){
- const editable=[4,8,256,512,1024,2048];
+ const editable=[4,8,256,512,1024,2048],valid=validFlagMask(module,value);
  const options=editable.map(bit=>{
-  const checked=(Number(value)&bit)?'checked':'';
-  return `<label><input type="checkbox" data-flag="${module}|${bit}|${scope}" ${checked}>${esc(flagLabel(bit))}</label>`;
+  const attrs=!valid?'disabled':(value&bit)?'checked':'';
+  return `<label><input type="checkbox" data-flag="${module}|${bit}|${scope}" ${attrs}>${esc(flagLabel(bit))}</label>`;
  });
  return `<details class="disclosure"><summary>${L.field('excluded_flags')}</summary>`+
   `<div class="details-body flags">${options.join('')}</div></details>`;
@@ -2530,7 +2537,14 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
   const v=def.type==='boolean'?!!value:def.type==='string'?value:numericInput(target);
   setParameter(module,key,scope,v);return;
  }
- if(target.dataset.flag){const [module,bit,scope]=target.dataset.flag.split('|');const dest=scope==='defaults'?(state.preferences.scientific_settings[module]??={}):state.draft.scientific_settings[module];const current=Object.hasOwn(dest,'excluded_flags')?Number(dest.excluded_flags):state.settings[module].parameters.excluded_flags.default;dest.excluded_flags=value?current|Number(bit):current&~Number(bit);invalidate();render();return}
+ if(target.dataset.flag){
+  const [module,bit,scope]=target.dataset.flag.split('|');
+  const dest=scope==='defaults'?(state.preferences.scientific_settings[module]??={}):state.draft.scientific_settings[module];
+  const current=Object.hasOwn(dest,'excluded_flags')?dest.excluded_flags:state.settings[module].parameters.excluded_flags.default;
+  if(!validFlagMask(module,current))return;
+  setParameter(module,'excluded_flags',scope,value?current|Number(bit):current&~Number(bit));
+  render();return;
+ }
  if(target.dataset.resourceMode){
   const dest=target.dataset.resourceMode==='defaults'?state.preferences.execution:state.draft.execution;
   switchResourceMode(dest,value==='manual');invalidate();redrawResourceEditor(target);return;

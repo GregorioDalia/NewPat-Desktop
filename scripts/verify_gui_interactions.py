@@ -930,11 +930,24 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir,
     for caller in ("dnp-call", "snp-call"):
         mask = page.locator(f'[data-parameter="{caller}|excluded_flags|draft"]')
         flags = page.locator(f'[data-flag^="{caller}|"][data-flag$="|draft"]:checked')
+        boxes = page.locator(f'[data-flag^="{caller}|"][data-flag$="|draft"]')
+        for raw in ("20e", "", "4,5", "-1", "65536"):
+            mask.fill(raw)
+            check(mask.input_value() == raw and boxes.evaluate_all("xs => xs.length && xs.every(x => x.disabled && !x.checked)"),
+                  f"{caller} disables SAM flag editing without replacing an invalid mask {raw!r}")
+        page.locator('[role="tab"][data-index="1"]').click()
+        page.locator('[role="tab"][data-index="2"]').click()
+        check(mask.input_value() == "65536" and boxes.first.is_disabled(),
+              f"{caller} keeps invalid SAM flags locked after reopening Parameters")
         mask.fill("0")
         check(flags.count() == 0, f"{caller} clears checked SAM flags immediately for mask 0")
         mask.fill("260")
         check(flags.evaluate_all("xs => xs.map(x => x.dataset.flag.split('|')[1])") == ["4", "256"],
               f"{caller} updates SAM flags without leaving the parameter editor")
+        flag = page.locator(f'[data-flag="{caller}|8|draft"]')
+        flag.locator("xpath=ancestor::details[1]/summary").click()
+        flag.click()
+        check(mask.input_value() == "268", f"{caller} preserves existing bits when editing a corrected SAM mask")
         mask.fill("1796")
     viewport = page.viewport_size
     for width in (1280, 800):
