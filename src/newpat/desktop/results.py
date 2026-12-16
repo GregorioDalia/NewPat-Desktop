@@ -922,9 +922,9 @@ class ResultsStore:
         if output.is_dir():
             for directory, directories, files in os.walk(output, followlinks=False):
                 current = Path(directory)
-                # A nested run remains independent, even when it predates the
-                # storage checks or was restored under another run's output.
-                if "run.json" in files:
+                # An interrupted desktop submission can leave only gui.json,
+                # before its run record exists. Neither belongs to this run.
+                if any(name.casefold() in {"run.json", "gui.json"} for name in files):
                     directories.clear()
                     continue
                 directories[:] = sorted(name for name in directories if not is_link(current / name)

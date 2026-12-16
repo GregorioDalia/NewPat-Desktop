@@ -67,6 +67,10 @@ def test_parent_files_and_zip_prune_other_runs_and_receipts(tmp_path, imported):
     child = make_run(output / "unrelated", name="child")
     (child / "output/table.tsv").write_bytes(b"unrelated")
     (child / "gui.json").write_bytes(b"{}")
+    # A failed queue registration may leave a private draft without run.json.
+    pending = output / "pending"
+    pending.mkdir()
+    (pending / "gui.json").write_bytes(b'{"name":"pending B"}')
     for base in (output, output / "data"):
         receipts = base / "result-integrity"
         receipts.mkdir(parents=True)
@@ -74,7 +78,8 @@ def test_parent_files_and_zip_prune_other_runs_and_receipts(tmp_path, imported):
             (receipts / name).write_bytes(b"private")
     token, = store.register_run(run)["imported"]
     assert {item["relative_path"] for item in store.files(token)} == {"output/table.tsv", "run.json"}
-    for private in (child / "run.json", child / "output/table.tsv", receipts / "receipts.sqlite3"):
+    for private in (child / "run.json", child / "output/table.tsv",
+                    pending / "gui.json", receipts / "receipts.sqlite3"):
         forged = hashlib.sha256(private.relative_to(run).as_posix().encode()).hexdigest()[:32]
         with pytest.raises(ValueError):
             store.file_path(token, forged)
