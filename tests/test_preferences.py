@@ -374,8 +374,9 @@ class PreferencesTests(unittest.TestCase):
         second = self.store.load()
         self.store.save(replace(first, execution={"cpus": 2}), baseline=first)
         original = self.store.path.read_bytes()
-        with self.assertRaisesRegex(ValidationError, "execution.cpus.*altra sessione"):
+        with self.assertRaisesRegex(ValidationError, "execution.cpus.*altra sessione") as conflict:
             self.store.save(replace(second, execution={"cpus": 4}), baseline=second)
+        self.assertEqual(conflict.exception.code, "preferences_conflict")
         self.assertEqual(self.store.path.read_bytes(), original)
         # The same explicit choice is compatible with an already saved value.
         self.store.save(replace(second, execution={"cpus": 2}), baseline=second)

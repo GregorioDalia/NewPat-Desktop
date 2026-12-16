@@ -2149,11 +2149,23 @@ async function savePreferences(){
  const sent=clone(state.preferences);
  const saved=await savePreferenceValues(sent,state.baseline);
  if(saved.update_channel!==state.preferences.update_channel)state.update=null;
- state.preferences=pendingPreferences(sent,state.preferences,saved);
+ const before=state.preferences;
+ state.preferences=pendingPreferences(sent,before,saved);
  state.baseline=clone(saved);
  state.environmentCheck=null;
+ // Another window may have changed a different field in this same editor.
+ if(state.view==='catalog'&&state.catalogDefaults&&
+    JSON.stringify(before.scientific_settings)!==JSON.stringify(state.preferences.scientific_settings)){
+  const active=document.activeElement,key=active?.dataset?.parameter;
+  render();
+  const next=key&&$('main').querySelector(`[data-parameter="${key}"]`);
+  if(next){
+   next.focus({preventScroll:true});
+   if(active.selectionStart!=null)next.setSelectionRange(active.selectionStart,active.selectionEnd);
+  }
+ }
  await rpc('ui.save',{preferences:{language:L.language,reduce_motion:!state.motion}});
- toast(t(JSON.stringify(state.preferences)===JSON.stringify(saved)?'saved':'savedWithPending'));
+ toast(t(JSON.stringify(state.preferences)===JSON.stringify(state.baseline)?'saved':'savedWithPending'));
  if(['settings','environment'].includes(state.view)){
   await reloadResources();
   if(['settings','environment'].includes(state.view))render();

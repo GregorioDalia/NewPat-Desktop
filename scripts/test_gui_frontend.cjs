@@ -796,6 +796,9 @@ async function checkResultReads(app) {
   ['en','execution.execution_mode','Select automatic or serial execution mode.'],
   ['en','execution.performance_diagnostics','Enable or disable performance diagnostics.'],
   ['en','execution.input_hashes','Select automatic or full input verification.'],
+  ['en','preferences_conflict','Another session changed the same setting. Changes were not saved. Reopen NewPat and retry with the updated values.'],
+  ['it','preferences_conflict','Un’altra sessione ha modificato la stessa impostazione. Modifiche non salvate. Riapri NewPat e riprova con i valori aggiornati.'],
+  ['en','preferences_locked','Another session is saving settings. Try again shortly.'],
   ['en','diagnostics_zip','Save the diagnostics in a .zip archive.'],
   ['en','maintenance_busy','Wait for the analysis to finish before performing maintenance.'],
   ['en','reuse_missing','The previous configuration is missing file locations. Start a new experiment.'],
@@ -1866,6 +1869,25 @@ async function checkResultReads(app) {
  handlers['preferences.save']=saveHandler;
  await app.action('save-preferences',{});
  check(app.state.baseline.execution.max_workers===6,'The pending edit is preserved by the next save');
+ // The catalog must display the merged values as well as an edit made during the save.
+ await app.action('edit-defaults',{});
+ app.state.catalogModule='cpin';
+ app.onValue({dataset:{parameter:'cpin|min_coverage|defaults'},value:'13',type:'text'});
+ handlers['preferences.save']=({preferences})=>new Promise(resolve=>{
+  const scientific_settings=preferences.scientific_settings;
+  finishSave=()=>resolve({...preferences,scientific_settings:{...scientific_settings,cpin:{...scientific_settings.cpin,log_cpi_upper:7.5}}});
+ });
+ const savingDefaults=app.action('save-preferences',{});
+ await tick();
+ app.onValue({dataset:{parameter:'cpin|min_coverage|defaults'},value:'16',type:'text'});
+ finishSave();await savingDefaults;
+ const catalog=element('main').innerHTML;
+ check(catalog.includes('data-parameter="cpin|log_cpi_upper|defaults" value="7.5"')&&
+       catalog.includes('data-parameter="cpin|min_coverage|defaults" value="16"')&&
+       app.blankDraft().scientific_settings.cpin.log_cpi_upper===7.5&&app.blankDraft().scientific_settings.cpin.min_coverage===13,
+       'Catalog refreshes merged defaults and preserves later edits separately from saved defaults');
+ handlers['preferences.save']=saveHandler;
+ app.state.catalogModule='all';
  app.state.preferences=savedPreferences;app.state.baseline=savedBaseline;await startFresh(app);
  // Named profiles contain scientific and execution settings, and never the experiment inputs.
  const personalDepth=app.state.draft.scientific_settings['snp-call'].max_depth;

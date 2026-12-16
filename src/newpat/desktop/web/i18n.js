@@ -120,6 +120,8 @@ const strings = {
  "error.ui_request":["Richiesta dell’interfaccia non valida.", "Invalid interface request."],
  "error.preferences_open":["Aprire le preferenze prima di salvarle.", "Open the preferences before saving them."],
  "error.storage_in_experiment":["Scegli cartelle per dati e risultati esterne agli esperimenti esistenti.", "Choose data and results folders outside existing experiments."],
+ "error.preferences_conflict":["Un’altra sessione ha modificato la stessa impostazione. Modifiche non salvate. Riapri NewPat e riprova con i valori aggiornati.", "Another session changed the same setting. Changes were not saved. Reopen NewPat and retry with the updated values."],
+ "error.preferences_locked":["Un’altra sessione sta salvando le impostazioni. Riprova fra poco.", "Another session is saving settings. Try again shortly."],
  "error.preferences_busy":["Attendere il completamento dell’analisi prima di cambiare le cartelle.", "Wait for the analysis to finish before changing folders."],
  "error.ui_invalid":["Preferenze dell’interfaccia non valide.", "Invalid interface preferences."],
  "error.ui_read":["Impossibile leggere le preferenze dell’interfaccia.", "Could not read the interface preferences."],

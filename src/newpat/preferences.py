@@ -19,7 +19,7 @@ import time
 from typing import Any, Callable, Mapping
 
 from newpat.environment import setting
-from newpat.errors import ValidationError
+from newpat.errors import DesktopMessageError, ValidationError
 from newpat.scientific_options import WORKFLOWS, normalize_config
 from newpat_scientific.settings import defaults
 from newpat.distribution import WINDOWS_DIRECTORY, UNIX_DIRECTORY
@@ -340,7 +340,8 @@ def _merge_preferences(baseline: Any, requested: Any, current: Any, path: str = 
             if value is not _UNSET:
                 result[key] = value
         return result
-    raise ValidationError(
+    raise DesktopMessageError(
+        "preferences_conflict",
         f"L'impostazione {path} e' stata modificata da un'altra sessione. "
         "Le modifiche non sono state salvate. Riaprire NewPat e ripetere la scelta sui valori aggiornati."
     )
@@ -382,7 +383,8 @@ def settings_file_lock(settings_path: Path):
                 if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
                     raise
                 if time.monotonic() >= deadline:
-                    raise ValidationError(
+                    raise DesktopMessageError(
+                        "preferences_locked",
                         "Un'altra sessione sta salvando le impostazioni. Riprovare fra poco."
                     ) from exc
                 time.sleep(0.05)
