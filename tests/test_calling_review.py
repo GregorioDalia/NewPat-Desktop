@@ -1,8 +1,10 @@
 """Desktop stop after calling, including a new session over the saved results."""
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
 import shutil
+import sqlite3
 from unittest.mock import patch
 
 from newpat.desktop import references
@@ -10,7 +12,7 @@ from newpat.desktop.analysis_report import report_cases
 from newpat.desktop.jobs import GuiRunner, JobManager
 from newpat.desktop.plan import prepare_analysis
 from newpat.errors import DesktopMessageError, InputValidationError, RuntimeExecutionError, ValidationError
-from newpat.experiments.result_receipts import receipt_database, record_receipt
+from newpat.experiments.result_receipts import check_receipt, receipt_database, record_receipt
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
 from test_gui_igv import create_alignment_fixture
@@ -429,3 +431,50 @@ class CallingReviewTests(GuiRuntimeFixture):
         for draft in (self.draft(), self.draft("tables", ["cpi"]), invalid):
             with self.assertRaises(ValidationError):
                 prepare_analysis({**draft, "review_after_calling": True}, self.layout)
+
+    def test_only_consistent_success_can_resume_with_old_or_current_receipt(self):
+        db = receipt_database(self.layout.data_dir)
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                run = self.stage(self.draft("dnp", ["cpi"]))
+                original = json.loads((run / "run.json").read_bytes())
+                if legacy:
+                    # Recreate the exact pre-v2 digest independently of the current writer.
+                    fields = ("run_id", "workflow", "started_at", "parameters", "source", "inputs")
+                    value = json.dumps({k: original.get(k) for k in fields}, ensure_ascii=False,
+                                       sort_keys=True, separators=(",", ":")).encode()
+                    with closing(sqlite3.connect(db)) as connection, connection:
+                        connection.execute("UPDATE receipts SET identity=? WHERE id=?",
+                                           (hashlib.sha256(value).hexdigest(), original["run_id"]))
+                service = self.service()
+                self.assertEqual(check_receipt(db, run, original), (True, None))
+                draft = service.review_calling(run.name)
+                preview = service.plan_preview(draft)
+                altered = dict(original, error={"type": "KeyboardInterrupt"})
+                (run / "run.json").write_text(json.dumps(altered), encoding="utf-8")
+                self.assertEqual(check_receipt(db, run, altered), (True, "run.json"))
+                self.assertEqual(service._results().get_run(run.name)["status"], "unreadable")
+                self.assertFalse(report_cases(service._results(), run.name))
+                with self.assertRaises(ValidationError):
+                    service.review_calling(run.name)
+                with self.assertRaises(ValidationError):
+                    service.analysis_start(preview["preview_id"])
+                self.assertFalse(service.jobs.list())
+
+    def test_promoting_a_recorded_interruption_fails_even_if_the_error_is_removed(self):
+        run = self.stage(self.draft("dnp", ["cpi"]))
+        metadata = json.loads((run / "run.json").read_bytes())
+        db = receipt_database(self.layout.data_dir)
+        stopped = dict(metadata, run_id="late-stop", status="interrupted", error={"type": "KeyboardInterrupt"})
+        with self.assertRaises(RuntimeExecutionError) as error:
+            record_receipt(db, run, {**stopped, "status": "succeeded"})
+        self.assertEqual(error.exception.code, "unverified")
+        record_receipt(db, run, stopped)
+        self.assertEqual(check_receipt(db, run, stopped), (True, None))
+        for change in ({"status": "succeeded"}, {"status": "succeeded", "error": None},
+                       {"error": {"type": "SystemExit"}}):
+            altered = {**stopped, **change}
+            (run / "run.json").write_text(json.dumps(altered), encoding="utf-8")
+            self.assertEqual(check_receipt(db, run, altered), (True, "run.json"))
+            with self.assertRaises(ValidationError):
+                self.service().review_calling(run.name)

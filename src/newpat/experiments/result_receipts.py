@@ -17,14 +17,17 @@ def receipt_database(data_dir: Path) -> Path:
     return data_dir / "result-integrity" / "receipts.sqlite3"
 
 
-def _identity(metadata: dict) -> str:
+def _identity(metadata: dict, *, legacy=False) -> str:
+    """Version the digest in place so restored databases need no migration."""
     fields = ("run_id", "workflow", "started_at", "parameters", "source", "inputs")
+    if not legacy:
+        fields += ("status", "error")
     # Removing a failed provenance check must also invalidate the receipt.
     if "input_verification_error" in metadata:
         fields += ("input_verification_error",)
     content = json.dumps({key: metadata.get(key) for key in fields}, ensure_ascii=False,
                          sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(content).hexdigest()
+    return ("" if legacy else "v2:") + hashlib.sha256(content).hexdigest()
 
 
 def _inventory_path(metadata: dict) -> str:
@@ -41,6 +44,8 @@ def record_receipt(db: Path, run: Path, metadata: dict) -> None:
     if metadata.get("status") == "succeeded":
         verify = completed_workflow_digest if metadata["workflow"] in WORKFLOW_STEPS else completed_standalone_digest
         try:
+            if metadata.get("error") is not None:
+                raise ValueError("Esito positivo incompatibile con un errore di esecuzione")
             digest = verify(run, metadata)
         except (OSError, ValueError) as exc:
             raise RuntimeExecutionError(
@@ -77,7 +82,12 @@ def check_receipt(db: Path | None, run: Path, metadata: dict) -> tuple[bool, str
                                            (str(run.resolve()),)).fetchone()
                 expected = expected or bool(known)
                 return expected, "receipt" if expected else None
-        if _identity(metadata) != row[0] or not expected:
+        # Version 1 receipts did not bind the terminal outcome. Even for
+        # those runs, an interruption or failure cannot coexist with success.
+        if metadata.get("status") == "succeeded" and error is not None:
+            return True, "run.json"
+        legacy = isinstance(row[0], str) and len(row[0]) == 64
+        if _identity(metadata, legacy=legacy) != row[0] or not expected:
             return True, "run.json"
         relative = _inventory_path(metadata)
         return True, None if _digest(run, relative) == row[1] else relative

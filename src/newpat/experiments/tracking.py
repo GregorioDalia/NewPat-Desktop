@@ -489,6 +489,8 @@ def read_run_status(run_dir: Path, metadata: dict | None = None) -> str:
         status = metadata.get("status")
         if not isinstance(status, str) or status not in _RUN_STATUSES:
             return "unreadable"
+        if status == "succeeded" and metadata.get("error") is not None:
+            return "unreadable"
         workflow = metadata.get("workflow")
         if isinstance(workflow, str) and workflow in WORKFLOW_STEPS and status == "succeeded":
             status = read_workflow_state(run_dir, workflow, metadata)["status"]
