@@ -140,6 +140,37 @@ def test_workflow_family_already_uses_full_sample_ids():
     assert (family["mother"], family["father"]) == ("M", "F")
 
 
+@pytest.mark.parametrize("language", ["en", "it"])
+def test_cpi_labels_are_identifiers_even_when_they_resemble_paths_or_missing_numbers(tmp_path, language):
+    names = ["A:Test", "B:Test", "NA", "null", "NaN", "nan"]
+    run = make_run(tmp_path, "cpi")
+    table(run / "output/Summary_FetalFraction_CPI.csv",
+          ["Pair", "Cutoff", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
+          [["family", panel, index, 5, 3] for index, panel in enumerate(names)])
+    validation(run, "cpi", {"cpi-pairs": [{"pair": "M:F", "native_pair": "family",
+                                            "mother": {"sample": "M"}, "father": {"sample": "F"}}]})
+    store = ResultsStore(tmp_path, language=language)
+    cases = report_cases(store, "example")
+    assert len(cases) == len(names)
+    for case, name in zip(cases, names, strict=True):
+        expected = ("Panel " if language == "en" else "Pannello ") + name
+        assert "M:F" in case["label"] and case["label"].endswith(expected)
+        for detailed in (False, True):
+            report = build_report(store, "example", case["id"], detailed=detailed)
+            assert report["selection"] == expected
+            assert report["subject"] == "M:F"
+            if detailed:
+                assert report["archive_entry"].endswith(" · " + name)
+                assert ("pair and panel" if language == "en" else "coppia e il pannello") in report["result_basis"]
+
+
+@pytest.mark.parametrize("path", [r"C:\private\test", "C:/private/test", "C:private/test", "/private/test"])
+def test_portable_report_still_removes_path_components(path):
+    from newpat.desktop.analysis_report import _public_label
+
+    assert _public_label(path) == "test"
+
+
 def test_prenatal_case_has_its_own_guides_and_curve(tmp_path):
     run = make_run(tmp_path, "cpi")
     names = ["Selected", "Another"]

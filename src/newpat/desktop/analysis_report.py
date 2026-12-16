@@ -56,7 +56,8 @@ def _public_label(value):
     parts = []
     for label in str(value).split(" / "):
         windows = PureWindowsPath(label)
-        if windows.drive or "\\" in label:
+        # A family such as M:F or a panel such as A:Test is not a drive path.
+        if (windows.drive and "/" in label) or "\\" in label:
             label = windows.name
         elif PurePosixPath(label).is_absolute() or label.startswith(("~/", "../", "./")):
             label = PurePosixPath(label).name
@@ -188,7 +189,7 @@ def _result_basis(case, entry, language):
         used = read_count(measures.get("paternal_used_at_median"))
         candidates = read_count(measures.get("N_sites_father"))
         pair = (t("Per la coppia e il pannello selezionati", "For the selected pair and panel")
-                if entry.get("cutoff") not in (None, *MISSING) else t("Per la coppia selezionata", "For the selected pair"))
+                if entry.get("cutoff") else t("Per la coppia selezionata", "For the selected pair"))
         maternal_sites = quantity(maternal, t("sito informativo", "informative site"), t("siti informativi", "informative sites"))
         maternal_basis = (t(f"il riepilogo riporta {maternal_sites} nel campione materno.",
                             f"the summary records {maternal_sites} in the maternal sample.")
@@ -284,7 +285,8 @@ def _cases(store, run_id, *, notes=None, snapshot=None):
             if family and _public_label(family) != subject:
                 subject = f"{_public_label(family)} ({subject})"
             selection = []
-            if entry.get("cutoff") not in (None, *MISSING):
+            # Named panels are identifiers. Missing-value sentinels apply only to measurements.
+            if entry.get("cutoff"):
                 selection.append(_text(lang, "Pannello", "Panel") + " " + _public_label(entry["cutoff"]))
             step_id = source.get("step_id") or entry.get("step_id")
             identity = [run_id, group["module"], marker, step_id, source["id"], entry.get("row_number"),
