@@ -314,8 +314,13 @@ def _native_installation_lease():
         except BlockingIOError as exc:
             raise LinuxUpdateError("Motore occupato. Riprovare al termine delle analisi.") from exc
         try:
-            if any(path.suffix == ".json" for path in queue.iterdir()):
-                raise LinuxUpdateError("Analisi da verificare. Riaprire NewPat e ripetere l'aggiornamento.")
+            for folder in queue.parent.iterdir():
+                if folder.is_symlink():
+                    raise LinuxUpdateError("Percorso di coordinamento delle analisi non valido.")
+                if folder != queue and not (folder.is_dir() and (folder / ".native").is_file()):
+                    continue
+                if any(path.suffix == ".json" for path in folder.iterdir()):
+                    raise LinuxUpdateError("Analisi da verificare. Riaprire NewPat e ripetere l'aggiornamento.")
         except FileNotFoundError:
             pass  # The user has never submitted an analysis.
         yield

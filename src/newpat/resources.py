@@ -643,19 +643,26 @@ class ResourceManager:
 
     def _docker(self, arguments: list[str]) -> str:
         argv = ["docker", *arguments]
-        if self.backend == "native":
-            # Match the installed Linux launcher; never probe an inherited remote context.
+        if self.backend == "native" and _native_queue_target(self.home) == ["native", None, _LOCAL_DOCKER_HOST]:
+            # Use the launcher's explicit socket only for that same target.
+            # An alternate host or context must follow the runtime probe.
             argv = ["docker", "--host", _LOCAL_DOCKER_HOST, *arguments]
         return _run(self.transport.command(argv, {}), timeout=20)
 
     def _effective(self) -> dict:
-        raw = self._docker(["info", "--format", '{"memory":{{.MemTotal}},"cpus":{{.NCPU}}}'])
+        fields = '{"memory":{{.MemTotal}},"cpus":{{.NCPU}}'
+        if self.backend == "native":
+            fields += ',"docker_daemon_id":{{json .ID}}'
+        raw = self._docker(["info", "--format", fields + "}"])
         try:
             data = json.loads(raw)
             if (type(data["memory"]) is not int or data["memory"] <= 0
                     or type(data["cpus"]) is not int or data["cpus"] <= 0):
                 raise ValueError("Invalid Docker resources")
-            return {"memory_mib": data["memory"] // _MIB, "cpus": data["cpus"]}
+            measured = {"memory_mib": data["memory"] // _MIB, "cpus": data["cpus"]}
+            if self.backend == "native" and "docker_daemon_id" in data:
+                measured["docker_daemon_id"] = data["docker_daemon_id"]
+            return measured
         except (ValueError, KeyError, TypeError) as exc:
             raise RuntimeExecutionError("Il runtime non ha restituito valori RAM/CPU validi.") from exc
 
@@ -695,8 +702,10 @@ class ResourceManager:
             warnings.append(self._warning(
                 "Il limite RAM del container supera la memoria del runtime; aumentarlo non aumenta la RAM della VM.",
                 "The container limit exceeds the runtime memory. Raising this limit does not give the VM more memory."))
+        daemon = effective.pop("docker_daemon_id", None)
         return {"schema_version": 1, "backend": self.backend, "host": host,
                 "runtime": {"configured": configured, "effective": effective, "running": running,
+                            **({"docker_daemon_id": daemon} if daemon is not None else {}),
                             "scope": {"wsl": "all-wsl2-distributions", "lima": "newpat-lima", "native": "host"}[self.backend],
                             "config_path": str(path) if path else None},
                 "container": container, "suggested": suggested_resources(host, vm_running=guest_active), "warnings": warnings}

@@ -13,6 +13,7 @@ import uuid
 
 from newpat.errors import RuntimeExecutionError, ValidationError
 from newpat.experiments.options import ExecutionOptions, MIN_MEMORY_MIB
+from newpat.experiments.recovery import _native_daemon_matches
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport, WslDockerTransport
 from newpat.preferences import settings_file_lock
@@ -127,10 +128,26 @@ class DesktopAdmission:
         self.directory = admission_directory(self.home, runtime)
         self.id = job_id
         self.path = self.directory / (job_id + ".json")
-        self.guard = self.directory / "admission"
+        # Aliases have distinct target directories but can refer to one daemon.
+        # Serialize their grants even before the runtime identity is known.
+        guard_dir = self.directory.parent if self.backend == "native" else self.directory
+        self.guard = guard_dir / "admission"
         self.unconfirmed_cleanup = False
         self._orphan_checks = {}
         self._last_orphan_check = None
+
+    def _ticket_paths(self):
+        """Read all native registrations under one lock, excluding Lima and WSL."""
+        directories = {self.directory}
+        if self.backend == "native":
+            for folder in self.directory.parent.iterdir():
+                if folder.is_symlink() or folder.is_junction():
+                    raise ValidationError("Cartella di coordinamento non valida.")
+                if folder.is_dir() and (folder / ".native").is_file():
+                    directories.add(folder)
+        for folder in directories:
+            if folder.exists():
+                yield from (path for path in folder.iterdir() if path.suffix == ".json")
 
     @staticmethod
     def _write(path, row):
@@ -159,12 +176,16 @@ class DesktopAdmission:
     @contextmanager
     def _register(self, options):
         owner = self.path.with_suffix(".owner")
+        if self.directory.parent.is_symlink() or self.directory.is_symlink():
+            raise ValidationError("Cartella di coordinamento non valida.")
         self.directory.mkdir(parents=True, exist_ok=True)
         try:
             with resource_file_lock(owner, exclusive=True):
                 with settings_file_lock(self.guard):
                     if self.path.exists():
                         raise ValidationError("Identificativo di esperimento già registrato.")
+                    if self.backend == "native":
+                        self._write(self.directory / ".native", True)
                     ticket = {"state": "preparing"}
                     if options is not None:
                         ticket.update(requested_cpus=options.cpus, requested_memory_mib=options.memory_mb)
@@ -271,9 +292,8 @@ class DesktopAdmission:
         """Under the exclusive resource lease, reconcile without claiming capacity."""
         orphans = []
         with settings_file_lock(self.guard):
-            for path in list(self.directory.iterdir()):
-                if path.suffix == ".json":
-                    self._peer_ticket(path, orphans, require_unowned=True)
+            for path in list(self._ticket_paths()):
+                self._peer_ticket(path, orphans, require_unowned=True)
         if not orphans:
             return
 
@@ -286,7 +306,7 @@ class DesktopAdmission:
         if self._check_orphans(orphans, False, runtime_idle) != len(orphans):
             raise ResourceLockBusy("Impossibile confermare la fine delle analisi precedenti.")
         with settings_file_lock(self.guard):
-            if any(path.suffix == ".json" for path in self.directory.iterdir()):
+            if any(self._ticket_paths()):
                 raise ResourceLockBusy("Prenotazioni ancora presenti.")
 
     def try_admit(self, cpus, memory, options, runtime_idle, *, queued=0, daemon_id=None):
@@ -299,13 +319,22 @@ class DesktopAdmission:
             if mine["state"] == "preparing":
                 mine = {"state": "ready", "since": time.monotonic_ns(),
                         "requested_cpus": options.cpus, "requested_memory_mib": options.memory_mb}
+                if self.backend == "native" and daemon_id:
+                    mine["docker_daemon_id"] = daemon_id
                 self._write(self.path, mine)
-            for path in self.directory.glob("*.json"):
+            for path in self._ticket_paths():
                 if path == self.path:
                     continue
                 row = self._peer_ticket(path, orphans)
                 if row is None:
                     continue
+                if self.backend == "native":
+                    peer = row.get("docker_daemon_id")
+                    if daemon_id and peer and daemon_id != peer:
+                        continue
+                    if path.parent != self.directory and not peer and row["state"] != "running":
+                        # Do not let an unprobed context block another runtime.
+                        continue
                 if row["state"] == "running":
                     running.append(row)
                 else:
@@ -426,6 +455,26 @@ class CoordinatedComposeRunner(DockerComposeRunner):
             self._write("In attesa delle risorse condivise con gli altri esperimenti.\n")
         time.sleep(0.3)
 
+    def _prepare_runtime(self):
+        super()._prepare_runtime()
+        if (self._transport.backend == "native" and self._record is not None
+                and not self._record.data["runtime"].get("docker_daemon_id", "").strip()):
+            raise RuntimeExecutionError("Identità del motore Docker non disponibile.", code="runtime_check_failed")
+
+    def _check_native_target(self, measured=None):
+        if self._transport.backend == "native" and self._record is not None:
+            daemon = self._record.data.get("runtime", {}).get("docker_daemon_id")
+            if daemon and (measured != daemon if measured is not None else not _native_daemon_matches(self, daemon)):
+                raise RuntimeExecutionError(
+                    "Il motore Docker non corrisponde a quello verificato. Controllare il contesto e riprovare.",
+                    code="runtime_check_failed")
+
+    def _verify_inputs(self, phase):
+        super()._verify_inputs(phase)
+        if phase == "before_execution":
+            # Admission and input hashing can both outlive a context switch.
+            self._check_native_target()
+
     def _record_resource_snapshot(self):
         super()._record_resource_snapshot()
         if self.dry_run or self._record is None:
@@ -433,6 +482,7 @@ class CoordinatedComposeRunner(DockerComposeRunner):
 
         data = self._record.data
         snapshot = data["resource_snapshot"]
+        self._check_native_target(snapshot.get("runtime", {}).get("docker_daemon_id"))
         capacity = fixed_execution_budget(snapshot)
         cpu, memory = capacity["cpu_limit"], capacity["memory_capacity_mib"]
         requested = self.options
@@ -469,7 +519,9 @@ class CoordinatedComposeRunner(DockerComposeRunner):
             if self._admission is not None and self._record is not None and self._record.data.get("commands"):
                 stage = self._record.data["commands"][-1]
                 cleanup = stage.get("container_cleanup", {}).get("status")
-                if stage.get("started_at") and ("client_cleanup_error" in stage
+                daemon = self._record.data.get("runtime", {}).get("docker_daemon_id")
+                unverified_absence = cleanup == "absent" and daemon and not _native_daemon_matches(self, daemon)
+                if stage.get("started_at") and ("client_cleanup_error" in stage or unverified_absence
                         or cleanup not in {"removed", "stopped", "absent"}):
                     self._admission.unconfirmed_cleanup = True
                     self.admission_warning = True

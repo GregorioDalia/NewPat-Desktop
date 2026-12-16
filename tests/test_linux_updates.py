@@ -372,6 +372,18 @@ class LinuxUpdateTests(unittest.TestCase):
                 os.killpg(process.pid, signal.SIGKILL)
             process.communicate(timeout=10)
 
+    def test_detached_worker_also_rejects_an_orphan_registered_via_native_alias(self):
+        from newpat.desktop.admission import DesktopAdmission
+        from newpat.experiments.options import ExecutionOptions
+        with patch.dict(os.environ, DOCKER_CONTEXT="lab"):
+            ticket = DesktopAdmission({"backend": "native"}, "alias")
+            with ticket.registration():
+                ticket.try_admit(4, 4096, ExecutionOptions(), None, daemon_id="alpha")
+                ticket.unconfirmed_cleanup = True
+        with self.assertRaises(update.LinuxUpdateError), update._native_installation_lease():
+            self.fail("An alias reservation was not checked before installation")
+        self.assertTrue(ticket.path.is_file())
+
     def test_late_reservation_vetoes_apt_and_helper_keeps_resource_lock_until_apt_exits(self):
         queue = admission_directory(self.root, {"backend": "native"})
         queue.mkdir(parents=True)

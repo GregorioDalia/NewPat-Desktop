@@ -17,7 +17,7 @@ from newpat.experiments.options import ExecutionOptions
 from newpat.desktop.admission import CoordinatedComposeRunner, DesktopAdmission
 from newpat.desktop.jobs import JobManager, _preparation_limit
 from newpat.errors import RuntimeExecutionError
-from newpat.experiments.transport import WslDockerTransport
+from newpat.experiments.transport import DockerTransport, WslDockerTransport
 
 
 class DesktopAdmissionTests(unittest.TestCase):
@@ -258,6 +258,64 @@ class DesktopAdmissionTests(unittest.TestCase):
         self.assertNotEqual(other.directory, client("configured").directory)
         (context / "config.json").write_text("{", encoding="utf-8")
         self.assertNotEqual(cli.directory, client("unresolved").directory)
+
+    def test_native_aliases_share_grants_and_distinct_daemons_remain_independent(self):
+        def client(name, context):
+            with patch.dict(os.environ, DOCKER_CONTEXT=context, DOCKER_HOST=""):
+                return DesktopAdmission(DockerTransport().metadata, name, home=self.home)
+
+        first, second, third = client("a", "default"), client("b", "lab"), client("c", "extra")
+        with ExitStack() as stack:
+            active = stack.enter_context(ExitStack())
+            active.enter_context(first.registration())
+            full = first.try_admit(4, 4096, self.options, None, daemon_id="alpha")
+            self.assertEqual(full.cpus, 4)
+            stack.enter_context(second.registration())
+            self.assertIsNone(second.try_admit(4, 4096, self.options, None, daemon_id="alpha"))
+            stack.enter_context(third.registration())
+            self.assertEqual(third.try_admit(4, 4096, self.options, None, daemon_id="beta"), full)
+            active.close()
+            self.assertEqual(second.try_admit(4, 4096, self.options, None, daemon_id="alpha"), full)
+
+    def test_native_capacity_comes_from_execution_target_and_rechecks_after_wait(self):
+        requested = ExecutionOptions(cpus=6, memory_mb=6144)
+        host = {"cpus": 8, "memory_mib": 8192}
+        def measure(command, **_kwargs):
+            self.assertEqual(command[:2], ["docker", "info"])
+            self.assertIn(".ID", command[-1])
+            return json.dumps({"cpus": 2, "memory": 2048 * 2**20, "docker_daemon_id": measured})
+
+        for target in ({"DOCKER_HOST": "unix:///other.sock"}, {"DOCKER_CONTEXT": "lab"}):
+            with (self.subTest(target=target), patch.dict(os.environ, target, clear=True,
+                                                                       HOME=str(self.home), USERPROFILE=str(self.home)),
+                  patch("newpat.resources._run", side_effect=measure),
+                  patch("newpat.resources.host_resources", return_value=host)):
+                runner = CoordinatedComposeRunner(Mock(), options=requested, transport=DockerTransport())
+                runner._record = Mock(data={"runtime": {"docker_daemon_id": "alpha"}, "inputs": []})
+                runner._admission = DesktopAdmission(runner._transport.metadata, "job", home=self.home)
+                with runner._admission.registration(requested):
+                    measured = "other"
+                    with self.assertRaises(RuntimeExecutionError):
+                        runner._record_resource_snapshot()
+                    self.assertNotIn("concurrent_execution", runner._record.data)
+                    measured = "alpha"
+                    runner._record_resource_snapshot()
+                    self.assertEqual((runner.options.cpus, runner.options.memory_mb), (2, 2048))
+                    with patch("newpat.desktop.admission._native_daemon_matches", return_value=False):
+                        with self.assertRaises(RuntimeExecutionError):
+                            runner._verify_inputs("before_execution")
+
+    def test_absence_on_a_repointed_context_preserves_the_original_grant(self):
+        runner = CoordinatedComposeRunner(Mock(), transport=DockerTransport())
+        runner._admission = DesktopAdmission(runner._transport.metadata, "orphan", home=self.home)
+        runner._record = Mock(data={"runtime": {"docker_daemon_id": "alpha"}, "commands": [
+            {"started_at": "start", "container_cleanup": {"status": "absent"}}]})
+        with (runner._admission.registration(), patch("newpat.experiments.runner.DockerComposeRunner.run"),
+              patch("newpat.desktop.admission._native_daemon_matches", return_value=False)):
+            runner._admission.try_admit(4, 4096, self.options, None, daemon_id="alpha")
+            runner.run([])
+        self.assertTrue(runner._admission.path.exists())
+        self.assertTrue(runner.admission_warning)
 
     def test_default_bursts_serve_all_survivors_within_aggregate_capacity(self):
         for count in (3, 5, 13):
