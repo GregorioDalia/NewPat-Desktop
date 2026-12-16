@@ -27,7 +27,8 @@ from newpat_scientific.locus_review import cpi_loci, filter_counts, imported_tab
 from newpat_scientific.panels import read_dnp_list, read_snp_positions
 from newpat_scientific.plan import validate_plan
 
-_DRAFT_FIELDS = {"review_after_calling", "calling_run", "calling_source", "name", "caller", "samples", "branches",
+_DRAFT_FIELDS = {"review_after_calling", "calling_run", "calling_run_token", "calling_source",
+                 "name", "caller", "samples", "branches",
                  "reference", "resources", "dnp_frequency_acknowledgement", "custom_panel_assembly",
                  "detected_panel_assembly", "families", "fetal_sex", "locus_reviews", "locus_review_families",
                  "scientific_settings", "execution", "reference_id", "reference_genome"}

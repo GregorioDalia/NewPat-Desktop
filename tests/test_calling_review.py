@@ -9,7 +9,7 @@ from newpat.desktop import references
 from newpat.desktop.analysis_report import report_cases
 from newpat.desktop.jobs import GuiRunner, JobManager
 from newpat.desktop.plan import prepare_analysis
-from newpat.errors import InputValidationError, RuntimeExecutionError, ValidationError
+from newpat.errors import DesktopMessageError, InputValidationError, RuntimeExecutionError, ValidationError
 from newpat.experiments.result_receipts import receipt_database, record_receipt
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
@@ -305,6 +305,36 @@ class CallingReviewTests(GuiRuntimeFixture):
         self.assertEqual([s["workflow"] for s in preview["steps"]], ["dnp-call", "snp-call", "fetal-sex"])
         with patch.object(service.jobs, "start") as launch:
             service.analysis_start(preview["preview_id"])
+            launch.assert_called_once()
+
+    def test_review_pins_the_parent_uuid_even_with_identical_paths_and_count_files(self):
+        root = self.stage(self.draft("dnp", ["cpi"]))
+        service = self.service()
+        resumed = service.review_calling(root.name)
+        original = (root / "run.json").read_bytes()
+        plan = service.plan_preview(resumed)
+        # A second valid receipt for the very same inventory. No input file,
+        # directory, timestamp or label used by the draft has changed.
+        other = {**json.loads(original), "run_id": "b" * 32}
+        (root / "run.json").write_text(json.dumps(other), encoding="utf-8")
+        record_receipt(receipt_database(self.layout.data_dir), root, other)
+        self.assertFalse(service.call("runs.get", {"run_id": root.name})["warnings"])
+        with self.assertRaises(DesktopMessageError) as changed:
+            service.plan_preview(resumed)
+        self.assertEqual(changed.exception.code, "archive_changed")
+        with self.assertRaises(DesktopMessageError) as changed:
+            service.analysis_start(plan["preview_id"])
+        self.assertEqual(changed.exception.code, "archive_changed")
+        self.assertFalse(service.jobs.list())
+        reselected = service.review_calling(root.name)
+        self.assertTrue(service.plan_preview(reselected)["steps"])
+        unbound = dict(resumed)
+        unbound.pop("calling_run_token")
+        with self.assertRaises(ValidationError):
+            service.plan_preview(unbound)
+        (root / "run.json").write_bytes(original)
+        with patch.object(service.jobs, "start") as launch:
+            service.analysis_start(service.plan_preview(resumed)["preview_id"])
             launch.assert_called_once()
 
     def test_linked_counts_rechecked_between_open_preview_and_launch(self):

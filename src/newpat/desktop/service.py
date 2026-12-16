@@ -245,6 +245,8 @@ class GuiService:
         en = prepared.language == "en"
         invalid = ("Reopen the original experiment to select its verified count tables." if en else
                    "Riapri l’esperimento originale per selezionare le tabelle di conteggi verificate.")
+        if ("calling_run" in draft) != ("calling_run_token" in draft):
+            raise ValidationError(invalid)
         if "calling_source" in draft:
             origin = draft["calling_source"]
             if ("calling_run" in draft or not isinstance(origin, dict)
@@ -255,7 +257,10 @@ class GuiService:
             if origin != prior.get("calling_source"):
                 raise ValidationError(invalid)
         elif "calling_run" in draft:
-            prior = self.review_calling(draft["calling_run"])
+            token = draft["calling_run_token"]
+            if not isinstance(token, str) or not token:
+                raise ValidationError(invalid)
+            prior = self.review_calling(draft["calling_run"], run_token=token)
         else:
             return
         build = prior.get("custom_panel_assembly")
@@ -424,7 +429,11 @@ class GuiService:
         return metadata.get("execution_options", {})
 
     def review_calling(self, run_id: str, *, run_token: str | None = None) -> dict:
-        return resume_calling_review(self._results(run_id, run_token), run_id, self.ui_get()["language"])
+        store = self._results(run_id, run_token)
+        draft = resume_calling_review(store, run_id, self.ui_get()["language"])
+        if run_token is not None and run_token != draft["calling_run_token"]:
+            raise store.archive_changed()
+        return draft
 
     def run_reuse(self, run_id: str, *, run_token: str | None = None) -> dict:
         store = self._results(run_id, run_token)
@@ -435,6 +444,7 @@ class GuiService:
             draft.pop("locus_reviews", None)  # A new analysis starts with the original tables.
             draft.pop("locus_review_families", None)
             draft.pop("calling_run", None)
+            draft.pop("calling_run_token", None)
             draft.pop("calling_source", None)
             draft.pop("detected_panel_assembly", None)
             if assembly := run.get("recorded_parameters", {}).get("custom_panel_assembly"):
@@ -461,40 +471,46 @@ class GuiService:
         if store.forget_missing_import(run_id):
             return {"removed": True, "run_id": run_id, "outputs_preserved": True}
         path, metadata = store._metadata(run_id)
-        finished = self.jobs.finished_for(path)
+        token = store._selection_token(path, metadata)
+        if run_token is not None and run_token != token:
+            raise store.archive_changed()
+        finished = self.jobs.finished_for(path, metadata.get("run_id"))
         if finished is None and not self.run_observer.inspect(path, metadata).get("can_remove"):
             english = self.ui_get()["language"] == "en"
             raise ValidationError("This experiment may still be active. Wait until its status can be verified before removing it from the list."
                                   if english else "L’esperimento potrebbe essere ancora attivo. Attendi che il suo stato sia verificabile prima di rimuoverlo dalla lista.")
-        result = store.remove_run(run_id)
+        result = store.remove_run(run_id, run_token=token)
         if finished is not None:
             self.jobs.discard(finished)
         return result
 
     def job_result_id(self, job_id: str) -> dict:
         job = self.jobs.get(job_id)
-        if not job["run_id"]:
+        if not job["run_id"] or not job["run_uuid"]:
             raise DesktopMessageError("results_pending", "I risultati dell’esperimento non sono ancora disponibili.")
         path = Path(job["results_root"]) / job["run_id"]
-        store = self._results()
-        run_id = store.session_run_id(path)
-        return {"run_id": run_id, "run_token": store.selection_token(run_id)}
+        return self._results().session_selection(path, expected_uuid=job["run_uuid"])
 
     def job_remove(self, job_id: str) -> dict:
         job = self.jobs.get(job_id)
         if not job["finished_at"]:
             raise DesktopMessageError("remove_after_run", "Attendere la fine dell’esperimento prima di rimuovere la scheda.")
         archive_id = None
-        if job["run_id"]:
-            # The session owns both paths. The archive preference may have changed
-            # since this run finished, or a startup failure may predate run.json.
+        if job["run_id"] and job["run_uuid"]:
+            # A missing or replaced result only dismisses this session card.
+            # Never hide or evict the replacement from archive navigation.
             path = Path(job["results_root"]) / job["run_id"]
-            if (path / "run.json").is_file():
-                store = self._results()
+            store = self._results()
+            try:
+                metadata = store.session_metadata(path)
+            except (OSError, ValueError):
+                metadata = {}
+            if metadata.get("run_id") == job["run_uuid"]:
                 archive_id = store.identifier_for_path(path)
-                store.hide_path(path)
+                store.hide_path(path, metadata)
         self.jobs.discard(job_id)
-        return {"removed": True, "run_id": job["run_id"], "archive_id": archive_id, "outputs_preserved": True}
+        return {"removed": True, "run_id": job["run_id"] if archive_id else None,
+                "archive_id": archive_id, "outputs_preserved": True}
 
     def run_igv(self, run_id: str, locus: str | None = None, *, run_token: str | None = None) -> dict:
         """Select recorded reference/BAM sources, preserving every original file."""

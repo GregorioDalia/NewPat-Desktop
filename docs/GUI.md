@@ -144,7 +144,9 @@ Open **Settings used → Resources by phase** in a saved experiment to see the r
 
 If another window changes the archive while you are viewing an experiment, NewPat checks that the next request still refers to the same experiment in the same folder. If the selection has changed, select the experiment again from the archive before reading tables, reusing inputs or exporting results.
 
-Use **Open existing results** to add an existing run folder to the archive. NewPat records its location. **Remove from list** hides the entry and leaves its files on disk. You can register that folder again.
+If you replace a calling experiment’s folder while reviewing loci, reopen the intended experiment in **Experiments and results** and choose **Review loci and continue** again. A card in **Activity** can only open its own experiment. If another experiment now occupies the folder, removing the old card leaves the new result visible.
+
+Use **Open existing results** to add an existing run folder to the archive. NewPat records its location. **Remove from list** hides that experiment at that location and leaves its files on disk. You can register that folder again. A result hidden by an older version may reappear if the previous list recorded only its folder. Remove it again to hide that specific experiment.
 
 If NewPat cannot read an imported experiment, you can still open the other entries. Check the drive and the folder permissions, then reopen the archive. If `run.json` is missing, you can remove the reference. If access is denied, NewPat keeps the reference so you can recover it when access returns.
 

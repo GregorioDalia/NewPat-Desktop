@@ -419,7 +419,10 @@ class JobRecoveryTests(GuiRuntimeFixture):
             self.assertTrue(locked.wait(5))
             key = manager.get(job_id)["run_id"]
             self.assertTrue(key)
-            self.assertEqual(read_run_metadata(self.layout.runs_dir / key)["status"], "preparing")
+            record = read_run_metadata(self.layout.runs_dir / key)
+            self.assertEqual(record["status"], "preparing")
+            self.assertEqual(manager.get(job_id)["run_uuid"], record["run_id"])
+            self.assertEqual(self.service(jobs=manager).job_result_id(job_id)["run_id"], key)
             with self.assertRaises(ValidationError):
                 observer.run_remove(key)
         finally:

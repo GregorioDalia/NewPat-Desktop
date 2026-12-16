@@ -1025,6 +1025,7 @@ class GuiJobTests(GuiRuntimeFixture):
         def seed(path, name):
             path.mkdir(parents=True)
             (path / "run.json").write_text(json.dumps({"schema_version": 1, "status": "succeeded",
+                                                       "run_id": job.run_uuid,
                                                        "workflow": "dnp-call"}), encoding="utf-8")
             (path / "gui.json").write_text(json.dumps({"schema_version": 1, "name": name}), encoding="utf-8")
         def switch_archive(destination):
@@ -1035,6 +1036,7 @@ class GuiJobTests(GuiRuntimeFixture):
             return service.call("runs.get", result)
 
         job.run_dir = self.layout.runs_dir / "analysis-one"
+        job.run_uuid = "a" * 32
         seed(job.run_dir, "Original")
         self.assertEqual(open_card()["id"], "analysis-one")
         job.status = "succeeded"
@@ -1045,6 +1047,14 @@ class GuiJobTests(GuiRuntimeFixture):
         copied = alternate / job.run_dir.name
         seed(copied, "Copy")
         switch_archive(str(alternate))
+        original_record = job.run_dir / "run.json"
+        data = json.loads(original_record.read_bytes())
+        original_record.write_text(json.dumps({**data, "run_id": "b" * 32}), encoding="utf-8")
+        with self.assertRaises(DesktopMessageError) as changed:
+            open_card()
+        self.assertEqual(changed.exception.code, "archive_changed")
+        self.assertEqual([r["name"] for r in service.call("runs.list")["runs"]], ["Copy"])
+        original_record.write_text(json.dumps(data), encoding="utf-8")
         selected = open_card()
         self.assertEqual(selected["name"], "Original")
         self.assertTrue(selected["id"].startswith("imported-"))

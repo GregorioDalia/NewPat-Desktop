@@ -373,7 +373,10 @@ class ResultsStore:
                 return
         except (OSError, ValueError):
             pass
-        raise DesktopMessageError("archive_changed", translation((
+        raise self.archive_changed()
+
+    def archive_changed(self):
+        return DesktopMessageError("archive_changed", translation((
             "L’archivio o l’esperimento è cambiato. Seleziona di nuovo l’esperimento dall’archivio.",
             "The archive or experiment has changed. Select the experiment again from the archive.",
         ), self.language))
@@ -398,11 +401,18 @@ class ResultsStore:
                 "Registro degli esperimenti importati non valido.", "Invalid registry for imported experiments."
             ), self.language))
         hidden = value.get("hidden", [])
-        if not isinstance(hidden, list) or any(not isinstance(p, str) or not Path(p).is_absolute() for p in hidden):
+        identities = value.get("hidden_ids", {})
+        if (not isinstance(hidden, list) or any(not isinstance(p, str) or not Path(p).is_absolute() for p in hidden)
+                or not isinstance(identities, dict) or not identities.keys() <= set(hidden)
+                or any(not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not i for i in ids)
+                       for ids in identities.values())):
             raise ValueError(translation((
                 "Registro degli esperimenti nascosti non valido.", "Invalid registry for hidden experiments."
             ), self.language))
-        return {"schema_version": 1, "imports": entries, "hidden": hidden}
+        registry = {"schema_version": 1, "imports": entries, "hidden": hidden}
+        if identities:
+            registry["hidden_ids"] = identities
+        return registry
 
     def _imports(self) -> dict[str, str]:
         return self._registry()["imports"]
@@ -427,16 +437,32 @@ class ResultsStore:
         finally:
             Path(temporary).unlink(missing_ok=True)
 
-    def remove_run(self, run_id):
+    def remove_run(self, run_id, *, run_token=None):
         """Hide only the archive entry. The service checks activity first."""
-        self.hide_path(self._run(run_id))
+        path, metadata = self._metadata(run_id)
+        if run_token is not None and run_token != self._selection_token(path, metadata):
+            raise self.archive_changed()
+        self.hide_path(path, metadata)
         return {"removed": True, "run_id": run_id, "outputs_preserved": True}
 
-    def hide_path(self, path: Path):
-        """Record a verified archive or session job path without changing its files."""
+    def _visibility_id(self, path, metadata):
+        identity = metadata.get("run_id")
+        if isinstance(identity, str) and identity:
+            return identity
+        return "legacy-" + self._selection_token(path, metadata)
+
+    def hide_path(self, path: Path, metadata=None):
+        """Bind dismissal to the checked record, even if its path is reused later."""
+        if metadata is None and (path / "run.json").is_file():
+            metadata = self.session_metadata(path)
         with settings_file_lock(self.registry_path):
             value = self._registry()
             value["hidden"] = sorted(set(value["hidden"]) | {str(path)})
+            if metadata is not None:
+                ids = value.setdefault("hidden_ids", {}).setdefault(str(path), [])
+                identity = self._visibility_id(path, metadata)
+                if identity not in ids:
+                    ids.append(identity)
             self._write_registry(value)
 
     def forget_missing_import(self, run_id):
@@ -471,24 +497,31 @@ class ResultsStore:
                 return self._local_identifier(path)
         return IMPORTED_RUN_PREFIX + hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:32]
 
-    def session_run_id(self, path: Path) -> str:
-        """Resolve the exact directory recorded by a desktop job, even after an archive change."""
+    def session_metadata(self, path: Path) -> dict:
         if not path.is_absolute() or is_link(path) or path.resolve() != path:
             raise ValueError(translation((
                 "Cartella dell’esperimento non valida.", "Invalid experiment folder."
             ), self.language))
+        scoped_path(path, "run.json", file=True)
+        return read_run_metadata(path)
+
+    def session_run_id(self, path: Path) -> str:
+        return self.session_selection(path)["run_id"]
+
+    def session_selection(self, path: Path, *, expected_uuid=None) -> dict:
+        """Use one snapshot for the job identity, registration and archive token."""
+        metadata = self.session_metadata(path)
+        if expected_uuid is not None and metadata.get("run_id") != expected_uuid:
+            raise self.archive_changed()
+        token = self._selection_token(path, metadata)
         identifier = self.identifier_for_path(path)
-        if not identifier.startswith(IMPORTED_RUN_PREFIX):
-            self._run(identifier)
-        else:
-            scoped_path(path, "run.json", file=True)
-            read_run_metadata(path)
+        if identifier.startswith(IMPORTED_RUN_PREFIX):
             with settings_file_lock(self.registry_path):
                 registry = self._registry()
                 if registry["imports"].get(identifier) != str(path):
                     registry["imports"][identifier] = str(path)
                     self._write_registry(registry)
-        return identifier
+        return {"run_id": identifier, "run_token": token}
 
     def register_run(self, path: Path | str) -> dict:
         """Register a user-selected run/archive in place; copy no input/output data.
@@ -503,6 +536,7 @@ class ResultsStore:
             ), self.language))
         selected = selected.resolve()
         imported = {}
+        identities = {}
         first_run_token = None
         for directory, directories, files in os.walk(selected, followlinks=False):
             current = Path(directory)
@@ -516,6 +550,7 @@ class ResultsStore:
             if first_run_token is None:
                 first_run_token = self._selection_token(current, metadata)
             imported[self.identifier_for_path(current)] = str(current)
+            identities[str(current)] = self._visibility_id(current, metadata)
         if not imported:
             raise ValueError(translation((
                 "La cartella non contiene esperimenti NewPat con run.json.", "The folder contains no NewPat experiments with a run.json file."
@@ -526,7 +561,16 @@ class ResultsStore:
             registry = self._registry()
             registry["imports"].update({key: value for key, value in imported.items()
                                         if key.startswith(IMPORTED_RUN_PREFIX)})
-            registry["hidden"] = sorted(set(registry["hidden"]) - set(imported.values()))
+            hidden = set(registry["hidden"])
+            hidden_ids = registry.get("hidden_ids", {})
+            for path, identity in identities.items():
+                ids = hidden_ids.get(path, [])
+                if identity in ids:
+                    ids.remove(identity)
+                if not ids:
+                    hidden_ids.pop(path, None)
+                    hidden.discard(path)
+            registry["hidden"] = sorted(hidden)
             self._write_registry(registry)
         return {"imported": list(imported), "count": len(imported), "first_run_token": first_run_token}
 
@@ -544,19 +588,36 @@ class ResultsStore:
 
     def _archive_locations(self, registry):
         hidden = set(registry["hidden"])
+
+        def dismissed(identifier, path):
+            if str(path) not in hidden:
+                return False
+            try:
+                run = self._run(identifier, registry["imports"])
+                metadata = read_run_metadata(run)
+                ids = registry.get("hidden_ids", {}).get(str(path))
+                if ids is None:
+                    # A previous path-only dismissal cannot identify a UUID.
+                    return not metadata.get("run_id")
+                return self._visibility_id(run, metadata) in ids
+            except (OSError, ValueError):
+                # Do not bring back missing or inaccessible dismissed imports.
+                return True
+
         imports = {Path(path): identifier for identifier, path in registry["imports"].items()}
         for directory, directories, files in os.walk(self.root, followlinks=False):
             path = Path(directory)
             if "run.json" in files:
                 directories[:] = []
                 imports.pop(path, None)  # An imported directory may now belong to this archive.
-                if str(path) not in hidden and not is_link(path / "run.json"):
-                    yield self._local_identifier(path), path, False
+                identifier = self._local_identifier(path)
+                if not is_link(path / "run.json") and not dismissed(identifier, path):
+                    yield identifier, path, False
             else:
                 directories[:] = [name for name in directories
                                   if name not in ARCHIVE_INTERNAL_DIRECTORIES and not is_link(path / name)]
         for path, identifier in imports.items():
-            if str(path) not in hidden:
+            if not dismissed(identifier, path):
                 yield identifier, path, True
 
     def _archive_entry(self, run_id, run):

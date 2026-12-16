@@ -4,7 +4,7 @@ import shutil
 
 from newpat.desktop.analysis_report import build_report, report_cases
 from newpat.desktop.jobs import JobManager
-from newpat.errors import ValidationError
+from newpat.errors import DesktopMessageError, ValidationError
 from test_gui_job_recovery import OfflineRunner
 from test_gui_results import artifact, table, write_json
 from test_gui_service import GuiRuntimeFixture
@@ -28,6 +28,37 @@ class TrioRunner(OfflineRunner):
 
 
 class SnapshotRestoreTests(GuiRuntimeFixture):
+    def test_activity_and_archive_removals_only_affect_the_original_run(self):
+        jobs = JobManager(runner_factory=TrioRunner)
+        service = self.service(jobs=jobs)
+        draft = self.draft("tables", snp=["cpin"])
+        draft["name"] = "Project A"
+        job = service.analysis_start(service.plan_preview(draft)["preview_id"])
+        completed = jobs.wait(job["id"], 10)
+        self.assertEqual(completed["status"], "succeeded", completed)
+        a = self.layout.runs_dir / completed["run_id"]
+        b = self._run_trio("Project B", 1.1, swap=True)
+        selected = service.job_result_id(job["id"])
+        self.assertEqual(service.call("runs.get", selected)["name"], "Project A")
+        a.rename(self.root / "backup")
+        b.rename(a)
+        with self.assertRaises(DesktopMessageError) as changed:
+            service.job_result_id(job["id"])
+        self.assertEqual(changed.exception.code, "archive_changed")
+        # Dismissing B from the archive must leave A in the activity list.
+        service.run_remove(a.name)
+        self.assertEqual(jobs.get(job["id"])["name"], "Project A")
+        self.assertEqual(service.call("runs.list")["total"], 0)
+        service.call("runs.import", {"path": str(a)})
+        # Dismissing A from activity must leave B in the archive.
+        result = service.job_remove(job["id"])
+        self.assertIsNone(result["archive_id"])
+        self.assertIsNone(result["run_id"])
+        self.assertFalse(jobs.list())
+        remaining, = self.service().call("runs.list")["runs"]
+        self.assertEqual(remaining["name"], "Project B")
+        self.assertTrue(all((p / "run.json").is_file() for p in (a, self.root / "backup")))
+
     def _run_trio(self, name, limit, swap=False):
         manager = JobManager(runner_factory=TrioRunner)
         service = self.service(jobs=manager)

@@ -52,6 +52,7 @@ class Job:
         self.started_monotonic = time.monotonic()
         self.finished_at = None
         self.run_dir: Path | None = None
+        self.run_uuid: str | None = None
         self.progress = None
         self.dnp_acquisitions = {}
         self.error: dict[str, str] | None = None
@@ -90,6 +91,7 @@ class Job:
             return {"id": self.id, "name": self.name, "status": status,
                     "created_at": self.created_at, "finished_at": self.finished_at,
                     "run_id": run_dir.name if run_dir else None,
+                    "run_uuid": self.run_uuid or getattr(self.runner, "running_uuid", None),
                     "results_root": str(self.prepared.layout.runs_dir),
                     "review_after_calling": self.prepared.draft.get("review_after_calling", False),
                     "progress": deepcopy(self.progress),
@@ -144,6 +146,7 @@ class Job:
     def outcome(self, outcome) -> None:
         with self.lock:
             self.run_dir = Path(outcome.run_dir)
+            self.run_uuid = outcome.run_id
             self.status = outcome.status
             self.persistence_error = getattr(outcome, "persistence_error", None)
             self.log_error = getattr(outcome, "log_error", None)
@@ -163,6 +166,12 @@ class GuiRunner(CoordinatedComposeRunner):
                          language=job.prepared.language)
 
         self._admission = DesktopAdmission(self._transport.metadata, job.id)
+
+    @property
+    def running_uuid(self) -> str | None:
+        # Preparation can already expose a result before record_run yields.
+        record = self._record
+        return record.data["run_id"] if record is not None else None
 
     def _cancel_point(self) -> None:
         if self.job.cancel_event.is_set():
@@ -249,6 +258,7 @@ class GuiRunner(CoordinatedComposeRunner):
         with super().record_run(run_dir, parameters=parameters, **kwargs) as record:
             with self.job.lock:
                 self.job.run_dir = record.run_dir
+                self.job.run_uuid = record.data["run_id"]
             self._cancel_point()
             self.job.prepared.assert_inputs_unchanged()
             yield record
@@ -424,10 +434,12 @@ class JobManager:
             # Maintenance can resize or replace the VM between bursts.
             self._preparation_slots = 1
 
-    def finished_for(self, path: Path) -> str | None:
+    def finished_for(self, path: Path, run_uuid: str | None) -> str | None:
+        if not run_uuid:
+            return None
         with self._lock:
             return next((job.id for job in self._jobs.values()
-                         if job.done.is_set() and job.run_dir == path), None)
+                         if job.done.is_set() and job.run_dir == path and job.run_uuid == run_uuid), None)
 
     def discard(self, job_id: str) -> None:
         with self._lock:

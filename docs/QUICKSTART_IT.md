@@ -150,6 +150,8 @@ Per un backup conserva la cartella completa dell’esperimento, la cartella dati
 | --- | --- |
 | Esperimento **Da verificare** dopo una chiusura imprevista | In **Ambiente e guida** scegli **Verifica ambiente**. Controlla se l’analisi è ancora attiva prima di rilanciarla. |
 | Esperimento **Interrotto** | Controlla i passaggi completati. **Rimuovi dalla lista** conserva i file sul disco. Per riaprire la cartella scegli **Esperimenti e risultati → Apri risultati esistenti** e indica la cartella che contiene `run.json`. |
+| Cartella sostituita durante la revisione dei loci | Riapri l’esperimento desiderato in **Esperimenti e risultati** e scegli di nuovo **Rivedi i loci e prosegui**. Se rimuovi la vecchia scheda da **Attività**, il nuovo esperimento resta visibile. |
+| Risultato già nascosto che ricompare dopo un aggiornamento | Una versione precedente potrebbe aver registrato solo il percorso della cartella. Usa di nuovo **Rimuovi dalla lista** per nascondere quello specifico esperimento. |
 | Configurazione dell’interfaccia ignorata | Controlla nome, ruoli e soglie ricostruiti dai parametri dell’esperimento prima di ripeterlo. Per riprendere la revisione dopo il calling, ripristina il file `gui.json` originale dalla copia di sicurezza. |
 | Risultati importati non accessibili | Controlla il disco, la cartella e i permessi di lettura. Riapri l’archivio quando i file sono di nuovo disponibili. |
 | Verifica di integrità fallita | Controlla il file indicato e la cartella dati attiva. Le azioni per riutilizzare i conteggi e generare il PDF possono mancare. Riapri la copia originale verificata oppure ripeti l’analisi dagli ingressi originali. |

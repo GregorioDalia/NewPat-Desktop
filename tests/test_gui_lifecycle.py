@@ -249,6 +249,61 @@ def test_hidden_runs_preserve_every_input_output_and_can_be_reimported(recorded,
     assert all(path.read_bytes() == content for path, content in originals.items())
 
 
+@pytest.mark.parametrize("external", [False, True])
+def test_hidden_result_survives_restart_without_hiding_a_reused_name(recorded, tmp_path, external):
+    run, metadata, layout = recorded
+    store = ResultsStore(layout.runs_dir)
+    if external:
+        run = run.rename(tmp_path / "elsewhere")
+    write(run / "run.json", {**metadata, "run_id": "A"})
+    identifier, = store.register_run(run)["imported"]
+    store.remove_run(identifier)
+    reopened = ResultsStore(layout.runs_dir)
+    assert reopened.list_runs()["total"] == 0
+    write(run / "run.json", {**metadata, "run_id": "B"})
+    assert reopened.list_runs()["archive_total"] == 1
+    reopened.remove_run(identifier)
+    assert store.list_runs()["total"] == 0
+    # Explicit registration restores B alone, including after another restart.
+    reopened.register_run(run)
+    assert store.list_runs()["total"] == 1
+    write(run / "run.json", {**metadata, "run_id": "A"})
+    assert ResultsStore(layout.runs_dir).list_runs()["total"] == 0
+    store.register_run(run)
+    assert reopened.list_runs()["total"] == 1
+
+
+def test_legacy_path_only_dismissal_does_not_claim_a_new_uuid(recorded):
+    run, metadata, layout = recorded
+    store = ResultsStore(layout.runs_dir)
+    write(store.registry_path, {"schema_version": 1, "imports": {}, "hidden": [str(run)]})
+    assert store.list_runs()["total"] == 0
+    write(run / "run.json", {**metadata, "run_id": "replacement"})
+    assert store.list_runs()["total"] == 1
+    store.remove_run(run.name)
+    assert store.list_runs()["total"] == 0
+
+
+def test_removal_rechecks_identity_after_activity_inspection(recorded, tmp_path):
+    run, metadata, layout = recorded
+    write(run / "run.json", {**metadata, "run_id": "A", "status": "succeeded"})
+
+    def replace_before_removal(path, checked):
+        assert checked["run_id"] == "A"
+        write(path / "run.json", {**checked, "run_id": "B"})
+        return {"can_remove": True}
+
+    check = observer(recorded)
+    check.inspect = replace_before_removal
+    service = GuiService(layout, preferences_store=PreferencesStore(tmp_path / "prefs.json"), run_observer=check)
+    card, = service.call("runs.list")["runs"]
+    with pytest.raises(DesktopMessageError) as changed:
+        service.run_remove(run.name, run_token=card["run_token"])
+    assert changed.value.code == "archive_changed"
+    replacement, = service.call("runs.list")["runs"]
+    assert replacement["run_token"] != card["run_token"]
+
+
 def test_hidden_imported_run_is_not_reintroduced_by_listing(recorded, tmp_path):
     _, metadata, layout = recorded
     external = tmp_path / "external/example"

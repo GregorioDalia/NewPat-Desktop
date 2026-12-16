@@ -164,6 +164,9 @@ def resume_calling_review(store, run_id, language):
     for field in ("reference", "reference_id", "reference_genome", "review_after_calling"):
         draft.pop(field, None)
     suffix = " · after review" if en else " · dopo la revisione"
+    # The archive ID alone can be reused. Pin the UUID and directory from
+    # the checked snapshot, including when a restored copy has the same UUID.
+    store.verify_selection(run_id, run["run_token"])
     draft.update(name=draft["name"][:120 - len(suffix)].rstrip() + suffix,
-                 caller="tables", samples=samples, calling_run=run_id)
+                 caller="tables", samples=samples, calling_run=run_id, calling_run_token=run["run_token"])
     return draft
