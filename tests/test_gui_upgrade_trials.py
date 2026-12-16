@@ -592,3 +592,124 @@ def test_linux_manual_help_survives_navigation_but_not_revocation(
     page.locator('[data-action="download-update"]').wait_for()
     assert not command.count() and not service._downloads
     assert terminal.call_count == int(reason in ("launch_failed", "unconfirmed"))
+
+
+@pytest.mark.parametrize("channel,version,count", [("stable", "1.0.10", 300)])
+@pytest.mark.parametrize("platform", ["linux-x86_64"])
+@pytest.mark.parametrize("language", ["en"])
+@pytest.mark.parametrize("outcome,retry", [
+    ("started", False), ("started", True), ("refused", False), ("refused", True),
+    ("manual", True), ("corrupt", False), ("preferences", False),
+])
+def test_gui_install_timeout_before_verification_finishes(
+    page, upgrade_session, monkeypatch, outcome, retry,
+):
+    from newpat.resources import ResourceLockBusy, analysis_session
+    from newpat.update_handoff import ManualInstallRequired, UpdatePackageError
+
+    service, _, _ = upgrade_session
+    entered, release = threading.Event(), threading.Event()
+
+    def delayed(*args, **kwargs):
+        entered.set()
+        assert release.wait(20)
+        if outcome == "manual":
+            raise ManualInstallRequired("No terminal", "test command", reason="missing")
+        if outcome == "corrupt":
+            raise UpdatePackageError("Changed")
+        return outcome == "started"
+
+    launch = Mock(side_effect=delayed)
+    close = Mock(return_value=True)
+    monkeypatch.setattr("newpat.update_handoff.begin_update", launch)
+    monkeypatch.setattr(DesktopApplication, "_request_close", close)
+
+    def button(name):
+        return page.locator(f'[data-action="{name}"]').first
+
+    for action in ("check-updates", "download-update", "install-update"):
+        button(action).click()
+
+    # Abort only the browser's wait once the real service has accepted the
+    # request. This reproduces the RPC timeout without sleeping for 180 seconds.
+    page.evaluate("""() => {
+        const original = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+            if (options?.body && JSON.parse(options.body).method === 'updates.install') {
+                window.fetch = original;
+                const controller = new AbortController();
+                window.dropInstallReply = () => controller.abort();
+                return original(url, {...options, signal:controller.signal});
+            }
+            return original(url, options);
+        };
+    }""")
+    if retry:
+        def drop_first_status(route):
+            if route.request.post_data_json["method"] == "updates.handoff_status":
+                page.unroute("**/api", drop_first_status)
+                route.abort("connectionreset")
+            else:
+                route.fallback()
+
+        page.route("**/api", drop_first_status)
+    try:
+        button("confirm-install-update").click()
+        assert entered.wait(5)
+        with page.expect_response(lambda r: r.request.method == "POST" and
+                                  r.request.post_data_json["method"] == "updates.handoff_status") as poll:
+            page.evaluate("() => window.dropInstallReply()")
+            if retry:
+                page.wait_for_function("() => NewPatApp.state.update.status === 'install_unknown'")
+                assert not button("install-update").count()
+        assert poll.value.json()["result"] == {"status": "preparing_install", "close_required": False}
+        page.wait_for_function("() => NewPatApp.state.update.status === 'preparing_install'")
+        assert not button("install-update").count() and not button("check-updates").count()
+        if retry:
+            page.evaluate("() => NewPatApp.action('install-update', {})")
+            assert not button("confirm-install-update").count()
+            error = page.evaluate("""() => newpatRpc('updates.install', {
+                offer_id: NewPatApp.state.update.offer_id, confirmed: true
+            }).catch(error => error.code)""")
+            assert error == "handoff_pending"
+        if outcome == "preferences":
+            page.locator('nav [data-view="settings"]').click()
+            page.locator("#update-channel").select_option("testing")
+            page.locator('nav [data-view="environment"]').click()
+            assert page.evaluate("NewPatApp.state.update") is None
+            assert not button("check-updates").count()
+            assert "Preparing the update" in page.locator("#update-panel").inner_text()
+        with pytest.raises(ResourceLockBusy), analysis_session():
+            pytest.fail("Analysis entered during verification")
+        close.assert_not_called()
+        if outcome == "started":
+            with page.expect_response(lambda r: r.request.method == "POST" and
+                                      r.request.post_data_json["method"] == "app.close"):
+                release.set()
+    finally:
+        release.set()
+
+    if outcome == "started":
+        close.assert_called_once_with({})
+        assert page.evaluate("NewPatApp.state.update.status") == "handoff_started"
+        with pytest.raises(ResourceLockBusy), analysis_session():
+            pytest.fail("Analysis entered before the desktop closed")
+    else:
+        if outcome == "preferences":
+            button("check-updates").wait_for()
+            assert page.evaluate("NewPatApp.state.update") is None
+        elif outcome == "corrupt":
+            button("download-update").wait_for()
+            assert not service._downloads and not button("install-update").count()
+        else:
+            button("install-update").wait_for()
+            assert page.evaluate("NewPatApp.state.update.status") == "verified"
+            if outcome == "manual":
+                assert page.locator("[data-manual-command]").text_content() == "test command"
+        with analysis_session():
+            pass
+        button("open-demo").click()
+        button("start-analysis").wait_for()
+        assert button("start-analysis").is_enabled() and not service.jobs.list()
+        close.assert_not_called()
+    launch.assert_called_once()

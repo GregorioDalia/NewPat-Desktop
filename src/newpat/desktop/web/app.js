@@ -1230,7 +1230,11 @@ function reviewedStep(step){
 }
 function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${markerPanels.review()}${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${familyReview()}${callingReviewChoice()}${d.review_after_calling&&canPauseCalling()?'':reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p>${state.preview?.results_dir?`<p class="path">${esc(state.preview.results_dir)}</p>`:''}</div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(reviewedStep).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
 function analysisBusy(){return Boolean(startingDraft)||state.jobs.some(job=>!terminal(job))}
-function updateBusy(){return ['downloading','preparing_install','handoff_started','revealing'].includes(state.update?.status)}
+// Preference edits can invalidate an offer while its final request is still
+// pending. Keep the installation visible and block further submissions until
+// the service reports its outcome.
+let activeInstall=null;
+function updateBusy(){return activeInstall!==null||['downloading','preparing_install','install_unknown','handoff_started','revealing'].includes(state.update?.status)}
 function renderNew(){
  const d=state.draft,outcomes=selectedModules();
  const steps=['samples','analysis','parameters','review'].map((key,i)=>
@@ -1787,21 +1791,31 @@ async function downloadUpdate(){
   }
  }finally{refreshAfterUpdate()}
 }
-async function installUpdate(offer_id){
- try{return await rpc('updates.install',{offer_id,confirmed:true})}
+async function installUpdate(update){
+ const offer_id=update.offer_id,attempt_id=crypto.getRandomValues(new Uint32Array(4)).join('-');
+ try{return await rpc('updates.install',{offer_id,attempt_id,confirmed:true})}
  catch(error){
-  // The worker may already be waiting even if the local reply was lost.
-  // Read its acknowledgement without starting a second installer.
-  if(!error.code||error.code==='handoff_pending'){
-   const pending=await rpc('updates.handoff_status',{offer_id}).catch(()=>null);
-   if(pending?.close_required===true)return pending;
+  if(error.code&&error.code!=='handoff_pending')throw error;
+  // A local timeout can precede the worker's decision. Never resubmit the
+  // installation or infer success from a busy response. Poll only its status.
+  for(;;){
+   const outcome=await rpc('updates.handoff_status',{offer_id,attempt_id}).catch(()=>null);
+   if(outcome?.close_required===true||outcome?.status==='manual_install')return outcome;
+   if(outcome?.status==='not_started'){
+    throw responseError({code:outcome.error_code||'update_not_started'},t('operationError'));
+   }
+   const status=outcome?.status==='preparing_install'?'preparing_install':'install_unknown';
+   if(update.status!==status){
+    update.status=status;
+    refreshUpdatePanel();
+   }
+   await new Promise(resolve=>setTimeout(resolve,outcome?500:1500));
   }
-  throw error;
  }
 }
 async function handoffUpdate(reveal,offerId){
  const update=state.update;
- if(!update?.downloaded||update.status!=='verified'||(offerId&&offerId!==update.offer_id))return;
+ if(activeInstall||!update?.downloaded||update.status!=='verified'||(offerId&&offerId!==update.offer_id))return;
  if(analysisBusy()){
   if(!reveal)closeModal();
   return toast(t('error.update_after_run'));
@@ -1815,22 +1829,25 @@ async function handoffUpdate(reveal,offerId){
   delete update.manualCommand;
   delete update.manualReason;
   update.status='preparing_install';
+  activeInstall=update;
   closeModal();
   if(state.view==='environment')render();
  }
  let result;
  try{
   result=reveal?await rpc('updates.reveal',{offer_id:update.offer_id}):
-                await installUpdate(update.offer_id);
+                await installUpdate(update);
  }catch(error){
+  if(activeInstall===update)activeInstall=null;
   if(await expireUpdate(update,error)){refreshAfterUpdate();return}
   if(error.code==='update_package'||error.code==='update_download_first'){
    delete update.downloaded;update.status='download_failed';update.message=humanError(error);
-  }else update.status=error.code==='handoff_pending'?'handoff_started':'verified';
+  }else update.status='verified';
   refreshAfterUpdate();
   if(reveal&&error.code==='update_finder')throw new Error(t('showInFinderFailed'));
   throw error;
  }
+ if(activeInstall===update&&!result.close_required)activeInstall=null;
  if(result.status==='manual_install'&&result.command){
   update.manualCommand=result.command;
   update.manualReason=result.reason;
@@ -1840,7 +1857,7 @@ async function handoffUpdate(reveal,offerId){
  if(result.close_required)await rpc('app.close');
 }
 function renderUpdate(){
- const u=state.update,installing=updateBusy();
+ const u=activeInstall||state.update,installing=updateBusy();
  const check=installing?'':button(t('checkUpdates'),'check-updates',{},'','activity');
  let content=u?`<p role="status">${esc(updateMessage(u.status))}</p>`:`<p class="help">${t('updateChannel')}: ${t(state.preferences.update_channel)}</p>`;
  if(!installing&&u?.message&&!['available','up_to_date','no_eligible_release','verified','downloading'].includes(u.status)){

@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 import json
 import os
 from pathlib import Path
@@ -41,6 +41,16 @@ from newpat_scientific.fetal_sex import CLASSIFICATION_THRESHOLDS
 from newpat_scientific.settings import describe_settings
 
 
+@dataclass
+class _InstallAttempt:
+    """Only the last admitted attempt can supply a lost reply to the desktop."""
+
+    offer_id: str
+    attempt_id: str | None
+    result: dict | None = None
+    error_code: str | None = None
+
+
 class GuiService:
     def __init__(self, base_layout: ProjectLayout | None = None, host: dict | None = None,
                  *, preferences_store=None, jobs=None, resource_factory=None,
@@ -62,6 +72,7 @@ class GuiService:
         self._submitting = 0
         self._update_busy = False
         self._handoff_pending = None
+        self._last_install = None
         self._baseline = None
         self._results_key = None
         self._results_store = None
@@ -893,6 +904,7 @@ class GuiService:
         self._update_revision += 1
         self._update_offers.clear()
         self._downloads.clear()
+        self._last_install = None
 
     def _require_update_channel(self, channel):
         # A concurrent GUI or CLI can change preferences without notifying us.
@@ -942,7 +954,7 @@ class GuiService:
         return output
 
     @contextmanager
-    def _update_operation(self):
+    def _update_operation(self, *, install: _InstallAttempt | None = None):
         # Admission is atomic with analysis_start. A successful handoff also
         # keeps this session closed to submissions until the native host exits.
         with self._lock:
@@ -956,9 +968,19 @@ class GuiService:
                 lease.enter_context(update_session())
                 yield lease
         except ResourceLockBusy as exc:
+            if install is not None:
+                install.error_code = "update_runtime_busy"
             raise DesktopMessageError("update_runtime_busy", str(exc)) from exc
+        except DesktopMessageError as exc:
+            if install is not None:
+                install.error_code = exc.code
+            raise
         finally:
             with self._lock:
+                # A status reader sees either the running operation or its final
+                # result after the lease has been released or transferred.
+                if install is not None:
+                    self._last_install = install
                 self._update_busy = False
 
     def updates_download(self, offer_id: str) -> dict:
@@ -1011,32 +1033,49 @@ class GuiService:
                 raise DesktopMessageError("update_finder", "Impossibile mostrare il pacchetto nel Finder.") from exc
             return {"status": "revealed"}
 
-    def updates_install(self, offer_id: str, confirmed: bool = False) -> dict:
+    def updates_install(self, offer_id: str, confirmed: bool = False, attempt_id: str | None = None) -> dict:
         if confirmed is not True:
             raise DesktopMessageError("update_confirmation", "Confermare l’installazione dell’aggiornamento verificato.")
-        from newpat.update_handoff import ManualInstallRequired, UpdatePackageError, begin_update
-        with self._update_operation() as lease:
-            offer, downloaded = self._downloaded_update(offer_id)
-            if offer.asset.platform.startswith("darwin-"):
-                return {"status": "manual_install", "path": str(downloaded), "close_required": False}
-            try:
-                started = begin_update(offer, downloaded, self.layout.project_dir,
-                                       before_handoff=lambda: self._recheck_download(offer_id, downloaded))
-            except ManualInstallRequired as exc:
-                return {"status": "manual_install", "command": exc.command,
-                        "reason": exc.reason, "close_required": False}
-            except UpdatePackageError as exc:
-                raise self._revoke_download(offer_id, downloaded) from exc
-            if started:
+        attempt = _InstallAttempt(offer_id, attempt_id)
+        with self._update_operation(install=attempt) as lease:
+            attempt.result = self._install_verified(offer_id)
+            if attempt.result["close_required"]:
                 with self._lock:
-                    self._handoff_pending = (offer_id, lease.pop_all())
-            return {"status": "handoff_started" if started else "not_started", "close_required": bool(started)}
+                    self._handoff_pending = (attempt, lease.pop_all())
+            return attempt.result
 
-    def updates_handoff_status(self, offer_id: str) -> dict:
-        """Permit close only for the exact offer whose worker acknowledged launch."""
+    def _install_verified(self, offer_id):
+        from newpat.update_handoff import ManualInstallRequired, UpdatePackageError, begin_update
+        offer, downloaded = self._downloaded_update(offer_id)
+        if offer.asset.platform.startswith("darwin-"):
+            return {"status": "manual_install", "path": str(downloaded), "close_required": False}
+        try:
+            started = begin_update(offer, downloaded, self.layout.project_dir,
+                                   before_handoff=lambda: self._recheck_download(offer_id, downloaded))
+        except ManualInstallRequired as exc:
+            return {"status": "manual_install", "command": exc.command,
+                    "reason": exc.reason, "close_required": False}
+        except UpdatePackageError as exc:
+            raise self._revoke_download(offer_id, downloaded) from exc
+        return {"status": "handoff_started" if started else "not_started", "close_required": bool(started)}
+
+    def updates_handoff_status(self, offer_id: str, attempt_id: str | None = None) -> dict:
+        """Observe an install without starting a second worker or releasing its lease."""
         with self._lock:
+            if self._update_busy:
+                return {"status": "preparing_install", "close_required": False}
             pending = self._handoff_pending
-            return {"close_required": pending is not None and pending[0] == offer_id}
+            if (pending is not None and pending[0].offer_id == offer_id
+                    and (attempt_id is None or pending[0].attempt_id == attempt_id)):
+                return {"status": "handoff_started", "close_required": True}
+            previous = self._last_install
+            result = {"status": "not_started", "close_required": False}
+            if previous and (previous.offer_id, previous.attempt_id) == (offer_id, attempt_id):
+                if previous.error_code:
+                    result["error_code"] = previous.error_code
+                elif previous.result and previous.result["status"] == "manual_install":
+                    return dict(previous.result)
+            return result
 
     def release_handoff(self):
         """Finish update activity only when this window has actually closed."""

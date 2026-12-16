@@ -415,7 +415,7 @@ class DesktopApplication:
             with self._handoff_lock:
                 if method == "updates.handoff_status":
                     if self._windows_handoff != "ready":
-                        return {"close_required": False}
+                        return {"status": "not_started", "close_required": False}
                     return self.service.call(method, params)
                 if self._windows_handoff is not None:
                     raise DesktopMessageError("handoff_pending", "Chiudi e riapri NewPat prima di riprovare.")

@@ -174,6 +174,8 @@ const strings = {
  "updateStatus.invalid_metadata":["Impossibile verificare i dati dell’aggiornamento. Riprova più tardi.", "The update information could not be verified. Try again later."],
  "updateStatus.verified":["Pacchetto scaricato e verificato.", "Package downloaded and verified."],
  "updateStatus.preparing_install":["Preparazione dell’aggiornamento in corso. NewPat si chiuderà al termine della verifica.", "Preparing the update. NewPat will close when verification is complete."],
+ "updateStatus.install_unknown":["In attesa di conferma. NewPat sta ricontrollando lo stato dell’aggiornamento.", "Waiting for confirmation. NewPat is checking the update status again."],
+ "error.update_not_started":["Installazione non avviata. Puoi riprovare o tornare all’esperimento.", "Installation did not start. Retry or return to your experiment."],
  "updateStatus.handoff_started":["Richiesta di aggiornamento inviata. Chiudi NewPat se la finestra rimane aperta.", "Update requested. Close NewPat if the window stays open."],
  "updateStatus.checking":["Controllo degli aggiornamenti in corso…", "Checking for updates…"],
  "updateStatus.downloading":["Download e verifica del pacchetto in corso…", "Downloading and verifying the package…"],

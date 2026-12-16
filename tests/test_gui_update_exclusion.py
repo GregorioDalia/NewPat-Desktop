@@ -260,6 +260,25 @@ class UpdateExclusionTests(GuiRuntimeFixture):
         job = other.analysis_start(token)
         self.assertEqual(other.jobs.wait(job["id"], 10)["status"], "succeeded")
 
+    def test_recovered_reply_is_bound_to_attempt_and_cannot_replay_or_release_handoff(self):
+        from newpat.update_handoff import ManualInstallRequired
+
+        self.launch.side_effect = ManualInstallRequired("Missing", "test command", reason="missing")
+        first = self.gui.updates_install("a", confirmed=True, attempt_id="first")
+        self.assertEqual(self.gui.updates_handoff_status("a", "first"), first)
+        self.assertEqual(self.gui.updates_handoff_status("a", "second")["status"], "not_started")
+        self.launch.side_effect = None
+        self.launch.return_value = True
+        second = self.gui.updates_install("a", confirmed=True, attempt_id="second")
+        self.assertEqual(self.gui.updates_handoff_status("a", "first")["status"], "not_started")
+        self.assertFalse(self.gui.updates_handoff_status("b", "second")["close_required"])
+        self.assertEqual(self.gui.updates_handoff_status("a", "second"), second)
+        self.assertEqual(self.launch.call_count, 2)
+        with self.assertRaises(ResourceLockBusy), analysis_session():
+            self.fail("An obsolete status check released the pending handoff")
+        self.gui.release_handoff()
+        self.assertFalse(self.gui.updates_handoff_status("a", "second")["close_required"])
+
     def test_busy_runtime_and_declined_update_preserve_the_preview(self):
         with analysis_session():
             self.rejected("update_runtime_busy", "updates.install", offer_id="a", confirmed=True)
