@@ -273,6 +273,8 @@ class JobManager:
         self._finished: OrderedDict[str, None] = OrderedDict()
         self._lock = threading.RLock()
         self._closed = False
+        self._stopping = False
+        self._generation = 0
 
     def list(self, include_logs: bool = True) -> list[dict]:
         if type(include_logs) is not bool:
@@ -302,6 +304,32 @@ class JobManager:
                 self._closed = True
             return active
 
+    def cancel_for_close(self) -> bool:
+        """Cancel the jobs present at confirmation and report whether it is safe to close."""
+        with self._lock:
+            # The native prompt may have been open for a long time. Refresh the
+            # snapshot and stop the queue under the same lock as dispatch.
+            self._generation += 1
+            pending = self.close_if_idle()
+            self._stopping = bool(pending)
+            failure = None
+            for job_id in pending:
+                try:
+                    self.cancel(job_id)
+                except ValidationError as exc:
+                    # A stop worker may fail to start. Still cancel every other job.
+                    failure = exc
+            if failure is not None:
+                raise failure
+            return not self.close_if_idle()
+
+    def submission_generation(self, expected: int | None = None) -> int:
+        """Invalidate in-flight file checks even when the stop completes before they do."""
+        with self._lock:
+            if self._closed or self._stopping or (expected is not None and expected != self._generation):
+                raise DesktopMessageError("session_closed", "NewPat è in chiusura. Analisi non avviata.")
+            return self._generation
+
     def get(self, job_id: str) -> dict:
         return self._get(job_id).snapshot()
 
@@ -319,11 +347,13 @@ class JobManager:
             raise ValidationError("Attività non trovata in questa sessione.")
         return job
 
-    def start(self, prepared: PreparedAnalysis, *, guard: AbstractContextManager | None = None) -> dict:
+    def start(self, prepared: PreparedAnalysis, *, generation: int | None = None,
+              guard: AbstractContextManager | None = None) -> dict:
+        if generation is None:
+            generation = self.submission_generation()
         prepared.assert_inputs_unchanged()
         with (guard if guard is not None else nullcontext()), self._lock:
-            if self._closed:
-                raise DesktopMessageError("session_closed", "NewPat è in chiusura. Analisi non avviata.")
+            self.submission_generation(generation)
             # Keep completed observations bounded; persisted run.json is the archive.
             while len(self._jobs) >= 100 and self._finished:
                 job_id, _ = self._finished.popitem(last=False)
@@ -374,6 +404,7 @@ class JobManager:
         self._finished[job.id] = None
         job.done.set()
         if len(self._finished) == len(self._jobs):
+            self._stopping = False
             # Maintenance can resize or replace the VM between bursts.
             self._preparation_slots = 1
 

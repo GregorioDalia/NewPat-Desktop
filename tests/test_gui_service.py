@@ -805,7 +805,7 @@ class GuiServiceTests(GuiFixture):
         entered, release = threading.Event(), threading.Event()
         jobs = Mock()
 
-        def start(prepared, *, guard):
+        def start(prepared, *, generation, guard):
             entered.set()
             self.assertTrue(release.wait(3))
             return {"id": "first"}

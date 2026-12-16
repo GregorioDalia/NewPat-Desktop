@@ -81,7 +81,8 @@ class JobRecoveryTests(GuiRuntimeFixture):
         self.assertEqual(manager.list(), [])
         app.host.confirm.assert_not_called()
 
-    def test_failed_cancel_at_native_close_keeps_analyses_visible_and_retryable(self):
+    @contextmanager
+    def _active_window(self):
         entered, release = threading.Event(), threading.Event()
 
         class PausedRunner(OfflineRunner):
@@ -92,29 +93,88 @@ class JobRecoveryTests(GuiRuntimeFixture):
 
         manager = JobManager(runner_factory=PausedRunner, reconcile=lambda *_a, **_kw: {"containers": []})
         service = self.service(jobs=manager)
-        host = Mock()
-        host.confirm.return_value = True
-        app = DesktopApplication(host=host, service=service)
+        app = DesktopApplication(host=Mock(), service=service)
         self.addCleanup(app.server.close)
-        def start():
-            return service.analysis_start(service.plan_preview(self.draft())["preview_id"])["id"]
-
-        first = start()
+        first = service.analysis_start(service.plan_preview(self.draft())["preview_id"])
         try:
             self.assertTrue(entered.wait(5))
-            second = start()
+            yield app, first["id"], release
+        finally:
+            release.set()
+            for row in manager.active()["jobs"]:
+                manager.wait(row["id"], 10)
+
+    def test_native_close_covers_jobs_submitted_during_the_prompt_only_after_confirmation(self):
+        for confirmed in (True, False):
+            with self.subTest(confirmed=confirmed), self._active_window() as (app, first, release):
+                manager = app.service.jobs
+                token = app.service.plan_preview(self.draft())["preview_id"]
+                queued = []
+
+                def answer(*_args):
+                    queued.append(app.service.analysis_start(token))
+                    return confirmed
+
+                app.host.confirm.side_effect = answer
+                self.assertFalse(app.on_close())
+                self.assertEqual(queued[0]["status"], "queued")
+                release.set()
+                expected = "interrupted" if confirmed else "succeeded"
+                self.assertEqual(manager.wait(first, 5)["status"], expected)
+                second = manager.wait(queued[0]["id"], 5)
+                self.assertEqual(second["status"], expected)
+                self.assertEqual(second["run_id"] is None, confirmed)
+                self.assertTrue(app.on_close())
+
+    def test_confirmed_stop_invalidates_inflight_preflight_but_allows_a_fresh_submission_after_stop(self):
+        checking, resume = threading.Event(), threading.Event()
+        with self._active_window() as (app, first, release):
+            service, manager = app.service, app.service.jobs
+            tokens = [service.plan_preview(self.draft())["preview_id"] for _ in range(3)]
+            verify = service._verify_calling_source
+
+            def delayed(prepared):
+                checking.set()
+                self.assertTrue(resume.wait(10))
+                verify(prepared)
+
+            app.host.confirm.return_value = True
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with patch.object(service, "_verify_calling_source", side_effect=delayed):
+                    pending = pool.submit(service.analysis_start, tokens[0])
+                    self.assertTrue(checking.wait(5))
+                try:
+                    self.assertFalse(app.on_close())
+                    with self.assertRaises(DesktopMessageError) as during:
+                        service.analysis_start(tokens[1])
+                    self.assertEqual(during.exception.code, "session_closed")
+                    release.set()
+                    self.assertEqual(manager.wait(first, 5)["status"], "interrupted")
+                finally:
+                    resume.set()
+                with self.assertRaises(DesktopMessageError) as late:
+                    pending.result(timeout=5)
+                self.assertEqual(late.exception.code, "session_closed")
+            self.assertEqual([row["id"] for row in manager.list()], [first])
+            fresh = service.analysis_start(tokens[2])
+            self.assertEqual(manager.wait(fresh["id"], 5)["status"], "succeeded")
+            self.assertTrue(app.on_close())
+
+    def test_failed_cancel_at_native_close_keeps_analyses_visible_and_retryable(self):
+        with self._active_window() as (app, first, release):
+            service, manager = app.service, app.service.jobs
+            app.host.confirm.return_value = True
+            second = service.analysis_start(service.plan_preview(self.draft())["preview_id"])["id"]
             with patch.object(threading.Thread, "start", side_effect=RuntimeError("thread unavailable")):
                 self.assertFalse(app.on_close())
-            self.assertIn("riprova", host.notify.call_args.args[1])
+            self.assertIn("riprova", app.host.notify.call_args.args[1])
             self.assertFalse(manager.get(first)["cancel_requested"])
             self.assertEqual(manager.get(second)["status"], "interrupted")
             self.assertFalse(app.on_close())
             self.assertTrue(manager.get(first)["cancel_requested"])
-        finally:
             release.set()
-            result = manager.wait(first, 5)
-        self.assertEqual(result["status"], "interrupted")
-        self.assertTrue(app.on_close())
+            self.assertEqual(manager.wait(first, 5)["status"], "interrupted")
+            self.assertTrue(app.on_close())
 
     def test_unavailable_inventory_preserves_status_and_blocks_unverified_results(self):
         for status, error in (("succeeded", None),

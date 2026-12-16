@@ -370,13 +370,14 @@ class GuiService:
             yield
 
     def analysis_start(self, preview_id: str) -> dict:
+        generation = self.jobs.submission_generation()
         with self._lock:
             prepared = self._plans.pop(preview_id, None)
         if prepared is None:
             raise DesktopMessageError("preview_expired", "Il riepilogo non è più disponibile. Verificare di nuovo l’esperimento.")
         self._check_storage(prepared)
         self._verify_calling_source(prepared)
-        return self.jobs.start(prepared, guard=self._storage_guard(prepared))
+        return self.jobs.start(prepared, generation=generation, guard=self._storage_guard(prepared))
 
     def _derived_name(self, base, module=None):
         italian, english = {None: ("nuova analisi", "new analysis"), "contamination": ("contaminazione", "contamination"),

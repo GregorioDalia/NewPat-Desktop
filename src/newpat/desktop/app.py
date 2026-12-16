@@ -418,29 +418,24 @@ class DesktopApplication:
         return accepted
 
     def _can_close(self):
-        pending = self.service.jobs.close_if_idle()
-        if not pending:
+        if not self.service.jobs.close_if_idle():
             return True
         english = self._english()
         question = (f"Stop the analyses before closing {PRODUCT_NAME}?" if english else
                     f"Vuoi interrompere le analisi prima di chiudere {PRODUCT_NAME}?")
         if not self.host.confirm("Analysis in progress" if english else "Analisi in corso", question):
             return False
-        failed = False
-        for job_id in pending:
-            try:
-                self.service.call("jobs.cancel", {"job_id": job_id})
-            except ValidationError:
-                # A stop worker may fail to start. An exception escaping this
-                # native callback can force the window to close anyway.
-                failed = True
-        if failed:
+        try:
+            ready = self.service.jobs.cancel_for_close()
+        except ValidationError:
+            # An exception escaping this native callback can force the window
+            # to close even when a stop worker failed to start.
             self.host.notify(
                 "Stop request failed" if english else "Interruzione non riuscita",
                 "Some analyses may still be running. Check Activity and try stopping them again." if english else
                 "Alcune analisi potrebbero essere ancora in corso. Controlla Attività e riprova a interromperle.")
             return False
-        if self.service.jobs.close_if_idle():
+        if not ready:
             message = (f"Wait for the analyses to stop in Activity, then close {PRODUCT_NAME}." if english else
                        f"Attendi la conclusione dell’interruzione nella schermata Attività, poi chiudi {PRODUCT_NAME}.")
             self.host.notify("Stop requested" if english else "Interruzione richiesta", message)

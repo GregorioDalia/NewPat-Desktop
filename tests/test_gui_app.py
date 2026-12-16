@@ -252,16 +252,16 @@ def test_native_dialogs_follow_the_saved_language_without_changing_user_files(ap
     assert app.host.save_file.call_args_list[0].args[1] == "original.tsv"
     assert app.host.save_file.call_args_list[1].args[2][0]["name"] == ("ZIP archive" if language == "en" else "Archivio ZIP")
     app.service.jobs.close_if_idle.return_value = ("one",)
-    app.service.call = Mock()
+    app.service.jobs.cancel_for_close = Mock(return_value=False)
     app.host.confirm = Mock(return_value=False)
     assert not app.on_close()
     assert app.host.confirm.call_args.args[0] == close
-    app.service.call.assert_not_called()
+    app.service.jobs.cancel_for_close.assert_not_called()
     app.host.confirm.return_value = True
     app.host.notify = Mock()
     assert not app.on_close()
     assert pending in app.host.notify.call_args.args[1]
-    app.service.call.assert_called_once_with("jobs.cancel", {"job_id": "one"})
+    app.service.jobs.cancel_for_close.assert_called_once_with()
 
 
 def test_native_close_stays_available_if_preferences_are_damaged(app):
