@@ -322,13 +322,15 @@ class ReferenceCatalog:
         required = list(reference_files(path))
         if any(not re.fullmatch(r"[a-f0-9]{64}", str(hashes.get(p.name, ""))) for p in required):
             return result
+        if hashes[Path(result["index"]).name] != result["index_sha256"]:
+            return result
         result["fasta_sha256"] = hashes[path.name]
         if path.suffix.lower() in _COMPRESSED:
             result["gzi_sha256"] = hashes[path.name + ".gzi"]
         try:
             if self._stamps(path) == stamps:
                 expected = hashes if exact else {**hashes, path.name: preview}
-                if exact and not validated:
+                if exact and validated is not True:
                     # Catalogs created before full line verification must also check their indexes.
                     fasta_hash = verify_layout(path, Path(result["index"]), path.suffix.lower() in _COMPRESSED,
                                                 self.language)
@@ -471,10 +473,11 @@ class ReferenceCatalog:
                             return existing
                 elif (old["fasta"] == entry["fasta"] and old["stamps"] == entry["stamps"]
                       and old.get("content_sha256") == entry["content_sha256"]):
-                    if old.get("validated_layout"):
+                    if old.get("validated_layout") is True:
                         existing = self._public(old)
-                        check_source()
-                        return existing
+                        if existing["available"]:
+                            check_source()
+                            return existing
                     entry["id"] = old["id"]
                     break
 

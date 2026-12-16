@@ -14,6 +14,7 @@ from newpat.errors import InputValidationError, ValidationError
 from newpat.experiments.analysis_plan import build_analysis_plan, family_review_steps
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.tracking import input_stat_snapshot
+from newpat.experiments.workflow_inputs import ReviewedReference
 from newpat.desktop.calling_review import draft_digest
 from newpat.desktop.igv import LocalIGV
 from newpat.desktop.marker_panels import check_marker_selection, marker_digest
@@ -301,6 +302,7 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
     draft.pop("reference_genome", None)
     draft.pop("detected_panel_assembly", None)
     reference_id = draft.pop("reference_id", None)
+    reviewed = None
     if reference_id is not None:
         if not inputs["samples"] or reference_catalog is None:
             raise ValidationError("Select a local reference for the BAM samples." if language == "en"
@@ -314,6 +316,9 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
         draft["reference_genome"] = {key: entry[key] for key in
                                      ("id", "build", "label", "fasta", "index", "naming", "index_sha256", "fasta_sha256",
                                       "gzi_sha256") if key in entry}
+        # Only the catalog's exact resolution can vouch for a registered layout.
+        reviewed = ReviewedReference(inputs["reference"], entry["fasta_sha256"],
+                                     entry["index_sha256"], entry.get("gzi_sha256"))
     resource_labels = {
         "panel": ("Pannello", "Panel"), "popfreq": ("Frequenze", "Frequencies"),
         "contamination_panel": ("Pannello contaminazione", "Contamination panel"),
@@ -370,13 +375,16 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
     if "locus_reviews" in draft:
         inputs["locus_reviews"] = form.object(draft["locus_reviews"], "Loci")
     plan, mounts, files, mapping, analyses = build_analysis_plan(
-        layout=layout, caller=caller, analyses=[], language=language, **inputs)
+        layout=layout, caller=caller, analyses=[], language=language, verified_reference=reviewed, **inputs)
     if inputs["samples"] and inputs["reference"] and not reference_id:
         fasta = inputs["reference"]
         fai = Path(str(fasta) + ".fai")
         gzi = Path(str(fasta) + ".gzi") if fasta.suffix.lower() in (".gz", ".bgz", ".bgzf") else None
-        draft["reference_genome"] = {"fasta": str(fasta), "index": str(fai), "build": "custom",
-                                     **reference_identity(mounts.fasta_sha256, fai, gzi)}
+        hashes = reference_identity(mounts.fasta_sha256, fai, gzi)
+        draft["reference_genome"] = {"fasta": str(fasta), "index": str(fai), "build": "custom", **hashes}
+        reviewed = ReviewedReference(fasta, **hashes)
+    if reviewed is not None:
+        inputs["reviewed_reference"] = reviewed
     reference = draft.get("reference_genome")
     if reference and (panel_build or reference["build"] in ("grch37", "grch38")):
         _check_named_reference(reference, inputs, caller, language, panel_build)

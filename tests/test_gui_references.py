@@ -8,7 +8,7 @@ import struct
 import shutil
 import subprocess
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import zipfile
 
 import pytest
@@ -571,3 +571,40 @@ def test_reference_cache_refuses_output_when_disk_budget_is_too_small(tmp_path, 
         catalog.register("custom", source)
     assert source.is_file() and not catalog.path.exists()
     assert not list((catalog.path.parent / "reference-genomes" / "imported").iterdir())
+
+
+def test_resolve_checks_legacy_layout_and_rejects_conflicting_index_digests(tmp_path, catalog):
+    path = fasta(tmp_path)
+    entry = catalog.register("custom", path)
+    doc = json.loads(catalog.path.read_bytes())
+    stored, = doc["entries"]
+    del stored["validated_layout"]
+    catalog.path.write_text(json.dumps(doc), encoding="utf-8")
+    with patch.object(references, "verify_layout", wraps=references.verify_layout) as check:
+        assert catalog.resolve(entry["id"]) == entry
+        check.assert_called_once()
+    stored["validated_layout"] = True
+    stored["index_sha256"] = "0" * 64
+    catalog.path.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(ValidationError, match="missing or changed"):
+        catalog.resolve(entry["id"])
+    assert catalog.register("custom", path) == entry
+    assert catalog.resolve(entry["id"]) == entry
+
+
+@pytest.mark.parametrize("sep", [b"\n", b"\r\n"])
+def test_regular_fasta_rows_check_separator_positions_and_every_byte(sep):
+    from newpat_scientific.reference_index import _regular_rows
+
+    row = b"ACGT" + sep
+    rows = row * 3
+    assert _regular_rows(rows, 4, sep, 3)
+    assert not _regular_rows(rows[:-1], 4, sep, 3)
+    for pos in range(len(row)):
+        offset = len(row) + pos
+        for value in range(256):
+            data = rows[:offset] + bytes([value]) + rows[offset + 1:]
+            expected = (33 <= value <= 126 and value != ord(">")) if pos < 4 else value == row[pos]
+            assert _regular_rows(data, 4, sep, 3) == expected
+    # A misplaced separator must fail even when the sequence of non-symbol bytes is identical.
+    assert not _regular_rows(row + b"ACG" + sep + b"T" + row, 4, sep, 3)

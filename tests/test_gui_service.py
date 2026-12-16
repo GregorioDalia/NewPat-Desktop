@@ -406,6 +406,76 @@ class GuiPlanTests(GuiFixture):
         self.assertNotIn("dnp_cpi", ids)
         self.assertFalse(self.layout.runs_dir.exists(), "preview must not create a run")
 
+    def test_registered_reference_uses_one_complete_read_per_preview_and_rechecks_at_launch(self):
+        from newpat.desktop import references
+        from newpat.experiments.workflows import Workflows
+
+        catalog = self.service().reference_catalog("it")
+        entry = catalog.register("custom", self.reference)
+        draft = dict(self.draft(), reference_id=entry["id"])
+        # A stale label or digest in a reopened draft is never evidence.
+        draft["reference_genome"] = {"fasta_sha256": "0" * 64}
+        with (patch.object(references, "_file_sha256", wraps=references._file_sha256) as digest,
+              patch.object(references, "verify_layout", side_effect=AssertionError("layout already checked")),
+              patch("newpat.experiments.workflow_inputs.verify_layout", side_effect=AssertionError("double scan"))):
+            for _ in range(2):
+                prepared = prepare_analysis(draft, self.layout, reference_catalog=catalog)
+                self.assertEqual(prepared.preview["reference_genome"]["fasta_sha256"], entry["fasta_sha256"])
+                reads = [call for call in digest.call_args_list if call.args[0] == self.reference]
+                self.assertEqual(len(reads), 1)
+                self.assertFalse(reads[0].kwargs.get("preview"))
+                digest.reset_mock()
+            runner = DockerComposeRunner(self.layout, dry_run=True, transport=DockerTransport(dry_run=True))
+            run = Workflows(self.layout, runner).analyze(caller="dnp", analyses=[], **deepcopy(prepared.inputs))
+            plan = json.loads((run / "work/engine-plan.json").read_bytes())
+            self.assertEqual(plan["steps"], prepared.preview["steps"])
+            self.assertNotIn("reviewed_reference", prepared.draft)
+
+    def test_launch_rejects_replaced_reference_or_indexes_even_with_unchanged_metadata(self):
+        from newpat.errors import InputValidationError
+        from newpat.experiments.workflows import Workflows
+        from reference_fixtures import bgzf_block
+
+        for registered in (False, True):
+            for suffix in ("", ".fai", ".gzi"):
+                with self.subTest(registered=registered, suffix=suffix):
+                    ref = self.root / "test.fa.gz"
+                    ref.write_bytes(bgzf_block(b">chr1\nACGT\n") + bgzf_block(b""))
+                    Path(str(ref) + ".fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
+                    Path(str(ref) + ".gzi").write_bytes(bytes(8))
+                    draft = dict(self.draft(), reference=str(ref))
+                    catalog = self.service().reference_catalog("it")
+                    if registered:
+                        draft["reference_id"] = catalog.register("custom", ref)["id"]
+                    prepared = prepare_analysis(draft, self.layout, reference_catalog=catalog)
+                    target = Path(str(ref) + suffix)
+                    raw = target.read_bytes()
+                    target.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+                    runner = Mock()
+                    with (patch("newpat.experiments.workflow_inputs.input_stat_snapshot", return_value={}),
+                          self.assertRaises(InputValidationError) as raised):
+                        Workflows(self.layout, runner).analyze(caller="dnp", analyses=[], **prepared.inputs)
+                    self.assertEqual(raised.exception.filename, target.name)
+                    self.assertEqual(raised.exception.code, "input_changed")
+                    runner.record_run.assert_not_called()
+                    runner.run.assert_not_called()
+
+    def test_unregistered_layout_cannot_be_authorized_by_draft_or_another_path(self):
+        from newpat.experiments.workflows import Workflows
+
+        draft = self.draft()
+        prepared = prepare_analysis(draft, self.layout)
+        draft["reference_genome"] = prepared.preview["reference_genome"]
+        other = self.root / "other.fa"
+        other.write_bytes(self.reference.read_bytes())
+        Path(str(other) + ".fai").write_bytes(Path(str(self.reference) + ".fai").read_bytes())
+        with self.assertRaisesRegex(ValidationError, "other.fa"):
+            Workflows(self.layout, Mock()).analyze(caller="dnp", analyses=[],
+                                                   **{**prepared.inputs, "reference": other})
+        Path(str(self.reference) + ".fai").write_bytes(b"chr1\t4\t5\t4\t5\n")
+        with self.assertRaisesRegex(ValidationError, "indexes do not match"):
+            prepare_analysis(draft, self.layout, language="en")
+
     def test_named_reference_is_bound_to_the_reviewed_fasta_and_reopened_in_igv(self):
         from newpat.desktop.results import ResultsStore
         from test_gui_igv import _bam

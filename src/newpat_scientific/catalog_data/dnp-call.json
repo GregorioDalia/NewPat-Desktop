@@ -859,8 +859,8 @@
       "applies_to": "dnp-call",
       "origin": "NEWPAT",
       "description": {
-        "it": "Il FASTA richiede l’indice .fai; i riferimenti compressi con estensione riconosciuta richiedono anche .gzi. La GUI verifica gli indici dei riferimenti BGZF e genera quelli mancanti o non validi nella cache privata. Per ogni tag M5 presente nell’allineamento, il caller controlla la sequenza del FASTA locale tramite MD5. Le intere finestre devono rientrare nel contig secondo il file .fai. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA.",
-        "en": "The FASTA requires a .fai index; references with a recognized compressed extension also require .gzi. The desktop verifies BGZF indexes and rebuilds any missing or invalid pair in its private cache. For every M5 tag present in an alignment, the caller checks the MD5 of the corresponding local FASTA sequence. Each complete window must fit within its contig in the .fai file. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA."
+        "it": "Il FASTA richiede l’indice .fai; i riferimenti compressi con estensione riconosciuta richiedono anche .gzi. La GUI verifica gli indici dei riferimenti BGZF e genera quelli mancanti o non validi nella cache privata. Per ogni tag M5 presente nell’allineamento, il caller controlla la sequenza del FASTA locale tramite MD5. Le intere finestre devono rientrare nel contig secondo il file .fai. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA. Per le anteprime dei riferimenti registrati e all’avvio, il desktop riutilizza la verifica della struttura solo dopo aver confrontato le impronte SHA-256 complete del FASTA e di ciascun indice. Il motore esegue un controllo indipendente.",
+        "en": "The FASTA requires a .fai index; references with a recognized compressed extension also require .gzi. The desktop verifies BGZF indexes and rebuilds any missing or invalid pair in its private cache. For every M5 tag present in an alignment, the caller checks the MD5 of the corresponding local FASTA sequence. Each complete window must fit within its contig in the .fai file. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA. When previewing a registered reference or starting an analysis, the desktop reuses the layout check only after matching full SHA-256 digests of the FASTA and every index. The engine verifies the layout independently."
       },
       "evidence": {
         "path": "src/newpat_scientific/dnp.py",
@@ -884,7 +884,7 @@
               194,
               212
             ],
-            "sha256": "febedfa851f80166efc0e52ac28e5ea4c13f474de9c1dea78be035bde43d9f40"
+            "sha256": "5160120615ea8ad4e5b425e838600ad12ddc30621505688fb45d4005eb03827a"
           },
           {
             "path": "src/newpat/desktop/references.py",
@@ -892,14 +892,38 @@
               215,
               231
             ],
-            "sha256": "febedfa851f80166efc0e52ac28e5ea4c13f474de9c1dea78be035bde43d9f40"
+            "sha256": "5160120615ea8ad4e5b425e838600ad12ddc30621505688fb45d4005eb03827a"
           },
           {
             "path": "src/newpat_scientific/reference_index.py",
-            "sha256": "44ae36c81bb5f97f4795cb768b77ed3286d1f099f79d8b6aeeae48c344102371",
+            "sha256": "c65715ea25fd587406e05a925d909b25212d4c0fdfb0dc1580ff2bb59a8caf20",
             "source_lines": [
               1,
-              168
+              179
+            ]
+          },
+          {
+            "path": "src/newpat/desktop/references.py",
+            "sha256": "5160120615ea8ad4e5b425e838600ad12ddc30621505688fb45d4005eb03827a",
+            "source_lines": [
+              310,
+              358
+            ]
+          },
+          {
+            "path": "src/newpat/experiments/workflow_inputs.py",
+            "sha256": "eed349b26f467030e9950635bece9f2ca61ad1d1ba2f5e63ea3b88cb345bae19",
+            "source_lines": [
+              39,
+              92
+            ]
+          },
+          {
+            "path": "src/newpat/experiments/workflows.py",
+            "sha256": "5b19005ab45d1f491d686b502fcc6e983b836d4fdc8404f9e929e10b0c851177",
+            "source_lines": [
+              684,
+              691
             ]
           }
         ]
@@ -940,15 +964,15 @@
               114,
               136
             ],
-            "sha256": "4afd1f125d3a6cc9d836152ff6ab67a1e431d732d212769d9774ca0912b78e0e"
+            "sha256": "5b19005ab45d1f491d686b502fcc6e983b836d4fdc8404f9e929e10b0c851177"
           },
           {
             "path": "src/newpat/experiments/workflow_inputs.py",
             "source_lines": [
-              15,
-              94
+              18,
+              137
             ],
-            "sha256": "43fda47cbf2edc41570c7e01f22759df8b4c993cc265a6a6dbe367498970729e"
+            "sha256": "eed349b26f467030e9950635bece9f2ca61ad1d1ba2f5e63ea3b88cb345bae19"
           },
           {
             "path": "src/newpat_scientific/files.py",
@@ -1015,15 +1039,15 @@
           114,
           164
         ],
-        "sha256": "4afd1f125d3a6cc9d836152ff6ab67a1e431d732d212769d9774ca0912b78e0e",
+        "sha256": "5b19005ab45d1f491d686b502fcc6e983b836d4fdc8404f9e929e10b0c851177",
         "dependencies": [
           {
             "path": "src/newpat/experiments/workflow_inputs.py",
             "source_lines": [
-              52,
-              57
+              95,
+              100
             ],
-            "sha256": "43fda47cbf2edc41570c7e01f22759df8b4c993cc265a6a6dbe367498970729e"
+            "sha256": "eed349b26f467030e9950635bece9f2ca61ad1d1ba2f5e63ea3b88cb345bae19"
           }
         ]
       }

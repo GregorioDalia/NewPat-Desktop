@@ -8,7 +8,9 @@ import re
 
 from newpat.errors import ValidationError
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
-from newpat.experiments.workflow_inputs import bind_alignment, bind_reference, sample_presentation, select_cpi_cutoffs
+from newpat.experiments.workflow_inputs import (
+    ReviewedReference, bind_alignment, bind_reference, sample_presentation, select_cpi_cutoffs,
+)
 from newpat_scientific.chromosomes import chromosome_region
 from newpat_scientific.errors import LocalizedValidationError
 from newpat.validation.files import FileIdentities, require_file, require_snp_pileup
@@ -300,14 +302,15 @@ class _PlanInputs:
         return {"id": "fetal_sex", "workflow": "fetal-sex", "inputs": roles, "parameters": parameters}
 
 
-def _caller_steps(inputs, branches, caller, bam_ids, pileup_ids, reference):
+def _caller_steps(inputs, branches, caller, bam_ids, pileup_ids, reference, verified_reference):
     """Allocate producer IDs before any family looks up a sample."""
     steps, panels = [], {"DNP": None, "SNP": None}
     language = inputs.language
     references = inputs.references
     reference_target = None
     if bam_ids:
-        reference_target, reference_inputs = bind_reference(inputs.mounts, Path(reference), language=inputs.language)
+        reference_target, reference_inputs = bind_reference(
+            inputs.mounts, Path(reference), language=language, verified=verified_reference)
         inputs.files.extend(reference_inputs)
     if caller in {"dnp", "both"}:
         if branches["DNP"].panel is None:
@@ -541,7 +544,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
                         dnp_cpi_cutoffs=None, snp_cpi_cutoffs=None,
                         dnp_cpin_panel=None, snp_cpin_panel=None, fetal_sex=None, fetal_table_selection=None,
                         fetal_panels=None, locus_reviews=None,
-                        language="it"):
+                        verified_reference: ReviewedReference | None = None, language="it"):
     """Prepare a plan and its read-only inputs without creating an experiment."""
     branches = {
         "DNP": _Branch("DNP", dnp_panel, dnp_popfreq, dnp_contamination_panel, dnp_cpi_cutoffs, dnp_cpin_panel),
@@ -561,7 +564,8 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
     if maternal_bam is not None and maternal_bam not in bam_ids:
         raise ValidationError(f"Il campione materno {maternal_bam} deve essere uno dei BAM selezionati.")
     pileup_ids = inputs.add_samples(pileups, "snp-pileup")
-    steps, panels, reference_target = _caller_steps(inputs, branches, caller, bam_ids, pileup_ids, reference)
+    steps, panels, reference_target = _caller_steps(
+        inputs, branches, caller, bam_ids, pileup_ids, reference, verified_reference)
     for marker, rows in tables.items():
         if selected.get(marker) and rows:
             inputs.add_samples(rows, f"{marker.lower()}-table", branch=marker,

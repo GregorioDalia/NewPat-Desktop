@@ -1,9 +1,12 @@
 """Input selection, read-only aliases and presentation shared by workflow entry points."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+import hashlib
 from pathlib import Path, PurePosixPath
 
-from newpat.errors import ValidationError
+from newpat.errors import InputValidationError, ValidationError
+from newpat.experiments.tracking import input_stat_snapshot
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
 from newpat.validation.files import FileIdentities, require_file, require_sidecar
 from newpat_scientific.cpi import validate_cutoff_label
@@ -32,7 +35,41 @@ def bind_alignment(mounts: InputMounts, bam: Path, target: PurePosixPath) -> lis
     return inputs
 
 
-def bind_reference(mounts: InputMounts, reference: Path, *, language="it") -> tuple[PurePosixPath, list[Path]]:
+@dataclass(frozen=True)
+class ReviewedReference:
+    """Identity of the exact FASTA and indexes whose layout the desktop checked."""
+    fasta: Path
+    fasta_sha256: str
+    index_sha256: str
+    gzi_sha256: str | None = None
+
+    def recheck(self) -> None:
+        """At launch, prove that all bytes still match the reviewed layout."""
+        files = [(self.fasta, self.fasta_sha256), (Path(str(self.fasta) + ".fai"), self.index_sha256)]
+        if self.gzi_sha256 is not None:
+            files.append((Path(str(self.fasta) + ".gzi"), self.gzi_sha256))
+        try:
+            before = {}
+            for path, _ in files:
+                before[path] = input_stat_snapshot(path.stat())
+            for path, expected in files:
+                with path.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                        raise _changed_reference(path)
+            for path, _ in files:
+                if input_stat_snapshot(path.stat()) != before[path]:
+                    raise _changed_reference(path)
+        except OSError as exc:
+            raise _changed_reference(path) from exc
+
+
+def _changed_reference(path: Path) -> InputValidationError:
+    return InputValidationError("input_changed", f"Il file {path.name} è cambiato. Controllalo prima di riprovare.",
+                                filename=path.name)
+
+
+def bind_reference(mounts: InputMounts, reference: Path, *, language="it",
+                   verified: ReviewedReference | None = None) -> tuple[PurePosixPath, list[Path]]:
     reference = require_file(reference, "FASTA")
     index = require_sidecar(reference, ".fai", "Indice FASTA")
     compressed = reference.suffix.lower() in {".gz", ".bgz", ".bgzf"}
@@ -45,7 +82,13 @@ def bind_reference(mounts: InputMounts, reference: Path, *, language="it") -> tu
         gzi = require_sidecar(reference, ".gzi", "Indice FASTA BGZF")
         mounts.bind_file(gzi, target=PurePosixPath(str(target) + ".gzi"))
         inputs.append(gzi)
-    mounts.fasta_sha256 = verify_layout(reference, index, compressed, language, gzi)
+    if verified is None:
+        mounts.fasta_sha256 = verify_layout(reference, index, compressed, language, gzi)
+    else:
+        # The catalog has just checked the full hashes, or launch has rechecked them.
+        if verified.fasta != reference or compressed != (verified.gzi_sha256 is not None):
+            raise _changed_reference(reference)
+        mounts.fasta_sha256 = verified.fasta_sha256
     return target, inputs
 
 

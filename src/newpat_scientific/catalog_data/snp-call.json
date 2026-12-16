@@ -634,8 +634,8 @@
       "applies_to": "bam",
       "origin": "newpat_engine",
       "description": {
-        "it": "Il riferimento FASTA richiede .fai e, se compresso con BGZF, .gzi. La GUI ricostruisce FAI/GZI mancanti o non validi di un BGZF nella cache privata. Il primo caller indicizza l’intero allineamento nello spazio privato dell’esperimento, con BAI o CSI per BAM e CRAI per CRAM. Gli altri passaggi riusano lo stesso indice. Per ogni tag M5 presente, il caller controlla la sequenza del FASTA locale tramite MD5. Tutte le finestre devono rientrare nel riferimento. I contig condivisi devono avere uguali nomi e lunghezze e tutti i contig CRAM devono essere presenti nel FASTA locale, passato esplicitamente a samtools anche per la selezione dei target. Il visualizzatore crea un indice CRAI privato dal CRAM corrente e lo riusa nella stessa sessione finché il file e l’indice corrispondono alle identità registrate. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA.",
-        "en": "The FASTA reference requires .fai and, for BGZF compression, .gzi. The desktop rebuilds missing or invalid BGZF FAI/GZI indexes in its private cache. The first caller indexes the entire alignment in experiment scratch using BAI or CSI for BAM and CRAI for CRAM. Other steps reuse the same index. For every M5 tag present, the caller checks the MD5 of the corresponding local FASTA sequence. All windows must fit the reference. Shared contigs must match in name and length and every CRAM contig must exist in the local FASTA, explicitly passed to samtools during target selection. The viewer builds a private CRAI from the current CRAM and reuses it in the same session while the file and index match their recorded identities. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA."
+        "it": "Il riferimento FASTA richiede .fai e, se compresso con BGZF, .gzi. La GUI ricostruisce FAI/GZI mancanti o non validi di un BGZF nella cache privata. Il primo caller indicizza l’intero allineamento nello spazio privato dell’esperimento, con BAI o CSI per BAM e CRAI per CRAM. Gli altri passaggi riusano lo stesso indice. Per ogni tag M5 presente, il caller controlla la sequenza del FASTA locale tramite MD5. Tutte le finestre devono rientrare nel riferimento. I contig condivisi devono avere uguali nomi e lunghezze e tutti i contig CRAM devono essere presenti nel FASTA locale, passato esplicitamente a samtools anche per la selezione dei target. Il visualizzatore crea un indice CRAI privato dal CRAM corrente e lo riusa nella stessa sessione finché il file e l’indice corrispondono alle identità registrate. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA. Per le anteprime dei riferimenti registrati e all’avvio, il desktop riutilizza la verifica della struttura solo dopo aver confrontato le impronte SHA-256 complete del FASTA e di ciascun indice. Il motore esegue un controllo indipendente.",
+        "en": "The FASTA reference requires .fai and, for BGZF compression, .gzi. The desktop rebuilds missing or invalid BGZF FAI/GZI indexes in its private cache. The first caller indexes the entire alignment in experiment scratch using BAI or CSI for BAM and CRAI for CRAM. Other steps reuse the same index. For every M5 tag present, the caller checks the MD5 of the corresponding local FASTA sequence. All windows must fit the reference. Shared contigs must match in name and length and every CRAM contig must exist in the local FASTA, explicitly passed to samtools during target selection. The viewer builds a private CRAI from the current CRAM and reuses it in the same session while the file and index match their recorded identities. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA. When previewing a registered reference or starting an analysis, the desktop reuses the layout check only after matching full SHA-256 digests of the FASTA and every index. The engine verifies the layout independently."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
@@ -699,7 +699,7 @@
               194,
               212
             ],
-            "sha256": "febedfa851f80166efc0e52ac28e5ea4c13f474de9c1dea78be035bde43d9f40"
+            "sha256": "5160120615ea8ad4e5b425e838600ad12ddc30621505688fb45d4005eb03827a"
           },
           {
             "path": "src/newpat/desktop/references.py",
@@ -707,14 +707,38 @@
               215,
               231
             ],
-            "sha256": "febedfa851f80166efc0e52ac28e5ea4c13f474de9c1dea78be035bde43d9f40"
+            "sha256": "5160120615ea8ad4e5b425e838600ad12ddc30621505688fb45d4005eb03827a"
           },
           {
             "path": "src/newpat_scientific/reference_index.py",
-            "sha256": "44ae36c81bb5f97f4795cb768b77ed3286d1f099f79d8b6aeeae48c344102371",
+            "sha256": "c65715ea25fd587406e05a925d909b25212d4c0fdfb0dc1580ff2bb59a8caf20",
             "source_lines": [
               1,
-              168
+              179
+            ]
+          },
+          {
+            "path": "src/newpat/desktop/references.py",
+            "sha256": "5160120615ea8ad4e5b425e838600ad12ddc30621505688fb45d4005eb03827a",
+            "source_lines": [
+              310,
+              358
+            ]
+          },
+          {
+            "path": "src/newpat/experiments/workflow_inputs.py",
+            "sha256": "eed349b26f467030e9950635bece9f2ca61ad1d1ba2f5e63ea3b88cb345bae19",
+            "source_lines": [
+              39,
+              92
+            ]
+          },
+          {
+            "path": "src/newpat/experiments/workflows.py",
+            "sha256": "5b19005ab45d1f491d686b502fcc6e983b836d4fdc8404f9e929e10b0c851177",
+            "source_lines": [
+              684,
+              691
             ]
           }
         ]

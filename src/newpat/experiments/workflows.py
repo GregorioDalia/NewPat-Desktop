@@ -13,7 +13,7 @@ from newpat.errors import ValidationError
 from newpat.experiments.analysis_plan import bind_fetal_sex_tables, build_analysis_plan, fetal_sex_metadata
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
 from newpat.experiments.workflow_inputs import (
-    bind_alignment, bind_reference, sample_presentation, select_bams, select_cpi_cutoffs,
+    ReviewedReference, bind_alignment, bind_reference, sample_presentation, select_bams, select_cpi_cutoffs,
 )
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.paths import ProjectLayout
@@ -682,10 +682,13 @@ class Workflows:
         return run_dir
 
     def analyze(self, *, caller: str, analyses: list[str], run_name: str | None = None,
-                review_draft_sha256: str | None = None, **inputs) -> Path:
+                review_draft_sha256: str | None = None,
+                reviewed_reference: ReviewedReference | None = None, **inputs) -> Path:
         """Run callers and their selected downstream analyses in one experiment."""
+        if reviewed_reference is not None:
+            reviewed_reference.recheck()
         plan, mounts, input_files, mapping, branch_analyses = build_analysis_plan(
-            layout=self.layout, caller=caller, analyses=analyses, **inputs)
+            layout=self.layout, caller=caller, analyses=analyses, verified_reference=reviewed_reference, **inputs)
         plan = self._validate_plan(plan)["plan"]
         sex_tables = [item for item in mapping if "fetal_sex_role" in item]
         fetal_metadata = fetal_sex_metadata(sex_tables) if sex_tables else None

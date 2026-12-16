@@ -7,7 +7,6 @@ import hashlib
 import io
 import os
 from pathlib import Path
-import re
 import struct
 import zlib
 
@@ -80,13 +79,26 @@ def _verify_gzi(source, gzi, error):
             raise ValidationError(error)
 
 
+# FAI describes byte geometry. Accept all printable, non-space ASCII bytes
+# except the header marker. Alphabet restrictions belong to the consumers.
+_SYMBOLS = bytes(c for c in range(33, 127) if c != ord(">"))
+
+
+def _regular_rows(data, bases, sep, count):
+    """Require each separator at its FAI offset and no other non-symbol bytes."""
+    width = bases + len(sep)
+    if len(data) != count * width:
+        return False
+    if data[bases::width] != sep[:1] * count:
+        return False
+    if len(sep) == 2 and data[bases + 1::width] != b"\n" * count:
+        return False
+    return data.translate(None, _SYMBOLS) == sep * count
+
+
 def _verify_indexed_rows(sequences, index, error):
     """Read regular lines in batches, so a human genome needs no Python loop per line."""
     chunk = 1024 * 1024
-    # FAI describes byte geometry. Leave scientific alphabet and IGV locus
-    # restrictions to their respective consumers; a SAM contig may include "|".
-    symbols = rb"[!-=?-~]"
-    symbol_run = re.compile(symbols + b"+")
     names = set()
     position = 0
 
@@ -94,7 +106,7 @@ def _verify_indexed_rows(sequences, index, error):
         while count:
             length = min(chunk, count)
             data = sequences.read(length)
-            if len(data) != length or not symbol_run.fullmatch(data):
+            if len(data) != length or data.translate(None, _SYMBOLS):
                 raise ValidationError(error)
             count -= length
 
@@ -123,11 +135,10 @@ def _verify_indexed_rows(sequences, index, error):
                 raise ValidationError(error)
             sep = b"\r\n" if width - bases == 2 else b"\n"
             if width <= chunk:
-                lines = re.compile(b"(?:" + symbols + b"{%d}" % bases + sep + b")+")
                 while complete:
                     count = min(complete, chunk // width)
                     data = sequences.read(count * width)
-                    if len(data) != count * width or not lines.fullmatch(data):
+                    if not _regular_rows(data, bases, sep, count):
                         raise ValidationError(error)
                     complete -= count
             else:
