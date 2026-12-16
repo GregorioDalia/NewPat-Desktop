@@ -116,6 +116,66 @@ class JobRecoveryTests(GuiRuntimeFixture):
         self.assertEqual(result["status"], "interrupted")
         self.assertTrue(app.on_close())
 
+    def test_unavailable_inventory_preserves_status_and_blocks_unverified_results(self):
+        for status, error in (("succeeded", None),
+                              ("failed", RuntimeExecutionError("runtime failed", code="runtime_unavailable")),
+                              ("interrupted", KeyboardInterrupt("cancelled"))):
+            with self.subTest(status=status):
+                self._unavailable_inventory(status, error)
+
+    def _unavailable_inventory(self, status, error):
+        inventory = None
+
+        class UnreadableOutput(OfflineRunner):
+            def _run_command(self, command, **kwargs):
+                nonlocal inventory
+                super()._run_command(command, **kwargs)
+                inventory = self.last_run_dir / "output" / "workflow" / "workflow-state.json"
+                if error is not None:
+                    raise error
+
+        def deny_inventory(operation):
+            def guarded(path, *args, **kwargs):
+                if path == inventory:
+                    raise PermissionError(13, "Permission denied", str(path))
+                return operation(path, *args, **kwargs)
+            return guarded
+
+        manager = JobManager(runner_factory=UnreadableOutput)
+        with (patch.object(Path, "stat", deny_inventory(Path.stat)),
+              patch.object(Path, "open", deny_inventory(Path.open))):
+            job = manager.start(prepare_analysis(self.draft(), self.layout))
+            result = manager.wait(job["id"], 10)
+        self.assertTrue(result["finished_at"])
+        self.assertTrue(inventory.is_file())
+        record = read_run_metadata(self.layout.runs_dir / result["run_id"])
+        # Access has returned, but an unverified inventory cannot become trusted.
+        archive = self.service().call("runs.get", {"run_id": result["run_id"]})
+        for row in (result, record, archive):
+            self.assertEqual(row["status"], status if error else "failed")
+            self.assertTrue(row["finished_at"])
+        self.assertEqual(record["error"], archive["error"])
+        self.assertEqual(result["error"], record["error"]["message"])
+        self.assertEqual(result["error_code"], record["error"]["code"])
+        if error is None:
+            self.assertEqual(result["error_code"], "unverified")
+            self.assertIn("Permission denied", result["error"])
+        else:
+            self.assertEqual(result["error"], str(error))
+            self.assertEqual(result["error_code"], "interrupted" if status == "interrupted" else "runtime_unavailable")
+        self.assertTrue(any(w["code"] == "archive.integrity" for w in archive["warnings"]))
+
+    def test_unavailable_receipt_database_preserves_verified_execution(self):
+        manager = JobManager(runner_factory=OfflineRunner)
+        with patch("newpat.experiments.result_receipts.record_receipt", side_effect=OSError("disk full")):
+            job = manager.start(prepare_analysis(self.draft(), self.layout))
+            result = manager.wait(job["id"], 10)
+        archive = self.service().call("runs.get", {"run_id": result["run_id"]})
+        self.assertEqual(result["status"], "succeeded")
+        self.assertIsNone(result["error"])
+        self.assertEqual(archive["status"], "succeeded")
+        self.assertTrue(any(w["code"] == "archive.integrity" for w in archive["warnings"]))
+
     def test_log_open_failure_finishes_the_initial_record(self):
         original_open = Path.open
 

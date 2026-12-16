@@ -166,16 +166,29 @@ class DockerComposeRunner:
     def _finalize_status(self, record: RunRecord, status: str) -> None:
         """Set the terminal status before saving run metadata and its report."""
         record.data["status"] = status
-        # A stopped plan can still have completed, reportable steps.
-        has_inventory = (record.run_dir / "output/workflow/workflow-state.json").is_file()
-        if self._bundled_workflow and status != "planned" and (status == "succeeded" or has_inventory):
+        if status == "planned":
+            return
+        try:
+            # Even the inventory lookup can fail if a results volume goes
+            # offline. Never replace the engine outcome with a receipt error.
+            if status != "succeeded" and not self._check_partial_results(record):
+                return
+            if not self._bundled_workflow:
+                return
             from newpat.experiments.result_receipts import receipt_database, record_receipt
             record.data["result_receipt"] = 1
-            try:
-                record_receipt(receipt_database(self.layout.data_dir), record.run_dir, record.data)
-            except (OSError, ValueError, sqlite3.Error) as exc:
-                self._final_message(record, f"Ricevuta di integrità non disponibile ({exc}). "
-                                    "Il referto richiede una nuova verifica.\n")
+            record_receipt(receipt_database(self.layout.data_dir), record.run_dir, record.data)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._final_message(record, f"Ricevuta di integrità non disponibile ({exc}). "
+                                "Il referto richiede una nuova verifica.\n")
+            # A local receipt store failure alone does not disprove success.
+            # If even the engine's final state is inaccessible, persist the
+            # same verification failure the desktop would otherwise infer.
+            if status == "succeeded" and read_run_status(record.run_dir, record.data) == "unreadable":
+                raise RuntimeExecutionError(
+                    f"Il motore ha terminato il calcolo, ma l’esito finale non è verificabile: {exc}",
+                    code="unverified",
+                ) from exc
 
     def _write_run_report(self, record: RunRecord) -> None:
         try:
@@ -329,22 +342,26 @@ class DockerComposeRunner:
         if phase != "after_failure":
             self._record.save()
 
-    def _check_partial_results(self, record: RunRecord) -> None:
-        """Check provenance before sealing completed steps of a failed workflow."""
+    def _check_partial_results(self, record: RunRecord) -> bool:
+        """Check provenance and return whether there is an inventory to seal."""
         error = record.data["error"]
+        if error.get("code") == "unverified":
+            return False  # Do not retry sealing an inventory that just failed verification.
         if error.get("code") in ("input_changed", "input_unavailable"):
             record.data["input_verification_error"] = error
-            return
         if (not self._bundled_workflow or self.dry_run
-                or not (record.run_dir / "output/workflow/workflow-state.json").is_file()
+                or not (record.run_dir / "output/workflow/workflow-state.json").is_file()):
+            return False
+        if ("input_verification_error" in record.data
                 or any(item["phase"] == "after_execution" for item in record.data.get("input_verifications", []))):
-            return
+            return True
         try:
             self._verify_inputs("after_failure")
         except Exception as exc:
             # Keep the original execution error and the provenance failure separately.
             record.data["input_verification_error"] = run_error_record(exc)
             self._final_message(record, f"Verifica finale degli input non riuscita: {exc}\n")
+        return True
 
     def reconcile_run(self, run_dir: Path, *, stop: bool = False) -> dict[str, Any]:
         if self.dry_run:
@@ -659,7 +676,6 @@ class DockerComposeRunner:
                     with _finish_cleanup():
                         status = "interrupted" if isinstance(exc, (KeyboardInterrupt, SystemExit, RuntimeInterruptedError)) else "failed"
                         record.data["error"] = run_error_record(exc)
-                        self._check_partial_results(record)
                         self._finalize_status(record, status)
                         self._final_message(record, f"{record.data['status']}: {type(exc).__name__}: {exc}\n")
                         if log_error := record.data.get("log_error"):

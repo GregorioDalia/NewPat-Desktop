@@ -222,8 +222,9 @@ class GuiRunner(CoordinatedComposeRunner):
         with self.job.lock:
             if status in {"planned", "succeeded"}:
                 self._cancel_point()
-            super()._finalize_status(record, status)
             self.job.status = "finalizing"
+        # Input rechecks and receipt creation can involve slow storage.
+        super()._finalize_status(record, status)
 
     @contextmanager
     def record_run(self, run_dir, *, parameters, **kwargs):
