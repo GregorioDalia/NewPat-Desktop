@@ -7,6 +7,7 @@ const strings = {
  'panelAssembly':['Assembly dei pannelli predefiniti','Bundled panel assembly'],
  'customPanelAssembly':['Assembly dichiarato per le liste personalizzate','Declared assembly of custom lists'],
  callingAssembly:['Assembly dei conteggi di origine','Original count table assembly'],
+ unknownCountAssembly:['Verifica l’assembly dei conteggi alla fonte prima di riutilizzarli. L’archivio non contiene questa informazione.','Check the original assembly of the counts before reusing them. The archive does not provide this information.'],
  previousPanelAssembly:['Le liste usate in precedenza con queste tabelle indicano {previous}. Verifica l’assembly dei conteggi alla fonte.','The lists previously used with these tables indicate {previous}. Check the count table assembly at the source.'],
  panelAssemblyChanged:['Le liste precedenti indicano {previous}, quelle attuali {current}. Prima di avviare l’analisi verifica che le coordinate dei conteggi corrispondano a {current}.','The previous lists indicate {previous} and the current lists indicate {current}. Before starting the analysis, check that the count table coordinates match {current}.'],
  allEligibleSites:['Tutti i siti ammessi','All eligible sites'],

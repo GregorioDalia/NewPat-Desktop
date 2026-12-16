@@ -195,6 +195,11 @@ async function checkReusedTablePanels(app) {
   await app.action('step',{index:0});
   check(app.renderNew().includes('GRCh37')&&!app.submittedDraft().custom_panel_assembly,
         'The prior assembly is a hint, not a declaration '+language);
+  const unknown=language==='it'?'Verifica l’assembly dei conteggi alla fonte':'Check the original assembly of the counts';
+  delete app.state.draft.calling_source.previous_panel_assembly;
+  check(app.renderNew().includes(unknown)&&!app.submittedDraft().custom_panel_assembly,
+        'Reused counts with no saved build require verification at the source '+language);
+  app.state.draft.calling_source.previous_panel_assembly='grch37';
   if(language==='it'){
    check(/id="panel-cutoff-SNP"[^>]*><option value="" selected>/.test(app.renderNew()),
          'Inherited frequencies alone do not claim a site selection');
@@ -261,7 +266,7 @@ async function checkReusedTablePanels(app) {
   await app.action('step',{index:0});
   pick('custom','');pick('build','grch38');
   check(app.submittedDraft().custom_panel_assembly==='grch37'&&!app.renderNew().includes('id="custom-panel-assembly"')&&
-        app.renderNew().includes(env.NewPatI18n.t('callingAssembly')+' · GRCh37'),
+        app.renderNew().includes(env.NewPatI18n.t('callingAssembly')+' · GRCh37')&&!app.renderNew().includes(unknown),
         'A declaration inherited with linked counts stays visible and locked '+language);
  }
  env.NewPatI18n.setLanguage(priorLanguage);

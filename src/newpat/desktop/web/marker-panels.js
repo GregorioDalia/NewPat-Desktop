@@ -128,7 +128,9 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
  }
  function assemblyHint() {
   const previous = state.draft.calling_source?.previous_panel_assembly;
-  if (!previous) return '';
+  if (!previous) {
+   return state.draft.calling_source || state.draft.calling_run ? notice(t('unknownCountAssembly'), 'warning') : '';
+  }
   const change = assemblyChange();
   if (change) return notice(change, 'warning');
   return '<p class="help">' + esc(t('previousPanelAssembly').replace('{previous}', assemblyLabel(previous))) + '</p>';
