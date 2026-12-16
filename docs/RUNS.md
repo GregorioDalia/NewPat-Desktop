@@ -78,6 +78,8 @@ New desktop runs record the declared and detected assemblies, when available, in
 
 The desktop also records the experiment title and a SHA-256 digest of the contents of `gui.json` in the receipt-protected parameters. A missing or mismatched interface snapshot cannot supply a title, family roles or thresholds for that experiment. The desktop uses the saved run parameters where available and omits the unrelated snapshot from exports. Review the reconstructed settings before starting a new analysis. To resume a paused calling review, restore the original snapshot.
 
+New receipts (v3) also bind the original input paths to their engine aliases. Previous receipts remain readable. When reconstructing a plan without the interface snapshot, NewPat checks the mappings against the recorded input list and sample assignments. Earlier receipts cannot independently authenticate every resource alias. Review the selected files before starting. If the mapping is incomplete or ambiguous, restore the original files or select the inputs in a new experiment.
+
 ### Manual exclusions
 
 For each reviewed step, `output/workflow/workflow-state.json` records `locus_reviews` by table ID. Each entry gives the original and retained row counts (`total` and `retained`), excluded coordinates (`loci`), `source_sha256` and `filtered_sha256`. A DNP coordinate includes both positions. When present, `reasons` lists the optional explanations in the same order as `loci`.
@@ -96,7 +98,7 @@ After the experiment finishes, close NewPat before copying the files. Keep these
 | Installation data directory, including `result-integrity/receipts.sqlite3` when present | This is where NewPat keeps the independent receipts for new runs. The exported results ZIP omits them. |
 | Original inputs, including imported tables, reference and alignments | New analyses and IGV can require these files at their recorded paths. |
 
-Choose separate data and results folders outside existing experiments. If an earlier installation used a folder inside an experiment, select a new location in **Preferences** before starting an analysis. Keep the existing files until you have verified the restored experiments. When listing files and exporting results, NewPat skips nested experiment folders identified by their own `run.json` or `gui.json` and private receipt directories. Save exports outside all experiment folders.
+Choose separate data and results folders outside existing experiments. If an earlier installation used a folder inside an experiment, select a new location in **Preferences** before starting an analysis. Keep the existing files until you have verified the restored experiments. When listing files and exporting results, NewPat skips nested experiment folders identified by their own `run.json` or `gui.json` and private receipt directories. Save exports outside all experiment folders. If NewPat cannot list a results folder or the ZIP members differ from the selected files in name or size, it stops the export and keeps the previous ZIP. Check read permissions and try again.
 
 Use **Experiments and results → Open existing results** and choose the folder containing `run.json`. This registers its location. For a verified restore, use the data directory that holds the original receipt. Check the experiment status and any warnings before exporting a PDF or reusing counts. If the disk is unavailable, restore access and reopen the archive. A new copy of the results alone cannot replace a missing receipt. [Integrity checks](GUI.md#result-integrity-on-reopening-and-export)
 

@@ -582,7 +582,9 @@ class GuiService:
         if not isinstance(source, dict):
             try:
                 source = self._draft_from_run_parameters(metadata) if metadata.get("workflow") == "analysis" else {}
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError) as exc:
+                if run.get("integrity_required"):
+                    raise DesktopMessageError("reuse_missing", "Seleziona di nuovo i file in un nuovo esperimento.") from exc
                 source = {}
         source = deepcopy(source)
         draft = self._module_draft(store, run_id, run, metadata, source, module, from_calling_tables)
@@ -788,12 +790,23 @@ class GuiService:
     def _draft_from_run_parameters(self, metadata: dict) -> dict:
         p = metadata["parameters"]
         plan = p["plan"]
-        mounts = {item["container_path"]: item["host_path"] for item in metadata["input_mounts"]}
+        # Before receipt v3 only the input evidence and the plan were
+        # protected. Never infer a host file from an ambiguous alias or
+        # re-resolve the archived paths against today's filesystem.
+        recorded = [item["path"] for item in metadata["inputs"]]
+        bindings = metadata["input_mounts"]
+        mounts = {item["container_path"]: item["host_path"] for item in bindings}
+        if (len(mounts) != len(bindings) or len(set(recorded)) != len(recorded)
+                or set(mounts.values()) != set(recorded)
+                or any(not isinstance(path, str) or not path for path in recorded)):
+            raise ValueError("Invalid input bindings")
         mapping = {item["sample_id"]: item for item in p["sample_mapping"]}
         samples = []
         fetal = p.get("fetal_sex") or {}
         for sample in plan["samples"]:
             row = mapping[sample["id"]]
+            if mounts[sample["path"]] != row["original_path"]:
+                raise ValueError("Inconsistent sample binding")
             role = row.get("fetal_sex_role")
             if not role or row.get("shared_fetal_sex_table") or fetal.get("source") == "sample-tables" or fetal.get("region_markers"):
                 samples.append({"id": row.get("biological_id", sample["id"]),

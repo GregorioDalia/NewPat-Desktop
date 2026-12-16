@@ -17,17 +17,20 @@ def receipt_database(data_dir: Path) -> Path:
     return data_dir / "result-integrity" / "receipts.sqlite3"
 
 
-def _identity(metadata: dict, *, legacy=False) -> str:
+def _identity(metadata: dict, *, version=3) -> str:
     """Version the digest in place so restored databases need no migration."""
     fields = ("run_id", "workflow", "started_at", "parameters", "source", "inputs")
-    if not legacy:
+    if version >= 2:
         fields += ("status", "error")
+    if version >= 3:
+        # A restore without gui.json resolves plan resources through these aliases.
+        fields += ("input_mounts",)
     # Removing a failed provenance check must also invalidate the receipt.
     if "input_verification_error" in metadata:
         fields += ("input_verification_error",)
     content = json.dumps({key: metadata.get(key) for key in fields}, ensure_ascii=False,
                          sort_keys=True, separators=(",", ":")).encode()
-    return ("" if legacy else "v2:") + hashlib.sha256(content).hexdigest()
+    return ("" if version == 1 else f"v{version}:") + hashlib.sha256(content).hexdigest()
 
 
 def _inventory_path(metadata: dict) -> str:
@@ -104,8 +107,11 @@ def check_receipt(db: Path | None, run: Path, metadata: dict) -> tuple[bool, str
         # those runs, an interruption or failure cannot coexist with success.
         if metadata.get("status") == "succeeded" and error is not None:
             return True, "run.json"
-        legacy = isinstance(row[0], str) and len(row[0]) == 64
-        if _identity(metadata, legacy=legacy) != row[0] or not expected:
+        identity = row[0]
+        if not isinstance(identity, str):
+            return True, "run.json"
+        version = 1 if len(identity) == 64 else 2 if identity.startswith("v2:") else 3
+        if _identity(metadata, version=version) != identity or not expected:
             return True, "run.json"
         relative = _inventory_path(metadata)
         return True, None if _digest(run, relative) == row[1] else relative

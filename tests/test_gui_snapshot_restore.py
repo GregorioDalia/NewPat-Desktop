@@ -119,3 +119,69 @@ class SnapshotRestoreTests(GuiRuntimeFixture):
             service.run_prepare(a.name, "cpin", from_calling_tables=True)
         with self.assertRaises(ValidationError):
             service.run_reuse(a.name)
+
+    def test_restore_requires_unambiguous_recorded_mounts_across_receipt_versions(self):
+        from contextlib import closing
+        import hashlib
+        import sqlite3
+
+        run = self._run_trio("Resources", 4.1)
+        service = self.service()
+        db = service._results().receipts
+        record = run / "run.json"
+        original = json.loads(record.read_bytes())
+        alternate = self.file("alternative.tsv", self.snp_freq.read_text().replace("0.6\t0.4", "0.3\t0.7"))
+        self.assertNotEqual(alternate.read_bytes(), self.snp_freq.read_bytes())
+        (run / "gui.json").unlink()
+
+        def linked():
+            return service.run_prepare(run.name, "cpin", from_calling_tables=True)
+
+        def repeat():
+            return service.run_reuse(run.name)
+
+        for version in (3, 2, 1):
+            # Recompute older identities without using the current writer.
+            write_json(record, original)
+            with closing(sqlite3.connect(db)) as connection, connection:
+                if version == 3:
+                    identity, = connection.execute("SELECT identity FROM receipts WHERE id=?",
+                                                   (original["run_id"],)).fetchone()
+                    self.assertTrue(identity.startswith("v3:"))
+                else:
+                    fields = ("run_id", "workflow", "started_at", "parameters", "source", "inputs")
+                    if version == 2:
+                        fields += ("status", "error")
+                    encoded = json.dumps({k: original.get(k) for k in fields}, ensure_ascii=False,
+                                         sort_keys=True, separators=(",", ":")).encode()
+                    identity = ("v2:" if version == 2 else "") + hashlib.sha256(encoded).hexdigest()
+                    connection.execute("UPDATE receipts SET identity=? WHERE id=?", (identity, original["run_id"]))
+            for load in (repeat, linked):
+                draft = load()
+                self.assertEqual(draft["resources"]["SNP"]["popfreq"], str(self.snp_freq))
+                service.plan_preview(draft)
+            for change in ("foreign", "duplicate", "missing", "swapped"):
+                with self.subTest(version=version, change=change):
+                    metadata = json.loads(json.dumps(original))
+                    bindings = metadata["input_mounts"]
+                    row, = [item for item in bindings if item["host_path"] == str(self.snp_freq)]
+                    if change == "foreign":
+                        row["host_path"] = str(alternate)
+                    elif change == "duplicate":
+                        bindings.append(row.copy())
+                    elif change == "missing":
+                        bindings.remove(row)
+                    else:
+                        other = bindings[0]
+                        row["host_path"], other["host_path"] = other["host_path"], row["host_path"]
+                    write_json(record, metadata)
+                    warnings = service._results().get_run(run.name)["warnings"]
+                    if version == 3:
+                        self.assertEqual(warnings[0]["source"], "run.json")
+                    else:
+                        self.assertFalse(warnings)
+                    for load in (repeat, linked):
+                        with self.assertRaises(ValidationError) as caught:
+                            load()
+                        if version < 3:
+                            self.assertEqual(caught.exception.code, "reuse_missing")
