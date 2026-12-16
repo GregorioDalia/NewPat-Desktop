@@ -226,3 +226,45 @@ def test_incomplete_zip_never_replaces_previous_export(tmp_path, monkeypatch, im
             app.export_run({"run_id": token})
     assert dest.read_bytes() == original and table.read_bytes() == b"scientific results"
     assert app.export_run({"run_id": token})["files"] == 2
+
+
+@pytest.mark.parametrize("change", ["missing", "linked", "missing-inventory"])
+def test_export_detects_loss_of_recorded_subtree_and_keeps_recovery_available(tmp_path, change):
+    from newpat.desktop.diagnostics import write_bundle
+    from test_gui_snapshot_restore import SnapshotRestoreTests
+
+    fixture = SnapshotRestoreTests()
+    fixture.setUp()
+    try:
+        run = fixture._run_trio("Recovered", 4.1)
+        app = DesktopApplication.__new__(DesktopApplication)
+        app.service = fixture.service()
+        dest = tmp_path / "results.zip"
+        app.host = SimpleNamespace(save_file=lambda *_: dest)
+        params = {"run_id": run.name}
+        app.export_run(params)
+        original = dest.read_bytes()
+        folder = run / "output/workflow"
+        if change != "missing-inventory":
+            folder /= "steps/snp_cpin/output"
+        backup = folder.rename(fixture.root / "backup")
+        if change == "linked":
+            try:
+                folder.symlink_to(backup, target_is_directory=True)
+            except OSError:
+                pytest.skip("Directory symlinks are unavailable")
+        with pytest.raises(ValidationError, match="ZIP"):
+            app.export_run(params)
+        assert dest.read_bytes() == original
+        # Recovery intentionally uses a separate allowlist and no result tables.
+        support = tmp_path / "diagnostics.zip"
+        write_bundle(support, fixture.layout, resources={}, run_dir=run)
+        with zipfile.ZipFile(support) as archive:
+            assert "experiment/run.json" in archive.namelist()
+            assert not any(name.endswith("trio_sites.txt") for name in archive.namelist())
+        record = next(f for f in app.service._results().files(run.name) if f["name"] == "run.json")
+        dest = tmp_path / "saved.json"
+        app.export_file({**params, "file_id": record["id"]})
+        assert dest.read_bytes() == (run / "run.json").read_bytes()
+    finally:
+        fixture.doCleanups()

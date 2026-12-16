@@ -121,7 +121,10 @@ def sample_aliases(index):
     return aliases
 
 
-def index_artifacts(context):
+PRIVATE_OUTPUT_DIRECTORIES = frozenset({"work", "inputs", "parallel", "__pycache__", "result-integrity", ".git"})
+
+
+def index_artifacts(context, *, expected_outputs=None):
     index, families = {}, []
     seen_families = set()
     step_by_id = {s["id"]: s for s in context["steps"]}
@@ -179,6 +182,13 @@ def index_artifacts(context):
         path = value.get("path")
         if isinstance(path, str):
             relative = prefix + path
+            # Keep the recorded names before resolving the current files.
+            # A missing or linked subtree must not silently shrink a ZIP.
+            if expected_outputs is not None and "sha256" in value and relative.startswith("output/"):
+                parts = PurePosixPath(relative).parts
+                if (not any(part.casefold() in PRIVATE_OUTPUT_DIRECTORIES for part in parts[:-1])
+                        and not parts[-1].casefold().startswith("receipts.sqlite3")):
+                    expected_outputs.add(relative)
             try:
                 scoped_path(context["run"], relative)
             except ValueError:

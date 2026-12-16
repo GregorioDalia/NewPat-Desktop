@@ -23,7 +23,7 @@ from newpat.desktop.result_fields import (
     MISSING, MODULE_LABELS, column_description, marker_types, read_count, translation,
 )
 from newpat.desktop.result_files import (
-    CPI_CURVE_NAME, family_label, family_lookup, index_artifacts, is_link, is_prenatal_curve, read_result_json,
+    CPI_CURVE_NAME, PRIVATE_OUTPUT_DIRECTORIES, family_label, family_lookup, index_artifacts, is_link, is_prenatal_curve, read_result_json,
     public_label, sample_aliases, scoped_path,
 )
 from newpat.desktop.result_summaries import build_overview
@@ -1117,8 +1117,7 @@ class ResultsStore:
                     directories.clear()
                     continue
                 directories[:] = sorted(name for name in directories if not is_link(current / name)
-                                        and name.casefold() not in {"work", "inputs", "parallel", "__pycache__",
-                                                                    "result-integrity", ".git"})
+                                        and name.casefold() not in PRIVATE_OUTPUT_DIRECTORIES)
                 for name in sorted(files):
                     path = current / name
                     if name.casefold().startswith("receipts.sqlite3") or is_link(path):
@@ -1262,8 +1261,22 @@ class ResultsStore:
     def export_paths(self, run_id) -> list[tuple[Path, str]]:
         """Validate the in-scope files for one export using a single inventory."""
         context = self._context(run_id)
+        expected = {"run.json"}
+        metadata = context["metadata"]
+        if metadata.get("result_receipt") == 1 and metadata.get("status") == "succeeded":
+            expected.add("output/workflow/workflow-state.json" if metadata["workflow"] in WORKFLOW_STEPS
+                         else "work/scientific-validation.json")
+        index = index_artifacts(context, expected_outputs=expected)
+        files = self._file_descriptors(run_id, context, artifact_index=index, exporting=True)
+        if expected.difference(item["relative_path"] for item in files):
+            raise ValidationError(translation((
+                "Alcuni risultati registrati non sono disponibili. Ripristinali prima di esportare lo ZIP "
+                "oppure salva singolarmente i file accessibili.",
+                "Some recorded results are unavailable. Restore them before exporting the ZIP "
+                "or save the accessible files individually.",
+            ), self.language))
         return [(scoped_path(context["run"], item["relative_path"], file=True), item["relative_path"])
-                for item in self._file_descriptors(run_id, context, exporting=True)]
+                for item in files]
 
     def _file(self, run_id, file_id):
         if not isinstance(file_id, str) or not re.fullmatch(r"[a-f0-9]{32}", file_id):
