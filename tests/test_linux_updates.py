@@ -128,8 +128,10 @@ class LinuxUpdateTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_timeout_and_interrupt_cancel_the_pending_handoff(self):
-        for outcome in (False, KeyboardInterrupt()):
-            with self.subTest(outcome=type(outcome).__name__):
+        for phase in ("timeout", "interrupt_wait", "interrupt_spawn", "spawn_error"):
+            expected = KeyboardInterrupt if phase.startswith("interrupt") else update.LinuxUpdateError
+            spawn_error = {"interrupt_spawn": KeyboardInterrupt(), "spawn_error": OSError()}.get(phase)
+            with self.subTest(phase=phase):
                 self.request.unlink(missing_ok=True)
                 with patch.object(update, "require_supported_host"), \
                         patch.object(update.os, "geteuid", return_value=1000), \
@@ -138,13 +140,15 @@ class LinuxUpdateTests(unittest.TestCase):
                         patch.object(update, "_cache_directory", return_value=self.root), \
                         patch.object(update, "_process_identity", return_value="123"), \
                         patch.dict(os.environ, {"NEWPAT_LAUNCHER_PID": ""}), \
-                        patch.object(update.subprocess, "Popen"), \
-                        patch.object(update, "_wait_for_acknowledgement", side_effect=outcome if isinstance(outcome, BaseException) else None,
-                                     return_value=False), \
-                        self.assertRaises(KeyboardInterrupt if isinstance(outcome, BaseException) else update.LinuxUpdateError):
+                        patch.object(update.subprocess, "Popen", side_effect=spawn_error), \
+                        patch.object(update, "_wait_for_acknowledgement", return_value=False,
+                                     side_effect=KeyboardInterrupt if phase == "interrupt_wait" else None), \
+                        self.assertRaises(expected):
                     update.start_linux_update(self.package, self.checksum, self.size,
                                               parent_pid=1234, project_dir=update.APP)
-                self.assertTrue(all(path.with_name("cancel").exists() for path in self.root.glob("handoff-*/request.json")))
+                requests = list(self.root.glob("handoff-*/request.json"))
+                self.assertTrue(requests)
+                self.assertTrue(all(path.with_name("cancel").exists() for path in requests))
 
     def test_acknowledgement_deadline_is_bounded(self):
         with patch.object(update.time, "monotonic", side_effect=[0, 16]):

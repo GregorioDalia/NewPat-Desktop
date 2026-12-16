@@ -164,23 +164,25 @@ def start_linux_update(package: Path, expected_sha256: str, expected_size: int,
     request_path = directory / "request.json"
     _write_json(request_path, request)
     _write_json(directory / "state.json", {"phase": "waiting_for_application", "package": str(package)})
+    acknowledged = False
     try:
         process = subprocess.Popen(
             [str(TERMINAL), "-e", str(PYTHON), "-I", "-B", str(helper), "--request", str(request_path)],
             start_new_session=True, close_fds=True,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
+        acknowledged = _wait_for_acknowledgement(directory, parents, process)
     except OSError as exc:
         _write_json(directory / "state.json", {"phase": "failed", "error": str(exc)})
         raise LinuxUpdateError("Impossibile aprire il terminale di aggiornamento. "
                                + manual_install_command(package)) from exc
-    try:
-        if _wait_for_acknowledgement(directory, parents, process):
-            return True
-    except BaseException:
-        (directory / "cancel").touch(mode=0o600)
-        raise
-    (directory / "cancel").touch(mode=0o600)
+    finally:
+        # A detached terminal can already be running when Popen itself is
+        # interrupted. Cancel even when the caller never received its handle.
+        if not acknowledged:
+            (directory / "cancel").touch(mode=0o600)
+    if acknowledged:
+        return True
     _write_json(directory / "state.json", {"phase": "failed", "error": "Avvio del terminale non confermato."})
     raise LinuxUpdateError("Avvio del terminale di aggiornamento non confermato. NewPat rimane aperto. "
                            "Chiudere NewPat e installare il pacchetto verificato con: "

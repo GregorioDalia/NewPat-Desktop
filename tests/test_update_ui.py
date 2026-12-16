@@ -1,5 +1,6 @@
 """No network or installer side effects without the user's explicit choices."""
 
+from contextlib import nullcontext
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -90,6 +91,18 @@ class UpdateUITests(unittest.TestCase):
         self.assertTrue(self.invoke(["1", "1"]))
         self.handoff.assert_called_once_with(self.offer, self.client.download.return_value, self.layout.project_dir)
         self.assertIn("Chiusura della sessione", "\n".join(self.messages))
+
+    def test_failed_unlock_after_acknowledgement_cannot_reopen_install_menu(self):
+        for issue in (OSError("unlock failed"), KeyboardInterrupt()):
+            with self.subTest(issue=type(issue).__name__):
+                self.messages.clear()
+                self.handoff.reset_mock()
+                lease = Mock(__enter__=Mock(), __exit__=Mock(side_effect=issue))
+                with patch("newpat.update_ui.update_session", side_effect=[nullcontext(), lease]):
+                    self.assertTrue(self.invoke(["1", "1"]))
+                self.handoff.assert_called_once()
+                self.assertNotIn("annullata", "\n".join(self.messages))
+                self.assertNotIn("resta aperta", "\n".join(self.messages))
 
     def test_interrupted_final_message_still_closes_after_confirmed_handoff(self):
         def write(message):

@@ -148,11 +148,12 @@ def run_updates(
             handoff = partial(begin_update, before_handoff=require_current_channel)
         require_current_channel()
         with update_session():
-            started = handoff(offer, downloaded, layout.project_dir)
-        if not started:
+            # The helper is armed before the runtime lease is released. An
+            # interrupted unlock must close this session, not offer a retry.
+            handoff_started = handoff(offer, downloaded, layout.project_dir)
+        if not handoff_started:
             ui.message("Installazione non avviata. Il file verificato resta nella cache; la sessione NewPat rimane aperta.", kind="warning")
             return False
-        handoff_started = True
         ui.message("Aggiornamento affidato al programma di installazione. Chiusura della sessione NewPat in corso.", kind="success")
         return True
     except (KeyboardInterrupt, EOFError):
