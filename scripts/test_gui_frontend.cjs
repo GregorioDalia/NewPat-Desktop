@@ -82,6 +82,9 @@ async function checkInputTransitions(app){
  const selector={dataset:{field:'source'},type:'select-one',value:'tables'};
  app.onValue(selector);
  check(selector.value==='bam'&&confirmationData('confirm-source')&&JSON.stringify(draft)===initial,'Restore selection before confirming loss of input files');
+ const removals=element('modal-root').innerHTML;
+ check(['/a.bam','/reference.fasta','p · '+env.NewPatI18n.t('maternalCfdna')+' · Chosen'].every(text=>removals.includes(text)),
+       'The source change identifies each lost input, reference and family assignment');
  await app.action('close-modal',{});
  check(JSON.stringify(draft)===initial&&app.state.preview===preview,'Dismissing a source change preserves all draft inputs and preview');
  app.onValue({dataset:{field:'source'},value:'mixed'});
@@ -115,6 +118,23 @@ async function checkSampleAssignments(app) {
  draft.families.cpin=[{id:'T',mother:'Mother',father:'Father',child:'Child'}];
  await app.action('step',{index:3});
  check(app.renderNew().includes('/first/Mother.txt'),'Family review shows the source file');
+ const ref=sample=>({sample});
+ const pair={id:'P',mother:ref('mx'),father:ref('f')};
+ const verifiedTrio={id:'T',mother:ref('ma'),father:ref('f'),child:{step:'dnp',sample:'Child'}};
+ app.state.preview={
+  samples:[['ma','Mother','/auto.tsv'],['mx','Mother','/x.tsv'],['my','Mother','/y.tsv'],
+           ['f','Father','/f.tsv'],['Child','Child','/child&1.bam']].map(([sample_id,biological_id,original_path])=>
+             ({sample_id,biological_id,original_path})),
+  steps:[{workflow:'cpi',parameters:{marker_type:'DNP'},inputs:{pairs:[pair]}},
+         {workflow:'cpin',parameters:{marker_type:'DNP'},inputs:{trios:[verifiedTrio]}}]
+ };
+ const reviewed=app.renderNew();
+ const pairStart=reviewed.indexOf(' · DNP · P</h3>'),trioStart=reviewed.indexOf(' · DNP · T</h3>');
+ const pairBlock=reviewed.slice(pairStart,trioStart),trioBlock=reviewed.slice(trioStart);
+ check(pairStart>0&&trioStart>pairStart&&pairBlock.includes('/x.tsv')&&!pairBlock.includes('/auto.tsv')&&
+       trioBlock.includes('/auto.tsv')&&!trioBlock.includes('/x.tsv')&&trioBlock.includes('/child&amp;1.bam')&&
+       !reviewed.includes('/y.tsv')&&!reviewed.includes('/first/Mother.txt'),
+       'Each verified pair and trio resolves its own internal input references and escapes the original paths');
  await app.action('step',{index:0});
  await app.action('remove-sample',{index:0});
  dialogPaths=['/second/Mother.txt'];
@@ -127,6 +147,22 @@ async function checkSampleAssignments(app) {
   app.onValue({dataset:{family:module+'|0|mother'},value:'Mother'});
  }
  check(app.renderNew().includes('id="draft-samples-summary">3</dd>'),'Summary shows the initial sample count');
+ draft.samples.push({id:'Plasma',kind:'dnp-table',path:'/first/Plasma.txt'});
+ app.state.preview={preview_id:'old'};
+ const field={tagName:'INPUT',type:'text',dataset:{sample:'3'}};
+ const send=(type,value)=>{
+  field.value=value;
+  events[type].forEach(handler=>handler({target:field}));
+ };
+ for(const value of ['','Fa','Father'])send('input',value);
+ check(!app.state.preview&&element('draft-samples-summary').textContent==='3'&&
+       draft.families.cpi[0].father==='Father'&&draft.families.cpin[0].father==='Father',
+       'Typing a temporary duplicate invalidates the plan and updates the count without losing roles');
+ send('input','Father2');send('change','Father2');
+ check(draft.samples[3].id==='Father2'&&element('draft-samples-summary').textContent==='4'&&
+       draft.families.cpi[0].father==='Father'&&draft.families.cpin[0].father==='Father',
+       'Committing Father2 keeps the original father in both family modules');
+ await app.action('remove-sample',{index:3});
  app.onValue({dataset:{sample:'0'},value:' Child '});
  check(element('draft-samples-summary').textContent==='2'&&draft.samples[0].id==='Child','Outer spaces match the biological identifier used by the plan');
  app.onValue({dataset:{sample:'0'},value:'Child'});
@@ -218,6 +254,45 @@ async function checkBundledPanels(app) {
  check(!app.submittedDraft().custom_panel_assembly,'Inactive lists do not leave a stale assembly in the submitted draft');
  draft.calling_run='test-call';
  check(app.submittedDraft().custom_panel_assembly==='grch38','A post-calling review retains its declaration without a FASTA');
+ await app.action('new-experiment',{});
+ await selectSource(app,'tables');
+ const tables=app.state.draft;
+ tables.samples=[{id:'P',kind:'dnp-table',path:'/P.txt'}];
+ tables.branches.DNP=['cpi'];
+ pick('build','grch37');pick('DNP','0.3');
+ pick('acknowledge',true);
+ app.onValue({dataset:{cutoff:'DNP|0'},value:'Full'});
+ await app.action('add-cutoff',{marker:'DNP'});
+ app.onValue({dataset:{cutoff:'DNP|1'},value:'First'});
+ await file('cutoff.DNP.1','/first.tsv');
+ const cutoffs=()=>app.submittedDraft().resources.DNP.cpi_cutoffs;
+ const expected=JSON.stringify(cutoffs()),accepted=tables.dnp_frequency_acknowledgement;
+ check(accepted&&cutoffs().map(row=>row.label).join(',')==='Full,First','Bundled and custom cutoffs have explicit labels');
+ await selectSource(app,'mixed');
+ check(JSON.stringify(cutoffs())===expected,'Both compatible cutoffs are available to the mixed workflow');
+ await selectSource(app,'tables');
+ check(JSON.stringify(cutoffs())===expected&&tables.dnp_frequency_acknowledgement===accepted,
+       'A reversible source change preserves the full ordered panel selection and its frequency confirmation');
+ await selectSource(app,'mixed');
+ app.onValue({dataset:{cutoff:'DNP|0'},value:'Caller'});
+ await app.action('remove-cutoff',{marker:'DNP',index:'1'});
+ await selectSource(app,'tables');
+ check(JSON.stringify(cutoffs())===expected,'An edited caller list does not overwrite the table list');
+ await selectSource(app,'mixed');
+ check(cutoffs().length===1&&cutoffs()[0].label==='Caller','The caller keeps its own renamed selection');
+ app.onValue({dataset:{draft:'caller'},value:'snp'});
+ check(JSON.stringify(cutoffs())===expected,'An imported DNP branch in mixed mode restores its table selection');
+ const bundled=cutoffs()[0].path;
+ await app.action('new-experiment',{});
+ await selectSource(app,'tables');
+ const manual=app.state.draft;
+ manual.samples=[{id:'P',kind:'dnp-table',path:'/P.txt'}];
+ manual.branches.DNP=['cpi'];
+ await app.action('add-cutoff',{marker:'DNP'});
+ await file('cutoff.DNP.0',bundled);
+ await selectSource(app,'mixed');
+ await selectSource(app,'tables');
+ check(cutoffs()?.[0].path===bundled,'A bundled file chosen manually survives without a selected preset');
  delete app.state.boot.marker_panels;
 }
 async function checkReusedTablePanels(app) {

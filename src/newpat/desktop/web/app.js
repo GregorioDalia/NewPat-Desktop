@@ -740,8 +740,11 @@ function draftSettings(){
  // Do not validate an inactive threshold when submitting this analysis.
  return {...settings,'fetal-sex':{...settings['fetal-sex'],...original}};
 }
-function draftSampleNames(){
- return [...new Set([...state.draft.samples.filter(row=>!row.fetal_only).map(row=>row.id),state.draft.fetal_sex?.id].map(id=>id?.trim()).filter(Boolean))];
+function draftSampleNames(editing,value){
+ const samples=state.draft.samples.filter(row=>!row.fetal_only).map(row=>row===editing?value:row.id);
+ const fetal=state.draft.fetal_sex;
+ const maternal=editing&&maternalRows.get(fetal)===editing?value:fetal?.id;
+ return [...new Set([...samples,maternal].map(id=>id?.trim()).filter(Boolean))];
 }
 function canShareFetalTable(row){
  if(!Object.hasOwn(row,'fetal_only')||sexChromosomeTable(row))return false;
@@ -796,14 +799,31 @@ function dropsFetalSelection(source){
  const fetal=state.draft.fetal_sex;
  return fetal&&(source==='bam'&&fetal.source!=='bam'||source==='tables'&&fetal.source==='bam');
 }
+function sourceRemovals(source){
+ const draft=state.draft,removed=draft.samples.filter(sample=>!acceptsSample(source,sample));
+ const items=removed.map(row=>[row.id,row.path].filter(Boolean).join(' · '));
+ const ids=new Set(removed.filter(row=>!row.fetal_only&&row.id).map(row=>row.id));
+ for(const [module,roles] of Object.entries(familyRoles)){
+  for(const family of draft.families[module]){
+   for(const role of roles)if(ids.has(family[role])){
+    items.push([moduleName(module),family.id,familyLabel(module,role),family[role]].join(' · '));
+   }
+  }
+ }
+ if(dropsFetalSelection(source))items.push([t('fetalSex'),draft.fetal_sex.id].filter(Boolean).join(' · '));
+ if(source==='tables'&&(draft.reference||draft.reference_id||draft.reference_genome)){
+  items.push([t('reference'),draft.reference||draft.reference_id].filter(Boolean).join(' · '));
+ }
+ return items;
+}
 function requestSource(target){
- const source=target.value,draft=state.draft;
+ const source=target.value;
  if(source===state.source)return;
- if(dropsFetalSelection(source)||draft.samples.some(sample=>!acceptsSample(source,sample))||
-    source==='tables'&&(draft.reference||draft.reference_id||draft.reference_genome)){
+ const removed=sourceRemovals(source);
+ if(removed.length){
   // Restore immediately so closing the dialog (including Escape) leaves no pending selection.
   target.value=state.source;
-  showConfirmation(t('changeSource'),t('discardInputs'),'confirm-source',{source,revision:draftRevision});
+  showConfirmation(t('changeSource'),t('discardInputs'),'confirm-source',{source,revision:draftRevision},removed);
   return;
  }
  changeSource(source);
@@ -1161,21 +1181,37 @@ function reviewError(error){
  setPlan(null);closeModal();throw error;
 }
 function familyReview(){
- const modules=selectedModules().filter(module=>Object.hasOwn(familyRoles,module));
- if(!modules.length)return '';
- const files=new Map();
- for(const {id,path} of familySamples()){
-  if(!files.has(id))files.set(id,[]);
-  files.get(id).push(path);
- }
- return modules.map(module=>state.draft.families[module].map(family=>{
+ function block(module,family,marker,resolve){
+  const title=[moduleName(module),marker,family.id].filter(Boolean).map(esc).join(' · ');
   const details=familyRoles[module].map(role=>{
-   const id=family[role],paths=files.get(id)||[];
-   const sources=paths.map(path=>`<div class="path">${esc(path)}</div>`).join('');
-   return `<dt>${esc(familyLabel(module,role))}</dt><dd>${esc(id||t('assign'))}${sources}</dd>`;
+   const {id,path}=resolve(family[role]);
+   const source=path?`<div class="path">${esc(path)}</div>`:'';
+   return `<dt>${esc(familyLabel(module,role))}</dt><dd>${esc(id||t('assign'))}${source}</dd>`;
   }).join('');
-  return `<div class="review-block"><h3>${esc(moduleName(module))} · ${esc(family.id)}</h3><dl class="review-list">${details}</dl></div>`;
- }).join('')).join('');
+  return `<div class="review-block"><h3>${title}</h3><dl class="review-list">${details}</dl></div>`;
+ }
+ const preview=state.preview;
+ if(preview?.samples&&!preview.after_review){
+  // A biological ID can refer to several maternal files. Only the step's
+  // internal sample reference identifies the input used for this marker.
+  const samples=new Map(preview.samples.map(row=>[row.sample_id,row]));
+  const resolve=ref=>{
+   const row=samples.get(ref.sample);
+   return {id:row?.biological_id||ref.sample,path:row?.original_path};
+  };
+  return preview.steps.map(({workflow,parameters,inputs})=>{
+   if(!Object.hasOwn(familyRoles,workflow))return '';
+   const families=inputs?.pairs||inputs?.trios||[];
+   return families.map(family=>block(workflow,family,parameters.marker_type,resolve)).join('');
+  }).join('');
+ }
+ // Before validation (or while the analysis is deferred), show a file only
+ // when the biological ID alone identifies it unambiguously.
+ const files=new Map();
+ for(const {id,path} of familySamples())files.set(id,files.has(id)?null:path);
+ const resolve=id=>({id,path:files.get(id)});
+ return selectedModules().filter(module=>Object.hasOwn(familyRoles,module)).map(module=>
+  state.draft.families[module].map(family=>block(module,family,'',resolve)).join('')).join('');
 }
 function reviewedStep(step){
  const workflow=step.workflow||step.module,params=step.parameters;
@@ -2268,7 +2304,10 @@ async function persistProfile(name,remove=false){
   closeModal();render();toast(t('saved'));
  }catch(error){closeModal();throw error;}
 }
-function showConfirmation(title,message,action,data={}){modal(title,`<p>${esc(message)}</p>`,button(t('cancel'),'close-modal')+button(title,action,data,'primary'))}
+function showConfirmation(title,message,action,data={},items=[]){
+ const details=items.length?`<ul>${items.map(item=>`<li class="path">${esc(item)}</li>`).join('')}</ul>`:'';
+ modal(title,`<p>${esc(message)}</p>${details}`,button(t('cancel'),'close-modal')+button(title,action,data,'primary'));
+}
 function safeSampleId(path,kind){let name=basename(path).replace(/\.[^.]+$/,'').replace(/[^A-Za-z0-9_-]/g,'_');if(!/^[A-Za-z]/.test(name))name='S_'+name;name=name.slice(0,42)||'Sample';let candidate=name,n=2;while(state.draft.samples.some(s=>s.id.toLowerCase()===candidate.toLowerCase()&&(s.kind===kind||(!s.kind.endsWith('-table')&&!kind.endsWith('-table')))))candidate=name+'_'+n++;return candidate}
 async function openArchiveDraft(operation,{id,module,counts,token}){
  const page=resultSession.version,view=state.view,origin=state.runId,dialog=modalRevision;
@@ -2625,7 +2664,7 @@ async function action(name,data,element){
  if(name==='igv-zoom-out'){await window.NewPatIGV.zoomOut();return}
  if(name==='igv-save'){const snapshot=await window.NewPatIGV.exportSession(),sources=state.igv.loadedSources||state.igv;await rpc('igv.session.save',{session:{schema_version:1,reference:sources.reference,tracks:sources.tracks,locus:snapshot.locus||state.igv.locus,view:snapshot}});return}
 }
-function onValue(target){const value=target.type==='checkbox'?target.checked:target.value;
+function onValue(target,typing=false){const value=target.type==='checkbox'?target.checked:target.value;
  if(target.dataset.panelChoice){markerPanels.change(target.dataset.panelChoice,value);invalidate();render();return}
  if(target.dataset.locusReason!==undefined&&locusEditor?.page){
   const key=locusEditor.page.rows[Number(target.dataset.locusReason)].locus;
@@ -2691,6 +2730,14 @@ function onValue(target){const value=target.type==='checkbox'?target.checked:tar
  }
  if(target.dataset.sample!==undefined){
   const sample=state.draft.samples[Number(target.dataset.sample)],id=value.trim();
+  // A prefix typed into one field can be another sample's complete ID.
+  // Refresh the count immediately, but reconcile roles on the committed name.
+  if(typing){
+   const summary=$('draft-samples-summary');
+   if(summary)summary.textContent=String(draftSampleNames(sample,id).length);
+   if(sample.id!==id)invalidate();
+   return;
+  }
   if(sample.id!==id){
    if(!sample.fetal_only)unassignFamilySamples([sample.id,id]);
    sample.id=id;
@@ -2779,7 +2826,7 @@ function bind(){
  resultCurves.bind();
  document.addEventListener('click',async event=>{if(showCurvePoint(event.target,event))event.target.closest('[data-curve-point]').focus();const element=event.target.closest('[data-action]');if(!element||element.disabled)return;if(element.dataset.action==='modal-backdrop'){if(event.target===element)closeModal();return}event.preventDefault();const actionName=element.dataset.action;const longAction=['open-demo','confirm-open-demo','validate-plan','start-analysis','import-run','reuse-run','confirm-archive-draft','run-igv','confirm-remove-run','prepare-module','check-environment','check-updates','download-update','igv-load','export-diagnostics','reference-register','save-report'].includes(actionName);try{element.disabled=true;if(longAction){$('operation-indicator').textContent=t('loading');element.setAttribute?.('aria-busy','true');}await action(actionName,element.dataset,element)}catch(error){showError(error)}finally{element.disabled=false;if(longAction){$('operation-indicator').textContent='';element.removeAttribute?.('aria-busy');}}});
  document.addEventListener('change',event=>{if(event.target.name==='language'&&event.target.checked){changeLanguage(event.target.value).catch(showError);return}onValue(event.target)});
- document.addEventListener('input',event=>{const el=event.target;if(el.dataset.search){const kind=el.dataset.search;const value=el.value;if(kind==='archive'){state.archiveSearch=value;requestArchivePage(0,true)}else if(kind==='catalog'){state.catalogSearch=value;refreshPreservingInput('catalog-search')}else resultSession.searchTable(value,showError);return}if(el.tagName==='INPUT'&&!['checkbox','radio'].includes(el.type))onValue(el)});
+ document.addEventListener('input',event=>{const el=event.target;if(el.dataset.search){const kind=el.dataset.search;const value=el.value;if(kind==='archive'){state.archiveSearch=value;requestArchivePage(0,true)}else if(kind==='catalog'){state.catalogSearch=value;refreshPreservingInput('catalog-search')}else resultSession.searchTable(value,showError);return}if(el.tagName==='INPUT'&&!['checkbox','radio'].includes(el.type))onValue(el,true)});
  document.addEventListener('keydown',event=>{if(curveKey(event))return;const dialog=$('modal-root').querySelector('[role=dialog]');if(dialog){if(event.key==='Escape'){closeModal();return}if(event.key==='Tab'){const nodes=[...dialog.querySelectorAll('button,input,select,summary,[tabindex="0"]')].filter(n=>!n.disabled);const first=nodes[0],last=nodes[nodes.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}}else if(event.key==='Enter'&&event.target.id==='igv-locus'){event.preventDefault();action('igv-search',{}).catch(showError)}});
 }
 async function poll(){

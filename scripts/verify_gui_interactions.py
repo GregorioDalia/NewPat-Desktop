@@ -840,6 +840,15 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
     check(len(preview["samples"]) == 5 and len(cpi_steps) == 2 and by_pair == expected_pairs
           and {role: sources[sample] for role, sample in sex_step["inputs"].items()} == maternal_paths,
           "Both CPI branches preserve family roles and share the chosen maternal files with fetal sex")
+    family_blocks = page.locator(".review-block:has(> h3):has(> dl.review-list)")
+    expected_files = [(step["parameters"]["marker_type"], pair["id"],
+                       [sources[pair[role]["sample"]] for role in ("mother", "father")])
+                      for step in cpi_steps for pair in step["inputs"]["pairs"]]
+    check(family_blocks.count() == len(expected_files) and all(
+        block.locator("h3").inner_text().endswith(f" · {marker} · {family}")
+        and block.locator("dd .path").all_text_contents() == paths
+        for block, (marker, family, paths) in zip(family_blocks.all(), expected_files, strict=True)),
+        "The verified review identifies each marker and only the two files used by that pair")
 
     legacy_dir = directory / "runs" / "maternal-tables-legacy"
     write_json(legacy_dir / "run.json", {"schema_version": 1, "workflow": "analysis",

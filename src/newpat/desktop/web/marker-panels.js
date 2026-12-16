@@ -4,7 +4,11 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
                               t, esc, select, button, notice}) => {
  const forms = new WeakMap();
  const inherited = new WeakMap();
+ const cutoffModes = new WeakMap();
  function rememberSource(draft) {
+  for (const [marker, resources] of Object.entries(draft.resources)) {
+   if (resources.cpi_cutoffs) cutoffModes.set(resources, {tables:!callerRuns(marker)});
+  }
   if ((draft.calling_run || draft.calling_source) && draft.custom_panel_assembly) {
    inherited.set(draft, draft.custom_panel_assembly);
   }
@@ -21,7 +25,7 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
    const saved = {build: namedReference(), cutoffs: {}};
    for (const [marker, resources] of Object.entries(draft.resources)) {
     const entry = [resources.panel, resources.cpin_panel, resources.contamination_panel,
-                   resources.cpi_cutoffs?.[0]?.path, resources.popfreq].map(bundled).find(Boolean);
+                   ...(resources.cpi_cutoffs || []).map(item => item.path), resources.popfreq].map(bundled).find(Boolean);
     if (entry) {
      saved.build ||= entry.build;
      // An archived frequency file alone is not a site selection. Leave the
@@ -49,6 +53,36 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
    delete target[key];
   }
  }
+ // Each marker may use a caller or imported tables, even in a mixed draft.
+ // Keep the inactive selection out of the submitted plan. On the first switch,
+ // carry compatible rows across without letting later edits mutate both lists.
+ function syncCutoffs(res, tables, auto, manual) {
+  const mode = cutoffModes.get(res);
+  if (!mode) {
+   cutoffModes.set(res, {tables});
+  } else if (mode.tables !== tables) {
+   const leaving = res.cpi_cutoffs;
+   if (Object.hasOwn(mode, 'inactive')) {
+    if (mode.inactive === undefined) delete res.cpi_cutoffs;
+    else res.cpi_cutoffs = mode.inactive;
+   } else if (leaving) {
+    res.cpi_cutoffs = leaving.map(item => ({...item}));
+   }
+   cutoffModes.set(res, {tables, inactive:leaving});
+  }
+  const cutoffs = res.cpi_cutoffs;
+  if (!cutoffs && tables && auto) res.cpi_cutoffs = [{label:'Cutoff_' + auto.cutoff, path:auto.path}];
+  if (!cutoffs?.length) return;
+  res.cpi_cutoffs = cutoffs.flatMap(item => {
+   const previous = bundled(item.path);
+   // Browsing to a bundled file does not itself select a preset.
+   if (!previous || manual) return [item];
+   if (!auto) return [];
+   const label = item.label === 'Cutoff_' + previous.cutoff ? 'Cutoff_' + auto.cutoff : item.label;
+   return [{label, path:auto.path}];
+  });
+  if (!res.cpi_cutoffs.length) delete res.cpi_cutoffs;
+ }
  function sync() {
   if (!catalog().length) return;
   const draft = state.draft, info = form();
@@ -60,22 +94,12 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
    // A custom calling panel needs its own frequencies. Never silently pair it
    // with the frequency table of an earlier autosomal selection.
    const custom = !tables && !bundled(res.panel);
-   const standalone = tables && info.cutoffs[marker] === undefined && bundled(res.popfreq)?.build === info.build;
+   const manual = info.cutoffs[marker] === undefined;
+   const standalone = (tables || res.panel === undefined) && manual && bundled(res.popfreq)?.build === info.build;
    if (!standalone) assign(res, 'popfreq', custom ? null : preset(marker, 'frequencies'));
    assign(res, 'contamination_panel', tables ? auto : null);
    assign(res, 'cpin_panel', tables ? auto : null);
-   const cutoffs = res.cpi_cutoffs;
-   if (!cutoffs && tables && auto) res.cpi_cutoffs = [{label:'Cutoff_' + auto.cutoff, path:auto.path}];
-   if (cutoffs?.length) {
-    res.cpi_cutoffs = cutoffs.flatMap(item => {
-     const previous = bundled(item.path);
-     if (!previous) return [item];
-     if (!auto || !tables) return [];
-     const label = item.label === 'Cutoff_' + previous.cutoff ? 'Cutoff_' + auto.cutoff : item.label;
-     return [{label, path:auto.path}];
-    });
-    if (!res.cpi_cutoffs.length) delete res.cpi_cutoffs;
-   }
+   syncCutoffs(res, tables, auto, manual);
   }
   const panels = draft.fetal_sex?.panels;
   if (panels) {
@@ -244,15 +268,15 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
  function review() {
   let html = customAssembly(true) + warning(true);
   for (const marker of activeMarkers()) {
-   if (callerRuns(marker)) continue;
+   const calling = callerRuns(marker);
    const files = state.draft.resources[marker], modules = state.draft.branches[marker];
    const line = (module, selection) => '<p class="path">' + esc(t(module) + ' · ' + marker + ' · ' +
     (selection || t('allEligibleSites'))) + '</p>';
-   if (modules.includes('cpi')) {
+   if (modules.includes('cpi') && (!calling || files.cpi_cutoffs?.length)) {
     const sites = (files.cpi_cutoffs || []).map(row => row.label + ' · ' + basename(row.path));
     html += line('cpi', sites.join(', '));
    }
-   if (modules.includes('cpin')) html += line('cpin', basename(files.cpin_panel));
+   if (modules.includes('cpin') && (!calling || files.cpin_panel)) html += line('cpin', basename(files.cpin_panel));
   }
   return html;
  }
