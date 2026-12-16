@@ -888,7 +888,7 @@
               218,
               271
             ],
-            "sha256": "b5da1bb900bc26e2e589a0ea8e40a9a6aac7630617fc3f50e261e6bc6ccc8e0e"
+            "sha256": "d4651d45832d1d037768f7a2d377511a47dcd260bf5d9929fe10c4cd4beb9e4d"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -909,10 +909,10 @@
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              153,
-              164
+              154,
+              165
             ],
-            "sha256": "832fd3f8a903bb0ceaaf1e120eee7c3906b1610038e352b94cd9534e3d6be472"
+            "sha256": "f9d72aaeaf548b572625aa6c65b317ddc98bb8b14d38f94108d1e04761a46336"
           },
           {
             "path": "src/newpat/desktop/admission.py",

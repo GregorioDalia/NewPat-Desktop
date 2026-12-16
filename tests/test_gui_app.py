@@ -47,7 +47,7 @@ def app(tmp_path):
             return tmp_path / "run" / "original.tsv"
         def export_paths(self, run_id):
             return [(self.file_path(run_id, "file"), "output/original.tsv")]
-    service = SimpleNamespace(_results=lambda: Store(), jobs=SimpleNamespace(close_if_idle=Mock(return_value=()), stop_accepting=Mock()),
+    service = SimpleNamespace(_results=lambda: Store(), release_handoff=Mock(), jobs=SimpleNamespace(close_if_idle=Mock(return_value=()), stop_accepting=Mock()),
                               call=lambda *_: {"active": False, "jobs": []})
     (tmp_path / "run").mkdir()
     app = DesktopApplication(host=host, service=service)
@@ -220,6 +220,7 @@ def test_handoff_requires_acknowledgement_and_completed_windows_close(
     app.service.call = service_call
     assert app.run() == expected
     app.service.jobs.stop_accepting.assert_called_once_with()
+    app.service.release_handoff.assert_called_once_with()
 
 
 def test_sessions_export_durable_paths_not_capabilities(app, tmp_path, monkeypatch):

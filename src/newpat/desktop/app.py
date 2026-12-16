@@ -473,6 +473,7 @@ class DesktopApplication:
                 return HANDOFF_EXIT_CODE
             return code
         finally:
+            self.service.release_handoff()
             logger.removeHandler(handler)
             handler.close()
 

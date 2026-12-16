@@ -117,7 +117,7 @@ def page(chromium):
 
 
 @pytest.fixture
-def upgrade_session(page, tmp_path, monkeypatch, channel, version, count, platform, language):
+def upgrade_session(page, tmp_path, monkeypatch, channel, version, count, platform, language, request):
     network = staged_catalogue(tmp_path, channel, version, count, monkeypatch)
     cache = tmp_path / "cache"
     install = Mock(side_effect=AssertionError("Unexpected installation"))
@@ -136,6 +136,7 @@ def upgrade_session(page, tmp_path, monkeypatch, channel, version, count, platfo
     layout = ProjectLayout(ROOT, tmp_path, tmp_path / "data", tmp_path / "runs",
                            ROOT / "compose.yaml")
     service = GuiService(layout, preferences_store=preferences, update_opener=network)
+    request.addfinalizer(service.release_handoff)
     service.ui_save({"language": language, "reduce_motion": True})
     host = SimpleNamespace(pick_files=Mock(return_value=[tmp_path / "sample.bam"]))
     app = DesktopApplication(service=service, host=host)
@@ -399,8 +400,9 @@ def test_gui_install_confirmation_is_consumed_once(
     monkeypatch.setattr("newpat.update_handoff.begin_update", launcher)
     close = Mock(return_value={"closing": True})
     monkeypatch.setattr(DesktopApplication, "_request_close", close)
-    page.expose_function("installerStarted", lambda: launcher.called)
-    page.expose_function("closeRequested", lambda: close.called)
+
+    def is_call(request, method):
+        return request.method == "POST" and request.post_data_json.get("method") == method
 
     def button(name):
         return page.locator(f'[data-action="{name}"]')
@@ -427,9 +429,9 @@ def test_gui_install_confirmation_is_consumed_once(
     launcher.reset_mock()
     launcher.side_effect = delayed_launch
     install.click()
-    confirm.click()
     try:
-        page.wait_for_function("() => installerStarted()")
+        with page.expect_request(lambda request: is_call(request, "updates.install")):
+            confirm.click()
         assert not page.locator('[role="dialog"]').count()
         page.keyboard.press("Escape")
         page.evaluate("() => NewPatApp.action('install-update', {})")
@@ -444,10 +446,13 @@ def test_gui_install_confirmation_is_consumed_once(
             }).catch(error => error.code)""")
             assert error == "handoff_pending"
         close.assert_not_called()
+        # Wait for the acknowledged close RPC. A pending browser promise is
+        # truthy even before its Python callback has observed the request.
+        with page.expect_response(lambda response: is_call(response.request, "app.close")):
+            release.set()
     finally:
         release.set()
     page.wait_for_function("() => NewPatApp.state.update.status === 'handoff_started'")
-    page.wait_for_function("() => closeRequested()")
     launcher.assert_called_once()
     close.assert_called_once_with({})
     assert not install.count()

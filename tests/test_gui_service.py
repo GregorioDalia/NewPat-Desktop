@@ -488,6 +488,7 @@ class GuiServiceTests(GuiFixture):
         from concurrent.futures import ThreadPoolExecutor
 
         service = self.service()
+        self.addCleanup(service.release_handoff)
         entered, release = threading.Event(), threading.Event()
         offer = Mock()
         offer.asset.platform = "linux-x86_64"
@@ -741,6 +742,7 @@ class GuiServiceTests(GuiFixture):
                     preview = service.plan_preview(self.draft())
                     self.assertEqual(preview["results_dir"], str(service.layout.runs_dir))
                     job = service.analysis_start(preview["preview_id"])
+                    self.addCleanup(service.jobs.cancel, job["id"])
                     self.assertEqual(getattr(service.jobs._get(job["id"]).prepared.layout, key), target)
                     dispatch.assert_called_once()
 
@@ -751,6 +753,7 @@ class GuiServiceTests(GuiFixture):
         service.preferences_save({**before, "execution": {"max_workers": 2}}, baseline=before)
         with patch.object(service.jobs, "_dispatch"):
             job = service.analysis_start(preview["preview_id"])
+            self.addCleanup(service.jobs.cancel, job["id"])
         self.assertEqual(service.jobs._get(job["id"]).prepared.execution.as_dict(), preview["execution"])
 
     def test_folder_change_during_input_verification_cannot_start_a_stale_plan(self):
@@ -825,7 +828,7 @@ class GuiServiceTests(GuiFixture):
         entered, release = threading.Event(), threading.Event()
         jobs = Mock()
 
-        def start(prepared, *, generation, guard):
+        def start(prepared, *, generation, guard, reservation):
             entered.set()
             self.assertTrue(release.wait(3))
             return {"id": "first"}

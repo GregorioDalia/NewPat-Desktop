@@ -18,6 +18,7 @@ class UpdateExclusionTests(GuiRuntimeFixture):
         self.enterContext(patch.object(Path, "home", return_value=self.root))
         self.manager = JobManager(runner_factory=OfflineRunner)
         self.gui = self.service(jobs=self.manager)
+        self.addCleanup(self.gui.release_handoff)
         self.token = self.gui.plan_preview(self.draft())["preview_id"]
         self.launch = self.enterContext(patch("newpat.update_handoff.begin_update"))
         self.offer = Mock()
@@ -71,6 +72,43 @@ class UpdateExclusionTests(GuiRuntimeFixture):
         self.launch.return_value = True
         self.assertTrue(self.gui.updates_install("a", confirmed=True)["close_required"])
 
+    def test_another_client_cannot_update_while_first_worker_is_starting(self):
+        entered, release = Event(), Event()
+
+        def wait_before_runner(*args):
+            entered.set()
+            self.assertTrue(release.wait(10))
+            return OfflineRunner(*args)
+
+        other = self.service(jobs=JobManager(runner_factory=OfflineRunner))
+        self.manager._runner_factory = wait_before_runner
+        first = self.gui.analysis_start(self.token)
+        try:
+            self.assertTrue(entered.wait(5))
+            second = self.gui.analysis_start(self.gui.plan_preview(self.draft())["preview_id"])
+            self.assertEqual(second["status"], "queued")
+            self.manager.cancel(second["id"])
+            with self.assertRaises(DesktopMessageError) as error:
+                other.updates_install("a", confirmed=True)
+            self.assertEqual(error.exception.code, "update_runtime_busy")
+        finally:
+            release.set()
+        self.assertEqual(self.manager.wait(first["id"], 10)["status"], "succeeded")
+        with self.assertRaises(DesktopMessageError) as error:
+            other.updates_install("a", confirmed=True)
+        self.assertEqual(error.exception.code, "update_download_first")
+
+    def test_failed_release_warns_without_losing_completed_result(self):
+        lease = Mock()
+        lease.__enter__ = Mock()
+        lease.__exit__ = Mock(side_effect=OSError("release failed"))
+        with patch("newpat.desktop.service.analysis_reservation", return_value=lease):
+            first = self.gui.analysis_start(self.token)
+        result = self.manager.wait(first["id"], 10)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertTrue(result["admission_warning"])
+        self.assertFalse(self.manager.active()["active"])
+
     def test_update_blocks_analysis_during_verification_and_after_handoff(self):
         entered, release = Event(), Event()
 
@@ -92,6 +130,19 @@ class UpdateExclusionTests(GuiRuntimeFixture):
             self.assertTrue(future.result(5)["close_required"])
         self.rejected("analysis_after_update", "analysis.start", preview_id=self.token)
         self.assertEqual(self.manager.list(), [])
+
+    def test_other_session_waits_for_actual_close_and_can_reuse_its_preview(self):
+        other = self.service(jobs=JobManager(runner_factory=OfflineRunner))
+        token = other.plan_preview(self.draft())["preview_id"]
+        self.launch.return_value = True
+        self.assertTrue(self.gui.updates_install("a", confirmed=True)["close_required"])
+        with self.assertRaises(DesktopMessageError) as error:
+            other.analysis_start(token)
+        self.assertEqual(error.exception.code, "analysis_runtime_busy")
+        self.assertEqual(other.jobs.list(), [])
+        self.gui.release_handoff()
+        job = other.analysis_start(token)
+        self.assertEqual(other.jobs.wait(job["id"], 10)["status"], "succeeded")
 
     def test_busy_runtime_and_declined_update_preserve_the_preview(self):
         with analysis_session():

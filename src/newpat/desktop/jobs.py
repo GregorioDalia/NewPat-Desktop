@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict, deque
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -72,6 +72,7 @@ class Job:
         self.runner = None
         self.thread = None
         self._manager = manager
+        self.reservation: ExitStack | None = None
 
     def admission_ready(self, snapshot: dict | None = None) -> None:
         if self._manager is not None:
@@ -354,7 +355,7 @@ class JobManager:
         return job
 
     def start(self, prepared: PreparedAnalysis, *, generation: int | None = None,
-              guard: AbstractContextManager | None = None) -> dict:
+              guard: AbstractContextManager | None = None, reservation: ExitStack | None = None) -> dict:
         if generation is None:
             generation = self.submission_generation()
         prepared.assert_inputs_unchanged()
@@ -365,6 +366,9 @@ class JobManager:
                 job_id, _ = self._finished.popitem(last=False)
                 del self._jobs[job_id]
             job = Job(prepared, self)
+            # Transfer the preflight lock to the worker before publishing the job.
+            if reservation is not None:
+                job.reservation = reservation.pop_all()
             job.status = "queued"
             self._jobs[job.id] = job
             self._pending[job.id] = job
@@ -408,6 +412,12 @@ class JobManager:
         # Called with both the manager and job locks held.
         job.finished_at = _now()
         self._finished[job.id] = None
+        if job.reservation is not None:
+            try:
+                job.reservation.close()
+            except OSError:
+                job.admission_warning = True
+            job.reservation = None
         job.done.set()
         if len(self._finished) == len(self._jobs):
             self._stopping = False

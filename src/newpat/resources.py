@@ -335,6 +335,11 @@ def resource_file_lock(path: Path, *, exclusive: bool):
                 fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
+def analysis_reservation():
+    """A shared runtime lease that a desktop queue can release on its last worker."""
+    return _resource_lock(Path.home().resolve(), _backend(), exclusive=False)
+
+
 def update_session():
     """Exclude analyses in other local clients during package transfer and handoff."""
     return _resource_lock(Path.home().resolve(), _backend(), exclusive=True)

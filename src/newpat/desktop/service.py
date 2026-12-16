@@ -6,7 +6,7 @@ file dialogs and rendering are injected by the desktop host.
 from __future__ import annotations
 
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from dataclasses import asdict
 import json
@@ -33,7 +33,7 @@ from newpat.desktop.plan import prepare_analysis
 from newpat.desktop.result_tables import PageIndexCache
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore, settings_file_lock
-from newpat.resources import ResourceLockBusy, ResourceManager, fixed_execution_budget, update_session
+from newpat.resources import ResourceLockBusy, ResourceManager, analysis_reservation, fixed_execution_budget, update_session
 from newpat.scientific_options import effective_config, normalize_config
 from newpat_scientific.catalog import load_catalog
 from newpat_scientific.fetal_sex import CLASSIFICATION_THRESHOLDS
@@ -59,7 +59,7 @@ class GuiService:
         self._downloads = {}
         self._submitting = 0
         self._update_busy = False
-        self._handoff_pending = False
+        self._handoff_pending = None
         self._baseline = None
         self._results_key = None
         self._results_store = None
@@ -373,23 +373,29 @@ class GuiService:
 
     def analysis_start(self, preview_id: str) -> dict:
         generation = self.jobs.submission_generation()
-        # Claim the gap before JobManager can see this job. Do not hold the
-        # service lock while checking potentially large input files.
-        with self._lock:
-            if self._update_busy or self._handoff_pending:
-                raise DesktopMessageError("analysis_after_update",
-                                          "Aggiornamento in corso. Attendi prima di avviare un’analisi.")
-            prepared = self._plans.pop(preview_id, None)
-            if prepared is None:
-                raise DesktopMessageError("preview_expired", "Il riepilogo non è più disponibile. Verificare di nuovo l’esperimento.")
-            self._submitting += 1
-        try:
-            self._check_storage(prepared)
-            self._verify_calling_source(prepared)
-            return self.jobs.start(prepared, generation=generation, guard=self._storage_guard(prepared))
-        finally:
+        # Keep the shared runtime lease from input verification until the job finishes.
+        # Concurrent analyses can share it, but a package operation cannot.
+        with ExitStack() as submission:
             with self._lock:
-                self._submitting -= 1
+                if self._update_busy or self._handoff_pending:
+                    raise DesktopMessageError("analysis_after_update",
+                                              "Aggiornamento in corso. Attendi prima di avviare un’analisi.")
+                try:
+                    submission.enter_context(analysis_reservation())
+                except ResourceLockBusy as exc:
+                    raise DesktopMessageError("analysis_runtime_busy", str(exc)) from exc
+                prepared = self._plans.pop(preview_id, None)
+                if prepared is None:
+                    raise DesktopMessageError("preview_expired", "Il riepilogo non è più disponibile. Verificare di nuovo l’esperimento.")
+                self._submitting += 1
+            try:
+                self._check_storage(prepared)
+                self._verify_calling_source(prepared)
+                return self.jobs.start(prepared, generation=generation, guard=self._storage_guard(prepared),
+                                       reservation=submission)
+            finally:
+                with self._lock:
+                    self._submitting -= 1
 
     def _derived_name(self, base, module=None):
         italian, english = {None: ("nuova analisi", "new analysis"), "contamination": ("contaminazione", "contamination"),
@@ -913,8 +919,9 @@ class GuiService:
                 raise DesktopMessageError("update_after_run", "Attendere il termine dell’analisi prima dell’aggiornamento.")
             self._update_busy = True
         try:
-            with update_session():
-                yield
+            with ExitStack() as lease:
+                lease.enter_context(update_session())
+                yield lease
         except ResourceLockBusy as exc:
             raise DesktopMessageError("update_runtime_busy", str(exc)) from exc
         finally:
@@ -975,7 +982,7 @@ class GuiService:
         if confirmed is not True:
             raise DesktopMessageError("update_confirmation", "Confermare l’installazione dell’aggiornamento verificato.")
         from newpat.update_handoff import UpdatePackageError, begin_update
-        with self._update_operation():
+        with self._update_operation() as lease:
             offer, downloaded = self._downloaded_update(offer_id)
             if offer.asset.platform.startswith("darwin-"):
                 return {"status": "manual_install", "path": str(downloaded), "close_required": False}
@@ -986,5 +993,12 @@ class GuiService:
                 raise self._revoke_download(offer_id, downloaded) from exc
             if started:
                 with self._lock:
-                    self._handoff_pending = True
+                    self._handoff_pending = lease.pop_all()
             return {"status": "handoff_started" if started else "not_started", "close_required": bool(started)}
+
+    def release_handoff(self):
+        """Keep other clients out until this window has actually closed."""
+        with self._lock:
+            lease, self._handoff_pending = self._handoff_pending, None
+        if lease:
+            lease.close()
