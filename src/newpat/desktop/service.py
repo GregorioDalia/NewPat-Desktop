@@ -411,11 +411,8 @@ class GuiService:
 
     def run_reuse(self, run_id: str) -> dict:
         store = self._results()
-        run = store.get_run(run_id)
+        run, metadata = store.reuse_snapshot(run_id)
         draft = run.get("draft")
-        if draft is None:
-            gui = run.get("gui") or {}
-            draft = gui.get("draft")
         if isinstance(draft, dict):
             draft = deepcopy(draft)
             draft.pop("locus_reviews", None)  # A new analysis starts with the original tables.
@@ -429,7 +426,6 @@ class GuiService:
                 draft["scientific_settings"] = normalize_config(draft["scientific_settings"])
             draft["name"] = self._derived_name(draft.get("name", run_id))
             return draft
-        metadata = store.metadata(run_id)
         if metadata.get("workflow") == "fetal-sex":
             # A standalone CLI run used the user's original tables. Rebuild an
             # editable input draft with the usual archive checks, as for GUI runs.
@@ -437,7 +433,9 @@ class GuiService:
         if metadata.get("workflow") != "analysis":
             raise DesktopMessageError("reuse_legacy", "Per questo esperimento precedente creare una nuova analisi e selezionare i file. I risultati restano consultabili.")
         try:
-            return self._draft_from_run_parameters(metadata)
+            draft = self._draft_from_run_parameters(metadata)
+            draft["name"] = self._derived_name(run["name"])
+            return draft
         except (KeyError, TypeError, ValueError) as exc:
             raise DesktopMessageError("reuse_missing", "La configurazione precedente non contiene tutti i collegamenti ai file. Creare un nuovo esperimento.") from exc
 
@@ -526,7 +524,7 @@ class GuiService:
         if module not in {"contamination", "cpi", "cpin", "fetal-sex"}:
             raise DesktopMessageError("counts_module", "Scegliere un modulo disponibile per le tabelle di conteggi.")
         store = self._results()
-        run, metadata = store.get_run(run_id), store.metadata(run_id)
+        run, metadata = store.reuse_snapshot(run_id)
         # A standalone fetal run is defined by its own recorded role mapping.
         # A loose GUI draft next to the result cannot change those identities.
         standalone = metadata.get("workflow") == "fetal-sex" and run.get("integrity_required")
@@ -566,6 +564,8 @@ class GuiService:
         # independently of the archived outputs.
         recalculate_bam = module == "fetal-sex" and fetal.get("source") == "bam" and not from_calling_tables
         for warning in run.get("warnings", []):
+            if warning.get("code") == "archive.assembly" and not recalculate_bam:
+                raise ValidationError(warning["message"])
             if warning.get("code") == "archive.integrity" and (not recalculate_bam or warning.get("source") == "inputs"):
                 raise ValidationError(warning["message"])
         checked = metadata.get("workflow") == "analysis" and run.get("integrity_required") and not recalculate_bam

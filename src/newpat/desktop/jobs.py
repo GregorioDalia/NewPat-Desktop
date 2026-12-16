@@ -22,6 +22,7 @@ from newpat.experiments.workflows import Workflows
 from newpat.resources import fixed_execution_budget
 from newpat.run_report import read_dnp_access
 from newpat.desktop.admission import CoordinatedComposeRunner, DesktopAdmission
+from newpat.desktop.calling_review import draft_digest
 from newpat.desktop.plan import PreparedAnalysis
 
 _TERMINAL = {"succeeded", "failed", "interrupted", "planned"}
@@ -237,11 +238,14 @@ class GuiRunner(CoordinatedComposeRunner):
         with (Path(run_dir) / "gui.json").open("x", encoding="utf-8", newline="\n") as stream:
             json.dump(gui, stream, ensure_ascii=False, allow_nan=False, indent=2)
             stream.write("\n")
-        # The result receipt covers run parameters, not the optional GUI snapshot.
+        # Bind the whole sidecar to the receipt without requiring its presence
+        # for reports. Retain the reviewed title even after a partial restore.
+        snapshot = {"name": gui["name"], "sha256": draft_digest(gui)}
         # Keep a declaration separate from a detection on imported lists.
         assembly = {key: gui["draft"][key] for key in ("custom_panel_assembly", "detected_panel_assembly")
                     if gui["draft"].get(key)}
-        with super().record_run(run_dir, parameters={**parameters, **assembly}, **kwargs) as record:
+        parameters = {**parameters, **assembly, "gui_snapshot": snapshot}
+        with super().record_run(run_dir, parameters=parameters, **kwargs) as record:
             with self.job.lock:
                 self.job.run_dir = record.run_dir
             self._cancel_point()

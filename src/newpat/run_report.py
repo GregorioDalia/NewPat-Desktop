@@ -624,7 +624,7 @@ def write_run_report(run_dir: Path) -> dict:
     modern_parallel = isinstance(options, dict) and "execution_mode" in options
     if isinstance(parameters, dict):
         values = [[_PARAMETERS.get(key, key), value] for key, value in parameters.items()
-                  if key not in {"sample_mapping", "bams", "inputs", "expected_steps", "plan"}
+                  if key not in {"sample_mapping", "bams", "inputs", "expected_steps", "plan", "gui_snapshot"}
                   and not (key == "parallel" and modern_parallel)]
         if values:
             body.extend(["<h2>Impostazioni registrate</h2>", _table(["Impostazione", "Valore"], values)])

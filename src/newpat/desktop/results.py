@@ -17,6 +17,8 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from newpat.desktop.calling_review import draft_digest
+from newpat.desktop.marker_panels import historical_calling_build
 from newpat.desktop.result_fields import (
     MISSING, MODULE_LABELS, column_description, marker_types, read_count, translation,
 )
@@ -158,7 +160,7 @@ def _file_stamp(path):
 
 
 def _run_name(gui, metadata, run_id):
-    name = gui.get("name") or metadata.get("run_name") or run_id
+    name = _snapshot_binding(metadata).get("name") or gui.get("name") or metadata.get("run_name") or run_id
     return name if isinstance(name, str) else run_id
 
 
@@ -187,15 +189,42 @@ def _archived_error(metadata):
     return error
 
 
-def _gui_metadata(run):
+def _snapshot_binding(metadata):
+    parameters = metadata.get("parameters")
+    binding = parameters.get("gui_snapshot") if isinstance(parameters, dict) else None
+    return binding if isinstance(binding, dict) else {}
+
+
+def _gui_metadata(run, metadata, *, warnings=None, language="it"):
+    """Read the same object we check. An unrelated sidecar is never a fallback for a sealed run."""
+    binding = _snapshot_binding(metadata)
+    snapshot = {}
     try:
         path = scoped_path(run, "gui.json")
-        if path.is_file():
-            snapshot = read_result_json(path, max_bytes=4 * 1024 * 1024)
-            if snapshot.get("schema_version") == 1:
-                return snapshot
-    except (OSError, ValueError):
+        if not path.is_file():
+            return {}
+        snapshot = read_result_json(path, max_bytes=4 * 1024 * 1024)
+        if snapshot.get("schema_version") == 1:
+            if binding:
+                if draft_digest(snapshot) == binding.get("sha256"):
+                    return snapshot
+            elif metadata.get("result_receipt") != 1:
+                return snapshot  # Historical, unsealed experiments.
+    except (OSError, ValueError, RecursionError):
         pass
+    if warnings is not None:
+        # Keep the existing assembly conflict check even when the draft is
+        # otherwise discarded. Never take a build from a foreign snapshot.
+        draft = snapshot.get("draft")
+        try:
+            if isinstance(draft, dict):
+                historical_calling_build(draft, language, metadata.get("parameters"))
+        except ValidationError as exc:
+            warnings.append({"code": "archive.assembly", "message": str(exc)})
+        warnings.append({"code": "archive.configuration", "message": translation((
+            "Configurazione dell’interfaccia non verificata e ignorata. Controlla i parametri registrati prima di ripetere l’analisi.",
+            "The interface configuration could not be verified and was ignored. Check the recorded settings before rerunning the analysis.",
+        ), language)})
     return {}
 
 
@@ -510,7 +539,7 @@ class ResultsStore:
             return cached
         metadata = read_run_metadata(run)
         samples = sample_rows(metadata)
-        name = _run_name(_gui_metadata(run), metadata, run_id)
+        name = _run_name(_gui_metadata(run, metadata), metadata, run_id)
         started = metadata.get("started_at")
         started = started if isinstance(started, str) else ""
         searchable = " ".join([name, run_id, started, *(s["original_name"] for s in samples),
@@ -635,8 +664,8 @@ class ResultsStore:
                           and isinstance(item.get("biological_id"), str) and item["biological_id"]} if isinstance(mapping, list) else {}
         for sample in samples:
             sample["biological_id"] = biological_ids.get(sample["id"], sample["id"])
-        gui = _gui_metadata(run)
         warnings, steps, documents = [], [], []
+        gui = _gui_metadata(run, metadata, warnings=warnings, language=self.language)
         workflow = metadata.get("workflow")
         if workflow in WORKFLOW_STEPS:
             try:
@@ -793,6 +822,12 @@ class ResultsStore:
                 "Check the original files and rerun the analysis.",
             ), self.language)
             return [{"code": "archive.integrity", "source": "inputs", "message": message}]
+        if failure == "run.json":
+            message = translation((
+                "Integrità non verificata (run.json). Ripristina la configurazione originale oppure crea un nuovo esperimento.",
+                "Integrity verification failed (run.json). Restore the original configuration or start a new experiment.",
+            ), self.language)
+            return [{"code": "archive.integrity", "source": "run.json", "message": message}]
         if failure == "receipt" and status in {"preparing", "running"}:
             message = translation((
                 "Analisi in corso. Il referto sarà disponibile dopo la verifica finale dei risultati.",
@@ -869,6 +904,14 @@ class ResultsStore:
         record, context = self._checked_run(run_id)
         return self._run_details(record, context)
 
+    def reuse_snapshot(self, run_id):
+        """Rebuild a draft from the exact metadata checked against the receipt."""
+        record, context = self._checked_run(run_id)
+        for warning in record["warnings"]:
+            if warning.get("code") == "archive.integrity" and warning.get("source") == "run.json":
+                raise ValidationError(warning["message"])
+        return self._run_details(record, context), context["metadata"]
+
     def report_snapshot(self, run_id):
         """Resolve the record and report rows from one freshly checked inventory."""
         record, context = self._checked_run(run_id)
@@ -941,6 +984,8 @@ class ResultsStore:
         # Other work files remain private and are not included in the export.
         for name in ("run.json", "gui.json", "execution.log", "run-report.html", "sample-map.tsv",
                      "work/scientific-validation.json"):
+            if name == "gui.json" and not context["gui"]:
+                continue
             try:
                 path = scoped_path(run, name)
                 if path.is_file():

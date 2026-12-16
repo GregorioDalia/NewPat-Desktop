@@ -93,7 +93,7 @@ def resume_calling_review(store, run_id, language):
     en = language == "en"
     invalid = ("Reopen the completed calling experiment with its original files to review the loci." if en else
                "Per rivedere i loci riapri il calling completato con i suoi file originali.")
-    run = store.get_run(run_id)
+    run, metadata = store.reuse_snapshot(run_id)
     params = run.get("recorded_parameters") or {}
     pending = params.get("calling_review")
     draft = deepcopy(run.get("draft"))
@@ -125,7 +125,7 @@ def resume_calling_review(store, run_id, language):
 
     # Mixed runs can also use tables supplied before calling. They retain their
     # original IDs and any separate X/Y assignment. Never rerun BAMs or pileups.
-    samples = verify_imported_counts(store, store.metadata(run_id), draft.get("samples", []),
+    samples = verify_imported_counts(store, metadata, draft.get("samples", []),
                                      draft.get("fetal_sex"), language)
     roles = pending.get("maternal_tables", {})
     by_output = {(ref["step"], ref["sample"]): role for role, ref in roles.items()}

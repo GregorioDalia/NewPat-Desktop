@@ -76,6 +76,8 @@ With **Review loci after calling**, the first experiment stores the producer ste
 
 New desktop runs record the declared and detected assemblies, when available, in the experiment parameters covered by the receipt. Removing the optional interface snapshot cannot change that recorded assembly. An assembly inferred solely from lists used with imported tables is a hint about the lists. Check the original source of the counts to establish their build.
 
+The desktop also records the experiment title and a SHA-256 digest of the contents of `gui.json` in the receipt-protected parameters. A missing or mismatched interface snapshot cannot supply a title, family roles or thresholds for that experiment. The desktop uses the saved run parameters where available and omits the unrelated snapshot from exports. Review the reconstructed settings before starting a new analysis. To resume a paused calling review, restore the original snapshot.
+
 ### Manual exclusions
 
 For each reviewed step, `output/workflow/workflow-state.json` records `locus_reviews` by table ID. Each entry gives the original and retained row counts (`total` and `retained`), excluded coordinates (`loci`), `source_sha256` and `filtered_sha256`. A DNP coordinate includes both positions. When present, `reasons` lists the optional explanations in the same order as `loci`.
