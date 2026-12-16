@@ -213,6 +213,43 @@ async function checkSampleAssignments(app) {
  await app.action('confirm-source',confirmationData('confirm-source'));
  check(!trio.mother&&!draft.families.cpi[0].mother,'Filtering out the selected tables invalidates both families');
 }
+async function checkVerifiedSteps(app) {
+ await app.action('new-experiment',{});
+ const i18n=env.NewPatI18n,original=i18n.language;
+ const samples=['Plasma','Mother','Father','Child'].map((biological_id,index)=>({sample_id:'s'+index,biological_id}));
+ app.state.draft.caller='both';
+ app.state.draft.branches={DNP:['contamination','cpi'],SNP:['contamination','cpin']};
+ const contamination=(marker_type,ids)=>({workflow:'contamination',parameters:{marker_type},
+  inputs:{samples:ids.map(sample=>({sample}))}});
+ const settings={min_fetal_reads:2,min_fetal_percent:null};
+ app.state.preview={samples,steps:[
+  contamination('DNP',['s2']),
+  {workflow:'cpi',parameters:{marker_type:'DNP',scientific_settings:settings}},
+  contamination('SNP',['s1','s2','s3']),
+  {workflow:'cpin',parameters:{marker_type:'SNP',scientific_settings:{log_cpi_upper:9}}}
+ ]};
+ for(const language of ['it','en']){
+  i18n.setLanguage(language);
+  app.state.step=1;
+  const help=i18n.t('contaminationHelp');
+  const roles=language==='it'?['Senza CPI','presunto padre','trio']:['Without CPI','alleged father','trio'];
+  check(app.renderNew().includes(help)&&roles.every(role=>help.includes(role)),
+        'Contamination help distinguishes standalone, prenatal and postnatal selection '+language);
+  app.state.step=3;
+  const summary=(marker,ids)=>'<li>'+i18n.t('contamination')+' · '+marker+'<br>'+i18n.t('samples')+' · '+ids+'</li>';
+  const review=app.renderNew();
+  check(review.includes(summary('DNP','Father'))&&review.includes(summary('SNP','Mother, Father, Child')),
+        'Each contamination step lists only its verified biological IDs in plan order '+language);
+  for(const upper of [3,4,8,4.25]){
+   settings.log_cpi_upper=upper;
+   const label=i18n.field('log_cpi_upper'),shown=String(upper).replace('.',language==='it'?',':'.');
+   const html=app.renderNew();
+   check(html.split(label).length===2&&html.includes(label+' · '+shown+'</li>'),
+         'Only the prenatal step shows its verified upper bound '+language+' '+shown);
+  }
+ }
+ i18n.setLanguage(original);
+}
 async function checkBundledPanels(app) {
  const rows=JSON.parse(fs.readFileSync(path.join(web,'../panel_data/catalog.json'),'utf8'));
  app.state.boot.marker_panels=rows.map(row=>({...row,path:'/offline/'+row.build+'/'+row.source}));
@@ -1171,6 +1208,7 @@ async function checkResultReads(app) {
  check(app.state.preferences.execution.dnp_pileup_workers===null&&app.state.preferences.execution.dnp_r_workers===null&&app.state.preferences.execution.cpus===null,'Automatic clears explicit caps for the next run');
  await checkInputTransitions(app);
  await checkSampleAssignments(app);
+ await checkVerifiedSteps(app);
  await checkBundledPanels(app);
  await checkFrequencyReview(app);
  await app.action('new-experiment',{});

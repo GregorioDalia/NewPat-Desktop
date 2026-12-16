@@ -1221,7 +1221,7 @@ function reviewError(error){
  }
  setPlan(null);closeModal();throw error;
 }
-function familyReview(){
+function familyReview(resolveSample){
  function block(module,family,marker,resolve){
   const title=[moduleName(module),marker,family.id].filter(Boolean).map(esc).join(' · ');
   const details=familyRoles[module].map(role=>{
@@ -1233,17 +1233,10 @@ function familyReview(){
  }
  const preview=state.preview;
  if(preview?.samples&&!preview.after_review){
-  // A biological ID can refer to several maternal files. Only the step's
-  // internal sample reference identifies the input used for this marker.
-  const samples=new Map(preview.samples.map(row=>[row.sample_id,row]));
-  const resolve=ref=>{
-   const row=samples.get(ref.sample);
-   return {id:row?.biological_id||ref.sample,path:row?.original_path};
-  };
   return preview.steps.map(({workflow,parameters,inputs})=>{
    if(!Object.hasOwn(familyRoles,workflow))return '';
    const families=inputs?.pairs||inputs?.trios||[];
-   return families.map(family=>block(workflow,family,parameters.marker_type,resolve)).join('');
+   return families.map(family=>block(workflow,family,parameters.marker_type,resolveSample)).join('');
   }).join('');
  }
  // Before validation (or while the analysis is deferred), show a file only
@@ -1254,21 +1247,39 @@ function familyReview(){
  return selectedModules().filter(module=>Object.hasOwn(familyRoles,module)).map(module=>
   state.draft.families[module].map(family=>block(module,family,'',resolve)).join('')).join('');
 }
-function reviewedStep(step){
+function reviewedStep(step,resolveSample){
  const workflow=step.workflow||step.module,params=step.parameters;
  const title=[moduleName(workflow),params?.marker_type,step.inputs?.sample].filter(Boolean).map(esc).join(' · ');
- const filters=params?.scientific_settings;
- if(!['cpi','fetal-sex'].includes(workflow)||!filters||!Object.hasOwn(filters,'min_fetal_reads')||
-    !Object.hasOwn(filters,'min_fetal_percent'))return `<li>${title}</li>`;
- // Show the verified plan, including the fallback when both fields were left blank.
- const filter=(key,suffix='')=>{
-  const value=filters[key];
+ const lines=[title],settings=params?.scientific_settings;
+ if(workflow==='contamination'&&step.inputs?.samples){
+  // The verified inputs already contain the ordered union for this marker.
+  const ids=step.inputs.samples.map(ref=>resolveSample(ref).id);
+  lines.push(esc(t('samples')+' · '+ids.join(', ')));
+ }
+ // Show the verified plan, including the fallback when both fetal filters were left blank.
+ const parameter=(key,suffix='')=>{
+  const value=settings[key];
   const shown=value==null?t('disabled'):String(value).replace('.',L.language==='it'?',':'.')+suffix;
   return esc(L.field(key)+' · '+shown);
  };
- return `<li>${title}<br>${filter('min_fetal_reads')} / ${filter('min_fetal_percent','%')}</li>`;
+ if(['cpi','fetal-sex'].includes(workflow)&&settings&&Object.hasOwn(settings,'min_fetal_reads')&&
+    Object.hasOwn(settings,'min_fetal_percent')){
+  lines.push(parameter('min_fetal_reads')+' / '+parameter('min_fetal_percent','%'));
+ }
+ if(workflow==='cpi'&&settings&&Object.hasOwn(settings,'log_cpi_upper'))lines.push(parameter('log_cpi_upper'));
+ return `<li>${lines.join('<br>')}</li>`;
 }
-function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${markerPanels.review()}${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${familyReview()}${callingReviewChoice()}${d.review_after_calling&&canPauseCalling()?'':reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p>${state.preview?.results_dir?`<p class="path">${esc(state.preview.results_dir)}</p>`:''}</div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(reviewedStep).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
+function renderReview(){
+ const d=state.draft,processed=state.preview?.samples,branches=state.preview?.analyses_by_marker||d.branches;
+ const labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames();
+ // A biological ID can refer to several maternal files. Only the step's
+ // internal sample reference identifies the input used for this marker.
+ const samples=new Map((processed||[]).map(row=>[row.sample_id,row]));
+ const resolveSample=ref=>{
+  const row=samples.get(ref.sample);
+  return {id:row?.biological_id||ref.sample,path:row?.original_path};
+ };
+ return `<h2>${t('review')}</h2>${markerPanels.review()}${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${familyReview(resolveSample)}${callingReviewChoice()}${d.review_after_calling&&canPauseCalling()?'':reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p>${state.preview?.results_dir?`<p class="path">${esc(state.preview.results_dir)}</p>`:''}</div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>reviewedStep(step,resolveSample)).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
 function analysisBusy(){return Boolean(startingDraft)||state.jobs.some(job=>!terminal(job))}
 // Preference edits can invalidate an offer while its final request is still
 // pending. Keep the installation visible and block further submissions until
