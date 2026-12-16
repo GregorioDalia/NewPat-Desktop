@@ -196,3 +196,30 @@ newpat_primary_chromosome <- function(chromosome) {
 newpat_cpi_is_autosome <- function(chromosome) {
   newpat_primary_chromosome(chromosome) %in% as.character(1:22)
 }
+
+# CPI joins use numeric coordinates. Only composite lookup keys need text.
+# R can otherwise render the same position as "100000" or "1e+05" depending
+# on whether read.table inferred integer or double for the entire column.
+newpat_cpi_site_key <- function(x, site_columns) {
+  parts <- unname(as.list(x[site_columns]))
+  for (i in seq_along(parts)[-1L]) {
+    if (is.double(parts[[i]])) parts[[i]] <- sprintf("%.0f", parts[[i]])
+  }
+  do.call(paste, c(parts, sep="\t"))
+}
+
+newpat_cpi_sites <- function(x, site_columns, required, label) {
+  missing <- setdiff(c(site_columns, required), names(x))
+  if (length(missing)) stop(label, ": missing columns ", paste(missing, collapse=", "))
+  x$chr <- as.character(x$chr)
+  if (anyNA(x$chr) || any(!nzchar(trimws(x$chr)))) stop(label, ": empty chromosome")
+  for (column in setdiff(site_columns, "chr")) {
+    position <- suppressWarnings(as.numeric(x[[column]]))
+    # Above this range two distinct integer positions can round to one double.
+    if (any(!is.finite(position) | position < 1 | position != floor(position) | position >= 2^53))
+      stop(label, ": coordinates must be positive integers below 2^53")
+    x[[column]] <- if (all(position <= .Machine$integer.max)) as.integer(position) else position
+  }
+  if (anyDuplicated(newpat_cpi_site_key(x, site_columns))) stop(label, ": duplicate coordinates")
+  x
+}

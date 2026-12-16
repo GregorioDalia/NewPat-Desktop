@@ -27,6 +27,8 @@ Calling panels accept either spelling of chromosomes 1–22, X and Y (for exampl
 
 For prenatal and postnatal CPI, a duplicate locus such as `1:100` and `chr1:100` within one count or frequency table is rejected even without a panel. NewPat aligns panel and frequency names with the counts in temporary files. If selected samples mix spellings for one autosome at distinct loci or across tables, NewPat uses the `chr` spelling for that autosome in the staged data. It copies unchanged count tables byte for byte and records the source and prepared checksums in `input-validation.json`. NewPat preserves allele and frequency values and keeps assembly-specific accessions distinct.
 
+In CPI count and frequency tables, equivalent positive integer positions such as `100000`, `100000.0` and `1e5` identify the same site. This applies to both positions of a DNP. The native reader requires positions below 2⁵³ to keep adjacent coordinates distinct. Use integer digits for panel positions.
+
 Population frequencies and Contamination counts use tabs between columns. Double quotes around a field are allowed. NewPat decodes these fields in a temporary copy before passing the table to R. Fields cannot contain embedded tabs, line breaks or NUL characters. In Contamination and both CPI workflows, `" chr2 "`, `"chr2"` and `chr2` identify the same chromosome. NewPat trims outer spaces from chromosome names in working copies and records both checksums for normalized tables.
 
 Use ASCII digits without grouping separators for positions, counts and frequencies. For example, enter `20` instead of `2_0`. CPI frequency tables also support the decimal comma and scientific notation.

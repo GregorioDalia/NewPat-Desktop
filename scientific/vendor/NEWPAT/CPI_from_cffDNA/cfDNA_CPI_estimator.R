@@ -161,33 +161,11 @@ newpat_cfg[[paste0("err_const_", tolower(marker))]] <- err_const
 newpat_cfg[c("min_fetal_reads", "min_fetal_percent")] <- list(min_fetal_reads, min_fetal_percent)
 message("Mismatch constant used for ", marker, ": ", sprintf("%.17g", err_const))
 
-site_key <- function(x) {
-  do.call(paste, c(unname(as.list(x[site_columns])), sep="\t"))
-}
-
-check_sites <- function(x, required, label) {
-  missing <- setdiff(required, names(x))
-  if (length(missing)) stop(label, ": missing columns ", paste(missing, collapse=", "))
-  if (anyNA(x[site_columns]) || anyDuplicated(site_key(x))) {
-    stop(label, ": missing or duplicate coordinates")
-  }
-  if (any(!nzchar(trimws(as.character(x$chr))))) stop(label, ": empty chromosome")
-  for (column in setdiff(site_columns, "chr")) {
-    values <- suppressWarnings(as.numeric(x[[column]]))
-    if (any(!is.finite(values) | values < 1 | values != floor(values)))
-      stop(label, ": coordinates must be positive integers")
-  }
-}
+# NewPat, 2026-12-16: compare integral positions consistently in all CPI tables.
+site_key <- function(x) newpat_cpi_site_key(x, site_columns)
 
 if (has_markers) {
-  check_sites(marker_list, marker_columns, "marker list")
-  for (column in setdiff(site_columns, "chr")) {
-    position <- suppressWarnings(as.numeric(marker_list[[column]]))
-    if (any(!is.finite(position) | position < 1 | position != floor(position))) {
-      stop("Marker list positions must be positive integers")
-    }
-    marker_list[[column]] <- position
-  }
+  marker_list <- newpat_cpi_sites(marker_list, site_columns, marker_columns, "marker list")
   marker_list$REF <- toupper(marker_list$REF)
   marker_list$ALT <- toupper(marker_list$ALT)
   allele_pattern <- if (marker == "SNP") "^[ACGT]$" else "^[ACGT]{2}$"
@@ -197,14 +175,10 @@ if (has_markers) {
           marker_list$REF == marker_list$ALT)) {
     stop("Marker list must contain distinct REF and ALT alleles for the selected marker type")
   }
-  # Check again after converting positions, so equivalent coordinates cannot repeat.
-  check_sites(marker_list, marker_columns, "marker list")
-  
 }
 
-check_sites(population, c(site_columns, "Ref_f.pop", "Alt_f.pop"),
-            "population frequencies")
-population$chr <- as.character(population$chr)
+population <- newpat_cpi_sites(population, site_columns, c("Ref_f.pop", "Alt_f.pop"),
+                               "population frequencies")
 if (has_markers) {
   # Frequencies are required only for loci eligible for an autosomal CPI.
   required_markers <- marker_list[newpat_cpi_is_autosome(marker_list$chr), , drop=FALSE]
@@ -232,8 +206,7 @@ read_calls <- function(path) {
   x <- newpat_read_marker_table(path, header=TRUE, check.names=FALSE, stringsAsFactors=FALSE,
                   colClasses=c(chr="character", REF="character", ALT="character"))
   if (marker_type(x, path) != marker) stop(path, ": format differs from population frequencies")
-  check_sites(x, c(site_columns, "REF", "ALT", "N_REF", "N_ALT", "N_Other", "total_count"), path)
-  x$chr <- as.character(x$chr)
+  x <- newpat_cpi_sites(x, site_columns, c("REF", "ALT", "N_REF", "N_ALT", "N_Other", "total_count"), path)
   if (has_markers) {
     # Restrict all downstream calculations to the supplied marker list.
     x <- x[site_key(x) %in% site_key(marker_list), , drop=FALSE]
@@ -312,13 +285,7 @@ if (has_markers) {
     x <- newpat_read_marker_table(path, header=TRUE, sep="\t", check.names=FALSE, stringsAsFactors=FALSE,
                     colClasses=c(chr="character"))
     if (marker_type(x, path) != marker) stop("Marker panel differs from population type")
-    check_sites(x, site_columns, path)
-    x$chr <- as.character(x$chr)
-    for (key in setdiff(site_columns, "chr")) {
-      x[[key]] <- suppressWarnings(as.numeric(x[[key]]))
-      if (any(!is.finite(x[[key]]) | x[[key]] < 1 | x[[key]] != floor(x[[key]]))) stop("Invalid panel coordinates")
-    }
-    check_sites(x, site_columns, path)
+    x <- newpat_cpi_sites(x, site_columns, character(), path)
     required_sites <- x[newpat_cpi_is_autosome(x$chr), site_columns, drop=FALSE]
     if (anyNA(match(site_key(required_sites), site_key(population)))) stop("Missing population frequencies for marker panel")
     x

@@ -51,6 +51,12 @@ Outputs include genotype and REF/ALT/Other plots, genotype tables and summaries 
 
 This module accepts SNP coordinates (`chr,pos`) or DNP coordinates (`chr,pos1,pos2`) and a compatible panel. The Other filter uses `Other/(REF+ALT+Other)`. Per-site contamination is `unexpected/(REF+ALT)`. Genotype thresholds, the Other filter and zero inclusion are configurable. The summary reports `informative_sites`, arithmetic mean and standard deviation. With no informative sites the count is zero and estimates are `NA`.
 
+## CPI coordinate matching
+
+Both operational CPI scripts use the shared coordinate reader in [settings.R](../src/newpat_scientific/settings.R). The reader normalizes `pos`, or both `pos1` and `pos2`, in the population, panel and count tables before duplicate detection, allele checks and site selection. It keeps numeric coordinates for the joins and uses decimal digits for text lookup keys. An integral value such as `100000` therefore has the same identity whether R inferred integer or double storage. The reader rejects positions at or above 2⁵³ because distinct integer positions can round to the same double. Chromosome identifiers remain text.
+
+The 16 December 2026 change concerns coordinate matching. The frozen upstream scripts, genotype thresholds, PI formulas and order of aggregation remain unchanged. The native regression in `tests/test_native_r_cpi_locus_scope.py` checks both marker types with mixed numeric representations, a genuinely absent paternal call and conflicting alleles.
+
 ## Prenatal CPI
 
 Inputs are explicit maternal cfDNA–father pairs, compatible SNP/DNP population frequencies and optional panels. Shared samples are read once. The module computes curves over exact intervals. Select a minimum fetal-read count, a percentage of maternal REF + ALT reads, or both. When neither is specified, the minimum is two reads. With percentage alone, the curve starts at one read. Active filters are inclusive and the marker type determines the error constant. Missing ancillary metadata does not exclude sites with valid scientific fields. Each parent must meet the selected coverage and Other-read limits. An experimental option includes presumed homozygous fetal sites in the CPI and records their contribution separately. Fetal fraction uses putative heterozygous fetal sites. Outputs include the fraction, log CPI, threshold series, HOM site table and paginated PDFs.

@@ -334,3 +334,76 @@ class NativeCpiLocusScope(unittest.TestCase):
                 for row in curves:
                     self.assertTrue(math.isinf(float(row["CPI"])))
                     self.assertAlmostEqual(float(row["log_CPI"]), 620)
+
+    def test_numeric_coordinate_identity_in_cpi_joins_and_allele_checks(self):
+        # The 14th eligible locus moves this synthetic result above log10(CPI)=4.
+        # Only the last locus truly lacks a paternal call. DNP exercises both
+        # columns at a position R may print as either 100000 or 1e+05.
+        positions = [99999, 100000, *range(100101, 100113), 200000]
+        for marker in ("SNP", "DNP"):
+            header = coordinate_header(marker)
+            bases = alleles(marker)
+
+            def locus(position, style="integer"):
+                coords = (position,) if marker == "SNP" else (position, position + 1)
+                return ("chr1", *(format(p, style) if style != "integer" else str(p) for p in coords))
+
+            for workflow in ("cpi", "cpin"):
+                for case in ("integers", "mixed", "no_panel", "wrong_frequency", "wrong_parent"):
+                    if case == "wrong_parent" and workflow == "cpin":
+                        continue  # The trio checks shared alleles after a full join.
+                    with self.subTest(workflow=workflow, marker=marker, case=case), tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        explicit = case in ("integers", "mixed")
+                        panel = root / "panel.tsv"
+                        write_table(panel, (*header, "REF", "ALT"), [(*locus(p), *bases) for p in positions])
+                        freq = root / "population.tsv"
+                        style = "integer" if case == "integers" else ".1f"
+                        freq_header = [] if case == "wrong_parent" else ["REF", "ALT"]
+                        rows = []
+                        for p in positions:
+                            pair = bases[::-1] if case == "wrong_frequency" and p == 100000 else bases
+                            rows.append((*locus(p, style), *(pair if freq_header else ()), .75, .25))
+                        write_table(freq, (*header, *freq_header, "Ref_f.pop", "Alt_f.pop"), rows)
+                        calls = {"MotherM": (96, 4), "FatherF": (50, 50)}
+                        if workflow == "cpi":
+                            options = dict(pairs="M:F", cutoff_mode="panel" if explicit else "all",
+                                           cutoffs=[{"label": "", "path": str(panel)}] if explicit else [])
+                        else:
+                            calls["ChildC"] = (50, 50)
+                            options = dict(trios="M:F:C", markers=str(panel) if explicit else None, child_prefix="Child")
+                        samples = []
+                        for name, counts in calls.items():
+                            path = root / f"{name}.txt"
+                            rows = []
+                            for p in positions[:-1] if name == "FatherF" else positions:
+                                swap = name == "FatherF" and case == "wrong_parent" and p == 100000
+                                key = locus(p, ".6e" if swap else "integer")
+                                rows.append((*key, *(bases[::-1] if swap else bases), *counts, 0, 100))
+                            write_table(path, (*header, "REF", "ALT", "N_REF", "N_ALT", "N_Other", "total_count"), rows)
+                            samples.append({"path": str(path), "name": path.name})
+                        result = execute_workflow(workflow, root / "run", marker_type=marker, samples=samples,
+                                                  popfreq=str(freq), mother_prefix="Mother", father_prefix="Father",
+                                                  **options)
+                        if case.startswith("wrong"):
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn("alleles differ from population frequencies" if case == "wrong_frequency"
+                                          else "different REF or ALT alleles", result.stdout + result.stderr)
+                            continue
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        out = root / "run/output"
+                        if workflow == "cpi":
+                            row, = table(out / "Summary_FetalFraction_CPI.csv", ",")
+                            self.assertEqual((row["N_sites_mother"], row["N_sites_father"]), ("15", "14"))
+                            count, log_index = row["N_sites_HET_child"], row["Log10_CPI_medianFF"]
+                            sites = table(next(out.glob("*_HET_child_sites.txt")))
+                        else:
+                            row, = table(out / "Summary_Postnatal_CPI.txt")
+                            count, log_index = row["N_sites"], row["Log10_CPI"]
+                            self.assertEqual(float(row["CPI"]), 2**14)
+                            sites = table(next(out.glob("*_sites.txt")))
+                            self.assertEqual([s["Status"] for s in sites], ["eligible"] * 14 + ["missing_call"])
+                        self.assertEqual([tuple(site[c] for c in header) for site in sites],
+                                         [locus(p) for p in positions[:len(sites)]])
+                        self.assertEqual(count, "14")
+                        self.assertAlmostEqual(float(log_index), math.log10(2**14))

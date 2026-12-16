@@ -3,8 +3,8 @@
   "workflow": "cpin",
   "source": {
     "path": "scientific/vendor/NEWPAT/CPI_postnatal/Postnatal_CPI.R",
-    "sha256": "f617fc215e8e03706c2acfc8dcabf64f4ca4e3260c534ab235792f922cf76367",
-    "line_count": 477
+    "sha256": "bd31cb9dd53edf3b88e237d1db73e8e943567b446617d5880bfb2b647d8a9373",
+    "line_count": 456
   },
   "public_parameters": [
     {
@@ -452,12 +452,12 @@
         ]
       },
       "description": {
-        "it": "Coordinate univoche per tabella; gli alleli condivisi devono concordare. Sono ammessi conteggi interi non negativi e total_count uguale alla loro somma.",
-        "en": "Coordinates must be unique per table and shared alleles must agree. Counts are nonnegative integers and total_count must equal their sum."
+        "it": "Coordinate univoche per tabella; gli alleli condivisi devono concordare. Sono ammessi conteggi interi non negativi e total_count uguale alla loro somma. Le posizioni intere equivalenti identificano lo stesso locus in conteggi, frequenze e pannelli.",
+        "en": "Coordinates must be unique per table and shared alleles must agree. Counts are nonnegative integers and total_count must equal their sum. Equivalent integer positions identify the same locus in counts, frequencies and panels."
       },
       "source_lines": [
         102,
-        213
+        193
       ]
     },
     {
@@ -473,8 +473,8 @@
         "en": "Total coverage and Other fraction are checked for each member independently. The REF ratio determines the genotype."
       },
       "source_lines": [
-        255,
-        269
+        234,
+        248
       ]
     },
     {
@@ -486,8 +486,8 @@
         "en": "Zero coverage with missing total is normalized in memory only; original inputs are not rewritten. All other missing counts are errors. Header-only tables and entirely NA total_count columns are handled explicitly; no eligible loci produce NA estimates and empty curves."
       },
       "source_lines": [
-        313,
-        333
+        292,
+        312
       ]
     },
     {
@@ -504,8 +504,8 @@
         "en": "For sites with an obligatory paternal allele, divide its transmission probability or the mismatch weight by its population frequency."
       },
       "source_lines": [
-        344,
-        360
+        323,
+        339
       ]
     },
     {
@@ -529,8 +529,8 @@
         "en": "The first applicable exclusion is recorded per locus. An eligible site contributes to the trio result."
       },
       "source_lines": [
-        410,
-        424
+        389,
+        403
       ]
     },
     {
@@ -547,8 +547,8 @@
         "en": "LogCPI avoids product underflow; CPI can be 0 or Inf when exponentiation exceeds floating-point range. No eligible sites gives NA. If division by a positive finite frequency overflows, retain the finite logarithm using a difference of logs; ordinary values preserve their rounding. A positive frequency that rounds to zero on import is recorded with its coordinate, allele and original token. Only contributions requiring it are excluded from the CPI."
       },
       "source_lines": [
-        444,
-        466
+        423,
+        445
       ]
     },
     {
@@ -560,8 +560,8 @@
         "en": "An eligible heterozygous mother–child site has no obligatory paternal allele. It has its own count and PI."
       },
       "source_lines": [
-        444,
-        450
+        423,
+        429
       ]
     },
     {
@@ -578,8 +578,8 @@
         "en": "One scalar per trio, expressed as CPI and log₁₀(CPI), plus a site-level record for every evaluated locus."
       },
       "source_lines": [
-        451,
-        477
+        430,
+        456
       ]
     },
     {
@@ -594,8 +594,8 @@
         ]
       },
       "source_lines": [
-        410,
-        423
+        389,
+        402
       ],
       "description": {
         "it": "Il CPI e, nel prenatale, la frazione fetale usano esclusivamente i marcatori sui cromosomi primari 1–22. Le tabelle di origine conservano tutti i loci.",
@@ -841,10 +841,10 @@
           },
           {
             "path": "src/newpat_scientific/settings.R",
-            "sha256": "a2e313f7bfffbdedbb7b0b03a960290d1e1210447e4158f1eee9ed5f88444079",
+            "sha256": "cdff6ce57a78e2642b6a7a03709a1b62b7d10881574d8d865b59a67b0c1599e3",
             "source_lines": [
               1,
-              198
+              225
             ]
           }
         ]
@@ -945,47 +945,47 @@
     },
     {
       "start": 97,
-      "end": 213,
+      "end": 193,
       "summary": {
         "it": "Tipi di marcatore, frequenze e validazione del pannello.",
         "en": "Marker types, frequency tables and panel validation."
       }
     },
     {
-      "start": 214,
-      "end": 270,
+      "start": 194,
+      "end": 249,
       "summary": {
         "it": "Tabelle di conteggio, alleli, genotipi e controlli di qualità.",
         "en": "Count tables, alleles, genotypes and quality checks."
       }
     },
     {
-      "start": 271,
-      "end": 344,
+      "start": 250,
+      "end": 323,
       "summary": {
         "it": "Combinazioni genotipiche, allele obbligato e preparazione dei campioni condivisi.",
         "en": "Genotype combinations, obligatory allele and shared sample preparation."
       }
     },
     {
-      "start": 345,
-      "end": 371,
+      "start": 324,
+      "end": 350,
       "summary": {
         "it": "PI per l’allele obbligato, controlli iniziali e impostazioni effettive.",
         "en": "PI for the obligatory allele, preflight and effective settings."
       }
     },
     {
-      "start": 372,
-      "end": 450,
+      "start": 351,
+      "end": 429,
       "summary": {
         "it": "Unione delle tabelle del trio, motivi di esclusione e contributi al PI.",
         "en": "Trio joins, exclusion rules and PI contributions."
       }
     },
     {
-      "start": 451,
-      "end": 477,
+      "start": 430,
+      "end": 456,
       "summary": {
         "it": "Tabella dei siti e unico CPI per trio, inclusi i risultati non disponibili.",
         "en": "Site audit and single CPI result per trio, including unavailable results."
