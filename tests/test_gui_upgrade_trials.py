@@ -512,18 +512,26 @@ def test_gui_update_blocks_demo_until_launch_refused(page, upgrade_session, monk
 @pytest.mark.parametrize("channel,version,count", [("stable", "1.1.0", 300)])
 @pytest.mark.parametrize("platform", ["windows-zip-x86_64", "windows-bootstrap-x86_64"])
 @pytest.mark.parametrize("language", ["en"])
-def test_gui_lost_install_reply_recovers_windows_close(page, upgrade_session, monkeypatch):
+@pytest.mark.parametrize("changed", [False, True])
+def test_gui_lost_install_reply_recovers_windows_close(page, upgrade_session, monkeypatch, changed):
     from newpat.desktop import app as desktop
 
+    service, _, _ = upgrade_session
     monkeypatch.setattr(desktop, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr("newpat.update_handoff.sys", SimpleNamespace(platform="win32"))
     launch = Mock(return_value=True)
-    monkeypatch.setattr("newpat.update_handoff.begin_update", launch)
+    monkeypatch.setattr("newpat.update_handoff.begin_update", begin_update)
+    monkeypatch.setattr("newpat.update_handoff._start_windows_update", launch)
     close = Mock(return_value=True)
     monkeypatch.setattr(DesktopApplication, "_request_close", close)
 
     def lose_reply(route):
         if route.request.method == "POST" and route.request.post_data_json["method"] == "updates.install":
-            assert route.fetch().json()["result"]["status"] == "handoff_started"
+            reply = route.fetch().json()
+            if changed:
+                assert reply["error"]["code"] == "update_package"
+            else:
+                assert reply["result"]["status"] == "handoff_started"
             route.abort("connectionreset")
         else:
             route.fallback()
@@ -531,6 +539,20 @@ def test_gui_lost_install_reply_recovers_windows_close(page, upgrade_session, mo
     page.route("**/api", lose_reply)
     for action in ("check-updates", "download-update", "install-update"):
         page.locator(f'[data-action="{action}"]').first.click()
+    if changed:
+        package, = service._downloads.values()
+        package.write_bytes(b"!" * package.stat().st_size)
+        with page.expect_response(lambda r: r.request.method == "POST" and
+                                  r.request.post_data_json["method"] == "updates.handoff_status") as poll:
+            page.locator('[data-action="confirm-install-update"]').click()
+        assert poll.value.json()["result"] == {
+            "status": "not_started", "close_required": False, "error_code": "update_package",
+        }
+        page.locator('[data-action="download-update"]').wait_for()
+        assert not page.locator('[data-action="install-update"]').count() and not service._downloads
+        launch.assert_not_called()
+        close.assert_not_called()
+        return
     with page.expect_response(lambda r: r.request.method == "POST" and
                                r.request.post_data_json["method"] == "app.close"):
         page.locator('[data-action="confirm-install-update"]').click()

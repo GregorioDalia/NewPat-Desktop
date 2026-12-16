@@ -421,9 +421,12 @@ class DesktopApplication:
             # let one close authorize two workers, even after a declined close.
             with self._handoff_lock:
                 if method == "updates.handoff_status":
-                    if self._windows_handoff != "ready":
+                    # Preserve a failed attempt's error after a lost reply. Only
+                    # a ready Windows worker can still request application exit.
+                    outcome = self.service.call(method, params)
+                    if outcome.get("close_required") and self._windows_handoff != "ready":
                         return {"status": "not_started", "close_required": False}
-                    return self.service.call(method, params)
+                    return outcome
                 if self._windows_handoff is not None:
                     raise DesktopMessageError("handoff_pending", "Chiudi e riapri NewPat prima di riprovare.")
                 result = self.service.call(method, params)
