@@ -5,11 +5,12 @@ from pathlib import Path
 import shutil
 
 from newpat_scientific.chromosomes import chromosome_region, prefix_alias
-from newpat_scientific.files import has_tsv_quotes, write_native_table
+from newpat_scientific.files import FrequencyAlleles, has_tsv_quotes, write_native_table
 
 
 class CpiStaging:
-    def __init__(self, counts: dict[str, set[str]], frequencies: set[str]):
+    def __init__(self, counts: dict[str, set[str]], frequencies: FrequencyAlleles):
+        self.header_changes = frequencies.header_changes
         # Prefer the spelling already present in all counts. If the family
         # mixes aliases, use chrN consistently regardless of sample order.
         names = {}
@@ -25,7 +26,7 @@ class CpiStaging:
                     names[key] = "chr" + key
         # A panel can still require frequencies after the last count row
         # for a chromosome was excluded. Keep the counts' spelling first.
-        for raw in sorted(frequencies):
+        for raw in sorted(frequencies.contigs):
             name = raw.strip()
             if chromosome_region(name) == "autosomes":
                 names.setdefault(prefix_alias(name), name)
@@ -36,7 +37,7 @@ class CpiStaging:
                     if (target := names.get(prefix_alias(name.strip()), name.strip())) != name}
 
         self.count_changes = {sample: changes(contigs) for sample, contigs in counts.items()}
-        self.frequency_changes = changes(frequencies)
+        self.frequency_changes = changes(frequencies.contigs)
 
     def prepare(self, samples: dict[str, Path], staged: Path, population: Path, native_population: Path):
         normalized = []
@@ -47,8 +48,9 @@ class CpiStaging:
                 normalized.append((source, target))
             else:
                 shutil.copy2(source, target)
-        if self.frequency_changes or has_tsv_quotes(population):
-            write_native_table(population, native_population, self.frequency_changes)
+        if self.frequency_changes or self.header_changes or has_tsv_quotes(population):
+            write_native_table(population, native_population, self.frequency_changes,
+                               header_changes=self.header_changes)
             normalized.append((population, native_population))
             population = native_population
         return population, normalized

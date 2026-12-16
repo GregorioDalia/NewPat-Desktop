@@ -387,7 +387,7 @@ class NativeCpiLocusScope(unittest.TestCase):
                                                   **options)
                         if case.startswith("wrong"):
                             self.assertNotEqual(result.returncode, 0)
-                            self.assertIn("alleles differ from population frequencies" if case == "wrong_frequency"
+                            self.assertIn("alleli REF/ALT discordanti dalle frequenze di popolazione" if case == "wrong_frequency"
                                           else "different REF or ALT alleles", result.stdout + result.stderr)
                             continue
                         self.assertEqual(result.returncode, 0, result.stderr)

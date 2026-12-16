@@ -12,7 +12,7 @@ from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
 from newpat_scientific.files import (
     FileIdentities, locus_key, nonnegative_integer, table_rows,
-    inspect_count_input, require_file, require_population_frequencies, detect_marker_type,
+    inspect_count_input, require_file, FrequencyAlleles, detect_marker_type,
     write_input_report,
 )
 from newpat_scientific.panels import read_position_panel, write_position_panel
@@ -129,7 +129,8 @@ def prepare_cpi(request: object) -> list[str]:
         raise ValidationError("Nessuna tabella di input per CPI.")
     samples: dict[str, Path] = {}
     identities = FileIdentities()
-    warnings = []
+    frequencies = FrequencyAlleles(popfreq, marker)
+    warnings = frequencies.warnings
     count_contigs = {}
     for item in selected:
         if not isinstance(item, dict) or set(item) != {"path", "name"}:
@@ -139,14 +140,12 @@ def prepare_cpi(request: object) -> list[str]:
             raise ValidationError(f"Campione CPI inatteso o duplicato: {name}")
         source = require_file(_absolute_path(item["path"], "Output del caller"), "Output del caller")
         identities.claim_sample(source, name, "CPI")
-        issues, count_contigs[name] = inspect_count_input(source, marker, cpi=True)
+        issues, count_contigs[name] = inspect_count_input(source, marker, cpi=True, frequencies=frequencies)
         warnings.extend(issues)
         samples[name] = source
     if set(samples) != set(required_names):
         raise ValidationError("Mancano campioni richiesti dalle coppie CPI.")
-    frequency_contigs = set()
-    warnings.extend(require_population_frequencies(popfreq, marker_type=marker, contigs=frequency_contigs))
-    staging = CpiStaging(count_contigs, frequency_contigs)
+    staging = CpiStaging(count_contigs, frequencies)
 
     mode = request["cutoff_mode"]
     cutoffs = request["cutoffs"]
@@ -175,7 +174,9 @@ def prepare_cpi(request: object) -> list[str]:
             raise ValidationError(f"Etichetta cutoff duplicata: {label}")
         labels.add(label)
         source = require_file(_absolute_path(item["path"], "Pannello cutoff"), "Pannello cutoff")
-        panels.append((label, source, read_position_panel(source, marker_type=marker, contigs=staging.contigs, warnings=warnings)))
+        records = read_position_panel(source, marker_type=marker, contigs=staging.contigs, warnings=warnings)
+        frequencies.check_panel(source, records)
+        panels.append((label, source, records))
 
     work_dir = _absolute_path(request["work_dir"], "Cartella di lavoro")
     out_dir = _absolute_path(request["out_dir"], "Cartella risultati")

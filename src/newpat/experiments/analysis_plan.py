@@ -12,8 +12,8 @@ from newpat.experiments.workflow_inputs import bind_alignment, bind_reference, s
 from newpat_scientific.chromosomes import chromosome_region
 from newpat_scientific.errors import LocalizedValidationError
 from newpat.validation.files import FileIdentities, require_file, require_snp_pileup
-from newpat_scientific.files import alignment_suffix, require_count_input, require_population_frequencies
-from newpat_scientific.panels import read_dnp_list, read_position_panel, read_regional_panel, read_snp_positions
+from newpat_scientific.files import FrequencyAlleles, alignment_suffix, require_count_input
+from newpat_scientific.panels import read_dnp_list, read_position_panel, read_regional_panel, read_snp_list
 
 _ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,47}\Z")
 _CONSUMERS = ("contamination", "cpi", "cpin")
@@ -192,6 +192,7 @@ class _PlanInputs:
         self.mapping: list[dict] = []
         self.samples: list[dict] = []
         self.table_paths: dict[str, Path] = {}
+        self.caller_frequencies: dict[str, FrequencyAlleles] = {}
         self.references: dict[str, dict[str, dict]] = {"DNP": {}, "SNP": {}}
         self._known_ids: set[str] = set()
         self._file_ids = FileIdentities()
@@ -259,7 +260,9 @@ class _PlanInputs:
                 self.mounts.bind_file(path, target=target)
                 self.files.append(path)
             else:
-                require_count_input(path, branch, cpi=cpi, language=self.language)
+                # CPI tables are scanned once the selected family and its population are known.
+                if not cpi:
+                    require_count_input(path, branch, cpi=False, language=self.language)
                 self.table_paths[plan_id] = path
                 if shared:
                     target = shared["container_path"]
@@ -335,8 +338,9 @@ def _families(entries, roles, refs, marker, language):
             for identifier, *members in entries]
 
 
-def _check_postnatal_panel(path, marker, language):
+def _check_postnatal_panel(path, marker, language, frequencies):
     records = read_position_panel(path, marker, region="autosomes", language=language)
+    frequencies.check_panel(path, records)
     if any(not record.reference or not record.alternative for record in records):
         raise ValidationError("The postnatal CPI panel also requires REF and ALT alleles."
                               if language == "en" else
@@ -363,8 +367,18 @@ def _consumer_steps(inputs: _PlanInputs, branch: _Branch, analyses, caller_panel
         if freq is None:
             raise ValidationError(f"CPI prenatale o postnatale richiede --{prefix}-popfreq per il ramo {marker}.")
         label = f"{marker} frequencies" if language == "en" else "Frequenze " + marker
-        popfreq_target = inputs.bind(freq, label, f"{prefix}-population.tsv",
-                                     lambda path: require_population_frequencies(path, marker, language=language))
+        popfreq_target = inputs.bind(freq, label, f"{prefix}-population.tsv")
+        frequencies = FrequencyAlleles(Path(freq).expanduser().resolve(), marker, language=language)
+        used = {ref["sample"] for family in (*prenatal, *postnatal)
+                for role, ref in family.items() if role != "id"}
+        for ref in refs.values():
+            sid = ref["sample"]
+            if "step" in ref:
+                if sid in used:
+                    inputs.caller_frequencies[marker] = frequencies
+            else:
+                require_count_input(inputs.table_paths[sid], marker, language=language,
+                                    frequencies=frequencies if sid in used else None)
     if "contamination" in analyses:
         selected_panel = branch.contamination_panel
         target = caller_panel
@@ -386,7 +400,8 @@ def _consumer_steps(inputs: _PlanInputs, branch: _Branch, analyses, caller_panel
                       "parameters": {"marker_type": marker}})
     if "cpi" in analyses:
         cutoff_mode, cutoffs = select_cpi_cutoffs(panel=None, cutoffs=branch.cutoffs,
-                                                 cutoff_map=None, marker_type=marker, language=language)
+                                                 cutoff_map=None, marker_type=marker, language=language,
+                                                 frequencies=frequencies)
         cutoff_label = "CPI cutoff" if language == "en" else "Cutoff CPI"
         mapped_cutoffs = [{"label": label, "path": inputs.bind(path, cutoff_label, f"{prefix}-cutoffs/{i}.tsv")}
                           for i, (label, path) in enumerate(cutoffs, 1)]
@@ -399,7 +414,7 @@ def _consumer_steps(inputs: _PlanInputs, branch: _Branch, analyses, caller_panel
         if branch.postnatal_panel is not None:
             label = f"{marker} postnatal CPI panel" if language == "en" else "Pannello CPI postnatale " + marker
             target = inputs.bind(branch.postnatal_panel, label, f"{prefix}-cpin-panel.tsv",
-                                 lambda path: _check_postnatal_panel(path, marker, language))
+                                 lambda path: _check_postnatal_panel(path, marker, language, frequencies))
         steps.append({"id": f"{prefix}_cpin", "workflow": "cpin", "inputs": {
             "trios": postnatal,
             "popfreq": popfreq_target, "markers": target}, "parameters": {"marker_type": marker, "panel_region": "autosomes"}})
@@ -417,7 +432,7 @@ def _family_producers(steps) -> set[str]:
     return producers
 
 
-def _validate_caller_panels(steps, branches, panels, bam_ids, legacy_fetal_bam, fetal_panels):
+def _validate_caller_panels(steps, branches, panels, bam_ids, legacy_fetal_bam, fetal_panels, caller_frequencies):
     # Keep the combined DNP/Y contract for archived maternal plans.
     autosomal_callers = set() if legacy_fetal_bam else _family_producers(steps)
     for marker, branch in branches.items():
@@ -427,7 +442,7 @@ def _validate_caller_panels(steps, branches, panels, bam_ids, legacy_fetal_bam, 
         required = [step for step in steps if step["id"] in autosomal_callers
                     and step["workflow"] == marker.lower() + "-call"]
         if required or (fetal_panels and fetal_panels["autosomes"] == marker):
-            read_regional_panel(Path(source).expanduser(), marker, "autosomes")
+            records = read_regional_panel(Path(source).expanduser(), marker, "autosomes")
             for step in required:
                 step["parameters"]["panel_region"] = "autosomes"
         elif marker == "DNP":
@@ -435,9 +450,11 @@ def _validate_caller_panels(steps, branches, panels, bam_ids, legacy_fetal_bam, 
             if legacy_fetal_bam and not {"autosomes", "x"}.issubset(chromosome_region(r.chromosome) for r in records):
                 raise ValidationError("Il sesso fetale richiede marcatori autosomici e X nel pannello DNP.")
         else:
-            positions = read_snp_positions(Path(source).expanduser(), for_bed=bool(bam_ids))
-            if legacy_fetal_bam and not any(chromosome_region(chromosome) == "y" for chromosome, _ in positions):
+            records = read_snp_list(Path(source).expanduser(), for_bed=bool(bam_ids))
+            if legacy_fetal_bam and not any(chromosome_region(r.chromosome) == "y" for r in records):
                 raise ValidationError("Il sesso fetale richiede marcatori Y nel pannello SNP.")
+        if marker in caller_frequencies:
+            caller_frequencies[marker].check_panel(Path(source), records)
 
 
 def _append_maternal_steps(steps, inputs, maternal_bam, sex_tables, fetal_panels, reference_target, project_regions):
@@ -553,7 +570,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
         steps.extend(_consumer_steps(inputs, branches[marker], modules, panels[marker], pairs, trios))
 
     legacy_fetal_bam = maternal_bam is not None and fetal_panels is None
-    _validate_caller_panels(steps, branches, panels, bam_ids, legacy_fetal_bam, fetal_panels)
+    _validate_caller_panels(steps, branches, panels, bam_ids, legacy_fetal_bam, fetal_panels, inputs.caller_frequencies)
     _append_maternal_steps(steps, inputs, maternal_bam, sex_tables, fetal_panels, reference_target, project_regions)
     _apply_reviews(steps, locus_reviews, language)
     plan = {"schema_version": 1, "samples": inputs.samples, "steps": steps,

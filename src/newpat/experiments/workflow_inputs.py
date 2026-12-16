@@ -7,7 +7,7 @@ from newpat.errors import ValidationError
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
 from newpat.validation.files import FileIdentities, require_file, require_sidecar
 from newpat_scientific.cpi import validate_cutoff_label
-from newpat_scientific.files import alignment_index_suffixes, alignment_suffix
+from newpat_scientific.files import FrequencyAlleles, alignment_index_suffixes, alignment_suffix
 from newpat_scientific.panels import read_position_panel
 from newpat_scientific.reference_index import verify_layout
 
@@ -97,6 +97,7 @@ def select_bams(
 def select_cpi_cutoffs(
     *, panel: Path | None, cutoffs: list[tuple[str, Path]] | None,
     cutoff_map: str | None, panel_option: str = "--panel", marker_type: str = "DNP", language: str = "it",
+    frequencies: FrequencyAlleles | None = None,
 ) -> tuple[str, list[tuple[str, Path]]]:
     if sum((panel is not None, cutoffs is not None, cutoff_map is not None)) > 1:
         raise ValidationError(f"Scegliere {panel_option}, --cutoff oppure --cutoff-map.")
@@ -127,7 +128,9 @@ def select_cpi_cutoffs(
                 raise ValidationError(f"Etichetta cutoff duplicata: {label}")
             labels.add(label)
         source = require_file(source, "Pannello cutoff")
-        read_position_panel(source, marker_type, region="autosomes", language=language)
+        records = read_position_panel(source, marker_type, region="autosomes", language=language)
+        if frequencies is not None:
+            frequencies.check_panel(source, records)
         normalized_cutoffs.append((label, source))
     cutoff_mode = "panel" if panel is not None else "named" if normalized_cutoffs else "all"
     return cutoff_mode, normalized_cutoffs

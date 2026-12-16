@@ -27,7 +27,7 @@ from newpat.validation.files import (
 from newpat_scientific.contamination import contamination_sample_name
 from newpat_scientific.cpi import normalize_pairs
 from newpat_scientific.files import (
-    alignment_suffix, detect_marker_type, require_count_input, require_population_frequencies,
+    FrequencyAlleles, alignment_suffix, detect_marker_type, require_count_input,
 )
 from newpat_scientific.panels import read_position_panel
 from newpat.scientific_options import normalize_config, effective_config
@@ -301,11 +301,12 @@ class Workflows:
                 "mother_bam": original_paths["mother"], "father_bam": original_paths["father"],
             })
         panel = require_file(panel, "Pannello DNP")
-        read_dnp_list(panel, region="autosomes")
+        records = read_dnp_list(panel, region="autosomes")
         popfreq = require_file(popfreq, "Tabella frequenze di popolazione")
-        require_population_frequencies(popfreq)
+        frequencies = FrequencyAlleles(popfreq, "DNP")
+        frequencies.check_panel(panel, records)
         cutoff_mode, normalized_cutoffs = select_cpi_cutoffs(
-            panel=cpi_panel, cutoffs=cutoffs, cutoff_map=cutoff_map, panel_option="--cpi-panel",
+            panel=cpi_panel, cutoffs=cutoffs, cutoff_map=cutoff_map, panel_option="--cpi-panel", frequencies=frequencies,
         )
         if include_contamination:
             contamination_panel = (panel if contamination_panel is None else
@@ -619,7 +620,7 @@ class Workflows:
         input_dir = require_directory(input_dir, "Directory input CPI")
         popfreq = require_file(popfreq, "Tabella frequenze di popolazione")
         marker_type = detect_marker_type(popfreq, whitespace=False)
-        require_population_frequencies(popfreq, marker_type)
+        frequencies = FrequencyAlleles(popfreq, marker_type)
         pairs, names = normalize_pairs(pairs, mother_prefix, father_prefix)
         mounts = InputMounts(self.layout)
         popfreq_path = mounts.bind_file(popfreq, target=INPUT_ROOT / "population.tsv")
@@ -628,7 +629,7 @@ class Workflows:
         identities = FileIdentities()
         for number, name in enumerate(names, 1):
             source = require_file(input_dir / name, "Tabella campione CPI")
-            require_count_input(source, marker_type)
+            require_count_input(source, marker_type, frequencies=frequencies)
             identities.claim_sample(source, name, "CPI")
             sample_path = mounts.bind_file(
                 source, target=INPUT_ROOT / "cpi" / f"sample_{number:04d}.txt",
@@ -636,7 +637,7 @@ class Workflows:
             samples.append({"path": str(sample_path), "name": name})
             checked_inputs.append(source)
         cutoff_mode, normalized_cutoffs = select_cpi_cutoffs(
-            panel=panel, cutoffs=cutoffs, cutoff_map=cutoff_map, marker_type=marker_type,
+            panel=panel, cutoffs=cutoffs, cutoff_map=cutoff_map, marker_type=marker_type, frequencies=frequencies,
         )
         checked_inputs.extend(source for _, source in normalized_cutoffs)
         mapped_cutoffs = [
@@ -765,7 +766,7 @@ class Workflows:
         input_dir = require_directory(input_dir, "Directory input CPI postnatale")
         popfreq = require_file(popfreq, "Frequenze di popolazione CPI postnatale")
         marker_type = detect_marker_type(popfreq, whitespace=False)
-        require_population_frequencies(popfreq, marker_type)
+        frequencies = FrequencyAlleles(popfreq, marker_type)
         trios, names = normalize_trios(trios, mother_prefix, father_prefix, child_prefix)
         mounts = InputMounts(self.layout)
         frequency_target = mounts.bind_file(popfreq, target=INPUT_ROOT / "population.tsv")
@@ -773,7 +774,7 @@ class Workflows:
         identities = FileIdentities()
         for number, name in enumerate(names, 1):
             source = require_file(input_dir / name, "Tabella campione CPI postnatale")
-            require_count_input(source, marker_type)
+            require_count_input(source, marker_type, frequencies=frequencies)
             identities.claim_sample(source, name, "CPI postnatale")
             target = mounts.bind_file(source, target=INPUT_ROOT / "cpin" / f"sample_{number:04d}.txt")
             input_files.append(source)
@@ -783,6 +784,7 @@ class Workflows:
         if panel is not None:
             panel = require_file(panel, "Pannello CPI postnatale")
             records = read_position_panel(panel, marker_type, region="autosomes")
+            frequencies.check_panel(panel, records)
             if any(not record.reference or not record.alternative for record in records):
                 raise ValidationError("Il pannello CPI postnatale richiede anche gli alleli REF e ALT.")
             input_files.append(panel)

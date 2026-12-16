@@ -177,24 +177,26 @@ def detect_marker_type(path: Path, *, whitespace: bool = True, language: str = "
 
 
 def require_count_input(path: Path, marker_type: str | None = None, *, cpi: bool = True,
-                        contigs: set[str] | None = None, language: str = "it") -> list[dict]:
+                        contigs: set[str] | None = None, language: str = "it",
+                        frequencies: FrequencyAlleles | None = None) -> list[dict]:
     if contigs is None:
-        return _counts(path, cpi=cpi, marker_type=marker_type, language=language)
-    warnings, names = inspect_count_input(path, marker_type, cpi=cpi, language=language)
+        return _counts(path, cpi=cpi, marker_type=marker_type, language=language, frequencies=frequencies)
+    warnings, names = inspect_count_input(path, marker_type, cpi=cpi, language=language, frequencies=frequencies)
     contigs.update(name.strip() for name in names)
     return warnings
 
 
 def inspect_count_input(path: Path, marker_type: str | None, *, cpi: bool,
-                        language: str = "it") -> tuple[list[dict], set[str]]:
+                        language: str = "it", frequencies: FrequencyAlleles | None = None) -> tuple[list[dict], set[str]]:
     """Also return original names so staging detects padding before normalizing aliases."""
     names = set()
-    warnings = _counts(path, cpi=cpi, marker_type=marker_type, contigs=names, language=language)
+    warnings = _counts(path, cpi=cpi, marker_type=marker_type, contigs=names, language=language, frequencies=frequencies)
     return warnings, names
 
 
 def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
-            contigs: set[str] | None = None, language: str = "it") -> list[dict]:
+            contigs: set[str] | None = None, language: str = "it",
+            frequencies: FrequencyAlleles | None = None) -> list[dict]:
     seen = set()
     warnings = []
     detected = detect_marker_type(path, language=language)
@@ -250,6 +252,8 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
         if row["REF"].upper() == row["ALT"].upper():
             raise ValidationError(f"{path.name}: row {number}, REF and ALT must be distinct." if language == "en" else
                                   f"{path.name}: riga {number}, REF e ALT devono essere distinti.")
+        if frequencies is not None:
+            frequencies.check(identity, row["REF"], row["ALT"], path, number)
         if "ratio_REF_ALT" in row:
             raw = row["ratio_REF_ALT"].strip()
             if raw in {"NA", "NaN", ""}:
@@ -330,8 +334,9 @@ def has_tsv_quotes(source: Path) -> bool:
         return any(b'"' in chunk for chunk in iter(lambda: handle.read(128 * 1024), b""))
 
 
-def write_native_table(source: Path, target: Path, changes: dict[str, str], *, whitespace: bool = False):
-    """Reuse the validator's parser and change only chromosome spelling and field delimiters."""
+def write_native_table(source: Path, target: Path, changes: dict[str, str], *, whitespace: bool = False,
+                       header_changes: dict[str, str] | None = None):
+    """Preserve cell values except for declared chromosome aliases."""
     with target.open("x", encoding="utf-8", newline="") as out:
         # CPI count tables alone use R's whitespace separator and need quoting for embedded spaces.
         writer = csv.writer(out, delimiter="\t", lineterminator="\n",
@@ -341,7 +346,7 @@ def write_native_table(source: Path, target: Path, changes: dict[str, str], *, w
         header_written = False
         for _, row in rows:
             if not header_written:
-                writer.writerow(row.keys())
+                writer.writerow([header_changes.get(name, name) for name in row] if header_changes else row.keys())
                 header_written = True
             row["chr"] = changes.get(row["chr"], row["chr"])
             writer.writerow(row.values())
@@ -350,8 +355,60 @@ def write_native_table(source: Path, target: Path, changes: dict[str, str], *, w
             writer.writerow(tabular_header(source, whitespace=whitespace))
 
 
+def _allele_columns(fields, path: Path, language: str) -> dict[str, str]:
+    # Old frequency tables omit *both* columns. Never silently treat a partial
+    # pair or two spellings of the same column as unrelated annotations.
+    names = [(field.strip().upper(), field) for field in fields if field.strip().upper() in ("REF", "ALT")]
+    columns = dict(names)
+    if names and (len(names) != 2 or len(columns) != 2):
+        raise LocalizedValidationError(
+            "input.frequency_allele_columns", language,
+            it=f"{path.name}: nelle frequenze indicare una sola colonna REF e una ALT oppure ometterle entrambe.",
+            en=f"{path.name}: supply exactly one REF and one ALT column in the frequencies or omit both.")
+    return columns
+
+
+class FrequencyAlleles:
+    """One validated population table, keyed like the CPI joins. Local to an input check."""
+
+    def __init__(self, path: Path, marker: str, *, language: str = "it"):
+        self.path = path
+        self.language = language
+        self.contigs: set[str] = set()
+        self.header_changes: dict[str, str] = {}
+        self.loci: dict[tuple, tuple[str, str, int]] = {}
+        self.warnings = require_population_frequencies(
+            path, marker, contigs=self.contigs, language=language, alleles=self)
+
+    def check(self, key: tuple, ref: str, alt: str, source: Path, row: int | None = None):
+        expected = self.loci.get(key)
+        if expected is None or expected[:2] == (ref.upper(), alt.upper()):
+            return
+        locus = f"{key[0]}:" + "-".join(map(str, key[1:]))
+        detail = f"{locus} ({ref}/{alt} ≠ {expected[0]}/{expected[1]})"
+        it = f"{source.name}, riga {row}" if row else source.name
+        en = f"{source.name}, row {row}" if row else source.name
+        raise LocalizedValidationError(
+            "input.frequency_allele_mismatch", self.language,
+            it=f"{it}: alleli REF/ALT discordanti dalle frequenze di popolazione "
+               f"({self.path.name}, riga {expected[2]}) per {detail}.",
+            en=f"{en}: alleles differ from population frequencies "
+               f"({self.path.name}, row {expected[2]}) for {detail}.")
+
+    def check_panel(self, source: Path, records):
+        if not self.loci:
+            return
+        for record in records:
+            if record.reference:
+                positions = ((record.position,) if hasattr(record, "position")
+                             else (record.pos1, record.pos2))
+                self.check((prefix_alias(record.chromosome), *positions),
+                           record.reference, record.alternative, source)
+
+
 def population_frequency_rows(path: Path, marker_type: str | None = None, *,
-                              contigs: set[str] | None = None, language: str = "it"):
+                              contigs: set[str] | None = None, language: str = "it",
+                              alleles: FrequencyAlleles | None = None):
     """Stream validated source decimals for both the engine and desktop review."""
     seen = set()
     detected = detect_marker_type(path, whitespace=False, language=language)
@@ -361,6 +418,7 @@ def population_frequency_rows(path: Path, marker_type: str | None = None, *,
                               f"{path.name}: frequenze {detected} incompatibili con {marker_type}.")
     coordinates = {"chr", "pos"} if detected == "SNP" else {"chr", "pos1", "pos2"}
     context = "Invalid population frequencies" if language == "en" else "Frequenze di popolazione non compatibili"
+    columns = None
     for number, row in table_rows(path, coordinates | {"Ref_f.pop", "Alt_f.pop"}, context,
                                   language=language, plain_tsv=True):
         key = locus_key(row, path, number, language=language)
@@ -372,6 +430,22 @@ def population_frequency_rows(path: Path, marker_type: str | None = None, *,
                                   if language == "en" else
                                   f"{path.name}: riga {number}, coordinate duplicate nelle frequenze: {key}.")
         seen.add(identity)
+        if columns is None:
+            columns = _allele_columns(row, path, language)
+            if alleles is not None:
+                alleles.header_changes = {raw: name for name, raw in columns.items() if raw != name}
+        if columns:
+            ref, alt = (row[columns[name]].upper() for name in ("REF", "ALT"))
+            size = 1 if detected == "SNP" else 2
+            if ref == alt or len(ref) != size or len(alt) != size or set(ref + alt) - set("ACGT"):
+                raise LocalizedValidationError(
+                    "input.frequency_alleles", language,
+                    it=f"{path.name}: riga {number}, le frequenze richiedono alleli REF e ALT "
+                       f"distinti e validi per {detected} (A/C/G/T).",
+                    en=f"{path.name}: row {number}, frequencies require distinct valid "
+                       f"{detected} REF and ALT alleles (A/C/G/T).")
+            if alleles is not None:
+                alleles.loci[identity] = (ref, alt, number)
         warnings = []
         values = []
         for column in ("Ref_f.pop", "Alt_f.pop"):
@@ -401,9 +475,10 @@ def population_frequency_rows(path: Path, marker_type: str | None = None, *,
 
 
 def require_population_frequencies(path: Path, marker_type: str | None = None, *,
-                                   contigs: set[str] | None = None, language: str = "it") -> list[dict]:
+                                   contigs: set[str] | None = None, language: str = "it",
+                                   alleles: FrequencyAlleles | None = None) -> list[dict]:
     warnings = []
-    for entry in population_frequency_rows(path, marker_type, contigs=contigs, language=language):
+    for entry in population_frequency_rows(path, marker_type, contigs=contigs, language=language, alleles=alleles):
         warnings.extend(entry.warnings)
         if entry.outside_tolerance:
             warnings.append(_warning(path, entry.number, "input.frequency_sum",

@@ -988,23 +988,23 @@
       "applies_to": "all",
       "origin": "NewPat scientific runtime",
       "description": {
-        "it": "Gli input sono validati prima delle copie. I tipi SNP/DNP non si mescolano; gli originali restano invariati. Cartelle sovrapposte, collisioni e risultati preesistenti sono rifiutati. Le copie di lavoro allineano i nomi degli autosomi fra campioni, frequenze e pannelli. Un locus ripetuto nella stessa tabella di conteggi o frequenze blocca il calcolo anche se cambia il prefisso chr. I valori che iniziano con # nelle colonne aggiuntive delle tabelle di conteggio vengono letti come dati. I nomi dei pannelli CPI non possono contenere virgole, segni di uguale, virgolette doppie o caratteri di controllo.",
-        "en": "Inputs are validated before staging. SNP/DNP types cannot be mixed; originals remain unchanged. Overlapping directories, collisions and existing outputs are rejected. Working copies align autosomal names across samples, frequencies and panels. Duplicate loci within one count or frequency table stop the calculation even when the chr prefix differs. Values beginning with # in additional count table columns are read as data. CPI panel names cannot contain commas, equal signs, double quotes or control characters."
+        "it": "Gli input sono validati prima delle copie. I tipi SNP/DNP non si mescolano; gli originali restano invariati. Cartelle sovrapposte, collisioni e risultati preesistenti sono rifiutati. Le copie di lavoro allineano i nomi degli autosomi fra campioni, frequenze e pannelli. Un locus ripetuto nella stessa tabella di conteggi o frequenze blocca il calcolo anche se cambia il prefisso chr. I valori che iniziano con # nelle colonne aggiuntive delle tabelle di conteggio vengono letti come dati. I nomi dei pannelli CPI non possono contenere virgole, segni di uguale, virgolette doppie o caratteri di controllo. Nelle frequenze sono ammesse entrambe le colonne REF e ALT oppure nessuna. NewPat riconosce le due intestazioni e le basi senza distinguere maiuscole e minuscole e verifica che gli alleli concordino nello stesso ordine con conteggi e pannelli.",
+        "en": "Inputs are validated before staging. SNP/DNP types cannot be mixed; originals remain unchanged. Overlapping directories, collisions and existing outputs are rejected. Working copies align autosomal names across samples, frequencies and panels. Duplicate loci within one count or frequency table stop the calculation even when the chr prefix differs. Values beginning with # in additional count table columns are read as data. CPI panel names cannot contain commas, equal signs, double quotes or control characters. Frequency tables may supply both REF and ALT or neither. NewPat reads those headers and bases case-insensitively and checks that allele order agrees with counts and panels."
       },
       "evidence": {
         "path": "src/newpat_scientific/cpi.py",
-        "sha256": "17478ea8fc8a8e4324442e6e6da99e3b9b1e59389bfe580021f344e5451df2a6",
+        "sha256": "88e376f0b9c87da0673d43565c340784942d1d4d3d216a71b03593a67e5a301e",
         "source_lines": [
           1,
-          227
+          228
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "2fa8c379a2e4dc8f520be9b4026f0687f137fa3a96cf893dd839bf5343977cf9",
+            "sha256": "3e0933a6a641995cb777b44f86e153c7551757788ea22cca1d149e2e3c8fb776",
             "source_lines": [
               1,
-              574
+              649
             ]
           },
           {
@@ -1017,10 +1017,10 @@
           },
           {
             "path": "src/newpat_scientific/cpi_staging.py",
-            "sha256": "110c63bcabf38e56950bd8243e921a2e754e391d37f15ff05f12c06a6737a6dc",
+            "sha256": "b59e46b89f74a7949749cd67f0c57b3c90641fdfb29b966cfb5f2cf784d523a8",
             "source_lines": [
               1,
-              54
+              56
             ]
           }
         ]
@@ -1137,10 +1137,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/cpi.py",
-            "sha256": "17478ea8fc8a8e4324442e6e6da99e3b9b1e59389bfe580021f344e5451df2a6",
+            "sha256": "88e376f0b9c87da0673d43565c340784942d1d4d3d216a71b03593a67e5a301e",
             "source_lines": [
-              230,
-              335
+              231,
+              336
             ]
           }
         ]

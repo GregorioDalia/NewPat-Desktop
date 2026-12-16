@@ -615,23 +615,23 @@
         "staging": "working copies with aligned autosomal names"
       },
       "description": {
-        "it": "Validazione completa prima di creare le cartelle: schema, frequenze, tabelle, terne, collisioni, presentazione e destinazioni. Pannelli normalizzati preservando REF/ALT. Le copie di lavoro allineano i nomi degli autosomi fra campioni, frequenze e pannelli. Un locus ripetuto nella stessa tabella di conteggi o frequenze blocca il calcolo anche se cambia il prefisso chr. I valori che iniziano con # nelle colonne aggiuntive delle tabelle di conteggio vengono letti come dati.",
-        "en": "Complete validation before directory creation: schema, frequencies, counts, trios, collisions, presentation and destinations. Normalized panels preserve REF/ALT. Working copies align autosomal names across samples, frequencies and panels. Duplicate loci within one count or frequency table stop the calculation even when the chr prefix differs. Values beginning with # in additional count table columns are read as data."
+        "it": "Validazione completa prima di creare le cartelle: schema, frequenze, tabelle, terne, collisioni, presentazione e destinazioni. Pannelli normalizzati preservando REF/ALT. Le copie di lavoro allineano i nomi degli autosomi fra campioni, frequenze e pannelli. Un locus ripetuto nella stessa tabella di conteggi o frequenze blocca il calcolo anche se cambia il prefisso chr. I valori che iniziano con # nelle colonne aggiuntive delle tabelle di conteggio vengono letti come dati. Nelle frequenze sono ammesse entrambe le colonne REF e ALT oppure nessuna. NewPat riconosce le due intestazioni e le basi senza distinguere maiuscole e minuscole e verifica che gli alleli concordino nello stesso ordine con conteggi e pannelli.",
+        "en": "Complete validation before directory creation: schema, frequencies, counts, trios, collisions, presentation and destinations. Normalized panels preserve REF/ALT. Working copies align autosomal names across samples, frequencies and panels. Duplicate loci within one count or frequency table stop the calculation even when the chr prefix differs. Values beginning with # in additional count table columns are read as data. Frequency tables may supply both REF and ALT or neither. NewPat reads those headers and bases case-insensitively and checks that allele order agrees with counts and panels."
       },
       "evidence": {
         "path": "src/newpat_scientific/cpin.py",
-        "sha256": "b516ff9eddc96a7ba6c75ef9add291684aca19ea7ed5a0dfb56af54e34e2e490",
+        "sha256": "d10a411449f7c0d9014f9d2b38bdefb75cc6b86d9dccaab95fb58bccb5e151aa",
         "source_lines": [
           1,
-          163
+          164
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "2fa8c379a2e4dc8f520be9b4026f0687f137fa3a96cf893dd839bf5343977cf9",
+            "sha256": "3e0933a6a641995cb777b44f86e153c7551757788ea22cca1d149e2e3c8fb776",
             "source_lines": [
               1,
-              574
+              649
             ]
           },
           {
@@ -644,10 +644,10 @@
           },
           {
             "path": "src/newpat_scientific/cpi_staging.py",
-            "sha256": "110c63bcabf38e56950bd8243e921a2e754e391d37f15ff05f12c06a6737a6dc",
+            "sha256": "b59e46b89f74a7949749cd67f0c57b3c90641fdfb29b966cfb5f2cf784d523a8",
             "source_lines": [
               1,
-              54
+              56
             ]
           }
         ]

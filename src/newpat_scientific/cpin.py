@@ -11,7 +11,7 @@ from newpat_scientific.errors import ValidationError
 from newpat_scientific.files import (
     FileIdentities,
     detect_marker_type, inspect_count_input, require_file,
-    require_population_frequencies, write_input_report,
+    FrequencyAlleles, write_input_report,
 )
 from newpat_scientific.panels import read_position_panel, write_position_panel
 from newpat_scientific.presentation import validate_request_presentation
@@ -89,8 +89,8 @@ def prepare_cpin(request: object) -> list[str]:
     marker_type = detect_marker_type(population, whitespace=False)
     if request.get("marker_type") not in (None, marker_type):
         raise ValidationError("Il tipo di marcatori CPI postnatale non corrisponde alle frequenze.")
-    frequency_contigs = set()
-    warnings = require_population_frequencies(population, marker_type, contigs=frequency_contigs)
+    frequencies = FrequencyAlleles(population, marker_type)
+    warnings = frequencies.warnings
     selected = request["samples"]
     if not isinstance(selected, list) or not selected:
         raise ValidationError("Nessuna tabella di input CPI postnatale.")
@@ -105,20 +105,21 @@ def prepare_cpin(request: object) -> list[str]:
             raise ValidationError("Nome di campione CPI postnatale inatteso o duplicato.")
         source = require_file(_absolute_path(item["path"], "Tabella di conteggi"), "Tabella di conteggi")
         identities.claim_sample(source, name, "CPI postnatale")
-        issues, count_contigs[name] = inspect_count_input(source, marker_type, cpi=True)
+        issues, count_contigs[name] = inspect_count_input(source, marker_type, cpi=True, frequencies=frequencies)
         warnings.extend(issues)
         if any(warning.get("code") == "input.total_count_mismatch" for warning in warnings):
             raise ValidationError("CPI postnatale richiede total_count uguale a N_REF + N_ALT + N_Other.")
         samples[name] = source
     if set(samples) != set(required_names):
         raise ValidationError("Mancano campioni richiesti dalle terne CPI postnatale.")
-    staging = CpiStaging(count_contigs, frequency_contigs)
+    staging = CpiStaging(count_contigs, frequencies)
     validate_request_presentation(request)
     panel = None
     records = None
     if request.get("markers") is not None:
         panel = require_file(_absolute_path(request["markers"], "Pannello CPI postnatale"), "Pannello CPI postnatale")
         records = read_position_panel(panel, marker_type, contigs=staging.contigs, warnings=warnings)
+        frequencies.check_panel(panel, records)
         if any(not record.reference or not record.alternative for record in records):
             raise ValidationError("Il pannello CPI postnatale richiede anche gli alleli REF e ALT.")
     work = _absolute_path(request["work_dir"], "Cartella di lavoro")

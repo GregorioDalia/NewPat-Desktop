@@ -31,9 +31,9 @@ from newpat_scientific.errors import PlanExecutionError, ValidationError
 from newpat_scientific.files import (
     alignment_index_suffixes,
     require_contamination_input,
-    require_dnp_input, require_count_input, require_file, require_population_frequencies, require_sidecar, require_snp_pileup,
+    require_dnp_input, require_count_input, require_file, FrequencyAlleles, require_sidecar, require_snp_pileup,
 )
-from newpat_scientific.panels import read_dnp_list, read_position_panel, read_regional_panel, read_snp_positions
+from newpat_scientific.panels import read_dnp_list, read_position_panel, read_regional_panel, read_snp_list, read_snp_positions
 from newpat_scientific.outputs import _artifact, _collect_outputs, _cpi_bindings, _cpin_bindings
 from newpat_scientific.plan import validate_plan
 from newpat_scientific.locus_review import cpi_loci, filter_counts, required_regions
@@ -125,14 +125,28 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
         scripts[workflow] = require_file(Path(script_paths[workflow]), "Bundled R script")
 
     validated_counts = set()
+    producers = {s["id"]: s for s in plan["steps"]}
 
-    def validate_imported_counts(reference, marker, *, cpi):
+    def validate_counts(reference, marker, *, frequencies=None):
+        # A table can be used in several steps with different population files.
+        # Compare each orientation once, even when two steps share a parent.
+        population = frequencies.path if frequencies and frequencies.loci else None
         if "step" in reference:
+            if population is not None:
+                panel = Path(producers[reference["step"]]["inputs"]["panel"])
+                key = ("caller", panel, marker, population)
+                if key not in validated_counts:
+                    source = require_file(panel, "CPI calling panel")
+                    records = (read_dnp_list(source) if marker == "DNP"
+                               else read_snp_list(source, for_bed=False))
+                    frequencies.check_panel(source, records)
+                    validated_counts.add(key)
             return
         source = samples[reference["sample"]]
-        key = (source, marker, cpi)
+        cpi = frequencies is not None
+        key = (source, marker, cpi, population)
         if key not in validated_counts:
-            require_count_input(source, marker_type=marker, cpi=cpi)
+            require_count_input(source, marker_type=marker, cpi=cpi, frequencies=frequencies)
             validated_counts.add(key)
 
     for step in plan["steps"]:
@@ -141,7 +155,6 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
             markers = step["parameters"].get("region_markers")
             if markers:
                 if isinstance(inputs["autosomes"], dict):
-                    producers = {s["id"]: s for s in plan["steps"]}
                     for role, reference in inputs.items():
                         panel = require_file(Path(producers[reference["step"]]["inputs"]["panel"]), "Fetal Sex panel")
                         read_regional_panel(panel, markers[role], role)
@@ -153,7 +166,7 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
         if step["workflow"] in {"cpi", "cpin"}:
             marker = step["parameters"]["marker_type"]
             popfreq = require_file(Path(inputs["popfreq"]), "Population frequencies")
-            require_population_frequencies(popfreq, marker_type=marker)
+            frequencies = FrequencyAlleles(popfreq, marker)
             sources.append(popfreq)
             panels = ([entry["path"] for entry in inputs["cutoffs"]] if step["workflow"] == "cpi"
                       else [inputs["markers"]] if inputs["markers"] else [])
@@ -161,13 +174,14 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
                 raise PlanExecutionError("execution.alias", "CPI cutoff staging requires a run path without comma or equals characters.")
             for path in panels:
                 panel = require_file(Path(path), "CPI marker panel")
-                read_position_panel(panel, marker_type=marker, region=step["parameters"].get("panel_region"))
+                records = read_position_panel(panel, marker_type=marker, region=step["parameters"].get("panel_region"))
+                frequencies.check_panel(panel, records)
                 sources.append(panel)
             family_key, roles = (("pairs", ("mother", "father")) if step["workflow"] == "cpi"
                                  else ("trios", ("mother", "father", "child")))
             for family in inputs[family_key]:
                 for role in roles:
-                    validate_imported_counts(family[role], marker, cpi=True)
+                    validate_counts(family[role], marker, frequencies=frequencies)
             continue
         panel = require_file(Path(inputs["panel"]), "Plan panel")
         sources.append(panel)
@@ -209,7 +223,7 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
         else:
             read_position_panel(panel, marker_type=step["parameters"]["marker_type"])
             for reference in inputs["samples"]:
-                validate_imported_counts(reference, step["parameters"]["marker_type"], cpi=False)
+                validate_counts(reference, step["parameters"]["marker_type"])
     if any(path.is_relative_to(root) for path in [*sources, *scripts.values()]):
         raise PlanExecutionError("execution.overlap", "Inputs and bundled scripts must be outside the new run directory.")
     return report, root, scripts
