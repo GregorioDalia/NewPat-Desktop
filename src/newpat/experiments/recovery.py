@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from typing import Any
@@ -20,9 +21,10 @@ from newpat.errors import RuntimeExecutionError, ValidationError
 from newpat.experiments.engine_contract import PLAN_WORKFLOWS
 from newpat.paths import ARCHIVE_INTERNAL_DIRECTORIES
 from newpat.preferences import settings_file_lock
-from newpat.processes import background_process_options
-from newpat.resources import ResourceLockBusy, resource_file_lock
+from newpat.processes import background_process_options, producer_active
+from newpat.resources import ResourceLockBusy, admission_directory, resource_file_lock
 from newpat.experiments.tracking import read_run_metadata, read_run_status, utc_now
+from newpat.experiments.transport import cleanup_process_options
 
 
 CONTAINER_NAME = re.compile(r"newpat-run-[0-9a-f]{32}\Z")
@@ -188,6 +190,15 @@ def _observe_containers(runner, run_dir: Path, record: dict, status: str, *, sto
     valid_id = isinstance(run_id, str) and re.fullmatch(r"[0-9a-f]{32}", run_id)
     expected_labels = ownership_labels(run_dir, run_id) if valid_id else {}
     image = runtime.get("image_id")
+    # Sample the producer *before* inspecting the runtime. An absent reply
+    # received just as the child exits must not confirm an earlier stop.
+    grant = record.get("concurrent_execution")
+    reservation = grant.get("reservation_id") if isinstance(grant, dict) else None
+    starting = set()
+    if (backend_matches and valid_id and isinstance(reservation, str)
+            and re.fullmatch(r"[0-9a-f]{32}", reservation)
+            and producer_active(admission_directory(Path.home().resolve(), current) / (reservation + ".launch"))):
+        starting = {cmd["container_name"] for cmd in record["commands"] if cmd.get("status") == "running"}
     for name in dict.fromkeys(command["container_name"] for command in record["commands"]):
         item: dict[str, Any] = {"container_name": name, "owned": False}
         report["containers"].append(item)
@@ -205,6 +216,9 @@ def _observe_containers(runner, run_dir: Path, record: dict, status: str, *, sto
             # Older records may still positively identify a live container via
             # its labels. Absence on an unverified daemon proves nothing.
             item.update(state="unavailable", error="Identità del motore Docker non verificata.")
+            continue
+        if observed["state"] == "absent" and name in starting:
+            item["state"] = "starting"
             continue
         item["state"] = observed["state"]
         if observed.get("error"):
@@ -262,6 +276,59 @@ def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop:
     # No cleanup command or journal write is needed in that case.
     if not stop or cleanup_confirmed(report):
         return report
+    pending = [item["container_name"] for item in report["containers"] if item["state"] == "starting"]
+    if pending and report["backend_matches"]:
+        report["run_id"] = record["run_id"]
+        report["stop_pending"] = True
+        _append_observation(run_dir / "recovery.json", report)
+        _defer_stop(runner, run_dir, record["run_id"], pending[0])
+        return report
+    return _finish_stop(runner, run_dir, record, report)
+
+
+def _defer_stop(runner, run_dir, run_id, name):
+    """The original CLI or desktop may already be gone. Retry independently."""
+    code = ("import sys; sys.path.insert(0,sys.argv.pop(1)); "
+            "from newpat.experiments.recovery import retry_pending_stop; "
+            "retry_pending_stop(*sys.argv[1:])")
+    try:
+        subprocess.Popen(
+            [sys.executable, "-I", "-B", "-c", code, str(Path(__file__).resolve().parents[2]),
+             str(run_dir), run_id, name], env=runner._environment(),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            **cleanup_process_options(),
+        )
+    except OSError:
+        # The durable request remains unconfirmed. The CLI asks the user to
+        # inspect and retry instead of promising that the worker has started.
+        return
+
+
+def retry_pending_stop(directory: str, run_id: str, name: str) -> None:
+    """Watch only the requested command, never stop by name or by PID."""
+    from newpat.experiments.runner import DockerComposeRunner
+    from newpat.paths import ProjectLayout
+
+    runner = DockerComposeRunner(ProjectLayout.discover())
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        run_dir, record = _load_record(runner, Path(directory))
+        if record.get("run_id") != run_id:
+            return
+        report = _observe_containers(runner, run_dir, record, read_run_status(run_dir, record), stop=True)
+        target = next((item for item in report["containers"] if item["container_name"] == name), None)
+        if not target or not report["backend_matches"]:
+            return
+        if target in cleanup_targets(report):
+            report["containers"] = [target]
+            _finish_stop(runner, run_dir, record, report)
+            return
+        if target["state"] != "starting":
+            return
+        time.sleep(0.5)
+
+
+def _finish_stop(runner, run_dir: Path, record: dict, report: dict) -> dict:
     # A client/VM interruption can leave an exited container and its anonymous
     # scratch volume behind. The same identity checks govern its removal.
     recoverable = cleanup_targets(report)

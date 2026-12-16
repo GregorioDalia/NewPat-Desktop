@@ -33,7 +33,9 @@ def recovery_lines(report: dict[str, Any], *, language: str = "it") -> list[str]
             # Preserve the runtime's diagnostic keys rather than reinterpreting
             # an unconfirmed stop as success in the presentation layer.
             lines.append(str(item["cleanup"]))
-    if report.get("stop_requested"):
+    if report.get("stop_pending"):
+        lines.append(translate("stop_pending", language))
+    elif report.get("stop_requested"):
         already_absent = cleanup_confirmed(report) and all(item.get("state") == "absent" for item in containers)
         lines.append(translate("already_absent" if already_absent else "stop_requested", language))
     return lines

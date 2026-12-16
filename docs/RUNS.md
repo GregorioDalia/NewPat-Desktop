@@ -134,4 +134,6 @@ Use the installed launcher for your platform and substitute the actual run direc
 
 A confirmed stop returns exit code 0 when the recorded containers have been removed or the runtime confirms their absence. If all recorded containers are already absent, repeating the command leaves `recovery.json` unchanged. An empty command list cannot confirm absence.
 
+During startup, Compose can still create a container after the original client exits. While creation is pending, `runs stop` records the request, reports `starting` and returns code 2. NewPat attempts to verify and stop that specific container for up to one minute. Check the same run with `runs inspect` and repeat `runs stop` if it remains active. A pending launch keeps its resource reservation and prevents an update until the producer has exited and the runtime is clear.
+
 Code 2 indicates that cleanup or runtime identity needs attention. If an existing recovery journal is unreadable, NewPat leaves it intact and stops before issuing cleanup commands. Cancelling the prompt takes no action and returns 0. Once the cause is resolved, start a fresh run and retain the existing records.

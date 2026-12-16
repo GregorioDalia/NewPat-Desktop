@@ -88,6 +88,8 @@ class RunObserver:
             present = [item for item in report["containers"] if item.get("state") != "absent"]
             if any(item.get("owned") is True and item.get("state") in LIVE_STATES for item in present):
                 return self._result("running", recorded, "external_active")
+            if any(item.get("state") == "starting" for item in present):
+                return self._result("unknown", recorded, "checking")
             if (not backend_idle or any(item.get("owned") is not True or item.get("state") not in FINISHED_STATES
                                         for item in present)):
                 return self._result("unknown", recorded, "unavailable")

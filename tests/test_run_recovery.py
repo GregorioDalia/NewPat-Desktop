@@ -8,14 +8,18 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import PropertyMock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 from newpat.cli import main
+from newpat.desktop.lifecycle import RunObserver
 from newpat.errors import ValidationError
-from newpat.experiments.recovery import ownership_labels
+from newpat.experiments.recovery import cleanup_confirmed, ownership_labels, retry_pending_stop
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
 from newpat.paths import ProjectLayout
+from newpat.processes import producer_lease
+from newpat.recovery_ui import recovery_lines
+from newpat.resources import admission_directory
 
 
 class RunRecoveryTests(unittest.TestCase):
@@ -267,6 +271,52 @@ class RunRecoveryTests(unittest.TestCase):
             with self.subTest(name=name), patch("newpat.experiments.runner.subprocess.run", return_value=response):
                 result = self.runner._stop_container(self.container_id, graceful_stop=False)
                 self.assertEqual(result["status"], status)
+
+    def test_stop_during_creation_is_journaled_and_retried_only_by_verified_id(self):
+        self.record["runtime"]["docker_daemon_id"] = "original"
+        reservation = "e" * 32
+        self.record["concurrent_execution"] = {"reservation_id": reservation}
+        self.save_record()
+        home = self.layout.workspace_dir
+        marker = admission_directory(home, self.runner._transport.metadata) / (reservation + ".launch")
+        marker.parent.mkdir(parents=True)
+        journal = self.run / "recovery.json"
+        absent = {"state": "absent"}
+        output = io.StringIO()
+        with patch.object(Path, "home", return_value=home), producer_lease(marker), \
+                patch("newpat.cli.ProjectLayout.discover", return_value=self.layout), \
+                patch("newpat.cli.activity_session", return_value=nullcontext()), \
+                patch("newpat.cli.DockerComposeRunner", return_value=self.runner), \
+                patch("newpat.experiments.recovery._native_daemon_matches", return_value=True), \
+                patch("newpat.experiments.recovery._inspect", return_value=absent) as inspect, \
+                patch("newpat.experiments.recovery._defer_stop") as defer, redirect_stdout(output):
+            self.assertEqual(self.runner.reconcile_run(self.run)["containers"][0]["state"], "starting")
+            observer = RunObserver(lambda: self.layout, jobs=Mock(active=lambda: {"jobs": []}),
+                                   guard=nullcontext, runner_factory=lambda layout: self.runner)
+            observed = observer.inspect(self.run, self.record)
+            self.assertEqual(observed["status_reason"], "checking")
+            self.assertFalse(observed["can_remove"])
+            self.assertFalse(journal.exists())
+            result = main(["runs", "stop", "--run", str(self.run), "--yes", "--json"])
+            self.assertEqual(result, 2)
+            [report] = json.loads(output.getvalue())
+            self.assertFalse(cleanup_confirmed(report))
+            self.assertTrue(report["stop_pending"])
+            self.assertEqual(json.loads(journal.read_text())["observations"], [report])
+            self.assertIn("da confermare", recovery_lines(report)[-1])
+            self.assertIn("not yet confirmed", recovery_lines(report, language="en")[-1])
+            defer.assert_called_once_with(self.runner, self.run, self.record["run_id"], self.name)
+            with patch("newpat.experiments.runner.DockerComposeRunner", return_value=self.runner), \
+                    patch.object(self.runner, "_stop_container", return_value={"status": "removed"}) as stop:
+                inspect.side_effect = [{**self.observed, "image": "sha256:" + "f" * 64}, self.observed, absent]
+                retry_pending_stop(str(self.run), "f" * 32, self.name)
+                retry_pending_stop(str(self.run), self.record["run_id"], self.name)
+                stop.assert_not_called()
+                retry_pending_stop(str(self.run), self.record["run_id"], self.name)
+                stop.assert_called_once_with(self.container_id, graceful_stop=True, expected_daemon="original")
+            pending, done = json.loads(journal.read_text())["observations"]
+            self.assertEqual(pending, report)
+            self.assertTrue(cleanup_confirmed(done))
 
     def test_confirmed_absence_makes_repeated_cli_stop_a_read_only_success(self):
         self.record["runtime"]["docker_daemon_id"] = "original"

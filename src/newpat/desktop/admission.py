@@ -17,7 +17,7 @@ from newpat.experiments.recovery import _native_daemon_matches
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport, WslDockerTransport
 from newpat.preferences import settings_file_lock
-from newpat.processes import background_process_options
+from newpat.processes import background_process_options, producer_active, producer_lease
 from newpat.resources import (
     ResourceLockBusy, ResourceManager, _config_bytes, _wsl_ticket_distro, admission_directory,
     analysis_reservation,
@@ -186,11 +186,12 @@ class DesktopAdmission:
         if self._identity_suffix:
             path.with_suffix(self._identity_suffix).unlink(missing_ok=True)
         path.with_suffix(".owner").unlink(missing_ok=True)
+        path.with_suffix(".launch").unlink(missing_ok=True)
         path.with_suffix(".tmp").unlink(missing_ok=True)
 
     @contextmanager
     def registration(self, options=None):
-        """Register before input hashing. OS releases the owner lock on a crash."""
+        """Register before input hashing. A surviving producer retains its own lease."""
         # Registering precedes the runner's own analysis_session. Acquire the
         # shared lease first so an updater never races a new registration.
         with analysis_reservation(home=self.home, backend=self.backend), self._register(options):
@@ -231,12 +232,13 @@ class DesktopAdmission:
             # client will ever open this file again.
             if not self.path.exists():
                 owner.unlink(missing_ok=True)
+                self.path.with_suffix(".launch").unlink(missing_ok=True)
 
     @staticmethod
     def _has_owner(path):
         try:
             with resource_file_lock(path.with_suffix(".owner"), exclusive=True):
-                return False
+                return producer_active(path.with_suffix(".launch"))
         except ResourceLockBusy:
             return True
 
@@ -269,8 +271,8 @@ class DesktopAdmission:
         return row or {"state": "running", "cpus": None, "memory_mib": None}
 
     def _check_orphans(self, paths, recent, runtime_idle):
-        # A dead client can still have a running container. Two spaced idle
-        # observations cover Docker creates already underway when it exited.
+        # Only probe after both client and producer have released their leases.
+        # Two spaced idle observations then cover late runtime state changes.
         observed = {}
         retired = 0
         for ticket in paths:
@@ -520,6 +522,7 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         self._after_admission()
         self.options = allocation.apply_to(requested)
         data["concurrent_execution"] = {"policy": "fixed-at-admission",
+                                        "reservation_id": self._admission.id,
                                         "participants_at_admission": allocation.participants,
                                         "requested_options": requested.as_dict(),
                                         "assigned_cpus": allocation.cpus,
@@ -536,8 +539,14 @@ class CoordinatedComposeRunner(DockerComposeRunner):
 
     def run(self, *args, **kwargs):
         try:
-            return super().run(*args, **kwargs)
+            if self._admission is None or self.dry_run:
+                return super().run(*args, **kwargs)
+            # Acquire before publishing the running command in run.json.
+            with producer_lease(self._admission.path.with_suffix(".launch")) as options:
+                self._producer_options = options
+                return super().run(*args, **kwargs)
         finally:
+            self._producer_options = {}
             if self._admission is not None and self._record is not None and self._record.data.get("commands"):
                 stage = self._record.data["commands"][-1]
                 cleanup = stage.get("container_cleanup", {}).get("status")

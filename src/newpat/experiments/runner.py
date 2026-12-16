@@ -81,6 +81,7 @@ class DockerComposeRunner:
             dry_run=dry_run,
         )
         self._backend_ready = False
+        self._producer_options = {}
         self.last_run_dir: Path | None = None
         self._scheduling_language = "it"
         self.admission_warning = False
@@ -757,7 +758,7 @@ class DockerComposeRunner:
             stage["argv"], cwd=self.layout.project_dir, env=self._environment(),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
             text=True, encoding="utf-8", errors="replace", bufsize=1,
-            **background_process_options(),
+            **background_process_options(), **self._producer_options,
         )
 
     def _command_failed(self) -> None:
