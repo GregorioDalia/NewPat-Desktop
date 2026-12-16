@@ -30,6 +30,7 @@ handlers['references.download_status']=()=>transferTestState;
 handlers['references.resolve']=({id})=>({entry:referenceTestEntries.find(e=>e.id===id)});
 handlers['runs.curve']=p=>handlers['runs.table']({...p,offset:0,limit:20000});
 const env={console,document,performance:testClock,Intl,URL,AbortController,location:{href:'http://127.0.0.1:1234/token/web/index.html',origin:'http://127.0.0.1:1234'},setTimeout:()=>1,clearTimeout(){},fetch:async(url,options)=>{assert.equal(url,'../api');const body=JSON.parse(options.body);requests.push(body);const fn=handlers[body.method];assert(fn,'Unexpected RPC '+body.method);return{ok:true,json:async()=>({id:body.id,result:fn(body.params)})}},NewPatIGV:{dispose(){navigationCallback=null},getNavigation(){return {locus:env.locus||'all',chromosome:env.locus&&env.locus!=='all'?env.locus.split(':')[0]:'all',chromosomes:[{name:'chr1',length:1000000},{name:'X',length:100000}],canBack:!!env.locus,canZoom:!!env.locus&&env.locus!=='all',wholeGenome:!env.locus||env.locus==='all'}},onNavigation(callback){navigationCallback=callback;callback(this.getNavigation());return()=>{navigationCallback=null}},async wholeGenome(){await this.search('all')},async back(){await this.search('chr1:100-200')},async zoomIn(){await this.search('chr1:125-175')},async zoomOut(){await this.search('chr1:50-250')},setLanguage(){},resize(){},async mount(node,config){env.viewer={node,config}},async search(locus){env.locus=locus;navigationCallback?.(this.getNavigation())},async exportSession(){return {locus:'chr1:100-200',tracks:[]}}}};env.window=env;
+env.crypto = require('node:crypto').webcrypto;
 vm.createContext(env);
 const htmlSource = fs.readFileSync(path.join(web,'index.html'),'utf8');
 const localScripts = [...htmlSource.matchAll(/<script src="([^"]+)"/g)]
@@ -1738,13 +1739,7 @@ async function checkResultReads(app) {
  await app.changeLanguage('en');check(env.NewPatI18n.language==='en'&&requests.some(r=>r.method==='ui.save'&&r.params.preferences.language==='en'),'Language choice persisted');await app.navigate('new');check(element('main').innerHTML.includes('Add samples')&&!element('main').innerHTML.includes('Aggiungi campioni'),'Main workflow translated to English');
  check(app.choiceLabel('both')==='Both site selections'&&env.NewPatI18n.t('frequencyDomain').includes('zero is excluded'),'English scientific labels carry the same meaning');
  await selectSource(app,'tables');check(app.state.draft.caller==='tables'&&app.state.draft.samples.length===0,'Tables path excludes raw input calling');app.state.sampleKind='dnp-table';dialogPaths=['/counts/A.txt'];await app.action('add-samples',{});app.onValue({dataset:{branch:'DNP|cpin'},type:'checkbox',checked:true});check(app.selectedModules().join(',')==='cpin','Tables-only CPIN does not run DNP or SNP');
- await app.navigate('settings');await app.action('save-preferences',{});check(requests.some(r=>r.method==='preferences.save'&&r.params.baseline),'Preferences save uses concurrency baseline');await app.navigate('environment');app.state.runtimeMemory=4096;app.state.runtimeCpus=2;await app.action('preview-resources',{});check(!requests.some(r=>r.method==='resources.apply'),'Resource preview makes no mutation');await app.action('apply-resources',{});check(requests.at(-2).method==='resources.apply'&&requests.at(-2).params.confirmed,'Resources apply only confirmed preview');await app.action('check-updates',{});await app.action('download-update',{});await app.action('confirm-install-update',{});check(requests.at(-1).method==='app.close','Successful install handoff requests native close');
- const afterHandoff=requests.length;
- await app.action('start-analysis',{});
- await app.action('check-updates',{});
- check(requests.length===afterHandoff&&app.state.update.status==='handoff_started',
-       'Neither analysis nor a new check can replace the pending native installer');
- app.state.update=null; // Simulate reopening after the installer has finished.
+ await app.navigate('settings');await app.action('save-preferences',{});check(requests.some(r=>r.method==='preferences.save'&&r.params.baseline),'Preferences save uses concurrency baseline');await app.navigate('environment');app.state.runtimeMemory=4096;app.state.runtimeCpus=2;await app.action('preview-resources',{});check(!requests.some(r=>r.method==='resources.apply'),'Resource preview makes no mutation');await app.action('apply-resources',{});check(requests.at(-2).method==='resources.apply'&&requests.at(-2).params.confirmed,'Resources apply only confirmed preview');
  const previousCheck=handlers['updates.check'],previousDownload=handlers['updates.download'],previousLanguage=env.NewPatI18n.language;
  const originalChannel=app.state.preferences.update_channel;
  for(const status of ['up_to_date','no_eligible_release','rate_limited','offline','incomplete','invalid_metadata','unsupported_platform','unsupported_updater','unrecognized']){
@@ -2663,5 +2658,22 @@ async function checkResultReads(app) {
        app.renderNew().includes(env.NewPatI18n.t('callingAssembly'))&&
        !app.renderNew().includes('id="custom-panel-assembly"'),'A verified calling assembly is visible and cannot be relabelled');
  await checkReusedTablePanels(app);
+ // A confirmed handoff stays live until the process exits, so exercise it last.
+ jobs=[];
+ await app.poll();
+ check(!app.state.jobs.length,'The final installation starts in an idle session');
+ await app.navigate('environment');
+ await app.action('check-updates',{});
+ await app.action('download-update',{});
+ await app.action('confirm-install-update',{});
+ check(requests.at(-1).method==='app.close','Successful install handoff requests native close');
+ const handoff = requests.at(-2);
+ check(handoff.method==='updates.install' && /^\d+(?:-\d+){3}$/.test(handoff.params.attempt_id),
+       'The handoff can be reconciled by its request ID after a lost response');
+ const afterHandoff=requests.length;
+ await app.action('start-analysis',{});
+ await app.action('check-updates',{});
+ check(requests.length===afterHandoff&&app.state.update.status==='handoff_started',
+       'Neither analysis nor a new check can replace the pending native installer');
  console.log(JSON.stringify({status:'passed',assertions:checks.length,rpcCalls:requests.length,scope:'Frontend state/RPC/markup; native rendering tested separately'}));
 })().catch(error=>{console.error(error);process.exitCode=1});
