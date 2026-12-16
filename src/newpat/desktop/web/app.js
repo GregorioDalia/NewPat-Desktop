@@ -1029,11 +1029,14 @@ function familyReview(){
  }).join('')).join('');
 }
 function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${markerPanels.review()}${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${familyReview()}${callingReviewChoice()}${d.review_after_calling&&canPauseCalling()?'':reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p>${state.preview?.results_dir?`<p class="path">${esc(state.preview.results_dir)}</p>`:''}</div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>`<li>${esc(moduleName(step.workflow||step.module))}${step.parameters?.marker_type?' · '+esc(step.parameters.marker_type):''}${step.inputs?.sample?' · '+esc(step.inputs.sample):''}</li>`).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
+function analysisBusy(){return Boolean(startingDraft)||state.jobs.some(job=>!terminal(job))}
+function updateBusy(){return ['downloading','preparing_install','handoff_started','revealing'].includes(state.update?.status)}
 function renderNew(){
  const d=state.draft,outcomes=selectedModules();
  const steps=['samples','analysis','parameters','review'].map((key,i)=>
   `<button id="wizard-step-${i}" class="step ${state.step===i?'active':''}" data-action="step" data-index="${i}" role="tab" aria-selected="${state.step===i}"><span>${i+1}</span>${t(key)}</button>`).join('');
  const forward=state.step<3?button(t('continue'),'step',{index:state.step+1},'primary','arrow'):
+  updateBusy()?notice(t('error.analysis_after_update'),'warning'):
   `<button class="button primary" data-action="start-analysis" ${startingDraft?'disabled aria-busy="true"':''}>${icon('play')}${t('startAnalysis')}</button>`;
  return heading(t('new'),t('newCopy'))+`<div class="form-layout section-gap">
   <section class="panel wizard-panel" id="experiment-wizard">
@@ -1257,7 +1260,9 @@ async function refreshJobs(){
  try{jobs=await rpc('jobs.list',{include_logs:false})}
  catch(error){if(version===jobListVersion)throw error;return}
  if(version!==jobListVersion)return;
+ const busy=analysisBusy();
  state.jobs=jobs.jobs||jobs;
+ if(busy!==analysisBusy())refreshUpdatePanel();
  $('job-indicator').textContent=activityIndicator(state.jobs);
  // The initial render already displayed the cached jobs. Keep its controls
  // and animations alive unless the set or structure of the cards changed.
@@ -1532,7 +1537,15 @@ async function expireUpdate(update,error){
  }
  return true;
 }
+function refreshUpdatePanel(){
+ const panel=state.view==='environment'&&$('update-panel');
+ if(panel)panel.innerHTML=renderUpdate();
+}
+function refreshAfterUpdate(){
+ if(state.view==='environment'||(state.view==='new'&&state.step===3))render();
+}
 async function checkUpdates(automatic=false){
+ if(updateBusy())return;
  const channel=state.preferences.update_channel;
  const checking={status:'checking'};
  state.update=checking;
@@ -1550,7 +1563,8 @@ async function checkUpdates(automatic=false){
 }
 async function downloadUpdate(){
  const update=state.update;
- if(!update?.offer_id||update.status==='downloading'||update.downloaded)return;
+ if(!update?.offer_id||updateBusy()||update.downloaded)return;
+ if(analysisBusy())return toast(t('error.update_after_run'));
  update.status='downloading';render();
  try{
   const result=await rpc('updates.download',{offer_id:update.offer_id});
@@ -1559,14 +1573,24 @@ async function downloadUpdate(){
   update.downloaded=result;update.status='verified';
  }catch(error){
   if(await expireUpdate(update,error))return;
-  update.status='download_failed';update.message=humanError(error);
- }
- if(state.view==='environment')render();
+  if(['update_after_run','update_runtime_busy'].includes(error.code)){
+   update.status='available';toast(humanError(error));
+  }else{
+   update.status='download_failed';update.message=humanError(error);
+  }
+ }finally{refreshAfterUpdate()}
 }
 async function handoffUpdate(reveal,offerId){
  const update=state.update;
  if(!update?.downloaded||update.status!=='verified'||(offerId&&offerId!==update.offer_id))return;
- if(!reveal){
+ if(analysisBusy()){
+  if(!reveal)closeModal();
+  return toast(t('error.update_after_run'));
+ }
+ if(reveal){
+  update.status='revealing';
+  refreshUpdatePanel();
+ }else{
   // Consent is final. Dismiss both confirmation actions before the first
   // await so neither Escape nor Cancel can suggest a cancelled launch.
   update.status='preparing_install';
@@ -1578,22 +1602,20 @@ async function handoffUpdate(reveal,offerId){
   result=reveal?await rpc('updates.reveal',{offer_id:update.offer_id}):
                 await rpc('updates.install',{offer_id:update.offer_id,confirmed:true});
  }catch(error){
-  if(await expireUpdate(update,error))return;
+  if(await expireUpdate(update,error)){refreshAfterUpdate();return}
   if(error.code==='update_package'||error.code==='update_download_first'){
    delete update.downloaded;update.status='download_failed';update.message=humanError(error);
-  }else if(reveal)throw new Error(t('showInFinderFailed'));
-  else update.status=error.code==='handoff_pending'?'handoff_started':'verified';
-  if(state.view==='environment')render();
+  }else update.status=error.code==='handoff_pending'?'handoff_started':'verified';
+  refreshAfterUpdate();
+  if(reveal&&error.code==='update_finder')throw new Error(t('showInFinderFailed'));
   throw error;
  }
- if(!reveal){
-  update.status=result.close_required?'handoff_started':'verified';
-  if(state.view==='environment')render();
-  if(result.close_required)await rpc('app.close');
- }
+ update.status=result.close_required?'handoff_started':'verified';
+ refreshAfterUpdate();
+ if(result.close_required)await rpc('app.close');
 }
 function renderUpdate(){
- const u=state.update,installing=u?.status==='preparing_install'||u?.status==='handoff_started';
+ const u=state.update,installing=updateBusy();
  const check=installing?'':button(t('checkUpdates'),'check-updates',{},'','activity');
  let content=u?`<p role="status">${esc(updateMessage(u.status))}</p>`:`<p class="help">${t('updateChannel')}: ${t(state.preferences.update_channel)}</p>`;
  if(!installing&&u?.message&&!['available','up_to_date','no_eligible_release','verified','downloading'].includes(u.status)){
@@ -1601,8 +1623,9 @@ function renderUpdate(){
  }
  if(!installing&&u?.offer){
   content+=`<p class="section-gap"><b>NewPat ${esc(u.offer.version)}</b> · ${esc(t(u.offer.channel))}</p>`;
-  let action=u.status==='downloading'?'':button(t('downloadAndVerify'),'download-update',{},'primary','download');
-  if(u.downloaded){
+  let action=button(t('downloadAndVerify'),'download-update',{},'primary','download');
+  if(analysisBusy())action=notice(t('error.update_after_run'),'warning');
+  else if(u.downloaded){
    if(u.offer.asset?.platform?.startsWith('darwin-')){
     content+=`<p>${t('installMacUpdateHelp')}</p><p class="path">${esc(u.downloaded.path)}</p>`;
     action=button(t('showInFinder'),'reveal-update',{},'primary','archive');
@@ -1675,7 +1698,7 @@ function renderEnvironment(){
  return heading(t('environment'),t('environmentHelp'),check+button(t('exportDiagnostics'),'export-diagnostics',{},'','download'))+
   `${renderEnvironmentCheck()}<section class="panel section-gap"><div class="panel-header"><h2>${t('resourceSettings')}</h2>
   ${button(t('reload'),'load-resources',{},'small','activity')}</div><div class="panel-body">${state.environment?renderResources():empty(t('loading'))}</div></section>
-  ${renderDefaultResourceEditor(true)}${renderUpdate()}${renderInstallation()}${renderExamples()}
+  ${renderDefaultResourceEditor(true)}<div id="update-panel">${renderUpdate()}</div>${renderInstallation()}${renderExamples()}
   <section class="panel section-gap"><div class="panel-body"><h2>${t('helpTitle')}</h2><p class="section-gap">${t('helpText')}</p></div></section>`;
 }
 function renderIgvNavigation(){
@@ -2149,6 +2172,7 @@ async function action(name,data,element){
  if(name==='start-analysis'){
   const draft=state.draft,revision=draftRevision;
   if(startingDraft)return;
+  if(updateBusy())return toast(t('error.analysis_after_update'));
   ++planCheckVersion;
   startingDraft=draft;state.error='';render();
   const current=()=>draft===state.draft&&revision===draftRevision;
@@ -2169,6 +2193,7 @@ async function action(name,data,element){
   }catch(error){if(current())throw error}
   finally{
    startingDraft=null;
+   refreshUpdatePanel();
    if(current())state.preview=review;
    if(state.view==='new'){render();if(review&&current())revealWizardTop()}
   }
@@ -2329,6 +2354,7 @@ async function action(name,data,element){
  if(name==='reveal-update')return handoffUpdate(true);
  if(name==='install-update'){
   if(state.update?.status!=='verified')return;
+  if(analysisBusy())return toast(t('error.update_after_run'));
   showConfirmation(L.language==='it'?'Installa aggiornamento':'Install update',L.language==='it'?`Installare NewPat ${state.update.offer.version} e chiudere l’app?`:`Install NewPat ${state.update.offer.version} and close the app?`,'confirm-install-update',{offer:state.update.offer_id});return;
  }
  if(name==='confirm-install-update')return handoffUpdate(false,data.offer);

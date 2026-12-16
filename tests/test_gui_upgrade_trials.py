@@ -451,3 +451,38 @@ def test_gui_install_confirmation_is_consumed_once(
     launcher.assert_called_once()
     close.assert_called_once_with({})
     assert not install.count()
+
+
+@pytest.mark.parametrize("channel,version,count", [("stable", "1.1.0", 300)])
+@pytest.mark.parametrize("platform", ["linux-x86_64"])
+@pytest.mark.parametrize("language", ["it", "en"])
+def test_gui_update_blocks_demo_until_launch_refused(page, upgrade_session, monkeypatch, language):
+    service, _, _ = upgrade_session
+    release, verifying = threading.Event(), threading.Event()
+
+    def hold(*args, **kwargs):
+        verifying.set()
+        assert release.wait(20)
+        return False
+
+    def button(name):
+        return page.locator(f'[data-action="{name}"]').first
+
+    monkeypatch.setattr("newpat.update_handoff.begin_update", hold)
+    button("check-updates").click()
+    button("download-update").click()
+    button("install-update").click()
+    button("confirm-install-update").click()
+    try:
+        assert verifying.wait(5)
+        button("open-demo").click()
+        text = "An update is in progress" if language == "en" else "Aggiornamento in corso"
+        page.locator("#experiment-wizard").filter(has_text=text).wait_for()
+        assert not button("start-analysis").count()
+        page.evaluate("() => NewPatApp.action('start-analysis', {})")
+        assert service.jobs.list() == []
+    finally:
+        release.set()
+    button("start-analysis").wait_for()
+    assert button("start-analysis").is_enabled()
+    assert service.jobs.list() == []

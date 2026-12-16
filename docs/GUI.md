@@ -216,6 +216,8 @@ Select **Check environment** to run a fresh check. The previous result clears wh
 
 **Check for updates** checks the selected channel separately. A newer release may lack a package for your system or installation method. NewPat then looks for another compatible release newer than your installed version. If none is available, it reports that the channel has no compatible update.
 
+You can check for new versions while analyses run. Wait for all analyses to finish, including queued jobs, before downloading or installing a package. During download, verification and installation, NewPat blocks new analyses. If the update stops before the installer starts, you can retry it or return to your experiment. A verified package waiting for your confirmation does not block analyses.
+
 Cancel before confirming installation to keep using the current version. Once you confirm, wait for the package check and the installer request. If NewPat asks you to close the window, close it once. If verification fails, follow the error message before trying again.
 
 If the downloaded file has changed or is missing, download it again. If the update channel changed in another session, check the current channel in Preferences and search again.

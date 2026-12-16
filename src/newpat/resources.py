@@ -335,6 +335,11 @@ def resource_file_lock(path: Path, *, exclusive: bool):
                 fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
+def update_session():
+    """Exclude analyses in other local clients during package transfer and handoff."""
+    return _resource_lock(Path.home().resolve(), _backend(), exclusive=True)
+
+
 @contextmanager
 def analysis_session(layout=None):
     """The resource lock is shared across local clients and reentrant in one thread."""

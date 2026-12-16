@@ -1429,6 +1429,12 @@ async function checkResultReads(app) {
  check(app.choiceLabel('both')==='Both site selections'&&env.NewPatI18n.t('frequencyDomain').includes('zero is excluded'),'English scientific labels carry the same meaning');
  app.onValue({dataset:{field:'source'},type:'select-one',value:'tables'});check(app.state.draft.caller==='tables'&&app.state.draft.samples.length===0,'Tables path excludes raw input calling');app.state.sampleKind='dnp-table';dialogPaths=['/counts/A.txt'];await app.action('add-samples',{});app.onValue({dataset:{branch:'DNP|cpin'},type:'checkbox',checked:true});check(app.selectedModules().join(',')==='cpin','Tables-only CPIN does not run DNP or SNP');
  await app.navigate('settings');await app.action('save-preferences',{});check(requests.some(r=>r.method==='preferences.save'&&r.params.baseline),'Preferences save uses concurrency baseline');await app.navigate('environment');app.state.runtimeMemory=4096;app.state.runtimeCpus=2;await app.action('preview-resources',{});check(!requests.some(r=>r.method==='resources.apply'),'Resource preview makes no mutation');await app.action('apply-resources',{});check(requests.at(-2).method==='resources.apply'&&requests.at(-2).params.confirmed,'Resources apply only confirmed preview');await app.action('check-updates',{});await app.action('download-update',{});await app.action('confirm-install-update',{});check(requests.at(-1).method==='app.close','Successful install handoff requests native close');
+ const afterHandoff=requests.length;
+ await app.action('start-analysis',{});
+ await app.action('check-updates',{});
+ check(requests.length===afterHandoff&&app.state.update.status==='handoff_started',
+       'Neither analysis nor a new check can replace the pending native installer');
+ app.state.update=null; // Simulate reopening after the installer has finished.
  const previousCheck=handlers['updates.check'],previousDownload=handlers['updates.download'],previousLanguage=env.NewPatI18n.language;
  const originalChannel=app.state.preferences.update_channel;
  for(const status of ['up_to_date','no_eligible_release','rate_limited','offline','incomplete','invalid_metadata','unsupported_platform','unsupported_updater','unrecognized']){

@@ -33,7 +33,7 @@ from newpat.desktop.plan import prepare_analysis
 from newpat.desktop.result_tables import PageIndexCache
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore, settings_file_lock
-from newpat.resources import ResourceManager, fixed_execution_budget
+from newpat.resources import ResourceLockBusy, ResourceManager, fixed_execution_budget, update_session
 from newpat.scientific_options import effective_config, normalize_config
 from newpat_scientific.catalog import load_catalog
 from newpat_scientific.fetal_sex import CLASSIFICATION_THRESHOLDS
@@ -57,6 +57,8 @@ class GuiService:
         self._update_offers = {}
         self._update_revision = 0
         self._downloads = {}
+        self._submitting = 0
+        self._update_busy = False
         self._handoff_pending = False
         self._baseline = None
         self._results_key = None
@@ -371,13 +373,23 @@ class GuiService:
 
     def analysis_start(self, preview_id: str) -> dict:
         generation = self.jobs.submission_generation()
+        # Claim the gap before JobManager can see this job. Do not hold the
+        # service lock while checking potentially large input files.
         with self._lock:
+            if self._update_busy or self._handoff_pending:
+                raise DesktopMessageError("analysis_after_update",
+                                          "Aggiornamento in corso. Attendi prima di avviare un’analisi.")
             prepared = self._plans.pop(preview_id, None)
-        if prepared is None:
-            raise DesktopMessageError("preview_expired", "Il riepilogo non è più disponibile. Verificare di nuovo l’esperimento.")
-        self._check_storage(prepared)
-        self._verify_calling_source(prepared)
-        return self.jobs.start(prepared, generation=generation, guard=self._storage_guard(prepared))
+            if prepared is None:
+                raise DesktopMessageError("preview_expired", "Il riepilogo non è più disponibile. Verificare di nuovo l’esperimento.")
+            self._submitting += 1
+        try:
+            self._check_storage(prepared)
+            self._verify_calling_source(prepared)
+            return self.jobs.start(prepared, generation=generation, guard=self._storage_guard(prepared))
+        finally:
+            with self._lock:
+                self._submitting -= 1
 
     def _derived_name(self, base, module=None):
         italian, english = {None: ("nuova analisi", "new analysis"), "contamination": ("contaminazione", "contamination"),
@@ -890,16 +902,36 @@ class GuiService:
                 output["offer_id"] = token
         return output
 
+    @contextmanager
+    def _update_operation(self):
+        # Admission is atomic with analysis_start. A successful handoff also
+        # keeps this session closed to submissions until the native host exits.
+        with self._lock:
+            if self._update_busy or self._handoff_pending:
+                raise DesktopMessageError("handoff_pending", "Aggiornamento già in corso.")
+            if self._submitting or self.jobs.active()["active"]:
+                raise DesktopMessageError("update_after_run", "Attendere il termine dell’analisi prima dell’aggiornamento.")
+            self._update_busy = True
+        try:
+            with update_session():
+                yield
+        except ResourceLockBusy as exc:
+            raise DesktopMessageError("update_runtime_busy", str(exc)) from exc
+        finally:
+            with self._lock:
+                self._update_busy = False
+
     def updates_download(self, offer_id: str) -> dict:
-        with self._lock:
-            client, offer = self._current_offer(offer_id)
-        from newpat.update_handoff import update_cache_directory
-        downloaded = client.download(offer, update_cache_directory(self.layout.project_dir) / offer.version)
-        with self._lock:
-            self._current_offer(offer_id)
-            self._downloads[offer_id] = downloaded
-        return {"offer_id": offer_id, "status": "verified", "path": str(downloaded),
-                "offer": asdict(offer)}
+        with self._update_operation():
+            with self._lock:
+                client, offer = self._current_offer(offer_id)
+            from newpat.update_handoff import update_cache_directory
+            downloaded = client.download(offer, update_cache_directory(self.layout.project_dir) / offer.version)
+            with self._lock:
+                self._current_offer(offer_id)
+                self._downloads[offer_id] = downloaded
+            return {"offer_id": offer_id, "status": "verified", "path": str(downloaded),
+                    "offer": asdict(offer)}
 
     def _recheck_download(self, offer_id, downloaded):
         # Hashing the package can take long enough for an offer to expire.
@@ -929,38 +961,30 @@ class GuiService:
         return offer, downloaded
 
     def updates_reveal(self, offer_id: str) -> dict:
-        offer, downloaded = self._downloaded_update(offer_id)
-        if not offer.asset.platform.startswith("darwin-"):
-            raise DesktopMessageError("update_package", "Il pacchetto macOS scaricato non è disponibile.")
-        try:
-            subprocess.run(["/usr/bin/open", "-R", str(downloaded)], check=True, timeout=15)
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise DesktopMessageError("update_finder", "Impossibile mostrare il pacchetto nel Finder.") from exc
-        return {"status": "revealed"}
+        with self._update_operation():
+            offer, downloaded = self._downloaded_update(offer_id)
+            if not offer.asset.platform.startswith("darwin-"):
+                raise DesktopMessageError("update_package", "Il pacchetto macOS scaricato non è disponibile.")
+            try:
+                subprocess.run(["/usr/bin/open", "-R", str(downloaded)], check=True, timeout=15)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise DesktopMessageError("update_finder", "Impossibile mostrare il pacchetto nel Finder.") from exc
+            return {"status": "revealed"}
 
     def updates_install(self, offer_id: str, confirmed: bool = False) -> dict:
         if confirmed is not True:
             raise DesktopMessageError("update_confirmation", "Confermare l’installazione dell’aggiornamento verificato.")
-        offer, downloaded = self._downloaded_update(offer_id)
-        if offer.asset.platform.startswith("darwin-"):
-            return {"status": "manual_install", "path": str(downloaded), "close_required": False}
-        if self.jobs.active()["active"]:
-            raise DesktopMessageError("update_after_run", "Attendere il termine dell’analisi prima dell’aggiornamento.")
         from newpat.update_handoff import UpdatePackageError, begin_update
-        # A launched helper waits for this process to exit. Reserve the entire
-        # session before verification, without holding the lock during I/O.
-        with self._lock:
-            if self._handoff_pending:
-                raise DesktopMessageError("handoff_pending", "Chiudi e riapri NewPat prima di riprovare.")
-            self._handoff_pending = True
-        started = False
-        try:
-            started = begin_update(offer, downloaded, self.layout.project_dir,
-                                   before_handoff=lambda: self._recheck_download(offer_id, downloaded))
-        except UpdatePackageError as exc:
-            raise self._revoke_download(offer_id, downloaded) from exc
-        finally:
-            if not started:
+        with self._update_operation():
+            offer, downloaded = self._downloaded_update(offer_id)
+            if offer.asset.platform.startswith("darwin-"):
+                return {"status": "manual_install", "path": str(downloaded), "close_required": False}
+            try:
+                started = begin_update(offer, downloaded, self.layout.project_dir,
+                                       before_handoff=lambda: self._recheck_download(offer_id, downloaded))
+            except UpdatePackageError as exc:
+                raise self._revoke_download(offer_id, downloaded) from exc
+            if started:
                 with self._lock:
-                    self._handoff_pending = False
-        return {"status": "handoff_started" if started else "not_started", "close_required": bool(started)}
+                    self._handoff_pending = True
+            return {"status": "handoff_started" if started else "not_started", "close_required": bool(started)}

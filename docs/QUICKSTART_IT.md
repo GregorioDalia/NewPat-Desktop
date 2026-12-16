@@ -150,6 +150,7 @@ Per un backup conserva la cartella completa dell’esperimento, la cartella dati
 | Verifica di integrità fallita | Controlla il file indicato e la cartella dati attiva. Le azioni per riutilizzare i conteggi e generare il PDF possono mancare. Riapri la copia originale verificata oppure ripeti l’analisi dagli ingressi originali. |
 | Interruzione non riuscita alla chiusura | Controlla **Attività** e riprova a interrompere l’analisi prima di chiudere. |
 | Calcolo terminato con esito non verificabile | Controlla che il disco dei risultati sia disponibile e di avere accesso ai file dell’esperimento prima di ripetere il calcolo. |
+| Aggiornamenti e analisi | Puoi cercare nuove versioni in qualsiasi momento. Per scaricare o installare un aggiornamento attendi la fine di tutte le analisi, comprese quelle in coda. Durante il download, la verifica e l’installazione non puoi avviare altre analisi. |
 | Installazione di un aggiornamento | Puoi annullare prima della conferma. Dopo la conferma attendi la verifica del pacchetto. Se NewPat ti chiede di chiudere la finestra, chiudila per consentire l’aggiornamento. |
 | Pacchetto di aggiornamento mancante o modificato | Scarica di nuovo il pacchetto. Se il canale è cambiato in un’altra sessione, verifica la scelta in **Preferenze** e ripeti la ricerca. |
 | Controllo degli aggiornamenti incompleto | Apri **Dettagli tecnici**. NewPat esamina tutte le pagine delle release. Se il controllo scade, le pagine si sovrappongono o GitHub limita le richieste, riprova più tardi con **Controlla aggiornamenti**. |

@@ -11,6 +11,7 @@ from newpat import __version__
 from newpat.errors import NewPatError
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore
+from newpat.resources import update_session
 from newpat.terminal import Terminal
 from newpat.updates import UpdateClient, detect_platform
 from newpat.update_handoff import HANDOFF_EXIT_CODE
@@ -126,9 +127,10 @@ def run_updates(
             download_directory = update_cache_directory(layout.project_dir)
         ui.message("Download in corso. Ctrl+C interrompe il download e torna al menu.", kind="muted")
         require_current_channel()
-        downloaded = update_client.download(
-            offer, download_directory / offer.version, progress=DownloadProgress(ui),
-        )
+        with update_session():
+            downloaded = update_client.download(
+                offer, download_directory / offer.version, progress=DownloadProgress(ui),
+            )
         require_current_channel()
         ui.message(f"Download verificato: {downloaded}", kind="success")
         if selected_platform.startswith("darwin-"):
@@ -145,7 +147,9 @@ def run_updates(
             from newpat.update_handoff import begin_update
             handoff = partial(begin_update, before_handoff=require_current_channel)
         require_current_channel()
-        if not handoff(offer, downloaded, layout.project_dir):
+        with update_session():
+            started = handoff(offer, downloaded, layout.project_dir)
+        if not started:
             ui.message("Installazione non avviata. Il file verificato resta nella cache; la sessione NewPat rimane aperta.", kind="warning")
             return False
         handoff_started = True
