@@ -305,7 +305,7 @@ class RunRecoveryTests(unittest.TestCase):
             self.assertEqual(json.loads(journal.read_text())["observations"], [report])
             self.assertIn("da confermare", recovery_lines(report)[-1])
             self.assertIn("not yet confirmed", recovery_lines(report, language="en")[-1])
-            defer.assert_called_once_with(self.runner, self.run, self.record["run_id"], self.name)
+            defer.assert_called_once_with(self.runner, self.run.resolve(), self.record["run_id"], self.name)
             with patch("newpat.experiments.runner.DockerComposeRunner", return_value=self.runner), \
                     patch.object(self.runner, "_stop_container", return_value={"status": "removed"}) as stop:
                 inspect.side_effect = [{**self.observed, "image": "sha256:" + "f" * 64}, self.observed, absent]
