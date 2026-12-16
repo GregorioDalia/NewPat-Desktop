@@ -785,8 +785,9 @@ async function addSamples(){
  if(draft.samples.length===initialCount)return;
  // Choosing a file type alone must never change a verified analysis.
  if(kind==='snp-pileup'&&draft.caller==='dnp'){
-  const keepDnp=draft.branches.DNP.length||draft.fetal_sex?.source==='bam';
-  draft.caller=keepDnp&&maternalBams().length?'both':'snp';
+  // Calling alone is a valid DNP analysis. An added pileup requires SNP,
+  // but does not replace the DNP caller selected for existing alignments.
+  draft.caller=maternalBams().length?'both':'snp';
   syncPanelPresets();
  }
  invalidate();

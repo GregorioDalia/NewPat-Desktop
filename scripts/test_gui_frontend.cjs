@@ -100,6 +100,42 @@ async function checkInputTransitions(app){
  kind('snp-pileup');
  await app.action('add-samples',{});
  check(app.state.draft.caller==='snp'&&app.state.draft.samples.length===1,'Adding just a pileup selects SNP');
+ await app.action('new-experiment',{});
+ const calls=app.state.draft;
+ calls.samples=[{id:'P',kind:'bam',path:'/p.bam'}];
+ calls.reference='/ref.fa';
+ calls.resources.DNP.panel='/dnp.tsv';
+ calls.resources.SNP.panel='/snp.tsv';
+ const dnpOnly=JSON.stringify(app.submittedDraft());
+ app.state.preview={preview_id:'dnp-only'};
+ kind('snp-pileup');
+ dialogPaths=['/new.pileup','/additional.pileup'];
+ await app.action('add-samples',{});
+ const both=app.submittedDraft();
+ check(!app.state.preview&&both.caller==='both'&&both.resources.DNP.panel==='/dnp.tsv'&&
+       both.resources.SNP.panel==='/snp.tsv'&&app.selectedModules().join(',')==='dnp-call,snp-call',
+       'A new pileup adds SNP without replacing standalone DNP calling on BAM');
+ for(const index of [2,1]){
+  await app.action('remove-sample',{index});
+  check(calls.caller==='both'&&calls.samples.length===index&&calls.samples[0].kind==='bam',
+        'Removing a pileup preserves both callers on the remaining BAM '+index);
+ }
+ app.onValue({dataset:{draft:'caller'},value:'dnp'});
+ check(JSON.stringify(app.submittedDraft())===dnpOnly,'Returning to DNP after removing the last pileup restores the original inputs');
+ app.onValue({dataset:{draft:'caller'},value:'snp'});
+ await app.action('add-samples',{});
+ check(calls.caller==='snp','Adding pileups to an SNP-only BAM experiment never activates DNP');
+ await app.action('new-experiment',{});
+ await selectSource(app,'mixed');
+ const imported=app.state.draft;
+ imported.samples=[{id:'P',kind:'dnp-table',path:'/p.tsv'}];
+ imported.resources.DNP.panel='/unused.tsv';
+ imported.branches.DNP=['cpi'];
+ kind('snp-pileup');
+ await app.action('add-samples',{});
+ const mixed=app.submittedDraft();
+ check(mixed.caller==='snp'&&mixed.branches.DNP.includes('cpi')&&!mixed.resources.DNP.panel,
+       'DNP counts and an inactive panel are not raw alignments and cannot enable DNP calling');
  dialogPaths=[];
 }
 async function useArchiveDraft(app,operation,data){
