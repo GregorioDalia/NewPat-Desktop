@@ -822,12 +822,6 @@ class ResultsStore:
                 "Check the original files and rerun the analysis.",
             ), self.language)
             return [{"code": "archive.integrity", "source": "inputs", "message": message}]
-        if failure == "run.json":
-            message = translation((
-                "Integrità non verificata (run.json). Ripristina la configurazione originale oppure crea un nuovo esperimento.",
-                "Integrity verification failed (run.json). Restore the original configuration or start a new experiment.",
-            ), self.language)
-            return [{"code": "archive.integrity", "source": "run.json", "message": message}]
         if failure == "receipt" and status in {"preparing", "running"}:
             message = translation((
                 "Analisi in corso. Il referto sarà disponibile dopo la verifica finale dei risultati.",
@@ -843,7 +837,11 @@ class ResultsStore:
             return {"code": "archive.integrity", "step_id": step_id, "message": message}
 
         if failure or not context["documents"]:
-            return [error(failure or "inventory")]
+            warning = error(failure or "inventory")
+            if failure == "run.json":
+                # This also prevents rebuilding a draft from altered parameters.
+                warning["source"] = failure
+            return [warning]
         warnings = []
         observed = set()
 

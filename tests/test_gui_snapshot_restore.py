@@ -79,6 +79,9 @@ class SnapshotRestoreTests(GuiRuntimeFixture):
         write_json(a / "run.json", metadata)
         service = self.service()
         self.assertEqual(report_cases(service._results(), a.name), [])
+        warning, = service._results().get_run(a.name)["warnings"]
+        self.assertEqual(warning["source"], "run.json")
+        self.assertIn("Referto bloccato", warning["message"])
         with self.assertRaises(ValidationError):
             service.run_prepare(a.name, "cpin", from_calling_tables=True)
         with self.assertRaises(ValidationError):
