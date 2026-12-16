@@ -56,6 +56,8 @@ class TrialHistory:
             pages + str(offset // 100 + 1): json.dumps(releases[offset:offset + 100]).encode()
             for offset in range(0, count + 1, 100)
         }
+        for offset in range(100, count + 1, 100):
+            self.pages[f"{API}/releases?per_page=1&page={offset}"] = json.dumps([releases[offset - 1]]).encode()
         self.fourth_page = pages + "4"
         # A new item at the head shifts the last item on page three onto page four.
         self.shifted_page = json.dumps(releases[299:399]).encode()

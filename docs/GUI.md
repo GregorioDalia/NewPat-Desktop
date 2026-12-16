@@ -254,7 +254,7 @@ Cancel before confirming installation to keep using the current version. Once yo
 
 If the downloaded file has changed or is missing, download it again. If the update channel changed in another session, check the current channel in Preferences and search again.
 
-NewPat scans all release pages before comparing compatible versions. If a page is too large it retries with fewer entries, keeping the original time limit. If the check times out, pages overlap or the client cannot verify a manifest, availability remains unknown. Retry the check later.
+NewPat scans all release pages before comparing compatible versions. After reading each new page, it checks that the last release on the previous page is still in the same position. If a page is too large it retries with fewer entries, keeping the original time limit. If the check times out, pages overlap, the previous page ends with a different release or the client cannot verify a manifest, availability remains unknown. Retry the check later.
 
 If the request fails, expand **Technical details**. Check your connection if GitHub is unreachable. If GitHub limits requests, try again later. [Installation and updates](DISTRIBUTION.md#operation-and-updates)
 

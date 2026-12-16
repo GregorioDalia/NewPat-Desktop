@@ -358,14 +358,27 @@ class UpdateClient:
     def _releases(self, api: str, deadline: float) -> Iterator[dict]:
         # GitHub orders by publication history, not by numeric version. Exhaust
         # the catalogue under the original time budget before offering anything.
-        offset = requests = 0
-        per_page = 100
-        seen_ids: set[int] = set()
-        while self.max_pages is None or requests < self.max_pages:
-            page = offset // per_page + 1
+        requests = 0
+
+        def read_page(size: int, number: int) -> list[dict]:
+            nonlocal requests
+            if self.max_pages is not None and requests >= self.max_pages:
+                raise UpdateError("Controllo aggiornamenti incompleto: elenco delle release troppo esteso.",
+                                  status="incomplete")
             requests += 1
+            items = self._json(f"{api}/releases?per_page={size}&page={number}", deadline=deadline)
+            _required(isinstance(items, list) and len(items) <= size and all(isinstance(item, dict) for item in items),
+                      "Elenco delle release non valido.")
+            return items
+
+        changed = "Controllo aggiornamenti incompleto: elenco delle release cambiato."
+        offset = 0
+        per_page = 100
+        previous_id = None
+        seen_ids: set[int] = set()
+        while True:
             try:
-                batch = self._json(f"{api}/releases?per_page={per_page}&page={page}", deadline=deadline)
+                batch = read_page(per_page, offset // per_page + 1)
             except _MetadataTooLarge:
                 # Asset-heavy releases can exceed the JSON bound. Use divisors
                 # so the first unread item is still at the same absolute offset.
@@ -373,22 +386,27 @@ class UpdateClient:
                     raise
                 per_page = {100: 50, 50: 25, 25: 5, 5: 1}[per_page]
                 continue
-            _required(isinstance(batch, list) and len(batch) <= per_page and all(isinstance(item, dict) for item in batch),
-                      "Elenco delle release non valido.")
             # Reordering can repeat an ID several pages later and silently skip
             # a newer release. Never offer a candidate from a partial catalogue.
             for item in batch:
                 release_id = item.get("id")
                 if type(release_id) is int:
                     if release_id in seen_ids:
-                        raise UpdateError("Controllo aggiornamenti incompleto: elenco delle release cambiato.",
-                                          status="incomplete")
+                        raise UpdateError(changed, status="incomplete")
                     seen_ids.add(release_id)
+            if offset:
+                # Deletion can move an unread release onto the preceding page
+                # without a duplicate. Recheck its last position after reading
+                # the next page, even if empty or resized after a large response.
+                boundary = read_page(1, offset)
+                current_id = boundary[0].get("id") if boundary else None
+                if type(previous_id) is not int or type(current_id) is not int or current_id != previous_id:
+                    raise UpdateError(changed, status="incomplete")
             yield from batch
             if len(batch) < per_page:
                 return
+            previous_id = batch[-1].get("id")
             offset += per_page
-        raise UpdateError("Controllo aggiornamenti incompleto: elenco delle release troppo esteso.", status="incomplete")
 
     def _verify_source(self, api: str, tag: str, source: str, deadline: float) -> None:
         record = self._json(f"{api}/git/ref/tags/{tag}", deadline=deadline)

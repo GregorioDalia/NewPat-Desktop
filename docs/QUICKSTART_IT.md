@@ -169,6 +169,6 @@ Per un backup conserva la cartella completa dell’esperimento, la cartella dati
 | Aggiornamento bloccato dopo una chiusura imprevista | In **Ambiente e guida** scegli **Verifica ambiente**. Riprova quando il motore è disponibile e l’analisi è terminata. NewPat esegue due controlli prima di liberare le risorse prenotate dall’esperimento. |
 | Installazione di un aggiornamento | Puoi annullare prima della conferma. Dopo la conferma attendi la verifica del pacchetto. Se NewPat ti chiede di chiudere la finestra, chiudila per consentire l’aggiornamento. |
 | Pacchetto di aggiornamento mancante o modificato | Scarica di nuovo il pacchetto. Se il canale è cambiato in un’altra sessione, verifica la scelta in **Preferenze** e ripeti la ricerca. |
-| Controllo degli aggiornamenti incompleto | Apri **Dettagli tecnici**. NewPat esamina tutte le pagine delle release. Se il controllo scade, le pagine si sovrappongono o GitHub limita le richieste, riprova più tardi con **Controlla aggiornamenti**. |
+| Controllo degli aggiornamenti incompleto | Apri **Dettagli tecnici**. NewPat esamina tutte le pagine delle release e ricontrolla l’ultima voce della pagina precedente. Se il controllo scade, le pagine si sovrappongono, la voce cambia posizione o GitHub limita le richieste, riprova più tardi con **Controlla aggiornamenti**. |
 
 [Guida completa al desktop](GUI.md) · [Installazione Windows](WINDOWS_INSTALLER.md) · [Installazione macOS](MACOS_INSTALLER.md) · [Installazione Ubuntu](LINUX_INSTALLER.md)
