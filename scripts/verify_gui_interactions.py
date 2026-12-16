@@ -684,6 +684,71 @@ def verify_review_recovery(page, probe, check, table):
               f"Review after {action} publishes one valid plan without the obsolete error")
 
 
+def verify_edits_during_replies(page, probe, app, check):
+    """Use a validated single-maternal-BAM draft and real, delayed RPC replies."""
+    sample = page.locator('[data-sample="0"]')
+    parameter = page.locator('[data-parameter="dnp-call|min_mapping_quality|draft"]')
+    dispatch = app.server.dispatcher
+
+    for language, expected in (("en", "Study9"), ("it", "Mother")):
+        for method in ("ui.save", "plan.preview"):
+            arrived, release, started = Event(), Event(), Event()
+
+            def delayed(name, params=None):
+                if name == "analysis.start":
+                    started.set()
+                    raise AssertionError("A changed draft must not launch")
+                reply = dispatch(name, params)
+                if name == method:
+                    arrived.set()
+                    if not release.wait(15):
+                        raise RuntimeError(f"Timed out releasing {name}")
+                return reply
+
+            with patch.object(app.server, "dispatcher", side_effect=delayed):
+                try:
+                    if method == "ui.save":
+                        page.locator("#wizard-step-0").click()
+                        previous = sample.input_value()
+                        page.locator(f'.language-picker label[lang="{language}"]').click()
+                        sample.fill("StudyX" if language == "en" else expected)
+                        sample.evaluate("el => el.setSelectionRange(5, 6, 'backward')")
+                    else:
+                        page.locator("#wizard-step-3").click()
+                        page.locator('[data-action="start-analysis"]').click()
+                        page.locator("#wizard-step-2").click()
+                        parameter.select_text()
+                        page.keyboard.type("1")
+                    check(arrived.wait(5), f"Received {method} during editing ({language})")
+                finally:
+                    release.set()
+                if method == "ui.save":
+                    probe.wait(f"document.documentElement.lang==='{language}'")
+                    check(sample.evaluate("""el => el === document.activeElement && el.selectionStart === 5 &&
+                          el.selectionEnd === 6 && el.selectionDirection === 'backward'""")
+                          and probe.evaluate("NewPatApp.state.draft.samples[0].id") == previous,
+                          f"Language refresh preserves the selection without committing a partial ID ({language})")
+                    if language == "en":
+                        page.keyboard.type("9")
+                    page.keyboard.press("Tab")
+                    check(sample.input_value() == expected
+                          and probe.evaluate("NewPatApp.state.draft.fetal_sex.id") == expected,
+                          f"Tab commits exactly the final maternal ID after the refresh ({language})")
+                else:
+                    probe.wait("!document.getElementById('operation-indicator').textContent")
+                    page.keyboard.type("2")
+                    check(not started.is_set() and parameter.input_value() == "12"
+                          and parameter.evaluate("el => el === document.activeElement"),
+                          f"A superseded start preserves both typed digits and cancels submission ({language})")
+        page.locator("#wizard-step-3").click()
+        page.locator('[data-action="validate-plan"]').click()
+        page.locator(".plan-list li").first.wait_for()
+        preview = probe.evaluate("NewPatApp.state.preview")
+        check(preview["samples"][0]["biological_id"] == expected
+              and preview["steps"][0]["parameters"]["scientific_settings"]["min_mapping_quality"] == 12,
+              f"The verified plan receives the complete identifier and quality ({language})")
+
+
 def verify_fetal_sex_form(page, probe, picker, check, directory):
     start_new_experiment(page)
     for language, label, options, marker_question in (
@@ -1542,6 +1607,7 @@ def run_verification(report_path, executable):
                 verify_report_igv_capture(page, app, check)
                 verify_fetal_sex_form(page, probe, picker, check, directory)
                 verify_fetal_sex_from_bam(page, probe, app, picker, check, directory, report_path.parent, evidence)
+                verify_edits_during_replies(page, probe, app, check)
                 verify_archive_pages(page, probe, service, methods, check)
                 check(not evidence["external_requests"], "All browser resources and genomic byte ranges stay on the local service")
                 check(not evidence["errors"], "No JavaScript exceptions or unexpected browser console errors")

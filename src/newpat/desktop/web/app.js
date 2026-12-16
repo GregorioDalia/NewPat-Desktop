@@ -251,15 +251,15 @@ function activeReferenceSelection(scope,form,token){return state.view===scope&&r
 async function selectReferenceEntry(scope,id,form=referenceForm(scope)){
  const token=++form.token;
  if(id==='original')return;
- setRegisteredReference(scope,null);render();
+ setRegisteredReference(scope,null);refreshWizard();
  if(!id)return;
  const {entry}=await rpc('references.resolve',{id,language:L.language});
- if(activeReferenceSelection(scope,form,token)&&entry?.build===form.build){setRegisteredReference(scope,entry);render()}
+ if(activeReferenceSelection(scope,form,token)&&entry?.build===form.build){setRegisteredReference(scope,entry);refreshWizard()}
 }
 async function chooseReferenceBuild(scope,build){
  if(!referenceBuilds.some(([id])=>id===build))return;
  const form=referenceForm(scope);form.build=build;++form.token;
- setRegisteredReference(scope,null);render();
+ setRegisteredReference(scope,null);refreshWizard();
  if(build==='file')return;
  const local=referenceEntries.filter(e=>e.build===build&&e.available);
  // A family with several FASTA variants always requires an explicit file choice.
@@ -268,14 +268,14 @@ async function chooseReferenceBuild(scope,build){
  const token=form.token;
  const transfer=await rpc('references.download_status',{build});
  if(!activeReferenceSelection(scope,form,token))return;
- if(activeTransfer(transfer)){referenceDownloads.set(build,transfer);render()}
+ if(activeTransfer(transfer)){referenceDownloads.set(build,transfer);refreshWizard()}
 }
 async function updateReferenceTransfer(build,result,scope){
  referenceDownloads.set(build,result);
  if(result.status==='ready'){
   await loadReferenceEntries();
  }
- if(state.view===scope)render();
+ if(state.view===scope)refreshWizard();
 }
 async function referenceAction(name,{scope,build}){
  if(!['igv','new'].includes(scope)||state.view!==scope)return;
@@ -286,7 +286,7 @@ async function referenceAction(name,{scope,build}){
   const result=await rpc('references.register',{build,language:L.language});
   if(!result.entry)return;
   await loadReferenceEntries();
-  if(activeReferenceSelection(scope,form,token)){setRegisteredReference(scope,result.entry);render()}
+  if(activeReferenceSelection(scope,form,token)){setRegisteredReference(scope,result.entry);refreshWizard()}
   return;
  }
  if(build==='custom')return;
@@ -297,7 +297,7 @@ async function referenceAction(name,{scope,build}){
  if(keepSelection&&activeTransfer(result))referenceReceivers.set(build,{scope,form,token});
  else referenceReceivers.delete(build);
  await updateReferenceTransfer(build,result,scope);
- if(keepSelection&&result.status==='ready'&&result.entry&&activeReferenceSelection(scope,form,token)){setRegisteredReference(scope,result.entry);render()}
+ if(keepSelection&&result.status==='ready'&&result.entry&&activeReferenceSelection(scope,form,token)){setRegisteredReference(scope,result.entry);refreshWizard()}
 }
 async function pollReferenceDownloads(){
  for(const [build,last] of referenceDownloads){
@@ -313,7 +313,7 @@ async function pollReferenceDownloads(){
    }
   }
   if(!['new','igv'].includes(state.view)||referenceForm(state.view).build!==build)continue;
-  if(next.status!==last.status)render();
+  if(next.status!==last.status)refreshWizard();
   else{const caption=$(state.view+'-fasta-transfer');if(caption)caption.textContent=transferCaption(next)}
  }
 }
@@ -2035,6 +2035,37 @@ function render(){
   window.NewPatIGV?.resize?.();
  }
 }
+// A reference check or a language change may finish between keystrokes.
+// Rendering removes the focused node, which can fire change before blur.
+// An unfinished sample name must not reassign any family or maternal role.
+let replacingInput=null;
+function refreshWizard(){
+ const active=document.activeElement;
+ if(state.view!=='new'||active?.tagName!=='INPUT'||active.type!=='text'||
+    active.readOnly||!active.closest('#experiment-wizard'))return render();
+ const {sample,parameter}=active.dataset;
+ const selector=active.id?'#'+CSS.escape(active.id):sample!==undefined?
+  `[data-sample="${sample}"]`:parameter?`[data-parameter="${CSS.escape(parameter)}"]`:'';
+ if(!selector)return render();
+ const {value,selectionStart,selectionEnd,selectionDirection}=active;
+ const row=state.draft.samples[sample];
+ replacingInput=active;
+ try{render()}finally{replacingInput=null}
+ const next=$('experiment-wizard')?.querySelector(selector);
+ if(!next||next.disabled||next.readOnly)return;
+ next.value=value;
+ if(row){
+  $('draft-samples-summary').textContent=String(draftSampleNames(row,value).length);
+  // Programmatic restoration alone does not produce change on the next Tab.
+  next.addEventListener('blur',()=>{
+   if(row===state.draft.samples[sample])onValue(next);
+  },{once:true});
+ }
+ const section=next.closest('details');
+ if(section)section.open=true;
+ next.focus({preventScroll:true});
+ next.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+}
 function refreshPreservingInput(id){const inputElement=$(id),start=inputElement?.selectionStart,value=inputElement?.value;render();const next=$(id);if(next){next.focus();if(typeof start==='number'&&next.setSelectionRange)next.setSelectionRange(start,start)}}
 function humanError(error){
  const message=String(error?.message||error||t('operationError'));
@@ -2054,7 +2085,7 @@ function showError(error){
  const message=humanError(error);
  if(state.view==='new'){
   state.errorSource=error?.localized?{code:error.code,filename:error.filename,translations:error.translations}:null;
-  state.error=message;render();revealWizardTop();
+  state.error=message;refreshWizard();revealWizardTop();
  }else toast(message);
 }
 let modalRevision=0,reportCaptureController=null;
@@ -2438,7 +2469,7 @@ async function action(name,data,element){
  if(name==='retry-boot')return boot();
  if(name==='close-modal')return closeModal();
  if(name==='modal-backdrop'){closeModal();return}
- if(name==='choose-path'){await choosePath(data.key,data.filter);render();return}
+ if(name==='choose-path'){await choosePath(data.key,data.filter);refreshWizard();return}
  if(name==='review-frequencies')return reviewFrequencies(data);
  if(name==='restore-marker-file'){markerPanels.restore(data.key);invalidate();render();return}
  if(name==='clear-path'){setPath(data.key,null);render();return}
@@ -2536,7 +2567,7 @@ async function action(name,data,element){
    startingDraft=null;
    refreshUpdatePanel();
    if(current())state.preview=review;
-   if(state.view==='new'){render();if(review&&current())revealWizardTop()}
+   if(state.view==='new'&&state.step===3){render();if(review&&current())revealWizardTop()}
   }
   return;
  }
@@ -2734,7 +2765,9 @@ async function action(name,data,element){
  if(name==='igv-zoom-out'){await window.NewPatIGV.zoomOut();return}
  if(name==='igv-save'){const snapshot=await window.NewPatIGV.exportSession(),sources=state.igv.loadedSources||state.igv;await rpc('igv.session.save',{session:{schema_version:1,reference:sources.reference,tracks:sources.tracks,locus:snapshot.locus||state.igv.locus,view:snapshot}});return}
 }
-function onValue(target,typing=false){const value=target.type==='checkbox'?target.checked:target.value;
+function onValue(target,typing=false){
+ if(target===replacingInput)return;
+ const value=target.type==='checkbox'?target.checked:target.value;
  if(target.dataset.panelChoice){
   const key=target.dataset.panelChoice,conflicts=markerPanels.presetConflicts(key,value);
   if(conflicts.length){
@@ -2883,7 +2916,7 @@ async function changeLanguage(language){
  const write=saveUi(language);
  languageWrite=write;
  try{await write}catch(error){
-  if(write===languageWrite)render();
+  if(write===languageWrite)refreshWizard();
   throw error;
  }
  L.setLanguage(language);
@@ -2897,7 +2930,7 @@ async function changeLanguage(language){
   await refreshOpenedRun({languageChanged:true});
  }else{
   if(state.view==='environment')await reloadResources();
-  render();
+  refreshWizard();
   await refreshVisibleRuns();
  }
 }
