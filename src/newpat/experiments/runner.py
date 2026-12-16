@@ -32,7 +32,7 @@ from newpat.experiments.recovery import (
     incomplete_runs, ownership_labels, reconcile_run, reports_missing_container,
 )
 from newpat.experiments.tracking import (
-    RunOutcome, RunRecord, file_evidence, project_evidence, read_run_status, utc_now, verify_input_evidence,
+    RunOutcome, RunRecord, file_evidence, project_evidence, utc_now, verify_input_evidence,
 )
 from newpat.experiments.transport import DockerTransport, cleanup_process_options
 from newpat.processes import background_process_options
@@ -181,14 +181,6 @@ class DockerComposeRunner:
         except (OSError, ValueError, sqlite3.Error) as exc:
             self._final_message(record, f"Ricevuta di integrità non disponibile ({exc}). "
                                 "Il referto richiede una nuova verifica.\n")
-            # A local receipt store failure alone does not disprove success.
-            # If even the engine's final state is inaccessible, persist the
-            # same verification failure the desktop would otherwise infer.
-            if status == "succeeded" and read_run_status(record.run_dir, record.data) == "unreadable":
-                raise RuntimeExecutionError(
-                    f"Il motore ha terminato il calcolo, ma l’esito finale non è verificabile: {exc}",
-                    code="unverified",
-                ) from exc
 
     def _write_run_report(self, record: RunRecord) -> None:
         try:
@@ -716,7 +708,9 @@ class DockerComposeRunner:
                 self._bundled_workflow = None
                 self._backend_ready = False
             if (finalized or persistence_error) and self._run_finished_callback is not None:
-                status = read_run_status(run_dir) if finalized else (
+                # Report the verified outcome we saved. Later loss of access
+                # is an archive availability issue, not a second run outcome.
+                status = record.data["status"] if finalized else (
                     "interrupted" if record.data["status"] == "interrupted" else "failed")
                 outcome = RunOutcome(run_dir, record.data["run_id"], status, persistence_error,
                                      record.data["error"], record.data.get("log_error"))

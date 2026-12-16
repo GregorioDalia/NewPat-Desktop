@@ -181,6 +181,10 @@ def run_owned_path(run_dir: Path, relative: str) -> Path:
 
 def read_run_metadata(run_dir: Path, relative: str = "run.json", *,
                       max_bytes: int = MAX_RUN_METADATA_BYTES) -> dict:
+    return _metadata_snapshot(run_dir, relative, max_bytes)[0]
+
+
+def _metadata_snapshot(run_dir: Path, relative: str, max_bytes: int) -> tuple[dict, bytes]:
     path = run_owned_path(run_dir, relative)
     if not path.is_file():
         raise ValueError(f"File non disponibile: {relative}")
@@ -199,7 +203,7 @@ def read_run_metadata(run_dir: Path, relative: str = "run.json", *,
     if (not isinstance(metadata, dict) or type(metadata.get("schema_version")) is not int
             or metadata["schema_version"] != 1):
         raise ValueError(f"Formato di {relative} non supportato")
-    return metadata
+    return metadata, content
 
 
 def workflow_steps(metadata: dict, *, include_markers: bool = False) -> list[dict]:
@@ -272,7 +276,19 @@ def read_workflow_state(run_dir: Path, workflow: str, metadata: dict | None = No
     metadata = read_run_metadata(run_dir) if metadata is None else metadata
     if metadata.get("workflow") != workflow:
         raise ValueError("Workflow e metadati non coerenti")
-    state = read_run_metadata(run_dir, "output/workflow/workflow-state.json")
+    return _workflow_snapshot(run_dir, metadata)[0]
+
+
+def completed_workflow_digest(run_dir: Path, metadata: dict) -> str:
+    """Only seal the exact bytes that passed the plan and terminal-state checks."""
+    state, content = _workflow_snapshot(run_dir, metadata)
+    if state["status"] != "succeeded":
+        raise ValueError(f"Stato finale del workflow: {state['status']}")
+    return hashlib.sha256(content).hexdigest()
+
+
+def _workflow_snapshot(run_dir: Path, metadata: dict) -> tuple[dict, bytes]:
+    state, content = _metadata_snapshot(run_dir, "output/workflow/workflow-state.json", MAX_RUN_METADATA_BYTES)
     steps = state.get("steps")
     allowed = {"pending", "running", "succeeded", "failed", "cancelled", "blocked"}
     expected = {step["id"]: step for step in workflow_steps(metadata)}
@@ -311,7 +327,7 @@ def read_workflow_state(run_dir: Path, workflow: str, metadata: dict | None = No
         if (not isinstance(tables, list) or len(tables) != 1
                 or not isinstance(tables[0], dict) or tables[0].get("sample") != declared["sample"]):
             raise ValueError("Risultato SNP e campione atteso non coerenti")
-    return state
+    return state, content
 
 
 def read_run_status(run_dir: Path, metadata: dict | None = None) -> str:

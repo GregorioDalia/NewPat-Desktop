@@ -11,6 +11,7 @@ from newpat.desktop.jobs import GuiRunner, JobManager
 from newpat.desktop.lifecycle import RunObserver
 from newpat.desktop.plan import PreparedAnalysis, prepare_analysis
 from newpat.errors import DesktopMessageError, RuntimeExecutionError, ValidationError
+from newpat.experiments.result_receipts import check_receipt, receipt_database
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.tracking import read_run_metadata
 from newpat.experiments.transport import DockerTransport, WslDockerTransport
@@ -175,6 +176,53 @@ class JobRecoveryTests(GuiRuntimeFixture):
             release.set()
             self.assertEqual(manager.wait(first, 5)["status"], "interrupted")
             self.assertTrue(app.on_close())
+
+    def test_successful_process_requires_verified_workflow_before_receipt_and_log(self):
+        class InconsistentEngine(OfflineRunner):
+            def _run_command(self, command, **kwargs):
+                super()._run_command(command, **kwargs)
+                path = self.last_run_dir / "output" / "workflow" / "workflow-state.json"
+                state = json.loads(path.read_bytes())
+                if fault == "mismatch":
+                    state["steps"][0]["status"] = "failed"
+                elif fault != "truncated":
+                    state["status"] = fault
+                path.write_text("{" if fault == "truncated" else json.dumps(state), encoding="utf-8")
+
+        manager = JobManager(runner_factory=InconsistentEngine)
+        for fault in ("truncated", "running", "failed", "cancelled", "mismatch"):
+            with self.subTest(fault=fault):
+                job = manager.start(prepare_analysis(self.draft(), self.layout))
+                result = manager.wait(job["id"], 10)
+                run = self.layout.runs_dir / result["run_id"]
+                archive = self.service().call("runs.get", {"run_id": run.name})
+                self.assertEqual(result["error_code"], "unverified")
+                for row in (result, read_run_metadata(run), archive):
+                    self.assertEqual(row["status"], "failed")
+                receipt = check_receipt(receipt_database(self.layout.data_dir), run, read_run_metadata(run))
+                self.assertEqual(receipt, (True, "receipt"))
+                self.assertIn("failed: RuntimeExecutionError", (run / "execution.log").read_text(encoding="utf-8"))
+                self.assertTrue(any(w["code"] == "archive.integrity" for w in archive["warnings"]))
+
+    def test_lost_access_after_verified_outcome_does_not_reclassify_finished_job(self):
+        class LaterFailure(OfflineRunner):
+            def _write_run_report(self, record):
+                nonlocal state
+                state = record.run_dir / "output/workflow/workflow-state.json"
+                state.rename(state.with_suffix(".offline"))
+
+        state = None
+        manager = JobManager(runner_factory=LaterFailure)
+        result = manager.wait(manager.start(prepare_analysis(self.draft(), self.layout))["id"], 10)
+        self.assertEqual(result["status"], "succeeded")
+        service = self.service()
+        run = self.layout.runs_dir / result["run_id"]
+        record = read_run_metadata(run)
+        self.assertEqual(service.run_observer.inspect(run, record)["status"], "unreadable")
+        state.with_suffix(".offline").rename(state)
+        archive = service.call("runs.get", {"run_id": result["run_id"]})
+        self.assertEqual(archive["status"], "succeeded")
+        self.assertEqual(check_receipt(receipt_database(self.layout.data_dir), run, record), (True, None))
 
     def test_unavailable_inventory_preserves_status_and_blocks_unverified_results(self):
         for status, error in (("succeeded", None),

@@ -447,7 +447,10 @@ class JobManager:
                                         **deepcopy(job.prepared.inputs))
             with job.lock:
                 job.run_dir = Path(run_dir)
-                job.status = read_run_status(job.run_dir)
+                # The runner callback has the verified, persisted outcome.
+                # Only runners without that callback need a fresh disk read.
+                if job.status not in _TERMINAL:
+                    job.status = read_run_status(job.run_dir)
                 if job.status not in _TERMINAL:
                     job.status = "failed"
                     job.error = {"code": "unverified",

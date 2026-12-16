@@ -7,7 +7,8 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 
-from newpat.experiments.tracking import WORKFLOW_STEPS, run_owned_path
+from newpat.errors import RuntimeExecutionError
+from newpat.experiments.tracking import WORKFLOW_STEPS, completed_workflow_digest, run_owned_path
 
 
 def receipt_database(data_dir: Path) -> Path:
@@ -35,8 +36,16 @@ def _digest(run: Path, relative: str) -> str:
 
 
 def record_receipt(db: Path, run: Path, metadata: dict) -> None:
-    relative = _inventory_path(metadata)
-    digest = _digest(run, relative)
+    if metadata["workflow"] in WORKFLOW_STEPS and metadata.get("status") == "succeeded":
+        try:
+            digest = completed_workflow_digest(run, metadata)
+        except (OSError, ValueError) as exc:
+            raise RuntimeExecutionError(
+                f"Il motore ha terminato il calcolo, ma l’esito finale non è verificabile: {exc}",
+                code="unverified",
+            ) from exc
+    else:
+        digest = _digest(run, _inventory_path(metadata))
     db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with closing(sqlite3.connect(db)) as connection, connection:
         connection.execute("CREATE TABLE IF NOT EXISTS receipts "
