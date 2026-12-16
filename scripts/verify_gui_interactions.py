@@ -36,6 +36,7 @@ from newpat.desktop.app import DesktopApplication
 from newpat.desktop.jobs import Job
 from newpat.desktop.plan import prepare_analysis
 from newpat.desktop.service import GuiService
+from newpat.experiments.tracking import file_evidence
 from newpat.paths import ProjectLayout
 from newpat.preferences import PreferencesStore
 from test_gui_igv import create_alignment_fixture
@@ -155,6 +156,7 @@ def prepare_fixture(directory):
     write_json(run / "work/dnp-pileup.json", {"parallel": {"workers": 2, "planned_workers": 3,
                "observed_max_processes": 1, "reason": "acquisition-memory-budget"}})
     write_json(run / "run.json", {"schema_version": 1, "workflow": "dnp-call", "status": "interrupted",
+               "inputs": [file_evidence(Path(selection["tracks"][0]["path"]))],
                "resource_budget": {"cpu_limit": 4, "worker_ceiling": 4, "memory_capacity_mib": 4096,
                                    "memory_budget_mib": 3276},
                "run_name": "Esperimento interrotto · verifica UI", "started_at": "2026-11-15T10:00:00Z",
@@ -1575,6 +1577,11 @@ def run_verification(report_path, executable):
                       "The recorded heterozygous genotype remains visible at the individual locus")
                 page.locator('.page-heading [data-action="run-igv"]').click()
                 probe.wait("NewPatApp.state.view==='igv'&&NewPatApp.state.igv.loaded")
+                archived_track, = probe.evaluate("NewPatApp.state.igv.loadedSources.tracks")
+                check(archived_track["name"] == "Synthetic" and
+                      archived_track["archive_input"]["sha256"] == hashlib.sha256(
+                          Path(selection["tracks"][0]["path"]).read_bytes()).hexdigest(),
+                      "IGV retains the recorded sample and alignment digest when opened from the archive")
                 page.locator('#page-back').click()
                 probe.wait("NewPatApp.state.view==='archive'&&NewPatApp.state.module==='dnp-call|DNP'")
                 check(page.locator('#result-marker').input_value() == "dnp-call|DNP",
