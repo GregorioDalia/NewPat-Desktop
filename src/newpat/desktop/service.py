@@ -409,6 +409,8 @@ class GuiService:
             draft.pop("calling_run", None)
             draft.pop("calling_source", None)
             draft.pop("detected_panel_assembly", None)
+            if assembly := run.get("recorded_parameters", {}).get("custom_panel_assembly"):
+                draft["custom_panel_assembly"] = assembly
             if "scientific_settings" in draft:
                 draft["scientific_settings"] = normalize_config(draft["scientific_settings"])
             draft["name"] = self._derived_name(draft.get("name", run_id))
@@ -529,12 +531,13 @@ class GuiService:
                 fetal.get(role) for role in ("dnp", "autosomes", "x", "y"))):
             if standalone:
                 verify_imported_counts(store, metadata, [], fetal, store.language)
-            build = historical_calling_build(source, self.ui_get()["language"])
+            parameters = run.get("recorded_parameters")
+            build = historical_calling_build(source, store.language, parameters)
             if build:
                 draft["custom_panel_assembly"] = build
             draft["calling_source"] = {"run_id": run_id, "module": module,
                                        "identity": metadata.get("run_id"), "assembly": build}
-            if not build and (previous := historical_table_panel_build(source)):
+            if not build and (previous := historical_table_panel_build(source, parameters)):
                 draft["calling_source"]["previous_panel_assembly"] = previous
             if not run.get("integrity_required"):
                 draft["calling_source"]["snapshot"] = legacy_count_snapshot(store, draft)
@@ -739,6 +742,8 @@ class GuiService:
                  "resources": {"DNP": {}, "SNP": {}}, "families": {"cpi": [], "cpin": []},
                  "scientific_settings": normalize_config(p.get("scientific_settings_effective", {})),
                  "execution": self._requested_execution(metadata)}
+        if assembly := p.get("custom_panel_assembly"):
+            draft["custom_panel_assembly"] = assembly
         regional_callers = self._sex_chromosome_callers(plan)
         for step in plan["steps"]:
             if step["id"] in regional_callers:

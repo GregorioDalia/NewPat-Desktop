@@ -81,11 +81,11 @@ def _saved_object(value):
     return value if isinstance(value, dict) else {}
 
 
-def historical_table_panel_build(draft):
+def historical_table_panel_build(draft, parameters=None):
     """Previous lists are a hint, not proof of the assembly of imported counts."""
     if draft.get("caller") != "tables":
         return None
-    detected = draft.get("detected_panel_assembly")
+    detected = _saved_object(parameters).get("detected_panel_assembly") or draft.get("detected_panel_assembly")
     if isinstance(detected, str) and detected in _BUILDS:
         return detected
     # Archives without a saved detection can still identify the active lists
@@ -108,13 +108,18 @@ def historical_table_panel_build(draft):
     return previous if isinstance(previous, str) and previous in _BUILDS else None
 
 
-def historical_calling_build(draft, language):
+def historical_calling_build(draft, language, parameters=None):
     """Recover only saved evidence. Never re-open paths from an older calling run."""
 
     reference = _saved_object(draft.get("reference_genome"))
-    detected = draft.get("detected_panel_assembly") if draft.get("caller") != "tables" else None
-    builds = {value for value in (draft.get("custom_panel_assembly"), detected,
-                                  reference.get("build")) if isinstance(value, str) and value in _BUILDS}
+    # A missing snapshot must not erase the receipted assembly. A conflicting
+    # snapshot must not relabel the counts. Older experiments have only the draft.
+    evidence = [reference.get("build")]
+    for source in (draft, _saved_object(parameters)):
+        evidence.append(source.get("custom_panel_assembly"))
+        if source.get("caller") != "tables":
+            evidence.append(source.get("detected_panel_assembly"))
+    builds = {value for value in evidence if isinstance(value, str) and value in _BUILDS}
     resources = _saved_object(draft.get("resources"))
     paths = [_saved_object(resources.get(marker)).get("panel") for marker in ("DNP", "SNP")
              if draft.get("caller") in (marker.lower(), "both")]

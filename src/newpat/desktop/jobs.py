@@ -226,7 +226,7 @@ class GuiRunner(CoordinatedComposeRunner):
             self.job.status = "finalizing"
 
     @contextmanager
-    def record_run(self, run_dir, *args, **kwargs):
+    def record_run(self, run_dir, *, parameters, **kwargs):
         with self.job.lock:
             self.job.run_dir = Path(run_dir)
         gui = {"schema_version": 1, "name": self.job.name,
@@ -236,7 +236,11 @@ class GuiRunner(CoordinatedComposeRunner):
         with (Path(run_dir) / "gui.json").open("x", encoding="utf-8", newline="\n") as stream:
             json.dump(gui, stream, ensure_ascii=False, allow_nan=False, indent=2)
             stream.write("\n")
-        with super().record_run(run_dir, *args, **kwargs) as record:
+        # The result receipt covers run parameters, not the optional GUI snapshot.
+        # Keep a declaration separate from a detection on imported lists.
+        assembly = {key: gui["draft"][key] for key in ("custom_panel_assembly", "detected_panel_assembly")
+                    if gui["draft"].get(key)}
+        with super().record_run(run_dir, parameters={**parameters, **assembly}, **kwargs) as record:
             self._cancel_point()
             self.job.prepared.assert_inputs_unchanged()
             yield record

@@ -365,6 +365,10 @@ class TablePresetTests(GuiRuntimeFixture):
                     following = service.run_prepare(saved.name, "contamination")
                     self.assertEqual(following["calling_source"]["previous_panel_assembly"], "grch38")
                     self.assertNotIn("custom_panel_assembly", following)
+            (root / "gui.json").unlink()
+            recovered = self.service().run_prepare(root.name, "cpi")
+            self.assertEqual(recovered["calling_source"]["previous_panel_assembly"], "grch37")
+            self.assertNotIn("custom_panel_assembly", recovered)
 
     def test_declared_table_assembly_still_constrains_the_followup(self):
         initial = self.draft("tables", snp=["contamination"])

@@ -14,17 +14,18 @@ from newpat.experiments.result_receipts import receipt_database, record_receipt
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
 from test_gui_igv import create_alignment_fixture
+from test_gui_marker_panels import entry
 from test_gui_service import GuiRuntimeFixture
 
 
 class CallingReviewTests(GuiRuntimeFixture):
-    def stage(self, draft):
+    def stage(self, draft, *, pause=True):
         def factory(prepared, job):
             runner = GuiRunner(prepared, job)
             runner.dry_run = True
             return runner
 
-        prepared = prepare_analysis({**draft, "review_after_calling": True}, self.layout)
+        prepared = prepare_analysis({**draft, "review_after_calling": pause}, self.layout)
         jobs = JobManager(runner_factory=factory)
         outcome = jobs.wait(jobs.start(prepared)["id"], 10)
         self.assertEqual(outcome["status"], "planned", outcome)
@@ -32,7 +33,7 @@ class CallingReviewTests(GuiRuntimeFixture):
         metadata = json.loads((root / "run.json").read_bytes())
         plan = json.loads((root / "work/engine-plan.json").read_bytes())
         self.assertEqual(plan["steps"], prepared.preview["steps"])
-        self.assertTrue(prepared.preview["after_review"])
+        self.assertEqual(bool(prepared.preview.get("after_review")), pause)
         self.assertFalse(any(metadata["parameters"]["analyses_by_marker"].values()))
         # Complete just the validated producers with deterministic count tables.
         workflow = root / "output/workflow"
@@ -145,6 +146,57 @@ class CallingReviewTests(GuiRuntimeFixture):
         self.assertEqual(resumed["custom_panel_assembly"], "grch37")
         self.assertNotIn("reference", resumed)
         self.assertEqual(service.plan_preview(resumed)["custom_panel_assembly"], "grch37")
+
+    def test_unpaused_calling_assembly_survives_import_and_is_checked_again_at_start(self):
+        alignment = create_alignment_fixture(self.root / "sample", chromosomes=("chr1",))
+        for marker in ("SNP", "DNP"):
+            draft = self.draft(marker.lower())
+            draft["samples"] = [{"kind": "bam", "id": "Mother", "path": alignment["tracks"][0]["path"]}]
+            draft["reference"] = alignment["reference"]["fasta"]
+            draft["custom_panel_assembly"] = "grch37"
+            with patch.dict(references._PRIMARY, grch37=(1000,) + references._PRIMARY["grch37"][1:]):
+                root = self.stage(draft, pause=False)
+            moved = shutil.copytree(root, self.root / f"imported-{marker}")
+            gui = moved / "gui.json"
+            snapshot = json.loads(gui.read_bytes())
+            for key in ("custom_panel_assembly", "detected_panel_assembly"):
+                del snapshot["draft"][key]
+            gui.unlink()
+            key, = self.service().call("runs.import", {"path": str(moved)})["imported"]
+            for case in ("missing", "truncated", "omitted"):
+                with self.subTest(marker=marker, case=case):
+                    if case == "truncated":
+                        gui.write_text('{"draft":', encoding="utf-8")
+                    elif case == "omitted":
+                        gui.write_text(json.dumps(snapshot), encoding="utf-8")
+                    service = self.service()
+                    linked = service.run_prepare(key, "contamination", from_calling_tables=True)
+                    self.assertEqual(linked["calling_source"]["assembly"], "grch37")
+                    self.assertEqual(linked["custom_panel_assembly"], "grch37")
+                    self.assertEqual(service.run_reuse(key)["custom_panel_assembly"], "grch37")
+                    preview = service.plan_preview(linked)
+                    with patch.object(service.jobs, "start") as launch:
+                        service.analysis_start(preview["preview_id"])
+                        launch.assert_called_once()
+                    linked["resources"][marker]["contamination_panel"] = entry(marker, "autosomes", "0.3", "grch38")["path"]
+                    with self.assertRaisesRegex(ValidationError, "[Aa]ssembly"):
+                        service.plan_preview(linked)
+            linked = service.run_prepare(key, "contamination", from_calling_tables=True)
+            preview = service.plan_preview(linked)
+            snapshot["draft"].update(custom_panel_assembly="grch38", detected_panel_assembly="grch38")
+            gui.write_text(json.dumps(snapshot), encoding="utf-8")
+            with patch.object(service.jobs, "start") as launch:
+                with self.assertRaisesRegex(ValidationError, "[Aa]ssembly"):
+                    service.analysis_start(preview["preview_id"])
+                launch.assert_not_called()
+            with self.assertRaisesRegex(ValidationError, "[Aa]ssembly"):
+                service.run_prepare(key, "contamination", from_calling_tables=True)
+            # Editing both files to agree still invalidates the original receipt.
+            metadata = json.loads((moved / "run.json").read_bytes())
+            metadata["parameters"].update(custom_panel_assembly="grch38", detected_panel_assembly="grch38")
+            (moved / "run.json").write_text(json.dumps(metadata), encoding="utf-8")
+            with self.assertRaises(ValidationError):
+                service.run_prepare(key, "contamination", from_calling_tables=True)
 
     def test_resume_reuses_counts_with_the_selected_families_settings_and_cutoffs(self):
         draft = self.draft("both", ["contamination", "cpi", "cpin"], ["cpi"])

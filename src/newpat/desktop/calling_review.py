@@ -106,7 +106,7 @@ def resume_calling_review(store, run_id, language):
             raise ValidationError(warning["message"])
 
     # Read the original X/Y panel selections before replacing maternal BAMs.
-    build = historical_calling_build(draft, language)
+    build = historical_calling_build(draft, language, params)
     draft.pop("detected_panel_assembly", None)
     if build:
         draft["custom_panel_assembly"] = build
