@@ -951,9 +951,18 @@ function executionFields(execution,scope='draft'){
  const help=it?'CPU, memoria e processi indicano i limiti prima della ripartizione tra esperimenti. Il motore sceglie i processi di ogni fase in base ai dati e alle risorse assegnate.':'CPU, memory and workers are ceilings before sharing between experiments. The engine selects workers for each phase from its data and the assigned resources.';
  return `<p class="help">${esc(help)}</p><div class="execution-grid section-gap">${mode}${select(t('mode'),scope+'-execution-mode',[['auto',t('automatic')],['serial',t('serial')]],execution.execution_mode||'auto',`data-execution="execution_mode|${scope}"`)}${limits}${select(t('hashes'),scope+'-input-hashes',[['auto',t('automatic')],['full',t('fullHashes')]],execution.input_hashes||'auto',`data-execution="input_hashes|${scope}"`)}</div>${scope==='draft'?`<label class="check-row section-gap"><input type="checkbox" data-execution="performance_diagnostics|${scope}" ${execution.performance_diagnostics?'checked':''}><span>${t('diagnostics')}</span></label>`:''}`;
 }
+const profileNameKey=name=>name.trim().replace(/\s+/g,' ');
 function profileOptions(preferences){
  const names=Object.keys(preferences?.parameter_profiles||{}).sort((a,b)=>a.localeCompare(b,L.language));
- return [['',t('personalDefaults')],...names.map(name=>[name,name])];
+ // Keep existing keys intact. Native select controls collapse repeated spaces,
+ // so number any older duplicates and distinguish all profiles from defaults.
+ const seen=new Map();
+ const entries=names.map(name=>{
+  const label=profileNameKey(name),index=(seen.get(label)||0)+1;
+  seen.set(label,index);
+  return [name,t('namedProfile')+(index>1?' '+index:'')+' · '+label];
+ });
+ return [['',t('personalDefaults')],...entries];
 }
 function renderProfilePicker(){
  const selected=state.profileChoice||'';
@@ -2471,16 +2480,20 @@ async function action(name,data,element){
   $('profile-name').focus();return;
  }
  if(name==='save-profile'){
-  const name=$('profile-name').value.trim();
+  const entered=$('profile-name').value.trim(),name=profileNameKey(entered);
   if(!name){$('profile-name').value='';$('profile-name').reportValidity();return;}
-  if(Object.hasOwn(state.baseline.parameter_profiles||{},name)){
-   showConfirmation(t('replaceProfile'),t('replaceProfileQuestion')+' '+name,'confirm-save-profile',{name});return;
+  const matches=profileOptions(state.baseline).filter(([stored])=>profileNameKey(stored)===name);
+  if(matches.length){
+   const match=matches.length===1?matches[0]:matches.find(([stored])=>stored===entered);
+   if(!match){closeModal();toast(t('ambiguousProfile'));return;}
+   showConfirmation(t('replaceProfile'),t('replaceProfileQuestion')+' '+match[1],'confirm-save-profile',{name:match[0]});return;
   }
   return persistProfile(name);
  }
  if(name==='confirm-save-profile')return persistProfile(data.name);
  if(name==='remove-profile'){
-  showConfirmation(t('removeProfile'),t('removeProfileQuestion')+' '+data.name,'confirm-remove-profile',{name:data.name});return;
+  const label=profileOptions(state.baseline).find(([name])=>name===data.name)?.[1];
+  showConfirmation(t('removeProfile'),t('removeProfileQuestion')+' '+(label||data.name),'confirm-remove-profile',{name:data.name});return;
  }
  if(name==='confirm-remove-profile')return persistProfile(data.name,true);
  if(name==='save-preferences'){

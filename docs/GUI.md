@@ -88,6 +88,8 @@ Under **Parameters → Experiment resources**, you can set CPU, memory and worke
 
 In the **Parameters** step, save a named profile to reuse your scientific settings and execution limits. Select and apply a profile to change those values on the current draft. Sample files, reference, panels and family roles belong to the experiment. You can replace or remove a saved profile and choose a default for new experiments in **Preferences**.
 
+Named profiles have a **Profile** label to distinguish them from **General preferences**. When saving a name, repeated spaces count as a single space. NewPat asks before replacing an existing profile. If older profiles have the same displayed name, select the numbered entry you want and check its values before replacing it.
+
 A profile stores the values for every module, even if you have switched it off. Complete or reset any unfinished fields before saving a profile. Only active modules contribute to the analysis plan.
 
 In prenatal CPI and fetal sex, a blank minimum read count stays blank in a profile. If both fetal read filters are blank, the verified plan uses a minimum of two reads. Setting only a percentage applies only that percentage. Check both filters in **Review** after verifying the plan. A previously saved count of two remains explicit until you clear it and save the profile again.

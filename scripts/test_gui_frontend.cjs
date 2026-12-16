@@ -1900,9 +1900,10 @@ async function checkResultReads(app) {
  check(!app.submittedDraft().scientific_settings['fetal-sex'],'A disabled module stays out of the analysis');
  app.state.draft.scientific_settings['snp-call'].max_depth=117;
  app.state.draft.execution.performance_diagnostics=true;
- await app.action('new-profile',{});element('profile-name').value=profileName;
+ await app.action('new-profile',{});element('profile-name').value=' Profilo   <A> ';
  await app.action('save-profile',{});
  let profile=app.state.baseline.parameter_profiles[profileName];
+ check(app.state.profileChoice===profileName,'Profile names use the same whitespace as the selection list');
  check(profile.scientific_settings['fetal-sex'].a_threshold===0.65&&profile.scientific_settings['fetal-sex'].min_autosomal_sites===37,
        'Disabling fetal sex keeps both edited thresholds and filters in the saved profile');
  check(profile.scientific_settings['snp-call'].max_depth===117&&!('performance_diagnostics' in profile.execution)&&!JSON.stringify(profile).includes('/private'),'Profile saves only scientific and execution settings');
@@ -1923,6 +1924,31 @@ async function checkResultReads(app) {
  check(element('modal-root').innerHTML.includes('confirm-remove-profile')&&element('modal-root').innerHTML.includes('&lt;A&gt;'),'Deletion confirmation escapes the profile name');
  await app.action('confirm-remove-profile',{name:profileName});
  check(!app.state.baseline.default_profile&&app.blankDraft().scientific_settings['snp-call'].max_depth===personalDepth&&app.state.draft.scientific_settings['snp-call'].max_depth===201,'Deleting the default profile restores personal defaults for future experiments only');
+ // Existing names remain independently addressable, including aliases of the defaults.
+ const originalProfiles=app.state.baseline.parameter_profiles;
+ const profileLanguage=env.NewPatI18n.language;
+ app.state.step=2;
+ for(const lang of ['it','en']){
+  env.NewPatI18n.setLanguage(lang);
+  const title=env.NewPatI18n.t('personalDefaults');
+  app.state.baseline.parameter_profiles={[title]:profile,'Trial  1':profile,'Trial 1':profile};
+  const picker=app.renderNew().match(/<select id="parameter-profile"[^>]*>(.*?)<\/select>/)[1];
+  const options=new Map([...picker.matchAll(/<option value="([^"]*)"[^>]*>([^<]+)<\/option>/g)]
+   .map(([,value,label])=>[value,label.replace(/\s+/g,' ')]));
+  check(options.get('')===title&&options.has(title)&&options.has('Trial  1')&&options.has('Trial 1')&&
+        new Set(options.values()).size===4,'All existing profile names stay distinct '+lang);
+  await app.action('new-profile',{});element('profile-name').value='Trial  1';
+  await app.action('save-profile',{});
+  check(element('modal-root').innerHTML.includes(options.get('Trial  1'))&&
+        element('modal-root').innerHTML.includes('data-name="Trial  1"'),'Confirm the exact legacy profile '+lang);
+  await app.action('close-modal',{});
+  await app.action('new-profile',{});element('profile-name').value='Trial   1';
+  await app.action('save-profile',{});
+  check(element('toast').textContent===env.NewPatI18n.t('ambiguousProfile')&&
+        Object.keys(app.state.baseline.parameter_profiles).length===3,'Do not guess which matching profile to replace '+lang);
+ }
+ app.state.step=0;app.state.baseline.parameter_profiles=originalProfiles;
+ env.NewPatI18n.setLanguage(profileLanguage);
  const originalDialog=handlers['dialog.open'];
  for(const picker of ['samples','reference','resource.DNP.panel']){
   const pending=defer();handlers['dialog.open']=()=>pending.promise;

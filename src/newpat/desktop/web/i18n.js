@@ -331,6 +331,8 @@ const strings = {
  profileApplied:['Parametri applicati a questo esperimento.','Parameters applied to this experiment.'],
  saveAsProfile:['Salva come profilo','Save as profile'],
  saveProfile:['Salva profilo','Save profile'],
+ namedProfile:['Profilo','Profile'],
+ ambiguousProfile:['Più profili hanno questo nome. Seleziona il profilo da sostituire nell’elenco o scegli un nome diverso.', 'Several profiles have this name. Select the profile to replace from the list or choose another name.'],
  profileName:['Nome del profilo','Profile name'],
  replaceProfile:['Sostituisci profilo','Replace profile'],
  replaceProfileQuestion:['Sostituire i parametri salvati nel profilo seguente?','Replace the parameters saved in this profile?'],
