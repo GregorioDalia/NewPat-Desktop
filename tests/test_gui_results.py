@@ -261,6 +261,27 @@ def test_native_dnp_aliases_map_to_recorded_samples_not_list_position(archive):
     assert columns[3]["label"] == "Genotipo · Mother.bam"
 
 
+@pytest.mark.parametrize("ids", [("CaseA", "sample_0001"), ("sample_0002", "sample_0001")])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_dnp_matrix_resolves_aliases_from_original_ids_only(archive, ids, reverse):
+    names = ("mother.bam", "father.bam")
+    mapping = [{"sample_id": sid, "original_path": name} for sid, name in zip(ids, names, strict=True)]
+    run = make_run(archive, "dnp-call", mapping=mapping)
+    artifacts = []
+    for i, sid in enumerate(ids, 1):
+        alias = f"sample_{i:04d}"
+        path = f"output/individual_outputs/full_output_{alias}.txt"
+        table(run / path, ["chr", "pos1", "pos2", "GT"], [["chr1", 1, 2, "0/0" if i == 1 else "0/1"]])
+        artifacts.append(artifact(run, path, sample=sid, native_name=alias))
+    table(run / "output/summary/output_AllGenotypes.txt", ["chr", "pos1", "pos2", "GT_sample_0001", "GT_sample_0002"],
+          [["chr1", 1, 2, "0/0", "0/1"]])
+    validation(run, "dnp-call", {"dnp-tables": artifacts[::-1] if reverse else artifacts})
+    store = ResultsStore(archive, language="en")
+    matrix = store.table("example", file_named(store, "output_AllGenotypes.txt")["id"])
+    assert [(c["label"], matrix["rows"][0][c["key"]]) for c in matrix["columns"][3:]] == [
+        ("Genotype · mother.bam", "0/0"), ("Genotype · father.bam", "0/1")]
+
+
 def test_cpi_log_scale_family_and_named_cutoff_curve_mapping(archive):
     mapping = [{"sample_id": "MotherM", "original_path": "Materna.txt"}, {"sample_id": "FatherF", "original_path": "Paterno.txt"}]
     run = make_run(archive, "cpi", mapping=mapping)

@@ -1262,11 +1262,14 @@ class ResultsStore:
             path, offset, limit, query, filters or {}, indexes=self._table_indexes, verify=verify,
             recorded_digest=descriptor.get("recorded_sha256"), mismatch=mismatch, changed=changed)
         context = self._context(run_id)
-        sample_labels = {s["id"]: s["label"] for s in context["samples"]}
+        # A biological ID can itself be another sample's native alias.
+        # Always resolve against the original mapping, independent of artifact order.
+        labels_by_id = {s["id"]: s["label"] for s in context["samples"]}
+        sample_labels = labels_by_id.copy()
         artifact_index, _ = index_artifacts(context)
         for item in artifact_index.values():
             if item.get("step_id") == descriptor.get("step_id") and item.get("native_name") and item.get("sample_id"):
-                sample_labels[item["native_name"]] = sample_labels.get(item["sample_id"], item["sample_id"])
+                sample_labels[item["native_name"]] = labels_by_id.get(item["sample_id"], item["sample_id"])
         if descriptor.get("sample_id"):
             # SNP standalone summaries always name their one internal column sample_0001.
             sample_labels["sample_0001"] = descriptor.get("sample_label") or descriptor["sample_id"]
