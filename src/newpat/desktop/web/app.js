@@ -422,7 +422,7 @@ function setPlan(preview){
  state.preview=preview;state.error='';state.errorSource=null;
 }
 function invalidate(){++draftRevision;setPlan(null)}
-function setPath(key,value){const [root,a,b]=key.split('.');if(root==='reference'){state.draft.reference=value;delete state.draft.reference_id;delete state.draft.reference_genome}else if(root==='resource')state.draft.resources[a][b]=value;else if(root==='fetal-panel')state.draft.fetal_sex.panels[a].path=value;else if(root==='preference')state.preferences[a]=value;else if(root==='igv-reference'){++igvLoadVersion;state.igv.reference[a]=value;for(const field of ['index_sha256','fasta_sha256','gzi_sha256','historical_identity_incomplete','build'])delete state.igv.reference[field];referenceForm('igv').build='file';if(a==='fasta'){state.igv.reference.index='';delete state.igv.reference.compressedIndex}}else if(root==='igv-track'){state.igv.tracks[Number(a)][b]=value;if(b==='path')state.igv.tracks[Number(a)].index=''}else if(root==='cutoff')markerPanels.replaceCutoff(a,Number(b),value);
+function setPath(key,value){const [root,a,b]=key.split('.');if(root==='reference'){state.draft.reference=value;delete state.draft.reference_id;delete state.draft.reference_genome}else if(root==='resource')markerPanels.chooseFile(state.draft.resources[a],b,value);else if(root==='fetal-panel')markerPanels.chooseFile(state.draft.fetal_sex.panels[a],'path',value);else if(root==='preference')state.preferences[a]=value;else if(root==='igv-reference'){++igvLoadVersion;state.igv.reference[a]=value;for(const field of ['index_sha256','fasta_sha256','gzi_sha256','historical_identity_incomplete','build'])delete state.igv.reference[field];referenceForm('igv').build='file';if(a==='fasta'){state.igv.reference.index='';delete state.igv.reference.compressedIndex}}else if(root==='igv-track'){state.igv.tracks[Number(a)][b]=value;if(b==='path')state.igv.tracks[Number(a)].index=''}else if(root==='cutoff')markerPanels.replaceCutoff(a,Number(b),value);
  if(root==='resource'&&b==='panel')syncPanelPresets();
  if(root==='resource'&&b==='popfreq'&&a==='DNP')delete state.draft.dnp_frequency_acknowledgement;
  invalidate()}
@@ -2408,6 +2408,13 @@ async function action(name,data,element){
  if(name==='restore-marker-file'){markerPanels.restore(data.key);invalidate();render();return}
  if(name==='clear-path'){setPath(data.key,null);render();return}
  if(name==='add-samples')return addSamples();
+ if(name==='confirm-panel-change'){
+  closeModal();
+  if(state.view==='new'&&String(draftRevision)===data.revision){
+   markerPanels.change(data.key,data.value);invalidate();render();
+  }
+  return;
+ }
  if(name==='confirm-source'){
   closeModal();
   if(state.view==='new'&&String(draftRevision)===data.revision)changeSource(data.source);
@@ -2693,7 +2700,14 @@ async function action(name,data,element){
  if(name==='igv-save'){const snapshot=await window.NewPatIGV.exportSession(),sources=state.igv.loadedSources||state.igv;await rpc('igv.session.save',{session:{schema_version:1,reference:sources.reference,tracks:sources.tracks,locus:snapshot.locus||state.igv.locus,view:snapshot}});return}
 }
 function onValue(target,typing=false){const value=target.type==='checkbox'?target.checked:target.value;
- if(target.dataset.panelChoice){markerPanels.change(target.dataset.panelChoice,value);invalidate();render();return}
+ if(target.dataset.panelChoice){
+  const key=target.dataset.panelChoice,conflicts=markerPanels.presetConflicts(key,value);
+  if(conflicts.length){
+   render();
+   return showConfirmation(t('changePreset'),t('presetConflict'),'confirm-panel-change',{key,value,revision:draftRevision},conflicts);
+  }
+  markerPanels.change(key,value);invalidate();render();return;
+ }
  if(target.dataset.locusReason!==undefined&&locusEditor?.page){
   const key=locusEditor.page.rows[Number(target.dataset.locusReason)].locus;
   const row=locusEditor.selected.get(JSON.stringify(key));

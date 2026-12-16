@@ -5,9 +5,31 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
  const forms = new WeakMap();
  const inherited = new WeakMap();
  const cutoffModes = new WeakMap();
+ // Browse can select a file from the bundled directory. Its path identifies
+ // the data, not whether the user wants it to follow future preset changes.
+ const explicitFiles = new WeakMap();
+ const isExplicit = (target, key) => explicitFiles.get(target)?.has(key);
+ function setExplicit(target, key, enabled) {
+  if (enabled) {
+   if (!explicitFiles.has(target)) explicitFiles.set(target, new Set());
+   explicitFiles.get(target).add(key);
+  } else explicitFiles.get(target)?.delete(key);
+ }
+ function chooseFile(target, key, path) {
+  target[key] = path;
+  setExplicit(target, key, Boolean(path));
+ }
  function rememberSource(draft) {
   for (const [marker, resources] of Object.entries(draft.resources)) {
-   if (resources.cpi_cutoffs) cutoffModes.set(resources, {tables:!callerRuns(marker)});
+   // The archived paths do not say how the optional panels were selected.
+   // Preserve the saved selection until the operator explicitly restores a preset.
+   for (const key of ['cpin_panel','contamination_panel']) {
+    if (resources[key]) setExplicit(resources, key, true);
+   }
+   if (resources.cpi_cutoffs) {
+    cutoffModes.set(resources, {tables:!callerRuns(marker)});
+    for (const item of resources.cpi_cutoffs) setExplicit(item, 'path', true);
+   }
   }
   if ((draft.calling_run || draft.calling_source) && draft.custom_panel_assembly) {
    inherited.set(draft, draft.custom_panel_assembly);
@@ -45,6 +67,7 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
                                (!row.cutoff || row.cutoff === cutoff));
  }
  function assign(target, key, entry) {
+  if (isExplicit(target, key)) return;
   // A file explicitly cleared by the user stays empty. An explicit restore is
   // available for each individual slot, without losing the other overrides.
   if (entry && (target[key] === undefined || target[key] === '' || bundled(target[key]))) {
@@ -66,7 +89,11 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
     if (mode.inactive === undefined) delete res.cpi_cutoffs;
     else res.cpi_cutoffs = mode.inactive;
    } else if (leaving) {
-    res.cpi_cutoffs = leaving.map(item => ({...item}));
+    res.cpi_cutoffs = leaving.map(item => {
+     const copy = {...item};
+     setExplicit(copy, 'path', isExplicit(item, 'path'));
+     return copy;
+    });
    }
    cutoffModes.set(res, {tables, inactive:leaving});
   }
@@ -76,7 +103,7 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
   res.cpi_cutoffs = cutoffs.flatMap(item => {
    const previous = bundled(item.path);
    // Browsing to a bundled file does not itself select a preset.
-   if (!previous || manual) return [item];
+   if (!previous || manual || isExplicit(item, 'path')) return [item];
    if (!auto) return [];
    const label = item.label === 'Cutoff_' + previous.cutoff ? 'Cutoff_' + auto.cutoff : item.label;
    return [{label, path:auto.path}];
@@ -173,6 +200,29 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
   if (declared && fixed && declared !== fixed) return hint + field + notice(t('customAssemblyConflict'),'error');
   return hint + field + (review && declared ? '' : '<p class="help">' + esc(t('customAssemblyHelp')) + '</p>');
  }
+ // Only flag known conflicts. Custom frequencies can cover multiple cutoffs.
+ // Confirmation keeps the selected files in place. The plan must still validate.
+ function presetConflicts(key, value) {
+  if (!value || !['build','DNP','SNP'].includes(key)) return [];
+  const conflicts = new Set(), draft = state.draft;
+  for (const marker of activeMarkers()) {
+   if (key !== 'build' && key !== marker) continue;
+   const res = draft.resources[marker], modules = draft.branches[marker];
+   const paired = modules.some(m => m === 'cpi' || m === 'cpin') &&
+     (res.popfreq === undefined || bundled(res.popfreq));
+   const inspect = (target, field, checkCutoff) => {
+    const entry = isExplicit(target, field) && bundled(target[field]);
+    if (entry && (key === 'build' ? entry.build !== value :
+       checkCutoff && paired && entry.cutoff !== value)) conflicts.add(entry.path);
+   };
+   if (callerRuns(marker)) inspect(res, 'panel', true);
+   if (paired) inspect(res, 'popfreq', true);
+   if (modules.includes('contamination')) inspect(res, 'contamination_panel', false);
+   if (modules.includes('cpin')) inspect(res, 'cpin_panel', true);
+   if (modules.includes('cpi')) for (const item of res.cpi_cutoffs || []) inspect(item, 'path', true);
+  }
+  return [...conflicts];
+ }
  function change(key, value) {
   if (inherited.has(state.draft) && (key === 'custom' || key === 'build')) return;
   if (key === 'custom') {
@@ -212,35 +262,45 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
  function hint(key, value) {
   if (!catalog().length || !/^(resource|fetal-panel|cutoff)\./.test(key)) return '';
   const entry = bundled(value);
-  if (entry) return '<small class="help">' + esc(assemblyLabel(entry.build) + ' · ' + entry.marker +
-    (entry.cutoff ? ' · ' + entry.cutoff : ' · ' + entry.role.toUpperCase())) + '</small>';
+  const description = entry ? '<small class="help">' + esc(assemblyLabel(entry.build) + ' · ' + entry.marker +
+    (entry.cutoff ? ' · ' + entry.cutoff : ' · ' + entry.role.toUpperCase())) + '</small>' : '';
   const [type, field, slot] = key.split('.');
   const marker = type === 'fetal-panel' ? state.draft.fetal_sex?.panels?.autosomes : field;
   const role = type === 'fetal-panel' ? field : slot === 'popfreq' ? 'frequencies' : 'autosomes';
   const fallback = preset(marker, role);
-  if (!fallback || (['contamination_panel','cpin_panel'].includes(slot) && callerRuns(marker))) return '';
+  const res = state.draft.resources[marker];
+  const target = type === 'cutoff' ? res.cpi_cutoffs[Number(slot)] :
+    type === 'fetal-panel' ? state.draft.fetal_sex.panels[field] : res;
+  if (!fallback || entry && !isExplicit(target, type === 'resource' ? slot : 'path')) return description;
+  if (['contamination_panel','cpin_panel'].includes(slot) && callerRuns(marker)) return description;
   if (type === 'cutoff' && (callerRuns(marker) ||
-     state.draft.resources[marker].cpi_cutoffs.some(item => item.path === fallback.path))) return '';
+     res.cpi_cutoffs.some(item => item !== target && item.path === fallback.path))) return description;
   if (slot === 'popfreq' && callerRuns(marker) && !bundled(state.draft.resources[marker].panel)) {
    return '<small class="help">' + esc(t('customPanelFrequencies')) + '</small>';
   }
-  return button(t('restoreMarkerFile'), 'restore-marker-file', {key}, 'small quiet');
+  return description + button(t('restoreMarkerFile'), 'restore-marker-file', {key}, 'small quiet');
  }
- function replaceCutoff(marker, index, value) {
+ function replaceCutoff(marker, index, value, explicit = true) {
   const item = state.draft.resources[marker].cpi_cutoffs[index];
   const previous = bundled(item.path), next = bundled(value);
   const label = entry => entry ? 'Cutoff_' + entry.cutoff : 'Panel_' + (index + 1);
   if (item.label === label(previous)) item.label = label(next);
   item.path = value;
+  setExplicit(item, 'path', explicit && Boolean(value));
  }
  function restore(key) {
   const [type, field, slot] = key.split('.');
   if (type === 'fetal-panel') {
    const panels = state.draft.fetal_sex.panels;
+   setExplicit(panels[field], 'path', false);
    panels[field].path = preset(panels.autosomes, field)?.path || '';
   } else if (type === 'cutoff') {
-   replaceCutoff(field, Number(slot), preset(field, 'autosomes').path);
-  } else if (type === 'resource') delete state.draft.resources[field][slot];
+   replaceCutoff(field, Number(slot), preset(field, 'autosomes').path, false);
+  } else if (type === 'resource') {
+   const resources = state.draft.resources[field];
+   setExplicit(resources, slot, false);
+   delete resources[slot];
+  }
   sync();
  }
  function frequencyPath() {
@@ -280,6 +340,6 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
   }
   return html;
  }
- return {picker, change, usesCustomAssembly, customAssembly, hint, restore, replaceCutoff, sync, warning, review,
-         assemblyChange, needsConfirmation, rememberSource};
+ return {picker, change, presetConflicts, usesCustomAssembly, customAssembly, hint, restore, replaceCutoff, sync, warning, review,
+         assemblyChange, needsConfirmation, rememberSource, chooseFile};
 };

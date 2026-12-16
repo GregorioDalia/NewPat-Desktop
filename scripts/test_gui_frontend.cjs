@@ -329,6 +329,74 @@ async function checkBundledPanels(app) {
  await selectSource(app,'mixed');
  await selectSource(app,'tables');
  check(cutoffs()?.[0].path===bundled,'A bundled file chosen manually survives without a selected preset');
+ const savedLanguage=env.NewPatI18n.language,savedReuse=handlers['run.reuse'];
+ const strict=app.state.boot.marker_panels.find(row=>row.marker==='DNP'&&row.role==='autosomes'&&
+  row.build==='grch37'&&row.cutoff==='0.8').path;
+ for(const language of ['it','en']){
+  env.NewPatI18n.setLanguage(language);
+  await app.action('new-experiment',{});
+  await selectSource(app,'tables');
+  const prepare=async()=>{
+   const current=app.state.draft;
+   current.name='Selection';current.samples=[{id:'P',kind:'dnp-table',path:'/P.txt'}];
+   current.branches.DNP=['cpi','cpin'];
+   await file('resource.DNP.cpin_panel',strict);
+   await file('resource.DNP.popfreq','/local-frequency.tsv');
+  };
+  const selections=()=>app.submittedDraft().resources.DNP;
+  await prepare();
+  await selectSource(app,'mixed');
+  await selectSource(app,'tables');
+  check(selections().cpin_panel===strict,'Browse preserves a bundled postnatal panel without a preset '+language);
+  await app.action('new-experiment',{});
+  await selectSource(app,'tables');
+  await prepare();
+  pick('build','grch37');pick('DNP','0.3');
+  app.onValue({dataset:{cutoff:'DNP|0'},value:'Wide'});
+  await app.action('add-cutoff',{marker:'DNP'});
+  app.onValue({dataset:{cutoff:'DNP|1'},value:'Strict'});
+  await file('cutoff.DNP.1',strict);
+  const before=app.submittedDraft();
+  const samePanels=()=>JSON.stringify(cutoffs())===JSON.stringify([{label:'Wide',path:bundled},{label:'Strict',path:strict}])&&
+    selections().cpin_panel===strict&&selections().popfreq==='/local-frequency.tsv';
+  check(samePanels(),'Distinct automatic and explicit bundled panels before switching '+language);
+  await selectSource(app,'mixed');
+  check(samePanels(),'Mixed inputs retain the manually chosen bundled path and order '+language);
+  await app.navigate('home');await app.action('resume-draft',{});
+  await selectSource(app,'tables');
+  check(samePanels(),'Resuming and returning to tables preserves both CPI selections '+language);
+  pick('DNP','0.5');
+  check(cutoffs()[0].path.includes('0.5')&&cutoffs()[1].path===strict&&selections().cpin_panel===strict,
+        'Only the automatic panel follows a new preset '+language);
+  await app.action('remove-cutoff',{marker:'DNP',index:0});
+  pick('DNP','0.3');
+  check(cutoffs().length===1&&cutoffs()[0].path===strict,'Removing another row does not change file provenance '+language);
+  await app.action('step',{index:1});
+  check(app.renderNew().includes('data-action="restore-marker-file" data-key="cutoff.DNP.0"')&&
+        app.renderNew().includes('data-action="restore-marker-file" data-key="resource.DNP.cpin_panel"'),
+        'A manually chosen bundled list can be reconnected to the preset '+language);
+  await app.action('restore-marker-file',{key:'cutoff.DNP.0'});
+  await app.action('restore-marker-file',{key:'resource.DNP.cpin_panel'});
+  pick('DNP','0.5');
+  check(cutoffs()[0].path.includes('0.5')&&cutoffs()[0].label==='Strict'&&selections().cpin_panel===cutoffs()[0].path,
+        'Restoring the preset reconnects both files and retains a custom label '+language);
+  handlers['run.reuse']=()=>before;
+  await useArchiveDraft(app,'reuse-run',{id:run.id});
+  await selectSource(app,'mixed');await selectSource(app,'tables');
+  check(samePanels(),'Opening a saved mixed-cutoff configuration preserves every selected file '+language);
+  const checked=app.state.preview={preview_id:'keep'};
+  pick('build','grch38');
+  check(confirmationData('confirm-panel-change')&&element('modal-root').innerHTML.includes(strict),
+        'A conflicting assembly identifies the selected file before changing the preset '+language);
+  await app.action('close-modal',{});
+  check(samePanels()&&app.state.preview===checked,'Cancelling the change preserves the saved selection and plan '+language);
+  pick('build','grch38');
+  await app.action('confirm-panel-change',confirmationData('confirm-panel-change'));
+  check(samePanels()&&!app.state.preview&&app.renderNew().includes('value="grch38" selected'),
+        'A confirmed preset change keeps saved files and requires a new plan check '+language);
+ }
+ env.NewPatI18n.setLanguage(savedLanguage);
+ handlers['run.reuse']=savedReuse;
  delete app.state.boot.marker_panels;
 }
 async function checkReusedTablePanels(app) {

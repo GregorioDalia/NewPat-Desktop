@@ -34,7 +34,7 @@ If changing **Input files** would remove samples or settings, NewPat asks for co
 
 For **Contamination** from imported counts, select the matching panel and check each [count table](INPUT_VALIDATION.md#file-requirements). Each file must contain `REF` and `ALT`, even when the panel lists both alleles. If NewPat reports a missing column, select a complete table from the original caller.
 
-Switching from tables to mixed inputs and back keeps compatible prenatal CPI panels, their order and the names you chose. In **Review**, check the files listed for each family and marker before starting.
+Switching from tables to mixed inputs and back keeps the prenatal CPI panels, their order and the names you chose. It also keeps a postnatal panel selected with **Browse**. In **Review**, check the files listed for each family and marker before starting.
 
 ### Choose bundled panels
 
@@ -52,7 +52,7 @@ For CPI, NewPat pairs the selected list with its frequency table. In **Analysis*
 
 **Bundled DNP frequencies are under review.** Supply another table or confirm use of the original values in **Analysis**. A different preset or a fresh draft requires a new confirmation. NewPat preserves the supplied values. The Other read filter is independent of this check. Both CPI analyses accept an Other fraction of exactly 10% under the default settings.
 
-Use **Browse** to replace one file. Replacing the calling panel clears the previously paired bundled frequencies. Select matching frequencies for your custom panel. NewPat keeps custom files when the assembly or cutoff changes, so verify their compatibility. Choose **Use bundled file** beside a field to restore that file.
+Use **Browse** to replace one file. Replacing the calling panel clears the previously paired bundled frequencies. Select matching frequencies for your custom panel. Files chosen with **Browse** stay selected when you change the preset, even when you picked a file from the bundled lists. NewPat also keeps the optional panels recorded in a reopened experiment. If a new preset conflicts with a known assembly or paired cutoff, check the selected files before confirming. The plan still requires compatible files. Choose **Use bundled file** beside a field to make it follow the preset again.
 
 Give each named prenatal CPI panel a distinct name. Avoid commas, equal signs, double quotes and control characters. NewPat treats names such as `001` and `1` as different text. In PDF reports, a row number links shortened or masked names to the results table. Some characters appear as Unicode codes.
 
