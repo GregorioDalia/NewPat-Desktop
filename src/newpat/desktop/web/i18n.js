@@ -234,6 +234,10 @@ const strings = {
  partialPhaseDetails:['Alcune misure sono incomplete. I valori preceduti da «Almeno» indicano il minimo osservato.','Some measurements are incomplete. Values marked “At least” show the observed lower bound.'],
  thresholdsInactive:['Soglie non applicate','Thresholds not applied'],
  thresholdInactive:['Non applicata','Not applied'],
+ fetalClassificationRule:[
+  'NewPat applica le soglie dei tre rapporti alle combinazioni {markers} (autosomi/X/Y) se il numero di siti e la frazione fetale autosomica raggiungono i minimi. Rapporti mancanti o discordanti danno un risultato indeterminato. Le altre combinazioni non sono valutabili. Il riepilogo originale di R classifica solo DNP/DNP/SNP.',
+  'NewPat applies the three ratio criteria to {markers} (autosomes/X/Y) when site counts and the autosomal fetal fraction meet the minima. Missing or discordant ratios give an undetermined result. Other combinations are not assessable. The native R summary classifies only DNP/DNP/SNP.'
+ ],
  fetalCountsOnly:['Per questa combinazione riceverai i conteggi e i rapporti regionali, senza classificazione del sesso fetale.','This combination reports regional counts and ratios without classifying fetal sex.'],
  fetalOptionBam:['Il caller viene scelto automaticamente per il BAM materno. Usa DNP o SNP per autosomi e cromosoma X, SNP per il cromosoma Y.','The caller for the maternal BAM is selected automatically. Use DNPs or SNPs for both autosomes and X, and SNPs for Y.'],
  fetalOptionTables:['Scegli le tabelle materne con lo stesso tipo di marcatore (DNP o SNP) per autosomi e cromosoma X e con SNP per il cromosoma Y.','Choose maternal count tables with the same marker type (DNP or SNP) for autosomes and X, and SNPs for Y.'],

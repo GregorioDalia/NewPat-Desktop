@@ -1331,6 +1331,12 @@ async function checkResultReads(app) {
   ['en','Unavailable result (NA)','In the tables, NA means the program could not determine the value.'],
  ]){
   env.NewPatI18n.setLanguage(language);
+  app.state.catalogModule='fetal-sex';app.state.catalogSearch='SNP/SNP/SNP';app.render();
+  const rule=element('main').innerHTML;
+  check(rule.includes(language==='it'?'DNP/DNP/SNP e SNP/SNP/SNP':'DNP/DNP/SNP and SNP/SNP/SNP')&&
+        rule.includes(language==='it'?'Le altre combinazioni non sono valutabili':'Other combinations are not assessable')&&
+        rule.includes(language==='it'?'R classifica solo DNP/DNP/SNP':'R summary classifies only DNP/DNP/SNP'),
+        'The glossary distinguishes the desktop combinations from the native R classification '+language);
   app.state.catalogModule='dnp-call';app.state.catalogSearch='(NA)';app.render();
   const glossary=element('main').innerHTML;
   check(glossary.includes(`<h3>${label}</h3><p>${description}</p></div>`),'The DNP glossary explains the literal table marker once in '+language);
