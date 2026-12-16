@@ -17,7 +17,7 @@ from newpat.experiments.transport import WslDockerTransport
 from newpat.preferences import settings_file_lock
 from newpat.processes import background_process_options
 from newpat.resources import (
-    ResourceLockBusy, ResourceManager, admission_directory, fixed_execution_budget, resource_file_lock,
+    ResourceLockBusy, ResourceManager, _config_bytes, admission_directory, fixed_execution_budget, resource_file_lock,
 )
 
 
@@ -89,6 +89,33 @@ def _allocate(cpus, memory, requested, running, pending, waiting=()):
     return Allocation(cpu_quota, memory_quota, participants)
 
 
+@dataclass(frozen=True)
+class _Orphan:
+    path: Path
+    contents: bytes
+    distro: str | None
+    damaged: bool
+
+
+def _parse_ticket(contents):
+    """Treat incomplete grants as unknown reservations, never as free capacity."""
+    try:
+        row = json.loads(contents)
+        if not isinstance(row, dict) or row.get("state") not in ("preparing", "ready", "running"):
+            return None
+        if row["state"] == "running":
+            if type(row.get("participants")) is not int or row["participants"] < 1:
+                return None
+            ExecutionOptions(cpus=row["cpus"], memory_mb=row["memory_mib"])
+        else:
+            if row["state"] == "ready" and type(row.get("since")) is not int:
+                return None
+            ExecutionOptions(cpus=row.get("requested_cpus"), memory_mb=row.get("requested_memory_mib"))
+    except (ValueError, KeyError, RecursionError, ValidationError):
+        return None
+    return row
+
+
 class DesktopAdmission:
     def __init__(self, runtime, job_id, *, home=None):
         self.wsl_distro = runtime["wsl_distro"] if runtime["backend"] == "wsl" else None
@@ -106,8 +133,13 @@ class DesktopAdmission:
         temporary.write_text(json.dumps(row, allow_nan=False), encoding="utf-8")
         temporary.replace(path)
 
-    def _remove(self, path):
-        path.unlink(missing_ok=True)
+    def _remove(self, path, *, quarantine=False):
+        if quarantine:
+            path.replace(path.with_suffix(f".{uuid.uuid4().hex}.invalid"))
+        else:
+            path.unlink(missing_ok=True)
+        if self.wsl_distro:
+            path.with_suffix(".wsl").unlink(missing_ok=True)
         path.with_suffix(".owner").unlink(missing_ok=True)
         path.with_suffix(".tmp").unlink(missing_ok=True)
 
@@ -124,6 +156,10 @@ class DesktopAdmission:
                     ticket = {"state": "preparing"}
                     if options is not None:
                         ticket.update(requested_cpus=options.cpus, requested_memory_mib=options.memory_mb)
+                    if self.wsl_distro:
+                        # WSL distributions share a queue. Retain the original
+                        # daemon identity even if the ticket becomes unreadable.
+                        self._write(self.path.with_suffix(".wsl"), self.wsl_distro)
                     self._write(self.path, ticket)
                 try:
                     yield
@@ -136,6 +172,8 @@ class DesktopAdmission:
             # client will ever open this file again.
             if not self.path.exists():
                 owner.unlink(missing_ok=True)
+                if self.wsl_distro:
+                    self.path.with_suffix(".wsl").unlink(missing_ok=True)
 
     @staticmethod
     def _has_owner(path):
@@ -145,20 +183,57 @@ class DesktopAdmission:
         except ResourceLockBusy:
             return True
 
+    @staticmethod
+    def _orphan_distro(path, contents):
+        # A legacy ticket may still identify its distribution even when the
+        # resource grant is incomplete. Never assume the current distribution.
+        try:
+            backup = _config_bytes(path.with_suffix(".wsl"))
+            distro = json.loads(backup) if backup is not None else json.loads(contents)["wsl_distro"]
+            if not isinstance(distro, str):
+                raise ValueError
+            return WslDockerTransport(distro).distro
+        except (ValueError, KeyError, TypeError, RecursionError, ValidationError) as exc:
+            raise RuntimeExecutionError("Distribuzione WSL della prenotazione non verificabile.",
+                                        code="admission_failed") from exc
+
+    def _peer_ticket(self, path, orphans):
+        contents = _config_bytes(path)
+        if contents is None:
+            return None
+        row = _parse_ticket(contents)
+        if self._has_owner(path):
+            if row is None:
+                raise RuntimeExecutionError("Prenotazione attiva non leggibile.", code="admission_failed")
+            return row
+        if row is not None and row["state"] != "running":
+            self._remove(path)
+            return None
+        distro = self._orphan_distro(path, contents) if self.wsl_distro else None
+        orphans.append(_Orphan(path, contents, distro, row is None))
+        return row or {"state": "running", "cpus": None, "memory_mib": None}
+
     def _check_orphans(self, paths, recent, runtime_idle):
         # A dead client can still have a running container. Two spaced idle
         # observations cover Docker creates already underway when it exited.
         observed = {}
-        for path, distro in paths:
-            if recent and path in self._orphan_checks:
+        for ticket in paths:
+            if recent and ticket in self._orphan_checks:
                 continue
-            previously_idle = self._orphan_checks.pop(path, False)
-            idle = runtime_idle(path.stem, wsl_distro=distro) if self.wsl_distro else runtime_idle(path.stem)
+            previously_idle = self._orphan_checks.pop(ticket, False)
+            path = ticket.path
+            idle = runtime_idle(path.stem, wsl_distro=ticket.distro) if self.wsl_distro else runtime_idle(path.stem)
             if previously_idle and idle:
                 with settings_file_lock(self.guard):
-                    self._remove(path)
+                    # Another client could have replaced or reclaimed it during
+                    # the two runtime probes. Only retire what we observed.
+                    if _config_bytes(path) != ticket.contents or self._has_owner(path):
+                        continue
+                    if self.wsl_distro and self._orphan_distro(path, ticket.contents) != ticket.distro:
+                        continue
+                    self._remove(path, quarantine=ticket.damaged)
             else:
-                observed[path] = idle
+                observed[ticket] = idle
         if observed:
             # Start the quiet interval after all slow probes finish. Otherwise
             # the first result may already have expired before the next poll.
@@ -179,12 +254,9 @@ class DesktopAdmission:
             for path in self.directory.glob("*.json"):
                 if path == self.path:
                     continue
-                row = json.loads(path.read_text(encoding="utf-8"))
-                if not self._has_owner(path):
-                    if row["state"] != "running":
-                        self._remove(path)
-                        continue
-                    orphans.append((path, row.get("wsl_distro")))
+                row = self._peer_ticket(path, orphans)
+                if row is None:
+                    continue
                 if row["state"] == "running":
                     running.append(row)
                 else:
@@ -197,7 +269,7 @@ class DesktopAdmission:
                       and time.monotonic() - self._last_orphan_check < _ORPHAN_INTERVAL)
             # Reconcile even a partial stale reservation: otherwise solitary
             # future jobs could each inherit the same permanently reduced quota.
-            pending_probe = any(not recent or self._orphan_checks.get(path, True) for path, _ in orphans)
+            pending_probe = any(not recent or self._orphan_checks.get(ticket, True) for ticket in orphans)
             if allocation is not None and not pending_probe:
                 record = {"state": "running", "cpus": allocation.cpus,
                           "memory_mib": allocation.memory_mib, "participants": allocation.participants}

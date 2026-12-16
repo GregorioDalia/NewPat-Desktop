@@ -92,6 +92,71 @@ class DesktopAdmissionTests(unittest.TestCase):
             with self.assertRaises(RuntimeExecutionError):
                 runner._project_idle("unknown", wsl_distro=None)
 
+    def test_corrupt_orphan_requires_two_idle_observations_then_preserves_evidence(self):
+        for contents in (b"", b'{"state":"runn', b'{}', b'{"state":"running"}',
+                         b'{"state":"running","cpus":-2,"memory_mib":2048,"participants":1}'):
+            with self.subTest(contents=contents), ExitStack() as stack:
+                current, _ = self.register(stack, 0)
+                bad = current.directory / "old.json"
+                bad.write_bytes(contents)
+                clock = stack.enter_context(patch("newpat.desktop.admission.time", wraps=time))
+                probe = Mock(side_effect=[False, True, True])
+                for instant in (1, 4, 4.1, 7):
+                    clock.monotonic.return_value = instant
+                    self.assertIsNone(current.try_admit(self.cpus, self.memory, self.options, probe))
+                    if instant < 7:
+                        self.assertEqual(bad.read_bytes(), contents)
+                self.assertEqual(probe.call_count, 3)
+                self.assertFalse(bad.exists())
+                self.assertIn(contents, [p.read_bytes() for p in bad.parent.glob("old.*.invalid")])
+                self.assertEqual(self.admit(current).cpus, self.cpus)
+
+    def test_live_or_replaced_corrupt_tickets_cannot_be_quarantined(self):
+        with ExitStack() as stack:
+            current, _ = self.register(stack, 0)
+            old, lease = self.register(stack, 1)
+            old.path.write_bytes(b"{")
+            probe = Mock(return_value=True)
+            with self.assertRaises(RuntimeExecutionError):
+                current.try_admit(self.cpus, self.memory, self.options, probe)
+            probe.assert_not_called()
+            self.assertEqual(old.path.read_bytes(), b"{")
+            old.unconfirmed_cleanup = True
+            lease.close()
+            clock = stack.enter_context(patch("newpat.desktop.admission.time", wraps=time))
+            clock.monotonic.return_value = 1
+            self.assertIsNone(current.try_admit(self.cpus, self.memory, self.options, probe))
+
+            def replace(_):
+                old.path.write_bytes(b'{"new":1}')
+                return True
+
+            clock.monotonic.return_value = 4
+            self.assertIsNone(current.try_admit(self.cpus, self.memory, self.options, replace))
+            self.assertEqual(old.path.read_bytes(), b'{"new":1}')
+            self.assertEqual(list(old.directory.glob("*.invalid")), [])
+
+    def test_corrupt_wsl_ticket_keeps_original_daemon_or_blocks_if_unknown(self):
+        old, current = [DesktopAdmission(WslDockerTransport(name).metadata, name, home=self.home)
+                        for name in ("Original", "Other")]
+        with old.registration():
+            self.admit(old)
+            old.path.write_bytes(b"{")
+            old.unconfirmed_cleanup = True
+        with current.registration(), patch("newpat.desktop.admission.time", wraps=time) as clock:
+            probe = Mock(return_value=True)
+            for instant in (1, 4):
+                clock.monotonic.return_value = instant
+                self.assertIsNone(current.try_admit(self.cpus, self.memory, self.options, probe))
+            self.assertEqual(probe.call_count, 2)
+            probe.assert_called_with("Original", wsl_distro="Original")
+            self.assertFalse(old.path.with_suffix(".wsl").exists())
+            old.path.write_bytes(b"{}")
+            with self.assertRaises(RuntimeExecutionError):
+                current.try_admit(self.cpus, self.memory, self.options, probe)
+            self.assertEqual(probe.call_count, 2)
+            self.assertTrue(old.path.exists())
+
     def test_slow_orphan_checks_do_not_starve_jobs_that_fit_the_free_capacity(self):
         limited = ExecutionOptions(cpus=1, memory_mb=512)
         old = [DesktopAdmission(WslDockerTransport(name).metadata, name, home=self.home)
