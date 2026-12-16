@@ -123,6 +123,19 @@ class GuiPlanTests(GuiFixture):
                 with self.assertRaisesRegex(ValidationError, fetal):
                     service.plan_preview(draft)
 
+    def test_inactive_autosomal_caller_reports_regional_panel_error_in_preview_language(self):
+        for language, expected in (("en", "maternal BAM"), ("it", "BAM materno")):
+            with self.subTest(language=language):
+                service = self.service()
+                service.ui_save({"language": language, "reduce_motion": False})
+                draft = self.draft("snp")
+                draft["fetal_sex"] = {"id": "Plasma", "source": "bam", "panels": {
+                    "autosomes": "DNP", "x": {"marker": "DNP", "path": str(self.dnp_panel)},
+                    "y": {"marker": "SNP", "path": str(self.snp_panel)},
+                }}
+                with self.assertRaisesRegex(ValidationError, expected):
+                    service.plan_preview(draft)
+
     def test_imported_count_and_frequency_errors_follow_preview_language(self):
         draft = self.draft("tables", dnp=["cpi"])
         table = Path(draft["samples"][0]["path"])

@@ -153,12 +153,19 @@ def _maternal_inputs(mounts, caller, fetal_sex, fetal_panels, project_regions, l
         if (not isinstance(fetal_panels, dict) or set(fetal_panels) != {"autosomes", "x", "y"}
                 or fetal_panels["autosomes"] not in _CALLERS[caller]
                 or not isinstance(fetal_sex, (tuple, list)) or len(fetal_sex) != 1):
-            raise ValidationError("Per i tre pannelli regionali scegliere il BAM materno e il ramo autosomico SNP o DNP attivo.")
+            raise ValidationError(
+                "For the three regional panels, select the maternal BAM and an active SNP or DNP autosomal branch."
+                if language == "en" else
+                "Per i tre pannelli regionali scegliere il BAM materno e il ramo autosomico SNP o DNP attivo."
+            )
         for role in ("x", "y"):
             choice = fetal_panels[role]
             if (not isinstance(choice, dict) or set(choice) != {"marker", "path"}
                     or choice["marker"] not in ("DNP", "SNP") or not choice["path"]):
-                raise ValidationError(f"Selezionare tipo e file del pannello del cromosoma {role.upper()}.")
+                raise ValidationError(
+                    f"Select the marker type and panel file for chromosome {role.upper()}." if language == "en" else
+                    f"Selezionare tipo e file del pannello del cromosoma {role.upper()}."
+                )
     if fetal_sex is not None:
         if (not isinstance(fetal_sex, (tuple, list)) or len(fetal_sex) not in (1, 3, 4)
                 or not isinstance(fetal_sex[0], str) or not _ID.fullmatch(fetal_sex[0])):
