@@ -786,6 +786,20 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
                   == {role: str(path) for role, path in paths.items()}
               and len(preview["samples"]) == len(paths),
               f"Registered {mode} tables reach one fetal-sex step with both percentages and the edited ratio threshold")
+        if mode == "combined":
+            for language in ("en", "it"):
+                page.locator(f'.language-picker label[lang="{language}"]').click()
+                probe.wait(f"document.documentElement.lang==='{language}'")
+                page.locator('[data-action="review-tables"]').click()
+                page.locator('[data-action="review-table"]').filter(has_text=combined.name).click()
+                labels = page.locator('[role="dialog"] td label')
+                coordinate = labels.first.inner_text().strip()
+                page.locator("#locus-query").fill(coordinate)
+                page.locator('[data-action="review-search"]').click()
+                probe.wait("document.querySelectorAll('[data-locus-index]').length===1")
+                check("–" in coordinate and labels.first.inner_text().strip() == coordinate,
+                      f"A copied DNP range finds the displayed row in {language}")
+                page.keyboard.press("Escape")
         if mode == "regional":
             check(preview["steps"][0]["parameters"]["region_markers"] == {"autosomes": "SNP", "x": "SNP", "y": "SNP"},
                   "The regional import preserves all three SNP assignments in the validated plan")

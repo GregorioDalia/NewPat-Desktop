@@ -167,6 +167,9 @@ def review_page(path, marker, *, offset=0, limit=100, query="", indexes=None, la
             or not isinstance(query, str) or len(query) > 1000):
         raise ValidationError("Invalid count-table page.")
     needle = query.strip().casefold()
+    if marker == "DNP":
+        # The desktop shows a typographic dash between the two positions.
+        needle = re.sub(r"(?<=\d)–(?=\d+$)", "-", needle)
     rows, marks = [], []
     with path.open("rb") as source:
         opened = os.fstat(source.fileno())

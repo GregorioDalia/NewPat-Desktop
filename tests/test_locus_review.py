@@ -21,6 +21,9 @@ def test_overlapping_dnp_review_keeps_bytes_original_and_cursor_independent(tmp_
     assert page["rows"][0]["locus"] == ["chr1", 11, 12]
     search = review_page(source, "DNP", query="chr1:10")
     assert search["matched"] == 1 and search["source_sha256"] == page["source_sha256"]
+    for lang in ("it", "en"):
+        for query in ("chr1:10–11", "chr1:10-11", "10–11"):
+            assert review_page(source, "DNP", query=query, language=lang) == search
     selection = {"source_sha256": page["source_sha256"], "loci": [search["rows"][0]["locus"]],
                  "reasons": ["Verifica in IGV"]}
     audit = filter_counts(source, "DNP", selection, destination=dest)
