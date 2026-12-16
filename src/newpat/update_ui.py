@@ -13,7 +13,7 @@ from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore
 from newpat.resources import update_session
 from newpat.terminal import Terminal
-from newpat.updates import UpdateClient, detect_platform
+from newpat.updates import UpdateClient, detect_platform, download_in_session
 from newpat.update_handoff import HANDOFF_EXIT_CODE
 
 
@@ -128,8 +128,8 @@ def run_updates(
         ui.message("Download in corso. Ctrl+C interrompe il download e torna al menu.", kind="muted")
         require_current_channel()
         with update_session():
-            downloaded = update_client.download(
-                offer, download_directory / offer.version, progress=DownloadProgress(ui),
+            downloaded = download_in_session(
+                update_client, offer, download_directory / offer.version, progress=DownloadProgress(ui),
             )
         require_current_channel()
         ui.message(f"Download verificato: {downloaded}", kind="success")

@@ -5,6 +5,7 @@ downloads. These checks do not claim that an executable has a code-signing certi
 """
 from __future__ import annotations
 
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 import hashlib
 from http.client import HTTPException
@@ -16,6 +17,7 @@ import re
 import stat
 import sys
 import tempfile
+import threading
 import time
 from typing import Callable, Iterator
 from urllib.error import HTTPError, URLError
@@ -202,11 +204,88 @@ def _validate_offer(offer: UpdateOffer) -> None:
     _validated_asset(vars(offer.asset), offer.version, offer.release_tag)
 
 
+class DownloadTransfer:
+    """Own the temporary file independently of a possibly blocked HTTP reader."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._closed = False
+        self._partial = None
+
+    def close(self):
+        # A daemon HTTP handler may not return before the native process exits.
+        # Release the file synchronously without waiting for another network read.
+        with self._lock:
+            self._closed = True
+            self._discard()
+
+    def _discard(self):
+        stream, self._partial = self._partial, None
+        if stream is not None:
+            with suppress(OSError):
+                stream.close()
+            with suppress(OSError):
+                Path(stream.name).unlink(missing_ok=True)
+
+    def _check_open(self):
+        if self._closed:
+            raise UpdateError("Download interrotto alla chiusura dell’applicazione.", status="offline")
+
+    def _write(self, chunk):
+        with self._lock:
+            self._check_open()
+            self._partial.write(chunk)
+
+    @contextmanager
+    def stage(self, destination: Path):
+        with self._lock:
+            self._check_open()
+            _required(self._partial is None, "Download già in corso.")
+            stream = tempfile.NamedTemporaryFile(
+                mode="wb", prefix=destination.name + ".newpat-", suffix=".part",
+                dir=destination.parent, delete=False)
+            self._partial = stream
+        try:
+            yield self._write
+            with self._lock:
+                self._check_open()
+                stream.flush()
+                os.fsync(stream.fileno())
+                stream.close()
+                _safe_directory(destination.parent)
+                _regular_or_missing(destination)
+                os.replace(stream.name, destination)
+                self._partial = None
+        finally:
+            with self._lock:
+                if self._partial is stream:
+                    self._discard()
+
+
+def download_in_session(client, offer: UpdateOffer, directory: Path, **options) -> Path:
+    """Only call under the exclusive update_session shared by GUI and CLI."""
+    # The lock rules out another NewPat transfer. Recover only our package's
+    # marked temporary files after a hard process exit, never arbitrary .part files.
+    if directory.is_dir() and offer.asset.name == _installer_name(offer.version, offer.asset.platform):
+        folder = _safe_directory(directory)
+        pattern = re.compile(re.escape(offer.asset.name) + r"\.newpat-[a-z0-9_]{8}\.part")
+        for candidate in folder.iterdir():
+            if pattern.fullmatch(candidate.name):
+                with suppress(OSError):
+                    info = candidate.lstat()
+                    if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                            and (not hasattr(os, "getuid") or info.st_uid == os.getuid())):
+                        candidate.unlink()
+    return client.download(offer, directory, **options)
+
+
 class UpdateClient:
     """Public GitHub reads only; no account, telemetry or scientific inputs are sent."""
 
     def __init__(self, *, opener=None, timeout: float = 5.0, check_budget: float = 15.0,
-                 max_pages: int | None = None, max_manifests: int = 10, clock: Callable[[], float] = time.monotonic):
+                 max_pages: int | None = None, max_manifests: int = 10, clock: Callable[[], float] = time.monotonic,
+                 transfer: DownloadTransfer | None = None):
+        self._transfer = transfer or DownloadTransfer()
         self._open = opener or build_opener(_SafeRedirectHandler()).open
         self.timeout, self.check_budget = timeout, check_budget
         self.max_pages, self.max_manifests, self.clock = max_pages, max_manifests, clock
@@ -443,47 +522,32 @@ class UpdateClient:
             if progress:
                 progress(offer.asset.size, offer.asset.size)
             return destination
-        part: Path | None = None
         try:
-            with self._request(offer.asset.url) as response:
+            with self._transfer.stage(destination) as write, self._request(offer.asset.url) as response:
                 content_length = response.headers.get("Content-Length")
                 if content_length is not None:
                     _required(isinstance(content_length, str) and len(content_length) <= 20
                               and bool(re.fullmatch(r"[0-9]+", content_length)) and int(content_length) == offer.asset.size,
                               "Dimensione del download diversa dal manifest.")
-                with tempfile.NamedTemporaryFile(mode="wb", prefix=offer.asset.name + ".", suffix=".part",
-                                                 dir=destination_dir, delete=False) as stream:
-                    part = Path(stream.name)
-                    digest = hashlib.sha256()
-                    count = 0
+                digest = hashlib.sha256()
+                count = 0
+                if progress:
+                    progress(0, offer.asset.size)
+                while chunk := response.read(1024 * 1024):
+                    count += len(chunk)
+                    _required(count <= offer.asset.size, "Il download supera la dimensione dichiarata.")
+                    write(chunk)
+                    digest.update(chunk)
                     if progress:
-                        progress(0, offer.asset.size)
-                    while chunk := response.read(1024 * 1024):
-                        count += len(chunk)
-                        _required(count <= offer.asset.size, "Il download supera la dimensione dichiarata.")
-                        stream.write(chunk)
-                        digest.update(chunk)
-                        if progress:
-                            progress(count, offer.asset.size)
-                    _required(count == offer.asset.size, "Download incompleto: dimensione non corrispondente.")
-                    _required(digest.hexdigest() == offer.asset.sha256, "Checksum del download non corrispondente. Il file non verra' utilizzato.")
-                    stream.flush()
-                    os.fsync(stream.fileno())
-            _safe_directory(destination_dir)
-            _regular_or_missing(destination)
-            os.replace(part, destination)
-            part = None
+                        progress(count, offer.asset.size)
+                _required(count == offer.asset.size, "Download incompleto: dimensione non corrispondente.")
+                _required(digest.hexdigest() == offer.asset.sha256,
+                          "Checksum del download non corrispondente. Il file non verra' utilizzato.")
             return destination
         except UpdateError:
             raise
         except (OSError, URLError, TimeoutError, HTTPException) as exc:
             raise UpdateError("Download interrotto o file non scrivibile. Nessun aggiornamento e' stato avviato.", status="offline") from exc
-        finally:
-            if part is not None:
-                try:
-                    part.unlink(missing_ok=True)
-                except OSError:
-                    pass
 
 
 def _is_link(path: Path) -> bool:

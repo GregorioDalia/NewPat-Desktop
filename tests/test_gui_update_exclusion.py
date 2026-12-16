@@ -157,3 +157,64 @@ class UpdateExclusionTests(GuiRuntimeFixture):
         self.assertFalse(self.gui.updates_install("a", confirmed=True)["close_required"])
         job = self.gui.analysis_start(self.token)
         self.assertEqual(self.manager.wait(job["id"], 10)["status"], "succeeded")
+
+    def test_closing_window_reclaims_only_its_partial_while_http_read_is_blocked(self):
+        from newpat.updates import UpdateError
+        from test_updates import Response, UpdateDiscoveryTests, release_fixture
+
+        entered, resume = Event(), Event()
+
+        class Slow(Response):
+            def read(self, size):
+                if self.tell():
+                    entered.set()
+                    if not resume.wait(10):
+                        raise AssertionError("Missing signal to resume HTTP")
+                return super().read(size)
+
+        payload = b"A" * (1024 * 1024 + 1)
+        trial = UpdateDiscoveryTests()
+        trial.setUp()
+        release, manifest = release_fixture("1.1.0", platform="linux-x86_64", payload=payload)
+        trial.install((release, manifest))
+        asset = manifest["assets"][0]
+        trial.network.routes[asset["url"]] = lambda url: Slow(payload, url)
+        first = self.service(update_opener=trial.network)
+        other = self.service(update_opener=trial.network)
+        cache = self.root / "cache"
+        directory = cache / "1.1.0"
+        directory.mkdir(parents=True)
+        old_package = directory / asset["name"]
+        old_package.write_bytes(b"prior cache")
+        unrelated = directory / (asset["name"] + ".unrelated.part")
+        unrelated.write_bytes(b"untouched")
+        orphan = directory / (asset["name"] + ".newpat-abcde123.part")
+        orphan.write_bytes(b"old transfer")
+        with (patch("newpat.desktop.service.__version__", "1.0.0"),
+              patch("newpat.updates.detect_platform", return_value="linux-x86_64"),
+              patch("newpat.update_handoff.update_cache_directory", return_value=cache),
+              ThreadPoolExecutor(1) as pool):
+            token = first.updates_check()["offer_id"]
+            retry = other.updates_check()["offer_id"]
+            task = pool.submit(first.updates_download, token)
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertFalse(orphan.exists())
+                part, = directory.glob("*.newpat-*.part")
+                self.assertEqual(part.stat().st_size, 1024 * 1024)
+                with self.assertRaises(DesktopMessageError) as error:
+                    other.updates_download(retry)
+                self.assertEqual(error.exception.code, "update_runtime_busy")
+                self.assertTrue(part.exists())
+                first.release_handoff()
+                self.assertFalse(part.exists())
+                self.assertEqual(old_package.read_bytes(), b"prior cache")
+            finally:
+                resume.set()
+            with self.assertRaises(UpdateError):
+                task.result(5)
+            self.assertNotIn(token, first._downloads)
+            self.assertEqual(other.updates_download(retry)["status"], "verified")
+            self.assertEqual(old_package.read_bytes(), payload)
+            self.assertEqual(set(directory.iterdir()), {old_package, unrelated})
+            self.assertEqual(unrelated.read_bytes(), b"untouched")

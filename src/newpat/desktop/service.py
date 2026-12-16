@@ -35,6 +35,7 @@ from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore, settings_file_lock
 from newpat.resources import ResourceLockBusy, ResourceManager, analysis_reservation, fixed_execution_budget, update_session
 from newpat.scientific_options import effective_config, normalize_config
+from newpat.updates import DownloadTransfer, download_in_session
 from newpat_scientific.catalog import load_catalog
 from newpat_scientific.fetal_sex import CLASSIFICATION_THRESHOLDS
 from newpat_scientific.settings import describe_settings
@@ -51,6 +52,7 @@ class GuiService:
         self.resource_factory = resource_factory or ResourceManager.from_environment
         self.results_factory = results_factory
         self._update_opener = update_opener
+        self._update_transfer = DownloadTransfer()
         self._plans = OrderedDict()
         self._locus_indexes = PageIndexCache()
         self._resource_previews = OrderedDict()
@@ -895,7 +897,7 @@ class GuiService:
             return {"status": exc.status, "message": str(exc), "offer": None}
         if platform == "windows-x86_64":
             platform = windows_installation_platform(self.layout.project_dir)
-        client = UpdateClient() if self._update_opener is None else UpdateClient(opener=self._update_opener)
+        client = UpdateClient(opener=self._update_opener, transfer=self._update_transfer)
         result = client.check(__version__, channel, platform)
         output = asdict(result)
         with self._lock:
@@ -934,7 +936,7 @@ class GuiService:
             with self._lock:
                 client, offer = self._current_offer(offer_id)
             from newpat.update_handoff import update_cache_directory
-            downloaded = client.download(offer, update_cache_directory(self.layout.project_dir) / offer.version)
+            downloaded = download_in_session(client, offer, update_cache_directory(self.layout.project_dir) / offer.version)
             with self._lock:
                 self._current_offer(offer_id)
                 self._downloads[offer_id] = downloaded
@@ -1004,7 +1006,8 @@ class GuiService:
             return {"close_required": pending is not None and pending[0] == offer_id}
 
     def release_handoff(self):
-        """Keep other clients out until this window has actually closed."""
+        """Finish update activity only when this window has actually closed."""
+        self._update_transfer.close()
         with self._lock:
             pending, self._handoff_pending = self._handoff_pending, None
         if pending:
