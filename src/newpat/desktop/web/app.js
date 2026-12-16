@@ -997,7 +997,7 @@ function reviewError(error){
  // Editing errors are recoverable in the dialog. A lost input or expired
  // token invalidates the plan itself, including the Start shortcut.
  const field=$('locus-review-error');
- if(field&&!['input_changed','input_unavailable','preview_expired'].includes(error.code)){
+ if(field&&!['input_changed','input_unavailable','preview_expired','storage_changed'].includes(error.code)){
   field.textContent=humanError(error);return;
  }
  setPlan(null);closeModal();throw error;
@@ -1019,7 +1019,7 @@ function familyReview(){
   return `<div class="review-block"><h3>${esc(moduleName(module))} · ${esc(family.id)}</h3><dl class="review-list">${details}</dl></div>`;
  }).join('')).join('');
 }
-function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${markerPanels.review()}${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${familyReview()}${callingReviewChoice()}${d.review_after_calling&&canPauseCalling()?'':reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p></div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>`<li>${esc(moduleName(step.workflow||step.module))}${step.parameters?.marker_type?' · '+esc(step.parameters.marker_type):''}${step.inputs?.sample?' · '+esc(step.inputs.sample):''}</li>`).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
+function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${markerPanels.review()}${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${familyReview()}${callingReviewChoice()}${d.review_after_calling&&canPauseCalling()?'':reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p>${state.preview?.results_dir?`<p class="path">${esc(state.preview.results_dir)}</p>`:''}</div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>`<li>${esc(moduleName(step.workflow||step.module))}${step.parameters?.marker_type?' · '+esc(step.parameters.marker_type):''}${step.inputs?.sample?' · '+esc(step.inputs.sample):''}</li>`).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
 function renderNew(){
  const d=state.draft,outcomes=selectedModules();
  const steps=['samples','analysis','parameters','review'].map((key,i)=>
@@ -1954,13 +1954,14 @@ async function savePreferenceValues(preferences,baseline){
  // The service revokes offers on a change from the submitted baseline,
  // even when a second session has already saved our pending channel.
  if(saved.update_channel!==originalChannel)state.update=null;
+ if(saved.runs_dir!==baseline.runs_dir||saved.data_dir!==baseline.data_dir){
+  invalidate();
+  ++archiveListVersion;state.recentRuns=[];state.archiveListing=null;state.archivePage=0;
+ }
  return saved;
 }
 async function savePreferences(){
  const saved=await savePreferenceValues(state.preferences,state.baseline);
- if(saved.runs_dir!==state.baseline.runs_dir){
-  ++archiveListVersion;state.recentRuns=[];state.archiveListing=null;state.archivePage=0;
- }
  if(saved.update_channel!==state.preferences.update_channel)state.update=null;
  state.preferences=clone(saved);state.baseline=clone(saved);
  state.environmentCheck=null;

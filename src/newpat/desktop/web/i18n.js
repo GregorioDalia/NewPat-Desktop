@@ -163,6 +163,7 @@ const strings = {
  "error.update_search_again":["Ripetere la ricerca degli aggiornamenti.", "Check for updates again."],
  "error.update_download_first":["Scaricare e verificare l’aggiornamento prima di installarlo.", "Download and verify the update before installing it."],
  "error.results_pending":["I risultati dell’esperimento non sono ancora disponibili.", "The experiment results are not available yet."],
+ "error.storage_changed":["Le cartelle dei dati o dei risultati sono cambiate. Verifica di nuovo l’esperimento.", "The data or results folder has changed. Review the experiment again."],
  "error.preview_expired":["Il riepilogo non è più disponibile. Verificare di nuovo l’esperimento.", "The preview is no longer available. Review the experiment again."],
  "error.remove_after_run":["Attendere la fine dell’esperimento prima di rimuovere la scheda.", "Wait for the experiment to finish before removing it from the list."],
  "error.maintenance_confirmation":["Confermare l’operazione di manutenzione selezionata.", "Confirm the selected maintenance operation."],

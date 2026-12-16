@@ -1697,6 +1697,18 @@ async function checkResultReads(app) {
  check(app.state.draft.name==='Keep my experiment','Cancelling keeps the draft intact');
  await startFresh(app);
  check(app.state.draft!==inProgress&&app.state.draft.name==='','Confirmation replaces the draft');
+ // A pending directory choice can be saved after a successful check in the wizard.
+ for(const field of ['runs_dir','data_dir']){
+  const before=app.state.baseline[field];
+  app.state.preferences[field]='/new/destination';
+  app.state.preview={preview_id:'checked-before-save',steps:[],results_dir:'/old/<runs>'};
+  const step=app.state.step;app.state.step=3;
+  check(app.renderNew().includes('/old/&lt;runs&gt;'),'The reviewed destination is escaped');
+  app.state.step=step;
+  await app.action('save-preferences',{});
+  check(!app.state.preview,'Saving '+field+' retires the old plan even after a second review');
+  app.state.preferences[field]=before;await app.action('save-preferences',{});
+ }
  // A new experiment starts from saved defaults after any previous job outcome.
  const savedPreferences=JSON.parse(JSON.stringify(app.state.preferences)),savedBaseline=JSON.parse(JSON.stringify(app.state.baseline));
  app.state.preferences.scientific_settings={'snp-call':{max_depth:250}};app.state.preferences.execution={max_workers:2};await app.action('save-preferences',{});

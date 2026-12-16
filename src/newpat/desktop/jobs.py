@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict, deque
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -314,9 +314,9 @@ class JobManager:
             raise ValidationError("Attività non trovata in questa sessione.")
         return job
 
-    def start(self, prepared: PreparedAnalysis) -> dict:
+    def start(self, prepared: PreparedAnalysis, *, guard: AbstractContextManager | None = None) -> dict:
         prepared.assert_inputs_unchanged()
-        with self._lock:
+        with (guard if guard is not None else nullcontext()), self._lock:
             if self._closed:
                 raise DesktopMessageError("session_closed", "NewPat è in chiusura. Analisi non avviata.")
             # Keep completed observations bounded; persisted run.json is the archive.

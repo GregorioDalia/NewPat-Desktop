@@ -642,6 +642,59 @@ class GuiServiceTests(GuiFixture):
         self.assertEqual(saved["update_channel"], "testing")
         self.assertEqual(saved["execution"]["max_workers"], 3)
 
+    def test_new_storage_roots_retire_plans_even_when_saved_from_another_window(self):
+        for key in ("runs_dir", "data_dir"):
+            with self.subTest(key=key):
+                service = self.service()
+                original = service.preferences_get()
+                token = service.plan_preview(self.draft())["preview_id"]
+                target = self.root / ("other-" + key)
+                peer = self.service()
+                peer.preferences_save({**original, key: str(target)}, baseline=original)
+                with patch.object(service.jobs, "_dispatch") as dispatch:
+                    with self.assertRaises(DesktopMessageError) as changed:
+                        service.analysis_start(token)
+                    self.assertEqual(changed.exception.code, "storage_changed")
+                    self.assertEqual(service.jobs.list(), [])
+                    dispatch.assert_not_called()
+                    with self.assertRaises(DesktopMessageError) as expired:
+                        service.analysis_start(token)
+                    self.assertEqual(expired.exception.code, "preview_expired")
+                    preview = service.plan_preview(self.draft())
+                    self.assertEqual(preview["results_dir"], str(service.layout.runs_dir))
+                    job = service.analysis_start(preview["preview_id"])
+                    self.assertEqual(getattr(service.jobs._get(job["id"]).prepared.layout, key), target)
+                    dispatch.assert_called_once()
+
+    def test_unrelated_preferences_preserve_the_reviewed_plan(self):
+        service = self.service()
+        before = service.preferences_get()
+        preview = service.plan_preview(self.draft())
+        service.preferences_save({**before, "execution": {"max_workers": 2}}, baseline=before)
+        with patch.object(service.jobs, "_dispatch"):
+            job = service.analysis_start(preview["preview_id"])
+        self.assertEqual(service.jobs._get(job["id"]).prepared.execution.as_dict(), preview["execution"])
+
+    def test_folder_change_during_input_verification_cannot_start_a_stale_plan(self):
+        service = self.service()
+        token = service.plan_preview(self.draft())["preview_id"]
+        other = self.service()
+        baseline = other.preferences_get()
+        prepared = service._plans[token]
+        check = type(prepared).assert_inputs_unchanged
+
+        def change_during_check(plan):
+            check(plan)
+            other.preferences_save({**baseline, "runs_dir": str(self.root / "moved")}, baseline=baseline)
+
+        with patch.object(type(prepared), "assert_inputs_unchanged", change_during_check), \
+                patch.object(service.jobs, "_dispatch") as dispatch:
+            with self.assertRaises(DesktopMessageError) as error:
+                service.analysis_start(token)
+        self.assertEqual(error.exception.code, "storage_changed")
+        dispatch.assert_not_called()
+        self.assertEqual(service.jobs.list(), [])
+
     def test_ui_language_and_motion_are_separate_from_scientific_defaults(self):
         service = self.service()
         original = service.call("preferences.get")
@@ -694,7 +747,7 @@ class GuiServiceTests(GuiFixture):
         entered, release = threading.Event(), threading.Event()
         jobs = Mock()
 
-        def start(prepared):
+        def start(prepared, *, guard):
             entered.set()
             self.assertTrue(release.wait(3))
             return {"id": "first"}

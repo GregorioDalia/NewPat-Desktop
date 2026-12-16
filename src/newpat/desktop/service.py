@@ -6,6 +6,7 @@ file dialogs and rendering are injected by the desktop host.
 from __future__ import annotations
 
 from collections import OrderedDict
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict
 import json
@@ -31,7 +32,7 @@ from newpat.desktop.marker_panels import historical_calling_build, historical_ta
 from newpat.desktop.plan import prepare_analysis
 from newpat.desktop.result_tables import PageIndexCache
 from newpat.paths import ProjectLayout
-from newpat.preferences import Preferences, PreferencesStore
+from newpat.preferences import Preferences, PreferencesStore, settings_file_lock
 from newpat.resources import ResourceManager, fixed_execution_budget
 from newpat.scientific_options import effective_config, normalize_config
 from newpat_scientific.catalog import load_catalog
@@ -68,8 +69,9 @@ class GuiService:
         return self.preferences_store.load().effective_layout(self.base_layout)
 
     def _results(self):
-        key = (self.layout.runs_dir, self.ui_get()["language"],
-               self.preferences_store.path.with_name("gui-imports.json"), self.layout.data_dir)
+        layout = self.layout
+        key = (layout.runs_dir, self.ui_get()["language"],
+               self.preferences_store.path.with_name("gui-imports.json"), layout.data_dir)
         from newpat.desktop.results import ResultsStore
         with self._lock:
             if key != self._results_key:
@@ -146,11 +148,14 @@ class GuiService:
             original = Preferences.from_dict(baseline) if baseline is not None else self._baseline
         if original is None:
             raise DesktopMessageError("preferences_open", "Aprire le preferenze prima di salvarle.")
-        if self.jobs.active()["active"] and (value.data_dir != original.data_dir
-                                             or value.runs_dir != original.runs_dir):
-            raise DesktopMessageError("preferences_busy", "Attendere il completamento dell’analisi prima di cambiare le cartelle.")
-        saved = self.preferences_store.save(
-            value, baseline=original, validate=lambda p: p.effective_layout(self.base_layout))
+
+        def validate(merged):
+            # PreferencesStore holds the same settings lock as job registration.
+            if (value.data_dir, value.runs_dir) != (original.data_dir, original.runs_dir) and self.jobs.active()["active"]:
+                raise DesktopMessageError("preferences_busy", "Attendere il completamento dell’analisi prima di cambiare le cartelle.")
+            merged.effective_layout(self.base_layout)
+
+        saved = self.preferences_store.save(value, baseline=original, validate=validate)
         with self._lock:
             self._baseline = saved
             if original.update_channel != saved.update_channel:
@@ -284,6 +289,7 @@ class GuiService:
             prepared = self._plans.get(preview_id)
         if prepared is None:
             raise DesktopMessageError("preview_expired", "Verifica di nuovo l’esperimento.")
+        self._check_storage(prepared)
         target = next((t for t in prepared.preview["reviewable_tables"]
                        if t["step"] == step and t["sample"] == sample), None)
         if target is None:
@@ -349,13 +355,27 @@ class GuiService:
         return {**preview, "locus_reviews": draft.get("locus_reviews", {}),
                 "locus_review_families": draft.get("locus_review_families", {})}
 
+    def _check_storage(self, prepared):
+        if prepared.layout != self.layout:
+            raise DesktopMessageError("storage_changed",
+                                      "Le cartelle dei dati o dei risultati sono cambiate. Verifica di nuovo l’esperimento.")
+
+    @contextmanager
+    def _storage_guard(self, prepared):
+        # Input verification can take time. Lock only the last layout check and
+        # queue insertion so a concurrent preference save cannot split them.
+        with settings_file_lock(self.preferences_store.path):
+            self._check_storage(prepared)
+            yield
+
     def analysis_start(self, preview_id: str) -> dict:
         with self._lock:
             prepared = self._plans.pop(preview_id, None)
         if prepared is None:
             raise DesktopMessageError("preview_expired", "Il riepilogo non è più disponibile. Verificare di nuovo l’esperimento.")
+        self._check_storage(prepared)
         self._verify_calling_source(prepared)
-        return self.jobs.start(prepared)
+        return self.jobs.start(prepared, guard=self._storage_guard(prepared))
 
     def _derived_name(self, base, module=None):
         italian, english = {None: ("nuova analisi", "new analysis"), "contamination": ("contaminazione", "contamination"),
