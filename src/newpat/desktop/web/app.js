@@ -233,7 +233,19 @@ function renderReferencePicker(scope){
    ${active?`<div class="actions"><span role="status" id="${scope}-fasta-transfer">${esc(transferCaption(transfer))}</span>${transfer.status==='registering'?'':button(t('cancel'),'reference-cancel',{scope,build},'quiet small','stop')}</div>`:''}
    ${transfer?.status==='failed'?notice(transfer.error||t('referenceDownloadFailed'),'error'):''}</div>`;
  }
- return `<div class="reference-chooser section-gap">${selector}<div class="${build==='file'?'form-row':'reference-files'}">${body}</div></div>`;
+ return `<div class="reference-chooser section-gap" id="${scope}-reference-picker">${selector}<div class="${build==='file'?'form-row':'reference-files'}">${body}</div></div>`;
+}
+async function refreshReferencePicker(scope){
+ const before=referenceEntries,page=resultSession.version;
+ try{await loadReferenceEntries()}
+ catch(error){
+  if(state.view===scope&&page===resultSession.version)toast(humanError(error));
+  return;
+ }
+ if(state.view!==scope||page!==resultSession.version)return;
+ const picker=$(scope+'-reference-picker');
+ if(!picker||referenceForm(scope).build==='file'||JSON.stringify(before)===JSON.stringify(referenceEntries))return;
+ picker.outerHTML=renderReferencePicker(scope);
 }
 function activeReferenceSelection(scope,form,token){return state.view===scope&&referenceForm(scope)===form&&form.token===token}
 async function selectReferenceEntry(scope,id,form=referenceForm(scope)){
@@ -969,6 +981,16 @@ function autoResourceValues(execution){
  return {cpus:budget?.cpu_limit,memory_mb:budget?.memory_capacity_mib,
   max_workers:execution.execution_mode==='serial'?1:budget?.reason==='capacity-unavailable'?null:budget?.worker_ceiling,
   pids_limit:null,dnp_block_mib:defaults.dnp_block_mib,dnp_block_loci:defaults.dnp_block_loci};
+}
+async function refreshAutomaticLimits(view){
+ try{await reloadResources()}catch{/* A failed read clears the cached limits. */}
+ if(state.view!==view||(view==='new'&&state.step!==2))return;
+ const scope=view==='new'?'draft':'defaults';
+ const values=autoResourceValues(view==='new'?state.draft.execution:state.preferences.execution);
+ for(const key of ['cpus','memory_mb','max_workers']){
+  const field=$(scope+'-'+key);
+  if(field?.readOnly)field.value=values[key]??'';
+ }
 }
 function customResources(execution){
  const defaults=state.boot.execution_defaults||{};
@@ -2223,13 +2245,12 @@ async function navigate(view,{remember=true,keepRun=false}={}){
   if(['home','archive'].includes(view)){await refreshVisibleRuns()}
   else if(view==='activity'){await refreshJobs()}
   else if(['new','settings','igv'].includes(view)){
+   // These reads can finish between keystrokes, even after a wizard step change.
+   // Replacing the whole form would detach its focused input and drop the next key.
    const reads=[];
-   if(view!=='settings')reads.push(loadReferenceEntries());
-   if(view!=='igv')reads.push(reloadResources().catch(()=>{}));
+   if(view!=='settings')reads.push(refreshReferencePicker(view));
+   if(view!=='igv')reads.push(refreshAutomaticLimits(view));
    await Promise.all(reads);
-   // The initial sample form with a local FASTA uses neither of these responses.
-   // Replacing its inputs here can interrupt typing or discard a pending input event.
-   if(state.view===view&&!(view==='new'&&state.step===0&&referenceForm('new').build==='file'))render();
   }else if(view==='environment'){
    const results=await Promise.allSettled([reloadResources(),rpc('installation.get')]);
    if(results[0].status==='rejected'&&state.view===view)showError(results[0].reason);

@@ -909,7 +909,49 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
     picker.paths = []
 
 
-def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir, evidence):
+def verify_resumed_parameter_edit(page, probe, app, check, *, delay_resources):
+    """Deliver one background reply between two keystrokes, without a timing guess."""
+    arrived, release = Event(), Event()
+    owner, method = (app.service, "resources_get") if delay_resources else (app, "references_list")
+    original = getattr(owner, method)
+
+    def delayed_reply(*args):
+        reply = original(*args)
+        if delay_resources:
+            reply["automatic_analysis_budget"] = {"cpu_limit": 3.125, "memory_capacity_mib": 4100, "worker_ceiling": 3}
+        arrived.set()
+        if not release.wait(timeout=15):
+            raise RuntimeError(f"Timed out waiting to release {method}")
+        return reply
+
+    field = page.locator('[data-parameter="dnp-call|min_mapping_quality|draft"]')
+    initial = "12e" if delay_resources else "8"
+    field.fill(initial)
+    page.locator('nav [data-view="home"]').click()
+    resume = page.locator('[data-action="resume-draft"]')
+    resume.wait_for()
+    # The click handler re-enables this button after both background reads finish.
+    resume.evaluate("button => { window.__qaResume = button }")
+    with patch.object(owner, method, side_effect=delayed_reply):
+        try:
+            resume.click()
+            check(arrived.wait(timeout=5) and field.input_value() == initial,
+                  f"Resuming a draft preserves {initial!r} while {method} is pending")
+            field.select_text()
+            page.keyboard.type("1")
+        finally:
+            release.set()
+        probe.wait("!window.__qaResume.disabled")
+    page.keyboard.type("2")
+    check(field.input_value() == "12" and field.evaluate("el => el === document.activeElement")
+          and probe.evaluate("NewPatApp.state.draft.scientific_settings['dnp-call'].min_mapping_quality") == 12,
+          f"A delayed {method} response preserves keyboard focus and both digits of the edited parameter")
+    if delay_resources:
+        check([page.locator("#draft-" + key).input_value() for key in ("cpus", "memory_mb", "max_workers")]
+              == ["3.125", "4100", "3"], "Automatic limits still refresh while the parameter is edited")
+
+
+def verify_fetal_sex_from_bam(page, probe, app, picker, check, directory, report_dir, evidence):
     folder = directory / "maternal-bam"
     alignment = create_alignment_fixture(folder, chromosomes=("1", "X", "Y"))
     dnp, snp = folder / "dnp.tsv", folder / "snp.tsv"
@@ -975,6 +1017,8 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir,
     parameters = report_dir / "wizard-parameters.png"
     page.screenshot(path=str(parameters))
     evidence["screenshots"].append(parameters.name)
+    for delay_resources in (True, False):
+        verify_resumed_parameter_edit(page, probe, app, check, delay_resources=delay_resources)
     for caller in ("dnp-call", "snp-call"):
         mask = page.locator(f'[data-parameter="{caller}|excluded_flags|draft"]')
         flags = page.locator(f'[data-flag^="{caller}|"][data-flag$="|draft"]:checked')
@@ -1023,6 +1067,8 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir,
     preview = probe.evaluate("NewPatApp.state.preview")
     steps = {step["id"]: step for step in preview["steps"]}
     inputs = steps["fetal_sex"]["inputs"]
+    check(steps[inputs["autosomes"]["step"]]["parameters"]["scientific_settings"]["min_mapping_quality"] == 12,
+          "The validated DNP plan uses the entire value typed across the background refresh")
     check(set(inputs) == {"autosomes", "x", "y"}
           and {ref["sample"] for ref in inputs.values()} == {"Mother"}
           and [steps[inputs[role]["step"]]["workflow"] for role in ("autosomes", "x", "y")] ==
@@ -1474,7 +1520,7 @@ def run_verification(report_path, executable):
                 verify_grouped_reports(page, picker, report_path.parent, evidence, check)
                 verify_report_igv_capture(page, app, check)
                 verify_fetal_sex_form(page, probe, picker, check, directory)
-                verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_path.parent, evidence)
+                verify_fetal_sex_from_bam(page, probe, app, picker, check, directory, report_path.parent, evidence)
                 verify_archive_pages(page, probe, service, methods, check)
                 check(not evidence["external_requests"], "All browser resources and genomic byte ranges stay on the local service")
                 check(not evidence["errors"], "No JavaScript exceptions or unexpected browser console errors")
