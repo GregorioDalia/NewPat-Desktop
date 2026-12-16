@@ -16,6 +16,7 @@ from newpat.experiments.performance import ContainerPerformanceObserver, parse_s
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
 from newpat.paths import ProjectLayout
+from test_bundled_runner import write_success_inventory
 
 
 CONTAINER = "a" * 64
@@ -335,6 +336,8 @@ class RunnerObserverTests(unittest.TestCase):
                 with self.runner.record_run(run, workflow="dnp-call", inputs=[], parameters={},
                                              bundled_workflow="dnp-call"):
                     self.runner.run(["python3", "engine"])
+                    if not self.runner.dry_run:
+                        write_success_inventory(run, "dnp-call")
             except (RuntimeExecutionError, KeyboardInterrupt) as exc:
                 error = exc
         return json.loads((run / "run.json").read_text()), error, events, factory, launched

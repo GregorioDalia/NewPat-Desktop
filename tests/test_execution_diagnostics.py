@@ -15,6 +15,7 @@ from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport, LimaDockerTransport
 from newpat.paths import ProjectLayout
+from test_bundled_runner import write_success_inventory
 
 
 IMAGE = "sha256:" + "b" * 64
@@ -118,6 +119,8 @@ class ExecutionDiagnosticsTests(unittest.TestCase):
                 with self.runner.record_run(run, workflow="snp-call", inputs=[], parameters={},
                                              bundled_workflow="snp-call"):
                     self.runner.run(["python3", "engine"])
+                    if not self.runner.dry_run:
+                        write_success_inventory(run, "snp-call")
             except (RuntimeExecutionError, KeyboardInterrupt) as exc:
                 error = exc
         record = json.loads((run / "run.json").read_text(encoding="utf-8"))

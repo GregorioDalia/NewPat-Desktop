@@ -22,6 +22,17 @@ from newpat.paths import ProjectLayout
 IMAGE_ID = "sha256:" + "a" * 64
 
 
+def write_success_inventory(run, workflow):
+    """Produce the validated outputs a successful mock engine must return."""
+    path = "output/result.txt"
+    (run / path).write_bytes(b"fixture")
+    item = {"path": path, "sha256": hashlib.sha256(b"fixture").hexdigest()}
+    key = {"snp-call": "snp-tables", "dnp-call": "dnp-tables"}.get(workflow, "tables")
+    (run / "work/scientific-validation.json").write_text(json.dumps({
+        "schema_version": 1, "workflow": workflow, "status": "validated", "artifacts": {key: [item]},
+    }), encoding="utf-8")
+
+
 def engine_metadata():
     return {
         "schema_version": 1, "interface": "native-r-v1",
@@ -227,14 +238,7 @@ class BundledRunnerTests(unittest.TestCase):
             ) as record:
                 yield record
                 if not self.runner.dry_run:
-                    # Negotiation tests simulate a successful engine, including its validated inventory.
-                    path = "output/result.txt"
-                    (run / path).write_bytes(b"fixture")
-                    item = {"path": path, "sha256": hashlib.sha256(b"fixture").hexdigest()}
-                    key = {"snp-call": "snp-tables", "dnp-call": "dnp-tables"}.get(workflow, "tables")
-                    (run / "work/scientific-validation.json").write_text(json.dumps({
-                        "schema_version": 1, "workflow": workflow, "status": "validated", "artifacts": {key: [item]},
-                    }), encoding="utf-8")
+                    write_success_inventory(run, workflow)
         return run, simulated_engine()
 
     def test_doctor_verifies_the_image_without_host_scientific_sources_or_run(self):
