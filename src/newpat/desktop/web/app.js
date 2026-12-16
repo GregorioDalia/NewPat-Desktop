@@ -157,7 +157,8 @@ function button(label,action,data={},kind='',ic=''){return `<button class="butto
 function heading(title,subtitle='',actions='',eyebrow=''){return `<div class="page-heading"><div>${eyebrow?`<div class="eyebrow">${esc(eyebrow)}</div>`:''}<h1>${esc(title)}</h1>${subtitle?`<p>${esc(subtitle)}</p>`:''}</div>${actions?`<div class="actions">${actions}</div>`:''}</div>`}
 function notice(message,type=''){return `<div class="notice ${type}" ${type==='error'?'role="alert"':''}>${esc(message)}</div>`}
 function empty(title,copy='',action=''){return `<div class="empty-state"><div class="icon-box">${icon('info')}</div><h3>${esc(title)}</h3>${copy?`<p>${esc(copy)}</p>`:''}${action?`<div class="actions">${action}</div>`:''}</div>`}
-function select(label,id,options,value,attrs=''){return `<div class="field"><label for="${id}">${esc(label)}</label><select id="${id}" class="input" ${attrs}>${options.map(([v,l])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(l)}</option>`).join('')}</select></div>`}
+function selectOptions(options,value){return options.map(([v,l])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(l)}</option>`).join('')}
+function select(label,id,options,value,attrs=''){return `<div class="field"><label for="${id}">${esc(label)}</label><select id="${id}" class="input" ${attrs}>${selectOptions(options,value)}</select></div>`}
 function input(label,id,value,attrs='',help=''){return `<div class="field"><label for="${id}">${esc(label)}</label><input id="${id}" class="input" value="${esc(value??'')}" ${attrs}>${help?`<p class="help">${esc(help)}</p>`:''}</div>`}
 function fileField(label,key,value,filter='all'){return `<div class="field"><label>${esc(label)}</label><div class="file-field"><input class="input" value="${esc(value||'')}" readonly placeholder="${esc(t('chooseFile'))}" aria-label="${esc(label)}">${button(t('browse'),'choose-path',{key,filter},'small','archive')}${value?button(t('remove'),'clear-path',{key},'quiet small','close'):''}</div>${markerPanels.hint(key,value)}</div>`}
 const referenceBuilds=[['file','directFasta'],['grch37','GRCh37 / hg19'],['grch38','GRCh38 / hg38'],['custom','savedCustomFasta']];
@@ -935,8 +936,11 @@ function displayValue(v){if(v==null)return t('unspecified');if(typeof v==='boole
 function parameterRows(module,scope='draft',readonly=false,all=false){
  const w=state.settings[module];
  const values=scope==='defaults'?(state.preferences.scientific_settings?.[module]||{}):draftSettings()[module];
+ // Translating the labels can stop a search matching the row being edited.
+ const editing=document.activeElement?.dataset?.parameter;
  const entries=Object.entries(w.parameters||{}).filter(([key,def])=>parameterVisible(module,key,all)&&
-  (state.view!=='catalog'||[L.field(key),L.description(key,def),t(phase(key))].join(' ').toLowerCase().includes(state.catalogSearch.toLowerCase())));
+  (state.view!=='catalog'||editing===`${module}|${key}|${scope}`||
+   [L.field(key),L.description(key,def),t(phase(key))].join(' ').toLowerCase().includes(state.catalogSearch.toLowerCase())));
  const groups=[...new Set(entries.map(([key])=>phase(key)))];
  return groups.map(group=>{
   const rows=entries.filter(([key])=>phase(key)===group);
@@ -2063,11 +2067,43 @@ function render(){
   home:renderHome,new:renderNew,archive:renderArchive,activity:renderActivity,
   catalog:renderCatalog,settings:renderPreferences,environment:renderEnvironment,igv:renderIGV,
  };
- $('main').innerHTML=(views[state.view]||renderHome)();
+ const html=(views[state.view]||renderHome)();
+ if(!keepPreferenceInput(html))$('main').innerHTML=html;
  if(existingIgv){
   $('igv-container').replaceWith(existingIgv);
   window.NewPatIGV?.resize?.();
  }
+}
+// A language change or resource refresh can finish in the middle of an edit.
+// Keep the original text control (including unparsed input and its selection)
+// while refreshing translated labels and values merged from other windows.
+function keepPreferenceInput(html){
+ const active=document.activeElement;
+ if(!['settings','environment','catalog'].includes(state.view)||
+    active?.tagName!=='INPUT'||active.type!=='text'||active.readOnly)return false;
+ const {execution,parameter}=active.dataset;
+ if(!(execution||parameter)?.endsWith('|defaults'))return false;
+ const template=document.createElement('template');
+ template.innerHTML=html;
+ const selector=parameter?`[data-parameter="${CSS.escape(parameter)}"]`:'#'+CSS.escape(active.id);
+ const next=template.content.querySelector(selector);
+ if(!next||next.disabled||next.readOnly)return false;
+ for(const key of ['aria-label','placeholder']){
+  if(next.hasAttribute(key))active.setAttribute(key,next.getAttribute(key));
+ }
+ const main=$('main'),old=[...main.childNodes];
+ const {selectionStart,selectionEnd,selectionDirection}=active;
+ main.append(template.content);
+ if(next.parentNode.moveBefore){
+  next.parentNode.moveBefore(active,next);
+  next.remove();
+ }else{
+  next.replaceWith(active);
+  active.focus({preventScroll:true});
+  active.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+ }
+ for(const node of old)node.remove();
+ return true;
 }
 // A reference check or a language change may finish between keystrokes.
 // Rendering removes the focused node, which can fire change before blur.
@@ -2341,9 +2377,14 @@ async function navigate(view,{remember=true,keepRun=false}={}){
   }
  }catch(error){showError(error)}
 }
+let preferenceWrite=Promise.resolve();
 async function savePreferenceValues(preferences,baseline,profileName){
  const originalChannel=baseline.update_channel;
- const saved=await rpc('preferences.save',{preferences,baseline,profile_name:profileName});
+ // Profiles and general preferences share one stored snapshot. Queue the
+ // captured payloads so an older reply cannot overwrite a newer baseline.
+ const send=()=>rpc('preferences.save',{preferences,baseline,profile_name:profileName});
+ preferenceWrite=preferenceWrite.catch(()=>{}).then(send);
+ const saved=await preferenceWrite;
  // The service revokes offers on a change from the submitted baseline,
  // even when a second session has already saved our pending channel.
  if(saved.update_channel!==originalChannel)state.update=null;
@@ -2365,13 +2406,13 @@ function pendingPreferences(sent,current,saved){
  }
  return result;
 }
-let preferenceWrite=Promise.resolve();
 async function savePreferences(){
  const sent=clone(state.preferences);
  const saved=await savePreferenceValues(sent,state.baseline);
  if(saved.update_channel!==state.preferences.update_channel)state.update=null;
  const before=state.preferences;
  state.preferences=pendingPreferences(sent,before,saved);
+ if(manualResourceEditors.has(before.execution))manualResourceEditors.add(state.preferences.execution);
  state.baseline=clone(saved);
  state.environmentCheck=null;
  // Another window may have changed a different field in this same editor.
@@ -2379,10 +2420,8 @@ async function savePreferences(){
     JSON.stringify(before.scientific_settings)!==JSON.stringify(state.preferences.scientific_settings)){
   const active=document.activeElement,key=active?.dataset?.parameter;
   render();
-  const next=key&&$('main').querySelector(`[data-parameter="${key}"]`);
-  if(next){
-   next.focus({preventScroll:true});
-   if(active.selectionStart!=null)next.setSelectionRange(active.selectionStart,active.selectionEnd);
+  if(key&&active!==document.activeElement){
+   $('main').querySelector(`[data-parameter="${CSS.escape(key)}"]`)?.focus({preventScroll:true});
   }
  }
  await saveUi();
@@ -2399,7 +2438,8 @@ function sameProfile(expected,actual){
  return keys.length===Object.keys(actual).length&&keys.every(key=>Object.hasOwn(actual,key)&&sameProfile(expected[key],actual[key]));
 }
 async function persistProfile(name,remove=false){
- const baseline=state.baseline;
+ const baseline=state.baseline,draft=state.draft,dialog=modalRevision;
+ const current=()=>dialog===modalRevision&&draft===state.draft;
  let profiles={...baseline.parameter_profiles};
  let defaultProfile=baseline.default_profile||'';
  if(remove){
@@ -2421,19 +2461,36 @@ async function persistProfile(name,remove=false){
   const matches=returned&&(remove?!Object.hasOwn(returned,name):
    Object.hasOwn(returned,name)&&sameProfile(profiles[name],returned[name]));
   if(!matches)throw responseError({code:'preferences_conflict'});
-  const nextBaseline=clone(saved);
+  const previous=state.baseline,nextBaseline=clone(saved);
   for(const [key,value] of Object.entries(saved)){
-   if(key==='parameter_profiles'||JSON.stringify(state.preferences[key])===JSON.stringify(baseline[key])){
+   if(key==='parameter_profiles'||JSON.stringify(state.preferences[key])===JSON.stringify(previous[key])){
     if(key==='update_channel'&&state.preferences[key]!==value)state.update=null;
     state.preferences[key]=clone(value);
-   }else if(Object.hasOwn(baseline,key)){nextBaseline[key]=clone(baseline[key]);}
+   }else if(Object.hasOwn(previous,key)){nextBaseline[key]=clone(previous[key]);}
   }
   if(remove&&state.preferences.default_profile===name)state.preferences.default_profile='';
   if(remove&&nextBaseline.default_profile===name)nextBaseline.default_profile='';
-  state.baseline=nextBaseline;state.profileChoice=remove?'':name;
-  if(state.errorSource?.code==='preferences_conflict'){state.error='';state.errorSource=null}
-  closeModal();render();toast(t('saved'));
- }catch(error){closeModal();throw error;}
+  state.baseline=nextBaseline;
+  // The write is durable even if the user closed its dialog and resumed
+  // typing, opened a different dialog or started another experiment.
+  if(current()){
+   state.profileChoice=remove?'':name;
+   if(state.errorSource?.code==='preferences_conflict'){state.error='';state.errorSource=null}
+   closeModal();render();
+  }else{
+   if(remove&&state.profileChoice===name){
+    state.profileChoice='';
+    $('main').querySelector('[data-action="remove-profile"]')?.remove();
+   }
+   const picker=$('parameter-profile');
+   if(picker)picker.innerHTML=selectOptions(profileOptions(state.baseline),state.profileChoice);
+   if(['settings','environment','catalog'].includes(state.view))render();
+  }
+  toast(t('saved'));
+ }catch(error){
+  if(!current())return toast(humanError(error));
+  closeModal();throw error;
+ }
 }
 function showConfirmation(title,message,action,data={},items=[]){
  const details=items.length?`<ul>${items.map(item=>`<li class="path">${esc(item)}</li>`).join('')}</ul>`:'';
@@ -2731,10 +2788,7 @@ async function action(name,data,element){
   showConfirmation(t('removeProfile'),t('removeProfileQuestion')+' '+(label||data.name),'confirm-remove-profile',{name:data.name});return;
  }
  if(name==='confirm-remove-profile')return persistProfile(data.name,true);
- if(name==='save-preferences'){
-  preferenceWrite=preferenceWrite.catch(()=>{}).then(savePreferences);
-  return preferenceWrite;
- }
+ if(name==='save-preferences')return savePreferences();
  if(name==='load-resources'){try{await reloadResources()}finally{render()}return}
  if(name==='check-environment')return checkEnvironment();
  if(name==='preview-resources'){state.resourcePreview=await rpc('resources.preview',{memory_mib:Number(state.runtimeMemory??state.environment.runtime.configured?.memory_mib??state.environment.runtime.effective?.memory_mib),cpus:Number(state.runtimeCpus??state.environment.runtime.configured?.cpus??state.environment.runtime.effective?.cpus)});const r=state.resourcePreview;modal(t('resourceConfirm'),`<dl class="review-list"><dt>RAM · MiB</dt><dd>${format(r.before?.memory_mib,0)} → ${format(r.after.memory_mib,0)}</dd><dt>CPU</dt><dd>${format(r.before?.cpus,0)} → ${format(r.after.cpus,0)}</dd></dl>${(r.warnings||[]).map(w=>notice(w,'warning')).join('')}${r.affected_running?.length?`${notice(t('resourceRestart'),'warning')}<p class="section-gap">${esc(r.affected_running.join(', '))}</p><label class="check-row"><input type="checkbox" id="confirm-resource-restart"><span>${L.language==='it'?'Confermo il riavvio degli ambienti indicati':'I confirm restarting the listed environments'}</span></label>`:''}`,button(t('cancel'),'close-modal')+button(t('applyResources'),'apply-resources',{},'primary'));return}
