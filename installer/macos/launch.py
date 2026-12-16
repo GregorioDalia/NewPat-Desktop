@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 import hashlib
 import json
 import os
@@ -13,6 +14,7 @@ import subprocess
 import sys
 
 STATE = Path("/Library/Application Support/NewPat-Desktop Installer")
+_INSTALLATION_LEASE = ContextVar("installation_lease", default=None)
 SHA256 = re.compile(r"[a-f0-9]{64}\Z")
 CLI_CODE = ("import sys; sys.path.insert(0, sys.argv.pop(1)); "
             "from newpat.cli import main; raise SystemExit(main())")
@@ -79,7 +81,11 @@ def installation_session(state: Path = STATE, *, exclusive: bool = False):
             raise ValueError("Un'altra sessione NewPat è attiva; chiuderla prima della manutenzione o attendere la fine dell'aggiornamento.") from exc
         if (state / "update-in-progress").exists():
             raise ValueError("Installazione NewPat incompleta; rieseguire il pacchetto .pkg.")
-        yield stream
+        token = _INSTALLATION_LEASE.set(stream)
+        try:
+            yield stream
+        finally:
+            _INSTALLATION_LEASE.reset(token)
 
 
 def mount_repair_required(app: Path, resources: Path, workspace: Path) -> bool:
@@ -104,7 +110,11 @@ def run_foreground(command: list[str], *, env: dict[str, str], cwd: Path | None 
     # client still receives SIGINT normally (unlike inheriting SIG_IGN).
     previous = signal.signal(signal.SIGINT, lambda _number, _frame: None)
     try:
-        with subprocess.Popen(command, env=env, cwd=cwd) as process:
+        # flock belongs to the open file description. If the launcher dies,
+        # the foreground client must keep the same lease until it exits.
+        lease = _INSTALLATION_LEASE.get()
+        descriptors = () if lease is None else (lease.fileno(),)
+        with subprocess.Popen(command, env=env, cwd=cwd, pass_fds=descriptors) as process:
             return process.wait()
     finally:
         signal.signal(signal.SIGINT, previous)

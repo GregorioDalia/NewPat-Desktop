@@ -7,6 +7,7 @@ Polkit. Every package transaction is coordinated by root-owned dpkg hooks.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -274,6 +275,39 @@ def _other_sessions_running() -> bool:
         return False
 
 
+@contextmanager
+def _native_installation_lease():
+    """Bridge the gap between the last client exit and the end of APT.
+
+    This worker is copied out of the installation and cannot import the client
+    being replaced. The installed Ubuntu launcher always uses the local socket.
+    The client has already reconciled its queue. Any new ticket requires a
+    fresh check in the application, never deletion by this detached worker.
+    """
+    import fcntl
+
+    base = Path.home().resolve() / ".newpat"
+    lock = base / "resources-native.lock"
+    target = ["native", None, "unix:///var/run/docker.sock"]
+    identity = hashlib.sha256(json.dumps(target).encode()).hexdigest()[:24]
+    queue = base / "desktop-scheduling" / identity
+    if base.is_symlink() or queue.parent.is_symlink() or queue.is_symlink():
+        raise LinuxUpdateError("Percorso di coordinamento delle analisi non valido.")
+    base.mkdir(exist_ok=True)
+    descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "r+b") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise LinuxUpdateError("Motore occupato. Riprovare al termine delle analisi.") from exc
+        try:
+            if any(path.suffix == ".json" for path in queue.iterdir()):
+                raise LinuxUpdateError("Analisi da verificare. Riaprire NewPat e ripetere l'aggiornamento.")
+        except FileNotFoundError:
+            pass  # The user has never submitted an analysis.
+        yield
+
+
 def run_handoff(request_path: Path) -> int:
     state = request_path.parent / "state.json"
     try:
@@ -289,24 +323,25 @@ def run_handoff(request_path: Path) -> int:
         wait_for_parents(request["parents"], cancel=cancel)
         if cancel.exists():
             raise LinuxUpdateError("Avvio dell'aggiornamento annullato dalla sessione NewPat.")
-        if _other_sessions_running():
-            raise LinuxUpdateError("Altre sessioni NewPat sono aperte. Attendere la fine delle analisi, "
-                                   "chiudere tutte le finestre e riprovare.")
-        package = Path(request["package"])
-        _write_json(state, {"phase": "verifying_package", "package": str(package)})
-        print("NewPat: verifica del pacchetto scaricato...", flush=True)
-        verify_package(package, request["sha256"], request["size"])
-        if cancel.exists():
-            raise LinuxUpdateError("Avvio dell'aggiornamento annullato dalla sessione NewPat.")
-        _write_json(state, {"phase": "installing", "package": str(package)})
-        print("NewPat: autorizzare l'installazione del pacchetto quando richiesto dal sistema.", flush=True)
-        completed = subprocess.run([str(PKEXEC), str(APT), "install", "--", str(package)], check=False)
-        if completed.returncode != 0:
-            raise LinuxUpdateError(f"Installazione non completata (codice {completed.returncode}). "
-                                   "Il pacchetto scaricato e' conservato. Riprovare con: "
-                                   + manual_install_command(package))
-        if MARKER.exists():
-            raise LinuxUpdateError("Il gestore dei pacchetti non ha completato la configurazione NewPat.")
+        with _native_installation_lease():
+            if _other_sessions_running():
+                raise LinuxUpdateError("Altre sessioni NewPat sono aperte. Attendere la fine delle analisi, "
+                                       "chiudere tutte le finestre e riprovare.")
+            package = Path(request["package"])
+            _write_json(state, {"phase": "verifying_package", "package": str(package)})
+            print("NewPat: verifica del pacchetto scaricato...", flush=True)
+            verify_package(package, request["sha256"], request["size"])
+            if cancel.exists():
+                raise LinuxUpdateError("Avvio dell'aggiornamento annullato dalla sessione NewPat.")
+            _write_json(state, {"phase": "installing", "package": str(package)})
+            print("NewPat: autorizzare l'installazione del pacchetto quando richiesto dal sistema.", flush=True)
+            completed = subprocess.run([str(PKEXEC), str(APT), "install", "--", str(package)], check=False)
+            if completed.returncode != 0:
+                raise LinuxUpdateError(f"Installazione non completata (codice {completed.returncode}). "
+                                       "Il pacchetto scaricato e' conservato. Riprovare con: "
+                                       + manual_install_command(package))
+            if MARKER.exists():
+                raise LinuxUpdateError("Il gestore dei pacchetti non ha completato la configurazione NewPat.")
         _write_json(state, {"phase": "preparing_runtime", "package": str(package)})
         # This remains the original unprivileged user; the installed launcher
         # verifies the new manifest/runtime and runs self-test before the menu.

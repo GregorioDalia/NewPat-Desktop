@@ -183,7 +183,7 @@ const strings = {
  "error.update_after_run":["Attendi il termine delle analisi prima di aggiornare NewPat.", "Wait for the current analysis and any queued jobs to finish before updating NewPat."],
  "error.analysis_after_update":["Aggiornamento in corso. Attendi prima di avviare un’analisi.", "An update is in progress. Wait before starting an analysis."],
  "error.analysis_runtime_busy":["Il motore è occupato da un aggiornamento o da una modifica delle risorse. Riprova al termine.", "An update or a resource change is using the runtime. Try again when it finishes."],
- "error.update_runtime_busy":["Un’altra operazione sta usando il motore. Attendi il termine e riprova.", "Another operation is using the runtime. Wait for it to finish and try again."],
+ "error.update_runtime_busy":["Il motore è occupato o non è possibile verificare che le analisi siano terminate. Controlla il motore e riprova.", "The runtime is busy or NewPat cannot confirm that analyses have finished. Check the runtime and try again."],
  "updateStatus.revealing":["Verifica del pacchetto per il Finder…", "Checking the package before showing it in Finder…"],
  "error.update_search_again":["Ripetere la ricerca degli aggiornamenti.", "Check for updates again."],
  "error.update_download_first":["Scaricare e verificare l’aggiornamento prima di installarlo.", "Download and verify the update before installing it."],

@@ -1,13 +1,17 @@
 """Both sides of the update vs analysis race, without network or installers."""
 from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 from threading import Event
 from unittest.mock import Mock, patch
 
+from newpat.desktop.admission import DesktopAdmission
 from newpat.desktop.jobs import JobManager
 from newpat.desktop.plan import PreparedAnalysis
 from newpat.errors import DesktopMessageError
-from newpat.resources import analysis_session, ResourceLockBusy
+from newpat.experiments.options import ExecutionOptions
+from newpat.experiments.transport import WslDockerTransport
+from newpat.resources import analysis_session, ResourceLockBusy, update_session
 from test_gui_job_recovery import OfflineRunner
 from test_gui_service import GuiRuntimeFixture
 
@@ -16,6 +20,7 @@ class UpdateExclusionTests(GuiRuntimeFixture):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.object(Path, "home", return_value=self.root))
+        self.enterContext(patch.dict(os.environ, NEWPAT_BACKEND="native"))
         self.manager = JobManager(runner_factory=OfflineRunner)
         self.gui = self.service(jobs=self.manager)
         self.addCleanup(self.gui.release_handoff)
@@ -30,6 +35,96 @@ class UpdateExclusionTests(GuiRuntimeFixture):
         with self.assertRaises(DesktopMessageError) as error:
             self.gui.call(method, params)
         self.assertEqual(error.exception.code, code)
+
+    def orphan(self, runtime=None):
+        ticket = DesktopAdmission(runtime or {"backend": "native"}, "previous")
+        with ticket.registration():
+            self.assertIsNotNone(ticket.try_admit(4, 4096, ExecutionOptions(cpus=1), None))
+            ticket.unconfirmed_cleanup = True
+        return ticket
+
+    def test_orphan_blocks_all_update_actions_until_two_spaced_idle_observations(self):
+        ticket = self.orphan()
+        original = ticket.path.read_bytes()
+        with (patch("newpat.desktop.admission.subprocess.run") as inspect,
+              patch("newpat.desktop.admission.time") as clock):
+            inspect.return_value.stdout = b"container"
+            self.rejected("update_runtime_busy", "updates.download", offer_id="a")
+            command = inspect.call_args.args[0]
+            self.assertIn("label=com.docker.compose.project=newpat-previous", command)
+            self.assertIn("status=created", command)
+            self.assertIn("status=paused", command)
+            inspect.side_effect = OSError("runtime offline")
+            self.rejected("update_runtime_busy", "updates.reveal", offer_id="a")
+            clock.sleep.assert_not_called()
+            inspect.side_effect = [Mock(stdout=b""), Mock(stdout=b"container")]
+            self.rejected("update_runtime_busy", "updates.install", offer_id="a", confirmed=True)
+            self.assertEqual(ticket.path.read_bytes(), original)
+            self.package.assert_not_called()
+            self.launch.assert_not_called()
+            clock.sleep.assert_called_once_with(2.0)
+
+            def idle(*args, **kwargs):
+                with self.assertRaises(ResourceLockBusy), analysis_session():
+                    self.fail("An analysis entered between runtime observations")
+                with self.assertRaises(ResourceLockBusy), DesktopAdmission({"backend": "native"}, "new").registration():
+                    self.fail("A new reservation entered while checking the previous one")
+                return Mock(stdout=b"")
+
+            inspect.reset_mock()
+            inspect.side_effect = idle
+            self.launch.return_value = True
+            self.assertTrue(self.gui.updates_install("a", confirmed=True)["close_required"])
+            self.assertEqual(inspect.call_count, 2)
+            self.assertFalse(ticket.path.exists())
+            self.launch.assert_called_once()
+
+    def test_changed_reservation_cannot_be_removed_or_authorize_an_update(self):
+        ticket = self.orphan()
+        with (patch("newpat.desktop.admission._project_idle", return_value=True),
+              patch("newpat.desktop.admission.time") as clock):
+            clock.sleep.side_effect = lambda _: ticket.path.write_bytes(b"replaced")
+            self.rejected("update_runtime_busy", "updates.install", offer_id="a", confirmed=True)
+        self.assertEqual(ticket.path.read_bytes(), b"replaced")
+        with (patch("newpat.desktop.admission._project_idle", side_effect=[True, False]),
+              patch("newpat.desktop.admission.time") as clock):
+            clock.sleep.side_effect = lambda _: ticket.path.unlink()
+            self.rejected("update_runtime_busy", "updates.install", offer_id="a", confirmed=True)
+        self.launch.assert_not_called()
+
+    def test_unowned_preparation_needs_no_runtime_check_but_unknown_wsl_owner_blocks(self):
+        ticket = DesktopAdmission({"backend": "native"}, "preparing")
+        with ticket.registration():
+            ticket.unconfirmed_cleanup = True
+        with patch("newpat.desktop.admission._project_idle") as idle:
+            with update_session():
+                self.assertFalse(ticket.path.exists())
+            with (patch.dict(os.environ, NEWPAT_BACKEND="wsl"),
+                  patch("newpat.desktop.admission.DockerTransport.from_environment",
+                        return_value=WslDockerTransport("Current"))):
+                unknown = self.orphan(WslDockerTransport("Other").metadata)
+                unknown.path.with_suffix(".wsl").unlink()
+                unknown.path.write_bytes(b'{"state":"running"}')
+                self.rejected("update_runtime_busy", "updates.download", offer_id="a")
+                self.assertTrue(unknown.path.exists())
+            idle.assert_not_called()
+
+    def test_shared_wsl_queue_checks_original_distribution_and_never_starts_it(self):
+        ticket = self.orphan(WslDockerTransport("Old").metadata)
+        with (patch.dict(os.environ, NEWPAT_BACKEND="wsl"),
+              patch("newpat.desktop.admission.DockerTransport.from_environment",
+                    return_value=WslDockerTransport("Current")),
+              patch("newpat.resources.ResourceManager._wsl") as listing,
+              patch("newpat.desktop.admission.subprocess.run") as inspect,
+              patch("newpat.desktop.admission.time")):
+            listing.return_value = "Old\nCurrent"
+            inspect.return_value.stdout = b"container"
+            self.rejected("update_runtime_busy", "updates.download", offer_id="a")
+            self.assertIn("Old", inspect.call_args.args[0])
+            listing.return_value = "Current"
+            with update_session():
+                self.assertFalse(ticket.path.exists())
+            inspect.assert_called_once()
 
     def test_analysis_owns_the_slot_from_input_check_until_completion(self):
         entered, release, running, finish = (Event() for _ in range(4))

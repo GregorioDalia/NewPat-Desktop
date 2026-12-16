@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, replace
+from functools import partial
 import json
 import math
 from pathlib import Path
@@ -13,11 +14,12 @@ import uuid
 from newpat.errors import RuntimeExecutionError, ValidationError
 from newpat.experiments.options import ExecutionOptions, MIN_MEMORY_MIB
 from newpat.experiments.runner import DockerComposeRunner
-from newpat.experiments.transport import WslDockerTransport
+from newpat.experiments.transport import DockerTransport, WslDockerTransport
 from newpat.preferences import settings_file_lock
 from newpat.processes import background_process_options
 from newpat.resources import (
-    ResourceLockBusy, ResourceManager, _config_bytes, admission_directory, fixed_execution_budget, resource_file_lock,
+    ResourceLockBusy, ResourceManager, _config_bytes, admission_directory, analysis_reservation,
+    fixed_execution_budget, resource_file_lock,
 )
 
 
@@ -119,7 +121,9 @@ def _parse_ticket(contents):
 class DesktopAdmission:
     def __init__(self, runtime, job_id, *, home=None):
         self.wsl_distro = runtime["wsl_distro"] if runtime["backend"] == "wsl" else None
-        self.directory = admission_directory(home or Path.home(), runtime)
+        self.home = (home or Path.home()).resolve()
+        self.backend = runtime["backend"]
+        self.directory = admission_directory(self.home, runtime)
         self.id = job_id
         self.path = self.directory / (job_id + ".json")
         self.guard = self.directory / "admission"
@@ -146,6 +150,13 @@ class DesktopAdmission:
     @contextmanager
     def registration(self, options=None):
         """Register before input hashing. OS releases the owner lock on a crash."""
+        # Registering precedes the runner's own analysis_session. Acquire the
+        # shared lease first so an updater never races a new registration.
+        with analysis_reservation(home=self.home, backend=self.backend), self._register(options):
+            yield
+
+    @contextmanager
+    def _register(self, options):
         owner = self.path.with_suffix(".owner")
         self.directory.mkdir(parents=True, exist_ok=True)
         try:
@@ -197,12 +208,14 @@ class DesktopAdmission:
             raise RuntimeExecutionError("Distribuzione WSL della prenotazione non verificabile.",
                                         code="admission_failed") from exc
 
-    def _peer_ticket(self, path, orphans):
+    def _peer_ticket(self, path, orphans, *, require_unowned=False):
         contents = _config_bytes(path)
         if contents is None:
             return None
         row = _parse_ticket(contents)
         if self._has_owner(path):
+            if require_unowned:
+                raise ResourceLockBusy("Prenotazione attiva.")
             if row is None:
                 raise RuntimeExecutionError("Prenotazione attiva non leggibile.", code="admission_failed")
             return row
@@ -217,6 +230,7 @@ class DesktopAdmission:
         # A dead client can still have a running container. Two spaced idle
         # observations cover Docker creates already underway when it exited.
         observed = {}
+        retired = 0
         for ticket in paths:
             if recent and ticket in self._orphan_checks:
                 continue
@@ -232,6 +246,7 @@ class DesktopAdmission:
                     if self.wsl_distro and self._orphan_distro(path, ticket.contents) != ticket.distro:
                         continue
                     self._remove(path, quarantine=ticket.damaged)
+                    retired += 1
             else:
                 observed[ticket] = idle
         if observed:
@@ -239,6 +254,29 @@ class DesktopAdmission:
             # the first result may already have expired before the next poll.
             self._orphan_checks.update(observed)
             self._last_orphan_check = time.monotonic()
+        return retired
+
+    def _require_idle(self, runtime_idle):
+        """Under the exclusive resource lease, reconcile without claiming capacity."""
+        orphans = []
+        with settings_file_lock(self.guard):
+            for path in list(self.directory.iterdir()):
+                if path.suffix == ".json":
+                    self._peer_ticket(path, orphans, require_unowned=True)
+        if not orphans:
+            return
+
+        self._check_orphans(orphans, False, runtime_idle)
+        if not all(self._orphan_checks.get(ticket) for ticket in orphans):
+            raise ResourceLockBusy("Analisi precedente ancora attiva.")
+        time.sleep(_ORPHAN_INTERVAL)
+        # A second busy observation, a new owner or a changed/missing
+        # ticket must veto this attempt, even if the directory is now empty.
+        if self._check_orphans(orphans, False, runtime_idle) != len(orphans):
+            raise ResourceLockBusy("Impossibile confermare la fine delle analisi precedenti.")
+        with settings_file_lock(self.guard):
+            if any(path.suffix == ".json" for path in self.directory.iterdir()):
+                raise ResourceLockBusy("Prenotazioni ancora presenti.")
 
     def try_admit(self, cpus, memory, options, runtime_idle, *, queued=0):
         orphans = []
@@ -281,6 +319,42 @@ class DesktopAdmission:
         return None
 
 
+def _project_idle(transport, job_id, *, wsl_distro=None, language="it"):
+    # Docker Compose labels scientific containers with our unique project.
+    # Exited containers no longer consume the running quota.
+    command = ["docker", "ps", "--all", "--quiet", "--filter",
+               "label=com.docker.compose.project=newpat-" + job_id]
+    for status in ("created", "running", "restarting", "paused", "removing"):
+        command.extend(["--filter", "status=" + status])
+    try:
+        if transport.backend == "wsl":
+            if not isinstance(wsl_distro, str):
+                raise ValidationError("Distribuzione WSL non identificata.")
+            transport = WslDockerTransport(wsl_distro)
+            # Never start a stopped distribution just to inspect a stale ticket.
+            if not ResourceManager(transport).wsl_distribution_running():
+                return True
+        # docker ps needs no client paths, especially inside a different distribution.
+        result = subprocess.run(transport.command(command, {}),
+                                stdin=subprocess.DEVNULL, capture_output=True, check=True,
+                                timeout=8, **background_process_options())
+    except (OSError, subprocess.SubprocessError, ValidationError, RuntimeExecutionError) as exc:
+        message = ("Cannot confirm that the previous experiment has stopped. Check the runtime and retry."
+                   if language == "en" else
+                   "Impossibile verificare l’arresto dell’esperimento precedente. Controlla il runtime e riprova.")
+        raise RuntimeExecutionError(message) from exc
+    return not result.stdout.strip()
+
+
+def require_idle_queue(home: Path, backend: str):
+    """Inspect the same pool and original daemon used for admission."""
+    transport = DockerTransport() if backend == "native" else DockerTransport.from_environment()
+    queue = DesktopAdmission(transport.metadata, "update", home=home)
+    if queue.directory.parent.is_symlink() or queue.directory.is_symlink():
+        raise ValidationError("Cartella di coordinamento non valida.")
+    queue._require_idle(partial(_project_idle, transport))
+
+
 class CoordinatedComposeRunner(DockerComposeRunner):
     """Register CLI and GUI experiments in the same per-runtime admission queue."""
 
@@ -293,32 +367,7 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         self._scheduling_language = language
 
     def _project_idle(self, job_id, *, wsl_distro=None):
-        # Docker Compose labels scientific containers with our unique project.
-        # Exited containers no longer consume the running quota.
-        command = ["docker", "ps", "--all", "--quiet", "--filter",
-                   "label=com.docker.compose.project=newpat-" + job_id]
-        for status in ("created", "running", "restarting", "paused", "removing"):
-            command.extend(["--filter", "status=" + status])
-        environment = self._environment()
-        transport = self._transport
-        try:
-            if transport.backend == "wsl":
-                if not isinstance(wsl_distro, str):
-                    raise ValidationError("Distribuzione WSL non identificata.")
-                transport = WslDockerTransport(wsl_distro)
-                # Never start a stopped distribution just to inspect a stale ticket.
-                if not ResourceManager(transport).wsl_distribution_running():
-                    return True
-            # docker ps needs no client paths, especially inside a different distribution.
-            result = subprocess.run(transport.command(command, {} if transport.backend == "wsl" else environment), env=environment,
-                                    stdin=subprocess.DEVNULL, capture_output=True, check=True,
-                                    timeout=8, **background_process_options())
-        except (OSError, subprocess.SubprocessError, ValidationError, RuntimeExecutionError) as exc:
-            message = ("Cannot confirm that the previous experiment has stopped. Check the runtime and retry."
-                       if self._scheduling_language == "en" else
-                       "Impossibile verificare l’arresto dell’esperimento precedente. Controlla il runtime e riprova.")
-            raise RuntimeExecutionError(message) from exc
-        return not result.stdout.strip()
+        return _project_idle(self._transport, job_id, wsl_distro=wsl_distro, language=self._scheduling_language)
 
     def _base_command(self):
         command = super()._base_command()

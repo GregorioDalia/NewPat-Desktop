@@ -242,6 +242,8 @@ You can check for new versions while analyses run. Wait for all analyses to fini
 
 On Ubuntu, if guided installation is unavailable, the update panel displays a command you can copy. Wait for every analysis to end and close all NewPat windows before running it.
 
+After an unexpected shutdown, the runtime may still be processing an experiment. If NewPat cannot confirm that it has finished, select **Check environment** and retry the update once the runtime is available and the experiment has stopped. NewPat checks the previous experiment twice before releasing its reservation.
+
 Cancel before confirming installation to keep using the current version. Once you confirm, wait for the package check and the installer request. If NewPat asks you to close the window, close it once. If verification fails, follow the error message before trying again.
 
 If the downloaded file has changed or is missing, download it again. If the update channel changed in another session, check the current channel in Preferences and search again.

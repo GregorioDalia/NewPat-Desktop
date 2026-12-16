@@ -18,6 +18,8 @@ from unittest.mock import Mock, patch
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "src"))
 from newpat import linux_update as update
+from newpat.resources import ResourceLockBusy, admission_directory, analysis_session
+
 SPEC = importlib.util.spec_from_file_location("linux_update_builder", PROJECT / "scripts/build_linux_installer.py")
 builder = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(builder)
@@ -29,6 +31,8 @@ class LinuxUpdateTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        self.enterContext(patch.dict(os.environ, HOME=str(self.root), NEWPAT_BACKEND="native",
+                                     DOCKER_CONTEXT="", DOCKER_HOST="unix:///var/run/docker.sock"))
         self.package = self.root / "newpat-desktop_0.6.1_amd64.deb"
         self.package.write_bytes(b"verified package fixture")
         self.checksum = hashlib.sha256(self.package.read_bytes()).hexdigest()
@@ -324,6 +328,31 @@ class LinuxUpdateTests(unittest.TestCase):
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
             process.communicate(timeout=10)
+
+    def test_late_reservation_vetoes_apt_and_helper_keeps_resource_lock_until_apt_exits(self):
+        queue = admission_directory(self.root, {"backend": "native"})
+        queue.mkdir(parents=True)
+        ticket = queue / "late.json"
+
+        def apt(*args, **kwargs):
+            with self.assertRaises(ResourceLockBusy), analysis_session():
+                self.fail("Analysis started during installation")
+            return subprocess.CompletedProcess(args, 1)
+
+        with (patch.object(update, "require_supported_host"), patch.object(update, "wait_for_parents"),
+              patch.object(update, "LOCK", self.lock), patch.object(update, "MARKER", self.marker),
+              patch.object(update.subprocess, "run", side_effect=apt) as run):
+            with analysis_session():
+                self.assertEqual(update.run_handoff(self.request), 1)
+            ticket.write_bytes(b'{"state":"running"}')
+            self.assertEqual(update.run_handoff(self.request), 1)
+            self.assertTrue(ticket.exists())
+            run.assert_not_called()
+            ticket.unlink()
+            self.assertEqual(update.run_handoff(self.request), 1)
+            run.assert_called_once()
+            with analysis_session():
+                self.assertTrue(self.package.is_file())
 
     def test_other_session_prevents_apt_or_any_process_termination(self):
         with patch.object(update, "require_supported_host"), patch.object(update, "wait_for_parents"), \

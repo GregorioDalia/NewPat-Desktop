@@ -335,14 +335,26 @@ def resource_file_lock(path: Path, *, exclusive: bool):
                 fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
-def analysis_reservation():
-    """A shared runtime lease that a desktop queue can release on its last worker."""
-    return _resource_lock(Path.home().resolve(), _backend(), exclusive=False)
+def analysis_reservation(*, home: Path | None = None, backend: str | None = None):
+    """Cover GUI queueing and the entire lifetime of every admission ticket."""
+    return _resource_lock((home or Path.home()).resolve(), backend or _backend(), exclusive=False)
 
 
+@contextmanager
 def update_session():
-    """Exclude analyses in other local clients during package transfer and handoff."""
-    return _resource_lock(Path.home().resolve(), _backend(), exclusive=True)
+    """Exclude analyses and resolve crashed clients before transfer or handoff."""
+    from newpat.desktop.admission import require_idle_queue
+
+    home, backend = Path.home().resolve(), _backend()
+    with _resource_lock(home, backend, exclusive=True):
+        try:
+            require_idle_queue(home, backend)
+        except (OSError, ValidationError, RuntimeExecutionError) as exc:
+            raise ResourceLockBusy(
+                "Impossibile confermare la fine delle analisi precedenti. "
+                "Controllare il motore e riprovare al termine."
+            ) from exc
+        yield
 
 
 @contextmanager

@@ -1,13 +1,15 @@
 """No network or installer side effects without the user's explicit choices."""
 
 from contextlib import nullcontext
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from newpat.cli import DEFAULT_ERR_CONST
+from newpat.desktop.admission import DesktopAdmission
 from newpat.errors import ValidationError
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore
@@ -21,6 +23,8 @@ class UpdateUITests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+        self.enterContext(patch.object(Path, "home", return_value=self.root))
+        self.enterContext(patch.dict(os.environ, NEWPAT_BACKEND="native"))
         app = self.root / "app"
         app.mkdir()
         self.layout = ProjectLayout(app, self.root, self.root / "data", self.root / "runs", app / "compose.yaml")
@@ -58,6 +62,30 @@ class UpdateUITests(unittest.TestCase):
         self.assertEqual(self.client.download.call_args.args[1], self.root / "updates" / "0.9.100")
         self.handoff.assert_not_called()
         self.assertIn("versione installata non e' stata modificata", "\n".join(self.messages))
+
+    def test_residual_reservation_is_rechecked_before_download_and_after_confirmation(self):
+        ticket = DesktopAdmission({"backend": "native"}, "old").path
+        ticket.parent.mkdir(parents=True)
+        ticket.write_bytes(b'{"state":"running"}')
+        with patch("newpat.desktop.admission._project_idle", return_value=False) as idle:
+            self.assertFalse(self.invoke(["1"]))
+            self.client.download.assert_not_called()
+            idle.assert_called_once_with(ANY, "old")
+            ticket.unlink()
+
+            def answers():
+                yield "1"
+                ticket.write_bytes(b'{"state":"running"}')
+                yield "1"
+
+            ui = Terminal(read=Mock(side_effect=answers()), write=self.messages.append)
+            self.assertFalse(run_updates(ui, self.layout, Preferences(), client=self.client,
+                                         download_directory=self.root / "updates", handoff=self.handoff,
+                                         platform="windows-bootstrap-x86_64", current_version="0.9.99"))
+            self.client.download.assert_called_once()
+            self.assertEqual(idle.call_count, 2)
+        self.handoff.assert_not_called()
+        self.assertTrue(ticket.exists())
 
     def test_external_feed_change_during_download_cancels_the_cli_handoff(self):
         store = PreferencesStore(self.root / "preferences.json")
