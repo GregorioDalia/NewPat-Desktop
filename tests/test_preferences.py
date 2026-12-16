@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from newpat.cli import DEFAULT_ERR_CONST, main
 from newpat.errors import ValidationError
 from newpat.paths import ProjectLayout
+from newpat.scientific_options import effective_config
 from newpat.preferences import (
     Preferences, PreferencesStore, _path, _validate_windows_storage_path, preferences_path,
 )
@@ -90,6 +91,27 @@ class PreferencesTests(unittest.TestCase):
         self.assertEqual(loaded["execution"]["max_workers"], 3)
         self.assertNotIn("performance_diagnostics", loaded["execution"])
 
+    def test_profiles_keep_editable_fetal_filters_distinct_from_planned_fallback(self):
+        modules = ("cpi", "fetal-sex")
+        cases = {"absent": {}, "empty": {"min_fetal_reads": None, "min_fetal_percent": None},
+                 "explicit": {"min_fetal_reads": 2}, "percent": {"min_fetal_percent": 2.5}}
+        profiles = {name: {"scientific_settings": {module: settings for module in modules}, "execution": {}}
+                    for name, settings in cases.items()}
+        self.store.save(Preferences(parameter_profiles=profiles))
+        loaded = self.store.load()
+        for name, original in cases.items():
+            settings = loaded.parameter_profiles[name]["scientific_settings"]
+            for module in modules:
+                with self.subTest(name=name, module=module):
+                    editable = settings[module]
+                    self.assertEqual(editable["min_fetal_reads"], original.get("min_fetal_reads"))
+                    self.assertEqual(editable["min_fetal_percent"], original.get("min_fetal_percent"))
+                    self.assertEqual(effective_config(settings)[module]["min_fetal_reads"],
+                                     None if name == "percent" else 2)
+                    changed = {module: {**editable, "min_fetal_percent": 2.5}}
+                    self.assertEqual(effective_config(changed)[module]["min_fetal_reads"],
+                                     original.get("min_fetal_reads"))
+
     def test_saved_cpi_profiles_keep_endpoint_choices_independent_and_fill_legacy_defaults(self):
         overrides = {"cpi": {"log_cpi_exclude_at_lower": True}, "cpin": {"log_cpi_include_at_upper": True}}
         profiles = {"custom": {"scientific_settings": overrides, "execution": {}},
@@ -112,6 +134,8 @@ class PreferencesTests(unittest.TestCase):
                        {"parameter_profiles": {"A": {**profile, "samples": []}}},
                        {"parameter_profiles": {"A": {**profile, "execution": {"cpus": -1}}}},
                        {"parameter_profiles": {"A": {**profile, "execution": {"performance_diagnostics": True}}}},
+                       {"parameter_profiles": {"A": {**profile, "scientific_settings": {
+                           "fetal-sex": {"a_threshold": None}}}}},
                        {"parameter_profiles": {"A": {**profile, "scientific_settings": {
                            "cpin": {"log_cpi_lower": 7, "log_cpi_upper": 5}}}}}):
             with self.subTest(fields=fields), self.assertRaises(ValidationError):

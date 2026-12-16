@@ -702,7 +702,7 @@ function draftSettings(){
  const settings=state.draft.scientific_settings;
  const original=originalThresholds.get(settings?.['fetal-sex']);
  if(!original||fetalClassificationAvailable(fetalRegionMarkers()))return settings;
- // Do not validate or save an unfinished edit that the user can no longer change.
+ // Do not validate an inactive threshold when submitting this analysis.
  return {...settings,'fetal-sex':{...settings['fetal-sex'],...original}};
 }
 function draftSampleNames(){
@@ -1133,7 +1133,21 @@ function familyReview(){
   return `<div class="review-block"><h3>${esc(moduleName(module))} · ${esc(family.id)}</h3><dl class="review-list">${details}</dl></div>`;
  }).join('')).join('');
 }
-function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${markerPanels.review()}${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${familyReview()}${callingReviewChoice()}${d.review_after_calling&&canPauseCalling()?'':reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p>${state.preview?.results_dir?`<p class="path">${esc(state.preview.results_dir)}</p>`:''}</div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>`<li>${esc(moduleName(step.workflow||step.module))}${step.parameters?.marker_type?' · '+esc(step.parameters.marker_type):''}${step.inputs?.sample?' · '+esc(step.inputs.sample):''}</li>`).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
+function reviewedStep(step){
+ const workflow=step.workflow||step.module,params=step.parameters;
+ const title=[moduleName(workflow),params?.marker_type,step.inputs?.sample].filter(Boolean).map(esc).join(' · ');
+ const filters=params?.scientific_settings;
+ if(!['cpi','fetal-sex'].includes(workflow)||!filters||!Object.hasOwn(filters,'min_fetal_reads')||
+    !Object.hasOwn(filters,'min_fetal_percent'))return `<li>${title}</li>`;
+ // Show the verified plan, including the fallback when both fields were left blank.
+ const filter=(key,suffix='')=>{
+  const value=filters[key];
+  const shown=value==null?t('disabled'):String(value).replace('.',L.language==='it'?',':'.')+suffix;
+  return esc(L.field(key)+' · '+shown);
+ };
+ return `<li>${title}<br>${filter('min_fetal_reads')} / ${filter('min_fetal_percent','%')}</li>`;
+}
+function renderReview(){const d=state.draft,processed=state.preview?.samples,labels=processed?[...new Set(processed.map(sample=>sample.biological_id||sample.id||sample.sample_id))]:draftSampleNames(),branches=state.preview?.analyses_by_marker||d.branches;return `<h2>${t('review')}</h2>${markerPanels.review()}${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${familyReview()}${callingReviewChoice()}${d.review_after_calling&&canPauseCalling()?'':reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p>${state.preview?.results_dir?`<p class="path">${esc(state.preview.results_dir)}</p>`:''}</div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(reviewedStep).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
 function analysisBusy(){return Boolean(startingDraft)||state.jobs.some(job=>!terminal(job))}
 function updateBusy(){return ['downloading','preparing_install','handoff_started','revealing'].includes(state.update?.status)}
 function renderNew(){
@@ -2153,7 +2167,9 @@ async function persistProfile(name,remove=false){
   delete profiles[name];
   if(defaultProfile===name)defaultProfile='';
  }else{
-  const snapshot=clone({scientific_settings:draftSettings(),execution:state.draft.execution});
+  // Profiles include every module. Validate all edits instead of silently
+  // replacing a disabled module's thresholds with the previous values.
+  const snapshot=clone({scientific_settings:state.draft.scientific_settings,execution:state.draft.execution});
   delete snapshot.execution.performance_diagnostics;
   profiles={...profiles,[name]:snapshot};
  }

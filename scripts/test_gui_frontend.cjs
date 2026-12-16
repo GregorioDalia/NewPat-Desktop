@@ -1087,6 +1087,17 @@ async function checkResultReads(app) {
           'The DNP threshold can be reset independently '+context);
     await app.action('step',{index:3});
     const expected=[...new Set([a,x,y])].join(' / ');
+    const previousPreview=app.state.preview;
+    app.state.preview={steps:[
+     {workflow:'fetal-sex',parameters:{scientific_settings:{min_fetal_reads:null,min_fetal_percent:2.5}}},
+     {workflow:'cpi',parameters:{scientific_settings:{min_fetal_reads:2,min_fetal_percent:null}}}
+    ]};
+    const filterReview=app.renderNew();
+    const readLabel=env.NewPatI18n.field('min_fetal_reads'),percentLabel=env.NewPatI18n.field('min_fetal_percent');
+    const off=env.NewPatI18n.t('disabled');
+    check(filterReview.includes(readLabel+' · '+off+' / '+percentLabel+' · '+(language==='it'?'2,5%':'2.5%'))&&
+          filterReview.includes(readLabel+' · 2 / '+percentLabel+' · '+off),'Verified plan exposes each active fetal filter '+context);
+    app.state.preview=previousPreview;
     const countsOnly=language==='it'?'senza classificazione del sesso fetale':'without classifying fetal sex';
     check(!app.renderNew().includes(countsOnly),'Review describes the available result '+context);
     check(app.renderNew().split('<dt>'+label+'</dt><dd>'+expected+'</dd>').length===3,
@@ -1861,11 +1872,17 @@ async function checkResultReads(app) {
  const profileName='Profilo <A>';
  app.state.preferences.runs_dir='/unsaved';
  app.state.draft.samples=[{id:'P',kind:'bam',path:'/private/P.bam'}];
+ chooseSex(true);
+ setFetalValue('a_threshold','0.65');setFetalValue('min_autosomal_sites','37');
+ chooseSex(false);
+ check(!app.submittedDraft().scientific_settings['fetal-sex'],'A disabled module stays out of the analysis');
  app.state.draft.scientific_settings['snp-call'].max_depth=117;
  app.state.draft.execution.performance_diagnostics=true;
  await app.action('new-profile',{});element('profile-name').value=profileName;
  await app.action('save-profile',{});
  let profile=app.state.baseline.parameter_profiles[profileName];
+ check(profile.scientific_settings['fetal-sex'].a_threshold===0.65&&profile.scientific_settings['fetal-sex'].min_autosomal_sites===37,
+       'Disabling fetal sex keeps both edited thresholds and filters in the saved profile');
  check(profile.scientific_settings['snp-call'].max_depth===117&&!('performance_diagnostics' in profile.execution)&&!JSON.stringify(profile).includes('/private'),'Profile saves only scientific and execution settings');
  check(app.state.preferences.runs_dir==='/unsaved'&&app.state.baseline.runs_dir!=='/unsaved','Saving a profile preserves unrelated unsaved preferences without persisting them');
  app.state.draft.scientific_settings['snp-call'].max_depth=200;

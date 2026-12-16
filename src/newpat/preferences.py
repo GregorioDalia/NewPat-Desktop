@@ -20,7 +20,8 @@ from typing import Any, Callable, Mapping
 
 from newpat.environment import setting
 from newpat.errors import ValidationError
-from newpat.scientific_options import effective_config, normalize_config
+from newpat.scientific_options import WORKFLOWS, normalize_config
+from newpat_scientific.settings import defaults
 from newpat.distribution import WINDOWS_DIRECTORY, UNIX_DIRECTORY
 from newpat.experiments.options import ExecutionOptions
 from newpat.paths import ProjectLayout
@@ -179,11 +180,9 @@ def _parameter_profiles(profiles: Any) -> dict[str, dict]:
         execution = _execution_options(profile["execution"]).as_dict()
         del execution["performance_diagnostics"]
         overrides = normalize_config(profile["scientific_settings"])
-        scientific = effective_config(overrides)
-        # A profile stores editable filters. Resolve the two-read fallback at
-        # execution time so that setting only a percentage remains possible.
-        if overrides.get("cpi", {}).get("min_fetal_reads") is None:
-            scientific["cpi"]["min_fetal_reads"] = None
+        # Profiles keep editable values for every module. The two-read fallback
+        # for CPI and fetal sex belongs to the validated plan, not the editor.
+        scientific = {module: {**defaults(module), **overrides.get(module, {})} for module in WORKFLOWS}
         normalized[name] = {
             "scientific_settings": scientific,
             "execution": execution,
