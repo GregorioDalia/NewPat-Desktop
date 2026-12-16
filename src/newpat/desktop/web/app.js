@@ -1474,11 +1474,13 @@ function genotypeCell(value,expanded){
  return `<span class="locus-genotype" title="${esc(label)}">${esc(value)}</span>${expanded?' '+esc(label):''}`;
 }
 function resultCell(value,column,expanded=false){
+ // Identifiers can spell a missing-value token, a boolean or a number.
+ if(value!=null&&value!==''&&/^(Cutoff|Pair|Trio|individuo|id|sample_id|family_id)$/i.test(column.key))return esc(value);
  if(value==='NA'&&column.values?.NA)return esc(column.values.NA);
  if(absent(value))return `<span class="muted">${t('notAvailable')}</span>`;
  const key=column.key;
  if((key==='GT'||key.startsWith('GT_'))&&Object.hasOwn(genotypeLabels,value))return genotypeCell(value,expanded);
- if(/^(chr|chrom|chromosome|pos|pos1|pos2|start|end|id|sample_id|family_id)$/i.test(key))return esc(value);
+ if(/^(chr|chrom|chromosome|pos|pos1|pos2|start|end)$/i.test(key))return esc(value);
  if(column.values&&Object.hasOwn(column.values,value)&&column.values[value])return esc(column.values[value]);
  if(value==='TRUE'||value==='FALSE')return t(value==='TRUE'?'yes':'no');
  if(key==='Analysis')return esc(choiceLabel(value));

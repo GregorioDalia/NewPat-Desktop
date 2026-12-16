@@ -2008,6 +2008,13 @@ async function checkResultReads(app) {
  check(Object.values(env.NewPatI18n.strings).every(pair=>pair.every(value=>!value.includes('NIPAT'))),'All UI translations use the new product name');
  app.state.run={...run,version:'0.8.99'};app.state.runTab='provenance';check(app.renderRun().includes('Application version</dt><dd>0.8.99'),'Historical provenance keeps its recorded version without assigning a new historical brand');
  // Interactive scientific curves use original rows, offline, with mouse and keyboard details.
+ for(const name of ['001','1','NA','NaN','TRUE','FALSE','M:F']){
+  check(app.resultCell(name,{key:'Cutoff'})===name,'Panel identifiers preserve literal text: '+name);
+ }
+ const closeTicks=app.curveChart({...prenatal,rows:[{Iteration:'1',log_CPI:'4.0002'},{Iteration:'2',log_CPI:'4.0004'}]});
+ const labels=[...closeTicks.matchAll(/<text x="75" [^>]+text-anchor="end"[^>]*>([^<]+)<\/text>/g)].slice(0,5).map(match=>match[1]);
+ check(labels.length===5&&new Set(labels).size===5&&labels.every(v=>Number(v)>4&&Number(v)<4.001),
+       'Distinct log ticks on a narrow-range separate curve');
  const prenatalMarkup=app.curveChart(prenatal);
  const annotated={...prenatal,file:{...prenatal.file,median_fetal_reads:3}};
  const withMedian=app.curveChart(annotated,'combined');

@@ -20,7 +20,7 @@ window.NewPatResultCurves = function createResultCurves({
   function curvePointDetails(table, row, {xkey, xlabel}) {
     const threshold = esc(row[xkey]);
     const details = table.columns.filter(({key}) => key !== xkey).map(({key, label}) => {
-      const value = absent(row[key]) ? `${esc(row[key] ?? '—')} · ${t('notAvailable')}` : esc(row[key]);
+      const value = key !== 'Cutoff' && absent(row[key]) ? `${esc(row[key] ?? '—')} · ${t('notAvailable')}` : esc(row[key]);
       return `<div><dt>${esc(label || key)}</dt><dd data-curve-value="${esc(key)}">${value}</dd></div>`;
     });
     return `<b>${esc(xlabel)}: ${threshold}</b><dl>${details.join('')}</dl>`;
@@ -190,9 +190,22 @@ window.NewPatResultCurves = function createResultCurves({
       const value = ymin + (ymax - ymin) * f;
       return counts ? Math.round(value) : value;
     }));
-    const grid = [...gridValues].map(value =>
+    const values = [...gridValues];
+    let precision = counts ? 0 : 2;
+    let labels = values.map(value => format(value, precision));
+    // Keep distinct ticks legible even when a separate view spans only a
+    // small fraction of a log unit. Integer site counts keep their own scale.
+    while (!counts && new Set(labels).size < values.length && precision < 12) {
+      precision++;
+      labels = values.map(value => format(value, precision));
+    }
+    if (new Set(labels).size < values.length) {
+      const decimal = format(1.5, 1).includes(',') ? ',' : '.';
+      labels = values.map(value => String(value).replace('.', decimal));
+    }
+    const grid = values.map((value, i) =>
       `<line class="chart-grid" x1="${left}" x2="${W-right}" y1="${Y(value)}" y2="${Y(value)}"/>` +
-      `<text x="${left-10}" y="${Y(value)+4}" text-anchor="end">${format(value, counts ? 0 : 2)}</text>`
+      `<text x="${left-10}" y="${Y(value)+4}" text-anchor="end"${labels[i].length > 9 ? ' textLength="70" lengthAdjust="spacingAndGlyphs"' : ''}>${esc(labels[i])}</text>`
     ).join('');
     const rightTicks = combined ? [...new Set(fractions.map(f => Math.round(combined.high * f)))].map(value =>
       `<text class="curve-right-tick" x="${W-right+10}" y="${Y(value)+4}" ` +

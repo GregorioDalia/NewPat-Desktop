@@ -996,3 +996,28 @@ def test_archived_summary_digest_covers_undisplayed_rows_and_exact_csv_bytes(tmp
     with path.open("ab") as stream:
         stream.write(b"last\t0.3\t2\r\n")
     assert report_cases(store, "example") == []
+
+
+@pytest.mark.parametrize("language", ["en", "it"])
+def test_cpi_portable_panel_names_distinguish_private_and_unprintable_labels(tmp_path, language):
+    names = [r"Nord\Test", r"Sud\Test", "A:X/Y", "B:X/Y", "研究一", "研究二",
+             "Very long panel identifier " * 2 + "A", "Very long panel identifier " * 2 + "B"]
+    run = make_run(tmp_path, "cpi")
+    table(run / "output/Summary_FetalFraction_CPI.csv",
+          ["Pair", "Cutoff", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
+          [["family", panel, index, 5, 3] for index, panel in enumerate(names)])
+    validation(run, "cpi", {"cpi-pairs": [{"pair": "M:F", "native_pair": "family",
+                                            "mother": {"sample": "M"}, "father": {"sample": "F"}}]})
+    store = ResultsStore(tmp_path, language=language)
+    cases = report_cases(store, "example")
+    selections = set()
+    for number, case in enumerate(cases, 1):
+        report = build_report(store, "example", case["id"], detailed=True)
+        text = report["selection"]
+        ref = f"[{'row' if language == 'en' else 'riga'} {number}]"
+        assert ref in text and ref in case["label"] and ref in report["archive_entry"]
+        assert not any(part in json.dumps(report) for part in ("Nord", "Sud", "A:X", "B:X"))
+        if number in (5, 6):
+            assert "U+7814 U+7A76" in text
+        selections.add(text[:41])
+    assert len(selections) == len(names)

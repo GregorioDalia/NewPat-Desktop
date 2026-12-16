@@ -110,12 +110,31 @@ def _pair(label, value):
     return {"label": label, "value": str(value)}
 
 
+def _panel_label(entry, language):
+    """Distinguish redacted, unprintable and abbreviated panel identifiers."""
+    original = entry["cutoff"]
+    public = _public_label(original)
+    # Use the portable Latin subset of the bundled fonts. Keep commonly used
+    # Greek and Cyrillic letters, and spell out other glyphs as code points.
+    def printable(c):
+        return c.isprintable() and (ord(c) <= 0x17F or "Α" <= c <= "ω" or "А" <= c <= "я"
+                                    or c in "–—‘’“”…−")
+
+    label = "".join(c if printable(c) else f"U+{ord(c):04X} " for c in public).rstrip()
+    # The short PDF truncates the entire selection to 42 characters. Put the
+    # same source row as in the result selector first, before any truncation.
+    if label != original or len(label) > 33:
+        row = _text(language, "riga", "row")
+        return f"[{row} {entry['row_number'] + 1}] {label}".rstrip()
+    return label
+
+
 def _archive_entry(entry, language):
     # The Results view names an entry independently of the report's case selector.
     label = entry.get("label") or entry.get("sample_label") or entry.get("family_id") or _text(language, "Riepilogo", "Overview")
     parts = [_public_label(label)]
-    if cutoff := entry.get("cutoff"):
-        parts.append(_public_label(cutoff))
+    if entry.get("cutoff"):
+        parts.append(_panel_label(entry, language))
     return " · ".join(parts)
 
 
@@ -287,7 +306,7 @@ def _cases(store, run_id, *, notes=None, snapshot=None):
             selection = []
             # Named panels are identifiers. Missing-value sentinels apply only to measurements.
             if entry.get("cutoff"):
-                selection.append(_text(lang, "Pannello", "Panel") + " " + _public_label(entry["cutoff"]))
+                selection.append(_text(lang, "Pannello", "Panel") + " " + _panel_label(entry, lang))
             step_id = source.get("step_id") or entry.get("step_id")
             identity = [run_id, group["module"], marker, step_id, source["id"], entry.get("row_number"),
                         family, entry.get("sample_id"), subject, row, summary.get("guide_band"),
