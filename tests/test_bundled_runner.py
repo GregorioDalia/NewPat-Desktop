@@ -1,12 +1,13 @@
 """Execution boundaries for image-owned scientific workflows."""
 
 import io
+import hashlib
 import copy
 import json
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path, PureWindowsPath
 from unittest.mock import MagicMock, patch
 
@@ -218,11 +219,23 @@ class BundledRunnerTests(unittest.TestCase):
 
     def begin(self, name="bundled", workflow="contamination", parameters=None):
         run = self.layout.new_run_dir(workflow, name)
-        context = self.runner.record_run(
-            run, workflow=workflow, inputs=[self.source], parameters=parameters or {},
-            mounts=self.mounts, bundled_workflow=workflow,
-        )
-        return run, context
+        @contextmanager
+        def simulated_engine():
+            with self.runner.record_run(
+                run, workflow=workflow, inputs=[self.source], parameters=parameters or {},
+                mounts=self.mounts, bundled_workflow=workflow,
+            ) as record:
+                yield record
+                if not self.runner.dry_run:
+                    # Negotiation tests simulate a successful engine, including its validated inventory.
+                    path = "output/result.txt"
+                    (run / path).write_bytes(b"fixture")
+                    item = {"path": path, "sha256": hashlib.sha256(b"fixture").hexdigest()}
+                    key = {"snp-call": "snp-tables", "dnp-call": "dnp-tables"}.get(workflow, "tables")
+                    (run / "work/scientific-validation.json").write_text(json.dumps({
+                        "schema_version": 1, "workflow": workflow, "status": "validated", "artifacts": {key: [item]},
+                    }), encoding="utf-8")
+        return run, simulated_engine()
 
     def test_doctor_verifies_the_image_without_host_scientific_sources_or_run(self):
         self.assertFalse((self.project / "scientific").exists())

@@ -8,7 +8,9 @@ from pathlib import Path
 import sqlite3
 
 from newpat.errors import RuntimeExecutionError
-from newpat.experiments.tracking import WORKFLOW_STEPS, completed_workflow_digest, run_owned_path
+from newpat.experiments.tracking import (
+    WORKFLOW_STEPS, completed_standalone_digest, completed_workflow_digest, run_owned_path,
+)
 
 
 def receipt_database(data_dir: Path) -> Path:
@@ -36,9 +38,10 @@ def _digest(run: Path, relative: str) -> str:
 
 
 def record_receipt(db: Path, run: Path, metadata: dict) -> None:
-    if metadata["workflow"] in WORKFLOW_STEPS and metadata.get("status") == "succeeded":
+    if metadata.get("status") == "succeeded":
+        verify = completed_workflow_digest if metadata["workflow"] in WORKFLOW_STEPS else completed_standalone_digest
         try:
-            digest = completed_workflow_digest(run, metadata)
+            digest = verify(run, metadata)
         except (OSError, ValueError) as exc:
             raise RuntimeExecutionError(
                 f"Il motore ha terminato il calcolo, ma l’esito finale non è verificabile: {exc}",

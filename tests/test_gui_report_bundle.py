@@ -2,6 +2,7 @@
 import base64
 import http.client
 import io
+import hashlib
 import json
 from pathlib import Path
 from unittest.mock import Mock
@@ -142,7 +143,10 @@ def test_sealed_detail_change_after_case_selection_blocks_export(tmp_path, monke
 
 
 @pytest.mark.parametrize("sealed", [False, True])
-def test_site_digest_requirement_follows_the_archive_receipt(tmp_path, sealed):
+def test_site_digest_requirement_follows_the_archive_receipt(tmp_path, sealed, monkeypatch):
+    # Recreate an old receipt produced before missing per-file digests were rejected at completion.
+    monkeypatch.setattr("newpat.experiments.result_receipts.completed_standalone_digest",
+                        lambda run, _: hashlib.sha256((run / "work/scientific-validation.json").read_bytes()).hexdigest())
     store, case_id, _ = contamination_archive(tmp_path, sealed=sealed, record_site_digest=False)
     if sealed:
         with pytest.raises(ValidationError, match="verified digest"):

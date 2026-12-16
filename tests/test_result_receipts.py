@@ -146,3 +146,76 @@ def test_caller_counts_respect_existing_archive_digest_on_every_view(tmp_path):
     assert report_case_options(store, "example")["cases"]
     table(run / source, ["chr", "pos", "GT", "total_count"], [["chr1", "10", "1/1", "7"]])
     assert not report_case_options(store, "example")["cases"]
+
+
+@pytest.mark.parametrize("damage", ["missing", "truncated", "permission", "failed", "workflow", "schema",
+                                    "empty", "no_table", "missing_output", "changed_output", "linked_path",
+                                    "bad_digest", "nested", "control", "no_database"])
+def test_standalone_inventory_checked_before_success_and_sealed_from_one_read(tmp_path, damage, monkeypatch):
+    from newpat.errors import RuntimeExecutionError
+    from newpat.experiments.result_receipts import check_receipt
+
+    run = make_run(tmp_path / "runs", "snp-call", marker="SNP")
+    source = "output/SNPcall_output.txt"
+    table(run / source, ["chr", "pos", "GT", "total_count"], [["chr1", "10", "0/0", "7"]])
+    entry = artifact(run, source)
+    artifacts = {"snp-tables": [entry], "snp-summary": {"table": entry.copy()}}
+    document = {"schema_version": 1, "workflow": "snp-call", "status": "validated", "artifacts": artifacts}
+    inventory = run / "work/scientific-validation.json"
+    if damage == "failed":
+        document["status"] = "failed"
+    elif damage == "workflow":
+        document["workflow"] = "dnp-call"
+    elif damage == "schema":
+        document["schema_version"] = True
+    elif damage == "empty":
+        artifacts.clear()
+    elif damage == "no_table":
+        del artifacts["snp-tables"]
+    elif damage == "missing_output":
+        (run / source).unlink()
+    elif damage == "changed_output":
+        (run / source).write_bytes(b"changed")
+    elif damage == "linked_path":
+        entry["path"] = "output/../output/SNPcall_output.txt"
+    elif damage == "bad_digest":
+        del entry["sha256"]
+    elif damage == "nested":
+        artifacts["snp-summary"]["table"]["sha256"] = "0" * 64
+    elif damage == "no_database":
+        receipt_database(tmp_path).parent.write_bytes(b"block")
+    write_json(inventory, document)
+    if damage == "truncated":
+        inventory.write_bytes(b"{")
+    elif damage == "missing":
+        inventory.unlink()
+
+    metadata = json.loads((run / "run.json").read_bytes())
+    metadata.update(run_id="standalone")
+    runner = DockerComposeRunner(SimpleNamespace(data_dir=tmp_path), transport=DockerTransport())
+    runner._bundled_workflow = "snp-call"
+    record = SimpleNamespace(run_dir=run, data=metadata)
+    reads = []
+    original = Path.open
+
+    def observe(path, *args, **kwargs):
+        if path == inventory:
+            if damage == "permission":
+                raise PermissionError("offline")
+            reads.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observe)
+    db = receipt_database(tmp_path)
+    if damage in ("control", "no_database"):
+        runner._finalize_status(record, "succeeded")
+        assert metadata["status"] == "succeeded" and reads == [inventory]
+        assert check_receipt(db, run, metadata) == (True, None if damage == "control" else "receipt")
+    else:
+        with pytest.raises(RuntimeExecutionError) as failure:
+            runner._finalize_status(record, "succeeded")
+        assert failure.value.code == "unverified"
+        metadata["error"] = {"code": failure.value.code}
+        runner._finalize_status(record, "failed")
+        assert metadata["status"] == "failed"
+        assert check_receipt(db, run, metadata) == (True, "receipt")

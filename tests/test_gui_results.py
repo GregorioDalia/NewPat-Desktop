@@ -129,7 +129,7 @@ def test_archived_dnp_phase_override_uses_assigned_workers_and_recorded_limit(ar
 
 def validation(run, module, artifacts, warnings=None):
     write_json(run / "work/scientific-validation.json", {"schema_version": 1, "workflow": module,
-               "status": "passed", "artifacts": artifacts, "quality_warnings": warnings or []})
+               "status": "validated", "artifacts": artifacts, "quality_warnings": warnings or []})
 
 
 def artifact(run, relative, **kw):

@@ -279,6 +279,52 @@ def read_workflow_state(run_dir: Path, workflow: str, metadata: dict | None = No
     return _workflow_snapshot(run_dir, metadata)[0]
 
 
+def _verify_artifacts(run_dir: Path, value, depth: int = 0) -> bool:
+    """Check all declared files, including nested outputs, against their recorded digests."""
+    if depth > 32:
+        raise ValueError("Struttura dell’inventario troppo complessa")
+    found_output = False
+    if isinstance(value, dict):
+        if "path" in value or "sha256" in value:
+            relative = value.get("path")
+            if (not isinstance(relative, str) or not relative.startswith(("output/", "work/"))
+                    or "\\" in relative or ".." in relative.split("/") or ":" in relative):
+                raise ValueError("Percorso di risultato non valido")
+            path = run_owned_path(run_dir, relative)
+            if not path.is_file():
+                raise ValueError(f"Risultato non disponibile: {relative}")
+            with path.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != value.get("sha256"):
+                    raise ValueError(f"Impronta del risultato non coerente: {relative}")
+            found_output = relative.startswith("output/")
+        children = value.values()
+    elif isinstance(value, list):
+        children = value
+    else:
+        return False
+    for child in children:
+        if _verify_artifacts(run_dir, child, depth + 1):
+            found_output = True
+    return found_output
+
+
+def completed_standalone_digest(run_dir: Path, metadata: dict) -> str:
+    """Seal the bytes we validated, never a second read of a replaceable inventory."""
+    validation, content = _metadata_snapshot(run_dir, "work/scientific-validation.json", MAX_RUN_METADATA_BYTES)
+    artifacts = validation.get("artifacts")
+    workflow = metadata["workflow"]
+    if (validation.get("workflow") != workflow or validation.get("status") != "validated"
+            or not isinstance(artifacts, dict) or not _verify_artifacts(run_dir, artifacts)):
+        raise ValueError("Inventario finale dei risultati non valido o incompleto")
+    if workflow in ("snp-call", "dnp-call"):
+        tables = artifacts.get("snp-tables" if workflow == "snp-call" else "dnp-tables")
+        if (not isinstance(tables, list) or not tables or (workflow == "snp-call" and len(tables) != 1)
+                or any(not isinstance(table, dict) or not table.get("path", "").startswith("output/")
+                       for table in tables)):
+            raise ValueError("Tabelle di risultato mancanti o non coerenti con il modulo")
+    return hashlib.sha256(content).hexdigest()
+
+
 def completed_workflow_digest(run_dir: Path, metadata: dict) -> str:
     """Only seal the exact bytes that passed the plan and terminal-state checks."""
     state, content = _workflow_snapshot(run_dir, metadata)
