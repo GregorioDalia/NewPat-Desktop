@@ -69,7 +69,7 @@ class DesktopAdmissionTests(unittest.TestCase):
         old, current = [DesktopAdmission(WslDockerTransport(name).metadata, name, home=self.home)
                         for name in ("OldDistro", "NewDistro")]
         with old.registration():
-            self.admit(old)
+            old.try_admit(self.cpus, self.memory, self.options, None, daemon_id="alpha")
             old.unconfirmed_cleanup = True
         runner = CoordinatedComposeRunner(Mock(), transport=WslDockerTransport("NewDistro"))
         with (current.registration(), patch.object(runner, "_environment", return_value={}),
@@ -98,6 +98,7 @@ class DesktopAdmissionTests(unittest.TestCase):
             with self.subTest(contents=contents), ExitStack() as stack:
                 current, _ = self.register(stack, 0)
                 bad = current.directory / "old.json"
+                bad.with_suffix(".daemon").write_text('"alpha"')
                 bad.write_bytes(contents)
                 clock = stack.enter_context(patch("newpat.desktop.admission.time", wraps=time))
                 probe = Mock(side_effect=[False, True, True])
@@ -115,6 +116,7 @@ class DesktopAdmissionTests(unittest.TestCase):
         with ExitStack() as stack:
             current, _ = self.register(stack, 0)
             old, lease = self.register(stack, 1)
+            old.try_admit(4, 4096, self.options, None, daemon_id="alpha")
             old.path.write_bytes(b"{")
             probe = Mock(return_value=True)
             with self.assertRaises(RuntimeExecutionError):
@@ -127,7 +129,7 @@ class DesktopAdmissionTests(unittest.TestCase):
             clock.monotonic.return_value = 1
             self.assertIsNone(current.try_admit(self.cpus, self.memory, self.options, probe))
 
-            def replace(_):
+            def replace(_, *, daemon_id):
                 old.path.write_bytes(b'{"new":1}')
                 return True
 
@@ -192,14 +194,14 @@ class DesktopAdmissionTests(unittest.TestCase):
     def test_slow_idle_observations_still_require_a_quiet_interval_before_reclamation(self):
         with ExitStack() as stack:
             old, lease = self.register(stack, 0)
-            self.admit(old)
+            old.try_admit(self.cpus, self.memory, self.options, None, daemon_id="alpha")
             old.unconfirmed_cleanup = True
             lease.close()
             current, _ = self.register(stack, 1)
             clock = stack.enter_context(patch("newpat.desktop.admission.time", wraps=time))
             clock.monotonic.return_value = 1.0
 
-            def idle(_job_id):
+            def idle(_job_id, *, daemon_id):
                 clock.monotonic.return_value += 2.1
                 return True
 
@@ -215,7 +217,7 @@ class DesktopAdmissionTests(unittest.TestCase):
     def test_failed_probe_invalidates_an_earlier_idle_observation(self):
         with ExitStack() as stack:
             old, lease = self.register(stack, 0)
-            self.admit(old)
+            old.try_admit(self.cpus, self.memory, self.options, None, daemon_id="alpha")
             old.unconfirmed_cleanup = True
             lease.close()
             current, _ = self.register(stack, 1)

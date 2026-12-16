@@ -1,9 +1,10 @@
 """Both sides of the update vs analysis race, without network or installers."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 from threading import Event
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from newpat.desktop.admission import DesktopAdmission
 from newpat.desktop.jobs import JobManager
@@ -39,7 +40,7 @@ class UpdateExclusionTests(GuiRuntimeFixture):
     def orphan(self, runtime=None):
         ticket = DesktopAdmission(runtime or {"backend": "native"}, "previous")
         with ticket.registration():
-            self.assertIsNotNone(ticket.try_admit(4, 4096, ExecutionOptions(cpus=1), None))
+            self.assertIsNotNone(ticket.try_admit(4, 4096, ExecutionOptions(cpus=1), None, daemon_id="alpha"))
             ticket.unconfirmed_cleanup = True
         return ticket
 
@@ -57,7 +58,7 @@ class UpdateExclusionTests(GuiRuntimeFixture):
             inspect.side_effect = OSError("runtime offline")
             self.rejected("update_runtime_busy", "updates.reveal", offer_id="a")
             clock.sleep.assert_not_called()
-            inspect.side_effect = [Mock(stdout=b""), Mock(stdout=b"container")]
+            inspect.side_effect = [Mock(stdout=b""), Mock(stdout=b"alpha"), Mock(stdout=b"container")]
             self.rejected("update_runtime_busy", "updates.install", offer_id="a", confirmed=True)
             self.assertEqual(ticket.path.read_bytes(), original)
             self.package.assert_not_called()
@@ -69,14 +70,15 @@ class UpdateExclusionTests(GuiRuntimeFixture):
                     self.fail("An analysis entered between runtime observations")
                 with self.assertRaises(ResourceLockBusy), DesktopAdmission({"backend": "native"}, "new").registration():
                     self.fail("A new reservation entered while checking the previous one")
-                return Mock(stdout=b"")
+                return Mock(stdout=b"alpha" if "info" in args[0] else b"")
 
             inspect.reset_mock()
             inspect.side_effect = idle
             self.launch.return_value = True
             self.assertTrue(self.gui.updates_install("a", confirmed=True)["close_required"])
-            self.assertEqual(inspect.call_count, 2)
+            self.assertEqual(inspect.call_count, 4)
             self.assertFalse(ticket.path.exists())
+            self.assertFalse(ticket.path.with_suffix(".daemon").exists())
             self.launch.assert_called_once()
 
     def test_repointed_native_context_does_not_retire_a_running_reservation(self):
@@ -99,6 +101,95 @@ class UpdateExclusionTests(GuiRuntimeFixture):
             self.assertTrue(self.gui.updates_install("a", confirmed=True)["close_required"])
             self.assertFalse(ticket.path.exists())
             self.launch.assert_called_once()
+
+    def test_damaged_native_grant_never_uses_another_daemons_empty_listing(self):
+        for fault in ("missing-field", "legacy", "truncated", "deleted", "preparing"):
+            with self.subTest(fault=fault), patch("newpat.desktop.admission.subprocess.run") as inspect, \
+                    patch("newpat.desktop.admission.time.sleep"):
+                ticket = self.orphan()
+                backup = ticket.path.with_suffix(".daemon")
+                self.assertEqual(json.loads(backup.read_bytes()), "alpha")
+                if fault == "deleted":
+                    ticket.path.unlink()
+                elif fault == "truncated":
+                    ticket.path.write_bytes(b"{")
+                elif fault == "preparing":
+                    ticket.path.write_bytes(b'{"state":"preparing"}')
+                else:
+                    data = json.loads(ticket.path.read_bytes())
+                    del data["participants"]
+                    ticket.path.write_text(json.dumps(data))
+                    if fault == "legacy":
+                        backup.unlink()
+                empty, alpha, beta = Mock(stdout=b""), Mock(stdout=b"alpha"), Mock(stdout=b"beta")
+                inspect.side_effect = [empty, beta]
+                self.rejected("update_runtime_busy", "updates.install", offer_id="a", confirmed=True)
+                self.assertEqual(inspect.call_args.args[0], ["docker", "info", "--format", "{{.ID}}"])
+                self.launch.assert_not_called()
+                self.assertEqual(ticket.path.exists(), fault != "deleted")
+                self.assertEqual(backup.exists(), fault != "legacy")
+                inspect.side_effect = [empty, alpha, empty, alpha]
+                with update_session():
+                    self.assertFalse(ticket.path.exists())
+                    self.assertFalse(backup.exists())
+                    with self.assertRaises(ResourceLockBusy), ticket.registration():
+                        self.fail("A new client entered during the update")
+
+    def test_missing_conflicting_or_changed_identity_blocks_reclamation(self):
+        ticket = self.orphan()
+        backup = ticket.path.with_suffix(".daemon")
+        with patch("newpat.desktop.admission._project_idle", return_value=True) as idle, \
+                patch("newpat.desktop.admission.time.sleep") as delay:
+            delay.side_effect = lambda _: backup.write_text('"beta"')
+            self.rejected("update_runtime_busy", "updates.install", offer_id="a", confirmed=True)
+            idle.assert_called_with(ANY, "previous", daemon_id="alpha")
+            self.assertTrue(ticket.path.is_file())
+            idle.reset_mock()
+            self.rejected("update_runtime_busy", "updates.install", offer_id="a", confirmed=True)
+            ticket.path.write_bytes(b"{")
+            backup.unlink()
+            self.rejected("update_runtime_busy", "updates.install", offer_id="a", confirmed=True)
+            idle.assert_not_called()
+            self.assertEqual(ticket.path.read_bytes(), b"{")
+
+    def test_different_daemons_can_be_reconciled_one_at_a_time_before_update(self):
+        first = self.orphan()
+        with patch.dict(os.environ, DOCKER_CONTEXT="lab"):
+            second = DesktopAdmission({"backend": "native"}, "second")
+            with second.registration():
+                for _ in range(2):
+                    grant = second.try_admit(4, 4096, ExecutionOptions(), lambda *_a, **_kw: False, daemon_id="beta")
+                self.assertIsNotNone(grant)
+                second.unconfirmed_cleanup = True
+        # The second daemon also has a granted ticket after the first client exited.
+        with patch("newpat.desktop.admission._project_idle") as idle, patch("newpat.desktop.admission.time.sleep"):
+            idle.side_effect = lambda *args, daemon_id: daemon_id == active
+            active = "alpha"
+            with self.assertRaises(ResourceLockBusy), update_session():
+                self.fail("An unverified second daemon must veto the update")
+            self.assertFalse(first.path.exists())
+            self.assertTrue(second.path.exists())
+            active = "beta"
+            with update_session():
+                self.assertFalse(second.path.exists())
+
+    def test_waiter_preserves_the_damaged_grant_until_the_original_engine_is_idle(self):
+        ticket = self.orphan()
+        ticket.path.write_bytes(b"{")
+        waiting = DesktopAdmission({"backend": "native"}, "waiting")
+        with waiting.registration(), patch("newpat.desktop.admission.time") as clock:
+            clock.monotonic_ns.return_value = 1
+            observes = Mock(side_effect=[False, True, True])
+            for instant in (1, 4, 7):
+                clock.monotonic.return_value = instant
+                self.assertIsNone(waiting.try_admit(4, 4096, ExecutionOptions(), observes, daemon_id="alpha"))
+                observes.assert_called_with("previous", daemon_id="alpha")
+                self.assertEqual(ticket.path.exists(), instant < 7)
+                self.rejected("update_runtime_busy", "updates.install", offer_id="a", confirmed=True)
+            self.assertEqual(waiting.try_admit(4, 4096, ExecutionOptions(), observes, daemon_id="alpha").cpus, 4)
+        self.launch.assert_not_called()
+        with update_session():
+            pass
 
     def test_changed_reservation_cannot_be_removed_or_authorize_an_update(self):
         ticket = self.orphan()

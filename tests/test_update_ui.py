@@ -70,12 +70,16 @@ class UpdateUITests(unittest.TestCase):
         with patch("newpat.desktop.admission._project_idle", return_value=False) as idle:
             self.assertFalse(self.invoke(["1"]))
             self.client.download.assert_not_called()
-            idle.assert_called_once_with(ANY, "old")
+            idle.assert_not_called()  # An unidentified daemon cannot prove absence.
+            ticket.write_bytes(b'{"state":"running","docker_daemon_id":"alpha"}')
+            self.assertFalse(self.invoke(["1"]))
+            self.client.download.assert_not_called()
+            idle.assert_called_once_with(ANY, "old", daemon_id="alpha")
             ticket.unlink()
 
             def answers():
                 yield "1"
-                ticket.write_bytes(b'{"state":"running"}')
+                ticket.write_bytes(b'{"state":"running","docker_daemon_id":"alpha"}')
                 yield "1"
 
             ui = Terminal(read=Mock(side_effect=answers()), write=self.messages.append)

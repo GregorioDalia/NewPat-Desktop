@@ -352,7 +352,8 @@ def update_session():
         except (OSError, ValidationError, RuntimeExecutionError) as exc:
             raise ResourceLockBusy(
                 "Impossibile confermare la fine delle analisi precedenti. "
-                "Controllare il motore e riprovare al termine."
+                "Controllare il motore originale e riprovare al termine. "
+                "Se il contesto Docker è cambiato, ripristinarlo prima della verifica."
             ) from exc
         yield
 

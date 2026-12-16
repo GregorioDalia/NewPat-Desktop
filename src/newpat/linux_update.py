@@ -319,7 +319,7 @@ def _native_installation_lease():
                     raise LinuxUpdateError("Percorso di coordinamento delle analisi non valido.")
                 if folder != queue and not (folder.is_dir() and (folder / ".native").is_file()):
                     continue
-                if any(path.suffix == ".json" for path in folder.iterdir()):
+                if any(path.suffix in {".json", ".daemon"} for path in folder.iterdir()):
                     raise LinuxUpdateError("Analisi da verificare. Riaprire NewPat e ripetere l'aggiornamento.")
         except FileNotFoundError:
             pass  # The user has never submitted an analysis.

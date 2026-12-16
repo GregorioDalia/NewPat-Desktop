@@ -1449,7 +1449,7 @@ from newpat.experiments.options import ExecutionOptions
 from newpat.desktop.admission import DesktopAdmission
 ticket = DesktopAdmission({"backend": "native"}, "orphan", home=Path(sys.argv[2]))
 with ticket.registration():
-    assert ticket.try_admit(4, 3905, ExecutionOptions(), lambda job: True) is not None
+    assert ticket.try_admit(4, 3905, ExecutionOptions(), lambda job: True, daemon_id="alpha") is not None
     print("running", flush=True)
     sys.stdin.readline()
     os._exit(0)
@@ -1481,7 +1481,7 @@ with ticket.registration():
         first, next_job = [DesktopAdmission({"backend": "native"}, name, home=self.root)
                            for name in ("first", "next")]
         with first.registration():
-            first.try_admit(4, 4096, ExecutionOptions(cpus=1, memory_mb=1024), Mock())
+            first.try_admit(4, 4096, ExecutionOptions(cpus=1, memory_mb=1024), Mock(), daemon_id="alpha")
             first.unconfirmed_cleanup = True
         idle = Mock(return_value=True)
         with next_job.registration(), patch("newpat.desktop.admission.time", wraps=time) as clock:

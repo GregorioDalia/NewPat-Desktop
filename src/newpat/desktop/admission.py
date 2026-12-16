@@ -95,10 +95,11 @@ def _allocate(cpus, memory, requested, running, pending, waiting=()):
 @dataclass(frozen=True)
 class _Orphan:
     path: Path
-    contents: bytes
+    contents: bytes | None
     distro: str | None
     damaged: bool
     daemon_id: str | None
+    daemon_backup: bytes | None
 
 
 def _parse_ticket(contents):
@@ -118,6 +119,24 @@ def _parse_ticket(contents):
     except (ValueError, KeyError, RecursionError, ValidationError):
         return None
     return row
+
+
+def _native_ticket_daemon(contents, backup):
+    """Read identity independently of allocation parsing, including older tickets."""
+    try:
+        try:
+            data = json.loads(contents or b"{}")
+        except (ValueError, RecursionError):
+            data = None
+        recorded = data.get("docker_daemon_id") if isinstance(data, dict) else None
+        daemon = json.loads(backup) if backup is not None else recorded
+        if not isinstance(daemon, str) or not daemon.strip() or (recorded is not None and daemon != recorded):
+            raise ValueError
+        return daemon
+    except (ValueError, RecursionError) as exc:
+        raise RuntimeExecutionError(
+            "Identità Docker della prenotazione non verificabile. Ripristinare la registrazione originale "
+            "e controllare il motore prima di riprovare.", code="native_reservation_unverified") from exc
 
 
 class DesktopAdmission:
@@ -147,7 +166,9 @@ class DesktopAdmission:
                     directories.add(folder)
         for folder in directories:
             if folder.exists():
-                yield from (path for path in folder.iterdir() if path.suffix == ".json")
+                # A surviving identity also covers loss of the allocation file.
+                suffixes = {".json", ".daemon"} if self.backend == "native" else {".json"}
+                yield from {path.with_suffix(".json") for path in folder.iterdir() if path.suffix in suffixes}
 
     @staticmethod
     def _write(path, row):
@@ -162,6 +183,8 @@ class DesktopAdmission:
             path.unlink(missing_ok=True)
         if self.wsl_distro:
             path.with_suffix(".wsl").unlink(missing_ok=True)
+        if self.backend == "native":
+            path.with_suffix(".daemon").unlink(missing_ok=True)
         path.with_suffix(".owner").unlink(missing_ok=True)
         path.with_suffix(".tmp").unlink(missing_ok=True)
 
@@ -182,7 +205,7 @@ class DesktopAdmission:
         try:
             with resource_file_lock(owner, exclusive=True):
                 with settings_file_lock(self.guard):
-                    if self.path.exists():
+                    if self.path.exists() or (self.backend == "native" and self.path.with_suffix(".daemon").exists()):
                         raise ValidationError("Identificativo di esperimento già registrato.")
                     if self.backend == "native":
                         self._write(self.directory / ".native", True)
@@ -200,6 +223,8 @@ class DesktopAdmission:
                     with settings_file_lock(self.guard):
                         if not self.unconfirmed_cleanup:
                             self.path.unlink(missing_ok=True)
+                            if self.backend == "native":
+                                self.path.with_suffix(".daemon").unlink(missing_ok=True)
         finally:
             # Owner filenames are unique. Without a registration no other
             # client will ever open this file again.
@@ -232,25 +257,28 @@ class DesktopAdmission:
 
     def _peer_ticket(self, path, orphans, *, require_unowned=False):
         contents = _config_bytes(path)
-        if contents is None:
+        backup = _config_bytes(path.with_suffix(".daemon")) if self.backend == "native" else None
+        if contents is None and backup is None:
             return None
-        row = _parse_ticket(contents)
+        row = _parse_ticket(contents) if contents is not None else None
+        # A durable grant cannot become a harmless preparation merely by
+        # losing its state field, even when the owner process has exited.
+        if backup is not None and row is not None and row["state"] != "running":
+            row = None
         if self._has_owner(path):
             if require_unowned:
                 raise ResourceLockBusy("Prenotazione attiva.")
             if row is None:
                 raise RuntimeExecutionError("Prenotazione attiva non leggibile.", code="admission_failed")
+            if backup is not None:
+                row["docker_daemon_id"] = _native_ticket_daemon(contents, backup)
             return row
         if row is not None and row["state"] != "running":
             self._remove(path)
             return None
         distro = self._orphan_distro(path, contents) if self.wsl_distro else None
-        daemon = None
-        if self.backend == "native" and row is not None and "docker_daemon_id" in row:
-            daemon = row["docker_daemon_id"]
-            if not isinstance(daemon, str) or not daemon.strip():
-                raise RuntimeExecutionError("Identità del motore non verificabile.", code="admission_failed")
-        orphans.append(_Orphan(path, contents, distro, row is None, daemon))
+        daemon = _native_ticket_daemon(contents, backup) if self.backend == "native" else None
+        orphans.append(_Orphan(path, contents, distro, row is None, daemon, backup))
         return row or {"state": "running", "cpus": None, "memory_mib": None}
 
     def _check_orphans(self, paths, recent, runtime_idle):
@@ -277,7 +305,9 @@ class DesktopAdmission:
                         continue
                     if self.wsl_distro and self._orphan_distro(path, ticket.contents) != ticket.distro:
                         continue
-                    self._remove(path, quarantine=ticket.damaged)
+                    if self.backend == "native" and _config_bytes(path.with_suffix(".daemon")) != ticket.daemon_backup:
+                        continue
+                    self._remove(path, quarantine=ticket.damaged and ticket.contents is not None)
                     retired += 1
             else:
                 observed[ticket] = idle
@@ -298,12 +328,15 @@ class DesktopAdmission:
             return
 
         self._check_orphans(orphans, False, runtime_idle)
-        if not all(self._orphan_checks.get(ticket) for ticket in orphans):
+        # Multiple native contexts can leave orphans on separate daemons.
+        # Reclaim the verified subset, while retaining the veto of all others.
+        candidates = [ticket for ticket in orphans if self._orphan_checks.get(ticket)]
+        if not candidates:
             raise ResourceLockBusy("Analisi precedente ancora attiva.")
         time.sleep(_ORPHAN_INTERVAL)
         # A second busy observation, a new owner or a changed/missing
         # ticket must veto this attempt, even if the directory is now empty.
-        if self._check_orphans(orphans, False, runtime_idle) != len(orphans):
+        if self._check_orphans(candidates, False, runtime_idle) != len(orphans):
             raise ResourceLockBusy("Impossibile confermare la fine delle analisi precedenti.")
         with settings_file_lock(self.guard):
             if any(self._ticket_paths()):
@@ -355,6 +388,8 @@ class DesktopAdmission:
                     record["wsl_distro"] = self.wsl_distro
                 elif self.backend == "native" and daemon_id:
                     record["docker_daemon_id"] = daemon_id
+                    # Publish identity first, under the same queue lock.
+                    self._write(self.path.with_suffix(".daemon"), daemon_id)
                 self._write(self.path, record)
                 return allocation
         self._check_orphans(orphans, recent, runtime_idle)
@@ -456,10 +491,11 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         time.sleep(0.3)
 
     def _prepare_runtime(self):
-        super()._prepare_runtime()
+        result = super()._prepare_runtime()
         if (self._transport.backend == "native" and self._record is not None
                 and not self._record.data["runtime"].get("docker_daemon_id", "").strip()):
             raise RuntimeExecutionError("Identità del motore Docker non disponibile.", code="runtime_check_failed")
+        return result
 
     def _check_native_target(self, measured=None):
         if self._transport.backend == "native" and self._record is not None:
