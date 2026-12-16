@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import sys
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.request import Request
@@ -463,6 +464,16 @@ def test_gui_install_confirmation_is_consumed_once(
     assert not install.count()
 
 
+def wait_for_verification(page, entered):
+    # Event.wait would block the Playwright thread that must forward the
+    # intercepted installation request to the local service.
+    deadline = time.monotonic() + 5
+    while not entered.is_set():
+        if time.monotonic() >= deadline:
+            pytest.fail("The local service did not start verifying the update within five seconds")
+        page.wait_for_timeout(20)
+
+
 @pytest.mark.parametrize("channel,version,count", [("stable", "1.1.0", 300)])
 @pytest.mark.parametrize("platform", ["linux-x86_64"])
 @pytest.mark.parametrize("language", ["it", "en"])
@@ -484,7 +495,7 @@ def test_gui_update_blocks_demo_until_launch_refused(page, upgrade_session, monk
     button("install-update").click()
     button("confirm-install-update").click()
     try:
-        assert verifying.wait(5)
+        wait_for_verification(page, verifying)
         button("open-demo").click()
         text = "An update is in progress" if language == "en" else "Aggiornamento in corso"
         page.locator("#experiment-wizard").filter(has_text=text).wait_for()
@@ -655,7 +666,7 @@ def test_gui_install_timeout_before_verification_finishes(
         page.route("**/api", drop_first_status)
     try:
         button("confirm-install-update").click()
-        assert entered.wait(5)
+        wait_for_verification(page, entered)
         with page.expect_response(lambda r: r.request.method == "POST" and
                                   r.request.post_data_json["method"] == "updates.handoff_status") as poll:
             page.evaluate("() => window.dropInstallReply()")
