@@ -368,13 +368,22 @@ def verify_dnp_tables(parameters: dict, artifacts: dict, step_id: str | None, *,
         aliases.add(alias)
 
 
+def _verified_digest(content: bytes, snapshots: dict) -> str:
+    """An early output may change while later files are still being hashed."""
+    for path, before in snapshots.items():
+        if input_stat_snapshot(path.stat()) != before:
+            raise ValueError(f"Risultato modificato durante la verifica: {path.name}")
+    return hashlib.sha256(content).hexdigest()
+
+
 def completed_standalone_digest(run_dir: Path, metadata: dict) -> str:
     """Seal the bytes we validated, never a second read of a replaceable inventory."""
     validation, content = _metadata_snapshot(run_dir, "work/scientific-validation.json", MAX_RUN_METADATA_BYTES)
     artifacts = validation.get("artifacts")
     workflow = metadata["workflow"]
+    snapshots = {}
     if (validation.get("workflow") != workflow or validation.get("status") != "validated"
-            or not isinstance(artifacts, dict) or not _verify_artifacts(run_dir, artifacts)):
+            or not isinstance(artifacts, dict) or not _verify_artifacts(run_dir, artifacts, snapshots=snapshots)):
         raise ValueError("Inventario finale dei risultati non valido o incompleto")
     if workflow == "dnp-call":
         verify_dnp_tables(metadata["parameters"], artifacts, None)
@@ -384,7 +393,7 @@ def completed_standalone_digest(run_dir: Path, metadata: dict) -> str:
                 or any(not isinstance(table, dict) or not table.get("path", "").startswith("output/")
                        for table in tables)):
             raise ValueError("Tabelle di risultato mancanti o non coerenti con il modulo")
-    return hashlib.sha256(content).hexdigest()
+    return _verified_digest(content, snapshots)
 
 
 def _require_step_outputs(step: dict, planned: dict | None, parameters: dict) -> None:
@@ -480,12 +489,7 @@ def completed_workflow_digest(run_dir: Path, metadata: dict) -> str:
         if state.get(section) and not _verify_artifacts(
                 root, state[section], output=section + "/", work=None, snapshots=snapshots):
             raise ValueError(f"Inventario incompleto per {section}")
-    # Recheck cheap change indicators after the last file. The first table
-    # could disappear or be replaced while we hash the remaining outputs.
-    for path, before in snapshots.items():
-        if input_stat_snapshot(path.stat()) != before:
-            raise ValueError(f"Risultato modificato durante la verifica: {path.name}")
-    return hashlib.sha256(content).hexdigest()
+    return _verified_digest(content, snapshots)
 
 
 def _workflow_snapshot(run_dir: Path, metadata: dict) -> tuple[dict, bytes]:

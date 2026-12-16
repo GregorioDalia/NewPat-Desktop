@@ -287,3 +287,52 @@ def test_dnp_identity_bound_before_receipt_and_rechecked_when_reopening(case, st
     with pytest.raises(ValidationError):
         list(store.caller_count_tables(run.name, {record["steps"][0]["id"]},
                                        {r["id"] for r in record["samples"]}))
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+@pytest.mark.parametrize("change", ["delete-file", "replace-file", "truncate-inventory", "during-insert"])
+def test_inventory_and_hashed_outputs_must_remain_stable_until_registration(case, standalone, change, monkeypatch):
+    import sqlite3
+
+    from newpat.errors import RuntimeExecutionError
+    from newpat.experiments.result_receipts import check_receipt
+
+    run, metadata, inventory, state, tables = dnp_inventory(case, standalone)
+    root = run if standalone else inventory.parent
+    first, second = [root / t["path"] for t in tables]
+    db = receipt_database(case.layout.data_dir)
+    digest = hashlib.file_digest
+    connect = sqlite3.connect
+    changes = []
+
+    def during_hash(stream, *args, **kwargs):
+        if Path(stream.name) == second and change != "during-insert":
+            if change == "delete-file":
+                first.unlink()
+            elif change == "replace-file":
+                replacement = first.with_suffix(".replacement")
+                replacement.write_bytes(b"X" * first.stat().st_size)
+                replacement.replace(first)
+            else:
+                inventory.write_bytes(b"{")
+            changes.append(change)
+        return digest(stream, *args, **kwargs)
+
+    def during_insert(query):
+        if query.startswith("INSERT INTO receipts"):
+            inventory.write_bytes(b"{")
+            changes.append(change)
+
+    def observed_connect(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        if change == "during-insert":
+            connection.set_trace_callback(during_insert)
+        return connection
+
+    monkeypatch.setattr(hashlib, "file_digest", during_hash)
+    monkeypatch.setattr(sqlite3, "connect", observed_connect)
+    with pytest.raises(RuntimeExecutionError) as error:
+        record_receipt(db, run, metadata)
+    assert changes == [change]
+    assert error.value.code == "unverified"
+    assert check_receipt(db, run, metadata) == (True, "receipt")

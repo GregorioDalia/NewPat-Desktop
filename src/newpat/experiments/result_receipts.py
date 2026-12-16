@@ -9,7 +9,7 @@ import sqlite3
 
 from newpat.errors import RuntimeExecutionError
 from newpat.experiments.tracking import (
-    WORKFLOW_STEPS, completed_standalone_digest, completed_workflow_digest, run_owned_path,
+    WORKFLOW_STEPS, completed_standalone_digest, completed_workflow_digest, input_stat_snapshot, run_owned_path,
 )
 
 
@@ -40,20 +40,34 @@ def _digest(run: Path, relative: str) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _confirm_inventory(run: Path, relative: str, before: dict) -> None:
+    """Treat loss of the validated inventory separately from a database I/O failure."""
+    try:
+        if input_stat_snapshot(run_owned_path(run, relative).stat()) == before:
+            return
+    except (OSError, ValueError) as exc:
+        raise RuntimeExecutionError(f"Inventario finale non più disponibile: {relative}", code="unverified") from exc
+    raise RuntimeExecutionError(f"Inventario modificato durante la verifica: {relative}", code="unverified")
+
+
 def record_receipt(db: Path, run: Path, metadata: dict) -> None:
+    relative = _inventory_path(metadata)
+    before = None
     if metadata.get("status") == "succeeded":
         verify = completed_workflow_digest if metadata["workflow"] in WORKFLOW_STEPS else completed_standalone_digest
         try:
             if metadata.get("error") is not None:
                 raise ValueError("Esito positivo incompatibile con un errore di esecuzione")
+            before = input_stat_snapshot(run_owned_path(run, relative).stat())
             digest = verify(run, metadata)
         except (OSError, ValueError) as exc:
             raise RuntimeExecutionError(
                 f"Il motore ha terminato il calcolo, ma l’esito finale non è verificabile: {exc}",
                 code="unverified",
             ) from exc
+        _confirm_inventory(run, relative, before)
     else:
-        digest = _digest(run, _inventory_path(metadata))
+        digest = _digest(run, relative)
     db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with closing(sqlite3.connect(db)) as connection, connection:
         connection.execute("CREATE TABLE IF NOT EXISTS receipts "
@@ -61,6 +75,10 @@ def record_receipt(db: Path, run: Path, metadata: dict) -> None:
         connection.execute("CREATE INDEX IF NOT EXISTS receipt_location ON receipts(location)")
         connection.execute("INSERT INTO receipts VALUES (?, ?, ?, ?)",
                            (metadata["run_id"], str(run.resolve()), _identity(metadata), digest))
+        # Lock acquisition can block behind a concurrent writer. Roll back
+        # rather than certify an inventory replaced while we were waiting.
+        if before is not None:
+            _confirm_inventory(run, relative, before)
 
 
 def check_receipt(db: Path | None, run: Path, metadata: dict) -> tuple[bool, str | None]:
