@@ -95,7 +95,7 @@ def _load_record(runner, run_dir: Path) -> tuple[Path, dict[str, Any]]:
     return run_dir, record
 
 
-def _inspect(runner, name: str) -> dict[str, Any]:
+def _inspect(runner, name: str, *, timeout: int = 20) -> dict[str, Any]:
     command = ["docker", "container", "inspect", name, "--format",
                '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},'
                '"labels":{{json .Config.Labels}},"state":{{json .State.Status}}}']
@@ -104,7 +104,7 @@ def _inspect(runner, name: str) -> dict[str, Any]:
         result = subprocess.run(
             runner._transport.command(command, runner._environment()),
             env=runner._environment(), capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=20, check=False,
+            encoding="utf-8", errors="replace", timeout=timeout, check=False,
             stdin=subprocess.DEVNULL, **background_process_options(),
         )
         if result.returncode:
@@ -146,14 +146,14 @@ def _recovery_history(destination: Path) -> list:
         raise ValidationError("Il precedente recovery.json non è leggibile o ha un formato non supportato.") from exc
 
 
-def _native_daemon_matches(runner, expected: str) -> bool:
+def _native_daemon_matches(runner, expected: str, *, timeout: int = 20) -> bool:
     """A context name alone cannot identify the Docker daemon behind it."""
     try:
         environment = runner._environment()
         result = subprocess.run(
             runner._transport.command(["docker", "info", "--format", "{{.ID}}"], environment),
             env=environment, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=20, check=False, stdin=subprocess.DEVNULL, **background_process_options(),
+            timeout=timeout, check=False, stdin=subprocess.DEVNULL, **background_process_options(),
         )
         return result.returncode == 0 and result.stdout.strip() == expected
     except (OSError, subprocess.SubprocessError, ValueError, RuntimeExecutionError, ValidationError):
@@ -195,6 +195,12 @@ def _observe_containers(runner, run_dir: Path, record: dict, status: str, *, sto
             item.update(state="identity_mismatch", error="Impossibile confermare il runtime del run.")
             continue
         observed = _inspect(runner, name)
+        # Context names can keep their value while their endpoint changes.
+        # A negative inspection especially must belong to the recorded daemon.
+        if verified_daemon and not _native_daemon_matches(runner, daemon):
+            report["backend_matches"] = backend_matches = False
+            item.update(state="identity_mismatch", error="Motore Docker cambiato o non verificabile.")
+            continue
         if native and observed["state"] == "absent" and not verified_daemon:
             # Older records may still positively identify a live container via
             # its labels. Absence on an unverified daemon proves nothing.
@@ -222,6 +228,32 @@ def _observe_containers(runner, run_dir: Path, record: dict, status: str, *, sto
     return report
 
 
+def _recover_container(runner, item: dict, *, native: bool, daemon: str | None, graceful: bool) -> dict:
+    """Only credit a terminal state observed on the verified native engine."""
+    identifier = item["container_id"]
+    if not native or daemon is None:
+        cleanup = runner._stop_container(identifier, graceful_stop=graceful)
+        # Legacy native records can positively identify a container, but a
+        # missing ID alone cannot establish absence on the original engine.
+        if native and cleanup.get("status") == "absent":
+            return {**cleanup, "status": "not_confirmed", "reason": "unverified_daemon"}
+        return cleanup
+    cleanup = runner._stop_container(identifier, graceful_stop=graceful, expected_daemon=daemon)
+    if cleanup.get("status") not in {"removed", "absent", "stopped"}:
+        return cleanup
+    # Inspect the immutable ID, not a possibly reused name. Check the engine
+    # again after the observation, before publishing any success in the journal.
+    final = _inspect(runner, identifier, timeout=5)
+    if not _native_daemon_matches(runner, daemon, timeout=5):
+        return {**cleanup, "status": "not_confirmed", "reason": "unverified_daemon"}
+    if final["state"] == "absent":
+        return cleanup
+    if (cleanup["status"] == "stopped" and final.get("id") == identifier
+            and final["state"] in FINISHED_STATES):
+        return cleanup
+    return {**cleanup, "status": "not_confirmed", "reason": "terminal_state_unverified"}
+
+
 def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop: bool) -> dict[str, Any]:
     if stop and runner.dry_run:
         raise ValidationError("L'arresto richiede una verifica reale; rimuovere --dry-run.")
@@ -245,11 +277,17 @@ def _reconcile_record(runner, run_dir: Path, record: dict, status: str, *, stop:
     graceful = isinstance(workflow, str) and workflow in PLAN_WORKFLOWS
     # Multiple clients may stop concurrently. Hold a shared lease until the
     # journal is durable, so a nonzero exit cannot outrun its stop evidence.
+    native = runner._transport.metadata.get("backend") == "native"
+    runtime = record.get("runtime")
+    daemon = runtime.get("docker_daemon_id") if isinstance(runtime, dict) else None
     with resource_file_lock(run_dir / "recovery-stop.lock", exclusive=False):
         report["run_id"] = record["run_id"]
         for item in recoverable:
-            # Use the verified immutable ID, never a reusable name.
-            item["cleanup"] = runner._stop_container(item["container_id"], graceful_stop=graceful)
+            item["cleanup"] = _recover_container(
+                runner, item, native=native, daemon=daemon, graceful=graceful)
+            if item["cleanup"].get("reason") == "unverified_daemon":
+                report["backend_matches"] = False
+                break
         _append_observation(destination, report)
     return report
 
@@ -261,8 +299,9 @@ def command_stopped_by_user(run_dir: Path, run_id: str, stage: dict) -> bool:
     try:
         if not guard.is_file():
             return False
-        # The stop, removal and journal lock have separate 20, 15 and 5 s bounds.
-        deadline = time.monotonic() + 41
+        # Stop, removal and journal lock take at most 20, 15 and 5 seconds,
+        # plus up to four 5-second native identity and terminal checks.
+        deadline = time.monotonic() + 61
         while True:
             try:
                 with resource_file_lock(guard, exclusive=True):

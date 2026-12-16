@@ -29,7 +29,8 @@ from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.performance import ContainerPerformanceObserver
 from newpat.experiments.progress import ProgressObserver, ProgressRenderer, ProgressSnapshot
 from newpat.experiments.recovery import (
-    command_stopped_by_user, incomplete_runs, ownership_labels, reconcile_run, reports_missing_container,
+    _native_daemon_matches, command_stopped_by_user, incomplete_runs, ownership_labels, reconcile_run,
+    reports_missing_container,
 )
 from newpat.experiments.tracking import (
     RunOutcome, RunRecord, file_evidence, project_evidence, utc_now, verify_input_evidence,
@@ -997,16 +998,20 @@ class DockerComposeRunner:
             cleanup = {"status": "not_confirmed", "reason": "client_cleanup_error"}
         stage["container_cleanup"] = cleanup
 
-    def _stop_container(self, container_name: str, *, graceful_stop: bool | None = None) -> dict[str, Any]:
+    def _stop_container(self, container_name: str, *, graceful_stop: bool | None = None,
+                        expected_daemon: str | None = None) -> dict[str, Any]:
         if graceful_stop is None:
             graceful_stop = self._bundled_workflow in PLAN_WORKFLOWS
         with _finish_cleanup():
-            return self._stop_container_protected(container_name, graceful_stop)
+            return self._stop_container_protected(container_name, graceful_stop, expected_daemon)
 
-    def _stop_container_protected(self, container_name: str, graceful_stop: bool) -> dict[str, Any]:
+    def _stop_container_protected(self, container_name: str, graceful_stop: bool,
+                                  expected_daemon: str | None) -> dict[str, Any]:
         command = None
         graceful = None
         if graceful_stop:
+            if expected_daemon and not _native_daemon_matches(self, expected_daemon, timeout=5):
+                return {"status": "not_confirmed", "reason": "unverified_daemon"}
             # The plan coordinator must receive SIGTERM before removal so it
             # can stop its child process group and persist cancelled/blocked
             # step states. Forced removal remains a bounded fallback.
@@ -1022,6 +1027,8 @@ class DockerComposeRunner:
                 graceful = {"returncode": stopped.returncode, "message": stopped.stderr.strip()}
             except (OSError, subprocess.SubprocessError, RuntimeExecutionError, ValidationError) as exc:
                 graceful = {"returncode": None, "message": str(exc)}
+        if expected_daemon and not _native_daemon_matches(self, expected_daemon, timeout=5):
+            return {"status": "not_confirmed", "reason": "unverified_daemon"}
         try:
             command = self._transport.command(
                 ["docker", "rm", "--force", "--volumes", container_name], self._environment(),

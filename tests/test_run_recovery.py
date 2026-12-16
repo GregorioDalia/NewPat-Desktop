@@ -211,6 +211,40 @@ class RunRecoveryTests(unittest.TestCase):
                         self.runner.reconcile_run(self.run, stop=True)
         self.assertFalse((self.run / "recovery.json").exists())
 
+    def test_native_daemon_change_invalidates_inspection_before_stop(self):
+        self.record["runtime"]["docker_daemon_id"] = "original"
+        self.save_record()
+        info = subprocess.CompletedProcess("info", 0, "original", "")
+        other = subprocess.CompletedProcess("info", 0, "different", "")
+        missing = subprocess.CompletedProcess("inspect", 1, "", "No such container: " + self.name)
+        for observation in (self.answer(), missing):
+            with patch("subprocess.run", side_effect=[info, observation, other] * 2), \
+                    patch.object(self.runner, "_stop_container") as stop:
+                report = self.runner.reconcile_run(self.run)
+                self.assertFalse(report["backend_matches"])
+                self.assertEqual(report["containers"][0]["state"], "identity_mismatch")
+                with self.assertRaises(ValidationError):
+                    self.runner.reconcile_run(self.run, stop=True)
+                stop.assert_not_called()
+        self.assertFalse((self.run / "recovery.json").exists())
+
+    def test_native_stop_requires_original_daemon_and_terminal_confirmation(self):
+        self.record["runtime"]["docker_daemon_id"] = "original"
+        self.save_record()
+        info = subprocess.CompletedProcess("info", 0, "original", "")
+        other = subprocess.CompletedProcess("info", 0, "other", "")
+        missing = subprocess.CompletedProcess("inspect", 1, "", "No such container: " + self.container_id)
+        ok = subprocess.CompletedProcess("action", 0, self.container_id, "")
+        for responses, expected in (([other], "not_confirmed"), ([info, ok, other], "not_confirmed"),
+                                    ([info, ok, info, ok, missing, other], "not_confirmed"),
+                                    ([info, ok, info, ok, self.answer(), info], "not_confirmed"),
+                                    ([info, ok, info, ok, missing, info], "removed")):
+            with patch("subprocess.run", side_effect=[info, self.answer(), info, *responses]):
+                report = self.runner.reconcile_run(self.run, stop=True)
+            self.assertEqual(report["containers"][0]["cleanup"]["status"], expected)
+            journal = json.loads((self.run / "recovery.json").read_bytes())
+            self.assertEqual(journal["observations"][-1], report)
+
     def test_absent_and_unreachable_are_distinct(self):
         self.record["runtime"]["docker_daemon_id"] = "original"
         self.save_record()
@@ -244,16 +278,17 @@ class RunRecoveryTests(unittest.TestCase):
         with patch("newpat.cli.ProjectLayout.discover", return_value=self.layout), \
                 patch("newpat.cli.activity_session", return_value=nullcontext()), \
                 patch("newpat.cli.DockerComposeRunner", return_value=self.runner), \
-                patch("newpat.experiments.recovery.subprocess.run", side_effect=[info, missing]) as calls, \
+                patch("newpat.experiments.recovery.subprocess.run", side_effect=[info, missing, info]) as calls, \
                 redirect_stdout(output):
             result = main(["runs", "stop", "--run", str(self.run), "--yes", "--json"])
         self.assertEqual(result, 0)
         [report] = json.loads(output.getvalue())
         self.assertEqual(report["containers"][0]["state"], "absent")
         self.assertTrue(report["stop_requested"])
-        self.assertEqual(calls.call_count, 2)
+        self.assertEqual(calls.call_count, 3)
         self.assertEqual(calls.call_args_list[0].args[0], ["docker", "info", "--format", "{{.ID}}"])
-        self.assertEqual(calls.call_args.args[0][:3], ["docker", "container", "inspect"])
+        self.assertEqual(calls.call_args_list[1].args[0][:3], ["docker", "container", "inspect"])
+        self.assertEqual(calls.call_args_list[0].args[0], calls.call_args_list[2].args[0])
         self.assertEqual((self.run / "run.json").read_bytes(), before)
         self.assertFalse((self.run / "recovery.json").exists())
 
