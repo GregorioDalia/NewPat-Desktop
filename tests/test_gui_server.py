@@ -143,15 +143,22 @@ class DesktopTransportTests(unittest.TestCase):
             "code": "BrokenPipeError", "message": "Scientific runtime disconnected"}})
 
     def test_foreign_or_missing_origin_and_non_json_never_dispatch(self):
-        payload = json.dumps({"id": 1, "method": "analysis.start", "params": {}})
-        for headers, expected in (({"Content-Type": "application/json"}, 403),
-                                  ({"Content-Type": "application/json", "Origin": "null"}, 403),
-                                  ({"Content-Type": "application/json", "Origin": "https://evil.test"}, 403),
-                                  ({"Content-Type": "text/plain", "Origin": self.server.origin}, 415)):
+        payload = json.dumps({"id": 1, "method": "analysis.start", "params": {}}).encode()
+        for headers, expected, message in (
+            ({"Content-Type": "application/json"}, 403, "Origin rejected"),
+            ({"Content-Type": "application/json", "Origin": "null"}, 403, "Origin rejected"),
+            ({"Content-Type": "application/json", "Origin": "https://evil.test"}, 403, "Origin rejected"),
+            ({"Content-Type": "text/plain", "Origin": self.server.origin}, 415, "JSON required"),
+        ):
             with self.subTest(headers=headers):
-                status, response_headers, _ = self.request("POST", self.path("api"), payload, headers)
+                # The server must reject the headers before reading any body.
+                # Advertise its length but keep the connection open without a
+                # second write racing the server's close on Windows.
+                status, response_headers, body = self.request(
+                    "POST", self.path("api"), headers={**headers, "Content-Length": str(len(payload))})
                 self.assertEqual(status, expected)
                 self.assertEqual(response_headers["Connection"], "close")
+                self.assertEqual(json.loads(body), {"error": message})
         self.assertEqual(self.calls, [])
 
     def test_actionable_igv_and_dnp_errors_reach_the_window(self):

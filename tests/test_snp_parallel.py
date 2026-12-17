@@ -14,7 +14,7 @@ import textwrap
 import threading
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from newpat_scientific.executor import _atomic_json, _Cancellation, execute_plan
 from newpat_scientific.parallel import THREAD_LIMITS
@@ -607,21 +607,29 @@ class SnpParallelTests(unittest.TestCase):
         source.with_suffix(".bai").touch()
         fake = self.bin / "samtools"
         ext = self.root / "descendant.pid"
-        fake.write_text(f"#!{sys.executable}\n" + textwrap.dedent(f"""
-            import pathlib, signal, subprocess, sys, time
+        fake.write_text(f"#!{sys.executable}\n" + textwrap.dedent("""
+            import os, pathlib, signal, subprocess, sys, time
             if "-H" in sys.argv:
                 pathlib.Path(sys.argv[-2]).write_text("@HD\\tSO:coordinate\\n@SQ\\tSN:chr1\\tLN:100\\n")
+            elif sys.argv[1] == "descendant":
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                marker = pathlib.Path("descendant.tmp")
+                marker.write_text(str(os.getpid()))
+                marker.replace("descendant.pid")
+                time.sleep(20)
             else:
-                child = subprocess.Popen([sys.executable, "-c",
-                    "import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); time.sleep(20)"])
-                pathlib.Path({str(ext)!r}).write_text(str(child.pid))
+                subprocess.Popen([sys.executable, __file__, "descendant"])
                 time.sleep(20)
         """))
         fake.chmod(0o755)
         real = _Cancellation()
-        with patch.dict(os.environ, self.environment), patch("newpat_scientific.snp_parallel._PROBE_SECONDS", .7):
+        # Allow for interpreter startup. Only advance the probe's clock once the
+        # descendant ignores SIGTERM. The runner's wait and escalation stay real.
+        probe = _ProbeWindow(real, seconds=10)
+        with patch.dict(os.environ, self.environment), patch("newpat_scientific.snp_parallel.time", wraps=time) as clock:
+            clock.monotonic.side_effect = lambda: probe.deadline if ext.exists() else time.monotonic()
             self.assertEqual(_indexed_observations(source, [("chr1", 12)], {"chr1": 100}, self.root,
-                                                    "timeout", _ProbeWindow(real)), (None, "selection-timeout"))
+                                                    "timeout", probe), (None, "selection-timeout"))
         self.assertIsNone(real.signum)
         self.assertFalse(any(self.root.glob(".coverage-targets-*")))
         self.assertTrue(ext.exists())
@@ -801,24 +809,40 @@ class SnpParallelTests(unittest.TestCase):
             status = Path(f"/proc/{pid}/stat")
             deadline = time.monotonic() + 3
             while True:
-                # The kernel can reap the process between a separate existence
-                # check and the read, or after the descriptor has been opened.
                 try:
-                    record = status.read_text()
+                    if sys.platform == "linux":
+                        # The kernel may reap the process during the read.
+                        record = status.read_text()
+                        if record.rsplit(")", 1)[1].split()[0] == "Z":
+                            break
+                    else:
+                        # macOS has no /proc. Signal zero checks existence only.
+                        os.kill(pid, 0)
                 except (FileNotFoundError, ProcessLookupError):
-                    break
-                if record.rsplit(")", 1)[1].split()[0] == "Z":
                     break
                 self.assertLess(time.monotonic(), deadline, f"Live orphan {pid}")
                 time.sleep(.05)
 
+    @patch("sys.platform", "linux")
     def test_descendant_check_accepts_reaping_but_rejects_a_live_worker(self):
         (self.root / "descendant.pid").write_text("12345")
         for missing in (FileNotFoundError, ProcessLookupError):
             with self.subTest(missing=missing), patch.object(Path, "read_text", side_effect=["12345", missing()]):
                 self.assert_descendants_stopped(self.root)
+        with patch.object(Path, "read_text", side_effect=["12345", "12345 (R worker) Z 1"]):
+            self.assert_descendants_stopped(self.root)
         with patch.object(Path, "read_text", side_effect=["12345", "12345 (R worker) S 1"]), \
                 patch("time.monotonic", side_effect=[10, 14]):
+            with self.assertRaisesRegex(AssertionError, "Live orphan 12345"):
+                self.assert_descendants_stopped(self.root)
+
+    @patch("sys.platform", "darwin")
+    def test_descendant_check_without_proc_waits_for_exit_and_rejects_a_live_worker(self):
+        (self.root / "descendant.pid").write_text("12345")
+        with patch("os.kill", side_effect=[None, ProcessLookupError()]) as check, patch("time.sleep"):
+            self.assert_descendants_stopped(self.root)
+            self.assertEqual(check.call_args_list, [call(12345, 0), call(12345, 0)])
+        with patch("os.kill", return_value=None), patch("time.monotonic", side_effect=[10, 14]):
             with self.assertRaisesRegex(AssertionError, "Live orphan 12345"):
                 self.assert_descendants_stopped(self.root)
 
