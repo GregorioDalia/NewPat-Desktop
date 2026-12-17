@@ -871,8 +871,8 @@
         "desktop_concurrent_runs": "CPU and memory are assigned at admission and retained until this experiment finishes. Each phase selects its work within that allocation."
       },
       "description": {
-        "it": "Il tetto dei processi è fissato all’avvio dalle capacità assegnate a hardware, ambiente e container e dal massimo richiesto; non segue la memoria libera istantanea. Ogni fase fissa il proprio pool entro quel tetto, con riserva proporzionale del 20%, memoria residente del coordinatore conteggiata separatamente e stima del carico. Non esiste un minimo universale di 2 GiB per worker: la stima usa il maggiore fra il doppio della RSS del coordinatore caricato e il modello del modulo, quando disponibile. La stima non è una prenotazione di memoria né una garanzia contro OOM. Capacità o carico non misurabili mantengono la fase seriale. I pool annidati restano seriali, i thread interni sono limitati e i risultati mantengono l’ordine delle attività. Il budget comune limita processi, CPU e memoria; modalità seriale pura disponibile. I campioni condivisi sono caricati prima dei worker e i risultati mantengono l’ordine delle terne. Su Linux il motore legge i cgroup del processo e le radici dei mount, inclusi i controller v1 combinati, e applica i limiti visibili più restrittivi del processo e dei suoi antenati. Se non riesce ad associare un controller montato al processo, usa un solo worker. Se mancano i dati dei mount, controlla i percorsi standard dei controller. Le sessioni grafiche e da riga di comando dello stesso utente condividono CPU e memoria disponibili sullo stesso runtime. Il budget assegnato all’ammissione rimane fisso fino al termine dell’esperimento. Ogni fase pianifica il proprio lavoro entro questi limiti. Se le risorse sono insufficienti, l’esperimento attende. Se la capacità è sconosciuta viene eseguito un calcolo alla volta.",
-        "en": "The run-wide process ceiling is fixed at startup from assigned hardware, environment and container capacities and the requested maximum; it does not track transient free memory. Each phase fixes its pool within that ceiling, reserving 20% proportionally, accounting separately for coordinator RSS and estimating its workload. There is no universal 2GiB floor per worker: the estimate is the larger of twice the loaded coordinator RSS and a module workload estimate when available. This is neither a memory reservation nor an OOM guarantee. Unknown capacity or workload keeps the phase serial. Nested pools stay serial, internal threads are limited and results retain task order. The shared budget bounds workers using CPU and memory; pure serial execution is available. Shared samples are loaded before workers and results preserve trio order. On Linux the engine reads the process’s cgroup memberships and mount roots, including combined v1 controllers, and applies the strictest visible quotas from the process and its ancestors. An unmappable mounted controller restricts the pool to one worker. If mount metadata is unavailable, the engine checks the standard controller paths. Desktop and command-line sessions of the same user share the CPU and memory available on one runtime. The allocation is fixed at admission until the experiment finishes. Each phase plans its work within these limits. An experiment waits if capacity is insufficient. With unknown capacity, one calculation runs at a time."
+        "it": "Il tetto dei processi è fissato all’avvio dalle capacità assegnate a hardware, ambiente e container e dal massimo richiesto; non segue la memoria libera istantanea. Ogni fase fissa il proprio pool entro quel tetto, con riserva proporzionale del 20%, memoria residente del coordinatore conteggiata separatamente e stima del carico. Non esiste un minimo universale di 2 GiB per worker: la stima usa il maggiore fra il doppio della RSS del coordinatore caricato e il modello del modulo, quando disponibile. La stima non è una prenotazione di memoria né una garanzia contro OOM. Capacità o carico non misurabili mantengono la fase seriale. I pool annidati restano seriali, i thread interni sono limitati e i risultati mantengono l’ordine delle attività. Il budget comune limita processi, CPU e memoria; modalità seriale pura disponibile. I campioni condivisi sono caricati prima dei worker e i risultati mantengono l’ordine delle terne. Su Linux il motore legge i cgroup del processo e le radici dei mount, inclusi i controller v1 combinati, e applica i limiti visibili più restrittivi del processo e dei suoi antenati. Se non riesce ad associare un controller montato al processo, usa un solo worker. Se mancano i dati dei mount, controlla i percorsi standard dei controller. Le sessioni grafiche e da riga di comando dello stesso utente condividono CPU e memoria disponibili sullo stesso runtime. Il budget assegnato all’ammissione rimane fisso fino al termine dell’esperimento. Ogni fase pianifica il proprio lavoro entro questi limiti. Se le risorse sono insufficienti, l’esperimento attende. Quando c’è spazio per tutte le richieste, NewPat tiene conto anche dei limiti espliciti degli esperimenti ancora in coda nell’applicazione. Al rilascio delle risorse, gli esperimenti in attesa nello stesso processo ricontrollano la disponibilità e l’ordine della coda. Se la capacità è sconosciuta viene eseguito un calcolo alla volta.",
+        "en": "The run-wide process ceiling is fixed at startup from assigned hardware, environment and container capacities and the requested maximum; it does not track transient free memory. Each phase fixes its pool within that ceiling, reserving 20% proportionally, accounting separately for coordinator RSS and estimating its workload. There is no universal 2GiB floor per worker: the estimate is the larger of twice the loaded coordinator RSS and a module workload estimate when available. This is neither a memory reservation nor an OOM guarantee. Unknown capacity or workload keeps the phase serial. Nested pools stay serial, internal threads are limited and results retain task order. The shared budget bounds workers using CPU and memory; pure serial execution is available. Shared samples are loaded before workers and results preserve trio order. On Linux the engine reads the process’s cgroup memberships and mount roots, including combined v1 controllers, and applies the strictest visible quotas from the process and its ancestors. An unmappable mounted controller restricts the pool to one worker. If mount metadata is unavailable, the engine checks the standard controller paths. Desktop and command-line sessions of the same user share the CPU and memory available on one runtime. The allocation is fixed at admission until the experiment finishes. Each phase plans its work within these limits. An experiment waits if capacity is insufficient. When all requests fit, NewPat also accounts for explicit limits on experiments still queued in the desktop app. On release, waiters in the same process recheck capacity and queue order. With unknown capacity, one calculation runs at a time."
       },
       "evidence": {
         "path": "src/newpat_scientific/parallel.R",
@@ -909,18 +909,34 @@
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              157,
-              168
+              159,
+              170
             ],
-            "sha256": "065ee176b0a02cca3bb1525e7ae2bb850a10822549a4e905212176a4360d155a"
+            "sha256": "d21b1583044ddbe925a19f02d72787037c6831d2f16bd4f04fb6c37ca39a1e05"
+          },
+          {
+            "path": "src/newpat/desktop/jobs.py",
+            "source_lines": [
+              223,
+              241
+            ],
+            "sha256": "d21b1583044ddbe925a19f02d72787037c6831d2f16bd4f04fb6c37ca39a1e05"
+          },
+          {
+            "path": "src/newpat/desktop/jobs.py",
+            "source_lines": [
+              434,
+              442
+            ],
+            "sha256": "d21b1583044ddbe925a19f02d72787037c6831d2f16bd4f04fb6c37ca39a1e05"
           },
           {
             "path": "src/newpat/desktop/admission.py",
             "source_lines": [
               1,
-              558
+              622
             ],
-            "sha256": "70c0b5608b62b6253b2da6101de1d83af8eacce34f20df94eb5ce82523f45d56"
+            "sha256": "c322837d9272dd2be1c841ba375530911ee30ff34794b045b823d8d93bfe4067"
           }
         ]
       }

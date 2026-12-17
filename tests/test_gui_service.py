@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import replace
+from functools import partial
 import errno
 import json
 import io
@@ -55,8 +56,9 @@ class GuiFixture(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
+        # Isolate the ticket directory while forwarding the real desktop wake-up event.
         self.enterContext(patch("newpat.desktop.jobs.DesktopAdmission",
-                          side_effect=lambda runtime, ident: DesktopAdmission(runtime, ident, home=self.root)))
+                                new=partial(DesktopAdmission, home=self.root)))
         project = self.root / "project"
         project.mkdir()
         (project / "compose.yaml").write_text("services: {}\n")
@@ -1351,6 +1353,7 @@ class GuiJobTests(GuiRuntimeFixture):
         manager = JobManager()
         job = Job(prepared, manager)
         runner = GuiRunner(prepared, job)
+        self.assertIs(runner._admission.wakeup, job.admission_wakeup)
         runner._record = Mock(data={})
         snapshot = {"runtime": {"effective": {"cpus": 16, "memory_mib": 16384}}, "host": {"cpus": 8}}
         with runner._admission.registration(), patch("newpat.resources.ResourceManager.snapshot", return_value=snapshot) as probe:
