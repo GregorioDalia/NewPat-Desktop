@@ -48,7 +48,7 @@ Compare `ms` only within a group. `peak` counts observed concurrent pileup proce
 
 ### Measuring experiment queue times
 
-The [admission benchmark](../scripts/benchmark_admission.py) runs in the performance verification container. It uses the real reservation files and admission policy with a fixed capacity of 4 CPUs and 3,905 MiB. Each client streams the bundled timing BAM through one samtools process. The count must be 128,000 and every stream must reproduce the reference SHA-256. The test checks the grants and reservation cleanup. It isolates scheduling costs from the time spent running a complete analysis.
+The performance verification container runs the admission benchmark from the source repository (`scripts/benchmark_admission.py`). It uses the real reservation files and admission policy with a fixed capacity of 4 CPUs and 3,905 MiB. Each client streams the bundled timing BAM through one samtools process. The count must be 128,000 and every stream must reproduce the reference SHA-256. The test checks the grants and reservation cleanup. It isolates scheduling costs from the time spent running a complete analysis.
 
 The performance report stores the settings, input digest and observations in `queue_comparison`. Each scenario includes a warm-up pair and six measured pairs in alternating order. Both variants run the same checkout. The control reproduces the former 300 ms sleep and counts pending desktop requests without their limits. The candidate waits for a local notification or the same timeout and considers pending limits when all requests fit.
 
