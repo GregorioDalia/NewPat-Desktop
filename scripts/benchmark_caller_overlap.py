@@ -12,6 +12,7 @@ import csv
 from datetime import datetime
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -235,12 +236,70 @@ def _uses_external_indexes(source):
     return source == {"commit": STABLE_09100, "tracked_runtime_diff_sha256": None, "untracked_runtime_sha256": {}}
 
 
+def _merge_intervals(intervals):
+    """Keep gaps between tasks, counting concurrent work only once."""
+    merged = []
+    for start, end in sorted(intervals):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _index_build_seconds(acquisition):
+    """Wall coverage of recorded DNP index builds, excluding earlier admission work."""
+    generated = [s.get("sample_id") for s in acquisition["samples"]
+                 if s.get("alignment_index", {}).get("action") == "generated"]
+    if not generated or not all(isinstance(s, str) and s for s in generated):
+        return None
+    pending = set(generated)
+    spans = []
+    for process in acquisition.get("processes") or []:
+        if not isinstance(process, dict):
+            return None
+        if process.get("stage") != "alignment-index":
+            continue
+        sample = process.get("sample_id")
+        start, end = process.get("started_at_unix"), process.get("finished_at_unix")
+        if (not isinstance(sample, str) or sample not in pending or process.get("returncode") != 0
+                or not all(type(t) in (float, int) and math.isfinite(t) and t >= 0 for t in (start, end))
+                or end <= start):
+            return None
+        pending.remove(sample)
+        spans.append((start, end))
+    if pending or len(spans) != len(generated):
+        return None
+    return round(sum(end - start for start, end in _merge_intervals(spans)), 6)
+
+
+def _step_timing(events, *, single_plan):
+    """Use UTC step boundaries. Overlap and gaps describe wall time, not CPU use."""
+    if any(start.utcoffset() is None or end.utcoffset() is None or end < start
+           for start, end in events.values()):
+        raise ValueError("Invalid or unzoned caller step interval")
+    dnp_start, dnp_end = events["dnp"]
+    snp = _merge_intervals([events["snp_a"], events["snp_b"]])
+    overlap = sum(max(0.0, (min(dnp_end, end) - max(dnp_start, start)).total_seconds())
+                  for start, end in snp)
+    gap = (snp[0][0] - dnp_end).total_seconds()
+    return {
+        "overlap_seconds": round(overlap, 6),
+        "step_seconds": {key: (end - start).total_seconds() for key, (start, end) in events.items()},
+        "snp_union_seconds": round(sum((end - start).total_seconds() for start, end in snp), 6),
+        "step_union_seconds": round(sum((end - start).total_seconds()
+                                        for start, end in _merge_intervals(events.values())), 6),
+        "dnp_to_snp_gap_seconds": gap if single_plan and gap >= 0 else None,
+    }
+
+
 def verify_outcomes(runs, folder, *, source_state_info=None):
     external_indexes = _uses_external_indexes(source_state_info)
     expected = {}
     hashes, events, index_actions = {}, {}, {}
     indexes_by_input = {}
     acquisition_seconds = {}
+    dnp_index_seconds = None
     for run in runs:
         state = json.loads((run / "workflow-state.json").read_bytes())
         if state["status"] != "succeeded":
@@ -253,8 +312,8 @@ def verify_outcomes(runs, folder, *, source_state_info=None):
                 index_actions[identity] = [index["action"]]
         for step in state["steps"]:
             identity = step["id"]
-            start, end = (datetime.fromisoformat(step[f"{key}_utc"]).timestamp() for key in ("started", "finished"))
-            if identity in events or step["status"] != "succeeded" or end < start:
+            start, end = (datetime.fromisoformat(step[f"{key}_utc"]) for key in ("started", "finished"))
+            if identity in events or step["status"] != "succeeded":
                 raise ValueError(f"Invalid step in benchmark: {identity}")
             events[identity] = (start, end)
             kind = "dnp" if step["workflow"] == "dnp-call" else "snp"
@@ -303,6 +362,8 @@ def verify_outcomes(runs, folder, *, source_state_info=None):
                     raise ValueError(f"{identity}: unexpected private index evidence for 0.9.100")
                 index_actions[identity] = ["not-recorded-0.9.100"] * len(source)
                 continue
+            if kind == "dnp":
+                dnp_index_seconds = _index_build_seconds(acquisition)
             index_actions[identity] = [item["alignment_index"]["action"] for item in source]
             for item in source:
                 index = item["alignment_index"]
@@ -317,15 +378,9 @@ def verify_outcomes(runs, folder, *, source_state_info=None):
         raise ValueError("Incomplete set of caller results")
     if len(runs) == 1 and not external_indexes:
         check_shared_indexes(indexes_by_input, folder / "inputs")
-    lo, hi = events["dnp"]
-    # Duration of the union, clipped to the DNP step, so two simultaneous SNP steps count once.
-    overlap = 0.0
-    for start, finish in sorted(events[key] for key in ("snp_a", "snp_b")):
-        overlap += max(0., min(finish, hi) - max(start, lo))
-        lo = max(lo, finish)
-    return hashes, {"overlap_seconds": round(overlap, 6), "index_actions": index_actions,
+    return hashes, {**_step_timing(events, single_plan=len(runs) == 1), "index_actions": index_actions,
                     "sample_loci_checked": sum(len(panel) for panel in expected.values()) * len(IDS),
-                    "step_seconds": {key: round(b - a, 6) for key, (a, b) in events.items()},
+                    "dnp_index_build_seconds": dnp_index_seconds,
                     "acquisition_seconds": acquisition_seconds}
 
 

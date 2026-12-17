@@ -220,6 +220,24 @@ When admission probes run, `parallel/caller-admission/decision.json` records the
 
 Use `--baseline-revision` and `--compare-revision` in a separate run to compare ordinary schedules across checkouts. The unmodified 0.9.100 engine at `9bdfcc6` predates the shared private index records. Its index actions appear as `not-recorded-0.9.100`. The table digests, counts, alleles and genotypes must still match. For the 1.0 combined plan, the verifier also checks one private index build per BAM and reuse by both callers, including after a fallback.
 
+### Ordinary schedule on two small synthetic BAMs (B02)
+
+The [individual engine measurements](validation/1.0-b02-ordinary-linux.json) compare `v0.9.100` (`9bdfcc6`) with `99064ed` on Linux x86-64, Python 3.12.16, R 4.5.0 and samtools 1.25. Two synthetic BAMs totaled 152,512,500 bytes. Each launch had four CPUs by affinity, a 6,144 MiB planning allowance and fresh temporary storage. The host retained its filesystem cache. After one warm-up per version, each panel configuration ran in six pairs, three in each order. Timings cover launch through engine exit, excluding the desktop and external verification.
+
+| DNP / SNP loci | Stable (s) | Development (s) | Δ (s) | Δ (%) | Faster pairs | DNP Δ (s) | SNP Δ (s) | Private BAM indexes (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 / 128 | 16.521 | 16.875 | +0.339 | +2.05% | 1/6 | +0.916 | -0.574 | 0.621 |
+| 128 / 32 | 13.742 | 14.163 | +0.166 | +1.18% | 2/6 | +0.736 | -0.477 | 0.627 |
+| 32 / 128 | 13.949 | 14.108 | +0.200 | +1.44% | 1/6 | +0.694 | -0.508 | 0.623 |
+
+Times are medians. Each change is the median of the six within-pair differences or percentages, with the stable version as the reference. In all 18 pairs the development engine spent longer on DNP and less time on SNP. The full job took longer in 14 pairs. Private BAM indexing contributes to DNP acquisition, but the two engines also use different acquisition strategies. This comparison does not isolate a single code change. Each configuration produced eight identical tables across versions and repetitions. The 36 timed runs passed 13,824 sample/locus checks. The simultaneous caller option remains experimental.
+
+In `scripts/benchmark_caller_overlap.py`, use `prepare` with the default background reads and each pair of `--panel-sites` counts above. Compare clean checkouts using `run` with `--baseline-revision`, `--compare-revision`, `--cpus 4 --memory-mib 6144 --rounds 6`. The original experiment interleaved panel configurations between pairs. A separate command per panel reproduces the workloads with a different run order.
+
+- `snp_union_seconds` and `step_union_seconds` measure time covered by at least one SNP step or at least one caller step, respectively. Overlapping intervals count once. Subtracting `step_union_seconds` from `wall_seconds` gives time outside the steps, including launch, coordination and finalization.
+- `dnp_to_snp_gap_seconds` includes workload estimates and worker startup. It is available for a single plan when DNP finishes before or at the first SNP start.
+- `dnp_index_build_seconds` measures the union of private alignment-index process intervals recorded during DNP acquisition. It excludes earlier admission work and the later R pileup index. Missing or incomplete build records give `null`. These builds are already included in DNP time. Each development run built one private index per BAM and reused both for SNP.
+
 ### Container checks for caller comparisons
 
 The scientific CI job runs `scripts/verify_performance.py` against the built image. It uses three separate containers with the bundled synthetic timing BAM. The ordinary and experimental plans request two CPUs and 6,144 MiB each. The third requests overlap with two CPUs and 3,072 MiB. The checks use the effective grants. When the lower grant cannot fit both callers, admission should skip optional SNP coverage probes and index creation. The analysis can still build its required index later.

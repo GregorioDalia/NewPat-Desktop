@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
@@ -11,6 +12,65 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "benchmark_caller_ove
 spec = importlib.util.spec_from_file_location("benchmark_caller_overlap", SCRIPT)
 benchmark = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(benchmark)
+
+
+def _steps(dnp, a, b):
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    return {key: tuple(base + timedelta(seconds=t) for t in times)
+            for key, times in (("dnp", dnp), ("snp_a", a), ("snp_b", b))}
+
+
+@pytest.mark.parametrize(("a", "b", "snp", "both", "overlap", "gap"), [
+    ((12, 20), (12, 15), 8, 18, 0, 2),       # nested sample
+    ((16, 20), (10, 14), 8, 18, 0, 0),       # gap inside SNP
+    ((1, 6), (4, 12), 11, 12, 9, None),      # three concurrent steps
+    ((8, 14), (3, 5), 8, 14, 4, None),       # disjoint intersections with DNP
+    ((11, 12), (11, 12), 1, 11, 0, 1),       # identical samples
+])
+def test_step_timing_counts_each_interval_once(a, b, snp, both, overlap, gap):
+    events = _steps((0, 10), a, b)
+    timing = benchmark._step_timing(events, single_plan=True)
+    assert timing["snp_union_seconds"] == snp
+    assert timing["step_union_seconds"] == both
+    assert timing["overlap_seconds"] == overlap
+    assert timing["dnp_to_snp_gap_seconds"] == gap
+    assert timing["step_seconds"] == {"dnp": 10, "snp_a": a[1] - a[0], "snp_b": b[1] - b[0]}
+    assert benchmark._step_timing(events, single_plan=False)["dnp_to_snp_gap_seconds"] is None
+
+
+def test_step_timing_preserves_microseconds_across_offsets_and_rejects_bad_clocks():
+    events = _steps((0, 10), (10.000001, 12), (14, 18))
+    events["snp_a"] = tuple(t.astimezone(timezone(timedelta(hours=2))) for t in events["snp_a"])
+    timing = benchmark._step_timing(events, single_plan=True)
+    assert timing["dnp_to_snp_gap_seconds"] == 0.000001
+    assert timing["step_union_seconds"] == 15.999999
+    start, end = events["dnp"]
+    for bad in [(end, start), (start.replace(tzinfo=None), end)]:
+        with pytest.raises(ValueError, match="interval"):
+            benchmark._step_timing({**events, "dnp": bad}, single_plan=True)
+
+
+def test_index_coverage_requires_one_successful_interval_for_each_build():
+    def build(sample, start, end):
+        return dict(stage="alignment-index", sample_id=sample, returncode=0,
+                    started_at_unix=start, finished_at_unix=end)
+
+    def coverage(*procs):
+        samples = [dict(sample_id=i, alignment_index={"action": "generated"}) for i in ("a", "b")]
+        return benchmark._index_build_seconds({"samples": samples, "processes": procs})
+
+    a, b = build("a", 1, 4), build("b", 3, 5)
+    assert coverage(b, {"stage": "header"}, a) == 4
+    assert coverage(a, build("b", 6, 8)) == 5
+    assert coverage(a) is None
+    assert coverage(a, a) is None
+    assert coverage(a, b, b) is None
+    assert coverage(a, None) is None
+    for bad in [{"returncode": 1}, {"started_at_unix": None}, {"finished_at_unix": float("nan")},
+                {"finished_at_unix": 2}, {"sample_id": "c"}, {"sample_id": []}]:
+        assert coverage(a, {**b, **bad}) is None
+    for item in [{}, {"alignment_index": {"action": "reused"}}]:
+        assert benchmark._index_build_seconds({"samples": [item]}) is None
 
 
 @pytest.mark.parametrize(("dnp", "snp"), [(128, 128), (32, 128), (128, 32), (1, 7)])

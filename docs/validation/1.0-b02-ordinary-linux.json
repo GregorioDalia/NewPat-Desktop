@@ -1,0 +1,158 @@
+{
+  "schema_version": 1,
+  "scope": "B02 ordinary combined plan. A = v0.9.100, N = development. No simultaneous DNP/SNP scheduling. Each pair uses the same inputs, plan and fixed grant.",
+  "commits": {
+    "A": "9bdfcc6fa65c890a4d2673d312012220412230a2",
+    "N": "99064ed175d8ac0d4d0944e87a99bcdf9e7d4e19"
+  },
+  "environment": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "filesystem": "ext4",
+    "python": "3.12.16",
+    "samtools": "1.25+htslib-1.25",
+    "r": "Rscript (R) version 4.5.0 (2025-04-11)",
+    "cpus_by_affinity": 4,
+    "planning_allowance_mib": 6144,
+    "usable_mib": 4915,
+    "host": "shared Linux x86_64 VM",
+    "cache": "Input digests checked before and after the series, no cache flush. First run per engine excluded. Separate scratch directories."
+  },
+  "benchmark_sha256": "9488b2ed5d63d9415902c3948033d6c892c1ac1af5b3e2ff355cbc53c3e170dc",
+  "input_bytes": [
+    108981092,
+    43531408
+  ],
+  "input_sha256": {
+    "reference.fa": "ab2523d63e10d4596ee27ba37718e6bf494c5bafff4c6c8ac08035652e6d017b",
+    "reference.fa.fai": "df97d0cddeed91eb0af384fc10b212506802fc2f37b87740f2b3fb9a0da67265",
+    "sample_0001.bam": "06e9704112442f35a8dcc70c632301166717ac886971a90be6ff81bd35631acf",
+    "sample_0001.bam.bai": "2010b2326ef51e160bc8415df750d6b2e5d9b715abc39de15eb4196e494cf2e9",
+    "sample_0002.bam": "c1785c93a6c84d35b170ec93d2d836b0617db55280940eeb64910921aa151be0",
+    "sample_0002.bam.bai": "8420afe8e15509f6699777a1d607f6ff0877455b83d7342b30f079aecff822ea"
+  },
+  "settings_sha256": {
+    "dnp": "85154850c5dce506da291e60660f03f7ba99ebbfceab5429d612a94d83738e01",
+    "snp": "bf4caeddb1cec26fc0653cbb64fdfb1587c35d8da8473e2ad2530650ed4311cf"
+  },
+  "panels": {
+    "eq": {
+      "sites": {
+        "dnp": 128,
+        "snp": 128
+      },
+      "panel_sha256": {
+        "dnp.tsv": "3e8ef8123158adbaa11b3717224e65c4e1fea448d51d1537904dfda07a8941cf",
+        "snp.tsv": "1be4ae49aee181ab2cd8130be017b0c33a78d1b39a8a3071d24e475878f959ec"
+      },
+      "table_sha256": {
+        "genotypes/dnp": "9ac62a7f7b5d6201dada77e1411df62b446e3375ef89a511c9edae1b74760575",
+        "dnp/a": "af4ad1fcfe1db05dc3438d79d4937dbf6a524177e5a1cce5a1a065f96ff256f4",
+        "dnp/b": "71c355760a3b441850dcdc3a3e23e441185e4ff8c422656d90a9d01a66feccd6",
+        "genotypes/snp_a": "974a4f267a49dc1d076dae10d4df8ed8f7cc5dd277ce4cca6a96b6fe9ebea366",
+        "snp/a": "d4d7e18da28dacefbece7b3c777649ce85c937839a2512957cc525bd08accf3d",
+        "genotypes/snp_b": "e7b7b814c8bbcb744f04949b53adb426a4b48936942f6be792598fd4566a0360",
+        "snp/b": "415f52bd9603fddce667a414624b8edb7495b366b6a4ef2a83326519a6fb8f8e",
+        "genotypes/merged-snp": "92bdf61f079a754898f7a0da621a95a4a1d9e895f551f90caa0a4154062ff871"
+      }
+    },
+    "dnp": {
+      "sites": {
+        "dnp": 128,
+        "snp": 32
+      },
+      "panel_sha256": {
+        "dnp.tsv": "3e8ef8123158adbaa11b3717224e65c4e1fea448d51d1537904dfda07a8941cf",
+        "snp.tsv": "29bff3c589dbfe6a62aa4ef965b250a4a20f0c28fa6d2fdf92b43087993dec05"
+      },
+      "table_sha256": {
+        "genotypes/dnp": "9ac62a7f7b5d6201dada77e1411df62b446e3375ef89a511c9edae1b74760575",
+        "dnp/a": "af4ad1fcfe1db05dc3438d79d4937dbf6a524177e5a1cce5a1a065f96ff256f4",
+        "dnp/b": "71c355760a3b441850dcdc3a3e23e441185e4ff8c422656d90a9d01a66feccd6",
+        "genotypes/snp_a": "e0b0a6401ec98a20ad0267e6c49c42394f4d555bff7893d2c6f70f7e2a01a690",
+        "snp/a": "d03d086f01c809743e5fbeb64457368c9765e2714fc4d48f35731762221902b2",
+        "genotypes/snp_b": "e0c9013e520b3875d195f7bc9e2917a6e48b0f57454e20e20a933646a8219a66",
+        "snp/b": "841edf53523f8b8a0c7486c69b85f5926f166b269beda06d5ae8c1f2bcbb8f36",
+        "genotypes/merged-snp": "56b60f55a78c3566299a174ceaa72fad048cef836020df64d875d7ed2727df9a"
+      }
+    },
+    "snp": {
+      "sites": {
+        "dnp": 32,
+        "snp": 128
+      },
+      "panel_sha256": {
+        "dnp.tsv": "c71d8cf9d92edc5f0c54b9dbde7e3284ec133315e49aa4b5a54e8a17e79e5907",
+        "snp.tsv": "1be4ae49aee181ab2cd8130be017b0c33a78d1b39a8a3071d24e475878f959ec"
+      },
+      "table_sha256": {
+        "genotypes/dnp": "4f467e2a0a86a7be121dc281bb46b328aca3546c9c7cbcdd9adcd9cde94db0e9",
+        "dnp/a": "aa0d6d88da7bfe960a5ab47f24ba4e1257d0153a9916fbcb27662df0306eca04",
+        "dnp/b": "6ef78d95df20eabaf69dbcd96f274e25449f5a386db048d3463a0a2ca54ab76f",
+        "genotypes/snp_a": "974a4f267a49dc1d076dae10d4df8ed8f7cc5dd277ce4cca6a96b6fe9ebea366",
+        "snp/a": "d4d7e18da28dacefbece7b3c777649ce85c937839a2512957cc525bd08accf3d",
+        "genotypes/snp_b": "e7b7b814c8bbcb744f04949b53adb426a4b48936942f6be792598fd4566a0360",
+        "snp/b": "415f52bd9603fddce667a414624b8edb7495b366b6a4ef2a83326519a6fb8f8e",
+        "genotypes/merged-snp": "92bdf61f079a754898f7a0da621a95a4a1d9e895f551f90caa0a4154062ff871"
+      }
+    }
+  },
+  "measures": [
+    "Order is chronological. Round 0 is warm-up. Paired comparisons group by round and panel. Durations are in seconds.",
+    "wall runs from launch through engine exit. gap spans DNP completion to the first SNP sample start. snp is the union of both SNP step intervals.",
+    "DNP acquisition, pileup indexing and block processing are from dnp-blocks.json. DNP acquisition includes the private BAM index builds. Their process intervals count once where they overlap. A has no private index records.",
+    "Step timing and index coverage were reconstructed from the original output records after timing. All eight table digests match for every run of a given panel."
+  ],
+  "columns": [
+    "round",
+    "panel",
+    "engine",
+    "wall",
+    "dnp",
+    "gap",
+    "snp",
+    "dnp_acquisition",
+    "dnp_bam_index_build",
+    "dnp_pileup_index",
+    "dnp_blocks"
+  ],
+  "runs": [
+    [0, "eq", "A", 17.754778, 9.05006, 0.758598, 6.15786, 1.5, null, 0.405, 3.039],
+    [0, "eq", "N", 16.223133, 8.378959, 0.816847, 5.356467, 1.928, 0.614542, 0.313, 2.502],
+    [1, "eq", "A", 15.973103, 7.805617, 0.745404, 5.74483, 1.112, null, 0.35, 2.65],
+    [1, "eq", "N", 16.178208, 8.473059, 0.817687, 5.338701, 1.968, 0.618639, 0.388, 2.47],
+    [1, "dnp", "N", 13.496574, 8.376285, 0.489509, 3.300982, 1.926, 0.620915, 0.332, 2.492],
+    [1, "dnp", "A", 13.60462, 7.884545, 0.59344, 3.789954, 1.006, null, 0.405, 2.715],
+    [1, "snp", "A", 14.165883, 5.3443, 0.869513, 6.24158, 0.46, null, 0.1, 1.491],
+    [1, "snp", "N", 13.721404, 6.002897, 0.772433, 5.388035, 1.118, 0.675882, 0.075, 1.425],
+    [2, "snp", "N", 14.169505, 5.89498, 0.91834, 5.738329, 1.027, 0.596431, 0.082, 1.334],
+    [2, "snp", "A", 14.006594, 5.222493, 0.808699, 6.312828, 0.381, null, 0.1, 1.398],
+    [2, "dnp", "A", 14.732773, 8.358792, 0.559812, 4.326197, 1.075, null, 0.376, 2.788],
+    [2, "dnp", "N", 13.970127, 8.961402, 0.497274, 3.224642, 2.118, 0.631148, 0.315, 2.631],
+    [2, "eq", "N", 16.857041, 8.790456, 0.797966, 5.475735, 1.963, 0.636816, 0.309, 2.43],
+    [2, "eq", "A", 16.534419, 7.813898, 0.901017, 6.202242, 1.025, null, 0.358, 2.625],
+    [3, "dnp", "A", 13.667377, 7.911317, 0.524778, 3.802282, 1.083, null, 0.339, 2.666],
+    [3, "dnp", "N", 13.68781, 8.544987, 0.526504, 3.337227, 1.948, 0.623075, 0.359, 2.549],
+    [3, "snp", "N", 14.045931, 5.870462, 0.854076, 5.566506, 1.046, 0.620802, 0.076, 1.261],
+    [3, "snp", "A", 13.808932, 5.430883, 0.757083, 5.936818, 0.393, null, 0.103, 1.28],
+    [3, "eq", "A", 17.091064, 8.184444, 0.797284, 6.429273, 1.025, null, 0.371, 2.8],
+    [3, "eq", "N", 16.848413, 8.613628, 0.804299, 5.599994, 1.957, 0.589115, 0.34, 2.645],
+    [4, "eq", "N", 17.773164, 9.521986, 0.783764, 5.665388, 2.022, 0.613517, 0.344, 3.037],
+    [4, "eq", "A", 16.507369, 7.844373, 0.772721, 6.208735, 1.09, null, 0.383, 2.618],
+    [4, "snp", "A", 14.697546, 5.386272, 0.849537, 6.787543, 0.471, null, 0.188, 1.481],
+    [4, "snp", "N", 15.941726, 6.267623, 0.76365, 6.345821, 1.112, 0.647722, 0.073, 1.488],
+    [4, "dnp", "N", 14.691765, 9.516916, 0.497941, 3.430661, 2.18, 0.64669, 0.395, 2.823],
+    [4, "dnp", "A", 13.230147, 7.602823, 0.521626, 3.743895, 1.005, null, 0.432, 2.464],
+    [5, "snp", "A", 13.819948, 5.335992, 0.863784, 5.777148, 0.439, null, 0.188, 1.465],
+    [5, "snp", "N", 14.202784, 6.050847, 0.830109, 5.605342, 1.026, 0.598569, 0.122, 1.297],
+    [5, "eq", "N", 16.892661, 8.898546, 0.855998, 5.412232, 2.029, 0.642989, 0.334, 2.726],
+    [5, "eq", "A", 16.536661, 8.043495, 0.755183, 6.015983, 1.01, null, 0.339, 2.743],
+    [5, "dnp", "A", 14.044862, 8.11591, 0.528826, 3.96477, 1.013, null, 0.334, 2.818],
+    [5, "dnp", "N", 14.355546, 8.953438, 0.482685, 3.639018, 2.013, 0.638469, 0.368, 2.728],
+    [6, "dnp", "N", 14.612294, 9.154172, 0.484037, 3.561914, 2.055, 0.595466, 0.34, 2.66],
+    [6, "dnp", "A", 13.816524, 7.763885, 0.476803, 4.099422, 1.006, null, 0.496, 2.425],
+    [6, "eq", "A", 15.724709, 7.482058, 0.850278, 5.779238, 0.959, null, 0.338, 2.607],
+    [6, "eq", "N", 18.174998, 9.824924, 0.873281, 5.721491, 2.006, 0.623565, 0.317, 3.242],
+    [6, "snp", "N", 13.948985, 6.005047, 0.762613, 5.516754, 1.056, 0.625868, 0.094, 1.377],
+    [6, "snp", "A", 13.891008, 5.145529, 0.747943, 6.275725, 0.376, null, 0.098, 1.392]
+  ]
+}
