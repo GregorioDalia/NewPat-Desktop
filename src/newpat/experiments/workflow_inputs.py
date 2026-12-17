@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import hashlib
 from pathlib import Path, PurePosixPath
 
 from newpat.errors import InputValidationError, ValidationError
 from newpat.experiments.tracking import input_stat_snapshot
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
 from newpat.validation.files import FileIdentities, require_file, require_sidecar
+from newpat.validation.integrity import reference_sha256
 from newpat_scientific.cpi import validate_cutoff_label
 from newpat_scientific.files import FrequencyAlleles, alignment_index_suffixes, alignment_suffix
 from newpat_scientific.panels import read_position_panel
@@ -54,7 +54,7 @@ class ReviewedReference:
                 before[path] = input_stat_snapshot(path.stat())
             for path, expected in files:
                 with path.open("rb") as stream:
-                    if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                    if reference_sha256(stream) != expected:
                         raise _changed_reference(path)
             for path, _ in files:
                 if input_stat_snapshot(path.stat()) != before[path]:

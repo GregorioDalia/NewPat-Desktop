@@ -14,6 +14,7 @@ import zlib
 from uuid import uuid4
 
 from newpat.errors import ValidationError
+from newpat.validation.integrity import reference_sha256
 from newpat_scientific.reference_index import gzi_blocks, verify_layout
 from newpat.preferences import settings_file_lock
 from .igv import LocalIGV
@@ -77,7 +78,7 @@ def _file_sha256(path, *, preview=False):
                 stream.seek(offset)
                 digest.update(stream.read(window))
             return digest.hexdigest()
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        return reference_sha256(stream)
 
 
 def _content_hashes(fasta, *, preview=False):

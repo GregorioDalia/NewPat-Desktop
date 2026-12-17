@@ -20,6 +20,9 @@ CONTAMINATION_COLUMNS = {"chr", "pos1", "pos2"} | _ALLELIC_COUNTS
 DNP_OUTPUT_COLUMNS = CONTAMINATION_COLUMNS | {"total_count"}
 _FREQUENCY_TOLERANCE = Decimal("0.000001")
 _UNSAFE_TSV_FIELD = re.compile(r"[\t\r\n\x00]")
+# shlex splits on space, tab, CR and LF only. Other whitespace, escaping
+# and quotes require its full grammar, including on malformed rows.
+_SHELL_FIELDS = re.compile(r"""["'\\]|[^\S \t\r\n]""")
 
 
 def alignment_suffix(path: Path) -> str:
@@ -86,7 +89,8 @@ def table_rows(path: Path, required: set[str], context: str, *, whitespace: bool
                     if not line.strip():
                         continue
                     try:
-                        yield number, shlex.split(line, comments=False)
+                        fields = shlex.split(line, comments=False) if _SHELL_FIELDS.search(line) else line.split()
+                        yield number, fields
                     except ValueError as exc:
                         raise ValidationError(f"{path.name}: row {number}, invalid quoting." if language == "en" else
                                               f"{path.name}: riga {number}, delimitazione non valida.") from exc
@@ -129,6 +133,13 @@ def numeric_token(value: str) -> str:
 def nonnegative_integer(value: str, path: Path, number: int, column: str, *,
                         positive=False, language: str = "it") -> int:
     try:
+        # Ordinary positions and counts are already unsigned base-ten integers.
+        # Keep Decimal for signs, exponents, padded values and very long tokens.
+        if len(value) <= 18 and value.isascii() and value.isdigit():
+            number_value = int(value)
+            if positive and not number_value:
+                raise ValueError
+            return number_value
         parsed = Decimal(numeric_token(value))
         if (not parsed.is_finite() or not math.isfinite(float(parsed))
                 or parsed != parsed.to_integral_value() or parsed < (1 if positive else 0)):

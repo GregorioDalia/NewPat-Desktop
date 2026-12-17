@@ -37,6 +37,14 @@ In the terminal menu, change parallelism and block size in the run summary. Save
 
 Check overlapping worker events in `work/parallel/*.jsonl` for actual concurrency. For DNP acquisition inspect the observed processes in `work/dnp-pileup.json`. For SNP BAM acquisition, inspect the strategy, fallback reason and observed process count in the sample’s `work/snp-acquisition.json`. For a multi-sample workflow, follow the work directory recorded for each step and inspect the outer sample events separately.
 
+### Separating startup, validation and completion
+
+Time the whole engine process from launch through exit. For a sequential plan, subtract the sum of the step durations in `workflow-state.json` to measure time outside the steps. Do not use that subtraction when steps overlap. In a separate diagnostic run, use the start and end events in `phases.jsonl` to separate `plan-preflight`, per-step `preparation`, `r-execution` and `output-validation`. Preparation and output checks are already included in the step times. The interval from the final step to process exit includes any remaining summaries, publication and shutdown.
+
+The engine still checks imported tables during preflight and again when preparing a step. Ordinary space-separated fields and short unsigned integers take a simpler parsing path. Quoting, escapes, additional whitespace characters and decimal notation retain their original parsers. Compare the same tables, warnings and rejection cases before accepting a timing.
+
+For desktop references, measure registration, reopening the catalog, selecting the reference, each preview and starting the reviewed plan separately. Each preview and launch still requires complete reference digests. For files of at least 32 MiB the desktop can read the next 2 MiB block while hashing the current block in order. A dry run ends before the engine starts. Report it separately from the time of an installed analysis.
+
 ### Measuring process scheduling in the engine
 
 The R equivalence check records two synthetic comparisons under `pool_comparison` in `r-equivalence.json`. Both use the current checkout and exclude the first round from the measured trials. Timings are descriptive. A change to the expected reads, coverage or worker limits fails the check.

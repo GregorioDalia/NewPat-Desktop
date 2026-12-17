@@ -18,6 +18,7 @@ from newpat.errors import ValidationError
 from newpat.desktop.app import DesktopApplication
 from newpat.desktop import references
 from newpat.desktop.references import ReferenceCatalog, build_fasta_index
+from newpat.validation import integrity
 
 
 @pytest.fixture
@@ -29,6 +30,53 @@ def fasta(tmp_path, data=b">first chromosome\r\nACGT\r\nNntc\r\na\r\n>second\nAg
     path = tmp_path / "sample.fa"
     path.write_bytes(data)
     return path
+
+
+@pytest.mark.parametrize("size", [0, 7, 8, 9, 15, 16, 33, 255])
+def test_full_reference_digest_keeps_order_across_read_boundaries(tmp_path, monkeypatch, size):
+    monkeypatch.setattr(integrity, "_BLOCK_SIZE", 8)
+    monkeypatch.setattr(integrity, "_READ_AHEAD_MINIMUM", 8)
+    data = bytes(range(size))
+    path = fasta(tmp_path, data)
+    expected = hashlib.sha256(data).hexdigest()
+    assert references._file_sha256(path) == expected
+    with patch.object(ThreadPoolExecutor, "submit", side_effect=RuntimeError("threads unavailable")) as submit:
+        assert references._file_sha256(path) == expected
+        assert submit.call_count == int(size >= 8)
+
+
+def test_failed_read_ahead_aborts_verification(tmp_path, monkeypatch):
+    monkeypatch.setattr(integrity, "_READ_AHEAD_MINIMUM", 1)
+    monkeypatch.setattr(integrity, "_BLOCK_SIZE", 8)
+    with fasta(tmp_path).open("rb") as stream:
+        reader = Mock(wraps=stream)
+        reader.read.side_effect = [stream.read(8), OSError("read failed")]
+        with pytest.raises(OSError, match="read failed"):
+            integrity.reference_sha256(reader)
+
+
+def test_full_check_rejects_unsampled_edit_after_review(tmp_path, monkeypatch, catalog):
+    from newpat.errors import InputValidationError
+    from newpat.experiments.workflow_inputs import ReviewedReference
+
+    monkeypatch.setattr(integrity, "_READ_AHEAD_MINIMUM", 4096)
+    monkeypatch.setattr(integrity, "_BLOCK_SIZE", 4096)
+    monkeypatch.setattr(references, "_FULL_PREVIEW_LIMIT", 4096)
+    path = fasta(tmp_path, b">chr1\n" + b"ACGT\n" * 8192)
+    entry = catalog.register("custom", path)
+    reviewed = ReviewedReference(path, entry["fasta_sha256"], entry["index_sha256"])
+    reviewed.recheck()
+    original_stamp = references._stamp
+    stamp = original_stamp(path)
+    with path.open("r+b") as stream:
+        stream.seek(8192)
+        stream.write(b"T")
+    monkeypatch.setattr(references, "_stamp", lambda p: stamp if p == path else original_stamp(p))
+    assert catalog.list()["entries"][0]["available"]
+    with pytest.raises(ValidationError, match="missing or changed"):
+        catalog.resolve(entry["id"])
+    with pytest.raises(InputValidationError, match=path.name):
+        reviewed.recheck()
 
 
 def test_local_registration_index_restart_and_replacement(tmp_path, catalog):

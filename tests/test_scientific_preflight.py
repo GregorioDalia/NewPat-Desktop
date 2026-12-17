@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.files import (
     require_contamination_input, require_count_input, require_dnp_input, require_population_frequencies,
-    require_snp_pileup,
+    require_snp_pileup, table_rows, nonnegative_integer,
 )
 from newpat_scientific.panels import read_snp_list
 from newpat_scientific.snp import prepare_snp
@@ -35,6 +37,38 @@ class ScientificPreflightTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValidationError, "riga 2.*N_ALT"):
                     require_contamination_input(path)
                 self.assertEqual(path.read_bytes(), before)
+
+    def test_whitespace_rows_keep_the_original_posix_quoting_and_delimiters(self):
+        examples = [
+            "  chr1\t\t17  A#B", '"chr 1" 17 "a b"', "chr1 17 ''", r"chr\ 1 17 a\#b",
+            "chr1 17 A\u00a0B", "chr1 17 A\vB", "chr1 17 a\x1cb", "chr1 17 a\fb",
+            "chr1 17 é", "chr1 17 \u2002a", "chr1 17 #literal",
+        ]
+        self.table.write_text("chr pos label\n\n" + "\n".join(examples), encoding="utf-8")
+        with patch("newpat_scientific.files.shlex.split", wraps=shlex.split) as quoted:
+            actual = list(table_rows(self.table, {"chr", "pos"}, "test", whitespace=True))
+        self.assertEqual([(n, list(row.values())) for n, row in actual],
+                         [(n, shlex.split(s, comments=False)) for n, s in enumerate(examples, 3)])
+        self.assertFalse(any(call.args[0].strip() == examples[0].strip() for call in quoted.call_args_list))
+        for bad in ['"chr1 17 A', "chr1 17 a\\"]:
+            self.table.write_text("chr pos label\n\n" + bad, encoding="utf-8")
+            with self.assertRaisesRegex(ValidationError, "row 3, invalid quoting"):
+                list(table_rows(self.table, set(), "test", whitespace=True, language="en"))
+
+    def test_integer_tokens_keep_precision_range_and_positive_constraint(self):
+        def parse(value, positive=False):
+            return nonnegative_integer(value, self.table, 8, "position", positive=positive, language="en")
+
+        for token in ("0", "000", "-0", "0e+4"):
+            self.assertEqual(parse(token), 0)
+            with self.assertRaisesRegex(ValidationError, "row 8.*positive"):
+                parse(token, True)
+        for token, value in (("0123", 123), (" 12 ", 12), ("+12.0", 12), ("12e2", 1200),
+                             ("9" * 18, 10**18 - 1), ("9" * 19, 10**19 - 1), ("1e300", 10**300)):
+            self.assertEqual(parse(token, True), value)
+        for token in ("", "1_2", "٣", "²", "3.1", "1e309", "-1", "nan", "9" * 5000):
+            with self.assertRaisesRegex(ValidationError, "row 8.*non-negative"):
+                parse(token)
 
     def test_padded_names_return_canonical_contigs_and_never_hide_duplicate_loci(self):
         path = self.counts('" chr1 "\t10\t11\t95\t5\t0', extra_header="\ttotal_count", extra_row="\t100")
