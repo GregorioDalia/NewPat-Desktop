@@ -245,3 +245,93 @@ def test_unsigned_table_version_covers_replacement_and_removal(tmp_path):
         with pytest.raises(DesktopMessageError) as changed:
             store.table("example", file["id"], **params)
         assert changed.value.code == "table_changed"
+
+
+@pytest.mark.parametrize("signed", [False, True])
+def test_summary_seeds_unfiltered_pages_without_skipping_first_verification(tmp_path, rows_read, monkeypatch, signed):
+    from test_gui_results import artifact, validation
+
+    run = make_run(tmp_path, "snp-call", marker="SNP")
+    local = "output/SNPcall_output.txt"
+    path = run / local
+    notes = [f"voce {n} ß\t\"test\"\n続き" for n in range(4100)]
+    with path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream, delimiter="\t", lineterminator="\r\n")
+        writer.writerow(["GT", "total_count", "note"])
+        for n, note in enumerate(notes):
+            if n % 17 == 0:
+                writer.writerow([])
+            writer.writerow(["0/1", "1.2e2" if n % 2 else "120", note])
+    if signed:
+        validation(run, "snp-call", {"sites": artifact(run, local)})
+    monkeypatch.setattr(result_tables, "_MAX_CHECKPOINTS", 8)
+    store = ResultsStore(tmp_path)
+    view = store.open_view("example")
+    entry = view["overview"]["modules"][0]["entries"][0]
+    assert entry["read_observations"] == 4100 * 120 and rows_read == [4100]
+    file = next(f for f in view["files"] if f["name"] == path.name)
+    version = file.get("recorded_sha256") or file["table_version"]
+    assert ("table_version" in file) is not signed
+    assert "table_version" not in view["overview"]["modules"][0]["files"][0]
+
+    calls = []
+    real = result_tables.hashlib.file_digest
+
+    def counted(stream, *args, **kwargs):
+        if stream.name == str(path):
+            calls.append(stream.name)
+        return real(stream, *args, **kwargs)
+
+    monkeypatch.setattr(result_tables.hashlib, "file_digest", counted)
+    for offset in (0, 2047, 4048, 4099):
+        page = store.table("example", file["id"], offset=offset, limit=9, expected_version=version)
+        assert [r["note"] for r in page["rows"]] == notes[offset:offset+9]
+        assert page["total"] == page["matched"] == 4100
+        assert page["row_numbers"] == list(range(offset, min(offset+9, 4100)))
+        assert rows_read[-1] <= 1033
+    assert len(calls) == int(signed)
+    filtered = store.table("example", file["id"], query="4099 SS", expected_version=version)
+    assert rows_read[-1] == 4100 and filtered["row_numbers"] == [4099]
+
+
+def test_short_or_invalid_scans_never_publish_an_index(tmp_path, rows_read):
+    from test_gui_results import artifact
+
+    run = make_run(tmp_path)
+    path = run / "output/cells.tsv"
+    table(path, ["number"], [[n] for n in range(500)])
+    digest = artifact(run, "output/cells.tsv")["sha256"]
+    indexes = result_tables.PageIndexCache()
+    with result_tables.open_table(path, digest=digest, mismatch="changed", indexes=indexes) as (_, rows):
+        assert next(rows) == ["0"]
+    assert not indexes._indexes
+    with pytest.raises(ValueError, match="changed"):
+        with result_tables.open_table(path, digest="1"*64, mismatch="changed", indexes=indexes) as (_, rows):
+            assert len(list(rows)) == 500
+    assert not indexes._indexes
+    with path.open("a", encoding="utf-8") as f:
+        f.write("incomplete\trow\n")
+    with pytest.raises(ValueError, match="501|502"):
+        with result_tables.open_table(path, digest=None, mismatch="changed", indexes=indexes) as (_, rows):
+            list(rows)
+    assert not indexes._indexes
+
+
+def test_replacement_after_summary_never_uses_an_old_table(tmp_path):
+    from newpat.errors import DesktopMessageError
+    from test_gui_results import artifact, validation
+
+    run = make_run(tmp_path, "snp-call", marker="SNP")
+    relative = "output/SNPcall_output.txt"
+    path = run / relative
+    table(path, ["GT", "total_count"], [["0/1", "1"]] * 900)
+    validation(run, "snp-call", {"sites": artifact(run, relative)})
+    store = ResultsStore(tmp_path)
+    view = store.open_view("example")
+    descriptor = next(f for f in view["files"] if f["name"] == path.name)
+    mtime = path.stat().st_mtime_ns
+    path.write_bytes(path.read_bytes().replace(b"0/1", b"1/1"))
+    os.utime(path, ns=(mtime, mtime))
+    with pytest.raises(DesktopMessageError) as changed:
+        store.table("example", descriptor["id"], expected_version=descriptor["recorded_sha256"])
+    assert changed.value.code == "table_changed"

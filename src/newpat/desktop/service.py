@@ -136,6 +136,9 @@ class GuiService:
         }
         if method in handlers:
             return handlers[method](**params)
+        if method == "runs.open":
+            store = self._results(params.get("run_id"), params.get("run_token"))
+            return store.open_view(**params)
         result_methods = {"runs.list": "list_runs", "runs.get": "get_run", "runs.resources": "phase_resources",
                           "runs.files": "files", "runs.table": "table", "runs.curve": "curve",
                           "runs.overview": "overview", "runs.import": "register_run"}

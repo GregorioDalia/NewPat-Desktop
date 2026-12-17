@@ -68,6 +68,14 @@ class _DigestReader(io.RawIOBase):
     def readable(self):
         return True
 
+    def seekable(self):
+        # TextIOWrapper needs this for tell(). The digest pass is forward-only:
+        # consumers receive a record iterator, never the underlying stream.
+        return self.source.seekable()
+
+    def tell(self):
+        return self.source.tell()
+
     def readinto(self, buffer):
         count = self.source.readinto(buffer)
         self.digest.update(memoryview(buffer)[:count])
@@ -90,19 +98,63 @@ def _table_stream(path, digest, mismatch):
                     raise _TableChanged(mismatch)
 
 
-@contextmanager
-def open_table(path, *, digest, mismatch):
-    """Verify the same file even when the consumer reads only a prefix."""
-    with _table_stream(path, digest, mismatch) as (stream, _):
-        yield _records(path, stream)
-
-
 @dataclass(frozen=True, slots=True)
 class _Index:
     total: int
     matched: int
     # Each entry holds matches consumed, logical rows consumed and a TextIO seek cookie.
     checkpoints: tuple[tuple[int, int, int], ...]
+    from_summary: bool = False
+
+
+class _Checkpoints:
+    """Record seek positions after complete logical rows, within a fixed budget."""
+
+    def __init__(self, stream):
+        self.stride = _INITIAL_ROW_STRIDE
+        self.next_row = self.stride
+        self.marks = [(0, 0, stream.tell())]
+
+    def add(self, stream, matched, total):
+        self.marks.append((matched, total, stream.tell()))
+        if len(self.marks) > _MAX_CHECKPOINTS:
+            del self.marks[1::2]
+            self.stride *= 2
+        self.next_row = self.marks[-1][1] + self.stride
+
+
+@contextmanager
+def open_table(path, *, digest, mismatch, indexes=None):
+    """Verify the same file even when the consumer reads only a prefix."""
+    completed = None
+    with _table_stream(path, digest, mismatch) as (stream, source):
+        columns, records = _records(path, stream)
+        if indexes is None:
+            yield columns, records
+            return
+        opened = os.fstat(source.fileno())
+        if not (opened.st_ino and opened.st_ctime_ns and stream.seekable()):
+            yield columns, records
+            return
+        stamp = stat_signature(opened)
+
+        def indexed_records():
+            nonlocal completed
+            marks = _Checkpoints(stream)
+            total = 0
+            for total, fields in enumerate(records, 1):
+                if total == marks.next_row:
+                    marks.add(stream, total, total)
+                yield fields
+            completed = _Index(total, total, tuple(marks.marks), from_summary=True)
+
+        yield columns, indexed_records()
+        if stat_signature(os.fstat(source.fileno())) != stamp:
+            raise _TableChanged(mismatch)
+    # Publish only after EOF and a successful digest check. The first page
+    # still verifies its own open file before using these positions.
+    if completed is not None:
+        indexes.put((path, stamp, digest, "", ()), completed)
 
 
 class PageIndexCache:
@@ -123,7 +175,8 @@ class PageIndexCache:
         # Only successfully checked pages with a non-null digest can
         # establish identity. Diagnostic reads use a separate null key.
         with self._lock:
-            return any(key[:3] == (path, stamp, digest) for key in self._indexes)
+            return any(not index.from_summary and key[:3] == (path, stamp, digest)
+                       for key, index in self._indexes.items())
 
     def put(self, key, index):
         with self._lock:
@@ -149,7 +202,12 @@ def _matches(fields, needle, allowed):
     for column, values in allowed:
         if fields[column] not in values:
             return False
-    return not needle or any(needle in value.casefold() for value in fields)
+    if not needle:
+        return True
+    for value in fields:
+        if needle in value.casefold():
+            return True
+    return False
 
 
 def _scan_page(stream, columns, records, offset, limit, needle, allowed, build_index):
@@ -157,23 +215,17 @@ def _scan_page(stream, columns, records, offset, limit, needle, allowed, build_i
     matched = total = 0
     unfiltered = not needle and not allowed
     stop = offset + limit
-    stride = _INITIAL_ROW_STRIDE
-    next_checkpoint = stride if build_index else None
-    marks = [(0, 0, stream.tell())] if build_index else []
+    checkpoints = _Checkpoints(stream) if build_index else None
     for total, fields in enumerate(records, 1):
         if unfiltered or _matches(fields, needle, allowed):
             if offset <= matched < stop:
                 rows.append(dict(zip(columns, fields)))
                 numbers.append(total - 1)
             matched += 1
-        if total == next_checkpoint:
-            # tell() is taken after a complete CSV record, including quoted newlines.
-            marks.append((matched, total, stream.tell()))
-            if len(marks) > _MAX_CHECKPOINTS:
-                del marks[1::2]
-                stride *= 2
-            next_checkpoint = marks[-1][1] + stride
-    return _Index(total, matched, tuple(marks) if matched else ()), rows, numbers
+        if checkpoints and total == checkpoints.next_row:
+            checkpoints.add(stream, matched, total)
+    marks = tuple(checkpoints.marks) if checkpoints and matched else ()
+    return _Index(total, matched, marks), rows, numbers
 
 
 def _indexed_page(index, stream, columns, records, offset, limit, needle, allowed, changed):
@@ -221,7 +273,7 @@ def read_table_page(path, offset, limit, query, filters, *, indexes, verify, rec
         if cached is None:
             index, rows, numbers = _scan_page(stream, columns, records, offset, limit, needle, allowed, cacheable)
         else:
-            index = cached
+            index = _Index(cached.total, cached.matched, cached.checkpoints) if cached.from_summary else cached
             rows, numbers = _indexed_page(index, stream, columns, records, offset, limit, needle, allowed, changed)
         named = path.stat()
         # Compare change times on the same handle. On Windows stat(path) and
@@ -231,6 +283,6 @@ def read_table_page(path, offset, limit, query, filters, *, indexes, verify, rec
         if (stat_signature(os.fstat(source.fileno())) != stamp or not os.path.samestat(opened, named)
                 or (named.st_size, named.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns)):
             raise _TableChanged(changed)
-    if cacheable and cached is None:
+    if cacheable and (cached is None or cached.from_summary):
         indexes.put(key, index)
     return columns, rows, numbers, index.total, index.matched

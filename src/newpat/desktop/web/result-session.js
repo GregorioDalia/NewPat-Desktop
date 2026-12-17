@@ -96,14 +96,9 @@ window.NewPatResultSession = function createResultSession({
   }
 
   async function readRun(id, token) {
-    // All parts of the view must refer to the same selection, even if a
-    // different window switches archives while this request is in flight.
-    const record = rpc('runs.get', runParams(id, token));
-    const params = runParams(id, token || (await record).run_token || null);
-    const [run, overview, inventory] = await Promise.all([
-      record, rpc('runs.overview', params), rpc('runs.files', params),
-    ]);
-    return {run, overview, files: inventory.files || inventory};
+    // Keep a stable key order for refresh comparisons, regardless of transport.
+    const {run, overview, files} = await rpc('runs.open', runParams(id, token));
+    return {run, overview, files};
   }
 
   async function loadRun(id, remember = true, token = null) {
@@ -207,7 +202,9 @@ window.NewPatResultSession = function createResultSession({
   function searchTable(query, onError) {
     cancelTable();
     state.tableSearch = query;
-    searchTimer = setTimeout(() => loadTable().catch(onError), 300);
+    // Coalesce typing, but let clearing a filter restore the first page now.
+    if (!query) return loadTable().catch(onError);
+    searchTimer = setTimeout(() => loadTable().catch(onError), 150);
   }
 
   async function refreshOpenedRun({languageChanged = false} = {}) {

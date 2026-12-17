@@ -28,6 +28,9 @@ let referenceTestEntries=[],transferTestState={status:'idle'};
 handlers['references.list']=()=>({entries:referenceTestEntries});
 handlers['references.download_status']=()=>transferTestState;
 handlers['references.resolve']=({id})=>({entry:referenceTestEntries.find(e=>e.id===id)});
+handlers['runs.open']=async p=>({
+  run:await handlers['runs.get'](p), overview:await handlers['runs.overview'](p), files:await handlers['runs.files'](p),
+});
 handlers['runs.curve']=p=>handlers['runs.table']({...p,offset:0,limit:20000});
 const env={console,document,performance:testClock,Intl,URL,AbortController,location:{href:'http://127.0.0.1:1234/token/web/index.html',origin:'http://127.0.0.1:1234'},setTimeout:()=>1,clearTimeout(){},fetch:async(url,options)=>{assert.equal(url,'../api');const body=JSON.parse(options.body);requests.push(body);const fn=handlers[body.method];assert(fn,'Unexpected RPC '+body.method);return{ok:true,json:async()=>({id:body.id,result:fn(body.params)})}},NewPatIGV:{dispose(){navigationCallback=null},getNavigation(){return {locus:env.locus||'all',chromosome:env.locus&&env.locus!=='all'?env.locus.split(':')[0]:'all',chromosomes:[{name:'chr1',length:1000000},{name:'X',length:100000}],canBack:!!env.locus,canZoom:!!env.locus&&env.locus!=='all',wholeGenome:!env.locus||env.locus==='all'}},onNavigation(callback){navigationCallback=callback;callback(this.getNavigation());return()=>{navigationCallback=null}},async wholeGenome(){await this.search('all')},async back(){await this.search('chr1:100-200')},async zoomIn(){await this.search('chr1:125-175')},async zoomOut(){await this.search('chr1:50-250')},setLanguage(){},resize(){},async mount(node,config){env.viewer={node,config}},async search(locus){env.locus=locus;navigationCallback?.(this.getNavigation())},async exportSession(){return {locus:'chr1:100-200',tracks:[]}}}};env.window=env;
 env.crypto = require('node:crypto').webcrypto;
@@ -881,6 +884,28 @@ async function checkUiWrites(app) {
 
 async function checkResultReads(app) {
   const prior = {...handlers};
+  // Drive the production debounce without relying on timers or the host clock.
+  const timers = new Map(), queries = [];
+  const schedule = env.setTimeout, cancel = env.clearTimeout;
+  try {
+    env.setTimeout = (fn, delay) => { timers.set(fn, delay); return fn };
+    env.clearTimeout = id => timers.delete(id);
+    const filter = env.NewPatResultSession({
+      state: {runId:'one', tableFile:'one', tableOffset:100}, render() {}, dialogOpen:()=>false,
+      rpc: async (method, params) => { queries.push([method, params.query, params.offset]); return {} },
+    });
+    for (const q of ['a','ab','abc']) filter.searchTable(q, assert.fail);
+    assert.deepEqual([...timers.values()], [150]);
+    const [last] = timers.keys();
+    timers.delete(last);
+    await last();
+    filter.searchTable('pending', assert.fail);
+    await filter.searchTable('', assert.fail);
+    assert.deepEqual(queries, [['runs.table','abc',0], ['runs.table','',0]]);
+    filter.searchTable('other', assert.fail);
+    filter.clearEntry();
+    check(timers.size === 0, 'Search coalesces typing, clears immediately and never runs after leaving a table');
+  } finally { env.setTimeout = schedule; env.clearTimeout = cancel }
   const {state} = app;
   const dialog = () => element('modal-root').innerHTML;
   const open = id => app.action('open-file', {id});
@@ -1028,7 +1053,10 @@ async function checkResultReads(app) {
   await app.action('export-run', {});
   await app.refreshOpenedRun();
   const linked = requests.slice(start).filter(r => r.params.run_id);
-  check(linked.length >= 9 && linked.every(r => r.params.run_token === token),
+  check(linked.filter(r => r.method === 'runs.open').length === 2 &&
+        !linked.some(r => ['runs.get', 'runs.overview', 'runs.files'].includes(r.method)),
+        'Opening and refreshing each request one coherent archive view');
+  check(linked.length >= 5 && linked.every(r => r.params.run_token === token),
         'The archive row, detail, table, exports and refresh share one experiment selection');
   const savedFetch = env.fetch;
   try {
@@ -2093,7 +2121,7 @@ async function checkResultReads(app) {
  await app.action('result-module',{module:'snp-call|SNP'});check(element('main').innerHTML.includes('data-action="run-igv"'),'Coordinate-bearing result rows link to IGV when source inputs are recorded');
  handlers['jobs.result_id']=params=>{check(params.job_id==='old-job','Activity resolves the selected session job');return {run_id:'imported-original'}};
  await app.action('open-run',{job:'old-job',id:'same-basename'});
- check(requests.some(r=>r.method==='runs.get'&&r.params.run_id==='imported-original')&&!requests.some(r=>r.method==='runs.get'&&r.params.run_id==='same-basename'),'Opening an Activity card uses its registered archive ID after switching result folders');
+ check(requests.some(r=>r.method==='runs.open'&&r.params.run_id==='imported-original')&&!requests.some(r=>r.method==='runs.open'&&r.params.run_id==='same-basename'),'Opening an Activity card uses its registered archive ID after switching result folders');
  await app.loadRun('run-1');
  const originalGet=handlers['runs.get'],originalOverview=handlers['runs.overview'];app.state.run={...run,status:'running'};app.state.runTab='provenance';app.state.module=null;
  handlers['runs.get']=()=>({...run,status:'interrupted',status_note:'Previous process ended.'});handlers['runs.overview']=()=>({...overview});await app.refreshOpenedRun();

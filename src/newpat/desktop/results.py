@@ -1048,6 +1048,21 @@ class ResultsStore:
         record, context = self._checked_run(run_id)
         return self._run_details(record, context)
 
+    def open_view(self, run_id, *, run_token=None):
+        """Build one interactive view from a single checked archive inventory."""
+        record, context = self._checked_run(run_id)
+        if run_token is not None and run_token != record["run_token"]:
+            raise self.archive_changed()
+        # A settings warning belongs to the detail record, as in get_run().
+        record["warnings"] = list(record["warnings"])
+        details = self._run_details(record, context)
+        index = index_artifacts(context)
+        files = self._file_descriptors(run_id, context, artifact_index=index)
+        inventory = self._window_files(context["run"], files)
+        overview = self._build_overview(run_id, context, files, index)
+        self.verify_selection(run_id, record["run_token"])
+        return {"run": details, "overview": overview, "files": inventory}
+
     def reuse_snapshot(self, run_id):
         """Rebuild a draft from the exact metadata checked against the receipt."""
         record, context = self._checked_run(run_id)
@@ -1189,15 +1204,20 @@ class ResultsStore:
         return descriptors
 
     def files(self, run_id) -> list[dict]:
+        context = self._context(run_id)
+        return self._window_files(context["run"], self._file_descriptors(run_id, context))
+
+    @staticmethod
+    def _window_files(run, files):
         # Bind unsigned files to this window's inventory, keeping physical
         # timestamps and file IDs out of portable scientific summaries.
-        context = self._context(run_id)
-        files = self._file_descriptors(run_id, context)
+        inventory = []
         for file in files:
             if file["kind"] == "table" and not file.get("recorded_sha256"):
-                path = scoped_path(context["run"], file["relative_path"], file=True)
-                file["table_version"] = table_version(path.stat())
-        return files
+                path = scoped_path(run, file["relative_path"], file=True)
+                file = {**file, "table_version": table_version(path.stat())}
+            inventory.append(file)
+        return inventory
 
     def caller_count_tables(self, run_id, successful_steps, sample_ids):
         """Resolve reusable native counts from one inventory and check recorded hashes."""
@@ -1468,7 +1488,7 @@ class ResultsStore:
         counts = Counter()
         message = f"{path.name}: " + translation(("La tabella dei genotipi è cambiata dopo la verifica dell’esperimento.",
                                                    "The genotype table has changed since the experiment was verified."), self.language)
-        with open_table(path, digest=digest, mismatch=message) as (columns, records):
+        with open_table(path, digest=digest, mismatch=message, indexes=self._table_indexes) as (columns, records):
             recognized = "GT" in columns
             genotype_column = columns.index("GT") if recognized else None
             depth_column = columns.index("total_count") if "total_count" in columns else None
@@ -1510,5 +1530,8 @@ class ResultsStore:
     def _overview(self, run_id, context, module=None, marker=None):
         artifact_index = index_artifacts(context)
         files = self._file_descriptors(run_id, context, artifact_index=artifact_index)
+        return self._build_overview(run_id, context, files, artifact_index, module, marker)
+
+    def _build_overview(self, run_id, context, files, artifact_index, module=None, marker=None):
         return build_overview(run_id, context, files, artifact_index, module, marker,
                               language=self.language, max_rows=_MAX_SUMMARY, calling_stats=self._calling_stats)

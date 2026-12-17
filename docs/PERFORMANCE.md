@@ -45,6 +45,12 @@ The engine still checks imported tables during preflight and again when preparin
 
 For desktop references, measure registration, reopening the catalog, selecting the reference, each preview and starting the reviewed plan separately. Each preview and launch still requires complete reference digests. For files of at least 32 MiB the desktop can read the next 2 MiB block while hashing the current block in order. A dry run ends before the engine starts. Report it separately from the time of an installed analysis.
 
+### Time to the first usable result
+
+Measure each analysis separately, then repeat with the same samples in a chained plan and with saved calling tables. Keep prenatal and postnatal CPI distinct. Check family assignments, site counts, summary values and the original rows before accepting a timing. Record engine exit, archive readiness, the displayed overview and the first usable table or curve separately. State whether the timing includes the desktop runtime, virtual machine startup and rendering.
+
+Opening or refreshing a result requests one checked archive view (`runs.open`). A complete genotype summary can also prepare bounded row positions for later pages. The first signed page still verifies its digest. Filtered pages have independent indexes. For interactive timings distinguish the first filter, navigation within it, clearing the filter and applying it again. The search waits 150 ms after the last edit to coalesce typing. Clearing the filter starts a request immediately. Include that delay in user-visible timings, separately from service latency.
+
 ### Measuring process scheduling in the engine
 
 The R equivalence check records two synthetic comparisons under `pool_comparison` in `r-equivalence.json`. Both use the current checkout and exclude the first round from the measured trials. Timings are descriptive. A change to the expected reads, coverage or worker limits fails the check.

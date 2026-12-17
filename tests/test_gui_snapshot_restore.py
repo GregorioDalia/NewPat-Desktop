@@ -42,8 +42,15 @@ class SnapshotRestoreTests(GuiRuntimeFixture):
         b = self._run_trio("Project B", 1.1, swap=True)
         selected = service.job_result_id(job["id"])
         self.assertEqual(service.call("runs.get", selected)["name"], "Project A")
+        view = service.call("runs.open", selected)
+        self.assertEqual(view["run"], service.call("runs.get", selected))
+        self.assertEqual(view["overview"], service.call("runs.overview", selected))
+        self.assertEqual(view["files"], service.call("runs.files", selected))
         a.rename(self.root / "backup")
         b.rename(a)
+        with self.assertRaises(DesktopMessageError) as stale:
+            service.call("runs.open", selected)
+        self.assertEqual(stale.exception.code, "archive_changed")
         with self.assertRaises(DesktopMessageError) as changed:
             service.job_result_id(job["id"])
         self.assertEqual(changed.exception.code, "archive_changed")
@@ -114,6 +121,11 @@ class SnapshotRestoreTests(GuiRuntimeFixture):
         self.assertEqual(report_cases(service._results(), a.name), [])
         warning, = service._results().get_run(a.name)["warnings"]
         self.assertEqual(warning["source"], "run.json")
+        view = service.call("runs.open", {"run_id": a.name})
+        self.assertEqual(view["run"]["warnings"], [warning])
+        self.assertTrue(view["files"])
+        self.assertTrue(view["overview"]["modules"])
+        self.assertTrue(all(not group["entries"] and group["warnings"] for group in view["overview"]["modules"]))
         self.assertIn("Referto bloccato", warning["message"])
         with self.assertRaises(ValidationError):
             service.run_prepare(a.name, "cpin", from_calling_tables=True)

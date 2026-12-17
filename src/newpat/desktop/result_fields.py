@@ -271,6 +271,9 @@ def prenatal_support_fields(row):
 def read_count(value):
     if value is None or value in MISSING:
         return None
+    # Plain, short count fields are exact without constructing a Decimal.
+    if isinstance(value, str) and len(value) <= 18 and value.isascii() and value.isdigit():
+        return int(value)
     try:
         number = Decimal(value)
     except (TypeError, ValueError, InvalidOperation):

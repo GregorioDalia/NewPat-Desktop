@@ -1116,3 +1116,49 @@ def test_comparison_matrices_follow_recorded_regions_not_lexical_order(language,
                         "id": str(i), "step_id": step["id"]} for i, step in enumerate(steps)]}
     _add_genotypes("run", group, context, {}, language, None)
     assert [group["matrix_labels"][key] for key in group["matrix_file_ids"]] == names
+
+
+def test_open_view_shares_only_the_current_inventory(archive, monkeypatch):
+    from newpat.errors import DesktopMessageError
+
+    run = make_run(archive, "snp-call", marker="SNP")
+    table(run / "output/SNPcall_output.txt", ["GT", "total_count"], [["0/1", "102"]])
+    original = ResultsStore(archive)
+    expected = {"run": original.get_run("example"), "files": original.files("example"),
+                "overview": original.overview("example")}
+    store = ResultsStore(archive)
+    calls = []
+    for name in ("_checked_run", "_file_descriptors"):
+        def count(*args, original=getattr(store, name), **kw):
+            calls.append(original.__name__)
+            return original(*args, **kw)
+        monkeypatch.setattr(store, name, count)
+    assert store.open_view("example", run_token=expected["run"]["run_token"]) == expected
+    assert calls == ["_checked_run", "_file_descriptors"]
+    table(run / "output/added.tsv", ["id"], [["new"]])
+    assert len(store.open_view("example")["files"]) == len(expected["files"])+1
+    with pytest.raises(DesktopMessageError) as stale:
+        store.open_view("example", run_token="stale")
+    assert stale.value.code == "archive_changed"
+    build = store._build_overview
+
+    def replace_before_return(*args):
+        overview = build(*args)
+        run.rename(archive / "previous")
+        make_run(archive)
+        return overview
+
+    monkeypatch.setattr(store, "_build_overview", replace_before_return)
+    with pytest.raises(DesktopMessageError) as replaced:
+        store.open_view("example")
+    assert replaced.value.code == "archive_changed"
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("0", 0), ("001", 1), ("9" * 18, 10**18 - 1), ("9" * 19, 10**19 - 1),
+    ("1e3", 1000), ("-1", None), ("0.1", None), ("Inf", None), ("NA", None), ("1e309", None),
+])
+def test_read_native_counts_without_rounding(value, expected):
+    from newpat.desktop.result_fields import read_count
+
+    assert read_count(value) == expected
