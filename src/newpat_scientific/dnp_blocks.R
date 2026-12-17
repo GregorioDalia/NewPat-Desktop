@@ -196,7 +196,7 @@ newpat_dnp_read_ranges <- function(index, rows, max_bytes = 8 * 1024^2) {
 }
 
 # samtools emits unquoted tab-separated ASCII. Base R's general table scanner
-# spends substantial time on deep joint pileups even when most columns are
+# spends substantial time on deep pileups even when most columns are
 # skipped. Decode ordinary rows one read range at a time and retain only the
 # requested columns. NULL hands all other input back to the original scanner.
 newpat_dnp_parse_tabs <- function(chunks, row_count, classes, column_names) {
@@ -291,9 +291,11 @@ newpat_dnp_read <- function(index, rows, connection, columns = NULL) {
       value
     }, character(1), USE.NAMES = FALSE)
   }
-  # Indivisible compatibility windows may exceed the ordinary 32 MiB grain.
-  # Keep their existing parser and memory behavior.
-  if (length(index$classes) > 7L && sum(index$lengths[rows]) <= 32 * 1024^2) {
+  # Per-sample pileups have seven columns even in multi-BAM runs. Keep the
+  # scanner for short rows and the existing 32 MiB cap for indivisible windows.
+  block_bytes <- sum(index$lengths[rows])
+  wide_single <- length(classes) == 7L && block_bytes >= length(rows) * 64 * 1024
+  if ((length(classes) > 7L || wide_single) && block_bytes <= 32 * 1024^2) {
     parsed <- newpat_dnp_parse_tabs(lines, length(rows), classes, column_names)
     if (!is.null(parsed)) return(parsed)
   }

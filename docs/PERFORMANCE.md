@@ -96,6 +96,20 @@ The Linux native engine was run on the same three synthetic BAMs before and afte
 
 Three paired runs per mode used R 4.4.2 and samtools 1.25, with the joint acquisition at commit `d83f729`. The two implementations ran in alternating order on a shared host. Timing covered the native engine, including parsing, R computation, plots and output validation. BAQ was disabled, the block limit was one locus and diagnostic pileups were retained. In these conditions both acquisition strategies used one samtools worker. Automatic mode used two R workers. The joint pileup occupied 6,096 bytes and the three sample files occupied 5,840 bytes in total. These measurements describe this small fixture. Production-scale processing and other resource settings need separate measurements.
 
+### Reading long DNP pileup rows
+
+The engine writes one seven-column pileup per sample, including in multi-BAM experiments. For blocks averaging at least 64 KiB per requested row, the R reader now attempts the same tab decoder used for joint pileups. It keeps the standard scanner for shorter seven-column rows, blocks over 32 MiB and unsupported input. The 64 KiB cutoff is a heuristic between the original timing sample (23 KiB per row) and the long-row test (188 KiB per row). The block planner, worker limits and scientific checks are unchanged.
+
+The Linux x86-64 comparison timed the entire DNP-only engine process with a budget of four CPUs and 3,905 MiB. All three builds used R 4.5.0 and two R workers. Stable used samtools 1.21 and both development builds used 1.25. For the long rows, each alignment in `examples/synthetic-trio/timing/timing.bam` was repeated four times in place. Each name received a suffix from `_0` to `_3` and trailing `x` characters to reach 45 bytes. The original panel and reference yielded 128 loci, 512 pileup rows and 98,317,168 bytes. The synthetic BAM compresses well, so these runs measure a large pileup with little BAM indexing work.
+
+| Version | Engine time by round (s) | Median (s) | Median R block phase (s) | Median peak PSS (MiB) |
+| --- | --- | ---: | ---: | ---: |
+| A · 0.9.100 (`9bdfcc6`) | 30.752, 30.098, 31.947 | 30.752 | 22.205 | 935 |
+| B · 1.0 before (`178bb8b`) | 31.175, 30.874, 31.288 | 31.175 | 21.992 | 872 |
+| C · 1.0 with the reader change | 19.882, 19.202, 19.762 | 19.762 | 10.885 | 872 |
+
+One warm-up per version was excluded. The round orders were ABC, CAB and BCA on a shared host. PSS was sampled across the process tree about every 150 ms. In B and C, the median sum of read times across workers fell from 19.555 to 1.175 s while the corresponding compute times were 17.038 and 17.073 s. These sums overlap. The elapsed saving is the difference in engine medians, 11.413 s. All twelve runs produced identical table and genotype bytes, with 2,400 REF, 1,600 ALT and zero other reads per locus. Machine-specific results require an installed benchmark.
+
 ### Two callers on distinct disk-backed alignments
 
 The 1.0 development benchmark ran the complete DNPcall and SNPcall engine steps on two different synthetic BAMs with 1,128,000 and 432,000 reads (149.3 MiB combined). Both panels covered 128 loci on four contigs. The two samples had different expected genotypes and coverage. Timing included engine startup, both callers, plots and internal output validation. After each run, the benchmark also compared the eight output tables by SHA-256 and verified the expected alleles, counts and genotypes across 512 sample/locus results.
