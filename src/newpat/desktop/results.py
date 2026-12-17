@@ -14,6 +14,7 @@ import re
 import tempfile
 import threading
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -750,7 +751,9 @@ class ResultsStore:
 
     def _context(self, run_id, *, imports=None, observation=None) -> dict:
         run = self._run(run_id, imports)
-        metadata = read_run_metadata(run)
+        return self._read_context(run, read_run_metadata(run), observation)
+
+    def _read_context(self, run, metadata, observation=None):
         parameters = metadata.get("parameters")
         parameters = parameters if isinstance(parameters, dict) else {}
         samples = [{"id": s["sample_id"], "label": public_label(s["original_name"]), "filename": original_basename(s["original_path"]),
@@ -1037,8 +1040,9 @@ class ResultsStore:
     def phase_resources(self, run_id) -> dict:
         return phase_resource_summary(*self._metadata(run_id))
 
-    def _checked_run(self, run_id):
-        context = self._context(run_id)
+    def _checked_run(self, run_id, context=None):
+        if context is None:
+            context = self._context(run_id)
         record = self._run_record(run_id, context)
         record["integrity_required"] = context["metadata"].get("result_receipt") == 1
         context["warnings"].extend(self._integrity_warnings(context, record["status"]))
@@ -1063,13 +1067,40 @@ class ResultsStore:
         self.verify_selection(run_id, record["run_token"])
         return {"run": details, "overview": overview, "files": inventory}
 
+    @contextmanager
     def reuse_snapshot(self, run_id):
-        """Rebuild a draft from the exact metadata checked against the receipt."""
-        record, context = self._checked_run(run_id)
+        """Use one checked inventory during this draft operation, never across requests."""
+        path = self._run(run_id)
+        before = _file_stamp(path / "run.json")
+        metadata = read_run_metadata(path)
+        inventory = ("output/workflow/workflow-state.json" if metadata.get("workflow") in WORKFLOW_STEPS
+                     else "work/scientific-validation.json")
+
+        def sidecars():
+            try:
+                state = _file_stamp(scoped_path(path, inventory))
+            except (OSError, ValueError):
+                # The context reader handles unavailable outputs. Recalculating
+                # from original inputs can still be valid in that case.
+                state = None
+            return _file_stamp(path / "gui.json"), state
+
+        original = sidecars()
+        record, context = self._checked_run(run_id, self._read_context(path, metadata))
         for warning in record["warnings"]:
             if warning.get("code") == "archive.integrity" and warning.get("source") == "run.json":
                 raise ValidationError(warning["message"])
-        return self._run_details(record, context), context["metadata"]
+        # Result display settings, DNP diagnostics and file descriptors are
+        # unrelated to rebuilding a draft. Families are a fallback for old runs.
+        record.update(steps=context["steps"], draft=context["gui"].get("draft"),
+                      recorded_parameters=context["parameters"])
+        yield record, context
+        # Reject a concurrent restore. Stamps supplement the receipt and file
+        # digests, and never authorize reuse on a later request.
+        if (self._run(run_id) != path or self._selection_token(path, metadata) != record["run_token"]
+                or _file_stamp(path / "run.json") != before
+                or sidecars() != original):
+            raise self.archive_changed()
 
     def report_snapshot(self, run_id):
         """Resolve the record and report rows from one freshly checked inventory."""
@@ -1219,11 +1250,12 @@ class ResultsStore:
             inventory.append(file)
         return inventory
 
-    def caller_count_tables(self, run_id, successful_steps, sample_ids):
+    def caller_count_tables(self, run_id, successful_steps, sample_ids, *, context=None):
         """Resolve reusable native counts from one inventory and check recorded hashes."""
         if not successful_steps:
             return
-        context = self._context(run_id)
+        if context is None:
+            context = self._context(run_id)
         # File browsing also includes unlisted files (for example a backup under
         # an SNP step). Only the producer's own table inventory assigns a sample.
         sealed = context["metadata"].get("result_receipt") == 1
@@ -1233,7 +1265,7 @@ class ResultsStore:
             "Le tabelle di calling non sono identificate in modo univoco. Riapri l’esperimento originale verificato.",
             "The calling tables cannot be uniquely verified. Reopen the original verified experiment.",
         ), self.language)
-        # This is a fresh read of the inventory, after the archive overview.
+        # Also validate bindings when called independently of a draft.
         try:
             self._check_dnp_bindings(context)
         except ValueError as exc:

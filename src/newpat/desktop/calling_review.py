@@ -90,10 +90,15 @@ def verify_imported_counts(store, metadata, samples, fetal, language):
 
 def resume_calling_review(store, run_id, language):
     """Keep family IDs, marker branches, settings and the exact maternal producers."""
+    with store.reuse_snapshot(run_id) as (run, context):
+        return _review_draft(store, run, context, language)
+
+
+def _review_draft(store, run, context, language):
+    run_id, metadata = run["id"], context["metadata"]
     en = language == "en"
     invalid = ("Reopen the completed calling experiment with its original files to review the loci." if en else
                "Per rivedere i loci riapri il calling completato con i suoi file originali.")
-    run, metadata = store.reuse_snapshot(run_id)
     params = run.get("recorded_parameters") or {}
     pending = params.get("calling_review")
     draft = deepcopy(run.get("draft"))
@@ -117,7 +122,7 @@ def resume_calling_review(store, run_id, language):
         raise ValidationError(invalid)
     labels = {s["sample_id"]: s.get("biological_id", s["sample_id"]) for s in params["sample_mapping"]}
     outputs = {}
-    for entry, path in store.caller_count_tables(run_id, completed, labels):
+    for entry, path in store.caller_count_tables(run_id, completed, labels, context=context):
         key = (entry["step_id"], entry["sample_id"])
         if key in outputs or not entry.get("recorded_sha256"):
             raise ValidationError(invalid)

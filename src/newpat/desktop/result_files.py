@@ -124,7 +124,8 @@ def sample_aliases(index):
 PRIVATE_OUTPUT_DIRECTORIES = frozenset({"work", "inputs", "parallel", "__pycache__", "result-integrity", ".git"})
 
 
-def index_artifacts(context, *, expected_outputs=None):
+def index_artifacts(context, *, expected_outputs=None, families_only=False):
+    """Keep family bindings independent of file browsing when restoring a draft."""
     index, families = {}, []
     seen_families = set()
     step_by_id = {s["id"]: s for s in context["steps"]}
@@ -180,7 +181,7 @@ def index_artifacts(context, *, expected_outputs=None):
                     seen_families.add(key)
                     families.append(family)
         path = value.get("path")
-        if isinstance(path, str):
+        if not families_only and isinstance(path, str):
             relative = prefix + path
             # Keep the recorded names before resolving the current files.
             # A missing or linked subtree must not silently shrink a ZIP.

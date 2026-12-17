@@ -51,6 +51,8 @@ Measure each analysis separately, then repeat with the same samples in a chained
 
 Opening or refreshing a result requests one checked archive view (`runs.open`). A complete genotype summary can also prepare bounded row positions for later pages. The first signed page still verifies its digest. Filtered pages have independent indexes. For interactive timings distinguish the first filter, navigation within it, clearing the filter and applying it again. The search waits 150 ms after the last edit to coalesce typing. Clearing the filter starts a request immediately. Include that delay in user-visible timings, separately from service latency.
 
+When reusing archived calling tables, time draft creation, preview and submission separately. Each action checks the parent archive again and uses the same parsed inventory to select count tables within that action. The checks still cover recorded output digests, including files outside the new plan. The desktop skips preparing the result view and reads family assignments from the inventory only when the draft lacks them. A change to the parent record, GUI snapshot or inventory during selection invalidates the operation. For a comparison, use copies of the same archived experiment and verify the original files, selected tables, family roles, executed steps and result rows. Report time to the job manager separately from time to the first usable result.
+
 ### Measuring process scheduling in the engine
 
 The R equivalence check records two synthetic comparisons under `pool_comparison` in `r-equivalence.json`. Both use the current checkout and exclude the first round from the measured trials. Timings are descriptive. A change to the expected reads, coverage or worker limits fails the check.

@@ -9,9 +9,10 @@ import pytest
 
 import test_calling_review
 from test_fetal_sex_gui import maternal_draft, registered_draft
-from test_gui_results import artifact, validation, write_json
+from test_gui_results import artifact, make_run, validation, write_json
 
-from newpat.errors import ValidationError
+from newpat.desktop import results
+from newpat.errors import DesktopMessageError, ValidationError
 from newpat.experiments import tracking
 from newpat.experiments.result_receipts import receipt_database, record_receipt
 from newpat.experiments.runner import DockerComposeRunner
@@ -74,6 +75,93 @@ def reseal(case, run):
     metadata["run_id"] = "previous-version"
     write_json(run / "run.json", metadata)
     record_receipt(receipt_database(case.layout.data_dir), run, metadata)
+
+
+@pytest.mark.parametrize("review", [False, True])
+def test_each_reuse_action_checks_one_inventory_without_building_the_result_view(case, review):
+    source = case.draft("both", ["cpin"], ["cpin"])
+    run = case.stage(source)
+    service = case.service()
+    store = service._results()
+    with (patch.object(store, "_run_details", side_effect=AssertionError("Unneeded result view")),
+          patch.object(results, "read_workflow_state", wraps=results.read_workflow_state) as read,
+          patch.object(results, "check_receipt", wraps=results.check_receipt) as check,
+          patch.object(service.jobs, "start") as launch):
+        draft = (service.review_calling(run.name) if review else
+                 service.run_prepare(run.name, "cpin", from_calling_tables=True))
+        assert read.call_count == check.call_count == 1
+        assert draft["families"] == source["families"]
+        assert len(draft["samples"]) == 8
+        preview = service.plan_preview(draft)
+        assert read.call_count == check.call_count == 2
+        assert [s["workflow"] for s in preview["steps"]] == ["cpin", "cpin"]
+        service.analysis_start(preview["preview_id"])
+        assert read.call_count == check.call_count == 3
+        assert launch.call_args.args[0].draft["samples"] == draft["samples"]
+
+
+@pytest.mark.parametrize("relative", ["run.json", "gui.json", "output/workflow/workflow-state.json"])
+def test_replacing_parent_during_table_selection_prevents_submission(case, relative):
+    run = case.stage(case.draft("dnp", ["cpin"]))
+    service = case.service()
+    draft = service.run_prepare(run.name, "cpin", from_calling_tables=True)
+    preview = service.plan_preview(draft)
+    store = service._results()
+    verify = store.verify_count_table
+    target = run / relative
+    replacement = run / "replacement.json"
+    replacement.write_bytes(target.read_bytes() + b"\n")
+
+    def restore(*args):
+        verify(*args)
+        if replacement.exists():
+            replacement.replace(target)
+
+    with (patch.object(store, "verify_count_table", side_effect=restore),
+          patch.object(service.jobs, "start") as launch):
+        with pytest.raises(DesktopMessageError) as changed:
+            service.analysis_start(preview["preview_id"])
+        assert changed.value.code == "archive_changed"
+        launch.assert_not_called()
+
+
+def test_legacy_family_fallback_keeps_roles_without_resolving_display_files(case):
+    tables = case.tables["DNP"][1:]
+    mapping = [{"sample_id": row["id"], "original_path": row["path"]} for row in tables]
+    run = make_run(case.layout.runs_dir, "cpin", mapping=mapping)
+    write_json(run / "gui.json", {"schema_version": 1, "draft": {"samples": tables}})
+    roles = {"mother": "Mother", "father": "Father", "child": "Child"}
+    trio = {"trio": "Family", "native_trio": "Family_DNPs",
+            **{role: {"sample": name} for role, name in roles.items()},
+            "sites": {"path": "output/archived_sites.tsv"}}
+    validation(run, "cpin", {"cpin-trios": [trio, trio]})
+    with patch("newpat.desktop.result_files.scoped_path", side_effect=AssertionError("Display file")):
+        draft = case.service().run_prepare(run.name, "cpin", from_calling_tables=True)
+    assert draft["families"]["cpin"] == [{"id": "Family", **roles}]
+    assert draft["samples"] == tables
+
+
+def test_reuse_still_checks_parent_outputs_that_are_not_child_inputs(case):
+    run = case.stage(case.draft("dnp", ["cpin"]))
+    root = run / "output/workflow"
+    state = json.loads((root / "workflow-state.json").read_bytes())
+    step, = state["steps"]
+    relative = f"steps/{step['id']}/output/scientific-settings.json"
+    settings = root / relative
+    settings.write_bytes(b'{"limit":1}')
+    step["artifacts"]["scientific-settings"] = artifact(root, relative)
+    write_json(root / "workflow-state.json", state)
+    reseal(case, run)
+    service = case.service()
+    draft = service.run_prepare(run.name, "cpin", from_calling_tables=True)
+    preview = service.plan_preview(draft)
+    settings.write_bytes(b'{"limit":2}')
+    with patch.object(service.jobs, "start") as launch:
+        with pytest.raises(ValidationError, match="scientific-settings"):
+            service.plan_preview(draft)
+        with pytest.raises(ValidationError, match="scientific-settings"):
+            service.analysis_start(preview["preview_id"])
+        launch.assert_not_called()
 
 
 @pytest.mark.parametrize("marker,role", [("DNP", "y"), ("SNP", "autosomes"), ("SNP", "x"), ("SNP", "y")])

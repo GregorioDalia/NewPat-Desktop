@@ -30,6 +30,7 @@ from newpat.desktop.frequency_review import review_frequencies
 from newpat.desktop.jobs import JobManager
 from newpat.desktop.marker_panels import historical_calling_build, historical_table_panel_build, marker_catalog
 from newpat.desktop.plan import prepare_analysis
+from newpat.desktop.result_files import index_artifacts
 from newpat.desktop.result_tables import PageIndexCache
 from newpat.paths import IMPORTED_RUN_PREFIX, ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore, settings_file_lock
@@ -458,7 +459,11 @@ class GuiService:
 
     def run_reuse(self, run_id: str, *, run_token: str | None = None) -> dict:
         store = self._results(run_id, run_token)
-        run, metadata = store.reuse_snapshot(run_id)
+        with store.reuse_snapshot(run_id) as (run, context):
+            return self._reuse_draft(store, run, context)
+
+    def _reuse_draft(self, store, run, context):
+        run_id, metadata = run["id"], context["metadata"]
         draft = run.get("draft")
         if isinstance(draft, dict):
             draft = deepcopy(draft)
@@ -477,7 +482,7 @@ class GuiService:
         if metadata.get("workflow") == "fetal-sex":
             # A standalone CLI run used the user's original tables. Rebuild an
             # editable input draft with the usual archive checks, as for GUI runs.
-            return self._module_draft(store, run_id, run, metadata, {}, "fetal-sex", from_calling_tables=False)
+            return self._module_draft(store, run, context, {}, "fetal-sex", from_calling_tables=False)
         if metadata.get("workflow") != "analysis":
             raise DesktopMessageError("reuse_legacy", "Per questo esperimento precedente creare una nuova analisi e selezionare i file. I risultati restano consultabili.")
         try:
@@ -584,7 +589,11 @@ class GuiService:
         if module not in {"contamination", "cpi", "cpin", "fetal-sex"}:
             raise DesktopMessageError("counts_module", "Scegliere un modulo disponibile per le tabelle di conteggi.")
         store = self._results(run_id, run_token)
-        run, metadata = store.reuse_snapshot(run_id)
+        with store.reuse_snapshot(run_id) as (run, context):
+            return self._prepare_draft(store, run, context, module, from_calling_tables)
+
+    def _prepare_draft(self, store, run, context, module, from_calling_tables):
+        run_id, metadata = run["id"], context["metadata"]
         # A standalone fetal run is defined by its own recorded role mapping.
         # A loose GUI draft next to the result cannot change those identities.
         standalone = metadata.get("workflow") == "fetal-sex" and run.get("integrity_required")
@@ -597,7 +606,7 @@ class GuiService:
                     raise DesktopMessageError("reuse_missing", "Seleziona di nuovo i file in un nuovo esperimento.") from exc
                 source = {}
         source = deepcopy(source)
-        draft = self._module_draft(store, run_id, run, metadata, source, module, from_calling_tables)
+        draft = self._module_draft(store, run, context, source, module, from_calling_tables)
         # Both archive actions can reuse counts. Older maternal tables may be
         # recorded only by role, while an empty draft has no parent inputs.
         fetal = draft.get("fetal_sex") or {}
@@ -617,7 +626,8 @@ class GuiService:
                 draft["calling_source"]["snapshot"] = legacy_count_snapshot(store, draft)
         return draft
 
-    def _module_draft(self, store, run_id, run, metadata, source, module, from_calling_tables):
+    def _module_draft(self, store, run, context, source, module, from_calling_tables):
+        run_id, metadata = run["id"], context["metadata"]
         parameters = metadata.get("parameters", {})
         previous_fetal = source.get("fetal_sex") or {}
         recorded_fetal = parameters.get("fetal_sex") or {}
@@ -657,7 +667,7 @@ class GuiService:
                                           if store.language == "en" else
                                           "Seleziona le tabelle materne di calling completate in una nuova analisi.")
                 choices = {(entry["step_id"], entry["sample_id"]): (entry["marker"], path)
-                           for entry, path in store.caller_count_tables(run_id, producers, {mother})}
+                           for entry, path in store.caller_count_tables(run_id, producers, {mother}, context=context)}
                 assignment = {"source": "sample-tables", "id": mother}
                 for role, ref in roles.items():
                     choice = choices.get((ref["step"], ref["sample"]))
@@ -698,7 +708,7 @@ class GuiService:
         if "autosomes" in regional:
             successful -= {regional[role]["step"] for role in ("x", "y")}
         samples = {}
-        for entry, path in store.caller_count_tables(run_id, successful, mapping):
+        for entry, path in store.caller_count_tables(run_id, successful, mapping, context=context):
             marker = entry["marker"]
             identifier = mapping[entry["sample_id"]]
             if not identifier:
@@ -779,8 +789,9 @@ class GuiService:
             roles = ("mother", "father") if module == "cpi" else ("mother", "father", "child")
             candidates = source.get("families", {}).get(module, [])
             if not candidates:
+                _, recorded_families = index_artifacts(context, families_only=True)
                 candidates = [{"id": row.get("id"), **{role: mapping.get(row.get(role), row.get(role)) for role in roles}}
-                              for row in run.get("families", []) if row.get("module") == module]
+                              for row in recorded_families if row.get("module") == module]
             for family in candidates:
                 if (isinstance(family, dict) and isinstance(family.get("id"), str)
                         and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", family["id"])
