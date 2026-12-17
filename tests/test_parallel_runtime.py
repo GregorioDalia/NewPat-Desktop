@@ -13,8 +13,49 @@ from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
 from newpat.paths import ProjectLayout
-from newpat_scientific.parallel import THREAD_LIMITS, execution_environment
+from newpat_scientific.parallel import THREAD_LIMITS, execution_environment, wait_for_pool_change
 from test_bundled_runner import engine_metadata
+
+
+class PoolWaitTests(unittest.TestCase):
+    def setUp(self):
+        self.children = [Mock(pid=i, returncode=None) for i in (101, 102)]
+        self.open = self.enterContext(patch("os.pidfd_open", create=True, side_effect=[71, 72]))
+        self.poll = self.enterContext(patch("select.poll", create=True)).return_value
+        self.enterContext(patch("select.POLLIN", 1, create=True))
+        self.close = self.enterContext(patch("os.close"))
+        self.sleep = self.enterContext(patch("time.sleep"))
+
+    def test_waits_for_either_child_or_supervision_tick_without_reaping(self):
+        self.poll.poll.return_value = [(72, 1)]
+        wait_for_pool_change(iter(self.children))
+        self.assertEqual([call.args for call in self.poll.register.call_args_list], [(71, 1), (72, 1)])
+        self.poll.poll.assert_called_once_with(50)
+        self.sleep.assert_not_called()
+        self.assertEqual([call.args for call in self.close.call_args_list], [(71,), (72,)])
+        for process in self.children:
+            process.wait.assert_not_called()
+            process.poll.assert_not_called()
+
+    def test_partial_registration_failure_closes_descriptors_and_keeps_polling(self):
+        self.open.side_effect = [71, PermissionError()]
+        wait_for_pool_change(self.children)
+        self.close.assert_called_once_with(71)
+        self.poll.poll.assert_not_called()
+        self.sleep.assert_called_once_with(0.05)
+
+    def test_exited_child_returns_without_sleep_and_interrupt_releases_every_handle(self):
+        self.children[1].returncode = 17
+        wait_for_pool_change(self.children)
+        self.close.assert_called_once_with(71)
+        self.poll.poll.assert_not_called()
+        self.children[1].returncode = None
+        self.open.side_effect = [73, 74]
+        self.poll.poll.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            wait_for_pool_change(self.children)
+        self.assertEqual([call.args for call in self.close.call_args_list], [(71,), (73,), (74,)])
+        self.sleep.assert_not_called()
 
 
 class ParallelRuntimeTests(unittest.TestCase):

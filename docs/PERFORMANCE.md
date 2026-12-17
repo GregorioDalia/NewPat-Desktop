@@ -37,6 +37,15 @@ In the terminal menu, change parallelism and block size in the run summary. Save
 
 Check overlapping worker events in `work/parallel/*.jsonl` for actual concurrency. For DNP acquisition inspect the observed processes in `work/dnp-pileup.json`. For SNP BAM acquisition, inspect the strategy, fallback reason and observed process count in the sample’s `work/snp-acquisition.json`. For a multi-sample workflow, follow the work directory recorded for each step and inspect the outer sample events separately.
 
+### Measuring process scheduling in the engine
+
+The R equivalence check records two synthetic comparisons under `pool_comparison` in `r-equivalence.json`. Both use the current checkout and exclude the first round from the measured trials. Timings are descriptive. A change to the expected reads, coverage or worker limits fails the check.
+
+- `dispatch` compares a serial scan, a two-worker pool with the previous 50 ms sleep and the current two-worker pool. Each set uses all six orders of the three variants. One sparse BAM exercises chromosome tasks. Two and six copies exercise independent sample tasks. Each pileup must match a direct samtools scan byte for byte.
+- `snp` alternates sequential and automatic estimation for two distinct BAMs with a fresh private index directory on every run. Six pairs include the R budget query, required indexes and optional coverage checks. The planner receives two CPUs and 3,072 MiB. The container retains its qualification limits. The fixtures have 10 and 9 reads at the target, with most reads outside it.
+
+Compare `ms` only within a group. `peak` counts observed concurrent pileup processes. `index_overlap_ms` measures the intersection of index preparation intervals, which include setup and cleanup. Full workflow time, peak memory on the installation and performance against a released version require separate runs.
+
 ### Paging through input loci before analysis
 
 The desktop indexes an input table on its first review for each marker and search. It keeps up to eight views in memory, each with at most 1,024 byte offsets at complete record boundaries. Subsequent requests reuse counts and the initial SHA-256 while the file identity and change indicators match. Applying exclusions still reads and hashes the entire original. The index contains no table rows and is never written to disk.

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -455,6 +456,93 @@ class SnpParallelTests(unittest.TestCase):
                     self.assertNotIn("index_seconds", estimates["second"])
                     reused = prepare_alignment_index(source, lengths, lambda args: self.fail("duplicate indexing"))
                     self.assertEqual((reused["format"], reused["action"]), (fmt.upper(), "reused"))
+
+    def pending_bams(self):
+        samples = {}
+        for item in self.plan["samples"]:
+            source = self.root / (item["id"] + ".bam")
+            with source.open("wb") as stream:
+                stream.truncate(16 * 1024**2)
+            samples[item["id"]] = str(source)
+        return [{**step, "parameters": {"mode": "bam"}} for step in self.plan["steps"]], samples
+
+    def test_index_pair_reuses_one_r_budget_but_real_charges_decide_sample_concurrency(self):
+        steps, samples = self.pending_bams()
+        directory = self.root / "paired"
+        directory.mkdir()
+        barrier = threading.Barrier(2, timeout=5)
+        threads = {}
+        limits = {}
+
+        def estimate(step, source, work, probe, *, admission_indexes):
+            name = step["id"]
+            threads[name] = threading.get_ident()
+            limits[name] = probe.deadline - time.monotonic()
+            if name != "snp2":
+                barrier.wait()
+            # Each worker fits by itself. A pair exceeds the 2,000 MiB budget.
+            return 1100 * 1024**2, {"basis": "fixture"}
+
+        with shared_input_indexes(self.root), patch.dict(os.environ, {
+                **self.environment, "SNP_FIXTURE_MEMORY_MIB": "2000"}), \
+                patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=estimate), \
+                patch("newpat_scientific.executor._run_process") as runner:
+            def grant(command, cwd, target, cancellation):
+                self.assertEqual(command[-2:], ["3", "768"])
+                target.write_text(json.dumps({"workers": 2, "tasks": 3, "memory_budget_mib": 2060,
+                                              "coordinator_rss_mib": 60, "memory_per_worker_mib": 768}))
+                return 0
+            runner.side_effect = grant
+            budget, _ = _query_budget(steps, samples, directory, _Cancellation())
+        runner.assert_called_once()
+        self.assertNotEqual(threads["snp0"], threads["snp1"])
+        self.assertLessEqual(max(limits["snp0"], limits["snp1"]), 2.5)
+        self.assertLessEqual(limits["snp2"], 5)
+        self.assertEqual(budget["estimate_worker_limit"], 2)
+        self.assertEqual(budget["workers"], 1)
+        self.assertEqual(budget["reason"], "workload-memory-budget")
+        self.assertEqual(list(json.loads((directory / "sample-estimates.json").read_text())),
+                         ["snp0", "snp1", "snp2"])
+
+    def test_unknown_probe_or_insufficient_budget_never_admits_unmeasured_pair(self):
+        steps, samples = self.pending_bams()
+        for capacity, width in ((1500, 1), (2500, 2)):
+            directory = self.root / str(capacity)
+            directory.mkdir()
+            with self.subTest(capacity=capacity), shared_input_indexes(self.root), \
+                    patch.dict(os.environ, {**self.environment, "SNP_FIXTURE_MEMORY_MIB": str(capacity)}), \
+                    patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=OSError("probe")):
+                budget, costs = _query_budget(steps, samples, directory, _Cancellation())
+                self.assertEqual(budget["estimate_worker_limit"], width)
+                self.assertEqual(budget["workers"], 1)
+                self.assertFalse(costs)
+                self.assertTrue(all(item["memory_mib"] is None for item in
+                                    json.loads((directory / "sample-estimates.json").read_text()).values()))
+
+    def test_pair_deadline_counts_both_checks_excludes_index_time_and_stops_before_next_pair(self):
+        steps, samples = self.pending_bams()
+        from newpat_scientific.snp_parallel import _paired_estimates
+        cancel = _Cancellation()
+        allowances = {}
+
+        def measured(step, samples, directory, probe):
+            allowances[step["id"]] = probe.deadline
+            return {"estimate_seconds": 19.5, "index_seconds": 18.0}
+
+        with patch("newpat_scientific.snp_parallel.time.monotonic", return_value=100), \
+                patch("newpat_scientific.snp_parallel._estimate_step", side_effect=measured):
+            _paired_estimates(steps, samples, self.root, cancel)
+        self.assertEqual(allowances, {"snp0": 102.5, "snp1": 102.5, "snp2": 102.0})
+
+        def stop(step, samples, directory, probe):
+            cancel.receive(signal.SIGTERM, None)
+            return measured(step, samples, directory, probe)
+
+        allowances.clear()
+        with patch("newpat_scientific.snp_parallel._estimate_step", side_effect=stop), \
+                self.assertRaises(KeyboardInterrupt):
+            _paired_estimates(steps, samples, self.root, cancel)
+        self.assertNotIn("snp2", allowances)
 
     def test_failed_required_index_never_admits_a_sample_or_uses_an_external_index(self):
         source = self.root / "unusable.bam"

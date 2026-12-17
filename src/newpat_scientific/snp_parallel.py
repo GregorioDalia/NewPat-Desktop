@@ -7,6 +7,7 @@ one step and one process group, including its R and samtools descendants.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import datetime, timezone
 import gzip
@@ -25,7 +26,7 @@ from newpat_scientific.errors import PlanExecutionError, ValidationError
 from newpat_scientific.files import cram_reference_options
 from newpat_scientific.panels import (read_bam_dictionary, read_snp_positions, reference_lengths,
                                      require_bam_targets, require_reference_windows)
-from newpat_scientific.parallel import THREAD_LIMITS
+from newpat_scientific.parallel import THREAD_LIMITS, wait_for_pool_change
 from newpat_scientific.settings import normalize_settings
 from newpat_scientific.scratch import existing_alignment_index, prepare_alignment_index
 
@@ -77,10 +78,11 @@ def _small_bam_records(path):
 
 class _ProbeWindow:
     """Use the production runner's group cancellation for optional measurement."""
-    def __init__(self, cancellation):
+    def __init__(self, cancellation, *, seconds=None):
         self.cancellation = cancellation
-        self.deadline = time.monotonic() + _PROBE_SECONDS
+        self.deadline = time.monotonic() + (_PROBE_SECONDS if seconds is None else seconds)
         self.index_seconds = 0.0
+        self.index_started = None
 
     @property
     def signum(self):
@@ -95,6 +97,7 @@ class _ProbeWindow:
         from newpat_scientific.executor import _run_process
 
         started = time.monotonic()
+        self.index_started = started
         try:
             log = directory / f"coverage-{identifier}-index.log"
             return prepare_alignment_index(source, sequences,
@@ -241,43 +244,9 @@ def _fixed_single_worker():
             and type(fixed.get("worker_ceiling")) is int and fixed["worker_ceiling"] == 1)
 
 
-def _query_budget(steps, samples, directory, cancellation):
+def _r_budget(tasks, memory, directory, cancellation):
     from newpat_scientific.executor import _run_process
 
-    estimates = {}
-    probe = _ProbeWindow(cancellation)
-    skip_estimates = _fixed_single_worker()
-    for step in steps:
-        if cancellation.signum is not None:
-            raise KeyboardInterrupt
-        if skip_estimates:
-            estimates[step["id"]] = {"basis": "fixed-capacity-serial", "memory_mib": None, "estimate_seconds": 0.0}
-            continue
-        source = Path(samples[step["inputs"]["sample"]])
-        # Only a managed experiment can pass a prepared index on to the caller.
-        prepared = {} if os.getenv("NEWPAT_INPUT_INDEX_DIR") else None
-        index_before = probe.index_seconds
-        started = time.monotonic()
-        try:
-            size, evidence = _sample_estimate(step, source, directory, probe, admission_indexes=prepared)
-        except (OSError, ValidationError, UnicodeError):
-            # Normal execution retains the detailed scientific/input error.
-            size, evidence = None, {"basis": "sample-size-unavailable"}
-        # Keep the entire preparation visible in estimate_seconds. The index
-        # component is already included, even on an inconclusive probe.
-        if probe.index_seconds > index_before:
-            record = (prepared or {}).get(step["id"])
-            evidence["index_seconds"] = probe.index_seconds - index_before
-            evidence["index_action"] = record["action"] if record else "unavailable"
-        estimates[step["id"]] = {**evidence, "estimate_seconds": time.monotonic() - started,
-                                 "memory_mib": (size + _MIB - 1) // _MIB if size else None}
-    if cancellation.signum is not None:
-        raise KeyboardInterrupt
-    sizes = [item["memory_mib"] for item in estimates.values() if item["memory_mib"] is not None]
-    # R sets the CPU ceiling and the minimum charge for a loaded worker.
-    # An outer pool is possible only when two workloads have been estimated.
-    memory = str(min(sizes)) if len(sizes) >= 2 else "unknown"
-    tasks = len(steps)
     expression = ('a <- commandArgs(TRUE); source(a[[1]]); observed <- a[[3]] != "unknown"; '
                   'm <- if (observed) as.numeric(a[[3]]) else NULL; '
                   'cat(jsonlite::toJSON(newpat_parallel_budget(as.integer(a[[2]]), '
@@ -297,16 +266,120 @@ def _query_budget(steps, samples, directory, cancellation):
             or not 1 <= budget["workers"] <= tasks or budget.get("tasks") != tasks
             or (memory == "unknown" and budget["workers"] != 1)):
         raise PlanExecutionError("execution.parallel_budget", "The R process budget is inconsistent with the batch.")
-    costs = {}
-    if skip_estimates:
-        budget["reason"] = "fixed-capacity-serial"
     if budget["workers"] > 1:
         capacity, rss, floor = (budget.get(key) for key in
                                 ("memory_budget_mib", "coordinator_rss_mib", "memory_per_worker_mib"))
         if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
                for value in (capacity, rss, floor)):
             raise PlanExecutionError("execution.parallel_budget", "The R process budget lacks a usable memory limit.")
-        remaining = max(0, math.floor(capacity - rss))
+    return budget
+
+
+def _pending_bam_batch(steps, samples):
+    """Only overlap probes for distinct large BAMs still needing private indexes."""
+    from newpat_scientific.dnp_pileup import _SCAN_MIN_BYTES
+
+    if (os.name != "posix" or not os.getenv("NEWPAT_INPUT_INDEX_DIR") or len(steps) < 2
+            or len({step["inputs"]["sample"] for step in steps}) != len(steps)):
+        return False
+    try:
+        for step in steps:
+            if step["parameters"]["mode"] != "bam":
+                return False
+            source = Path(samples[step["inputs"]["sample"]])
+            if source.suffix.lower() != ".bam" or source.stat().st_size < _SCAN_MIN_BYTES:
+                return False
+            with existing_alignment_index(source) as index:
+                if index is not None:
+                    return False
+    except (OSError, ValidationError):
+        return False
+    return True
+
+
+def _estimate_step(step, samples, directory, probe):
+    if probe.cancellation.signum is not None:
+        raise KeyboardInterrupt
+    source = Path(samples[step["inputs"]["sample"]])
+    prepared = {} if os.getenv("NEWPAT_INPUT_INDEX_DIR") else None
+    index_before = probe.index_seconds
+    started = time.monotonic()
+    try:
+        size, evidence = _sample_estimate(step, source, directory, probe, admission_indexes=prepared)
+    except (OSError, ValidationError, UnicodeError):
+        # Normal execution retains the detailed scientific/input error.
+        size, evidence = None, {"basis": "sample-size-unavailable"}
+    if probe.index_seconds > index_before:
+        record = (prepared or {}).get(step["id"])
+        evidence["index_started_seconds"] = probe.index_started - _STARTED
+        evidence["index_seconds"] = probe.index_seconds - index_before
+        evidence["index_action"] = record["action"] if record else "unavailable"
+    return {**evidence, "estimate_seconds": time.monotonic() - started,
+            "memory_mib": (size + _MIB - 1) // _MIB if size else None}
+
+
+def _paired_estimates(steps, samples, directory, cancellation):
+    """Split the remaining optional time, never an independent five seconds per worker."""
+    remaining = _PROBE_SECONDS
+    estimates = {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for start in range(0, len(steps), 2):
+            if cancellation.signum is not None:
+                raise KeyboardInterrupt
+            pair = steps[start:start + 2]
+            share = remaining / len(pair)
+            jobs = [pool.submit(_estimate_step, step, samples, directory,
+                                _ProbeWindow(cancellation, seconds=share)) for step in pair]
+            for step, job in zip(pair, jobs, strict=True):
+                item = job.result()
+                estimates[step["id"]] = item
+                # Charge both probes even when they overlap. Required indexing
+                # uses the job's cancellation signal and is outside this clock.
+                used = max(0.0, item["estimate_seconds"] - item.get("index_seconds", 0.0))
+                remaining = max(0.0, remaining - used)
+    return estimates
+
+
+def _query_budget(steps, samples, directory, cancellation):
+    if cancellation.signum is not None:
+        raise KeyboardInterrupt
+    skip_estimates = _fixed_single_worker()
+    budget = None
+    width = 1
+    if not skip_estimates and _pending_bam_batch(steps, samples):
+        # Ask R once, before either index starts. Every real sample costs at
+        # least this base. The measured costs below can only reduce admission.
+        base = _SAMPLE_BASE_BYTES // _MIB
+        budget = _r_budget(len(steps), str(base), directory, cancellation)
+        if budget["workers"] >= 2:
+            available = budget["memory_budget_mib"] - budget["coordinator_rss_mib"]
+            if available >= 2 * max(base, math.ceil(budget["memory_per_worker_mib"])):
+                width = 2
+    started = time.monotonic()
+    if skip_estimates:
+        estimates = {step["id"]: {"basis": "fixed-capacity-serial", "memory_mib": None, "estimate_seconds": 0.0}
+                     for step in steps}
+    elif width == 2:
+        estimates = _paired_estimates(steps, samples, directory, cancellation)
+    else:
+        probe = _ProbeWindow(cancellation)
+        estimates = {step["id"]: _estimate_step(step, samples, directory, probe) for step in steps}
+    if cancellation.signum is not None:
+        raise KeyboardInterrupt
+    elapsed = time.monotonic() - started
+    sizes = [item["memory_mib"] for item in estimates.values() if item["memory_mib"] is not None]
+    if budget is None:
+        memory = str(min(sizes)) if len(sizes) >= 2 else "unknown"
+        budget = _r_budget(len(steps), memory, directory, cancellation)
+    budget.update(estimate_worker_limit=0 if skip_estimates else width, estimate_elapsed_seconds=elapsed)
+    costs = {}
+    if skip_estimates:
+        budget["reason"] = "fixed-capacity-serial"
+    elif len(sizes) < 2:
+        budget.update(workers=1, reason="workload-not-observed")
+    if budget["workers"] > 1:
+        remaining = max(0, math.floor(budget["memory_budget_mib"] - budget["coordinator_rss_mib"]))
+        floor = budget["memory_per_worker_mib"]
         charges = sorted(max(math.ceil(floor), size) for size in sizes)
         used = slots = 0
         for charge in charges:
@@ -326,7 +399,7 @@ def _query_budget(steps, samples, directory, cancellation):
             item["charge_mib"] = charge
             item["exclusive"] = costs[identifier] is None
     (directory / "sample-estimates.json").write_text(json.dumps(estimates, indent=2), encoding="utf-8")
-    target.write_text(json.dumps(budget, indent=2), encoding="utf-8")
+    (directory / "budget.json").write_text(json.dumps(budget, indent=2), encoding="utf-8")
     return budget, costs
 
 
@@ -530,7 +603,7 @@ def _run_step_pool(steps, state, root, scripts, cancellation, directory, atomic_
                     atomic_json(root / "workflow-state.json", state)
                     raise PlanExecutionError("execution.process", f"{identifier}: isolated worker failed; see {directory.relative_to(root)}/worker-{identifier}.log.")
             if active and not changed:
-                time.sleep(0.05)
+                wait_for_pool_change(item[0] for item in active.values())
                 continue
             # Snapshot keys before removing admitted work. The policy accounts for
             # every yielded job against the slots and resources still available.
@@ -561,7 +634,7 @@ def _run_step_pool(steps, state, root, scripts, cancellation, directory, atomic_
             if changed:
                 atomic_json(root / "workflow-state.json", state)
             if active:
-                time.sleep(0.05)
+                wait_for_pool_change(item[0] for item in active.values())
     finally:
         _stop_workers(active)
         for _process, record, record_path, _log in active.values():

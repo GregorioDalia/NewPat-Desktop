@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -364,6 +365,69 @@ class DnpPileupTests(unittest.TestCase):
         self.assertEqual(result['strategy'], 'sequential')
         self.assertEqual([x['stage'] for x in self.commands()], ['view', 'mpileup'])
         self.assertEqual(self.output.read_bytes(), b'pileup\nreads-0')
+
+    def test_private_selections_use_the_index_allocation_and_preserve_input_order(self):
+        bams = self.samples([False] * 5)
+        for limit in (1, 2):
+            samples = [{"sample_id": str(i), "alignment_index": {"path": "private"}} for i in range(5)]
+            document = {"index_worker_limit": 2} if limit == 2 else {}
+            pairs = threading.Barrier(2, timeout=5)
+            finished = threading.Event()
+            visits = []
+
+            def select_input(bam, _index, _bed, target, _tool, _cancel, _document, sample_id):
+                number = int(sample_id)
+                self.assertEqual(bam, bams[number])
+                visits.append(number)
+                if limit == 2 and number < 4:
+                    pairs.wait()
+                    if number == 0:
+                        self.assertTrue(finished.wait(5))
+                    elif number == 1:
+                        finished.set()
+                target.write_bytes(bam.read_bytes())
+                return target.stat().st_size
+
+            with self.subTest(limit=limit), patch.object(dnp_pileup, "can_select_for_scan", return_value=True), \
+                    patch.object(dnp_pileup, "select_for_scan", side_effect=select_input):
+                paths, access = dnp_pileup._scan_inputs(bams, samples, self.bed, self.scratch, "samtools",
+                                                        dnp_pileup.Cancellation(), document)
+                self.assertEqual(document["selection_worker_limit"], limit)
+                self.assertEqual(access, "private-target-scan")
+                self.assertEqual([p.read_bytes() for p in paths], [p.read_bytes() for p in bams])
+                self.assertEqual([s["selected_bytes"] for s in samples], [p.stat().st_size for p in bams])
+                self.assertEqual([sorted(visits[i:i + limit]) for i in range(0, 5, limit)],
+                                 [list(range(i, min(i + limit, 5))) for i in range(0, 5, limit)])
+                for path in paths:
+                    path.unlink()
+
+    def test_failed_selection_waits_for_peer_then_discards_pair_without_starting_next(self):
+        bams = self.samples([False] * 4)
+        samples = [{"sample_id": str(i), "alignment_index": {}} for i in range(4)]
+        document = {"index_worker_limit": 2}
+        start = threading.Barrier(2, timeout=5)
+        failed = threading.Event()
+        visits = []
+
+        def select_input(_bam, _index, _bed, target, _tool, _cancel, _document, sample_id):
+            visits.append(sample_id)
+            start.wait()
+            if sample_id == "0":
+                target.write_bytes(b"partial")
+                failed.set()
+                raise dnp_pileup.PileupError("selection failed")
+            self.assertTrue(failed.wait(5))
+            target.write_bytes(b"peer")
+            return 4
+
+        with patch.object(dnp_pileup, "can_select_for_scan", return_value=True), \
+                patch.object(dnp_pileup, "select_for_scan", side_effect=select_input):
+            paths, access = dnp_pileup._scan_inputs(bams, samples, self.bed, self.scratch, "samtools",
+                                                    dnp_pileup.Cancellation(), document)
+        self.assertEqual(sorted(visits), ["0", "1"])
+        self.assertEqual(document["selection_fallback"], "selection failed")
+        self.assertEqual((paths, access), (bams, "sequential-scan"))
+        self.assert_no_intermediates()
 
     def test_target_scan_failure_discards_all_private_files_and_rescans_every_original(self):
         first, second = self.samples([True, False])
@@ -766,6 +830,56 @@ class DnpPileupTests(unittest.TestCase):
             if process.poll() is None:
                 process.kill()
                 process.communicate()
+
+
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("samtools") and shutil.which("prlimit"),
+                     "requires Linux, samtools and prlimit")
+class ManagedSelectionTests(unittest.TestCase):
+    def test_parallel_selection_matches_each_original_bam_with_private_indexes(self):
+        from newpat_scientific.scratch import shared_input_indexes
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        reference = root / "ref.fa"
+        reference.write_text(">chr1\n" + "ACGT" * 250 + "\n")
+        subprocess.run(["samtools", "faidx", str(reference)], check=True)
+        bed = root / "panel.bed"
+        bed.write_text("chr1\t48\t53\n")
+        bams = []
+        # Uncompressed, off-panel auxiliary data exercise the real 16 MiB
+        # threshold while keeping the selected subset and the oracle tiny.
+        for number in (1, 2):
+            sam = root / f"sample{number}.sam"
+            with sam.open("w") as stream:
+                stream.write("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000\n")
+                stream.write(f"hit{number}\t0\tchr1\t20\t60\t80M\t*\t0\t0\t{'TACG' * 20}\t{'I' * 80}\n")
+                padding = "A" * 4096
+                for i in range(4096):
+                    stream.write(f"off{i}\t0\tchr1\t700\t60\t4M\t*\t0\t0\tTACG\tIIII\tZZ:Z:{padding}\n")
+            bam = sam.with_suffix(".bam")
+            subprocess.run(["samtools", "view", "-u", "-o", str(bam), str(sam)], check=True)
+            sam.unlink()
+            self.assertGreater(bam.stat().st_size, 16 * 1024**2)
+            Path(str(bam) + ".bai").write_bytes(b"stale")
+            bams.append(bam)
+        listing = root / "inputs.txt"
+        listing.write_text("".join(f"{bam}\n" for bam in bams))
+        with shared_input_indexes(root):
+            for workers in (2, 1):
+                output = root / f"pileups-{workers}"
+                details = dnp_pileup.generate_pileup(
+                    listing, bed, reference, output, root, root / f"metadata-{workers}.json",
+                    budget={"mode": "auto" if workers == 2 else "serial", "workers": 2}, per_sample=True)
+                self.assertEqual(details["index_access"], "private-target-scan")
+                self.assertEqual(details["selection_worker_limit"], workers)
+                self.assertEqual(details["parallel"]["workers"], workers)
+                for i, bam in enumerate(bams, 1):
+                    sample = details["samples"][i - 1]
+                    self.assertEqual(sample["alignment_index"]["action"], "generated" if workers == 2 else "reused")
+                    expected = subprocess.check_output(["samtools", "mpileup", "-l", str(bed), "-f",
+                                                        str(reference), *details["mpileup_options"], str(bam)])
+                    self.assertIn(f"hit{i}".encode(), expected)
+                    self.assertEqual((output / f"sample-{i:04d}.pileup").read_bytes(), expected)
+                    self.assertEqual(Path(str(bam) + ".bai").read_bytes(), b"stale")
 
 
 if __name__ == '__main__':

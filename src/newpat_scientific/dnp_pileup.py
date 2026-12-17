@@ -29,6 +29,7 @@ import time
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from newpat_scientific import progress
+from newpat_scientific.parallel import wait_for_pool_change
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.scratch import existing_alignment_index, prepare_alignment_index, verify_reference_md5
 from newpat_scientific.files import alignment_index_suffixes, cram_reference_options, input_text, require_sidecar
@@ -345,6 +346,18 @@ def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancell
     parallel["depth_budget"] = "verified-for-parallel-acquisition"
 
 
+def _prepare_samples(action, bams, samples, workers):
+    """Finish each pair before starting another or removing temporary files."""
+    if workers == 1:
+        for index, (bam, sample) in enumerate(zip(bams, samples, strict=True)):
+            action(index, bam, sample)
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for start in range(0, len(bams), workers):
+            stop = min(start + workers, len(bams))
+            list(pool.map(action, range(start, stop), bams[start:stop], samples[start:stop]))
+
+
 def _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document):
     """Check all inputs against the panel, reference and common sequence dictionary."""
     windows = []
@@ -395,7 +408,7 @@ def _validated_targets(bams, samples, bed, reference, staging, samtools, cancell
 
     # Keep index creation after the complete preflight. Use at most two of
     # the admitted sample workers, without extra compression threads.
-    def prepare(bam, sample):
+    def prepare(_index, bam, sample):
         cancellation.check()
         try:
             index = prepare_alignment_index(bam, alignment_lengths, lambda command: _tracked_execute(
@@ -413,13 +426,7 @@ def _validated_targets(bams, samples, bed, reference, staging, samtools, cancell
             and all(bam.suffix.lower() == ".bam" for bam in bams)
             and sum(sample["input_bytes"] >= _SCAN_MIN_BYTES for sample in samples) >= 2):
         document["index_worker_limit"] = 2
-        # Submit one pair at a time so an error never starts the next pair.
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            for start in range(0, len(bams), 2):
-                list(pool.map(prepare, bams[start:start + 2], samples[start:start + 2]))
-    else:
-        for bam, sample in zip(bams, samples, strict=True):
-            prepare(bam, sample)
+    _prepare_samples(prepare, bams, samples, document.get("index_worker_limit", 1))
     return windows, lengths, targets, dictionary, all_coordinate_sorted
 
 
@@ -523,7 +530,7 @@ def _run_pileup_tasks(tasks, cancellation, document, metadata, *, monitor=None):
                 task = failed.get("contig", failed.get("sample_id"))
                 raise PileupError(f"samtools {task} failed with exit code {failed['returncode']}; see stderr")
             if active and not completed:
-                time.sleep(0.05)
+                wait_for_pool_change(item[0] for item in active.values())
         if retries:
             # Successful files stay private while failed tasks retry without a memory cap.
             parallel["serial_retry"] = {"workers": 1, "tasks": len(retries)}
@@ -606,15 +613,21 @@ def _scan_inputs(bams, samples, bed, staging, samtools, cancellation, document):
     if not all(can_select_for_scan(bam, sample.get("alignment_index"))
                for bam, sample in zip(bams, samples, strict=True)):
         return bams, "sequential-scan"
-    selected = []
+    # The index phase has finished. Reuse its bounded allocation for the
+    # optional selection, keeping paths in input order even on partial failure.
+    selected = [staging / f"scan-{number:04d}.bam" for number in range(1, len(bams) + 1)]
+    workers = document.get("index_worker_limit", 1)
+    document["selection_worker_limit"] = workers
+
+    def select_sample(index, bam, sample):
+        cancellation.check()
+        with progress.phase("dnp-target-selection", workflow="dnp-call", sample_ids=[sample["sample_id"]]):
+            size = select_for_scan(bam, sample["alignment_index"], bed, selected[index], samtools,
+                                   cancellation, document, sample["sample_id"])
+        sample.update(selected_bytes=size, staged_bytes=size)
+
     try:
-        for number, (bam, sample) in enumerate(zip(bams, samples, strict=True), 1):
-            target = staging / f"scan-{number:04d}.bam"
-            selected.append(target)
-            with progress.phase("dnp-target-selection", workflow="dnp-call", sample_ids=[sample["sample_id"]]):
-                size = select_for_scan(bam, sample["alignment_index"], bed, target, samtools,
-                                       cancellation, document, sample["sample_id"])
-            sample.update(selected_bytes=size, staged_bytes=size)
+        _prepare_samples(select_sample, bams, samples, workers)
     except (OSError, PileupError) as exc:
         cancellation.check()
         document["selection_fallback"] = str(exc)
@@ -838,7 +851,7 @@ def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, s
         "mpileup_options": mpileup_options, "scientific_settings": scientific,
         "processes": [], "output_bytes": None,
         "elapsed_seconds": None,
-        "timing_scope": "all acquisition work, including sequential selection and private target indexing",
+        "timing_scope": "all acquisition work, including target selection and private target indexing",
         "byte_scope": "input file sizes and sizes of successfully prepared target BAMs and optional CSI files",
     }
     if parallel is not None:

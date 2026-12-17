@@ -723,6 +723,13 @@ def verify(root: Path, image: str) -> dict:
     indexed_evidence = json.loads(indexed_report.read_text(encoding="utf-8"))
     if indexed_evidence.get("status") != "passed":
         raise ValueError("Indexed pileup audit did not pass")
+    pool_helper = "tests/r_optimization/verify_pool_dispatch.py"
+    pool = json.loads(run(image, ["python3", f"/repo/{pool_helper}", "/results/indexed-pileup"],
+                          inputs=inputs, results=root, log=root / "pool-dispatch.log"))
+    for group in pool["dispatch"]:
+        print("Sparse BAM dispatch (ms, observed peak, warm-up excluded):",
+              json.dumps({"bams": group["bams"], "trials": group["trials"]}), flush=True)
+    print("SNP batch preparation including R budget (ms):", json.dumps(pool["snp"]), flush=True)
     cancellation_helper = "tests/r_optimization/verify_dnp_cancellation.py"
     run(image, ["python3", f"/repo/{cancellation_helper}", "--bundle", "/opt/newpat",
                 "--output-dir", "/results/dnp-cancellation"],
@@ -753,6 +760,7 @@ def verify(root: Path, image: str) -> dict:
             "indexed_pileup": {"file": indexed_report.relative_to(root).as_posix(),
                                "sha256": digest(indexed_report), "test_source_sha256": digest(PROJECT / indexed_helper),
                                "status": "passed", "cases": indexed_evidence["cases"]},
+            "pool_comparison": {"test_source_sha256": digest(PROJECT / pool_helper), **pool},
             "dnp_cancellation": {"file": cancellation_report.relative_to(root).as_posix(),
                                  "sha256": digest(cancellation_report),
                                  "test_source_sha256": digest(PROJECT / cancellation_helper),
