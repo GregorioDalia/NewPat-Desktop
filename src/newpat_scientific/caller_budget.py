@@ -1,5 +1,6 @@
 """Admission for two independent callers inside a single fixed-resource experiment."""
 
+from contextlib import closing
 import json
 import math
 import os
@@ -81,7 +82,11 @@ def _runtime_budget(step, directory, cancellation):
 
 
 def _minimum_capacity(rss, task_mib, usable):
-    return math.ceil((rss + max(2 * rss, task_mib)) / usable)
+    # Each child receives floor(capacity * usable) whole MiB. Round the
+    # requirement first so a fractional RSS cannot invalidate a fitting split.
+    required = math.ceil(rss + max(2 * rss, task_mib))
+    capacity = math.ceil(required / usable)
+    return capacity if math.floor(capacity * usable) >= required else capacity + 1
 
 
 def _capacity(grant, runtime, evidence):
@@ -151,10 +156,53 @@ def _split(grant, runtime, capacity, snp_work, evidence):
     return allocations
 
 
+def _probe_samples(steps, samples, directory, cancellation, capacity, grant, runtime, evidence):
+    """Use the unpartitioned grant only for preparation, before either caller starts."""
+    from newpat_scientific.snp_parallel import _estimate_batches, _pending_bam_batch, _SAMPLE_BASE_BYTES
+
+    _, memory, dnp_min = capacity
+    usable = 1 - grant["memory_reserve_fraction"]
+    rss = runtime["coordinator_rss_mib"]
+    # _capacity already established two available workers. Check the memory
+    # floor for two simultaneous preparations separately from the caller split.
+    floor = max(math.ceil(_SAMPLE_BASE_BYTES / 1024**2), math.ceil(2 * rss))
+    enough = math.floor(memory * usable) - rss >= 2 * floor
+    width = 2 if enough and _pending_bam_batch(steps, samples) else 1
+    evidence["estimate_worker_limit"] = width
+    work = 0
+    with closing(_estimate_batches(steps, samples, directory, cancellation,
+                                    width=width, keep_indexes=True)) as batches:
+        for batch in batches:
+            if cancellation.signum is not None:
+                raise KeyboardInterrupt
+            # A sibling may have published a reusable index even if the
+            # first sample cannot be admitted. Retain both records on fallback.
+            for identifier, item in batch.items():
+                if "alignment_index" in item:
+                    evidence["alignment_indexes"][identifier] = item["alignment_index"]
+                evidence["snp_task_estimates_mib"][identifier] = item["memory_mib"]
+                evidence["snp_probes"][identifier] = {key: item[key] for key in (
+                    "basis", "probe_status", "index_access", "estimate_seconds",
+                    "index_started_seconds", "index_seconds") if key in item}
+            for item in batch.values():
+                estimate = item["memory_mib"]
+                if not _positive(estimate):
+                    evidence["reason"] = "snp-estimate-unavailable"
+                    return None
+                if estimate + rss > math.floor((memory - dnp_min) * usable):
+                    evidence["reason"] = "snp-estimate-exceeds-share"
+                    return None
+                sites = item.get("panel_sites")
+                if type(sites) is not int or sites <= 0:
+                    evidence["reason"] = "admission-input-unavailable"
+                    return None
+                work += sites
+    return work
+
+
 def caller_allocations(dnp_step, snp_steps, samples, directory, cancellation):
     """Return child grants when current runtime and estimated working sets allow overlap."""
     from newpat_scientific.executor import _atomic_json
-    from newpat_scientific.snp_parallel import _ProbeWindow, _sample_estimate
 
     if cancellation.signum is not None:
         raise KeyboardInterrupt
@@ -170,32 +218,10 @@ def caller_allocations(dnp_step, snp_steps, samples, directory, cancellation):
         capacity = _capacity(grant, runtime, evidence)
         if capacity is None:
             return None
-        probe = _ProbeWindow(cancellation)
-        snp_work = 0
-        for step in snp_steps:
-            alignment = Path(samples[step["inputs"]["sample"]])
-            size, measured = _sample_estimate(step, alignment, directory, probe, admission_indexes=evidence["alignment_indexes"])
-            if cancellation.signum is not None:
-                raise KeyboardInterrupt
-            estimate = math.ceil(size / 1024**2) if _positive(size) else None
-            evidence["snp_task_estimates_mib"][step["id"]] = estimate
-            evidence["snp_probes"][step["id"]] = {key: measured[key] for key in ("basis", "probe_status", "index_access")
-                                                 if key in measured}
-            if estimate is None:
-                evidence["reason"] = "snp-estimate-unavailable"
-                return None
-            # Even the largest possible SNP share cannot fit this sample.
-            # Avoid probing or indexing the remaining inputs on this path.
-            _, memory, dnp_min = capacity
-            if estimate + runtime["coordinator_rss_mib"] > math.floor(
-                    (memory - dnp_min) * (1 - grant["memory_reserve_fraction"])):
-                evidence["reason"] = "snp-estimate-exceeds-share"
-                return None
-            sites = measured.get("panel_sites")
-            if type(sites) is not int or sites <= 0:
-                evidence["reason"] = "admission-input-unavailable"
-                return None
-            snp_work += sites
+        snp_work = _probe_samples(snp_steps, samples, directory, cancellation,
+                                  capacity, grant, runtime, evidence)
+        if snp_work is None:
+            return None
         allocations = _split(grant, runtime, capacity, snp_work, evidence)
         if allocations is None:
             return None

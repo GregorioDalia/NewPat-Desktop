@@ -1,4 +1,7 @@
 import json
+import os
+import threading
+import time
 from unittest.mock import patch
 
 import pytest
@@ -6,6 +9,7 @@ import pytest
 from newpat.resources import fixed_execution_budget
 from newpat_scientific import caller_budget
 from newpat_scientific.executor import _Cancellation, _record_caller_peak
+from newpat_scientific.scratch import shared_input_indexes
 
 
 @pytest.mark.parametrize(("peak", "expected"), [(128 * 2**20, 128 * 2**20), (0, None), (None, None), (True, None)])
@@ -63,6 +67,22 @@ def test_unbalanced_panels_scale_worker_shares_without_sacrificing_memory(tmp_pa
     assert children["snp-call"]["memory_budget_mib"] >= 2500 + 64
     for key in ("worker_ceiling", "memory_capacity_mib", "memory_budget_mib"):
         assert sum(c[key] for c in children.values()) <= grant()[key]
+
+
+@pytest.mark.parametrize(("work", "limited", "minimum"), [(25, "dnp-call", 2644), (400, "snp-call", 2003)])
+def test_fractional_rss_needs_a_whole_usable_mib_before_splitting(tmp_path, work, limited, minimum):
+    # 2643 MiB would give DNP only 2114 usable MiB for a 2114.1015625 MiB task.
+    actual = runtime(coordinator_rss_mib=66.1015625, dnp_site_samples=work)
+    for total in (6144, 4647, 4646):
+        grants, evidence, _ = decide(tmp_path / str(total), grant(mib=total), actual, [1535])
+        if total < 4647:
+            assert grants is None and evidence["reason"] == "snp-estimate-exceeds-share"
+            continue
+        assert evidence["reason"] == "admitted"
+        assert grants[limited]["memory_capacity_mib"] == minimum
+        assert grants["dnp-call"]["memory_budget_mib"] >= 2115
+        assert grants["snp-call"]["memory_budget_mib"] >= 1602
+        assert sum(child["memory_budget_mib"] for child in grants.values()) <= grant(mib=total)["memory_budget_mib"]
 
 
 def test_asymmetric_working_sets_can_fit_when_equal_halves_would_not(tmp_path):
@@ -150,3 +170,89 @@ def test_abort_during_optional_observation_propagates(tmp_path):
             patch.object(caller_budget, "_runtime_budget", side_effect=stop), pytest.raises(KeyboardInterrupt):
         caller_budget.caller_allocations({}, [], {}, tmp_path, cancel)
     assert not (tmp_path / 'decision.json').exists()
+
+
+def _pending_inputs(root, names):
+    steps, samples = [], {}
+    for name in names:
+        source = root / (name + ".bam")
+        with source.open("wb") as stream:
+            stream.truncate(16 * 1024**2)
+        samples[name] = str(source)
+        steps.append({"id": name, "inputs": {"sample": name}, "parameters": {"mode": "bam"}})
+    return steps, samples
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX engine only")
+@pytest.mark.parametrize("outcome", ["admit", "unmeasured", "oversize", "cancel"])
+def test_admission_finishes_the_pair_and_keeps_private_indexes_before_deciding(tmp_path, outcome):
+    steps, samples = _pending_inputs(tmp_path, "abc")
+    cancel = _Cancellation()
+    barrier = threading.Barrier(2, timeout=5)
+    directory = tmp_path / "admission"
+    observations = {}
+
+    def estimate(step, source, work, probe, *, admission_indexes):
+        name = step["id"]
+        observations[name] = (threading.get_ident(), probe.deadline - time.monotonic())
+        if name != "c":
+            barrier.wait()
+        if name == "a" and outcome == "cancel":
+            cancel.receive(15, None)
+        admission_indexes[name] = {"action": "generated", "source": str(source), "path": str(work / name)}
+        probe.index_started = time.monotonic()
+        probe.index_seconds = 0.000001
+        mib = {"unmeasured": None, "oversize": 3000}.get(outcome, 900) if name == "a" else 800
+        return (mib * 1024**2 if mib else None), {"panel_sites": 100, "basis": "fixture"}
+
+    with shared_input_indexes(tmp_path), patch.dict(os.environ, {"NEWPAT_FIXED_RESOURCE_BUDGET": json.dumps(grant())}), \
+            patch.object(caller_budget, "_runtime_budget", return_value=runtime()) as budget, \
+            patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=estimate):
+        if outcome == "cancel":
+            with pytest.raises(KeyboardInterrupt):
+                caller_budget.caller_allocations({}, steps, samples, directory, cancel)
+            assert set(observations) == {"a", "b"}
+            assert not (directory / "decision.json").exists()
+            return
+        grants = caller_budget.caller_allocations({}, steps, samples, directory, cancel)
+
+    budget.assert_called_once()
+    decision = json.loads((directory / "decision.json").read_bytes())
+    assert decision["estimate_worker_limit"] == 2
+    assert observations["a"][0] != observations["b"][0]
+    assert max(observations[name][1] for name in "ab") <= 2.5
+    assert set(observations) == set("abc" if outcome == "admit" else "ab")
+    assert set(decision["alignment_indexes"]) == set(decision["snp_probes"]) == set(observations)
+    for name, record in decision["alignment_indexes"].items():
+        assert record["source"] == samples[name]
+        assert decision["snp_probes"][name]["index_seconds"] > 0
+    assert (grants is not None) == (outcome == "admit")
+    assert decision["reason"] == {"admit": "admitted", "unmeasured": "snp-estimate-unavailable",
+                                  "oversize": "snp-estimate-exceeds-share"}[outcome]
+    if grants:
+        assert decision["site_samples"] == {"dnp-call": 200, "snp-call": 300}
+        assert sum(g["memory_budget_mib"] for g in grants.values()) <= grant()["memory_budget_mib"]
+
+
+@pytest.mark.parametrize("case", ["insufficient-preparation-memory", "small", "same-file", "unmanaged"])
+def test_sequential_probes_keep_the_original_caller_decision(tmp_path, case):
+    steps, samples = _pending_inputs(tmp_path, "ab")
+    capacity = runtime()
+    if case == "same-file":
+        samples["b"] = samples["a"]
+    if case == "small":
+        (tmp_path / "a.bam").write_bytes(b"small")
+    if case == "insufficient-preparation-memory":
+        # Enough for one cheap DNP task and one SNP, but not two SNP probe floors.
+        capacity = runtime(memory_capacity_mib=1700, dnp_estimate_mib=200)
+    directory = tmp_path / "admission"
+    with shared_input_indexes(tmp_path), patch.dict(os.environ, {"NEWPAT_FIXED_RESOURCE_BUDGET": json.dumps(grant())}), \
+            patch.object(caller_budget, "_runtime_budget", return_value=capacity), \
+            patch("newpat_scientific.snp_parallel._sample_estimate",
+                  return_value=(768 * 1024**2, {"panel_sites": 100})) as estimate:
+        if case == "unmanaged":
+            os.environ.pop("NEWPAT_INPUT_INDEX_DIR")
+        grants = caller_budget.caller_allocations({}, steps, samples, directory, _Cancellation())
+    assert estimate.call_count == 2
+    assert estimate.call_args_list[0].args[3] is estimate.call_args_list[1].args[3]
+    assert grants and json.loads((directory / "decision.json").read_bytes())["estimate_worker_limit"] == 1

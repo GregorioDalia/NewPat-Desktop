@@ -519,7 +519,7 @@ def caller_schedule_evidence(run, state, fixed, overlap, *, experimental):
         evidence["admission"] = {key: admission[key] for key in (
             "interface", "reason", "admission_seconds", "site_samples", "minimum_capacity_mib",
             "usable_memory_mib", "dnp_task_estimate_mib", "coordinator_rss_mib",
-            "snp_task_estimates_mib", "snp_probes") if key in admission}
+            "snp_task_estimates_mib", "snp_probes", "estimate_worker_limit") if key in admission}
     elif experimental and fixed["worker_ceiling"] > 1:
         raise ValueError("The integrated trial is missing its admission decision")
     return evidence

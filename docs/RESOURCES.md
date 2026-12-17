@@ -41,6 +41,12 @@ In the [experimental paired comparison](PERFORMANCE.md#measuring-an-installed-wi
 
 Before probing any BAM for overlap, the engine checks whether the DNP minimum and the base cost already required by the SNP memory model can fit together. If they cannot, the admission record contains the minimum allocations and leaves sample estimates empty. The ordinary callers still perform their own input checks and build the indexes they need. If the minima fit, admission still requires a workload estimate for each SNP sample.
 
+During that check the engine can prepare two private indexes at once. All SNP inputs must be distinct BAMs of at least 16 MiB each with no private index yet. The initial allocation and the observed runtime must allow two workers and enough memory for both preparations. Otherwise the engine checks the samples one at a time. Each pair shares the remaining five-second coverage allowance. Time spent preparing the required indexes is outside that allowance.
+
+The engine finishes the current pair before accepting another. An unavailable or oversized estimate prevents the next pair from starting. Any indexes already prepared remain available to the ordinary plan in the same experiment. The scientific callers start only after the admission decision. An admitted plan still runs one SNP sample at a time alongside DNPcall.
+
+The planner rounds each caller's minimum working set, including coordinator memory, up to a whole MiB before applying the reserve. This keeps fractional measurements from leaving a caller just below its minimum when the other caller has room to spare. Both usable budgets must still fit within the experiment's grant.
+
 Each phase plans its workers once its inputs are available. It reserves 20% of the assigned memory and accounts separately for the coordinator's resident memory. The general estimate considers twice the coordinator's resident memory and any module-specific estimate. A phase with unknown workload may run serially. Other experiments finishing do not expand an active experiment's allocation. This can leave spare capacity during long runs. Workload-specific memory checks and recovery still protect individual operations.
 
 ### Concurrency strategies

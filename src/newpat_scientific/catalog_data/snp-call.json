@@ -1128,9 +1128,9 @@
             "path": "src/newpat_scientific/snp_parallel.py",
             "source_lines": [
               50,
-              403
+              415
             ],
-            "sha256": "6996931178e7c46116af3d17df75d70237ee96253b23a7c34523698fb032a6bf"
+            "sha256": "5be126a3e683c9c90604f03c6563bbe1548995b47a4d777af2c2d17fe9a9bcb4"
           },
           {
             "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
@@ -1201,10 +1201,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/snp_parallel.py",
-        "sha256": "6996931178e7c46116af3d17df75d70237ee96253b23a7c34523698fb032a6bf",
+        "sha256": "5be126a3e683c9c90604f03c6563bbe1548995b47a4d777af2c2d17fe9a9bcb4",
         "source_lines": [
           1,
-          732
+          744
         ],
         "dependencies": [
           {
@@ -1513,27 +1513,28 @@
         "environment": "NEWPAT_EXPERIMENTAL_CALLER_OVERLAP",
         "experiment_state": "one",
         "admission": "parallel/caller-admission/decision.json",
-        "grants": "caller_overlap.allocations"
+        "grants": "caller_overlap.allocations",
+        "estimate_worker_limit": "One or two before caller launch, subject to the fixed and observed budgets"
       },
       "description": {
-        "it": "Nel motore POSIX, una prova di sviluppo può eseguire DNPcall insieme a un campione SNP alla volta. Il numero di siti per campione orienta la ripartizione delle CPU. La memoria segue le quote CPU, garantendo lo spazio stimato per il coordinatore e almeno un’attività per ciascun caller. L’ammissione considera il grant iniziale, i limiti del processo e le stime di memoria. I caller usano quote separate, condividono gli indici verificati e completano le tabelle prima dei moduli successivi. La modalità seriale, gli override manuali dei worker, la diagnostica estesa o risorse insufficienti mantengono il piano ordinario. Il client inoltra la richiesta per i piani con entrambi i caller quando il motore verificato dichiara il supporto.",
-        "en": "The POSIX engine offers an opt-in development experiment that can run DNPcall alongside one SNP sample at a time. Panel sites summed across samples guide the CPU split. Memory follows CPU shares within the estimated minimum for each coordinator and at least one task per caller. Admission considers the initial grant, runtime limits and workload memory estimates. The callers receive separate grants, share verified indexes and complete their tables before downstream modules start. Serial mode, manual worker overrides, extended diagnostics or insufficient capacity retain ordinary scheduling. The client forwards the request for mixed plans when the verified engine advertises support."
+        "it": "Nel motore POSIX, una prova di sviluppo può eseguire DNPcall insieme a un campione SNP alla volta. Il numero di siti per campione orienta la ripartizione delle CPU. La memoria segue le quote CPU, garantendo lo spazio stimato per il coordinatore e almeno un’attività per ciascun caller. L’ammissione considera il grant iniziale, i limiti del processo e le stime di memoria. Per stimare il carico, il motore può preparare gli indici privati di due BAM distinti da almeno 16 MiB ciascuno, se il budget lo consente. I due controlli si dividono il tempo residuo per misurare la copertura. I caller usano quote separate, condividono gli indici verificati e completano le tabelle prima dei moduli successivi. La modalità seriale, gli override manuali dei worker, la diagnostica estesa o risorse insufficienti mantengono il piano ordinario. Il client inoltra la richiesta per i piani con entrambi i caller quando il motore verificato dichiara il supporto.",
+        "en": "The POSIX engine offers an opt-in development experiment that can run DNPcall alongside one SNP sample at a time. Panel sites summed across samples guide the CPU split. Memory follows CPU shares within the estimated minimum for each coordinator and at least one task per caller. Admission considers the initial grant, runtime limits and workload memory estimates. Before the callers start, the engine can prepare private indexes for two distinct BAMs of at least 16 MiB each if the budget allows. The two coverage checks share the remaining time. The callers receive separate grants, share verified indexes and complete their tables before downstream modules start. Serial mode, manual worker overrides, extended diagnostics or insufficient capacity retain ordinary scheduling. The client forwards the request for mixed plans when the verified engine advertises support."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp_parallel.py",
         "source_lines": [
-          505,
-          560
+          517,
+          572
         ],
-        "sha256": "6996931178e7c46116af3d17df75d70237ee96253b23a7c34523698fb032a6bf",
+        "sha256": "5be126a3e683c9c90604f03c6563bbe1548995b47a4d777af2c2d17fe9a9bcb4",
         "dependencies": [
           {
             "path": "src/newpat_scientific/caller_budget.py",
             "source_lines": [
               1,
-              216
+              242
             ],
-            "sha256": "634c4211c26a41a222cc6dd0efe70adfb5e57957720c7bcbbf1089d7c6d521ec"
+            "sha256": "f6e08346520574c14694e328ed15897840f2b10fd28451cdf25735152ba72dae"
           },
           {
             "path": "src/newpat_scientific/executor.py",

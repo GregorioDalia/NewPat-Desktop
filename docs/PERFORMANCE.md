@@ -196,6 +196,14 @@ Across all 28 runs, eight table digests matched and 14,336 sample/locus checks p
 
 Direct SNP scans now record the launched samtools PID, start and finish times, elapsed time and exit status in `work/snp-acquisition.json`. This includes scans in independent sample workers. The interval covers launch through the wait for process exit. A plan alone supplies no observed peak. Older runs without these events retain their original evidence.
 
+### Measuring preparation before DNP and SNP overlap
+
+The ordinary plan remains the default. Use `--integrated` with `scripts/benchmark_caller_overlap.py run` to compare it with a request for both callers to run together. Include a lower memory budget to exercise fallback. For each trial, check `caller_execution.decision` before reporting a speed change. A fallback measures the cost of the request when the engine retains the ordinary plan.
+
+When admission probes run, `parallel/caller-admission/decision.json` records the maximum number of simultaneous estimates in `estimate_worker_limit`. Each entry in `snp_probes` includes the elapsed estimate time. Where an index was prepared, `index_started_seconds` and `index_seconds` locate that interval on the same monotonic clock. The interval includes locking and verification. Only intersecting intervals show that preparations actually overlapped. These intervals precede both the caller steps and the worker activity reported by the benchmark.
+
+Use `--baseline-revision` and `--compare-revision` in a separate run to compare ordinary schedules across checkouts. The unmodified 0.9.100 engine at `9bdfcc6` predates the shared private index records. Its index actions appear as `not-recorded-0.9.100`. The table digests, counts, alleles and genotypes must still match. For the 1.0 combined plan, the verifier also checks one private index build per BAM and reuse by both callers, including after a fallback.
+
 ### Container checks for caller comparisons
 
 The scientific CI job runs `scripts/verify_performance.py` against the built image. It uses three separate containers with the bundled synthetic timing BAM. The ordinary and experimental plans request two CPUs and 6,144 MiB each. The third requests overlap with two CPUs and 3,072 MiB. The checks use the effective grants. When the lower grant cannot fit both callers, admission should skip optional SNP coverage probes and index creation. The analysis can still build its required index later.

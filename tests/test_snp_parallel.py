@@ -521,27 +521,27 @@ class SnpParallelTests(unittest.TestCase):
 
     def test_pair_deadline_counts_both_checks_excludes_index_time_and_stops_before_next_pair(self):
         steps, samples = self.pending_bams()
-        from newpat_scientific.snp_parallel import _paired_estimates
+        from newpat_scientific.snp_parallel import _estimate_batches
         cancel = _Cancellation()
         allowances = {}
 
-        def measured(step, samples, directory, probe):
+        def measured(step, samples, directory, probe, *, keep_index=False):
             allowances[step["id"]] = probe.deadline
             return {"estimate_seconds": 19.5, "index_seconds": 18.0}
 
         with patch("newpat_scientific.snp_parallel.time.monotonic", return_value=100), \
                 patch("newpat_scientific.snp_parallel._estimate_step", side_effect=measured):
-            _paired_estimates(steps, samples, self.root, cancel)
+            list(_estimate_batches(steps, samples, self.root, cancel, width=2))
         self.assertEqual(allowances, {"snp0": 102.5, "snp1": 102.5, "snp2": 102.0})
 
-        def stop(step, samples, directory, probe):
+        def stop(step, samples, directory, probe, *, keep_index=False):
             cancel.receive(signal.SIGTERM, None)
             return measured(step, samples, directory, probe)
 
         allowances.clear()
         with patch("newpat_scientific.snp_parallel._estimate_step", side_effect=stop), \
                 self.assertRaises(KeyboardInterrupt):
-            _paired_estimates(steps, samples, self.root, cancel)
+            list(_estimate_batches(steps, samples, self.root, cancel, width=2))
         self.assertNotIn("snp2", allowances)
 
     def test_failed_required_index_never_admits_a_sample_or_uses_an_external_index(self):

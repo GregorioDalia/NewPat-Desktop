@@ -121,3 +121,12 @@ def test_integrated_evidence_rejects_silent_serialization_and_oversubscription(t
         benchmark.integrated_evidence(run, 0, "integrated")
     with pytest.raises(ValueError, match="memory_budget_mib"):
         benchmark.integrated_evidence(run, 1, "integrated")
+
+
+def test_only_the_pristine_stable_engine_predates_shared_indexes():
+    stable = {"commit": benchmark.STABLE_09100, "tracked_runtime_diff_sha256": None, "untracked_runtime_sha256": {}}
+    assert benchmark._uses_external_indexes(stable)
+    assert not benchmark._uses_external_indexes({**stable, "commit": "f" * 40})
+    assert not benchmark._uses_external_indexes({**stable, "tracked_runtime_diff_sha256": "1" * 64})
+    assert not benchmark._uses_external_indexes({**stable, "untracked_runtime_sha256": {"engine/new.py": "a" * 64}})
+    assert not benchmark._uses_external_indexes(None)

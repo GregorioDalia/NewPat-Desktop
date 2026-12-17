@@ -282,13 +282,17 @@ def _pending_bam_batch(steps, samples):
     if (os.name != "posix" or not os.getenv("NEWPAT_INPUT_INDEX_DIR") or len(steps) < 2
             or len({step["inputs"]["sample"] for step in steps}) != len(steps)):
         return False
+    seen = set()
     try:
         for step in steps:
             if step["parameters"]["mode"] != "bam":
                 return False
             source = Path(samples[step["inputs"]["sample"]])
-            if source.suffix.lower() != ".bam" or source.stat().st_size < _SCAN_MIN_BYTES:
+            info = source.stat()
+            key = (info.st_dev, info.st_ino) if info.st_ino else source.resolve()
+            if source.suffix.lower() != ".bam" or info.st_size < _SCAN_MIN_BYTES or key in seen:
                 return False
+            seen.add(key)
             with existing_alignment_index(source) as index:
                 if index is not None:
                     return False
@@ -297,7 +301,7 @@ def _pending_bam_batch(steps, samples):
     return True
 
 
-def _estimate_step(step, samples, directory, probe):
+def _estimate_step(step, samples, directory, probe, *, keep_index=False):
     if probe.cancellation.signum is not None:
         raise KeyboardInterrupt
     source = Path(samples[step["inputs"]["sample"]])
@@ -309,8 +313,10 @@ def _estimate_step(step, samples, directory, probe):
     except (OSError, ValidationError, UnicodeError):
         # Normal execution retains the detailed scientific/input error.
         size, evidence = None, {"basis": "sample-size-unavailable"}
+    record = (prepared or {}).get(step["id"])
+    if keep_index and record is not None:
+        evidence["alignment_index"] = record
     if probe.index_seconds > index_before:
-        record = (prepared or {}).get(step["id"])
         evidence["index_started_seconds"] = probe.index_started - _STARTED
         evidence["index_seconds"] = probe.index_seconds - index_before
         evidence["index_action"] = record["action"] if record else "unavailable"
@@ -318,18 +324,25 @@ def _estimate_step(step, samples, directory, probe):
             "memory_mib": (size + _MIB - 1) // _MIB if size else None}
 
 
-def _paired_estimates(steps, samples, directory, cancellation):
-    """Split the remaining optional time, never an independent five seconds per worker."""
+def _estimate_batches(steps, samples, directory, cancellation, *, width, keep_indexes=False):
+    """Finish each batch before deciding whether another one is necessary."""
+    if width == 1:
+        probe = _ProbeWindow(cancellation)
+        for step in steps:
+            yield {step["id"]: _estimate_step(step, samples, directory, probe, keep_index=keep_indexes)}
+        return
+    if width != 2:
+        raise ValueError("Expected one or two estimate workers")
     remaining = _PROBE_SECONDS
-    estimates = {}
     with ThreadPoolExecutor(max_workers=2) as pool:
         for start in range(0, len(steps), 2):
             if cancellation.signum is not None:
                 raise KeyboardInterrupt
             pair = steps[start:start + 2]
             share = remaining / len(pair)
+            estimates = {}
             jobs = [pool.submit(_estimate_step, step, samples, directory,
-                                _ProbeWindow(cancellation, seconds=share)) for step in pair]
+                                _ProbeWindow(cancellation, seconds=share), keep_index=keep_indexes) for step in pair]
             for step, job in zip(pair, jobs, strict=True):
                 item = job.result()
                 estimates[step["id"]] = item
@@ -337,7 +350,7 @@ def _paired_estimates(steps, samples, directory, cancellation):
                 # uses the job's cancellation signal and is outside this clock.
                 used = max(0.0, item["estimate_seconds"] - item.get("index_seconds", 0.0))
                 remaining = max(0.0, remaining - used)
-    return estimates
+            yield estimates
 
 
 def _query_budget(steps, samples, directory, cancellation):
@@ -359,11 +372,10 @@ def _query_budget(steps, samples, directory, cancellation):
     if skip_estimates:
         estimates = {step["id"]: {"basis": "fixed-capacity-serial", "memory_mib": None, "estimate_seconds": 0.0}
                      for step in steps}
-    elif width == 2:
-        estimates = _paired_estimates(steps, samples, directory, cancellation)
     else:
-        probe = _ProbeWindow(cancellation)
-        estimates = {step["id"]: _estimate_step(step, samples, directory, probe) for step in steps}
+        estimates = {}
+        for batch in _estimate_batches(steps, samples, directory, cancellation, width=width):
+            estimates.update(batch)
     if cancellation.signum is not None:
         raise KeyboardInterrupt
     elapsed = time.monotonic() - started

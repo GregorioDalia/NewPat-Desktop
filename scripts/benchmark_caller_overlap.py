@@ -25,6 +25,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 TIMING = ROOT / "examples/synthetic-trio/timing"
 IDS = ("a", "b")
+# This release predates private shared indexes. Only its unmodified engine
+# may omit the associated records when comparing complete revisions.
+STABLE_09100 = "9bdfcc6fa65c890a4d2673d312012220412230a2"
 sys.path.insert(0, str(ROOT / "src"))
 from newpat.experiments.options import ExecutionOptions
 from newpat.resources import fixed_execution_budget
@@ -228,7 +231,12 @@ def expected_sites(folder, kind):
     return panels
 
 
-def verify_outcomes(runs, folder):
+def _uses_external_indexes(source):
+    return source == {"commit": STABLE_09100, "tracked_runtime_diff_sha256": None, "untracked_runtime_sha256": {}}
+
+
+def verify_outcomes(runs, folder, *, source_state_info=None):
+    external_indexes = _uses_external_indexes(source_state_info)
     expected = {}
     hashes, events, index_actions = {}, {}, {}
     indexes_by_input = {}
@@ -289,11 +297,16 @@ def verify_outcomes(runs, folder):
             metadata = "dnp-pileup.json" if kind == "dnp" else "snp-acquisition.json"
             acquisition = json.loads((run / step["work_dir"] / metadata).read_bytes())
             source = acquisition["samples"] if kind == "dnp" else [acquisition]
+            acquisition_seconds[identity] = acquisition.get("elapsed_seconds")
+            if external_indexes:
+                if any("alignment_index" in item for item in source):
+                    raise ValueError(f"{identity}: unexpected private index evidence for 0.9.100")
+                index_actions[identity] = ["not-recorded-0.9.100"] * len(source)
+                continue
             index_actions[identity] = [item["alignment_index"]["action"] for item in source]
             for item in source:
                 index = item["alignment_index"]
                 indexes_by_input.setdefault(Path(index["source"]), []).append((identity, index))
-            acquisition_seconds[identity] = acquisition.get("elapsed_seconds")
         for summary in state.get("snp_summary", []):
             artifact = summary["genotypes"]
             actual = digest(run / artifact["path"])
@@ -302,7 +315,7 @@ def verify_outcomes(runs, folder):
             hashes["genotypes/merged-snp"] = actual
     if set(events) != {"dnp", "snp_a", "snp_b"} or len(hashes) != 8:
         raise ValueError("Incomplete set of caller results")
-    if len(runs) == 1:
+    if len(runs) == 1 and not external_indexes:
         check_shared_indexes(indexes_by_input, folder / "inputs")
     lo, hi = events["dnp"]
     # Duration of the union, clipped to the DNP step, so two simultaneous SNP steps count once.
@@ -398,7 +411,8 @@ def run_matrix(folder, results, budgets, memory, rounds, candidate=None, baselin
         seconds, runs = schedule(folder, target, layout, available[:cpu], memory, implementation)
         r1 = resource.getrusage(resource.RUSAGE_CHILDREN)
         try:
-            hashes, metrics = verify_outcomes(runs, folder)
+            revision = sources["candidate" if strategy == "candidate" else "combined"]
+            hashes, metrics = verify_outcomes(runs, folder, source_state_info=revision)
         except (ValueError, KeyError, OSError) as exc:
             raise RuntimeError(f"Scientific validation failed in {target}: {exc}") from exc
         if expected is not None and hashes != expected:
@@ -432,8 +446,8 @@ def run_matrix(folder, results, budgets, memory, rounds, candidate=None, baselin
     for name, expected in fixture["files"].items():
         if digest(folder / "inputs" / name) != expected:
             raise ValueError("The benchmark modified an input")
-    if integrated and source_state(baseline) != sources["combined"]:
-        raise ValueError("The engine sources changed during the integrated benchmark")
+    if source_state(baseline) != sources["combined"] or (candidate and source_state(candidate) != sources["candidate"]):
+        raise ValueError("The engine sources changed during the benchmark")
     return report
 
 
