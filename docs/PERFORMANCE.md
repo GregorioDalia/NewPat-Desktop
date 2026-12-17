@@ -222,7 +222,7 @@ Use `--baseline-revision` and `--compare-revision` in a separate run to compare 
 
 ### Ordinary schedule on two small synthetic BAMs (B02)
 
-The [individual engine measurements](validation/1.0-b02-ordinary-linux.json) compare `v0.9.100` (`9bdfcc6`) with `99064ed` on Linux x86-64, Python 3.12.16, R 4.5.0 and samtools 1.25. Two synthetic BAMs totaled 152,512,500 bytes. Each launch had four CPUs by affinity, a 6,144 MiB planning allowance and fresh temporary storage. The host retained its filesystem cache. After one warm-up per version, each panel configuration ran in six pairs, three in each order. Timings cover launch through engine exit, excluding the desktop and external verification.
+The [individual engine measurements on GitHub](https://github.com/GregorioDalia/NewPat-Desktop/blob/128cff01bbe45477d787f6ace4db9d93b0063b3e/docs/validation/1.0-b02-ordinary-linux.json) compare `v0.9.100` (`9bdfcc6`) with `99064ed` on Linux x86-64, Python 3.12.16, R 4.5.0 and samtools 1.25. Two synthetic BAMs totaled 152,512,500 bytes. Each launch had four CPUs by affinity, a 6,144 MiB planning allowance and fresh temporary storage. The host retained its filesystem cache. After one warm-up per version, each panel configuration ran in six pairs, three in each order. Timings cover launch through engine exit, excluding the desktop and external verification.
 
 | DNP / SNP loci | Stable (s) | Development (s) | Δ (s) | Δ (%) | Faster pairs | DNP Δ (s) | SNP Δ (s) | Private BAM indexes (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -231,6 +231,17 @@ The [individual engine measurements](validation/1.0-b02-ordinary-linux.json) com
 | 32 / 128 | 13.949 | 14.108 | +0.200 | +1.44% | 1/6 | +0.694 | -0.508 | 0.623 |
 
 Times are medians. Each change is the median of the six within-pair differences or percentages, with the stable version as the reference. In all 18 pairs the development engine spent longer on DNP and less time on SNP. The full job took longer in 14 pairs. Private BAM indexing contributes to DNP acquisition, but the two engines also use different acquisition strategies. This comparison does not isolate a single code change. Each configuration produced eight identical tables across versions and repetitions. The 36 timed runs passed 13,824 sample/locus checks. The simultaneous caller option remains experimental.
+
+Percentage change in engine time by pair, in measurement order for each panel. Positive values mean the development version took longer.
+
+| Pair | 128 / 128 | 128 / 32 | 32 / 128 |
+| --- | ---: | ---: | ---: |
+| 1 | +1.28% | -0.79% | -3.14% |
+| 2 | +1.95% | -5.18% | +1.16% |
+| 3 | -1.42% | +0.15% | +1.72% |
+| 4 | +7.67% | +11.05% | +8.47% |
+| 5 | +2.15% | +2.21% | +2.77% |
+| 6 | +15.58% | +5.76% | +0.42% |
 
 In `scripts/benchmark_caller_overlap.py`, use `prepare` with the default background reads and each pair of `--panel-sites` counts above. Compare clean checkouts using `run` with `--baseline-revision`, `--compare-revision`, `--cpus 4 --memory-mib 6144 --rounds 6`. The original experiment interleaved panel configurations between pairs. A separate command per panel reproduces the workloads with a different run order.
 
