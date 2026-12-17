@@ -243,7 +243,9 @@ Percentage change in engine time by pair, in measurement order for each panel. P
 | 5 | +2.15% | +2.21% | +2.77% |
 | 6 | +15.58% | +5.76% | +0.42% |
 
-In `scripts/benchmark_caller_overlap.py`, use `prepare` with the default background reads and each pair of `--panel-sites` counts above. Compare clean checkouts using `run` with `--baseline-revision`, `--compare-revision`, `--cpus 4 --memory-mib 6144 --rounds 6`. The original experiment interleaved panel configurations between pairs. A separate command per panel reproduces the workloads with a different run order.
+To reproduce the input bytes, run `scripts/benchmark_caller_overlap.py prepare` with samtools and HTSlib **1.21** (Debian 13), the default background reads and each pair of `--panel-sites` counts above. Check the SHA-256 digests in the linked measurements. Version 1.25 produced different compressed BAM sizes when used for generation.
+
+Switch to samtools and HTSlib **1.25** for the timed runs. Compare clean checkouts using `run` with `--baseline-revision`, `--compare-revision`, `--cpus 4 --memory-mib 6144 --rounds 6`. The original experiment interleaved panel configurations between pairs. A separate command per panel reproduces the workloads with a different run order.
 
 - `snp_union_seconds` and `step_union_seconds` measure time covered by at least one SNP step or at least one caller step, respectively. Overlapping intervals count once. Subtracting `step_union_seconds` from `wall_seconds` gives time outside the steps, including launch, coordination and finalization.
 - `dnp_to_snp_gap_seconds` includes workload estimates and worker startup. It is available for a single plan when DNP finishes before or at the first SNP start.
