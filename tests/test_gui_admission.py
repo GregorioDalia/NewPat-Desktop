@@ -14,8 +14,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from newpat.experiments.options import ExecutionOptions
+from newpat.desktop import admission
 from newpat.desktop.admission import CoordinatedComposeRunner, DesktopAdmission
-from newpat.desktop.jobs import JobManager, _preparation_limit
+from newpat.desktop.jobs import GuiRunner, JobManager, _preparation_limit
 from newpat.errors import RuntimeExecutionError
 from newpat.experiments.transport import DockerTransport, WslDockerTransport
 
@@ -392,6 +393,137 @@ class DesktopAdmissionTests(unittest.TestCase):
             newcomer, _ = self.register(stack, 2)
             free = self.admit(newcomer)
             self.assertEqual((free.cpus, free.memory_mib), (3, self.memory - 512))
+
+    def test_release_before_wait_is_not_lost_and_subscriptions_are_removed(self):
+        with ExitStack() as stack:
+            active, lease = self.register(stack, 0)
+            self.admit(active)
+            peer, _ = self.register(stack, 1)
+            calls = []
+
+            def wait(first):
+                calls.append(first)
+                self.assertFalse(peer.wakeup.is_set())
+                lease.close()  # Release after the check but before wait().
+                self.assertTrue(peer.wakeup.is_set())
+                self.assertTrue(peer.wait_for_change())
+
+            grant, attempts, elapsed = peer.acquire(
+                self.cpus, self.memory, self.options, None, queue_snapshot=lambda _: (0, {}), wait=wait)
+            self.assertEqual((grant.cpus, grant.memory_mib, attempts, calls), (4, 3905, 2, [True]))
+            self.assertGreaterEqual(elapsed, 0)
+            self.assertNotIn(peer.guard, admission._waiters)
+
+    def test_earlier_ready_ticket_keeps_priority_and_its_grant_wakes_the_next(self):
+        with ExitStack() as stack:
+            active, lease = self.register(stack, 0)
+            self.admit(active)
+            earlier, _ = self.register(stack, 1)
+            later, _ = self.register(stack, 2)
+            self.assertIsNone(self.admit(earlier))
+            self.assertIsNone(self.admit(later))
+            lease.close()
+            calls = []
+
+            def wait(first):
+                calls.append(first)
+                self.assertFalse(later.wakeup.is_set())
+                if first:
+                    # An unrelated notification must never bypass the earlier ticket.
+                    later.wakeup.set()
+                else:
+                    self.assertEqual(len(calls), 2)
+                    self.assertEqual(self.admit(earlier).cpus, 2)
+                    self.assertTrue(later.wakeup.is_set())
+
+            grant, attempts, _ = later.acquire(
+                4, self.memory, self.options, None, queue_snapshot=lambda _: (0, {}), wait=wait)
+            self.assertEqual((attempts, calls, grant.cpus, grant.memory_mib), (3, [True, False], 2, 1953))
+            self.check_limits([earlier, later])
+
+    def test_timeout_checks_other_process_releases_and_interrupt_removes_subscription(self):
+        with ExitStack() as stack:
+            active, lease = self.register(stack, 0)
+            self.admit(active)
+            peer, _ = self.register(stack, 1)
+            with self.assertRaises(KeyboardInterrupt):
+                peer.acquire(4, self.memory, self.options, None, queue_snapshot=lambda _: (0, {}),
+                             wait=Mock(side_effect=KeyboardInterrupt))
+            self.assertNotIn(peer.guard, admission._waiters)
+
+            def wait(first):
+                self.assertTrue(first)
+                with patch.object(active, "_notify_waiters"), patch.object(admission, "_ADMISSION_POLL_SECONDS", 0):
+                    lease.close()
+                    self.assertFalse(peer.wait_for_change())
+
+            grant, attempts, _ = peer.acquire(
+                4, self.memory, self.options, None, queue_snapshot=lambda _: (0, {}), wait=wait)
+            self.assertEqual((attempts, grant.cpus), (2, 4))
+            self.assertNotIn(peer.guard, admission._waiters)
+
+    def test_queued_peer_is_counted_once_if_it_registered_after_the_snapshot(self):
+        with ExitStack() as stack:
+            first, _ = self.register(stack, 0)
+            second = DesktopAdmission({"backend": "native"}, "second", home=self.home)
+            # The live ticket is authoritative even when the stale snapshot
+            # had a different ceiling for this id.
+            actual = ExecutionOptions(cpus=1, memory_mb=512)
+            stack.enter_context(second.registration(actual))
+            grant = first.try_admit(4, self.memory, self.options, None,
+                                    queued_limits={"second": ExecutionOptions(cpus=2, memory_mb=2048)})
+            self.assertEqual((grant.participants, grant.cpus, grant.memory_mib), (2, 3, 3393))
+            other = second.try_admit(4, self.memory, actual, None)
+            self.assertEqual((other.cpus, other.memory_mib), (1, 512))
+
+    def test_unregistered_gui_peer_caps_apply_to_first_container_without_an_extra_probe(self):
+        manager = JobManager()
+        active = self.prepared()
+        active.execution, active.language = self.options, "it"
+        other = self.prepared()
+        other.execution = ExecutionOptions(cpus=1, memory_mb=512)
+        with patch("newpat.desktop.jobs.threading.Thread"), patch.object(Path, "home", return_value=self.home), \
+                patch.object(DockerTransport, "from_environment", return_value=DockerTransport()):
+            job = manager._get(manager.start(active)["id"])
+            pending = manager.start(other)["id"]
+            self.assertEqual(manager.queue_snapshot(1), (1, {}))
+            self.assertEqual(manager.queue_snapshot(4), (0, {pending: other.execution}))
+            runner = GuiRunner(active, job)
+            runner._record = Mock(data={})
+            job.queue_seconds = 0.0
+            snapshot = {"runtime": {"effective": {"cpus": 4, "memory_mib": self.memory}}}
+            with runner._admission.registration(self.options), patch(
+                    "newpat.resources.ResourceManager.snapshot", return_value=snapshot) as probe:
+                runner._record_resource_snapshot()
+                probe.assert_called_once()
+                self.assertEqual((runner.options.cpus, runner.options.memory_mb), (3, 3393))
+                data = runner._record.data["concurrent_execution"]
+                self.assertEqual((data["admission_attempts"], data["waited"], data["participants_at_admission"]),
+                                 (1, False, 2))
+                self.assertEqual(data["desktop_queue_seconds"], 0.0)
+                self.assertGreaterEqual(data["submission_to_admission_seconds"], data["admission_seconds"])
+                self.assertEqual(manager.waiting_to_prepare(), 0)
+                job.admission_wakeup.clear()
+                self.assertEqual(manager.cancel(job.id)["status"], "cancel_requested")
+                self.assertTrue(runner._admission.wakeup.is_set())
+                with self.assertRaises(KeyboardInterrupt):
+                    runner._wait_for_admission(False)
+
+    def test_queued_peers_respect_independent_ceilings_and_cancellation(self):
+        with patch("newpat.desktop.jobs.threading.Thread"), ExitStack() as stack:
+            manager = JobManager()
+            manager.start(self.prepared())
+            for options in (ExecutionOptions(cpus=0.5), ExecutionOptions(memory_mb=256)):
+                peer = self.prepared()
+                peer.execution = options
+                manager.start(peer)
+            cancelled = manager.start(self.prepared())["id"]
+            manager.cancel(cancelled)
+            first, _ = self.register(stack, 0)
+            grant, attempts, _ = first.acquire(
+                4, 4096, self.options, None, queue_snapshot=manager.queue_snapshot,
+                wait=Mock(side_effect=AssertionError("unexpected wait")))
+            self.assertEqual((grant.cpus, grant.memory_mib, grant.participants, attempts), (1.75, 1920, 3, 1))
 
     def test_unknown_capacity_waits_for_current_owner_to_finish(self):
         with ExitStack() as stack:

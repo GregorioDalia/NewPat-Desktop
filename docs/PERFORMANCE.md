@@ -46,6 +46,23 @@ The R equivalence check records two synthetic comparisons under `pool_comparison
 
 Compare `ms` only within a group. `peak` counts observed concurrent pileup processes. `index_overlap_ms` measures the intersection of index preparation intervals, which include setup and cleanup. Full workflow time, peak memory on the installation and performance against a released version require separate runs.
 
+### Measuring experiment queue times
+
+The [admission benchmark](../scripts/benchmark_admission.py) runs in the performance verification container. It uses the real reservation files and admission policy with a fixed capacity of 4 CPUs and 3,905 MiB. Each client streams the bundled timing BAM through one samtools process. The count must be 128,000 and every stream must reproduce the reference SHA-256. The test checks the grants and reservation cleanup. It isolates scheduling costs from the time spent running a complete analysis.
+
+The performance report stores the settings, input digest and observations in `queue_comparison`. Each scenario includes a warm-up pair and six measured pairs in alternating order. Both variants run the same checkout. The control reproduces the former 300 ms sleep and counts pending desktop requests without their limits. The candidate waits for a local notification or the same timeout and considers pending limits when all requests fit.
+
+| Scenario | Submission order | First request |
+| --- | --- | --- |
+| `single`, `single-cap` | One client | Automatic, then capped in the second scenario |
+| `ready`, `ready-cap` | Both registered before the first allocation | Automatic or capped |
+| `late`, `late-cap` | Second registers after the first payload starts | Automatic or capped |
+| `queued-peer-cap` | Second has no ticket at first allocation | Automatic, with a capped second request |
+
+A cap specifies one CPU and 1,024 MiB. The two payloads share one container and use one worker each. The scheduler records each grant without applying a separate cgroup to each reader. The first client retains its grant at least until the second tries admission. This preserves the ordering even when a short payload finishes during a scheduling delay.
+
+For each client, `submitted_ms` is the offset from group start, `admission_ms` covers the capacity check through the grant and `elapsed_ms` covers submission through release. `group_ms` ends at the last release. In the blocked late case, `handoff_ms` measures the gap from the first registration's exit to the second grant, floored at zero if cleanup returns later. `memory.max_bytes` is the largest observed total for the isolated container, including the coordinator and cache. The sampler reads the reported cgroup usage counter approximately every 5 ms, so short spikes can be missed. An unavailable counter leaves the value null. The measurements have no speed threshold.
+
 ### Paging through input loci before analysis
 
 The desktop indexes an input table on its first review for each marker and search. It keeps up to eight views in memory, each with at most 1,024 byte offsets at complete record boundaries. Subsequent requests reuse counts and the initial SHA-256 while the file identity and change indicators match. Applying exclusions still reads and hashes the entire original. The index contains no table rows and is never written to disk.
@@ -224,7 +241,7 @@ Use the same memory source across runs. Periodic samples can miss short peaks. A
 | --- | --- |
 | `run-report.html` | Human-readable overview and links to measurements. |
 | `run.json` → `resource_budget` | Capacity, reserve, policy and startup worker ceiling. |
-| `run.json` → `concurrent_execution` | Fixed CPU and memory allocation, number of participants at admission and whether the experiment waited. |
+| `run.json` → `concurrent_execution` | Fixed CPU and memory allocation, participants, number and duration of admission checks, waiting status and desktop queue timing. |
 | `work/desktop-scheduling/grants.jsonl` and `workflow-state.json` → `desktop_resource_grants` | Historical runs using step-boundary grants. The two records identify host offers and the grants applied by the engine. |
 | `performance/summary.json` | External Docker observer summary. |
 | `performance/container-samples.jsonl` | Container resource samples. |

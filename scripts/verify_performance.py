@@ -230,6 +230,23 @@ def caller_evidence(layout: ProjectLayout, timing: Path) -> list:
         return verify_caller_profiles(replace(layout, runs_dir=Path(runs)), timing)
 
 
+def verify_admission(identifier: str) -> dict:
+    """Compare polling and local notifications under the same queue and workload."""
+    script = "scripts/benchmark_admission.py"
+    result = json.loads(docker([
+        "run", "--rm", "--pull", "never", "--network", "none", "--read-only",
+        "--tmpfs", "/tmp:rw,nosuid,nodev,size=128m", "--env", "HOME=/tmp",
+        "--cpus", "4", "--memory", "3905m", "--mount", f"type=bind,src={PROJECT},dst=/repo,readonly",
+        identifier, "python3", "-B", f"/repo/{script}",
+    ]))
+    result["benchmark_sha256"] = hashlib.sha256((PROJECT / script).read_bytes()).hexdigest()
+    print("Queue benchmark settings:", json.dumps({k: v for k, v in result.items() if k != "cases"}), flush=True)
+    for case, series in result["cases"].items():
+        for number, pair in enumerate(series["trials"], 1):
+            print("Queue comparison:", json.dumps({"case": case, "round": number, **pair}), flush=True)
+    return result
+
+
 def verify(root: Path, identifier: str) -> dict:
     project = root / "client"
     project.mkdir()
@@ -257,6 +274,7 @@ def verify(root: Path, identifier: str) -> dict:
         print("PASS: one synthetic BAM, independent DNP counts, unchanged canonical tables, "
               "opt-in cgroup/process/phase evidence and owned-container cleanup.", flush=True)
         profiles = caller_evidence(layout, timing)
+        admission = verify_admission(identifier)
 
         # Separate from the scientific equivalence check. The observer runs on
         # the host, while only this disposable container is allowed 128 MiB.
@@ -308,8 +326,9 @@ def verify(root: Path, identifier: str) -> dict:
     if {path.name for path in project.iterdir()} != {"compose.yaml"}:
         raise ValueError("Host scientific files were unexpectedly required")
     return {"schema_version": 1, "image_id": identifier, "status": "passed",
-            "scope": "Synthetic single-BAM correctness and bounded failure evidence; not a speed benchmark",
-            "dnp": measured, "caller_profiles": profiles, "intentional_oom": oom}
+            "scope": "Synthetic correctness, admission timing and bounded failure evidence",
+            "dnp": measured, "caller_profiles": profiles, "intentional_oom": oom,
+            "queue_comparison": admission}
 
 
 def main(argv: list[str] | None = None) -> int:

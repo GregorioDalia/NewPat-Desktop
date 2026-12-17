@@ -8,6 +8,7 @@ import json
 import math
 from pathlib import Path
 import subprocess
+import threading
 import time
 import uuid
 
@@ -26,6 +27,13 @@ from newpat.resources import (
 
 
 _ORPHAN_INTERVAL = 2.0
+_ADMISSION_POLL_SECONDS = 0.3
+
+
+# Notifications are local hints. Only a fresh check under the shared file
+# lock can grant resources, including after a missed or spurious wake-up.
+_waiters: dict[Path, set[threading.Event]] = {}
+_waiters_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -141,7 +149,8 @@ def _native_ticket_daemon(contents, backup):
 
 
 class DesktopAdmission:
-    def __init__(self, runtime, job_id, *, home=None):
+    def __init__(self, runtime, job_id, *, home=None, wakeup=None):
+        self.wakeup = wakeup if wakeup is not None else threading.Event()
         self.wsl_distro = runtime["wsl_distro"] if runtime["backend"] == "wsl" else None
         self.home = (home or Path.home()).resolve()
         self.backend = runtime["backend"]
@@ -156,6 +165,31 @@ class DesktopAdmission:
         self.unconfirmed_cleanup = False
         self._orphan_checks = {}
         self._last_orphan_check = None
+
+    @contextmanager
+    def _watch_queue(self):
+        # Subscribe before the first check. A release between a failed
+        # attempt and wait() must remain visible to the waiter.
+        with _waiters_lock:
+            _waiters.setdefault(self.guard, set()).add(self.wakeup)
+        try:
+            yield
+        finally:
+            with _waiters_lock:
+                events = _waiters[self.guard]
+                events.remove(self.wakeup)
+                if not events:
+                    del _waiters[self.guard]
+
+    def _notify_waiters(self):
+        with _waiters_lock:
+            events = tuple(_waiters.get(self.guard, ()))
+        for event in events:
+            event.set()
+
+    def wait_for_change(self):
+        # Other client processes and unconfirmed exits still need polling.
+        return self.wakeup.wait(_ADMISSION_POLL_SECONDS)
 
     def _ticket_paths(self):
         """Read all native registrations under one lock, excluding Lima and WSL."""
@@ -194,8 +228,12 @@ class DesktopAdmission:
         """Register before input hashing. A surviving producer retains its own lease."""
         # Registering precedes the runner's own analysis_session. Acquire the
         # shared lease first so an updater never races a new registration.
-        with analysis_reservation(home=self.home, backend=self.backend), self._register(options):
-            yield
+        try:
+            with analysis_reservation(home=self.home, backend=self.backend), self._register(options):
+                yield
+        finally:
+            # Release the queue file lock and owner lease before waking peers.
+            self._notify_waiters()
 
     @contextmanager
     def _register(self, options):
@@ -330,8 +368,25 @@ class DesktopAdmission:
             if any(self._ticket_paths()):
                 raise ResourceLockBusy("Prenotazioni ancora presenti.")
 
-    def try_admit(self, cpus, memory, options, runtime_idle, *, queued=0, daemon_id=None):
+    def acquire(self, cpus, memory, options, runtime_idle, *, queue_snapshot, wait, daemon_id=None):
+        """Recheck FIFO order, reservations and capacity on every wake-up."""
+        attempts = 0
+        started = time.monotonic()
+        with self._watch_queue():
+            while True:
+                self.wakeup.clear()
+                # Never take the desktop manager lock under the file lock.
+                queued, limits = queue_snapshot(cpus)
+                attempts += 1
+                allocation = self.try_admit(cpus, memory, options, runtime_idle,
+                                            queued=queued, queued_limits=limits, daemon_id=daemon_id)
+                if allocation is not None:
+                    return allocation, attempts, time.monotonic() - started
+                wait(attempts == 1)
+
+    def try_admit(self, cpus, memory, options, runtime_idle, *, queued=0, queued_limits=None, daemon_id=None):
         orphans = []
+        local = dict(queued_limits or {})
         with settings_file_lock(self.guard):
             running, waiting, earlier = [], [], False
             mine = json.loads(self.path.read_text(encoding="utf-8"))
@@ -349,6 +404,9 @@ class DesktopAdmission:
                 row = self._peer_ticket(path, orphans)
                 if row is None:
                     continue
+                # A queued GUI submission may have registered between the
+                # manager snapshot and this scan. Its real ticket wins.
+                local.pop(path.stem, None)
                 if self.backend == "native":
                     peer = row.get("docker_daemon_id")
                     if daemon_id and peer and daemon_id != peer:
@@ -362,6 +420,8 @@ class DesktopAdmission:
                     waiting.append(row)
                     if row["state"] == "ready" and (row["since"], path) < (mine["since"], self.path):
                         earlier = True
+            waiting.extend({"requested_cpus": option.cpus, "requested_memory_mib": option.memory_mb}
+                           for option in local.values())
             pending = 1 + len(waiting) + queued
             allocation = None if earlier else _allocate(cpus, memory, options, running, pending, waiting)
             recent = (self._last_orphan_check is not None
@@ -369,7 +429,8 @@ class DesktopAdmission:
             # Reconcile even a partial stale reservation: otherwise solitary
             # future jobs could each inherit the same permanently reduced quota.
             pending_probe = any(not recent or self._orphan_checks.get(ticket, True) for ticket in orphans)
-            if allocation is not None and not pending_probe:
+            admitted = allocation is not None and not pending_probe
+            if admitted:
                 record = {"state": "running", "cpus": allocation.cpus,
                           "memory_mib": allocation.memory_mib, "participants": allocation.participants}
                 if self.wsl_distro:
@@ -379,8 +440,12 @@ class DesktopAdmission:
                     # Publish identity first, under the same queue lock.
                     self._write(self.path.with_suffix(".daemon"), daemon_id)
                 self._write(self.path, record)
-                return allocation
-        self._check_orphans(orphans, recent, runtime_idle)
+        if admitted:
+            # The next ready ticket may now be first and fit the remainder.
+            self._notify_waiters()
+            return allocation
+        if self._check_orphans(orphans, recent, runtime_idle):
+            self._notify_waiters()
         return None
 
 
@@ -473,10 +538,13 @@ class CoordinatedComposeRunner(DockerComposeRunner):
             # Stale tickets still go through normal orphan checks.
             self._release_resources(registration)
 
+    def _queue_snapshot(self, cpus):
+        return self._queued_siblings(), {}
+
     def _wait_for_admission(self, first_wait):
         if first_wait:
             self._write("In attesa delle risorse condivise con gli altri esperimenti.\n")
-        time.sleep(0.3)
+        self._admission.wait_for_change()
 
     def _prepare_runtime(self):
         result = super()._prepare_runtime()
@@ -510,16 +578,9 @@ class CoordinatedComposeRunner(DockerComposeRunner):
         capacity = fixed_execution_budget(snapshot)
         cpu, memory = capacity["cpu_limit"], capacity["memory_capacity_mib"]
         requested = self.options
-        waiting = False
-        while True:
-            allocation = self._admission.try_admit(cpu, memory, requested, self._project_idle,
-                                                   queued=self._queued_siblings(),
-                                                   daemon_id=(data.get("runtime") or {}).get("docker_daemon_id"))
-            if allocation is not None:
-                break
-            self._wait_for_admission(not waiting)
-            waiting = True
-        self._after_admission()
+        allocation, attempts, elapsed = self._admission.acquire(
+            cpu, memory, requested, self._project_idle, queue_snapshot=self._queue_snapshot,
+            wait=self._wait_for_admission, daemon_id=(data.get("runtime") or {}).get("docker_daemon_id"))
         self.options = allocation.apply_to(requested)
         data["concurrent_execution"] = {"policy": "fixed-at-admission",
                                         "reservation_id": self._admission.id,
@@ -527,7 +588,10 @@ class CoordinatedComposeRunner(DockerComposeRunner):
                                         "requested_options": requested.as_dict(),
                                         "assigned_cpus": allocation.cpus,
                                         "assigned_memory_mib": allocation.memory_mib,
-                                        "waited": waiting}
+                                        "waited": attempts > 1,
+                                        "admission_attempts": attempts,
+                                        "admission_seconds": elapsed}
+        self._after_admission()
         data["execution_options"] = self.options.as_dict()
         snapshot["container"] = {"memory_mib": self.options.memory_mb, "cpus": self.options.cpus}
         data["resource_budget"] = fixed_execution_budget(snapshot, self.options)

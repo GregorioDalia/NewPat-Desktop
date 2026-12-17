@@ -50,6 +50,7 @@ class Job:
         self.status = "starting"
         self.created_at = _now()
         self.started_monotonic = time.monotonic()
+        self.queue_seconds = None
         self.finished_at = None
         self.run_dir: Path | None = None
         self.run_uuid: str | None = None
@@ -68,6 +69,7 @@ class Job:
             labels.append(prepared.draft["fetal_sex"]["id"])
         self.sample_labels = tuple(dict.fromkeys(labels))
         self.cancel_event = threading.Event()
+        self.admission_wakeup = threading.Event()
         self.done = threading.Event()
         self.lock = threading.RLock()
         self.runner = None
@@ -162,10 +164,10 @@ class GuiRunner(CoordinatedComposeRunner):
         super().__init__(prepared.layout, options=prepared.execution,
                          progress_callback=job.progressed, run_finished_callback=job.outcome,
                          queued_siblings=job.queued_siblings,
-                         after_admission=lambda: job.admission_ready(self._record.data["resource_snapshot"]),
+                         after_admission=self._admitted,
                          language=job.prepared.language)
 
-        self._admission = DesktopAdmission(self._transport.metadata, job.id)
+        self._admission = DesktopAdmission(self._transport.metadata, job.id, wakeup=job.admission_wakeup)
 
     @property
     def running_uuid(self) -> str | None:
@@ -218,10 +220,24 @@ class GuiRunner(CoordinatedComposeRunner):
         self._cancel_point()
         return result
 
+    def _admitted(self):
+        data = self._record.data
+        timing = data["concurrent_execution"]
+        timing["submission_to_admission_seconds"] = time.monotonic() - self.job.started_monotonic
+        if self.job.queue_seconds is not None:
+            timing["desktop_queue_seconds"] = self.job.queue_seconds
+        self.job.admission_ready(data["resource_snapshot"])
+
+    def _queue_snapshot(self, cpus):
+        self._cancel_point()
+        manager = self.job._manager
+        return manager.queue_snapshot(cpus) if manager is not None else super()._queue_snapshot(cpus)
+
     def _wait_for_admission(self, first_wait):
         if first_wait:
             self._preparation_progress("waiting-for-resources")
-        self.job.cancel_event.wait(0.3)
+        self._cancel_point()
+        self._admission.wait_for_change()
         self._cancel_point()
 
     def _hash_progress(self, path, completed, total):
@@ -415,6 +431,16 @@ class JobManager:
         with self._lock:
             return len(self._pending)
 
+    def queue_snapshot(self, cpus):
+        """Return anonymous backlog count and named requests without tickets."""
+        with self._lock:
+            count = len(self._pending)
+            # If even the CPU lanes cannot cover all peers, _share uses
+            # proportional shares. Keep large bursts constant-time here.
+            if not count or count >= int(cpus or 0):
+                return count, {}
+            return 0, {key: job.prepared.execution for key, job in self._pending.items()}
+
     def preparation_finished(self, job_id: str, snapshot: dict | None = None) -> None:
         with self._lock:
             self._preparing.discard(job_id)
@@ -478,6 +504,7 @@ class JobManager:
 
     def _execute(self, job: Job) -> None:
         try:
+            job.queue_seconds = time.monotonic() - job.started_monotonic
             if job.cancel_event.is_set():
                 raise KeyboardInterrupt("Analisi annullata prima dell’avvio.")
             with job.lock:
@@ -551,6 +578,7 @@ class JobManager:
                     "stop_start_failed", "Impossibile avviare l’arresto dell’esperimento. Riprova."
                 ) from exc
             job.cancel_event.set()
+            job.admission_wakeup.set()
             job.status = "cancel_requested"
             job.log("Annullamento richiesto: attendo l’arresto sicuro e il salvataggio dei risultati disponibili.")
         return job.snapshot()
