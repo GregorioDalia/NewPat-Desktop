@@ -29,7 +29,7 @@ EXPECTED = {
 def inputs(directory, marker):
     directory.mkdir()
     coordinate = "chr\tpos" if marker == "SNP" else "chr\tpos1\tpos2"
-    locus = "chrA\t42" if marker == "SNP" else "chrA\t42\t43"
+    locus = "chr1\t42" if marker == "SNP" else "chr1\t42\t43"
     alleles = "A\tC" if marker == "SNP" else "AA\tCC"
     header = coordinate + "\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\n"
     samples = []

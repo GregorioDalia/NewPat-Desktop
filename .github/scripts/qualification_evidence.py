@@ -8,6 +8,8 @@ import re
 import stat
 import zipfile
 
+from release_layout import is_modern_release
+
 ARCHIVE = "qualification-evidence.zip"
 DESCRIPTOR = "qualification-evidence.json"
 MAX_FILE = 8 * 1024 * 1024
@@ -132,6 +134,22 @@ def build(output, installer_set, sources, replacements=None):
         raise
 
 
+def verify_arm_identity(handle, installer_set):
+    # The common manifest describes AMD64. Apple Silicon has its own native image.
+    name = "macos-arm64-package/arm64-scientific.json"
+    require(name in handle.namelist(), "Missing ARM64 scientific identity")
+    raw = handle.read(name)
+    arm = installer_set["macos_arm64"]
+    require(digest(raw) == arm.get("scientific_identity_sha256"), "ARM64 scientific manifest bytes differ")
+    identity = json.loads(raw)
+    require(isinstance(identity, dict) and identity.get("scientific_platform") == "linux/arm64"
+            and identity.get("source_commit") == installer_set["source_commit"]
+            and identity.get("version") == installer_set["version"]
+            and identity.get("runtime_image") == arm["runtime_image"]
+            and identity.get("assets", {}).get("scientific_image", {}).get("sha256") == arm["scientific_archive_sha256"],
+            "ARM64 scientific identity differs from the verified installer")
+
+
 def verify(directory, installer_set):
     descriptor_path = directory / DESCRIPTOR
     archive = directory / ARCHIVE
@@ -173,6 +191,8 @@ def verify(directory, installer_set):
             require(not info.is_dir() and not stat.S_ISLNK(info.external_attr >> 16)
                     and info.file_size == expected_entry["size"], "Invalid qualification archive member")
             require(digest(handle.read(info)) == expected_entry["sha256"], "Qualification entry bytes mismatch")
+        if is_modern_release(installer_set["version"]):
+            verify_arm_identity(handle, installer_set)
     return record
 
 

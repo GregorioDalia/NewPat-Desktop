@@ -53,10 +53,17 @@ class CpinForm(WorkflowForm):
         return {key: self.values[key] for key in (
             "input_dir", "trios", "mother_prefix", "father_prefix", "child_prefix", "popfreq", "panel", "run_name")}
 
+    def _trio_table_names(self):
+        _, names = normalize_trios(self.values["trios"], self.values["mother_prefix"],
+                                   self.values["father_prefix"], self.values["child_prefix"])
+        return names
+
+    def _validate_review(self):
+        self._trio_table_names()
+
     def _show_sample_names(self):
         try:
-            _, names = normalize_trios(self.values["trios"], self.values["mother_prefix"],
-                                       self.values["father_prefix"], self.values["child_prefix"])
+            names = self._trio_table_names()
         except ValidationError as exc:
             self.ui.message(str(exc), kind="error")
             return
@@ -121,7 +128,7 @@ class AnalysisForm(WorkflowForm):
     def fields(self):
         v = self.values
         fields = [Field("source", "Origine dei conteggi", "choice", "bam", options=(
-            ("bam", "BAM", "Calling automatico DNP e/o SNP"),
+            ("bam", "BAM o CRAM", "Calling automatico DNP e/o SNP"),
             ("pileup", "Pileup SNP", "SNPcall da pileup con QNAME"),
             ("tables", "Tabelle esistenti", "Usa direttamente conteggi SNP/DNP")))]
         if v.get("source") != "pileup":
@@ -146,7 +153,7 @@ class AnalysisForm(WorkflowForm):
                 fields.append(Field(f"{marker.lower()}_analyses", f"Analisi del ramo {marker}", "choice", "0", options=choices))
         branches = self._active_branches()
         if v.get("source", "bam") == "bam":
-            fields += [Field("samples", "Campioni BAM con ID", "identified"),
+            fields += [Field("samples", "Campioni BAM o CRAM con ID", "identified"),
                        Field("reference", "FASTA indicizzato", "file", check=check_reference)]
         elif v.get("source") == "pileup":
             fields.append(Field("pileups", "Pileup SNP con ID", "identified", check=require_snp_pileup))

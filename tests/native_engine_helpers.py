@@ -8,7 +8,7 @@ import sys
 from test_native_r_edge_cases import HELPERS, PAYLOAD
 
 
-def execute_workflow(workflow, root, *, env=None, execution_mode="serial", timeout=90, **fields):
+def execute_workflow(workflow, root, *, env=None, execution_mode="serial", timeout=90, parallel_helper=None, **fields):
     root.mkdir()
     request = root / "request.json"
     request.write_text(json.dumps({
@@ -19,7 +19,7 @@ def execute_workflow(workflow, root, *, env=None, execution_mode="serial", timeo
                        PYTHONPATH=str(HELPERS.parent), NEWPAT_EXECUTION_MODE=execution_mode,
                        NEWPAT_DNP_BLOCKS_HELPER=str(HELPERS / "dnp_blocks.R"),
                        NEWPAT_DNP_PILEUP_HELPER=str(HELPERS / "dnp_pileup.py"),
-                       NEWPAT_PARALLEL_HELPER=str(HELPERS / "parallel.R"),
+                       NEWPAT_PARALLEL_HELPER=str(parallel_helper or HELPERS / "parallel.R"),
                        NEWPAT_SETTINGS_HELPER=str(HELPERS / "settings.R"),
                        NEWPAT_SETTINGS_REGISTRY=str(HELPERS / "settings_data.json"),
                        NEWPAT_PLOTS_HELPER=str(HELPERS / "plots.R"))

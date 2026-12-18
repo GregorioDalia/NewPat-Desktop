@@ -30,12 +30,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 from newpat import __version__
-from newpat.errors import ValidationError
+from newpat.errors import RuntimeExecutionError, ValidationError
 from newpat.experiments.progress import ProgressSnapshot
 from newpat.desktop.app import DesktopApplication
 from newpat.desktop.jobs import Job
 from newpat.desktop.plan import prepare_analysis
 from newpat.desktop.service import GuiService
+from newpat.experiments.tracking import file_evidence
 from newpat.paths import ProjectLayout
 from newpat.preferences import PreferencesStore
 from test_gui_igv import create_alignment_fixture
@@ -49,6 +50,7 @@ class FixturePicker:
 
     def __init__(self):
         self.paths: list[Path] = []
+        self.curve_path: Path | None = None
         self.report_path: Path | None = None
         self.report_saves = 0
 
@@ -59,6 +61,8 @@ class FixturePicker:
         return self.paths[0] if self.paths else None
 
     def save_file(self, _title, _name, _filters):
+        if _name.lower().endswith(".html"):
+            return self.curve_path
         assert _name.lower().endswith(".pdf"), _name
         self.report_saves += 1
         return self.report_path
@@ -92,7 +96,7 @@ def prepare_cpi_fixtures(layout):
                 writer.writerows(rows)
             return {"path": relative, "sha256": hashlib.sha256(target.read_bytes()).hexdigest()}
         if module == "cpi":
-            write_table("output/Summary_FetalFraction_CPI.csv",
+            summary = write_table("output/Summary_FetalFraction_CPI.csv",
                 ["Pair", "Median_fetal_fraction_percent", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
                 [[native, "6", "0.602", "10", "9"]])
             write_json(run / "output/scientific-settings.json", {"schema_version": 1, "workflow": "cpi",
@@ -101,26 +105,31 @@ def prepare_cpi_fixtures(layout):
                 ["Iteration", "InfSites_mother", "InfSites_father", "CPI", "log_CPI", "Mismatch", "NotMismatch", "Cutoff"],
                 [["2", "10", "9", "0.0007525631256789", "-3.123456789012345", "1", "8", "ALL"],
                  ["3", "9", "8", "1", "0", "0", "8", "ALL"],
-                 ["4", "8", "7", "NA", "NA", "1", "6", "ALL"]])
+                 ["4", "8", "7", "4", "0.602059991327962", "1", "6", "ALL"],
+                 ["5", "3", "0", "NA", "NA", "0", "0", "ALL"]])
             artifacts = {"cpi-pairs": [{"pair": "M:F", "native_pair": native,
-                "mother": {"sample": "M"}, "father": {"sample": "F"}, "curves": [{**curve, "cutoff": None}]}]}
+                "mother": {"sample": "M"}, "father": {"sample": "F"},
+                "curves": [{**curve, "cutoff": None, "prenatal_support": {"median_fetal_reads": 4}}]}]}
         else:
-            write_table("output/Summary_Postnatal_CPI.txt", [
+            summary = write_table("output/Summary_Postnatal_CPI.txt", [
                 "Trio", "Marker_type", "N_sites", "N_hom_hom", "N_hom_het", "N_het_hom", "N_het_het",
                 "Matching_sites", "Mismatching_sites", "No_obligatory_allele_sites", "Maternal_incompatible_sites",
                 "Log10_CPI", "CPI", "Mismatch_probability", "Min_coverage", "Include_hom_hom", "Include_hom_het",
                 "Include_het_hom", "Include_het_het"],
-                [[native, "DNP", 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0.0000892303778101497, 10,
+                [[native, "DNP", 44, 44, 0, 0, 0, 44, 0, 0, 0, 1, 10, 0.00008923, 10,
                   "TRUE", "TRUE", "TRUE", "TRUE"]])
             write_json(run / "output/scientific-settings.json", {"schema_version": 1, "workflow": "cpin",
                 "parameters": {"log_cpi_lower": -1, "log_cpi_upper": 1}})
             sites = write_table(f"output/{native}_sites.txt",
                 ["chr", "pos1", "pos2", "Status", "Genotype_combination", "Paternity_Index"],
                 [["1", 100, 101, "eligible", "hom_hom", 10],
-                 ["1", 200, 201, "quality_filter", "NA", "NA"]])
+                 ["1", 200, 201, "quality_filter", "NA", "NA"],
+                 *[["1", pos, pos + 1, "eligible", "hom_hom", 1] for pos in range(300, 4501, 100)]])
             artifacts = {"cpin-trios": [{"trio": "family", "native_trio": native, "sites": sites}]}
+        settings = "output/scientific-settings.json"
         write_json(run / "work/scientific-validation.json", {"schema_version": 1, "workflow": module,
-            "status": "passed", "artifacts": artifacts})
+            "status": "passed", "artifacts": {"summary": summary, **artifacts,
+                "scientific-settings": {"path": settings, "sha256": hashlib.sha256((run / settings).read_bytes()).hexdigest()}}})
         preserved.extend(path for path in run.rglob("*") if path.is_file())
     return preserved
 
@@ -144,7 +153,12 @@ def prepare_fixture(directory):
     job.log("UI verification fixture: no scientific calculation is running.")
     service.jobs._jobs[job.id] = job
     run = layout.runs_dir / "archived-ui-fixture"
+    write_json(run / "work/dnp-pileup.json", {"parallel": {"workers": 2, "planned_workers": 3,
+               "observed_max_processes": 1, "reason": "acquisition-memory-budget"}})
     write_json(run / "run.json", {"schema_version": 1, "workflow": "dnp-call", "status": "interrupted",
+               "inputs": [file_evidence(Path(selection["tracks"][0]["path"]))],
+               "resource_budget": {"cpu_limit": 4, "worker_ceiling": 4, "memory_capacity_mib": 4096,
+                                   "memory_budget_mib": 3276},
                "run_name": "Esperimento interrotto · verifica UI", "started_at": "2026-11-15T10:00:00Z",
                "finished_at": "2026-11-15T10:01:00Z", "source": {"newpat_version": __version__},
                "parameters": {"marker_type": "DNP", "sample_mapping": [{"sample_id": "Synthetic",
@@ -217,9 +231,15 @@ class BrowserProbe:
 
 
 def verify_language_controls(page, probe, service, check):
+    def check_navigation(label, shortcut):
+        check(page.get_by_role("navigation", name=label, exact=True).count() == 1
+              and page.get_by_role("link", name=shortcut, exact=True).get_attribute("href") == "#main",
+              f"Navigation landmark and skip link match the active language ({label})")
+
     italian = page.get_by_role("radio", name="Italiano", exact=True)
     english = page.get_by_role("radio", name="English", exact=True)
     check(italian.is_checked() and not english.is_checked(), "The active Italian flag has an accessible language name")
+    check_navigation("Navigazione principale", "Vai al contenuto")
     flags = page.locator(".language-picker svg")
     check(flags.count() == 2 and all(flag.is_visible() for flag in flags.all()),
           "Both language flags render as graphics")
@@ -230,15 +250,109 @@ def verify_language_controls(page, probe, service, check):
     probe.wait("document.documentElement.lang==='en'")
     check(english.is_checked() and service.ui_get()["language"] == "en",
           "Keyboard language selection persists the English preference in the real service")
+    check_navigation("Main navigation", "Skip to content")
     page.reload()
     probe.wait("document.documentElement.dataset.newpatReady==='true'")
     check(english.is_checked() and page.locator('html').get_attribute("lang") == "en",
           "Restarting the interface restores the saved English flag")
+    check_navigation("Main navigation", "Skip to content")
     english.focus()
     with page.expect_response(lambda r: r.request.method == "POST" and
                               r.request.post_data_json.get("method") == "ui.save"):
         english.press("ArrowLeft")
     probe.wait("document.documentElement.lang==='it'")
+    check_navigation("Navigazione principale", "Vai al contenuto")
+
+
+def verify_environment_retry(page, service, check):
+    """Keep the real RPC, error serialization and view. Simulate only the engine check."""
+    button = page.locator('[data-action="check-environment"]')
+    result = page.locator("[data-environment-result]")
+    answers = [
+        {"status": "passed", "runtime_checked": True, "logs": ["initial probe"]},
+        RuntimeExecutionError("timeout <probe> & details", code="runtime_timeout"),
+        {"status": "passed", "runtime_checked": True, "logs": ["recovered probe"]},
+    ]
+    with patch.object(service, "environment_check", side_effect=answers) as verify:
+        button.click()
+        result.locator("summary").click()
+        check(result.locator("pre").inner_text() == "initial probe", "The first check shows the current log")
+        button.click()
+        alert = result.get_by_role("alert")
+        check("superato il tempo previsto" in alert.inner_text() and "initial probe" not in result.text_content(),
+              "A failed retry replaces the previous success with a persistent localized timeout")
+        result.locator("summary").click()
+        check(result.locator("pre").inner_text() == "timeout <probe> & details" and result.locator("probe").count() == 0,
+              "Runtime diagnostics survive the RPC as literal text")
+        button.click()
+        result.get_by_text("Verifica dell’ambiente completata.", exact=True).wait_for()
+        check(verify.call_count == 3 and not alert.count() and "recovered probe" in result.text_content(),
+              "The next successful environment check clears the stale failure")
+
+
+def open_activity_during_refresh(page, probe, service, check):
+    """Observe the card rendered from bootstrap before the real job list arrives."""
+    arrived, release = Event(), Event()
+    original = service.jobs.list
+
+    def delayed_list(**params):
+        arrived.set()
+        if not release.wait(timeout=15):
+            raise RuntimeError("Timed out waiting to release the activity refresh")
+        return original(**params)
+
+    with patch.object(service.jobs, "list", side_effect=delayed_list):
+        try:
+            page.locator('[data-action="navigate"][data-view="activity"]').click()
+            page.wait_for_selector('[data-job-card] .dna-rung')
+            check(arrived.wait(timeout=5), "Opening Activity requests the current jobs")
+            probe.evaluate("""() => {
+                window.__qaJobs = NewPatApp.state.jobs;
+                window.__qaDna = document.querySelector('.dna-loader');
+                window.__qaAnimation = window.__qaDna.querySelector('.dna-rung').getAnimations()[0];
+            }""")
+        finally:
+            release.set()
+        probe.wait("NewPatApp.state.jobs!==window.__qaJobs")
+    check(probe.evaluate("""!!window.__qaAnimation && window.__qaDna===document.querySelector('.dna-loader')
+        && window.__qaAnimation===document.querySelector('.dna-rung').getAnimations()[0]"""),
+          "The initial job response preserves the visible DNA node and animation")
+
+
+def verify_wizard_errors(page, probe, service, alignment, check):
+    """A missing file must stay visible below the sticky bar, including after a valid preview."""
+    viewport = page.viewport_size
+    hidden = alignment.with_suffix(".offline")
+    page.locator('#wizard-step-3').click()
+    validate = page.locator('[data-action="validate-plan"]')
+    start = page.locator('[data-action="start-analysis"]')
+    alert = page.locator('#experiment-wizard [role="alert"]')
+    with patch.object(service.jobs, "_runner_factory", side_effect=AssertionError("Unexpected start")) as runner:
+        for language, key in (("en", "ArrowRight"), ("it", "ArrowLeft")):
+            page.locator('input[name="language"]:checked').press(key)
+            probe.wait(f"document.documentElement.lang==='{language}'")
+            for width, height in ((1024, 700), (1280, 720), (1366, 768), (1440, 1080)):
+                page.set_viewport_size({"width": width, "height": height})
+                for stage, button in (("preview", validate), ("start", start), ("recheck", validate)):
+                    if stage != "preview":
+                        validate.click()
+                        page.locator(".plan-list li").first.wait_for()
+                    alignment.rename(hidden)
+                    try:
+                        page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+                        button.click()
+                        probe.wait("!!NewPatApp.state.error && !NewPatApp.state.preview")
+                        check(not page.locator(".plan-list").count() and alignment.name in alert.inner_text()
+                              and alert.evaluate("""element => {
+                            const rect = element.getBoundingClientRect();
+                            const bar = document.querySelector('.wizard-toolbar').getBoundingClientRect();
+                            const hit = document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2);
+                            return rect.top >= bar.bottom && rect.bottom <= innerHeight && element.contains(hit);
+                        }"""), f"Missing input at {stage} is visible ({language}, {width}x{height})")
+                    finally:
+                        hidden.rename(alignment)
+        runner.assert_not_called()
+    page.set_viewport_size(viewport)
 
 
 def verify_single_start(page, probe, service, methods, check):
@@ -273,9 +387,16 @@ def verify_single_start(page, probe, service, methods, check):
     observed = [method for method, _ in methods[start:] if method in {"plan.preview", "analysis.start"}]
     check(observed == ["plan.preview", "analysis.start"],
           "One automatic preview leads to one start and displays the runner's actionable error")
-    page.locator('nav [data-view="new"]').click()
+    start_new_experiment(page)
     check(probe.evaluate("NewPatApp.state.draft.samples.length===0 && !NewPatApp.state.draft.reference"),
           "New experiment opens a clean input sheet after an attempted run")
+
+
+def start_new_experiment(page):
+    page.locator('nav [data-view="new"]').click()
+    confirm = page.locator('[data-action="new-experiment"]')
+    if confirm.is_visible():
+        confirm.click()
 
 
 def verify_archive_pages(page, probe, service, methods, check):
@@ -333,6 +454,22 @@ def verify_archive_pages(page, probe, service, methods, check):
           "Returning from the result keeps the query, marker and matching old experiment")
 
 
+def verify_narrow_report_axes(page, check):
+    if not shutil.which("pdftotext"):
+        return
+    for language, decimal in (("en", "."), ("it", ",")):
+        charts = [{"title": "CPI", "kind": "line", "x_label": "X", "y_label": "Y",
+                   "points": [{"x": i, "y": sign * value} for i, value in enumerate((3.99998, 4, 4.00002))]}
+                  for sign in (-1, 1)]
+        model = dict(language=language, module="CPI", run_id="run", run_name="Example",
+                     notes=[], metrics=[], charts=charts)
+        encoded = page.evaluate("model => NewPatReports.render(model, 'detailed')", model)
+        text = subprocess.check_output(["pdftotext", "-", "-"], input=base64.b64decode(encoded)).decode()
+        check(all(value.replace(".", decimal) in text.split()
+                  for value in ("-4.00002", "-3.99998", "3.99998", "4.00002")),
+              f"Detailed PDF distinguishes both ends of a narrow range at each CPI limit in {language}")
+
+
 def verify_long_report_identifiers(page, model, check):
     model["run_name"] = "E" * 600
     model["subject"] = "F" * 600
@@ -351,6 +488,35 @@ def verify_long_report_identifiers(page, model, check):
         check(any("abbreviati" in (word.text or "") for word in words)
               and all(float(word.get("xMax")) <= 558 for word in words),
               "Summary explains abbreviations and all words stay within the right page margin")
+
+
+def verify_chart_export(page, browser, picker, directory, check):
+    """Reopen the saved chart in an offline context with no desktop session."""
+    picker.curve_path = directory / "shared-chart.html"
+    with page.expect_response(lambda response: response.request.method == "POST"
+                              and response.request.post_data_json.get("method") == "curves.export") as exported:
+        page.locator('.results-body [data-action="export-curve"]').click()
+    check(exported.value.ok and picker.curve_path.is_file(), "Native HTML export saves the selected CPI chart")
+    shared = browser.new_page(offline=True)
+    requests, errors = [], []
+    shared.on("request", lambda request: requests.append(request.url))
+    shared.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        shared.goto(picker.curve_path.as_uri())
+        series = shared.locator('[data-curve-series]').evaluate_all(
+            "nodes => [...new Set(nodes.map(node => node.dataset.curveSeries))]")
+        check(shared.locator('.interactive-curve').count() == 1 and shared.locator('.curve-median').count() == 1
+              and set(series) == {"log_CPI", "Mismatch", "NotMismatch"},
+              "Offline HTML opens with the three recorded series and the prenatal median")
+        shared.locator('.curve-point').first.focus()
+        shared.keyboard.press('ArrowRight')
+        check(shared.locator('.curve-tooltip [data-curve-value="log_CPI"]').inner_text() == "0",
+              "Offline HTML keyboard inspection preserves the original value")
+        shared.locator('[data-action="curve-mode"][data-mode="separate"]').click()
+        check(shared.locator('.curve-median').count() == 2 and requests == [picker.curve_path.as_uri()] and not errors,
+              "Offline HTML switches views with both median guides and no external requests or errors")
+    finally:
+        shared.close()
 
 
 def verify_result_reports(page, picker, directory, evidence, check):
@@ -390,19 +556,30 @@ def verify_result_reports(page, picker, directory, evidence, check):
             record["pages"] = int(re.search(r"(?m)^Pages:\s+(\d+)", info).group(1))
             text = subprocess.check_output(["pdftotext", str(path), "-"]).decode("utf-8")
             if kind == "summary":
-                check("Esito inconcludente" in text, "Summary explains the inconclusive boundary result in plain language")
+                check("INCONCLUSIVO" in text and re.search(r"log₁₀\(CPI\)\s+1\b", text),
+                      "Summary includes the recorded final log index alongside the inconclusive boundary result")
             else:
                 check("DNP" in text and "CPI" in text and re.search(r"\b10\b", text),
                       "Detailed PDF includes the recorded postnatal CPI and marker as selectable text")
                 normalized = " ".join(text.split())
                 check("Contributo dei singoli siti al CPI" in normalized
-                      and "1:100–101" in normalized and "Siti mostrati: 1 su 2 righe in tabella." in normalized,
-                      "The postnatal site chart includes precisely the contributing DNP locus")
+                      and "1:100–101" in normalized and "Siti mostrati: 7 su 45 righe in tabella." in normalized,
+                      "The postnatal chart labels its preview of contributing sites")
+                layout = subprocess.check_output(["pdftotext", "-layout", str(path), "-"]).decode("utf-8")
+                table_pages = [p for p in layout.split("\f") if re.search(r"(?m)^\s*1\s+\d+\s+\d+\s+", p)]
+                coords = re.findall(r"(?m)^\s*1\s+(\d+)\s+(\d+)\s+", layout)
+                check(len(table_pages) > 1 and all("Cromosoma" in p for p in table_pages)
+                      and coords == [(str(pos), str(pos + 1)) for pos in range(100, 4501, 100)],
+                      "Each postnatal DNP appears once, in order, with repeated column headers across PDF pages")
+                reference = prepared.value.json()["result"]["results"][0]["case_id"][:12]
+                check(all(reference in p for p in text.split("\f") if p.strip()),
+                      "Each page of the detailed trio report retains its case reference")
                 source = " ".join(text.partition("Origine dei dati")[2].split())
             check(record["pages"] == 1 if kind == "summary" else record["pages"] >= 1,
                   f"The {kind} PDF has the required page count")
         evidence["report_exports"].append(record)
     picker.report_path = None
+    verify_narrow_report_axes(page, check)
     verify_long_report_identifiers(page, prepared.value.json()["result"]["results"][0], check)
     return source
 
@@ -442,6 +619,21 @@ def verify_grouped_reports(page, picker, directory, evidence, check):
             modules = [model["module"] for model in models]
             check(len(set(modules)) == 2 and all(module in "\n".join(pages) for module in modules),
                   f"Both selected modules remain individually identifiable in the {kind} PDF")
+            references = [model["case_id"][:12] for model in models]
+            check(all(sum(ref in p for ref in references) == 1 for p in pages)
+                  and all(ref in p for module, ref in zip(modules, references, strict=True)
+                          for p in pages if module in p),
+                  f"Each {kind} PDF page identifies its own result, including continuation pages")
+            text = " ".join(" ".join(pages).split())
+            warning = models[0]["explanation"]
+            sections = 2 if kind == "combined" else 1
+            check("SHA-256" in warning and all(model["explanation"] == warning for model in models)
+                  and text.count(warning) == len(models) * sections,
+                  f"Each selected {kind} result displays the verification warning once per section")
+            if kind != "summary":
+                other = {note for model in models for note in model["notes"] if note != warning}
+                check(other and all(note in text for note in other),
+                      f"Distinct warnings remain in the {kind} PDF")
             if kind == "summary":
                 check(len(pages) == 2 and all(modules[i] in pages[i] for i in range(2)),
                       "Each selected result gets its own single summary page in selection order")
@@ -464,12 +656,107 @@ def fetal_option_help(page):
     return help_text.inner_text().lower()
 
 
+def verify_review_recovery(page, probe, check, table):
+    """Recover a missing input through the review picker and retire a broken cached plan."""
+    hidden = table.with_suffix(".offline")
+    review = page.locator('[data-action="review-tables"]')
+    target = page.get_by_role("button", name=re.compile("Maternal-Y-SNP"))
+    alert = page.locator('#experiment-wizard [role="alert"]')
+    for action in ("validate-plan", "review-table"):
+        if action == "review-table":
+            review.click()
+            target.wait_for()
+        table.rename(hidden)
+        try:
+            if action == "review-table":
+                target.click()
+            else:
+                page.locator('[data-action="validate-plan"]').click()
+            alert.wait_for()
+            check(table.name in alert.inner_text() and not page.locator(".plan-list").count()
+                  and not probe.evaluate("NewPatApp.state.preview"),
+                  f"Missing Y input during {action} retires the old plan")
+        finally:
+            hidden.rename(table)
+        review.click()
+        target.wait_for()
+        page.locator('[role="dialog"] [data-action="close-modal"]').first.click()
+        check(not alert.count() and page.locator(".plan-list li").count() == 1
+              and probe.evaluate("!!NewPatApp.state.preview && !NewPatApp.state.error"),
+              f"Review after {action} publishes one valid plan without the obsolete error")
+
+
+def verify_edits_during_replies(page, probe, app, check):
+    """Use a validated single-maternal-BAM draft and real, delayed RPC replies."""
+    sample = page.locator('[data-sample="0"]')
+    parameter = page.locator('[data-parameter="dnp-call|min_mapping_quality|draft"]')
+    dispatch = app.server.dispatcher
+
+    for language, expected in (("en", "Study9"), ("it", "Mother")):
+        for method in ("ui.save", "plan.preview"):
+            arrived, release, started = Event(), Event(), Event()
+
+            def delayed(name, params=None):
+                if name == "analysis.start":
+                    started.set()
+                    raise AssertionError("A changed draft must not launch")
+                reply = dispatch(name, params)
+                if name == method:
+                    arrived.set()
+                    if not release.wait(15):
+                        raise RuntimeError(f"Timed out releasing {name}")
+                return reply
+
+            with patch.object(app.server, "dispatcher", side_effect=delayed):
+                try:
+                    if method == "ui.save":
+                        page.locator("#wizard-step-0").click()
+                        previous = sample.input_value()
+                        page.locator(f'.language-picker label[lang="{language}"]').click()
+                        sample.fill("StudyX" if language == "en" else expected)
+                        sample.evaluate("el => el.setSelectionRange(5, 6, 'backward')")
+                    else:
+                        page.locator("#wizard-step-3").click()
+                        page.locator('[data-action="start-analysis"]').click()
+                        page.locator("#wizard-step-2").click()
+                        parameter.select_text()
+                        page.keyboard.type("1")
+                    check(arrived.wait(5), f"Received {method} during editing ({language})")
+                finally:
+                    release.set()
+                if method == "ui.save":
+                    probe.wait(f"document.documentElement.lang==='{language}'")
+                    check(sample.evaluate("""el => el === document.activeElement && el.selectionStart === 5 &&
+                          el.selectionEnd === 6 && el.selectionDirection === 'backward'""")
+                          and probe.evaluate("NewPatApp.state.draft.samples[0].id") == previous,
+                          f"Language refresh preserves the selection without committing a partial ID ({language})")
+                    if language == "en":
+                        page.keyboard.type("9")
+                    page.keyboard.press("Tab")
+                    check(sample.input_value() == expected
+                          and probe.evaluate("NewPatApp.state.draft.fetal_sex.id") == expected,
+                          f"Tab commits exactly the final maternal ID after the refresh ({language})")
+                else:
+                    probe.wait("!document.getElementById('operation-indicator').textContent")
+                    page.keyboard.type("2")
+                    check(not started.is_set() and parameter.input_value() == "12"
+                          and parameter.evaluate("el => el === document.activeElement"),
+                          f"A superseded start preserves both typed digits and cancels submission ({language})")
+        page.locator("#wizard-step-3").click()
+        page.locator('[data-action="validate-plan"]').click()
+        page.locator(".plan-list li").first.wait_for()
+        preview = probe.evaluate("NewPatApp.state.preview")
+        check(preview["samples"][0]["biological_id"] == expected
+              and preview["steps"][0]["parameters"]["scientific_settings"]["min_mapping_quality"] == 12,
+              f"The verified plan receives the complete identifier and quality ({language})")
+
+
 def verify_fetal_sex_form(page, probe, picker, check, directory):
-    page.locator('nav [data-view="new"]').click()
+    start_new_experiment(page)
     for language, label, options, marker_question in (
-        ("en", "Input files", ["BAM or pileup files", "Calling tables", "Mixed inputs"],
+        ("en", "Input files", ["BAM, CRAM or pileup files", "Calling tables", "Mixed inputs"],
          "Which markers do you want to analyse?"),
-        ("it", "File di input", ["File BAM o pileup", "Tabelle di calling", "Input misti"],
+        ("it", "File di input", ["File BAM, CRAM o pileup", "Tabelle di calling", "Input misti"],
          "Quali marcatori vuoi analizzare?"),
     ):
         page.locator(".language-picker label[lang=" + language + "]").click()
@@ -494,11 +781,17 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         page.locator('[data-action="add-samples"]').click()
         page.locator(f'[data-sample="{index}"]').fill(sample_id)
 
-    for mode, paths in (("combined", {"dnp": combined, "y": split_files["y"]}), ("separate", split_files)):
-        page.locator('nav [data-view="new"]').click()
+    regional = {role: directory / f"Maternal-{chrom}-SNP.tsv"
+                for role, chrom in (("autosomes", "autosomal"), ("x", "X"), ("y", "Y"))}
+    for role, chrom in (("autosomes", "chr1"), ("x", "chrX"), ("y", "chrY")):
+        regional[role].write_text(split_files["y"].read_text().replace("chrY", chrom))
+    for mode, paths in (("regional", regional), ("combined", {"dnp": combined, "y": split_files["y"]}),
+                        ("separate", split_files)):
+        start_new_experiment(page)
         page.locator("#source").select_option("tables")
         for role, path in paths.items():
-            register_table("snp-table" if role == "y" else "dnp-table", path, "Maternal")
+            snp = mode == "regional" or role == "y"
+            register_table("snp-table" if snp else "dnp-table", path, "Maternal")
         picker.paths = []
         page.locator("#experiment-name").fill("Maternal cfDNA")
         page.locator('[role="tab"][data-index="1"]').click()
@@ -512,25 +805,99 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         for role, path in paths.items():
             select = page.locator(f'select[data-fetal-role="{role}"]')
             eligible = select.locator("option").evaluate_all("options => options.map(o => o.value).filter(Boolean)")
-            allowed = {str(file) for key, file in paths.items() if (key == "y") == (role == "y")}
+            allowed = {str(file) for key, file in paths.items() if mode == "regional" or (key == "y") == (role == "y")}
             check(str(path) in eligible and set(eligible) <= allowed,
                   f"The {role} selector offers only registered tables of the matching marker type")
             select.select_option(str(path))
         check(page.locator('[data-action="choose-path"][data-key^="fetal."]').count() == 0,
               "Maternal role assignment reuses the files already registered under Inputs")
         page.locator('[role="tab"][data-index="2"]').click()
-        page.locator('[data-parameter="fetal-sex|b_female_max|draft"]').fill("0.05")
+        thresholds = ("a_threshold", "b_female_max", "b_male_min", "c_female_max", "c_male_min")
+        check(all(page.locator(f'[data-parameter="fetal-sex|{key}|draft"]').is_enabled() for key in thresholds),
+              f"The five decision thresholds can be edited in {mode} mode")
+        minima = {"min_autosomal_sites": "30", "min_x_sites": "10", "min_y_sites": "10"}
+        check(all(page.locator(f'[data-parameter="fetal-sex|{key}|draft"]').input_value() == default
+                  for key, default in minima.items()), f"The three editable site minima default to 30/10/10 in {mode} mode")
+        fractions = {"min_dnp_fraction_percent": ("0.5", "0.75"), "min_snp_fraction_percent": ("2", "2.25")}
+        for key, (default, custom) in fractions.items():
+            field = page.locator(f'[data-parameter="fetal-sex|{key}|draft"]')
+            check(field.is_enabled() and field.input_value() == default, f"{key} defaults to {default}% in {mode} mode")
+            field.fill("")
+            field.press_sequentially(custom.replace(".", ",") if mode == "combined" else custom)
+            field.press("Tab")
+        if mode == "combined":
+            optional = page.locator('[data-parameter="fetal-sex|min_fetal_percent|draft"]')
+            optional.fill("")
+            optional.press_sequentially("20e")
+            optional.press("Tab")
+            page.locator('[role="tab"][data-index="3"]').click()
+            page.locator('[data-action="validate-plan"]').click()
+            probe.wait("!!NewPatApp.state.error")
+            check(not probe.evaluate("NewPatApp.state.preview"),
+                  "An incomplete exponent cannot pass verification as an omitted parameter")
+            page.locator('[role="tab"][data-index="2"]').click()
+            check(optional.input_value() == "20e", "The incomplete exponent remains editable after review")
+            optional.fill("")
+        edited = "b_female_max"
+        page.locator(f'[data-parameter="fetal-sex|{edited}|draft"]').fill("0.05")
         page.locator('[role="tab"][data-index="3"]').click()
         page.locator('[data-action="validate-plan"]').click()
         page.locator(".plan-list li").wait_for()
         preview = probe.evaluate("NewPatApp.state.preview")
         check([step["workflow"] for step in preview["steps"]] == ["fetal-sex"]
-              and preview["steps"][0]["parameters"]["scientific_settings"]["b_female_max"] == 0.05
+              and preview["steps"][0]["parameters"]["scientific_settings"][edited] == 0.05
+              and all(preview["steps"][0]["parameters"]["scientific_settings"][key] == float(value)
+                      for key, (_, value) in fractions.items())
               and {row["biological_id"] for row in preview["samples"]} == {"Maternal"}
               and {row["fetal_sex_role"]: row["original_path"] for row in preview["samples"]}
                   == {role: str(path) for role, path in paths.items()}
               and len(preview["samples"]) == len(paths),
-              f"Registered {mode} DNP and Y tables reach one fetal-sex step with the edited threshold")
+              f"Registered {mode} tables reach one fetal-sex step with both percentages and the edited ratio threshold")
+        if mode == "combined":
+            for language in ("en", "it"):
+                page.locator(f'.language-picker label[lang="{language}"]').click()
+                probe.wait(f"document.documentElement.lang==='{language}'")
+                page.locator('[data-action="review-tables"]').click()
+                page.locator('[data-action="review-table"]').filter(has_text=combined.name).click()
+                labels = page.locator('[role="dialog"] td label')
+                coordinate = labels.first.inner_text().strip()
+                page.locator("#locus-query").fill(coordinate)
+                page.locator('[data-action="review-search"]').click()
+                probe.wait("document.querySelectorAll('[data-locus-index]').length===1")
+                check("–" in coordinate and labels.first.inner_text().strip() == coordinate,
+                      f"A copied DNP range finds the displayed row in {language}")
+                page.keyboard.press("Escape")
+        if mode == "regional":
+            check(preview["steps"][0]["parameters"]["region_markers"] == {"autosomes": "SNP", "x": "SNP", "y": "SNP"},
+                  "The regional import preserves all three SNP assignments in the validated plan")
+            verify_review_recovery(page, probe, check, regional["y"])
+            page.locator('[data-action="review-tables"]').click()
+            page.get_by_role("button", name=re.compile("Maternal-Y-SNP")).click()
+            rows = page.locator("[data-locus-index]")
+            rows.first.wait_for()
+            for box in rows.all():
+                box.check()
+            page.locator('[data-action="apply-loci"]').click()
+            page.locator("#locus-review-error").get_by_text(re.compile("nessun locus disponibile per Y")).wait_for()
+            check(not probe.evaluate("NewPatApp.state.draft.locus_reviews"),
+                  "An empty Y panel cannot replace a zero-coverage measurement or commit an invalid draft")
+            rows.last.uncheck()
+            page.locator('[data-locus-reason="0"]').fill("Prova")
+            removed = rows.count() - 1
+            page.locator('[data-action="apply-loci"]').click()
+            probe.wait("Boolean(NewPatApp.state.draft.locus_reviews)")
+            checked = probe.evaluate("NewPatApp.state.preview.steps[0].parameters.locus_reviews")
+            check(sum(len(choice["loci"]) for choice in checked.values()) == removed
+                  and next(iter(checked.values()))["reasons"][0] == "Prova"
+                  and page.locator('[role="dialog"]').count() == 0,
+                  "The desktop confirms the SNP exclusions and their reason for fetal sex")
+            page.locator('[data-action="clear-locus-reviews"]').click()
+            check(not probe.evaluate("NewPatApp.state.draft.locus_reviews"),
+                  "Clearing exclusions restores the ordinary draft")
+            page.locator('[role="tab"][data-index="1"]').click()
+            page.locator("#fetal-table-layout").select_option("combined")
+            check(probe.evaluate("NewPatApp.state.draft.fetal_sex.y") == str(regional["y"]),
+                  "Changing to the historical combination retains a compatible SNP Y assignment")
 
     page.locator('[role="tab"][data-index="0"]').click()
     father_files = {"autosomes": inputs / "Male_fetus_autosomes.txt", "y": inputs / "Male_fetus_Y.txt"}
@@ -579,6 +946,15 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
     check(len(preview["samples"]) == 5 and len(cpi_steps) == 2 and by_pair == expected_pairs
           and {role: sources[sample] for role, sample in sex_step["inputs"].items()} == maternal_paths,
           "Both CPI branches preserve family roles and share the chosen maternal files with fetal sex")
+    family_blocks = page.locator(".review-block:has(> h3):has(> dl.review-list)")
+    expected_files = [(step["parameters"]["marker_type"], pair["id"],
+                       [sources[pair[role]["sample"]] for role in ("mother", "father")])
+                      for step in cpi_steps for pair in step["inputs"]["pairs"]]
+    check(family_blocks.count() == len(expected_files) and all(
+        block.locator("h3").inner_text().endswith(f" · {marker} · {family}")
+        and block.locator("dd .path").all_text_contents() == paths
+        for block, (marker, family, paths) in zip(family_blocks.all(), expected_files, strict=True)),
+        "The verified review identifies each marker and only the two files used by that pair")
 
     legacy_dir = directory / "runs" / "maternal-tables-legacy"
     write_json(legacy_dir / "run.json", {"schema_version": 1, "workflow": "analysis",
@@ -589,7 +965,14 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
         "fetal_sex": {"id": "Maternal", **maternal_paths},
     }})
     page.locator('nav [data-view="archive"]').click()
-    page.locator('[data-action="reuse-run"][data-id="maternal-tables-legacy"]').click()
+    reuse = page.locator('[data-action="reuse-run"][data-id="maternal-tables-legacy"]')
+    reuse.click()
+    page.locator('[role="dialog"] [data-action="close-modal"]').first.click()
+    check(probe.evaluate("NewPatApp.state.preview.preview_id") == preview["preview_id"]
+          and probe.evaluate("NewPatApp.state.draft.samples") == identity_rows,
+          "Cancelling Run again preserves the five-table draft and its verified plan")
+    reuse.click()
+    page.locator('[data-action="confirm-archive-draft"]').click()
     check(page.locator("#source").input_value() == "tables"
           and page.locator("[data-sample]").count() == 3,
           "Run again restores the archived three-table experiment in the ordinary table register")
@@ -607,20 +990,90 @@ def verify_fetal_sex_form(page, probe, picker, check, directory):
     picker.paths = []
 
 
-def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir, evidence):
+def verify_resumed_parameter_edit(page, probe, app, check, *, delay_resources):
+    """Deliver one background reply between two keystrokes, without a timing guess."""
+    arrived, release = Event(), Event()
+    owner, method = (app.service, "resources_get") if delay_resources else (app, "references_list")
+    original = getattr(owner, method)
+
+    def delayed_reply(*args):
+        reply = original(*args)
+        if delay_resources:
+            reply["automatic_analysis_budget"] = {"cpu_limit": 3.125, "memory_capacity_mib": 4100, "worker_ceiling": 3}
+        arrived.set()
+        if not release.wait(timeout=15):
+            raise RuntimeError(f"Timed out waiting to release {method}")
+        return reply
+
+    field = page.locator('[data-parameter="dnp-call|min_mapping_quality|draft"]')
+    initial = "12e" if delay_resources else "8"
+    field.fill(initial)
+    page.locator('nav [data-view="home"]').click()
+    resume = page.locator('[data-action="resume-draft"]')
+    resume.wait_for()
+    # Home may replace its cards between locating the button and dispatching
+    # the click. Only the element that received the click tracks both reads.
+    probe.evaluate("""() => {
+        window.__qaResume = null;
+        document.addEventListener('click', event => {
+            window.__qaResume = event.target.closest('[data-action="resume-draft"]');
+        }, {capture: true, once: true});
+    }""")
+    with patch.object(owner, method, side_effect=delayed_reply):
+        try:
+            resume.click()
+            check(arrived.wait(timeout=5) and probe.evaluate("window.__qaResume?.disabled === true")
+                  and field.input_value() == initial,
+                  f"Resuming a draft preserves {initial!r} while {method} is pending")
+            field.select_text()
+            page.keyboard.type("1")
+        finally:
+            release.set()
+        probe.wait("window.__qaResume?.disabled === false")
+    page.keyboard.type("2")
+    check(field.input_value() == "12" and field.evaluate("el => el === document.activeElement")
+          and probe.evaluate("NewPatApp.state.draft.scientific_settings['dnp-call'].min_mapping_quality") == 12,
+          f"A delayed {method} response preserves keyboard focus and both digits of the edited parameter")
+    if delay_resources:
+        check([page.locator("#draft-" + key).input_value() for key in ("cpus", "memory_mb", "max_workers")]
+              == ["3.125", "4100", "3"], "Automatic limits still refresh while the parameter is edited")
+
+
+def verify_fetal_sex_from_bam(page, probe, app, picker, check, directory, report_dir, evidence):
     folder = directory / "maternal-bam"
     alignment = create_alignment_fixture(folder, chromosomes=("1", "X", "Y"))
     dnp, snp = folder / "dnp.tsv", folder / "snp.tsv"
-    dnp.write_text("1\t151\t152\tGT\tAT\nX\t151\t152\tGT\tAT\n")
+    dnp.write_text("1\t151\t152\tGT\tAT\n")
+    x_panel = folder / "x.tsv"
+    x_panel.write_text("X\t151\t152\tGT\tAT\n")
     snp.write_text("chr\tpos\tref\talt\nY\t151\tG\tA\n")
-    page.locator('nav [data-view="new"]').click()
+    start_new_experiment(page)
     page.locator("#experiment-name").fill("Maternal BAM")
+    page.locator('nav [data-view="new"]').click()
+    page.locator('[data-action="new-experiment"]').wait_for()
+    page.keyboard.press("Escape")
+    check(page.locator("#experiment-name").input_value() == "Maternal BAM",
+          "Cancelling a second New experiment click preserves the edited draft")
     picker.paths = [Path(alignment["tracks"][0]["path"])]
     page.locator('[data-action="add-samples"]').click()
     page.locator('[data-sample="0"]').fill("Mother")
     picker.paths = [Path(alignment["reference"]["fasta"])]
     page.locator('[data-action="choose-path"][data-key="reference"]').click()
     probe.wait("Boolean(NewPatApp.state.draft.reference)")
+    saved_inputs = probe.evaluate("NewPatApp.state.draft")
+    page.locator("#source").press("ArrowDown")
+    page.locator('[data-action="confirm-source"]').wait_for()
+    page.keyboard.press("Escape")
+    check(page.locator("#source").input_value() == "bam" and probe.evaluate("NewPatApp.state.draft") == saved_inputs,
+          "Dismissing a keyboard source change keeps the sample name, BAM and reference")
+    picker.paths = []
+    page.locator("#sample-kind").select_option("snp-pileup")
+    with page.expect_response(lambda response: response.request.method == "POST"
+                              and response.request.post_data_json.get("method") == "dialog.open"):
+        page.locator('[data-action="add-samples"]').click()
+    page.locator("#sample-kind").select_option("bam")
+    check(probe.evaluate("NewPatApp.state.draft") == saved_inputs,
+          "Cancelling a pileup picker leaves the DNP caller and draft unchanged")
     picker.paths = [dnp]
     page.locator('[data-action="choose-path"][data-key="resource.DNP.panel"]').click()
     probe.wait("Boolean(NewPatApp.state.draft.resources.DNP.panel)")
@@ -637,20 +1090,45 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir,
     evidence["screenshots"].append(analyses.name)
     page.locator("[data-fetal-option]").check()
     check(page.locator("#fetal-maternal-bam").input_value() == "Mother"
-          and probe.evaluate("NewPatApp.state.draft.caller") == "both"
+          and probe.evaluate("NewPatApp.state.draft.caller") == "dnp"
           and page.locator('[data-action="choose-path"][data-key^="fetal."]').count() == 0,
           "Choosing fetal sex uses the only maternal BAM without asking for count tables")
     page.get_by_role("button", name="Continua", exact=True).click()
     check(page.locator('[role="tab"][data-index="1"]').get_attribute("aria-selected") == "true"
           and "SNP" in page.locator('main [role="alert"]').inner_text(),
           "Continue keeps the analysis step open and explains the missing SNP panel")
-    picker.paths = [snp]
-    page.locator('[data-action="choose-path"][data-key="resource.SNP.panel"]').click()
-    probe.wait("Boolean(NewPatApp.state.draft.resources.SNP.panel)")
+    for region, panel in (("x", x_panel), ("y", snp)):
+        picker.paths = [panel]
+        page.locator(f'[data-action="choose-path"][data-key="fetal-panel.{region}.path"]').click()
+        probe.wait(f"Boolean(NewPatApp.state.draft.fetal_sex.panels.{region}.path)")
     page.get_by_role("button", name="Continua", exact=True).click()
     parameters = report_dir / "wizard-parameters.png"
     page.screenshot(path=str(parameters))
     evidence["screenshots"].append(parameters.name)
+    for delay_resources in (True, False):
+        verify_resumed_parameter_edit(page, probe, app, check, delay_resources=delay_resources)
+    for caller in ("dnp-call", "snp-call"):
+        mask = page.locator(f'[data-parameter="{caller}|excluded_flags|draft"]')
+        flags = page.locator(f'[data-flag^="{caller}|"][data-flag$="|draft"]:checked')
+        boxes = page.locator(f'[data-flag^="{caller}|"][data-flag$="|draft"]')
+        for raw in ("20e", "", "4,5", "-1", "65536"):
+            mask.fill(raw)
+            check(mask.input_value() == raw and boxes.evaluate_all("xs => xs.length && xs.every(x => x.disabled && !x.checked)"),
+                  f"{caller} disables SAM flag editing without replacing an invalid mask {raw!r}")
+        page.locator('[role="tab"][data-index="1"]').click()
+        page.locator('[role="tab"][data-index="2"]').click()
+        check(mask.input_value() == "65536" and boxes.first.is_disabled(),
+              f"{caller} keeps invalid SAM flags locked after reopening Parameters")
+        mask.fill("0")
+        check(flags.count() == 0, f"{caller} clears checked SAM flags immediately for mask 0")
+        mask.fill("260")
+        check(flags.evaluate_all("xs => xs.map(x => x.dataset.flag.split('|')[1])") == ["4", "256"],
+              f"{caller} updates SAM flags without leaving the parameter editor")
+        flag = page.locator(f'[data-flag="{caller}|8|draft"]')
+        flag.locator("xpath=ancestor::details[1]/summary").click()
+        flag.click()
+        check(mask.input_value() == "268", f"{caller} preserves existing bits when editing a corrected SAM mask")
+        mask.fill("1796")
     viewport = page.viewport_size
     for width in (1280, 800):
         page.set_viewport_size({"width": width, "height": 720})
@@ -675,17 +1153,20 @@ def verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_dir,
     page.locator('[data-action="validate-plan"]').click()
     page.locator(".plan-list li").first.wait_for()
     preview = probe.evaluate("NewPatApp.state.preview")
-    steps = {step["workflow"]: step for step in preview["steps"]}
-    check(set(steps) == {"dnp-call", "snp-call", "fetal-sex"}
-          and steps["fetal-sex"]["inputs"] == {
-              "dnp": {"step": steps["dnp-call"]["id"], "output": "dnp-tables", "sample": "Mother"},
-              "y": {"step": steps["snp-call"]["id"], "output": "snp-tables", "sample": "Mother"}},
-          "Fetal sex uses both caller outputs for the same maternal BAM in the reviewed plan")
+    steps = {step["id"]: step for step in preview["steps"]}
+    inputs = steps["fetal_sex"]["inputs"]
+    check(steps[inputs["autosomes"]["step"]]["parameters"]["scientific_settings"]["min_mapping_quality"] == 12,
+          "The validated DNP plan uses the entire value typed across the background refresh")
+    check(set(inputs) == {"autosomes", "x", "y"}
+          and {ref["sample"] for ref in inputs.values()} == {"Mother"}
+          and [steps[inputs[role]["step"]]["workflow"] for role in ("autosomes", "x", "y")] ==
+              ["dnp-call", "dnp-call", "snp-call"],
+          "The regional panels select three caller outputs for the same maternal BAM")
     picker.paths = []
 
 
 def run_verification(report_path, executable):
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
 
     report_path.parent.mkdir(parents=True, exist_ok=True)
     evidence = {"schema_version": 1, "status": "failed", "newpat_version": __version__,
@@ -751,6 +1232,7 @@ def run_verification(report_path, executable):
                 evidence["screenshots"].append(home.name)
                 verify_language_controls(page, probe, service, check)
                 page.locator('[data-action="navigate"][data-view="environment"]').click()
+                verify_environment_retry(page, service, check)
                 save_examples = page.get_by_role("button", name="Salva dati di esempio")
                 picker.paths = [directory]
                 save_examples.click()
@@ -761,14 +1243,12 @@ def run_verification(report_path, executable):
                       "Example-data button saves the bundled trio locally and shows its destination")
                 examples_dialog.locator('[data-action="close-modal"]').click()
                 picker.paths = []
-                page.locator('[data-action="navigate"][data-view="activity"]').click()
-                page.wait_for_selector('[data-job-card] .dna-rung')
+                open_activity_during_refresh(page, probe, service, check)
                 check(page.locator('.dna-rung').count() == 10, "Recognizable DNA helix contains ten rungs")
                 check(page.locator('.job-progress .helix').evaluate("el => el.offsetWidth === 40 && el.offsetHeight === 44"),
                       "The running experiment has a compact 40 by 44 pixel helix")
                 check(page.locator('.job-header .badge.in-progress svg[aria-hidden="true"]').count() == 1,
                       "Running status includes a distinct icon and readable status label")
-                probe.evaluate("window.__qaDna=document.querySelector('.dna-loader');window.__qaAnimation=window.__qaDna.querySelector('.dna-rung').getAnimations()[0]")
                 progress = probe.evaluate("() => {const node=document.querySelector('.progress-track span');return {inline:node.style.width,width:node.getBoundingClientRect().width}}")
                 check(not progress["inline"] and progress["width"] > 0, "Unknown progress band is visible without zero-width override")
                 probe.wait("window.__qaAnimation && window.__qaAnimation.currentTime>1800")
@@ -847,28 +1327,53 @@ def run_verification(report_path, executable):
                 check(page.locator("#igv-registered-fasta").input_value() != "" and
                       probe.evaluate("NewPatApp.state.igv.reference.fasta") == selection["reference"]["fasta"],
                       "The registered local genome opens in IGV with the exact selected path")
-                page.locator('nav [data-view="new"]').click()
+                start_new_experiment(page)
                 page.locator("#new-reference-assembly").select_option("custom")
                 probe.wait("!!NewPatApp.state.draft.reference_id")
                 check(probe.evaluate("NewPatApp.state.draft.reference") == selection["reference"]["fasta"],
                       "A local FASTA registered in IGV can be selected in a new experiment")
+                name = page.locator("#experiment-name")
+                name.fill("Unfinished <study>")
+                check(page.locator("#draft-name-summary").inner_text() == name.input_value()
+                      and name.evaluate("field => field === document.activeElement"),
+                      "Editing the experiment name updates the sidebar without replacing the input")
                 page.locator('nav [data-view="igv"]').click()
                 page.locator("#igv-reference-assembly").select_option("file")
+                open_viewer = page.locator('[data-action="igv-load"]')
+                expect(open_viewer).to_be_disabled()
                 picker.paths = [Path(selection["reference"]["fasta"])]
                 page.locator('[data-action="choose-path"][data-key="igv-reference.fasta"]').click()
+                expect(open_viewer).to_be_enabled()
+                check(probe.evaluate("NewPatApp.state.igv.reference.fasta") == selection["reference"]["fasta"],
+                      "A confirmed FASTA can open without an alignment track")
                 page.locator('[data-action="igv-add-track"]').click()
+                expect(open_viewer).to_be_disabled()
                 picker.paths = [Path(selection["tracks"][0]["path"])]
-                page.locator('[data-action="choose-path"][data-key="igv-track.0.path"]').click()
+                picker_opened, release_picker = Event(), Event()
+                def delayed_track_choice(*_args):
+                    picker_opened.set()
+                    if not release_picker.wait(timeout=15):
+                        raise TimeoutError("The test did not release the alignment picker")
+                    return picker.paths
+                with patch.object(picker, "pick_files", side_effect=delayed_track_choice):
+                    try:
+                        page.locator('[data-action="choose-path"][data-key="igv-track.0.path"]').click()
+                        check(picker_opened.wait(timeout=10) and open_viewer.is_disabled(),
+                              "A pending alignment choice keeps Open disabled until the BAM is confirmed")
+                    finally:
+                        release_picker.set()
+                expect(page.locator(".igv-track .file-field input").first).to_have_value(selection["tracks"][0]["path"])
+                expect(open_viewer).to_be_enabled()
                 resources_url = app.server.base_url + "resources/*"
                 def reject_resource(route):
                     simulated_conflicts.add(route.request.url)
                     route.fulfill(status=409, body="Reference identity changed")
                 page.route(resources_url, reject_resource)
                 try:
-                    page.locator('[data-action="igv-load"]').click()
+                    open_viewer.click()
                     error = page.locator("#igv-container").get_by_text("HTTP 409", exact=False)
                     error.wait_for(state="visible")
-                    check(app.server.token not in error.inner_text() and
+                    check(bool(simulated_conflicts) and app.server.token not in error.inner_text() and
                           page.locator("#igv-container").get_by_text("Select Tracks", exact=True).count() == 0,
                           "An interrupted local FAI load leaves a visible error without a stale renderer or private URL")
                 finally:
@@ -876,7 +1381,10 @@ def run_verification(report_path, executable):
                 page.locator('[data-action="igv-load"]').click()
                 probe.wait("window.NewPatApp.state.igv.loaded")
                 discovered = probe.evaluate("({reference:NewPatApp.state.igv.reference,tracks:NewPatApp.state.igv.tracks})")
-                check(discovered["reference"]["index"].endswith(".fa.fai") and discovered["tracks"][0]["index"].endswith(".bam.bai"), "Reference and BAM indices discovered through actual backend")
+                check(discovered["reference"]["index"] == selection["reference"]["index"] and
+                      discovered["tracks"][0]["path"] == selection["tracks"][0]["path"] and
+                      discovered["tracks"][0]["index"] == "",
+                      "The viewer keeps the selected FASTA index and opens the complete BAM independently of its sidecar")
                 check(page.locator('#igv-chromosome').input_value() == "all", "Initial custom navigation shows whole-genome overview")
                 check(probe.evaluate("() => {const root=document.querySelector('#igv-container').firstElementChild?.shadowRoot;const location=root?.querySelector('.igv-navbar-genomic-location'),zoom=root?.querySelector('[class^=igv-zoom-widget]');return !!location&&!!zoom&&[location,zoom].every(n=>getComputedStyle(n).display==='none')}"), "Duplicate native locus controls are hidden")
                 check(page.get_by_text("Select Tracks", exact=True).is_visible(), "IGV track display tools remain available")
@@ -917,7 +1425,7 @@ def run_verification(report_path, executable):
                 page.locator('[data-action="open-run"][data-id="cpi-curve-ui-fixture"]').click()
                 expected = "0,602"
                 preview = page.locator('.outcome-preview[data-outcome="prenatal_cpi"]')
-                check(preview.locator("strong").inner_text() == expected,
+                check(preview.locator("[data-outcome-value]").inner_text() == expected,
                       "cpi overview shows the recorded summary with its original precision")
                 page.locator('[role="tab"][data-action="result-module"][data-module="cpi|DNP"]').click()
                 page.wait_for_selector('.interactive-curve .curve-point')
@@ -936,6 +1444,10 @@ def run_verification(report_path, executable):
                 probe.wait(f"document.querySelector('{value_selector}')?.textContent==='{expected}'")
                 curve_id = probe.evaluate("NewPatApp.state.curves[0].file.id")
                 curve_selector = f'.results-body [data-action="curve-mode"][data-id="{curve_id}"]'
+                check(page.locator('.interactive-curve').count() == 1
+                      and page.locator(curve_selector + '[data-mode="combined"][aria-pressed="true"]').is_visible(),
+                      "Prenatal CPI initially displays the combined series")
+                page.locator(curve_selector + '[data-mode="separate"]').click()
                 check(page.locator('.interactive-curve').count() == 2,
                       "Prenatal CPI renders separate CPI and site-count panels from recorded rows")
                 chart = page.locator('.interactive-curve').first
@@ -948,6 +1460,9 @@ def run_verification(report_path, executable):
                 page.keyboard.press('ArrowRight')
                 check(probe.evaluate("document.activeElement.dataset.curvePoint") == "1",
                       "Prenatal CPI arrow navigation focuses the next recorded point")
+                check(chart.locator('.curve-point[tabindex="0"]').count() == 1
+                      and chart.locator('.curve-point.selected[tabindex="0"]:focus').count() == 1,
+                      "The highlighted CPI point is the only keyboard tab stop in its plot")
                 check(tooltip.locator('[data-curve-value="log_CPI"]').inner_text() == "0",
                       "Prenatal CPI keyboard detail preserves the next original value")
                 page.keyboard.press('Escape')
@@ -959,6 +1474,11 @@ def run_verification(report_path, executable):
                 check(page.locator('.interactive-curve').count() == 1,
                       "Prenatal CPI combined view overlays the three recorded series")
                 combined_chart = page.locator('.interactive-curve').first
+                check(combined_chart.locator('.curve-median').evaluate("""line =>
+                    getComputedStyle(line).stroke === 'rgb(193, 36, 40)' &&
+                    line.getAttribute('x1') === line.getAttribute('x2') &&
+                    line.getAttribute('x1') === document.querySelector('[data-curve-point="2"] .curve-dot').getAttribute('cx')
+                """), "The red prenatal guide marks the recorded median read count, independent of fetal percentage")
                 check(combined_chart.locator('.curve-right-label').text_content().strip() == "Conteggi dei siti",
                       "Prenatal CPI combined view explicitly labels its site-count axis")
                 series_keys = probe.evaluate("[...new Set([...document.querySelectorAll('.interactive-curve [data-curve-series]')].map(node=>node.dataset.curveSeries))].sort()")
@@ -980,6 +1500,23 @@ def run_verification(report_path, executable):
                 page.keyboard.press('ArrowRight')
                 check(combined_tooltip.locator('[data-curve-value="log_CPI"]').inner_text() == "0",
                       "Prenatal CPI combined keyboard navigation retains exact values")
+                # The pointer is still over the first point. Scroll the chart away and
+                # back without moving the mouse, allowing the browser to deliver its
+                # boundary events before checking the selected row and its detail.
+                scrolled = page.evaluate("""async () => {
+                    const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    const start = scrollY;
+                    window.scrollBy({top: start >= 52 ? -52 : 52, behavior: 'instant'});
+                    await paint();
+                    const moved = scrollY !== start;
+                    window.scrollTo({top: start, behavior: 'instant'});
+                    await paint();
+                    return moved && scrollY === start;
+                }""")
+                check(scrolled and combined_tooltip.is_visible()
+                      and combined_chart.locator('.selected:focus[data-curve-point="1"][tabindex="0"]').count() == 1
+                      and combined_tooltip.locator('[data-curve-value="log_CPI"]').inner_text() == "0",
+                      "Scrolling under a stationary pointer preserves the focused CPI point and its original value")
                 combined_image = report_path.parent / "cpi-combined-curve.png"
                 page.screenshot(path=str(combined_image), full_page=True)
                 evidence["screenshots"].append(combined_image.name)
@@ -990,11 +1527,12 @@ def run_verification(report_path, executable):
                 chart_image = report_path.parent / "cpi-interactive-curve.png"
                 page.screenshot(path=str(chart_image), full_page=True)
                 evidence["screenshots"].append(chart_image.name)
+                verify_chart_export(page, browser, picker, directory, check)
 
                 page.locator('[data-action="navigate"][data-view="archive"]').click()
                 page.locator('[data-action="open-run"][data-id="cpin-scalar-ui-fixture"]').click()
                 preview = page.locator('.outcome-preview[data-outcome="postnatal_cpi"]')
-                check(preview.locator("strong").inner_text() == "10", "Trio overview shows its recorded scalar CPI")
+                check(preview.locator("[data-outcome-value]").inner_text() == "10", "Trio overview shows its recorded scalar CPI")
                 source = verify_result_reports(page, picker, report_path.parent, evidence, check)
                 page.get_by_role("tab", name="CPI postnatale", exact=True).click()
                 site_rows = page.locator(".result-table tbody tr")
@@ -1009,10 +1547,10 @@ def run_verification(report_path, executable):
                       "Selected trio shows its raw CPI even when the log index is on a guide")
                 check(panel.locator('[data-band="at_upper"]').is_visible(),
                       "Postnatal log index equals the recorded upper guide for this experiment")
-                check(site_rows.count() == 2 and site_rows.first.get_by_role("cell", name="Ammissibile", exact=True).is_visible()
-                      and page.locator('.interactive-curve').count() == 0,
-                      "New postnatal output displays the eligible and excluded sites without a threshold curve")
-                check(probe.evaluate("NewPatApp.state.table.rows.map(r=>r.Status)") == ["eligible", "quality_filter"],
+                check(site_rows.count() == 45 and site_rows.first.get_by_role("cell", name="Ammissibile", exact=True).is_visible()
+                      and page.locator('.interactive-curve, [data-action="export-curve"]').count() == 0,
+                      "New postnatal output displays sites without a threshold curve or chart export")
+                check(probe.evaluate("NewPatApp.state.table.rows.map(r=>r.Status)") == ["eligible", "quality_filter"] + ["eligible"] * 43,
                       "Displayed site audit preserves the included site and exclusion reason")
                 scalar_image = report_path.parent / "postnatal-trio-scalar.png"
                 page.screenshot(path=str(scalar_image), full_page=True)
@@ -1021,6 +1559,17 @@ def run_verification(report_path, executable):
                 page.locator('[data-action="navigate"][data-view="archive"]').click()
                 page.locator('[data-action="open-run"][data-id="archived-ui-fixture"]').click()
                 page.wait_for_selector('[data-action="reuse-run"]')
+                page.locator('[data-tab="parameters"]').click()
+                page.locator('[data-action="phase-resources"]').click()
+                details = page.locator('[role="dialog"] .phase-resources')
+                cells = details.locator("tbody tr").first
+                cells.wait_for()
+                check(cells.locator("td").nth(1).inner_text() == "2"
+                      and cells.locator("td").nth(2).inner_text().startswith("1")
+                      and "memoria" in cells.inner_text() and "4 CPU" in page.locator('[role="dialog"]').inner_text(),
+                      "Archived resource details distinguish grants, reasons and observed samtools activity")
+                page.locator('[role="dialog"] [data-action="close-modal"]').click()
+                page.locator('[data-tab="results"]').click()
                 page.locator('[role="tab"][data-module="dnp-call|DNP"]').click()
                 check(page.locator('.outcome-panel [data-outcome-value]').inner_text() == "Analisi incompleta",
                       "An interrupted call with a partial site table does not appear complete")
@@ -1028,6 +1577,11 @@ def run_verification(report_path, executable):
                       "The recorded heterozygous genotype remains visible at the individual locus")
                 page.locator('.page-heading [data-action="run-igv"]').click()
                 probe.wait("NewPatApp.state.view==='igv'&&NewPatApp.state.igv.loaded")
+                archived_track, = probe.evaluate("NewPatApp.state.igv.loadedSources.tracks")
+                check(archived_track["name"] == "Synthetic" and
+                      archived_track["archive_input"]["sha256"] == hashlib.sha256(
+                          Path(selection["tracks"][0]["path"]).read_bytes()).hexdigest(),
+                      "IGV retains the recorded sample and alignment digest when opened from the archive")
                 page.locator('#page-back').click()
                 probe.wait("NewPatApp.state.view==='archive'&&NewPatApp.state.module==='dnp-call|DNP'")
                 check(page.locator('#result-marker').input_value() == "dnp-call|DNP",
@@ -1036,10 +1590,19 @@ def run_verification(report_path, executable):
                 probe.wait("NewPatApp.state.run?.id==='archived-ui-fixture'&&!NewPatApp.state.module")
                 check(page.locator('.module-card h3').all_text_contents() == ["Conteggi e genotipi DNP"],
                       "Back from a module shows only the recorded caller in the result cards")
+                page.locator('details:has([data-action="prepare-module"]) summary').first.click()
+                page.locator('[data-action="prepare-module"][data-module="snp-call"]').click()
+                page.locator('[data-action="confirm-archive-draft"]').wait_for()
+                page.keyboard.press("Escape")
+                check(probe.evaluate("NewPatApp.state.draft.name") == "Unfinished <study>"
+                      and probe.evaluate("NewPatApp.state.draft.reference") == selection["reference"]["fasta"],
+                      "Cancelling Prepare analysis keeps the edited name and registered reference")
                 page.locator('[data-action="reuse-run"]').first.click()
+                page.locator('[data-action="confirm-archive-draft"]').click()
                 probe.wait("NewPatApp.state.view==='new'")
                 reused = probe.evaluate("NewPatApp.state.draft")
                 check(reused["samples"][0]["path"] == selection["tracks"][0]["path"] and reused["reference"] == selection["reference"]["fasta"], "Run again opens original recorded input selections")
+                verify_wizard_errors(page, probe, service, Path(selection["tracks"][0]["path"]), check)
                 verify_single_start(page, probe, service, methods, check)
                 page.locator('[data-action="navigate"][data-view="archive"]').click()
                 page.locator('[data-action="remove-run"][data-id="archived-ui-fixture"]').click()
@@ -1050,7 +1613,8 @@ def run_verification(report_path, executable):
                 verify_grouped_reports(page, picker, report_path.parent, evidence, check)
                 verify_report_igv_capture(page, app, check)
                 verify_fetal_sex_form(page, probe, picker, check, directory)
-                verify_fetal_sex_from_bam(page, probe, picker, check, directory, report_path.parent, evidence)
+                verify_fetal_sex_from_bam(page, probe, app, picker, check, directory, report_path.parent, evidence)
+                verify_edits_during_replies(page, probe, app, check)
                 verify_archive_pages(page, probe, service, methods, check)
                 check(not evidence["external_requests"], "All browser resources and genomic byte ranges stay on the local service")
                 check(not evidence["errors"], "No JavaScript exceptions or unexpected browser console errors")

@@ -7,418 +7,46 @@ restricted to regular, non-linked files within the selected experiment.
 """
 from __future__ import annotations
 
-import csv
 import hashlib
 import json
 import os
 import re
-import stat
 import tempfile
 import threading
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
-from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Iterator
+from pathlib import Path, PurePosixPath
 
-from newpat.experiments.tracking import (
-    WORKFLOW_STEPS, read_run_metadata, read_run_status, read_workflow_state, recorded_client_version, workflow_steps,
+from newpat.desktop.calling_review import draft_digest
+from newpat.desktop.marker_panels import historical_calling_build
+from newpat.desktop.result_fields import (
+    MISSING, MODULE_LABELS, column_description, marker_types, read_count, translation,
 )
+from newpat.desktop.result_files import (
+    CPI_CURVE_NAME, PRIVATE_OUTPUT_DIRECTORIES, family_label, family_lookup, index_artifacts, is_link, is_prenatal_curve, read_result_json,
+    public_label, sample_aliases, scoped_path,
+)
+from newpat.desktop.result_summaries import build_overview
+from newpat.desktop.result_tables import PageIndexCache, _TableChanged, open_table, read_table_page, stat_signature, table_version
+from newpat.errors import DesktopMessageError, ValidationError
+from newpat.experiments.tracking import (
+    WORKFLOW_STEPS, read_run_metadata, read_run_status, read_workflow_state, recorded_client_version,
+    verify_dnp_tables, workflow_steps,
+)
+from newpat.paths import ARCHIVE_INTERNAL_DIRECTORIES, IMPORTED_RUN_PREFIX
 from newpat.preferences import settings_file_lock
-from newpat.run_report import original_basename, sample_rows
+from newpat.experiments.result_receipts import check_receipt, receipt_database
+from newpat.run_report import original_basename, phase_resource_summary, read_dnp_access, sample_rows
 
-MODULE_LABELS = {
-    "dnp-call": ("Genotipi DNP", "DNP genotypes"),
-    "snp-call": ("Genotipi SNP", "SNP genotypes"),
-    "contamination": ("Contaminazione", "Contamination"),
-    "cpi": ("CPI prenatale", "Prenatal CPI"),
-    "cpin": ("CPI postnatale", "Postnatal CPI"),
-    "fetal-sex": ("Stima del sesso fetale", "Fetal sex estimation"),
-}
-FIELDS = {
-    "site_count": ("Siti in tabella", "Sites in table"), "assigned": ("Genotipi assegnati", "Assigned genotypes"),
-    "unassigned": ("Genotipi non assegnati", "Unassigned genotypes"),
-    "hom_ref": ("Omozigoti REF (0/0)", "Homozygous REF (0/0)"),
-    "heterozygous": ("Eterozigoti (0/1)", "Heterozygous (0/1)"),
-    "hom_alt": ("Omozigoti ALT (1/1)", "Homozygous ALT (1/1)"),
-    "read_observations": ("Osservazioni nei siti", "Read observations across sites"),
-    "chr": ("Cromosoma", "Chromosome"), "pos": ("Posizione", "Position"),
-    "pos1": ("Prima posizione", "First position"), "pos2": ("Seconda posizione", "Second position"),
-    "REF": ("Allele di riferimento", "Reference allele"), "ALT": ("Allele alternativo", "Alternative allele"),
-    "N_REF": ("Letture REF", "REF reads"), "N_ALT": ("Letture ALT", "ALT reads"),
-    "N_Other": ("Altre letture", "Other reads"), "total_count": ("Letture totali", "Total reads"),
-    "GT": ("Genotipo", "Genotype"), "GL0": ("Log-verosimiglianza · 0/0", "Log-likelihood · 0/0"),
-    "GL1": ("Log-verosimiglianza · 0/1", "Log-likelihood · 0/1"),
-    "GL2": ("Log-verosimiglianza · 1/1", "Log-likelihood · 1/1"),
-    "combined_bases": ("Basi osservate", "Observed bases"),
-    "combined_counts": ("Conteggi delle basi osservate", "Observed base counts"),
-    "ratio": ("Proporzione REF tra REF e ALT", "REF proportion among REF and ALT"),
-    "ratio_REF_ALT": ("Proporzione REF tra REF e ALT", "REF proportion among REF and ALT"),
-    "ratio_Other": ("Proporzione delle altre letture", "Other-read proportion"),
-    "Other_ratio": ("Proporzione delle altre letture", "Other-read proportion"),
-    "reads_discarded_for_indels": ("Osservazioni con indel nella base centrale", "Observations with central-base indels"),
-    "ratio_reads_discarded_for_indels": ("Proporzione con indel nella base centrale", "Central-base indel proportion"),
-    "individuo": ("Campione", "Sample"), "sample": ("Campione", "Sample"), "Sample": ("Campione", "Sample"),
-    "informative_sites": ("Siti informativi", "Informative sites"),
-    "mean_contamination": ("Contaminazione media", "Mean contamination"),
-    "sd_contamination": ("Deviazione standard", "Standard deviation"),
-    "contamination": ("Contaminazione del sito", "Site contamination"),
-    "Fetal_sex": ("Sesso fetale stimato", "Estimated fetal sex"),
-    "N_A_original": ("Siti autosomici in ingresso", "Input autosomal sites"),
-    "N_A_sites": ("Siti autosomici informativi", "Informative autosomal sites"),
-    "N_X_original": ("Siti X in ingresso", "Input X sites"),
-    "N_X_sites": ("Siti X informativi", "Informative X sites"),
-    "N_Y_sites": ("Siti Y in ingresso", "Input Y sites"),
-    "N_Y_covered_sites": ("Siti Y con copertura", "Covered Y sites"),
-    "N_Y_sites_used": ("Siti Y inclusi", "Included Y sites"),
-    "Fetal_reads_A": ("Letture non materne sugli autosomi", "Non-maternal reads on autosomes"),
-    "Fetal_reads_X": ("Letture non materne sul cromosoma X", "Non-maternal reads on chromosome X"),
-    "Reads_Y": ("Letture REF e ALT sul cromosoma Y", "REF and ALT reads on chromosome Y"),
-    "MFF_A": ("Media delle letture non materne per sito autosomico", "Mean non-maternal reads per autosomal site"),
-    "MFF_X": ("Media delle letture non materne per sito X", "Mean non-maternal reads per X site"),
-    "MFF_Y": ("Media delle letture REF e ALT per sito Y", "Mean REF and ALT reads per Y site"),
-    "Ratio_A": ("Rapporto A (X / autosomi)", "Ratio A (X / autosomes)"),
-    "Ratio_B": ("Rapporto B (Y / autosomi)", "Ratio B (Y / autosomes)"),
-    "Ratio_C": ("Rapporto C (Y / X)", "Ratio C (Y / X)"),
-    "Max_other_fraction": ("Frazione massima di altre letture", "Maximum other-read fraction"),
-    "Maternal_hom_threshold": ("Soglia di omozigosi materna", "Maternal homozygosity threshold"),
-    "Include_zero_coverage_Y": ("Includi siti Y a copertura zero", "Include Y sites with zero coverage"),
-    "A_threshold": ("Soglia per il rapporto A", "Ratio A threshold"),
-    "B_female_max": ("Rapporto B massimo per la stima femminile", "Maximum ratio B for a female estimate"),
-    "B_male_min": ("Rapporto B minimo per la stima maschile", "Minimum ratio B for a male estimate"),
-    "C_female_max": ("Rapporto C massimo per la stima femminile", "Maximum ratio C for a female estimate"),
-    "C_male_min": ("Rapporto C minimo per la stima maschile", "Minimum ratio C for a male estimate"),
-    "ratio_Ref_mother": ("Proporzione REF materna", "Maternal REF proportion"),
-    "fetal_reads": ("Letture non materne", "Non-maternal reads"),
-    "fetal_percent": ("Percentuale di letture non materne", "Non-maternal read percentage"),
-    "Y_reads": ("Letture REF e ALT sul sito Y", "REF and ALT reads at the Y site"),
-    "Covered": ("Sito coperto", "Covered site"), "Included": ("Sito incluso", "Included site"),
-    "N_unexpected": ("Letture inattese", "Unexpected reads"),
-    "Pair": ("Coppia", "Pair"), "Trio": ("Trio", "Trio"), "Marker_type": ("Marcatori", "Markers"),
-    "Analysis": ("Selezione dei siti", "Site selection"),
-    "N_sites_mother": ("Siti informativi materni", "Maternal informative sites"),
-    "N_sites_father": ("Siti paterni candidati", "Paternal candidate sites"),
-    "paternal_used_at_median": ("Siti paterni usati per il CPI alla soglia mediana", "Paternal sites used for CPI at the median threshold"),
-    "InfSites_mother": ("Siti informativi materni", "Maternal informative sites"),
-    "InfSites_father": ("Siti paterni usati per il CPI a questa soglia", "Paternal sites used for CPI at this threshold"),
-    "Median_fetal_fraction_raw": ("Frazione fetale mediana", "Median fetal fraction"),
-    "Median_fetal_fraction_percent": ("Frazione fetale mediana", "Median fetal fraction"),
-    "Max_logCPI": ("Massimo log₁₀(CPI)", "Maximum log₁₀(CPI)"),
-    "Min_logCPI": ("Minimo log₁₀(CPI)", "Minimum log₁₀(CPI)"),
-    "Median_logCPI": ("Mediana log₁₀(CPI)", "Median log₁₀(CPI)"),
-    "Mean_logCPI": ("Media log₁₀(CPI)", "Mean log₁₀(CPI)"),
-    "CPI_medianFF": ("log₁₀(CPI) alla soglia mediana di letture fetali", "log₁₀(CPI) at the median fetal read threshold"),
-    "Error_constant": ("Probabilità di errore utilizzata", "Error probability used"),
-    "Min_fetal_reads": ("Letture fetali minime", "Minimum fetal reads"),
-    "Min_fetal_percent": ("Percentuale minima di letture fetali", "Minimum fetal read percentage"),
-    "Min_coverage": ("Copertura minima per individuo", "Minimum coverage per individual"),
-    "Include_homozygous_child": ("Includi siti con feto presunto omozigote (sperimentale)", "Include presumed homozygous fetal sites (experimental)"),
-    "Paternal_allele": ("Allele paterno inferito", "Inferred paternal allele"),
-    "Father_genotype": ("Genotipo paterno", "Paternal genotype"),
-    "Allele_frequency": ("Frequenza dell’allele paterno inferito", "Frequency of the inferred paternal allele"),
-    "Mismatch_probability": ("Peso del mismatch paterno", "Paternal mismatch weight"),
-    "No_obligatory_allele_sites": ("Siti senza allele paterno obbligato", "Sites without an obligatory paternal allele"),
-    "Maternal_incompatible_sites": ("Siti incompatibili tra madre e figlio", "Mother–child incompatible sites"),
-    "Genotype_combination": ("Genotipi di madre e figlio", "Mother and child genotypes"),
-    "Combination_selected": ("Combinazione selezionata", "Selected genotype combination"),
-    "Paternity_status": ("Contributo del sito al CPI", "Site contribution to the CPI"),
-    "Min_child_reads": ("Letture minime del figlio", "Minimum child reads"),
-    "Through_min_child_reads": ("Fino a · letture minime del figlio", "Through · minimum child reads"),
-    "N_sites": ("Siti inclusi", "Included sites"),
-    "N_heterozygous_child_sites": ("Siti con figlio eterozigote", "Heterozygous child sites"),
-    "N_homozygous_child": ("Siti con figlio omozigote", "Homozygous child sites"),
-    "Matching_sites": ("Siti compatibili con il padre", "Sites matching the father"),
-    "Mismatching_sites": ("Siti incompatibili con il padre", "Sites mismatching the father"),
-    "Log10_CPI": ("log₁₀(CPI)", "log₁₀(CPI)"), "log_CPI": ("log₁₀(CPI)", "log₁₀(CPI)"),
-    "CPI": ("Indice di paternità combinato (CPI)", "Combined Paternity Index (CPI)"),
-    "Iteration": ("Letture fetali minime", "Minimum fetal reads"),
-    "Mismatch": ("Incompatibilità paterna", "Paternal mismatch"),
-    "NotMismatch": ("Siti senza incompatibilità paterna", "Sites without paternal mismatch"),
-    "Cutoff": ("Pannello di selezione", "Selection panel"),
-    "Quality_pass": ("Filtro di qualità superato", "Quality filter passed"),
-    "Present": ("Sito presente", "Site present"),
-    "Missing_total_at_zero_coverage": ("Conteggio totale mancante a copertura zero", "Missing total at zero coverage"),
-    "Ref_f.pop": ("Frequenza REF nella popolazione", "Population REF frequency"),
-    "Alt_f.pop": ("Frequenza ALT nella popolazione", "Population ALT frequency"),
-    "Mother_homozygous": ("Madre omozigote", "Homozygous mother"),
-    "Mother_child_incompatible": ("Incompatibilità madre–figlio", "Mother–child incompatibility"),
-    "Required_paternal_allele": ("Allele paterno obbligato", "Obligatory paternal allele"),
-    "Child_support": ("Letture a supporto dell’allele paterno", "Reads supporting the paternal allele"),
-    "Child_called_alleles_supported": ("Supporto sufficiente degli alleli del figlio", "Sufficient support for child alleles"),
-    "Status": ("Ammissibilità del sito", "Site eligibility"),
-    "Paternity_Index": ("Indice di paternità del sito", "Site Paternity Index"),
-    "Paternal_transmission": ("Probabilità di trasmissione paterna", "Paternal transmission probability"),
-    "seconds": ("Tempo di elaborazione", "Processing time"),
-    "resident_MB_start": ("Memoria residente iniziale", "Initial resident memory"),
-    "resident_MB_end": ("Memoria residente finale", "Final resident memory"),
-}
-SITE_REASONS = {
-    "eligible": ("Ammissibile", "Eligible"),
-    "missing_call": ("Sito assente in almeno un campione", "Site missing from at least one sample"),
-    "missing_population_frequency": ("Frequenza di popolazione assente", "Missing population frequency"),
-    "combination_not_selected": ("Combinazione madre–figlio esclusa", "Mother–child combination excluded"),
-    "child_unassigned": ("Genotipo del figlio non assegnato", "Child genotype unassigned"),
-    "mother_unassigned": ("Genotipo materno non assegnato", "Mother genotype unassigned"),
-    "mother_child_incompatible": ("Incompatibilità madre–figlio", "Mother–child incompatibility"),
-    "mother_not_homozygous": ("Madre non omozigote", "Mother not homozygous"),
-    "insufficient_child_support": ("Letture del figlio insufficienti", "Insufficient child reads"),
-    "quality_filter": ("Filtro di qualità non superato", "Quality filter not passed"),
-    "father_unassigned": ("Genotipo paterno non assegnato", "Father genotype unassigned"),
-}
-GENOTYPE_COMBINATIONS = {
-    "hom_hom": ("Madre omozigote, figlio omozigote", "Homozygous mother, homozygous child"),
-    "hom_het": ("Madre omozigote, figlio eterozigote", "Homozygous mother, heterozygous child"),
-    "het_hom": ("Madre eterozigote, figlio omozigote", "Heterozygous mother, homozygous child"),
-    "het_het": ("Madre eterozigote, figlio eterozigote", "Heterozygous mother, heterozygous child"),
-}
-for category in ("HET", "HOM"):
-    FIELDS.update({
-        f"N_sites_{category}_child": (f"Siti {category} con PI valido", f"{category} sites with a valid PI"),
-        f"Matching_{category}_child": (f"Siti {category} concordanti", f"Matching {category} sites"),
-        f"Mismatching_{category}_child": (f"Siti {category} discordanti", f"Mismatching {category} sites"),
-        f"Log10_CPI_{category}_child": (f"Contributo {category} al log₁₀(CPI)", f"{category} contribution to log₁₀(CPI)"),
-    })
-for combination, (italian, english) in GENOTYPE_COMBINATIONS.items():
-    FIELDS["N_" + combination] = ("Siti · " + italian, "Sites · " + english)
-    FIELDS["Include_" + combination] = ("Includi · " + italian, "Include · " + english)
-
-MISSING = frozenset(("", "NA", "NaN", "nan", "null"))
 _MAX_PAGE = 1000
-_CPI_CURVE_NAME = re.compile(r"(?:_curve|_panel_[1-9][0-9]*)\.tsv\Z")
 _MAX_SUMMARY = 10000
-_MAX_JSON = 32 * 1024 * 1024
-_MAX_LINE = 8 * 1024 * 1024
 _MAX_CURVE_ROWS = 20000
 _MAX_CURVE_BYTES = 16 * 1024 * 1024
 
 
-def _translation(pair, language="it"):
-    return pair[1 if language == "en" else 0]
-
-
-def column_description(key: str, *, language="it", samples: dict | None = None, headers=()) -> dict:
-    """Describe a native column without changing its identifier or values."""
-    label = FIELDS.get(key)
-    if "N_sites_HET_child" in headers:
-        if key == "NotMismatch":
-            label = ("Siti concordanti con PI valido", "Matching sites with a valid PI")
-        elif key == "Mismatch":
-            label = ("Siti discordanti con PI valido", "Mismatching sites with a valid PI")
-        elif key == "N_sites_father":
-            label = ("Siti paterni candidati per il gruppo HET", "Paternal candidate sites in the HET group")
-    role = re.fullmatch(r"(.+)_(mother|father|child)", key)
-    if label is None and role:
-        base = column_description(role[1], language=language)["label"]
-        role_label = _translation({"mother": ("madre", "mother"), "father": ("padre", "father"),
-                                   "child": ("figlio", "child")}[role[2]], language)
-        label = (f"{base} · {role_label}",) * 2
-    if label is None and key.startswith("GT_"):
-        identity = key[3:]
-        display = (samples or {}).get(identity, identity)
-        label = (f"Genotipo · {display}", f"Genotype · {display}")
-    if label is None:
-        # Future/extra scientific columns remain accessible; their source name is
-        # intentional here, unlike implementation-variable names in input forms.
-        label = (key, key)
-    result = {"key": key, "label": _translation(label, language), "unit": None, "scale": 1}
-    if "Include_homozygous_child" in headers and key in {"Min_coverage", "Min_fetal_reads", "Min_fetal_percent"}:
-        result["values"] = {"NA": _translation(("Disattivato", "Off"), language)}
-    if key in {"mean_contamination", "contamination", "sd_contamination"}:
-        result.update(unit="punti %" if key == "sd_contamination" and language != "en" else
-                      "percentage points" if key == "sd_contamination" else "%", scale=100,
-                      source_unit="proportion")
-    elif key in {"Median_fetal_fraction_percent", "Min_fetal_percent", "fetal_percent"}:
-        result["unit"] = "%"
-    elif key == "Median_fetal_fraction_raw" or key.startswith("ratio") or key in {
-        "Ref_f.pop", "Alt_f.pop", "Error_constant", "Mismatch_probability", "Paternal_transmission",
-    }:
-        result["unit"] = "proportion"
-    elif key in {"GL0", "GL1", "GL2"}:
-        result.update(unit="ln", description=_translation((
-            "Somma di logaritmi naturali, non una probabilità normalizzata.",
-            "Sum of natural logarithms, not a normalized probability."), language))
-    elif key in {"CPI_medianFF", "Log10_CPI", "Log10_CPI_HET_child", "Log10_CPI_HOM_child", "log_CPI", "Max_logCPI", "Min_logCPI", "Median_logCPI", "Mean_logCPI"}:
-        result["unit"] = "log10"
-        if key == "CPI_medianFF":
-            result["description"] = _translation((
-                "Valore all’iterazione più vicina al numero mediano arrotondato di letture fetali nei siti materni informativi. Lo script lo riporta a tre decimali.",
-                "Value at the iteration nearest the rounded median fetal read count across informative maternal sites. The script reports it to three decimal places."), language)
-    elif key == "seconds":
-        result["unit"] = "s"
-    elif key in {"resident_MB_start", "resident_MB_end"}:
-        result.update(unit="MiB", description=_translation((
-            "Misura istantanea della memoria residente; non è il picco di memoria.",
-            "Resident memory at this instant; this is not peak memory."), language))
-    if key == "Fetal_sex":
-        result["values"] = {k: _translation(v, language) for k, v in {
-            "F": ("Femminile", "Female"), "M": ("Maschile", "Male"),
-            "Undetermined": ("Indeterminato", "Undetermined"),
-        }.items()}
-    if key == "Status":
-        result["values"] = {k: _translation(v, language) for k, v in SITE_REASONS.items()}
-    if key == "Genotype_combination":
-        result["values"] = {k: _translation(v, language) for k, v in GENOTYPE_COMBINATIONS.items()}
-    if key == "Paternity_status":
-        result["values"] = {k: _translation(v, language) for k, v in {
-            "match": ("Compatibile", "Match"), "mismatch": ("Incompatibile", "Mismatch"),
-            "no_obligatory_allele": ("Nessun allele paterno obbligato", "No obligatory paternal allele"),
-        }.items()}
-    if key == "Analysis":
-        result["values"] = {
-            "all_compatible_sites": _translation(("Tutti i siti compatibili con la madre", "All sites compatible with the mother"), language),
-            "heterozygous_child_sites": _translation(("Siti con figlio eterozigote", "Heterozygous child sites"), language),
-        }
-    if "indels" in key:
-        result["description"] = _translation((
-            "Osservazioni nella base centrale, prima del filtro sull’intera finestra.",
-            "Central-base observations before filtering the whole window."), language)
-    return result
-
-
-def _cpi_guides(run, descriptor, workflow):
-    """Read the two guides emitted by R for this step, including older models."""
-    try:
-        path = _scoped(run, descriptor["relative_path"], file=True)
-        settings = _json(path, max_bytes=4 * 1024 * 1024, parse_float=Decimal,
-                         expected_sha256=descriptor.get("recorded_sha256"))
-        if (type(settings.get("schema_version")) is not int or settings["schema_version"] != 1
-                or settings.get("workflow") != workflow):
-            return None
-        parameters = settings["parameters"]
-        values = [parameters[name] for name in ("log_cpi_lower", "log_cpi_upper")]
-        if any(type(v) not in (int, Decimal) for v in values):
-            return None
-        lower, upper = map(Decimal, values)
-        if lower.is_finite() and upper.is_finite() and lower < upper:
-            return lower, upper
-    except (OSError, ValueError, KeyError, TypeError, InvalidOperation):
-        pass
-    return None
-
-
-def _prenatal_support_fields(row):
-    # Earlier summaries recorded candidate paternal sites; the revised model records contributing sites.
-    return ("N_sites_mother", "paternal_used_at_median" if "Include_homozygous_child" in row else "N_sites_father")
-
-
-def _reported_cpi_band(row, guides, marker, workflow):
-    """Compare the published, rounded estimate, never an inferred unrounded CPI."""
-    if guides is None or row.get("Marker_type", marker) != marker:
-        return None
-    support = _prenatal_support_fields(row) if workflow == "cpi" else ("N_sites",)
-    if not all(_read_count(row.get(key)) for key in support):
-        return None
-    try:
-        estimate = Decimal(row["CPI_medianFF" if workflow == "cpi" else "Log10_CPI"])
-    except (KeyError, TypeError, InvalidOperation):
-        return None
-    if not estimate.is_finite():
-        return None
-    lower, upper = guides
-    if estimate < lower:
-        position = "below"
-    elif estimate == lower:
-        position = "at_lower"
-    elif estimate < upper:
-        position = "between"
-    elif estimate == upper:
-        position = "at_upper"
-    else:
-        position = "above"
-    return {"position": position, "lower": str(lower), "upper": str(upper)}
-
-
-def _read_count(value):
-    if value is None or value in MISSING:
-        return None
-    try:
-        number = Decimal(value)
-    except (TypeError, ValueError, InvalidOperation):
-        return None
-    # Native counts are integers. Keep their sum exact, including R's scientific
-    # notation, and reject implausibly large exponents before allocating an int.
-    if not number.is_finite() or number < 0 or number.adjusted() > 308 or number != number.to_integral_value():
-        return None
-    return int(number)
-
-
-def _is_link(path: Path) -> bool:
-    return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
-
-
-def _scoped(root: Path, relative: str, *, file=False) -> Path:
-    if not isinstance(relative, str) or not relative or "\\" in relative or "\x00" in relative:
-        raise ValueError("Identificativo del risultato non valido.")
-    parts = PurePosixPath(relative)
-    if parts.is_absolute() or PureWindowsPath(relative).is_absolute() or ".." in parts.parts:
-        raise ValueError("Il percorso del risultato deve appartenere all’esperimento.")
-    current = root
-    for component in parts.parts:
-        current /= component
-        if _is_link(current):
-            raise ValueError("I collegamenti esterni non sono consultabili come risultati.")
-    if not current.resolve().is_relative_to(root):
-        raise ValueError("Risultato esterno alla cartella dell’esperimento.")
-    if file and (not current.exists() or not stat.S_ISREG(current.stat().st_mode)):
-        raise ValueError("Il file del risultato non è disponibile.")
-    return current
-
-
-def _json(path: Path, max_bytes=_MAX_JSON, *, parse_float=float, expected_sha256=None) -> dict:
-    if path.stat().st_size > max_bytes:
-        raise ValueError("Il documento dei risultati supera il limite di lettura.")
-    with path.open("rb") as stream:
-        raw = stream.read(max_bytes + 1)
-    if len(raw) > max_bytes:
-        raise ValueError("Il documento dei risultati supera il limite di lettura.")
-    if expected_sha256 is not None and hashlib.sha256(raw).hexdigest() != expected_sha256:
-        raise ValueError("Il documento dei risultati è cambiato dopo la verifica dell’esperimento.")
-    try:
-        value = json.loads(raw.decode("utf-8-sig"), parse_float=parse_float)
-    except (ValueError, UnicodeError, RecursionError) as exc:
-        raise ValueError("Il documento dei risultati non è leggibile.") from exc
-    if not isinstance(value, dict):
-        raise ValueError("Il documento dei risultati deve contenere un oggetto.")
-    return value
-
-
-def _lines(stream):
-    while line := stream.readline(_MAX_LINE + 1):
-        if len(line) > _MAX_LINE:
-            raise ValueError("Una riga del risultato supera il limite di lettura.")
-        yield line
-
-
-def _rows(path: Path) -> Iterator[dict]:
-    """Stream native cells with bounded individual rows and exact decimal strings."""
-    try:
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            reader = csv.DictReader(_lines(stream), delimiter="," if path.suffix.lower() == ".csv" else "\t", strict=True)
-            columns = reader.fieldnames or []
-            if not columns or len(columns) != len(set(columns)) or any(not c for c in columns):
-                raise ValueError("La tabella ha colonne mancanti o duplicate.")
-            for number, row in enumerate(reader, 2):
-                if None in row or any(value is None for value in row.values()):
-                    raise ValueError(f"La riga {number} della tabella non è completa.")
-                yield row
-    except (UnicodeError, csv.Error) as exc:
-        raise ValueError("Il formato della tabella non è leggibile.") from exc
-
-
-def _columns(path: Path) -> list[str]:
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        try:
-            row = next(csv.reader(_lines(stream), delimiter="," if path.suffix.lower() == ".csv" else "\t", strict=True), [])
-        except (csv.Error, UnicodeError) as exc:
-            raise ValueError("Le colonne della tabella non sono leggibili.") from exc
-    if not row or len(row) != len(set(row)) or any(not c for c in row):
-        raise ValueError("La tabella ha colonne mancanti o duplicate.")
-    return row
-
-
 def _signature(path):
-    value = path.stat()
-    return value.st_size, value.st_mtime_ns, value.st_ino
+    return stat_signature(path.stat())
 
 
 def _file_kind(path):
@@ -432,6 +60,7 @@ def _file_label_it(name):
     if name in {"output_AllGenotypes.txt", "SNPcall_AllGenotypes.txt", "merged_genotypes.tsv"}:
         return "Matrice dei genotipi"
     fixed = {"Fetal_sex_summary.txt": "Riepilogo del sesso fetale",
+             "CPI_frequency_numeric_limits.tsv": "Frequenze sotto il limite numerico",
              "Autosomal_informative_sites.txt": "Siti autosomici informativi",
              "X_informative_sites.txt": "Siti X informativi", "Y_sites.txt": "Siti del cromosoma Y",
              "contamination_summary.txt": "Riepilogo della contaminazione", "Summary_FetalFraction_CPI.csv": "Frazione fetale e CPI",
@@ -450,13 +79,21 @@ def _file_label_it(name):
             return label
     if name.startswith("contamination_"):
         return "Contaminazione per sito"
+    if name == "CPI_excluded_non_autosomal.tsv":
+        return "Siti non autosomici esclusi dal CPI"
+    if name == "CPI_excluded_X.tsv":
+        return "Siti del cromosoma X esclusi dal CPI"
+    if name.endswith("_numeric_exclusions.tsv"):
+        return "Contributi al CPI esclusi per limite numerico"
+    if name.endswith("_HET_child_sites.txt"):
+        return "Siti con feto presunto eterozigote"
     if name.endswith("_HOM_child_sites.txt"):
         return "Siti con feto presunto omozigote"
     if name.endswith("_CPI_iterations.csv"):
         return "Contributi al CPI per soglia"
     if name.endswith(("_sites.tsv", "_sites.txt")):
         return "Siti inclusi ed esclusi"
-    if _CPI_CURVE_NAME.search(name):
+    if CPI_CURVE_NAME.search(name):
         return "Valori della curva"
     if name.endswith("_CPIplot.pdf"):
         return "Grafico di paternità"
@@ -472,6 +109,9 @@ def _file_label(name, language="it"):
         "Riepilogo della contaminazione": "Contamination summary", "Frazione fetale e CPI": "Fetal fraction and CPI",
         "Riepilogo CPI postnatale": "Postnatal CPI summary", "Impostazioni scientifiche": "Scientific settings",
         "Tempo e memoria": "Time and memory", "Genotipi non assegnati": "Unassigned genotypes",
+        "Siti non autosomici esclusi dal CPI": "Non-autosomal sites excluded from CPI",
+        "Siti del cromosoma X esclusi dal CPI": "Chromosome X sites excluded from CPI",
+        "Siti con feto presunto eterozigote": "Presumed heterozygous fetal sites",
         "Siti con feto presunto omozigote": "Presumed homozygous fetal sites",
         "Contributi al CPI per soglia": "CPI contributions by threshold",
         "Tutti i grafici di paternità": "All paternity plots", "Provenienza dell’esperimento": "Experiment provenance",
@@ -482,6 +122,8 @@ def _file_label(name, language="it"):
         "Distribuzione delle letture REF": "REF read distribution", "Distribuzione delle altre letture": "Other-read distribution",
         "Loci con genotipo assegnato in comune fra campioni": "Shared loci with assigned genotypes", "Contaminazione per sito": "Per-site contamination",
         "Siti inclusi ed esclusi": "Included and excluded sites", "Valori della curva": "Curve values",
+        "Frequenze sotto il limite numerico": "Frequencies below the numeric range",
+        "Contributi al CPI esclusi per limite numerico": "CPI contributions excluded due to a numeric limit",
         "Grafico di paternità": "Paternity plot",
     }
     return english.get(label, label) if language == "en" else label
@@ -499,6 +141,18 @@ class _ArchiveEntry:
     workflow_stamp: tuple | None = None
 
 
+def _import_metadata_missing(path: Path) -> bool:
+    """Only offer to forget a missing record when its absence can be confirmed."""
+    try:
+        (path / "run.json").lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        # A temporarily inaccessible drive must not break the rest of the archive.
+        return False
+    return False
+
+
 def _file_stamp(path):
     try:
         info = path.lstat()
@@ -508,20 +162,81 @@ def _file_stamp(path):
 
 
 def _run_name(gui, metadata, run_id):
-    name = gui.get("name") or metadata.get("run_name") or run_id
+    name = _snapshot_binding(metadata).get("name") or gui.get("name") or metadata.get("run_name") or run_id
     return name if isinstance(name, str) else run_id
 
 
-def _gui_metadata(run):
+def _archived_error(metadata):
+    """Recover a missing message key only from the matching terminal command of older runs."""
+    error = metadata.get("error")
+    if not isinstance(error, dict) or "code" in error:
+        return error
+    status = metadata.get("status")
+    if status == "interrupted" and error.get("type") == "KeyboardInterrupt":
+        return {**error, "code": "interrupted"}
+    commands = metadata.get("commands")
+    if not isinstance(commands, list) or not commands or not isinstance(commands[-1], dict):
+        return error
+    last = commands[-1]
+    diagnostics = last.get("container_diagnostics")
+    diagnosis = diagnostics.get("diagnosis") if isinstance(diagnostics, dict) else None
+    if (not isinstance(diagnosis, dict) or last.get("status") != status
+            or type(last.get("returncode")) is not int or not last["returncode"]):
+        return error
+    kind = diagnosis.get("kind")
+    if (status == "interrupted" and error.get("type") == "RuntimeInterruptedError" and kind == "lima_vm_stopped"
+            or status == "failed" and error.get("type") == "RuntimeExecutionError"
+            and kind in ("oom_confirmed", "cgroup_oom_kill", "sigkill_unconfirmed", "lima_execution_unverified", "failed")):
+        return {**error, "code": kind}
+    return error
+
+
+def _snapshot_binding(metadata):
+    parameters = metadata.get("parameters")
+    binding = parameters.get("gui_snapshot") if isinstance(parameters, dict) else None
+    return binding if isinstance(binding, dict) else {}
+
+
+def _gui_metadata(run, metadata, *, warnings=None, language="it"):
+    """Read the same object we check. An unrelated sidecar is never a fallback for a sealed run."""
+    binding = _snapshot_binding(metadata)
+    snapshot = {}
     try:
-        path = _scoped(run, "gui.json")
-        if path.is_file():
-            snapshot = _json(path, max_bytes=4 * 1024 * 1024)
-            if snapshot.get("schema_version") == 1:
-                return snapshot
-    except (OSError, ValueError):
+        path = scoped_path(run, "gui.json")
+        if not path.is_file():
+            return {}
+        snapshot = read_result_json(path, max_bytes=4 * 1024 * 1024)
+        if snapshot.get("schema_version") == 1:
+            if binding:
+                if draft_digest(snapshot) == binding.get("sha256"):
+                    return snapshot
+            elif metadata.get("result_receipt") != 1:
+                return snapshot  # Historical, unsealed experiments.
+    except (OSError, ValueError, RecursionError):
         pass
+    if warnings is not None:
+        # Keep the existing assembly conflict check even when the draft is
+        # otherwise discarded. Never take a build from a foreign snapshot.
+        draft = snapshot.get("draft")
+        try:
+            if isinstance(draft, dict):
+                historical_calling_build(draft, language, metadata.get("parameters"))
+        except ValidationError as exc:
+            warnings.append({"code": "archive.assembly", "message": str(exc)})
+        warnings.append({"code": "archive.configuration", "message": translation((
+            "Configurazione dell’interfaccia non verificata e ignorata. Controlla i parametri registrati prima di ripetere l’analisi.",
+            "The interface configuration could not be verified and was ignored. Check the recorded settings before rerunning the analysis.",
+        ), language)})
     return {}
+
+
+def _fetal_marker_label(regions):
+    if regions is None:
+        return "DNP+SNP"  # Historical runs used autosomal/X DNPs and Y SNPs.
+    if (not isinstance(regions, dict) or set(regions) != {"autosomes", "x", "y"}
+            or any(marker not in ("DNP", "SNP") for marker in regions.values())):
+        raise ValueError("Tipi di marcatori regionali del sesso fetale non validi")
+    return "+".join(sorted(set(regions.values())))
 
 
 def _observed_steps(run, metadata):
@@ -535,7 +250,7 @@ def _observed_steps(run, metadata):
         if step["workflow"] in {"dnp-call", "snp-call"}:
             marker = "DNP" if step["workflow"] == "dnp-call" else "SNP"
         if step["workflow"] == "fetal-sex":
-            marker = "DNP+SNP"
+            marker = _fetal_marker_label(step.get("region_markers"))
         elif marker not in {"DNP", "SNP"}:
             marker = "DNP"  # Legacy preset workflows only consume DNP tables.
         steps.append({"id": step["id"], "module": step["workflow"], "marker": marker,
@@ -544,127 +259,279 @@ def _observed_steps(run, metadata):
     return steps, state
 
 
-def _marker_types(marker):
-    return ("DNP", "SNP") if marker == "DNP+SNP" else (marker,)
-
-
 def _standalone_marker(metadata):
-    if metadata.get("workflow") == "fetal-sex":
-        return "DNP+SNP"
     parameters = metadata.get("parameters")
+    if metadata.get("workflow") == "fetal-sex":
+        fetal = parameters.get("fetal_sex") if isinstance(parameters, dict) else None
+        return _fetal_marker_label(fetal.get("region_markers") if isinstance(fetal, dict) else None)
     default = "SNP" if metadata.get("workflow") == "snp-call" else "DNP"
     return parameters.get("marker_type", default) if isinstance(parameters, dict) else default
+
+
+def _dnp_worker_reductions(run, step_id, requested, acquisition):
+    """Compare explicit phase overrides with recorded assignments for this step."""
+    if not isinstance(requested, dict):
+        return []
+    work = f"output/workflow/steps/{step_id}/work" if step_id else "work"
+    reductions = []
+    for phase, option in (("pileup", "dnp_pileup_workers"), ("r", "dnp_r_workers")):
+        limit = requested.get(option)
+        if type(limit) is not int or limit < 2:
+            continue
+        if phase == "pileup":
+            if not acquisition or "workers" not in acquisition:
+                continue
+            assigned = acquisition["workers"]
+            if assigned >= limit:
+                continue
+            planned = acquisition["planned_workers"]
+            fallback = assigned < planned
+            reason = acquisition.get("reason") if fallback else None
+            try:
+                budget = read_run_metadata(run, work + "/dnp-acquisition-budget.json", max_bytes=65536)
+            except (OSError, ValueError):
+                budget = {}
+            if not fallback and budget.get("interface") == "newpat-parallel-v1" and budget.get("workers") == assigned:
+                reason = "task-count" if budget.get("tasks") == assigned else budget.get("reason")
+            entry = {"phase": phase, "requested": limit, "assigned": assigned, "planned": planned}
+        else:
+            try:
+                blocks = read_run_metadata(run, work + "/dnp-blocks.json")
+            except (OSError, ValueError):
+                continue
+            assigned, tasks = blocks.get("workers"), blocks.get("task_count")
+            if (blocks.get("schema_version") != 1 or blocks.get("status") != "succeeded"
+                    or blocks.get("scheduling_strategy") != "global-sample-blocks"
+                    or type(assigned) is not int or not 1 <= assigned < limit
+                    or type(tasks) is not int or assigned > tasks):
+                continue
+            reason = "task-count" if assigned == tasks else None
+            entry = {"phase": phase, "requested": limit, "assigned": assigned}
+        if not reason and requested.get("execution_mode") == "serial" and assigned == 1:
+            reason = "requested-serial"
+        if not reason and requested.get("max_workers") == assigned:
+            reason = "global-cap"
+        entry["reason"] = reason if isinstance(reason, str) and len(reason) <= 80 else None
+        if step_id:
+            entry["step_id"] = step_id
+        reductions.append(entry)
+    return reductions
 
 
 class ResultsStore:
     """Scope every read to a configured local archive, never a frontend path."""
 
     def __init__(self, results_root: Path | str, *, language="it", registry_path: Path | str | None = None,
-                 status_observer=None):
+                 status_observer=None, data_dir: Path | None = None):
         self.root = Path(results_root).expanduser().resolve()
         self.language = "en" if language == "en" else "it"
         self.registry_path = Path(registry_path).expanduser().absolute() if registry_path else self.root / "gui-imports.json"
         self._stats_cache: dict[tuple, dict] = {}
+        self._table_indexes = PageIndexCache()
         self._archive_cache: dict[str, _ArchiveEntry] = {}
         self._archive_lock = threading.Lock()
         self.status_observer = status_observer
+        self.receipts = receipt_database(data_dir) if data_dir is not None else None
         self._lock = threading.RLock()
 
     def _run(self, run_id: str, imports=None) -> Path:
-        if isinstance(run_id, str) and run_id.startswith("imported-"):
+        if isinstance(run_id, str) and run_id.startswith(IMPORTED_RUN_PREFIX):
             records = self._imports() if imports is None else imports
             if run_id not in records:
-                raise ValueError("Esperimento importato non registrato.")
+                raise ValueError(translation((
+                    "Esperimento importato non registrato.", "The imported experiment is not registered."
+                ), self.language))
             path = Path(records[run_id])
-            if _is_link(path) or not path.is_absolute() or path.resolve() != path:
-                raise ValueError("Cartella importata non valida.")
-            path = path.resolve()
+            try:
+                valid = path.is_absolute() and not is_link(path) and path.resolve() == path
+            except RuntimeError:
+                # Python 3.12 reports a symlink loop in an ancestor as RuntimeError.
+                valid = False
+            if not valid:
+                raise ValueError(translation((
+                    "Cartella importata non valida.", "Invalid imported folder."
+                ), self.language))
         else:
-            path = _scoped(self.root, run_id)
+            path = scoped_path(self.root, run_id)
         if not path.is_dir():
-            raise ValueError("L’esperimento non è disponibile nell’archivio selezionato.")
-        _scoped(path, "run.json", file=True)
+            raise ValueError(translation((
+                "L’esperimento non è disponibile nell’archivio selezionato.", "This experiment is unavailable in the selected archive."
+            ), self.language))
+        scoped_path(path, "run.json", file=True)
         return path
+
+    @staticmethod
+    def _selection_token(run, metadata):
+        # A local archive ID is relative to the configured root. Keep the
+        # resolved directory and the immutable identity of this run together.
+        # run.json itself is replaced repeatedly while an analysis runs.
+        info = run.stat()
+        identity = [str(run), info.st_dev, info.st_ino, metadata.get("run_id"),
+                    metadata.get("workflow"), metadata.get("started_at"), metadata.get("run_name")]
+        return hashlib.sha256(json.dumps(identity).encode("ascii")).hexdigest()
+
+    def selection_token(self, run_id):
+        return self._selection_token(*self._metadata(run_id))
+
+    def verify_selection(self, run_id, token):
+        try:
+            if isinstance(token, str) and token == self.selection_token(run_id):
+                return
+        except (OSError, ValueError):
+            pass
+        raise self.archive_changed()
+
+    def archive_changed(self):
+        return DesktopMessageError("archive_changed", translation((
+            "L’archivio o l’esperimento è cambiato. Seleziona di nuovo l’esperimento dall’archivio.",
+            "The archive or experiment has changed. Select the experiment again from the archive.",
+        ), self.language))
+
+    # Existing indented archives may exceed the writer limit but fit compactly.
+    _REGISTRY_BYTES = 4 * 1024 * 1024
 
     def _registry(self) -> dict:
         if not self.registry_path.is_file():
             return {"schema_version": 1, "imports": {}, "hidden": []}
-        if _is_link(self.registry_path):
-            raise ValueError("Il registro degli esperimenti non può essere un collegamento.")
-        value = _json(self.registry_path, max_bytes=4 * 1024 * 1024)
+        if is_link(self.registry_path):
+            raise ValueError(translation((
+                "Il registro degli esperimenti non può essere un collegamento.", "The experiment registry cannot be a link."
+            ), self.language))
+        value = read_result_json(self.registry_path, max_bytes=2 * self._REGISTRY_BYTES)
         entries = value.get("imports")
         if value.get("schema_version") != 1 or not isinstance(entries, dict) or any(
             not isinstance(k, str) or not re.fullmatch(r"imported-[a-f0-9]{32}", k) or not isinstance(v, str)
             for k, v in entries.items()
         ):
-            raise ValueError("Registro degli esperimenti importati non valido.")
+            raise ValueError(translation((
+                "Registro degli esperimenti importati non valido.", "Invalid registry for imported experiments."
+            ), self.language))
         hidden = value.get("hidden", [])
-        if not isinstance(hidden, list) or any(not isinstance(p, str) or not Path(p).is_absolute() for p in hidden):
-            raise ValueError("Registro degli esperimenti nascosti non valido.")
-        return {"schema_version": 1, "imports": entries, "hidden": hidden}
+        identities = value.get("hidden_ids", {})
+        if (not isinstance(hidden, list) or any(not isinstance(p, str) or not Path(p).is_absolute() for p in hidden)
+                or not isinstance(identities, dict) or not identities.keys() <= set(hidden)
+                or any(not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not i for i in ids)
+                       for ids in identities.values())):
+            raise ValueError(translation((
+                "Registro degli esperimenti nascosti non valido.", "Invalid registry for hidden experiments."
+            ), self.language))
+        registry = {"schema_version": 1, "imports": entries, "hidden": hidden}
+        if identities:
+            registry["hidden_ids"] = identities
+        return registry
 
     def _imports(self) -> dict[str, str]:
         return self._registry()["imports"]
 
+    def registered_roots(self) -> frozenset[Path]:
+        """Registered paths are already absolute. Never probe every external drive."""
+        return frozenset(Path(path) for path in self._imports().values())
+
     def _write_registry(self, value):
         self.registry_path.parent.mkdir(parents=True, exist_ok=True)
-        if _is_link(self.registry_path):
-            raise ValueError("Il registro degli esperimenti non può essere un collegamento.")
+        if is_link(self.registry_path):
+            raise ValueError(translation((
+                "Il registro degli esperimenti non può essere un collegamento.", "The experiment registry cannot be a link."
+            ), self.language))
         fd, temporary = tempfile.mkstemp(prefix=".gui-imports-", suffix=".json", dir=self.registry_path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump(value, stream, ensure_ascii=False, indent=2)
+                json.dump(value, stream, ensure_ascii=False, separators=(",", ":"))
                 stream.write("\n")
+            if Path(temporary).stat().st_size > self._REGISTRY_BYTES:
+                raise ValueError(translation((
+                    "Il registro degli esperimenti supera la dimensione consentita. La versione precedente è stata conservata.",
+                    "The experiment registry exceeds the size limit. The previous version has been kept."
+                ), self.language))
             os.replace(temporary, self.registry_path)
         finally:
             Path(temporary).unlink(missing_ok=True)
 
-    def remove_run(self, run_id):
+    def remove_run(self, run_id, *, run_token=None):
         """Hide only the archive entry. The service checks activity first."""
-        self.hide_path(self._run(run_id))
+        path, metadata = self._metadata(run_id)
+        if run_token is not None and run_token != self._selection_token(path, metadata):
+            raise self.archive_changed()
+        self.hide_path(path, metadata)
         return {"removed": True, "run_id": run_id, "outputs_preserved": True}
 
-    def hide_path(self, path: Path):
-        """Record a verified archive or session job path without changing its files."""
+    def _visibility_id(self, path, metadata):
+        identity = metadata.get("run_id")
+        if isinstance(identity, str) and identity:
+            return identity
+        return "legacy-" + self._selection_token(path, metadata)
+
+    def hide_path(self, path: Path, metadata=None):
+        """Bind dismissal to the checked record, even if its path is reused later."""
+        if metadata is None and (path / "run.json").is_file():
+            metadata = self.session_metadata(path)
         with settings_file_lock(self.registry_path):
             value = self._registry()
             value["hidden"] = sorted(set(value["hidden"]) | {str(path)})
+            if metadata is not None:
+                ids = value.setdefault("hidden_ids", {}).setdefault(str(path), [])
+                identity = self._visibility_id(path, metadata)
+                if identity not in ids:
+                    ids.append(identity)
             self._write_registry(value)
 
     def forget_missing_import(self, run_id):
         """Allow dismissal of a registered location after its data was moved."""
-        if not isinstance(run_id, str) or not run_id.startswith("imported-"):
+        if not isinstance(run_id, str) or not run_id.startswith(IMPORTED_RUN_PREFIX):
             return False
         with settings_file_lock(self.registry_path):
             registry = self._registry()
             registered = registry["imports"].get(run_id)
-            if registered is None or (Path(registered) / "run.json").is_file():
+            if registered is None or not _import_metadata_missing(Path(registered)):
                 return False
             del registry["imports"][run_id]
             self._write_registry(registry)
             return True
 
+    def _local_identifier(self, path: Path) -> str:
+        relative = path.relative_to(self.root).as_posix()
+        # The leading ./ keeps even a folder named after an actual registry
+        # token unambiguously local when it is resolved by _run.
+        return "./" + relative if relative.startswith(IMPORTED_RUN_PREFIX) else relative
+
     def identifier_for_path(self, path: Path) -> str:
         if path.is_relative_to(self.root):
-            return path.relative_to(self.root).as_posix()
-        return "imported-" + hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:32]
+            # Explicitly selected runs behind a traversal boundary need a
+            # registry entry too: the regular archive walk cannot find them.
+            parent = self.root
+            for name in path.relative_to(self.root).parts:
+                if name in ARCHIVE_INTERNAL_DIRECTORIES or (parent / "run.json").is_file():
+                    break
+                parent /= name
+            else:
+                return self._local_identifier(path)
+        return IMPORTED_RUN_PREFIX + hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:32]
+
+    def session_metadata(self, path: Path) -> dict:
+        if not path.is_absolute() or is_link(path) or path.resolve() != path:
+            raise ValueError(translation((
+                "Cartella dell’esperimento non valida.", "Invalid experiment folder."
+            ), self.language))
+        scoped_path(path, "run.json", file=True)
+        return read_run_metadata(path)
 
     def session_run_id(self, path: Path) -> str:
-        """Resolve the exact directory recorded by a desktop job, even after an archive change."""
-        if not path.is_absolute() or _is_link(path) or path.resolve() != path:
-            raise ValueError("Cartella dell’esperimento non valida.")
+        return self.session_selection(path)["run_id"]
+
+    def session_selection(self, path: Path, *, expected_uuid=None) -> dict:
+        """Use one snapshot for the job identity, registration and archive token."""
+        metadata = self.session_metadata(path)
+        if expected_uuid is not None and metadata.get("run_id") != expected_uuid:
+            raise self.archive_changed()
+        token = self._selection_token(path, metadata)
         identifier = self.identifier_for_path(path)
-        if path.is_relative_to(self.root):
-            self._run(identifier)
-        else:
-            _scoped(path, "run.json", file=True)
-            read_run_metadata(path)
+        if identifier.startswith(IMPORTED_RUN_PREFIX):
             with settings_file_lock(self.registry_path):
                 registry = self._registry()
                 if registry["imports"].get(identifier) != str(path):
                     registry["imports"][identifier] = str(path)
                     self._write_registry(registry)
-        return identifier
+        return {"run_id": identifier, "run_token": token}
 
     def register_run(self, path: Path | str) -> dict:
         """Register a user-selected run/archive in place; copy no input/output data.
@@ -673,31 +540,49 @@ class ResultsStore:
         Registration grants read access solely to run-owned files discovered here.
         """
         selected = Path(path).expanduser()
-        if _is_link(selected) or not selected.is_dir():
-            raise ValueError("Seleziona una cartella di esperimenti esistente, non un collegamento.")
+        if is_link(selected) or not selected.is_dir():
+            raise ValueError(translation((
+                "Seleziona una cartella di esperimenti esistente, non un collegamento.", "Select an existing experiment folder instead of a link."
+            ), self.language))
         selected = selected.resolve()
         imported = {}
+        identities = {}
+        first_run_token = None
         for directory, directories, files in os.walk(selected, followlinks=False):
             current = Path(directory)
-            directories[:] = [name for name in sorted(directories) if not _is_link(current / name)
-                              and name not in {"output", "work", "inputs", ".git"}]
+            directories[:] = [name for name in sorted(directories) if not is_link(current / name)
+                              and name not in ARCHIVE_INTERNAL_DIRECTORIES]
             if "run.json" not in files:
                 continue
             directories[:] = []
-            _scoped(current, "run.json", file=True)
-            read_run_metadata(current)
+            scoped_path(current, "run.json", file=True)
+            metadata = read_run_metadata(current)
+            if first_run_token is None:
+                first_run_token = self._selection_token(current, metadata)
             imported[self.identifier_for_path(current)] = str(current)
+            identities[str(current)] = self._visibility_id(current, metadata)
         if not imported:
-            raise ValueError("La cartella non contiene esperimenti NewPat con run.json.")
+            raise ValueError(translation((
+                "La cartella non contiene esperimenti NewPat con run.json.", "The folder contains no NewPat experiments with a run.json file."
+            ), self.language))
         # Other application windows may import or dismiss cards sharing this
         # registry. Hold the sidecar lock only for the read/merge/write.
         with settings_file_lock(self.registry_path):
             registry = self._registry()
             registry["imports"].update({key: value for key, value in imported.items()
-                                        if not Path(value).is_relative_to(self.root)})
-            registry["hidden"] = sorted(set(registry["hidden"]) - set(imported.values()))
+                                        if key.startswith(IMPORTED_RUN_PREFIX)})
+            hidden = set(registry["hidden"])
+            hidden_ids = registry.get("hidden_ids", {})
+            for path, identity in identities.items():
+                ids = hidden_ids.get(path, [])
+                if identity in ids:
+                    ids.remove(identity)
+                if not ids:
+                    hidden_ids.pop(path, None)
+                    hidden.discard(path)
+            registry["hidden"] = sorted(hidden)
             self._write_registry(registry)
-        return {"imported": list(imported), "count": len(imported)}
+        return {"imported": list(imported), "count": len(imported), "first_run_token": first_run_token}
 
     @staticmethod
     def _page(offset, limit):
@@ -713,19 +598,36 @@ class ResultsStore:
 
     def _archive_locations(self, registry):
         hidden = set(registry["hidden"])
+
+        def dismissed(identifier, path):
+            if str(path) not in hidden:
+                return False
+            try:
+                run = self._run(identifier, registry["imports"])
+                metadata = read_run_metadata(run)
+                ids = registry.get("hidden_ids", {}).get(str(path))
+                if ids is None:
+                    # A previous path-only dismissal cannot identify a UUID.
+                    return not metadata.get("run_id")
+                return self._visibility_id(run, metadata) in ids
+            except (OSError, ValueError):
+                # Do not bring back missing or inaccessible dismissed imports.
+                return True
+
         imports = {Path(path): identifier for identifier, path in registry["imports"].items()}
         for directory, directories, files in os.walk(self.root, followlinks=False):
             path = Path(directory)
             if "run.json" in files:
                 directories[:] = []
                 imports.pop(path, None)  # An imported directory may now belong to this archive.
-                if str(path) not in hidden and not _is_link(path / "run.json"):
-                    yield path.relative_to(self.root).as_posix(), path, False
+                identifier = self._local_identifier(path)
+                if not is_link(path / "run.json") and not dismissed(identifier, path):
+                    yield identifier, path, False
             else:
                 directories[:] = [name for name in directories
-                                  if name not in {"output", "inputs", "work", ".git"} and not _is_link(path / name)]
+                                  if name not in ARCHIVE_INTERNAL_DIRECTORIES and not is_link(path / name)]
         for path, identifier in imports.items():
-            if str(path) not in hidden:
+            if not dismissed(identifier, path):
                 yield identifier, path, True
 
     def _archive_entry(self, run_id, run):
@@ -735,7 +637,7 @@ class ResultsStore:
             return cached
         metadata = read_run_metadata(run)
         samples = sample_rows(metadata)
-        name = _run_name(_gui_metadata(run), metadata, run_id)
+        name = _run_name(_gui_metadata(run, metadata), metadata, run_id)
         started = metadata.get("started_at")
         started = started if isinstance(started, str) else ""
         searchable = " ".join([name, run_id, started, *(s["original_name"] for s in samples),
@@ -744,7 +646,7 @@ class ResultsStore:
         active = metadata.get("status") in ("running", "preparing")
         entry = _ArchiveEntry(stamp, started, searchable, workflow, active)
         if not workflow and not active:
-            entry.filters = (read_run_status(run, metadata), _marker_types(_standalone_marker(metadata)), None)
+            entry.filters = (read_run_status(run, metadata), marker_types(_standalone_marker(metadata)), None)
         return entry
 
     def _archive_filters(self, run, entry):
@@ -753,7 +655,7 @@ class ResultsStore:
         state_stamp = None
         if entry.is_workflow:
             try:
-                state_stamp = _file_stamp(_scoped(run, "output/workflow/workflow-state.json"))
+                state_stamp = _file_stamp(scoped_path(run, "output/workflow/workflow-state.json"))
             except (OSError, ValueError):
                 state_stamp = None
         if entry.filters is not None and entry.workflow_stamp == state_stamp and not entry.recorded_active:
@@ -762,11 +664,11 @@ class ResultsStore:
         if entry.is_workflow:
             try:
                 steps, _ = _observed_steps(run, metadata)
-                markers = tuple({m for s in steps for m in _marker_types(s["marker"])})
+                markers = tuple({m for s in steps for m in marker_types(s["marker"])})
             except (OSError, ValueError, KeyError, TypeError):
                 markers = ()
         else:
-            markers = _marker_types(_standalone_marker(metadata))
+            markers = marker_types(_standalone_marker(metadata))
         observed = self.status_observer(run, metadata) if self.status_observer else None
         status = observed["status"] if observed else read_run_status(run, metadata)
         filters = (status, markers, observed if entry.recorded_active else None)
@@ -775,23 +677,29 @@ class ResultsStore:
         return filters
 
     def _unreadable_card(self, identifier, path, imported, exc):
-        name = (_translation(("Esperimento importato non disponibile", "Imported experiment unavailable"),
+        name = (translation(("Esperimento importato non disponibile", "Imported experiment unavailable"),
                              self.language) if imported else path.name)
         row = {"id": identifier, "name": name, "status": "unreadable", "workflow": None,
                "started_at": None, "finished_at": None, "version": None, "samples": [],
                "modules": [], "markers": [], "warning": str(exc)}
         if imported:
-            row["can_remove"] = not (path / "run.json").is_file()
+            row["can_remove"] = _import_metadata_missing(path)
         return row
 
     def list_runs(self, query="", status=None, offset=0, limit=100, marker=None, run_id=None) -> dict:
         self._page(offset, limit)
         if not isinstance(query, str) or len(query) > 1000:
-            raise ValueError("Ricerca dell’archivio non valida.")
+            raise ValueError(translation((
+                "Ricerca dell’archivio non valida.", "Invalid archive search."
+            ), self.language))
         if marker not in (None, "DNP", "SNP"):
-            raise ValueError("Marcatore non valido.")
+            raise ValueError(translation((
+                "Marcatore non valido.", "Invalid marker."
+            ), self.language))
         if run_id is not None and (not isinstance(run_id, str) or not run_id):
-            raise ValueError("Identificativo del risultato non valido.")
+            raise ValueError(translation((
+                "Identificativo del risultato non valido.", "Invalid result ID."
+            ), self.language))
         query = query.casefold()
         registry = self._registry()
         found, updated = [], {}
@@ -843,19 +751,24 @@ class ResultsStore:
 
     def _context(self, run_id, *, imports=None, observation=None) -> dict:
         run = self._run(run_id, imports)
-        metadata = read_run_metadata(run)
+        return self._read_context(run, read_run_metadata(run), observation)
+
+    def _read_context(self, run, metadata, observation=None):
         parameters = metadata.get("parameters")
         parameters = parameters if isinstance(parameters, dict) else {}
-        samples = [{"id": s["sample_id"], "label": s["original_name"], "filename": original_basename(s["original_path"]),
+        samples = [{"id": s["sample_id"], "label": public_label(s["original_name"]), "filename": original_basename(s["original_path"]),
                     "path": s["original_path"], "role": s["role"]} for s in sample_rows(metadata)]
         mapping = parameters.get("sample_mapping")
         biological_ids = {item["sample_id"]: item["biological_id"] for item in mapping
                           if isinstance(item, dict) and isinstance(item.get("sample_id"), str)
                           and isinstance(item.get("biological_id"), str) and item["biological_id"]} if isinstance(mapping, list) else {}
+        repeated = Counter(s["label"] for s in samples)
         for sample in samples:
             sample["biological_id"] = biological_ids.get(sample["id"], sample["id"])
-        gui = _gui_metadata(run)
+            if repeated[sample["label"]] > 1:
+                sample["label"] = public_label(sample["id"]) + " · " + sample["label"]
         warnings, steps, documents = [], [], []
+        gui = _gui_metadata(run, metadata, warnings=warnings, language=self.language)
         workflow = metadata.get("workflow")
         if workflow in WORKFLOW_STEPS:
             try:
@@ -869,9 +782,9 @@ class ResultsStore:
                       "status": read_run_status(run, metadata), "sample_id": samples[0]["id"] if len(samples) == 1 else None,
                       "output_prefix": "output/"}]
             try:
-                validation = _scoped(run, "work/scientific-validation.json")
+                validation = scoped_path(run, "work/scientific-validation.json")
                 if validation.is_file():
-                    documents.append((_json(validation), "", steps[0]))
+                    documents.append((read_result_json(validation), "", steps[0]))
             except (OSError, ValueError) as exc:
                 warnings.append({"code": "archive.validation", "message": str(exc)})
         seen_warnings = set()
@@ -942,9 +855,30 @@ class ResultsStore:
                   and isinstance(row.get("path"), str) and row["path"]]
         return reference if isinstance(reference, str) else None, tracks
 
-    def igv_sources(self, run_id):
+    def igv_sources(self, run_id, *, pin_tracks=False):
         context = self._context(run_id)
         fasta, tracks = self._igv_sources(context)
+        if pin_tracks and tracks:
+            metadata = context["metadata"]
+            _, failure = check_receipt(self.receipts, context["run"], metadata)
+            if failure:
+                raise ValidationError(translation((
+                    "Impossibile verificare gli input dell’esperimento. Seleziona i file manualmente in IGV.",
+                    "The experiment inputs cannot be verified. Select the files manually in IGV.",
+                ), self.language))
+            inputs = metadata.get("inputs")
+            evidence = {r["path"]: r for r in inputs if isinstance(r, dict)
+                        and isinstance(r.get("path"), str)} if isinstance(inputs, list) else {}
+            samples = {(s["biological_id"], s["path"]) for s in context["samples"]}
+            for track in tracks:
+                path = track["path"]
+                row = evidence.get(path) if (track["name"], path) in samples else None
+                # Preserve nanosecond stamps and filesystem IDs through the JS
+                # number boundary. An empty binding must never mean a manual file.
+                track["archive_input"] = {
+                    "path": path, "sha256": row.get("sha256"),
+                    "identity": {k: str(row.get(k)) for k in ("size_bytes", "mtime_ns", "ctime_ns", "device", "inode")},
+                } if row else {}
         reference = {"fasta": fasta, "index": ""}
         draft = context["gui"].get("draft")
         recorded = draft.get("reference_genome") if isinstance(draft, dict) else None
@@ -984,148 +918,290 @@ class ResultsStore:
             "external": ("Questo esperimento importato non ha uno stato finale registrato. La sua attività non è verificabile su questo computer.", "This imported experiment has no recorded final status. Its activity cannot be verified on this computer."),
             "external_active": ("Il runtime segnala un’esecuzione ancora attiva, avviata fuori da questa sessione.", "The runtime reports an active run started outside this session."),
         }
-        state["status_note"] = _translation(notes[state["status_reason"]], self.language) if state.get("status_reason") in notes else None
+        state["status_note"] = translation(notes[state["status_reason"]], self.language) if state.get("status_reason") in notes else None
+        if isinstance(md.get("log_error"), str) and md["log_error"]:
+            state["log_error"] = md["log_error"]
         source = md.get("source")
         version = recorded_client_version(source)
         reference, tracks = self._igv_sources(ctx)
         has_igv_inputs = bool(reference and tracks)
-        return {"id": run_id, "name": name, "workflow": md.get("workflow"), **state,
+        return {"id": run_id, "run_token": self._selection_token(ctx["run"], md),
+                "name": name, "workflow": md.get("workflow"), **state,
                 "has_igv_inputs": has_igv_inputs, "started_at": md.get("started_at"),
                 "finished_at": md.get("finished_at"), "version": version,
                 "sample_count": len({s["biological_id"] for s in ctx["samples"]}),
                 "samples": ctx["samples"], "modules": sorted({s["module"] for s in ctx["steps"] if s["module"]}),
-                "markers": sorted({m for s in ctx["steps"] if s["marker"] for m in _marker_types(s["marker"])}),
+                "markers": sorted({m for s in ctx["steps"] if s["marker"] for m in marker_types(s["marker"])}),
                 "warnings": ctx["warnings"]}
 
-    def _artifact_index(self, context):
-        index, families = {}, []
-        step_by_id = {s["id"]: s for s in context["steps"]}
-        samples = {s["id"]: s for s in context["samples"]}
-        parameters = context["parameters"]
-        def actual_sample(sample, role=None):
-            if not isinstance(sample, str):
-                return None
-            if sample in samples:
-                return sample
-            if role:
-                candidate = parameters.get(role + "_prefix", role.title()) + sample
-                if candidate in samples:
-                    return candidate
-            return sample
-        def visit(value, prefix, inherited, depth=0):
-            if depth > 30:
-                return
+    @staticmethod
+    def _check_dnp_bindings(context):
+        sealed = context["metadata"].get("result_receipt") == 1
+        for document, _, standalone in context["documents"]:
+            if standalone:
+                if standalone["module"] == "dnp-call" and standalone["status"] == "succeeded":
+                    verify_dnp_tables(context["parameters"], document.get("artifacts"), None, sealed=sealed)
+            else:
+                for step in document["steps"]:
+                    if step["workflow"] == "dnp-call" and step["status"] == "succeeded":
+                        verify_dnp_tables(context["parameters"], step.get("artifacts"), step["id"], sealed=sealed)
+
+    def _integrity_warnings(self, context, status, *, zip_digests=None):
+        run = context["run"]
+        sealed, failure = check_receipt(self.receipts, run, context["metadata"], verified=zip_digests)
+        if not sealed and zip_digests is not None:
+            return []  # Preserve historical exports without independent receipts.
+        if not failure:
+            try:
+                self._check_dnp_bindings(context)
+            except ValueError:
+                return [{"code": "archive.integrity", "message": translation((
+                    "Le tabelle DNP non corrispondono ai campioni registrati. Controlla l’esperimento originale.",
+                    "DNP tables do not match the recorded samples. Check the original experiment."
+                ), self.language)}]
+        if not sealed:
+            return []
+        if failure == "inputs":
+            message = translation((
+                "Impossibile confermare gli input usati nel calcolo. Referto e riuso dei risultati bloccati. "
+                "Controlla i file originali e ripeti l’analisi.",
+                "The inputs used for this calculation could not be verified. Reports and result reuse are blocked. "
+                "Check the original files and rerun the analysis.",
+            ), self.language)
+            return [{"code": "archive.integrity", "source": "inputs", "message": message}]
+        if failure == "receipt" and status in {"preparing", "running"}:
+            message = translation((
+                "Analisi in corso. Il referto sarà disponibile dopo la verifica finale dei risultati.",
+                "Analysis in progress. Reports become available after the final result verification.",
+            ), self.language)
+            return [{"code": "archive.integrity", "pending": True, "message": message}]
+
+        def error(name, step_id=None):
+            message = translation((
+                f"Integrità non verificata ({name}). Referto bloccato. Riaprire l’originale verificato o rieseguire l’analisi.",
+                f"Integrity verification failed ({name}). Report blocked. Reopen the verified original or rerun the analysis.",
+            ), self.language)
+            return {"code": "archive.integrity", "step_id": step_id, "message": message}
+
+        if failure or not context["documents"]:
+            warning = error(failure or "inventory")
+            if failure == "run.json":
+                # This also prevents rebuilding a draft from altered parameters.
+                warning["source"] = failure
+            return [warning]
+        warnings = []
+        observed = set()
+
+        def verify(value, prefix, step_id):
             if isinstance(value, list):
                 for item in value:
-                    visit(item, prefix, inherited, depth + 1)
-                return
-            if not isinstance(value, dict):
-                return
-            info = dict(inherited)
-            if isinstance(value.get("id"), str) and value["id"] in step_by_id and "workflow" in value:
-                info.update(step_by_id[value["id"]])
-                info["step_id"] = info.pop("id")
-            if isinstance(value.get("sample"), str):
-                info["sample_id"] = actual_sample(value["sample"])
-            for key in ("native_name", "analysis", "cutoff"):
-                if key in value:
-                    info[key] = value[key]
-            family_key = "pair" if "native_pair" in value else "trio" if "native_trio" in value else None
-            if family_key:
-                info.update(family_id=value.get(family_key), native_family=value.get("native_" + family_key))
-                family = {"id": info["family_id"], "native_id": info["native_family"],
-                          "module": info.get("module"), "marker": info.get("marker"), "step_id": info.get("step_id")}
-                for role in ("mother", "father", "child"):
-                    ref = value.get(role)
-                    if isinstance(ref, dict):
-                        family[role] = actual_sample(ref.get("sample"), role)
-                if family not in families:
-                    families.append(family)
-            path = value.get("path")
-            if isinstance(path, str):
-                relative = prefix + path
-                try:
-                    _scoped(context["run"], relative)
-                except ValueError:
-                    pass
-                else:
-                    # Do not use presentation copies to overwrite canonical identity.
-                    if "/presentation/" not in relative:
-                        record = {k: v for k, v in info.items() if k in {"module", "marker", "step_id", "sample_id", "family_id", "native_family", "native_name", "analysis", "cutoff"}}
-                        support = value.get("prenatal_support")
-                        if isinstance(support, dict):
-                            used = support.get("paternal_used_at_median")
-                            if type(used) is int and used >= 0:
-                                record["paternal_used_at_median"] = used
-                        if isinstance(value.get("sha256"), str):
-                            record["recorded_sha256"] = value["sha256"]
-                        index[relative] = {**index.get(relative, {}), **record}
-            for key, item in value.items():
-                if key not in {"source", "request", "command", "script_sha256"}:
-                    visit(item, prefix, info, depth + 1)
+                    verify(item, prefix, step_id)
+            elif isinstance(value, dict):
+                if "workflow" in value and isinstance(value.get("id"), str):
+                    step_id = value["id"]
+                path = value.get("path")
+                if isinstance(path, str) and "sha256" in value:
+                    relative = prefix + path
+                    if relative.startswith("output/") and not PurePosixPath(path).is_absolute():
+                        digest = value["sha256"]
+                        key = (relative, str(digest))
+                        if key not in observed:
+                            observed.add(key)
+                            try:
+                                source = scoped_path(run, relative, file=True)
+                                with source.open("rb") as stream:
+                                    matches = hashlib.file_digest(stream, "sha256").hexdigest() == digest
+                            except (OSError, ValueError):
+                                matches = False
+                            if not matches:
+                                warnings.append(error(relative, step_id))
+                            elif zip_digests is not None:
+                                zip_digests[relative] = digest
+                for item in value.values():
+                    if isinstance(item, (list, dict)):
+                        verify(item, prefix, step_id)
+
         for document, prefix, standalone in context["documents"]:
-            inherited = {} if standalone is None else {"module": standalone["module"], "marker": standalone["marker"], "step_id": standalone["id"]}
-            visit(document, prefix, inherited)
-        return index, families
+            if standalone:
+                verify(document.get("artifacts", {}), prefix, standalone["id"])
+            else:
+                for step in document.get("steps", []):
+                    verify(step.get("artifacts", {}), prefix, step["id"])
+                verify(document.get("snp_summary", []), prefix, None)
+                verify(document.get("presentation", {}), prefix, None)
+        if not observed:
+            warnings.append(error("inventory"))
+        return warnings
 
     def metadata(self, run_id) -> dict:
         """Validated original metadata for rebuilding a plan; never frontend paths."""
         return self._metadata(run_id)[1]
 
-    def get_run(self, run_id) -> dict:
-        context = self._context(run_id)
+    def phase_resources(self, run_id) -> dict:
+        return phase_resource_summary(*self._metadata(run_id))
+
+    def _checked_run(self, run_id, context=None):
+        if context is None:
+            context = self._context(run_id)
         record = self._run_record(run_id, context)
-        _, families = self._artifact_index(context)
-        settings = []
-        for step in context["steps"]:
+        record["integrity_required"] = context["metadata"].get("result_receipt") == 1
+        context["warnings"].extend(self._integrity_warnings(context, record["status"]))
+        return record, context
+
+    def get_run(self, run_id) -> dict:
+        record, context = self._checked_run(run_id)
+        return self._run_details(record, context)
+
+    def open_view(self, run_id, *, run_token=None):
+        """Build one interactive view from a single checked archive inventory."""
+        record, context = self._checked_run(run_id)
+        if run_token is not None and run_token != record["run_token"]:
+            raise self.archive_changed()
+        # A settings warning belongs to the detail record, as in get_run().
+        record["warnings"] = list(record["warnings"])
+        details = self._run_details(record, context)
+        index = index_artifacts(context)
+        files = self._file_descriptors(run_id, context, artifact_index=index)
+        inventory = self._window_files(context["run"], files)
+        overview = self._build_overview(run_id, context, files, index)
+        self.verify_selection(run_id, record["run_token"])
+        return {"run": details, "overview": overview, "files": inventory}
+
+    @contextmanager
+    def reuse_snapshot(self, run_id):
+        """Use one checked inventory during this draft operation, never across requests."""
+        path = self._run(run_id)
+        before = _file_stamp(path / "run.json")
+        metadata = read_run_metadata(path)
+        inventory = ("output/workflow/workflow-state.json" if metadata.get("workflow") in WORKFLOW_STEPS
+                     else "work/scientific-validation.json")
+
+        def sidecars():
             try:
-                path = _scoped(context["run"], step["output_prefix"] + "scientific-settings.json")
+                state = _file_stamp(scoped_path(path, inventory))
+            except (OSError, ValueError):
+                # The context reader handles unavailable outputs. Recalculating
+                # from original inputs can still be valid in that case.
+                state = None
+            return _file_stamp(path / "gui.json"), state
+
+        original = sidecars()
+        record, context = self._checked_run(run_id, self._read_context(path, metadata))
+        for warning in record["warnings"]:
+            if warning.get("code") == "archive.integrity" and warning.get("source") == "run.json":
+                raise ValidationError(warning["message"])
+        # Result display settings, DNP diagnostics and file descriptors are
+        # unrelated to rebuilding a draft. Families are a fallback for old runs.
+        record.update(steps=context["steps"], draft=context["gui"].get("draft"),
+                      recorded_parameters=context["parameters"])
+        yield record, context
+        # Reject a concurrent restore. Stamps supplement the receipt and file
+        # digests, and never authorize reuse on a later request.
+        if (self._run(run_id) != path or self._selection_token(path, metadata) != record["run_token"]
+                or _file_stamp(path / "run.json") != before
+                or sidecars() != original):
+            raise self.archive_changed()
+
+    def report_snapshot(self, run_id):
+        """Resolve the record and report rows from one freshly checked inventory."""
+        record, context = self._checked_run(run_id)
+        return self._run_details(record, context), self._overview(run_id, context)
+
+    def _run_details(self, record, context):
+        # Read applied selections from the engine inventory covered by the local receipt.
+        if record["integrity_required"] and not any(w.get("code") == "archive.integrity" for w in record["warnings"]):
+            reviews = {step["id"]: step["locus_reviews"] for document, _, _ in context["documents"]
+                       for step in document.get("steps", []) if step.get("status") == "succeeded" and step.get("locus_reviews")}
+            if reviews:
+                record["locus_reviews"] = reviews
+        _, families = index_artifacts(context)
+        settings = []
+        dnp_acquisitions = []
+        dnp_worker_reductions = []
+        execution = context["gui"].get("execution", context["metadata"].get("execution_options"))
+        admission = context["metadata"].get("concurrent_execution")
+        if isinstance(admission, dict) and admission:
+            execution = context["metadata"].get("execution_options", execution)
+        requested = admission.get("requested_options", execution) if isinstance(admission, dict) else execution
+        for step in context["steps"]:
+            if step["module"] == "dnp-call":
+                step_id = None if step["output_prefix"] == "output/" else step["id"]
+                decision = read_dnp_access(context["run"], step_id)
+                if decision is not None:
+                    dnp_acquisitions.append(decision)
+                dnp_worker_reductions.extend(_dnp_worker_reductions(context["run"], step_id, requested, decision))
+            try:
+                path = scoped_path(context["run"], step["output_prefix"] + "scientific-settings.json")
                 if path.is_file():
-                    settings.append({"step_id": step["id"], "module": step["module"], "marker": step["marker"], "document": _json(path)})
+                    settings.append({"step_id": step["id"], "module": step["module"], "marker": step["marker"], "document": read_result_json(path)})
             except (OSError, ValueError) as exc:
                 record["warnings"].append({"code": "archive.settings", "message": str(exc)})
-        execution = context["gui"].get("execution", context["metadata"].get("execution_options"))
-        if context["metadata"].get("concurrent_execution"):
-            execution = context["metadata"].get("execution_options", execution)
         record.update(steps=context["steps"], families=families, settings=settings,
+                      dnp_acquisitions=dnp_acquisitions, dnp_worker_reductions=dnp_worker_reductions,
                       draft=context["gui"].get("draft"), execution=execution,
                       configuration_source="gui" if context["gui"].get("draft") else "run",
-                      recorded_parameters=context["parameters"], error=context["metadata"].get("error"))
+                      recorded_parameters=context["parameters"], error=_archived_error(context["metadata"]))
         return record
 
-    def _file_descriptors(self, run_id, context=None, *, artifact_index=None):
+    def _file_descriptors(self, run_id, context=None, *, artifact_index=None, exporting=False):
         context = context or self._context(run_id)
         run = context["run"]
-        index, families = artifact_index if artifact_index is not None else self._artifact_index(context)
+        index, families = artifact_index if artifact_index is not None else index_artifacts(context)
         samples = {s["id"]: s for s in context["samples"]}
+        by_family_id = family_lookup(families, "id")
+        aliases = sample_aliases(index)
         paths = []
-        output = _scoped(run, "output")
+
+        def incomplete(error):
+            raise ValidationError(translation((
+                "Impossibile elencare tutti i risultati. Controlla i permessi di lettura e riprova. Lo ZIP non è stato salvato.",
+                "Could not list all results. Check read permissions and try again. The ZIP was not saved.",
+            ), self.language)) from error
+
+        # Browsing can show the accessible files. Export must not silently
+        # replace an existing ZIP with only that subset.
+        output = scoped_path(run, "output")
         if output.is_dir():
-            for directory, directories, files in os.walk(output, followlinks=False):
+            for directory, directories, files in os.walk(output, followlinks=False,
+                                                          onerror=incomplete if exporting else None):
                 current = Path(directory)
-                directories[:] = sorted(name for name in directories if not _is_link(current / name)
-                                        and name not in {"work", "inputs", "parallel", "__pycache__"})
+                # An interrupted desktop submission can leave only gui.json,
+                # before its run record exists. Neither belongs to this run.
+                if any(name.casefold() in {"run.json", "gui.json"} for name in files):
+                    directories.clear()
+                    continue
+                directories[:] = sorted(name for name in directories if not is_link(current / name)
+                                        and name.casefold() not in PRIVATE_OUTPUT_DIRECTORIES)
                 for name in sorted(files):
                     path = current / name
-                    if _is_link(path) or not stat.S_ISREG(path.stat().st_mode):
+                    if name.casefold().startswith("receipts.sqlite3") or is_link(path):
                         continue
-                    paths.append(path)
+                    if path.is_file():
+                        paths.append(path)
+                    elif exporting and not path.exists():
+                        incomplete(FileNotFoundError(path))
         # Standalone runs keep artifact identities and quality warnings here;
         # retain that evidence when exported results are opened elsewhere.
         # Other work files remain private and are not included in the export.
         for name in ("run.json", "gui.json", "execution.log", "run-report.html", "sample-map.tsv",
                      "work/scientific-validation.json"):
+            if name == "gui.json" and not context["gui"]:
+                continue
             try:
-                path = _scoped(run, name)
+                path = scoped_path(run, name)
                 if path.is_file():
                     paths.append(path)
             except ValueError:
                 continue
+        # All files in a step share a directory. Resolve its owner by path depth
+        # instead of scanning the entire plan for every sample output.
+        step_dirs = {PurePosixPath(step["output_prefix"]): step for step in context["steps"]}
         descriptors = []
         for path in paths:
-            relative = path.relative_to(run).as_posix()
+            local = PurePosixPath(path.relative_to(run))
+            relative = local.as_posix()
             info = dict(index.get(relative, {}))
-            step = next((step for step in context["steps"] if relative.startswith(step["output_prefix"])), None)
+            step = next((step_dirs[parent] for parent in local.parents if parent in step_dirs), None)
             if step:
                 for key in ("module", "marker", "sample_id"):
                     if key not in info and step.get(key) is not None:
@@ -1134,63 +1210,106 @@ class ResultsStore:
             # If no validated artifact mapping exists, retain the native alias.
             # Never infer a biological role from a filename or sample ordering.
             if step and "plots" in path.parts and not info.get("sample_id"):
-                native_alias = path.parent.name
-                mapped = next((v for v in index.values() if v.get("step_id") == step["id"]
-                               and v.get("native_name") == native_alias and v.get("sample_id")), None)
-                if mapped:
-                    info["sample_id"] = mapped["sample_id"]
+                sample_id = aliases.get((step["id"], path.parent.name))
+                if sample_id:
+                    info["sample_id"] = sample_id
             if relative.startswith("output/workflow/snp_summary/"):
-                info.update(module="snp-call", marker="SNP", group_id=PurePosixPath(relative).parts[3])
+                info.update(module="snp-call", marker="SNP", group_id=local.parts[3])
             sample = info.get("sample_id")
-            family = next((f for f in families if f["id"] == info.get("family_id") and f.get("step_id") == info.get("step_id")), None)
+            family_id = info.get("family_id")
+            family = by_family_id.get((info.get("step_id"), family_id)) if isinstance(family_id, str) else None
             display = samples.get(sample, {}).get("label", sample)
-            size = path.stat().st_size
+            try:
+                size = path.stat().st_size
+            except FileNotFoundError as exc:
+                if exporting:
+                    incomplete(exc)
+                continue
             descriptors.append({"id": hashlib.sha256(relative.encode("utf-8")).hexdigest()[:32],
                                 "relative_path": relative, "name": path.name, "kind": _file_kind(path),
                                 "label": _file_label(path.name, self.language), "size_bytes": size,
-                                "canonical": "presentation" not in path.relative_to(run).parts,
-                                "sample_label": display, "family_label": self._family_label(family, samples),
+                                "canonical": "presentation" not in local.parts,
+                                "sample_label": display, "family_label": family_label(family, samples),
                                 **info})
         descriptors.sort(key=lambda f: (not f["canonical"], f.get("module", ""), f.get("marker", ""), f["relative_path"]))
         return descriptors
 
-    @staticmethod
-    def _family_label(family, samples):
-        if not family:
-            return None
-        ids = [family.get(role) for role in ("mother", "father", "child") if family.get(role)]
-        return " / ".join(samples.get(s, {}).get("label", s) for s in ids) or family["id"]
-
     def files(self, run_id) -> list[dict]:
-        return self._file_descriptors(run_id)
+        context = self._context(run_id)
+        return self._window_files(context["run"], self._file_descriptors(run_id, context))
 
-    def caller_count_tables(self, run_id, successful_steps, sample_ids):
+    @staticmethod
+    def _window_files(run, files):
+        # Bind unsigned files to this window's inventory, keeping physical
+        # timestamps and file IDs out of portable scientific summaries.
+        inventory = []
+        for file in files:
+            if file["kind"] == "table" and not file.get("recorded_sha256"):
+                path = scoped_path(run, file["relative_path"], file=True)
+                file = {**file, "table_version": table_version(path.stat())}
+            inventory.append(file)
+        return inventory
+
+    def caller_count_tables(self, run_id, successful_steps, sample_ids, *, context=None):
         """Resolve reusable native counts from one inventory and check recorded hashes."""
         if not successful_steps:
             return
-        context = self._context(run_id)
-        artifacts = self._artifact_index(context)
-
-        def eligible(info, name):
-            marker = info.get("marker")
-            return (marker in {"DNP", "SNP"} and info.get("module") == marker.lower() + "-call"
-                    and info.get("step_id") in successful_steps and info.get("sample_id") in sample_ids
-                    and (name.startswith("full_output_") or name == "SNPcall_output.txt"))
-
-        # A successful step can refer to a table that has since been deleted.
-        # Enforce only the file identities actually recorded in older runs.
-        for relative, info in artifacts[0].items():
-            if eligible(info, PurePosixPath(relative).name):
-                self.require_count_table(_scoped(context["run"], relative))
-        for entry in self._file_descriptors(run_id, context, artifact_index=artifacts):
-            if entry["canonical"] and eligible(entry, entry["name"]):
-                path = _scoped(context["run"], entry["relative_path"], file=True)
-                self.verify_count_table(path, entry.get("recorded_sha256"))
-                yield entry["marker"], entry["sample_id"], path
+        if context is None:
+            context = self._context(run_id)
+        # File browsing also includes unlisted files (for example a backup under
+        # an SNP step). Only the producer's own table inventory assigns a sample.
+        sealed = context["metadata"].get("result_receipt") == 1
+        steps = {step["id"]: step for step in context["steps"] if step["id"] in successful_steps
+                 and step["module"] in ("dnp-call", "snp-call")}
+        invalid = translation((
+            "Le tabelle di calling non sono identificate in modo univoco. Riapri l’esperimento originale verificato.",
+            "The calling tables cannot be uniquely verified. Reopen the original verified experiment.",
+        ), self.language)
+        # Also validate bindings when called independently of a draft.
+        try:
+            self._check_dnp_bindings(context)
+        except ValueError as exc:
+            raise ValidationError(invalid) from exc
+        selected = {}
+        paths = set()
+        for document, prefix, standalone in context["documents"]:
+            for record in ([document] if standalone else document["steps"]):
+                step = steps.get(standalone["id"] if standalone else record["id"])
+                if not step:
+                    continue
+                marker = step["marker"]
+                artifacts = record.get("artifacts", {})
+                tables = artifacts.get(marker.lower() + "-tables", []) if isinstance(artifacts, dict) else None
+                if not isinstance(tables, list) or (sealed and not tables):
+                    raise ValidationError(invalid)
+                for table in tables:
+                    if not isinstance(table, dict) or not isinstance(table.get("sample"), str):
+                        raise ValidationError(invalid)
+                    sample = table["sample"]
+                    if sample not in sample_ids:
+                        continue
+                    key = (step["id"], sample)
+                    digest = table.get("sha256")
+                    if (key in selected or not isinstance(table.get("path"), str)
+                            or (sealed and not digest)):
+                        raise ValidationError(invalid)
+                    relative = prefix + table["path"]
+                    path = scoped_path(context["run"], relative)
+                    expected_name = (path.name.startswith("full_output_") if marker == "DNP"
+                                     else path.name == "SNPcall_output.txt")
+                    if (not expected_name or path in paths or not relative.startswith(step["output_prefix"])
+                            or "presentation" in PurePosixPath(relative).parts):
+                        raise ValidationError(invalid)
+                    self.require_count_table(path)
+                    self.verify_count_table(path, digest)
+                    paths.add(path)
+                    selected[key] = ({"step_id": step["id"], "sample_id": sample, "marker": marker,
+                                      "recorded_sha256": digest}, path)
+        yield from sorted(selected.values(), key=lambda item: (item[0]["marker"], item[1].as_posix()))
 
     def require_count_table(self, path):
         if not path.is_file():
-            raise ValueError(_translation((
+            raise ValueError(translation((
                 f"La tabella dei conteggi {path.name} non è disponibile. Controlla i file dell’esperimento.",
                 f"The recorded count table {path.name} is unavailable. Check the experiment files."
             ), self.language))
@@ -1202,25 +1321,55 @@ class ResultsStore:
             with path.open("rb") as stream:
                 changed = hashlib.file_digest(stream, "sha256").hexdigest() != digest
         if changed:
-            raise ValueError(_translation((
+            raise _TableChanged(translation((
                 f"La tabella dei conteggi {path.name} è cambiata dopo la verifica dell’esperimento.",
                 f"The count table {path.name} has changed since the experiment was verified."
             ), self.language))
 
-    def export_paths(self, run_id) -> list[tuple[Path, str]]:
-        """Validate the in-scope files for one export using a single inventory."""
+    def export_paths(self, run_id, *, digests=None) -> list[tuple[Path, str]]:
+        """Validate one export and optionally retain verified output hashes for ZIP readback."""
         context = self._context(run_id)
-        return [(_scoped(context["run"], item["relative_path"], file=True), item["relative_path"])
-                for item in self._file_descriptors(run_id, context)]
+        expected = {"run.json"}
+        metadata = context["metadata"]
+        if metadata.get("status") == "succeeded":
+            # Use the recorded terminal outcome even when a damaged inventory
+            # makes the observed status unreadable. Partial runs remain recoverable.
+            if digests is None:
+                digests = {}
+            if self._integrity_warnings(context, "succeeded", zip_digests=digests):
+                raise ValidationError(translation((
+                    "Impossibile verificare tutti i risultati. Lo ZIP non è stato salvato. "
+                    "Ripristina l’esperimento con la sua ricevuta o salva i file leggibili singolarmente.",
+                    "Could not verify all results. The ZIP was not saved. "
+                    "Restore the experiment with its receipt or save readable files individually.",
+                ), self.language))
+            if metadata.get("result_receipt") == 1:
+                expected.add("output/workflow/workflow-state.json" if metadata["workflow"] in WORKFLOW_STEPS
+                             else "work/scientific-validation.json")
+        index = index_artifacts(context, expected_outputs=expected)
+        files = self._file_descriptors(run_id, context, artifact_index=index, exporting=True)
+        if expected.difference(item["relative_path"] for item in files):
+            raise ValidationError(translation((
+                "Alcuni risultati registrati non sono disponibili. Ripristinali prima di esportare lo ZIP "
+                "oppure salva singolarmente i file accessibili.",
+                "Some recorded results are unavailable. Restore them before exporting the ZIP "
+                "or save the accessible files individually.",
+            ), self.language))
+        return [(scoped_path(context["run"], item["relative_path"], file=True), item["relative_path"])
+                for item in files]
 
     def _file(self, run_id, file_id):
         if not isinstance(file_id, str) or not re.fullmatch(r"[a-f0-9]{32}", file_id):
-            raise ValueError("Identificativo del file non valido.")
+            raise ValueError(translation((
+                "Identificativo del file non valido.", "Invalid file ID."
+            ), self.language))
         run = self._run(run_id)
         descriptor = next((item for item in self._file_descriptors(run_id) if item["id"] == file_id), None)
         if descriptor is None:
-            raise ValueError("Il file non appartiene ai risultati dell’esperimento.")
-        return _scoped(run, descriptor["relative_path"], file=True), descriptor
+            raise ValueError(translation((
+                "Il file non appartiene ai risultati dell’esperimento.", "The file does not belong to this experiment."
+            ), self.language))
+        return scoped_path(run, descriptor["relative_path"], file=True), descriptor
 
     def file_path(self, run_id, file_id) -> Path:
         return self._file(run_id, file_id)[0]
@@ -1228,41 +1377,82 @@ class ResultsStore:
     def file_info(self, run_id, file_id) -> dict:
         return self._file(run_id, file_id)[1]
 
-    def table(self, run_id, file_id, offset=0, limit=100, query="", filters=None) -> dict:
+    def report_table(self, run_id, descriptor, *, limit, require_digest, curve=False):
+        """Read the file and digest selected for this report, including on an early preview."""
+        digest = descriptor.get("recorded_sha256")
+        if require_digest and not digest:
+            raise ValidationError(translation((
+                f"Manca l’impronta verificata per {descriptor['name']}. Riapri i risultati.",
+                f"The verified digest for {descriptor['name']} is missing. Reopen the results."), self.language))
+        unavailable = translation((f"Il file verificato {descriptor['name']} non è disponibile. Riapri i risultati.",
+                                    f"The verified file {descriptor['name']} is unavailable. Reopen the results."), self.language)
+        try:
+            path = scoped_path(self._run(run_id), descriptor["relative_path"], file=True)
+        except (OSError, ValueError) as exc:
+            if require_digest:
+                raise ValidationError(unavailable) from exc
+            raise
+        try:
+            if curve:
+                return self._curve(path, descriptor, digest=digest)
+            return self._table_page(run_id, path, descriptor, 0, limit, "", {}, verify=True)
+        except (_TableChanged, OSError) as exc:
+            if require_digest:
+                raise ValidationError(str(exc) if isinstance(exc, _TableChanged) else unavailable) from exc
+            raise
+
+    def table(self, run_id, file_id, offset=0, limit=100, query="", filters=None, *,
+              expected_version=None, diagnostic=False) -> dict:
         self._page(offset, limit)
-        path, descriptor = self._file(run_id, file_id)
+        descriptor = None
+        try:
+            path, descriptor = self._file(run_id, file_id)
+            if diagnostic is True:
+                # Originals remain readable for diagnosis, detached from
+                # analytical summaries and visibly marked by the viewer.
+                descriptor = {**descriptor, "diagnostic": True}
+            elif expected_version is not None and expected_version != (
+                    descriptor.get("recorded_sha256") or table_version(path.stat())):
+                raise _TableChanged("Table version changed")
+            return self._table_page(run_id, path, descriptor, offset, limit, query, filters,
+                                    expected_version=expected_version)
+        except (OSError, ValueError) as exc:
+            if expected_version is None or diagnostic is True:
+                raise
+            if isinstance(exc, (_TableChanged, OSError)) or descriptor is None:
+                raise DesktopMessageError("table_changed", translation((
+                    "La tabella è cambiata. Riapri l’esperimento per verificare i risultati.",
+                    "The table has changed. Reopen the experiment to verify the results.",
+                ), self.language)) from exc
+            raise
+
+    def _table_page(self, run_id, path, descriptor, offset, limit, query, filters, *, verify=False,
+                    expected_version=None):
         if descriptor["kind"] != "table":
-            raise ValueError("Il risultato selezionato non è una tabella.")
+            raise ValueError(translation((
+                "Il risultato selezionato non è una tabella.", "The selected result is not a table."
+            ), self.language))
         if not isinstance(query, str) or len(query) > 1000 or not isinstance(filters or {}, dict):
-            raise ValueError("Filtri della tabella non validi.")
-        filters = filters or {}
-        columns = _columns(path)
-        if any(k not in columns or not isinstance(v, (str, list)) or isinstance(v, list) and
-               (len(v) > 100 or any(not isinstance(x, str) for x in v)) for k, v in filters.items()):
-            raise ValueError("Filtro su una colonna non disponibile.")
-        snapshot = _signature(path)
-        total = matched = 0
-        result = []
-        row_numbers = []
-        needle = query.casefold()
-        for row in _rows(path):
-            total += 1
-            if needle and not any(needle in value.casefold() for value in row.values()):
-                continue
-            if any(row[key] not in value if isinstance(value, list) else row[key] != value for key, value in filters.items()):
-                continue
-            if offset <= matched < offset + limit:
-                result.append(row)
-                row_numbers.append(total - 1)
-            matched += 1
-        if snapshot != _signature(path):
-            raise ValueError("Il risultato è cambiato durante la lettura. Aggiorna la pagina.")
+            raise ValueError(translation((
+                "Filtri della tabella non validi.", "Invalid table filters."
+            ), self.language))
+        mismatch = translation((f"La tabella {path.name} è cambiata dopo la verifica dell’esperimento.",
+                                 f"The table {path.name} has changed since the experiment was verified."), self.language)
+        changed = translation(("Il risultato è cambiato durante la lettura. Aggiorna la pagina.",
+                                "The result changed while reading. Refresh the page."), self.language)
+        columns, result, row_numbers, total, matched = read_table_page(
+            path, offset, limit, query, filters or {}, indexes=self._table_indexes, verify=verify,
+            recorded_digest=None if descriptor.get("diagnostic") else descriptor.get("recorded_sha256"),
+            mismatch=mismatch, changed=changed, expected_version=expected_version)
         context = self._context(run_id)
-        sample_labels = {s["id"]: s["label"] for s in context["samples"]}
-        artifact_index, _ = self._artifact_index(context)
+        # A biological ID can itself be another sample's native alias.
+        # Always resolve against the original mapping, independent of artifact order.
+        labels_by_id = {s["id"]: s["label"] for s in context["samples"]}
+        sample_labels = labels_by_id.copy()
+        artifact_index, _ = index_artifacts(context)
         for item in artifact_index.values():
             if item.get("step_id") == descriptor.get("step_id") and item.get("native_name") and item.get("sample_id"):
-                sample_labels[item["native_name"]] = sample_labels.get(item["sample_id"], item["sample_id"])
+                sample_labels[item["native_name"]] = labels_by_id.get(item["sample_id"], item["sample_id"])
         if descriptor.get("sample_id"):
             # SNP standalone summaries always name their one internal column sample_0001.
             sample_labels["sample_0001"] = descriptor.get("sample_label") or descriptor["sample_id"]
@@ -1277,109 +1467,77 @@ class ResultsStore:
         page. Larger curves remain available through the table and original PDF.
         """
         path, descriptor = self._file(run_id, file_id)
-        module = descriptor.get("module")
-        if (descriptor["kind"] != "table" or not descriptor["canonical"] or
-                module not in {"cpi", "cpin"} or
-                not _CPI_CURVE_NAME.search(descriptor["name"])):
-            raise ValueError(_translation(("Il risultato selezionato non è una curva CPI prenatale o postnatale.",
-                                           "The selected result is not a prenatal or postnatal CPI curve."), self.language))
-        too_large = _translation((
+        return self._curve(path, descriptor, digest=descriptor.get("recorded_sha256"))
+
+    def _curve(self, path, descriptor, *, digest=None):
+        if not is_prenatal_curve(descriptor):
+            raise ValueError(translation(("Il risultato selezionato non è una curva CPI prenatale.",
+                                           "The selected result is not a prenatal CPI curve."), self.language))
+        too_large = translation((
             "La curva supera il limite del grafico interattivo. Consulta la tabella completa o il PDF originale.",
             "The curve exceeds the interactive chart limit. Open the full table or original PDF."), self.language)
         snapshot = _signature(path)
         if snapshot[0] > _MAX_CURVE_BYTES:
+            if digest is not None:
+                self.verify_count_table(path, digest)
             raise ValueError(too_large)
-        columns = _columns(path)
-        x_key, y_key, through_key = (("Iteration", "log_CPI", None) if module == "cpi" else
-                                     ("Min_child_reads", "Log10_CPI", "Through_min_child_reads"))
-        if not {x_key, y_key, *([through_key] if through_key else [])}.issubset(columns):
-            raise ValueError(_translation(("La tabella non contiene le colonne richieste dalla curva.",
-                                           "The table does not contain the required curve columns."), self.language))
-        rows, size = [], sum(len(column.encode("utf-8")) for column in columns)
-        for row in _rows(path):
-            size += sum(len(value.encode("utf-8")) for value in row.values())
-            if len(rows) >= _MAX_CURVE_ROWS or size > _MAX_CURVE_BYTES:
-                raise ValueError(too_large)
-            rows.append(row)
+        x_key, y_key = "Iteration", "log_CPI"
+        message = translation((f"La curva {path.name} è cambiata dopo la verifica dell’esperimento.",
+                                f"The curve {path.name} has changed since the experiment was verified."), self.language)
+        rows = []
+        with open_table(path, digest=digest, mismatch=message) as (columns, records):
+            if not {x_key, y_key}.issubset(columns):
+                raise ValueError(translation(("La tabella non contiene le colonne richieste dalla curva.",
+                                               "The table does not contain the required curve columns."), self.language))
+            size = sum(len(column.encode("utf-8")) for column in columns)
+            for fields in records:
+                size += sum(len(value.encode("utf-8")) for value in fields)
+                if len(rows) >= _MAX_CURVE_ROWS or size > _MAX_CURVE_BYTES:
+                    raise ValueError(too_large)
+                rows.append(dict(zip(columns, fields)))
         if snapshot != _signature(path):
-            raise ValueError(_translation(("La curva è cambiata durante la lettura. Aggiorna la pagina.",
-                                           "The curve changed while reading. Refresh the page."), self.language))
+            raise _TableChanged(translation(("La curva è cambiata durante la lettura. Aggiorna la pagina.",
+                                              "The curve changed while reading. Refresh the page."), self.language))
+        if digest is None and "median_fetal_reads" in descriptor:
+            # Unverified legacy metadata cannot bind a read threshold to these rows.
+            descriptor = {k: v for k, v in descriptor.items() if k != "median_fetal_reads"}
         return {"file": descriptor,
                 "columns": [column_description(key, language=self.language, headers=columns) for key in columns],
                 "rows": rows, "row_numbers": list(range(len(rows))), "total": len(rows), "matched": len(rows),
                 "offset": 0, "limit": _MAX_CURVE_ROWS, "has_more": False,
-                "curve": {"x_key": x_key, "y_key": y_key, "through_key": through_key,
-                          "interval_endpoints": "inclusive" if through_key else None}}
+                "curve": {"x_key": x_key, "y_key": y_key, "through_key": None, "interval_endpoints": None}}
 
-    def _metric(self, key, value, *, headers=()):
-        result = column_description(key, language=self.language, headers=headers)
-        result["value"] = None if value is None or value in MISSING else value
-        result["raw_value"] = value
-        result["available"] = result["value"] is not None
-        return result
-
-    def _summary_metric(self, key, row):
-        # The original cell remains available in the detail table even when
-        # an imported or incomplete archive contains an inconsistent estimate.
-        value = row.get(key)
-        metric = self._metric(key, value, headers=row)
-        if not metric["available"]:
-            return metric
-        if key == "Fetal_sex":
-            if value not in metric["values"]:
-                metric.update(value=None, available=False)
-            return metric
-        try:
-            numeric = Decimal(value)
-            valid = numeric.is_finite()
-            if key in {"Ratio_A", "Ratio_B", "Ratio_C"}:
-                valid = (numeric.is_finite() or value == "Inf") and numeric >= 0
-            elif key in {"N_A_sites", "N_X_sites", "N_Y_sites_used", "informative_sites", "N_sites_mother", "N_sites_father", "N_sites",
-                       "N_sites_HET_child", "N_sites_HOM_child", "paternal_used_at_median",
-                        "Matching_sites", "Mismatching_sites", "No_obligatory_allele_sites"}:
-                valid = _read_count(value) is not None
-            elif key in {"mean_contamination", "sd_contamination"}:
-                count = _read_count(row.get("informative_sites"))
-                minimum_sites = 2 if key == "sd_contamination" else 1
-                valid = valid and 0 <= numeric <= 1 and count is not None and count >= minimum_sites
-            elif key in {"CPI", "Log10_CPI", "CPI_medianFF", "Median_fetal_fraction_percent"}:
-                support = {"CPI": ("N_sites",), "Log10_CPI": ("N_sites",),
-                           "CPI_medianFF": _prenatal_support_fields(row),
-                           "Median_fetal_fraction_percent": ("N_sites_mother",)}[key]
-                # Some older summaries omit the count columns. A present entry
-                # must record positive support before we highlight its estimate.
-                valid = valid and all(_read_count(row[field]) for field in support if field in row)
-                if key in {"CPI", "Median_fetal_fraction_percent"}:
-                    valid = valid and numeric >= 0
-        except (ValueError, TypeError, InvalidOperation):
-            valid = False
-        if not valid:
-            metric.update(value=None, available=False)
-        return metric
-
-    def _calling_stats(self, path):
+    def _calling_stats(self, path, digest=None):
         signature = _signature(path)
-        key = (str(path), signature)
+        key = (str(path), signature, digest)
         with self._lock:
-            if key in self._stats_cache:
-                return dict(self._stats_cache[key])
+            cached = self._stats_cache.get(key)
+        if cached is not None:
+            if digest is not None:
+                self.verify_count_table(path, digest)
+            return dict(cached)
         count = reads = missing_counts = 0
         counts = Counter()
-        recognized = "GT" in _columns(path)
-        for row in _rows(path):
-            count += 1
-            genotype = row.get("GT")
-            if genotype in {"0/0", "0/1", "1/1"}:
-                counts[genotype] += 1
-            elif genotype in MISSING:
-                counts["unassigned"] += 1
-            else:
-                recognized = False
-            n = _read_count(row.get("total_count"))
-            if n is not None:
-                reads += n
-            else:
-                missing_counts += 1
+        message = f"{path.name}: " + translation(("La tabella dei genotipi è cambiata dopo la verifica dell’esperimento.",
+                                                   "The genotype table has changed since the experiment was verified."), self.language)
+        with open_table(path, digest=digest, mismatch=message, indexes=self._table_indexes) as (columns, records):
+            recognized = "GT" in columns
+            genotype_column = columns.index("GT") if recognized else None
+            depth_column = columns.index("total_count") if "total_count" in columns else None
+            for fields in records:
+                count += 1
+                genotype = fields[genotype_column] if genotype_column is not None else None
+                if genotype in {"0/0", "0/1", "1/1"}:
+                    counts[genotype] += 1
+                elif genotype in MISSING:
+                    counts["unassigned"] += 1
+                else:
+                    recognized = False
+                n = read_count(fields[depth_column]) if depth_column is not None else None
+                if n is not None:
+                    reads += n
+                else:
+                    missing_counts += 1
         if signature != _signature(path):
             raise ValueError("La tabella dei genotipi è cambiata durante la lettura.")
         result = {"site_count": count, "assigned": count - counts["unassigned"] if recognized else None,
@@ -1398,137 +1556,14 @@ class ResultsStore:
             raise ValueError("Analisi dei risultati non riconosciuta.")
         if marker is not None and marker not in {"DNP", "SNP"}:
             raise ValueError("Marcatore dei risultati non riconosciuto.")
-        context = self._context(run_id)
-        files = self._file_descriptors(run_id, context)
-        _, families = self._artifact_index(context)
-        samples = {s["id"]: s for s in context["samples"]}
-        groups = {}
-        step_status = {step["id"]: step["status"] for step in context["steps"]}
-        for step in context["steps"]:
-            key = step["module"], step["marker"]
-            if key[0] not in MODULE_LABELS or module and module != key[0] or marker and marker not in _marker_types(key[1]):
-                continue
-            group = groups.setdefault(key, {"module": key[0], "label": _translation(MODULE_LABELS[key[0]], self.language),
-                                           "marker": key[1], "status": step["status"], "steps": [], "entries": [], "warnings": [], "files": []})
-            group["steps"].append(step)
-            if step["status"] != "succeeded":
-                group["status"] = step["status"]
-        for key, group in groups.items():
-            relevant = [f for f in files if (f.get("module"), f.get("marker")) == key and f["canonical"]]
-            group["files"] = relevant
-            if key[0] in {"dnp-call", "snp-call"}:
-                for f in relevant:
-                    if not (f["name"].startswith("full_output_") or f["name"] == "SNPcall_output.txt"):
-                        continue
-                    try:
-                        stats = self._calling_stats(_scoped(context["run"], f["relative_path"], file=True))
-                        metrics = [self._metric(k, None if stats[k] is None else str(stats[k]))
-                                   for k in ("site_count", "assigned", "unassigned", "read_observations")]
-                        genotype_counts = stats["genotype_counts"]
-                        distribution = [self._metric(k, str(genotype_counts.get(gt, 0)) if genotype_counts is not None else None)
-                                        for k, gt in (("hom_ref", "0/0"), ("heterozygous", "0/1"), ("hom_alt", "1/1"))]
-                        group["entries"].append({"sample_id": f.get("sample_id"), "sample_label": f.get("sample_label"),
-                            "label": f.get("sample_label") or f["name"], "file_id": f["id"], **stats, "metrics": metrics,
-                            "summary": {"kind": "genotypes", "step_status": step_status.get(f.get("step_id")),
-                                        "metrics": [*metrics[:3], *distribution]},
-                            "plot_file_ids": [p["id"] for p in relevant if p["kind"] == "pdf" and
-                                              (p.get("sample_id") == f.get("sample_id") or not p.get("sample_id"))]})
-                    except (OSError, ValueError) as exc:
-                        group["warnings"].append(str(exc))
-                group["matrix_file_ids"] = [f["id"] for f in relevant if f["name"] in {"output_AllGenotypes.txt", "SNPcall_AllGenotypes.txt", "merged_genotypes.tsv"}]
-                continue
-            name = {"fetal-sex": "Fetal_sex_summary.txt", "contamination": "contamination_summary.txt", "cpi": "Summary_FetalFraction_CPI.csv", "cpin": "Summary_Postnatal_CPI.txt"}[key[0]]
-            prefixes = {step["id"]: step["output_prefix"] for step in group["steps"]}
-            guides = {f["step_id"]: _cpi_guides(context["run"], f, key[0]) for f in relevant
-                      if key[0] in {"cpi", "cpin"} and f.get("step_id") in prefixes and step_status[f["step_id"]] == "succeeded"
-                      and f["relative_path"] == prefixes[f["step_id"]] + "scientific-settings.json"}
-            for summary in (f for f in relevant if f.get("step_id") in prefixes
-                            and f["relative_path"] == prefixes[f["step_id"]] + name):
-                try:
-                    path = _scoped(context["run"], summary["relative_path"], file=True)
-                    if key[0] == "fetal-sex" and summary.get("recorded_sha256"):
-                        self.verify_count_table(path, summary["recorded_sha256"])
-                    count = 0
-                    for count, row in enumerate(_rows(path), 1):
-                        if count > _MAX_SUMMARY:
-                            group["warnings"].append("Riepilogo limitato a 10000 righe; tutte le righe restano consultabili nella tabella originale.")
-                            break
-                        entry = {"file_id": summary["id"], "row": row, "row_number": count - 1, "metrics": [],
-                                 "step_id": summary.get("step_id"), "curve_file_ids": [], "plot_file_ids": []}
-                        if key[0] == "fetal-sex":
-                            assignment = context["parameters"].get("fetal_sex")
-                            subject = assignment.get("sample_id") if isinstance(assignment, dict) else None
-                            subject = subject if isinstance(subject, str) and subject else row.get("Sample")
-                            entry.update(sample_id=subject, sample_label=subject, label=subject)
-                            entry["site_tables"] = {f["name"]: f["id"] for f in relevant
-                                if f.get("step_id") == summary["step_id"] and f["relative_path"] == prefixes[summary["step_id"]] + f["name"]
-                                and f["name"] in {"Autosomal_informative_sites.txt", "X_informative_sites.txt", "Y_sites.txt"}}
-                            metric_keys = ["Fetal_sex", "Ratio_A", "Ratio_B", "Ratio_C",
-                                           "N_A_sites", "N_X_sites", "N_Y_sites_used", "MFF_A", "MFF_X", "MFF_Y"]
-                        elif key[0] == "contamination":
-                            table = next((f for f in relevant if f.get("step_id") == summary.get("step_id") and
-                                          f.get("native_name") == row.get("individuo") and f["name"].startswith("contamination_") and f["name"] != name), None)
-                            sample_id = table.get("sample_id") if table else row.get("individuo")
-                            entry.update(sample_id=sample_id, sample_label=samples.get(sample_id, {}).get("label", sample_id),
-                                         label=samples.get(sample_id, {}).get("label", sample_id), site_file_id=table["id"] if table else None)
-                            metric_keys = ["mean_contamination", "sd_contamination", "informative_sites"]
-                        else:
-                            native = row.get("Pair" if key[0] == "cpi" else "Trio")
-                            family = next((f for f in families if f["native_id"] == native and f["step_id"] == summary.get("step_id")), None)
-                            family_id = family["id"] if family else native
-                            analysis = row.get("Analysis")
-                            entry.update(family_id=family_id, family_label=self._family_label(family, samples),
-                                         label=self._family_label(family, samples) or family_id, analysis=analysis,
-                                         native_family=native, cutoff=row.get("Cutoff"))
-                            related = [f for f in relevant if f.get("step_id") == summary.get("step_id") and f.get("family_id") == family_id]
-                            entry["curve_file_ids"] = [f["id"] for f in related if f["kind"] == "table" and
-                                                        _CPI_CURVE_NAME.search(f["name"]) and
-                                                        (not analysis or f.get("analysis") == analysis) and
-                                                        (key[0] != "cpi" or f.get("cutoff") == row.get("Cutoff"))]
-                            entry["plot_file_ids"] = [f["id"] for f in related if f["kind"] == "pdf" and
-                                                       (not analysis or f.get("analysis") == analysis)]
-                            sites = [f for f in related if f["name"].endswith(("_sites.tsv", "_sites.txt")) and
-                                     (key[0] != "cpi" or f["name"].endswith("_HOM_child_sites.txt") and
-                                      f.get("cutoff") == row.get("Cutoff"))]
-                            entry["site_file_id"] = sites[0]["id"] if len(sites) == 1 else None
-                            if key[0] == "cpi":
-                                counts = [f["paternal_used_at_median"] for f in related
-                                          if f["id"] in entry["curve_file_ids"] and "paternal_used_at_median" in f]
-                                if "Include_homozygous_child" in row:
-                                    het = _read_count(row.get("N_sites_HET_child"))
-                                    hom = _read_count(row.get("N_sites_HOM_child"))
-                                    if het is not None and hom is not None and row.get("CPI_medianFF") not in MISSING:
-                                        row["paternal_used_at_median"] = str(het + hom)
-                                elif len(counts) == 1:
-                                    row["paternal_used_at_median"] = str(counts[0])
-                            metric_keys = (["Median_fetal_fraction_percent", "CPI_medianFF", "N_sites_mother", "N_sites_father"]
-                                           if key[0] == "cpi" else ["CPI", "Log10_CPI", "N_sites", "Matching_sites", "Mismatching_sites"])
-                        if key[0] == "cpin" and "No_obligatory_allele_sites" in row:
-                            metric_keys.append("No_obligatory_allele_sites")
-                        if "paternal_used_at_median" in row and key[0] == "cpi":
-                            metric_keys.append("paternal_used_at_median")
-                        if count == 1:
-                            group.setdefault("summary_columns", {}).update(
-                                (k, column_description(k, language=self.language, headers=row)) for k in row)
-                        entry["metrics"] = [self._metric(k, row.get(k), headers=row) for k in metric_keys]
-                        summary_keys = (("CPI_medianFF", *metric_keys[2:], "Median_fetal_fraction_percent")
-                                        if key[0] == "cpi" else metric_keys)
-                        entry["summary"] = {
-                            "kind": {"fetal-sex": "fetal_sex", "cpi": "prenatal_cpi", "cpin": "postnatal_cpi", "contamination": "contamination"}[key[0]],
-                            "step_status": step_status.get(summary.get("step_id")),
-                            "metrics": [self._summary_metric(field, row) for field in summary_keys],
-                        }
-                        if key[0] == "cpi" or key[0] == "cpin" and "Mismatch_probability" in row:
-                            entry["summary"]["guide_band"] = _reported_cpi_band(
-                                row, guides.get(summary.get("step_id")), key[1], key[0])
-                        group["entries"].append(entry)
-                    group["summary_truncated"] = group.get("summary_truncated", False) or count > _MAX_SUMMARY
-                except (OSError, ValueError) as exc:
-                    group["warnings"].append(str(exc))
-        return {"run_id": run_id, "modules": list(groups.values()), "warnings": context["warnings"],
-                "not_run": [m for m in MODULE_LABELS if m not in {s["module"] for s in context["steps"]}],
-                "interpretation": {k: _translation(text, self.language) for k, text in {
-                    "missing": ("NA indica un valore non disponibile; non equivale a zero.", "NA indicates an unavailable value; it is not zero."),
-                    "read_observations": ("Somma delle osservazioni dei siti, non conteggio di letture uniche.", "Sum of observations across sites, not a count of unique reads."),
-                    "curve_intervals": ("Gli estremi degli intervalli della curva del CPI postnatale sono inclusi.", "Postnatal CPI curve interval endpoints are inclusive."),
-                    "technical_status": ("Il completamento dell’esecuzione non è una validazione clinica.", "Successful execution is not clinical validation.")}.items()}}
+        _, context = self._checked_run(run_id)
+        return self._overview(run_id, context, module, marker)
+
+    def _overview(self, run_id, context, module=None, marker=None):
+        artifact_index = index_artifacts(context)
+        files = self._file_descriptors(run_id, context, artifact_index=artifact_index)
+        return self._build_overview(run_id, context, files, artifact_index, module, marker)
+
+    def _build_overview(self, run_id, context, files, artifact_index, module=None, marker=None):
+        return build_overview(run_id, context, files, artifact_index, module, marker,
+                              language=self.language, max_rows=_MAX_SUMMARY, calling_stats=self._calling_stats)

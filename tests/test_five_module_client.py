@@ -1,5 +1,5 @@
 """Client contracts and guided flows for all five scientific modules."""
-from contextlib import nullcontext, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from itertools import combinations
 import io
 import json
@@ -60,7 +60,7 @@ class FiveModuleClientTests(unittest.TestCase):
 
     def file(self, name, text):
         path = self.root / name
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
     def test_direct_cpi_rejects_cross_pair_role_conflicts_before_creating_a_run(self):
@@ -96,6 +96,47 @@ class FiveModuleClientTests(unittest.TestCase):
     def plan(self, run):
         return json.loads((run / "work" / "engine-plan.json").read_text())
 
+    def test_explicit_invalid_alleles_stop_direct_and_guided_contamination_before_launch(self):
+        form = AnalysisForm("1", Mock(), self.layout, 0.001)
+        form.values.update(source="tables", marker="both", analyses="1")
+        checks = {field.key: field.check for field in form.fields()}
+        for marker, tables, panel, bad_row in (
+                ("snp", self.snp_tables, self.snp_panel, "chr1\t3\tT\tt"),
+                ("snp", self.snp_tables, self.snp_panel, "chr1\t3\tT\tA,G"),
+                ("dnp", self.dnp_tables, self.dnp_panel, "chr1\t3\t4\tTA\tta"),
+                ("dnp", self.dnp_tables, self.dnp_panel, "chr1\t3\t4\tTA\tC")):
+            path = tables[-1][1]
+            with self.subTest(row=bad_row):
+                path.write_bytes(tables[0][1].read_bytes() + (bad_row + "\t0\t0\t0\t0\n").encode())
+                original = path.read_bytes()
+                for launch in (lambda: self.workflows.contamination(inputs=[path], panel=panel),
+                               lambda: checks[marker + "_tables"](path),
+                               lambda: self.workflows.analyze(**self.arguments("tables", ["contamination"]))):
+                    with self.assertRaisesRegex(ValidationError, rf"{path.name}: riga 3, .*ALT"):
+                        launch()
+                self.assertEqual(path.read_bytes(), original)
+                path.write_bytes(tables[0][1].read_bytes())
+        self.assertFalse(self.runner.records or self.runner.calls or self.layout.runs_dir.exists())
+
+    def test_only_callers_feeding_cpi_families_require_autosomal_markers(self):
+        for marker, sex_row in (("dnp", "chrX\t2\t3\tAC\tGT"), ("snp", "Y\t2\tA\tT")):
+            panel = getattr(self, marker + "_panel")
+            panel.write_text(panel.read_text() + sex_row + "\n")
+            for module in ("cpi", "cpin"):
+                with self.subTest(marker=marker, module=module), self.assertRaisesRegex(
+                        ValidationError, rf"{panel.name}: riga .*{sex_row.split()[0]}:2.*autosomes"):
+                    self.workflows.analyze(**self.arguments(marker, [module]))
+            self.workflows.analyze(**self.arguments(marker, []), run_name=marker + "-calling-only")
+
+    def test_optional_cpi_panels_reject_sex_chromosomes_on_imported_count_tables(self):
+        for marker, row in (("snp", "chrX:2\tC\tA\n"), ("dnp", "Y\t2\t3\tCG\tAT\n")):
+            panel = self.file(marker + "-cutoff.tsv", row)
+            for module, option in (("cpi", {marker + "_cpi_cutoffs": [("one", panel)]}),
+                                   ("cpin", {marker + "_cpin_panel": panel})):
+                with self.subTest(marker=marker, module=module), self.assertRaisesRegex(
+                        ValidationError, rf"{panel.name}: riga 1.*autosomes"):
+                    self.workflows.analyze(**self.arguments("tables", [module]), **option)
+
     def test_all_consumer_subsets_for_each_caller_and_imported_tables(self):
         for caller in ("dnp", "snp", "both", "tables"):
             for size in (1, 2, 3):
@@ -111,9 +152,44 @@ class FiveModuleClientTests(unittest.TestCase):
                             marker = step["parameters"]["marker_type"]
                             self.assertTrue(step["id"].startswith(marker.lower() + "_"))
                             self.assertEqual(step["parameters"]["scientific_settings"], normalize_settings(step["workflow"]))
+                            if step["workflow"] == "contamination":
+                                expected = (["Mother", "Father", "Child"] if "cpin" in subset else
+                                            ["Father"] if "cpi" in subset else ["Plasma", "Mother", "Father", "Child"])
+                                prefix = marker.lower() + "_" if caller == "tables" else ""
+                                self.assertEqual([ref["sample"] for ref in step["inputs"]["samples"]],
+                                                 [prefix + subject for subject in expected])
                         self.assertEqual(self.runner.records[-1][1]["bundled_workflow"], "workflow-plan-all")
                         self.assertTrue(all(item["read_only"] for item in self.runner.records[-1][1]["mounts"].mappings))
                         self.assertEqual(len(self.runner.calls), len(self.runner.records))
+
+    def test_mixed_callers_keep_branch_specific_family_producers_and_mount_order(self):
+        args = self.arguments("both")
+        pileup = self.file("child.pileup", "chr1\t2\tC\t1\t.\tI\tread1\n")
+        args.update(samples=self.bams[:3], pileups=[("Child", pileup)],
+                    dnp_analyses=["cpi"], snp_analyses=["contamination", "cpin"])
+        plan = self.plan(self.workflows.analyze(**args))
+        steps = {step["id"]: step for step in plan["steps"]}
+        self.assertEqual(list(steps), ["dnp", "dnp_cpi", "snp_0001", "snp_0002", "snp_0003",
+                                       "snp_0004", "snp_contamination", "snp_cpin"])
+        pair, = steps["dnp_cpi"]["inputs"]["pairs"]
+        trio, = steps["snp_cpin"]["inputs"]["trios"]
+        self.assertEqual(pair["father"], {"step": "dnp", "output": "dnp-tables", "sample": "Father"})
+        self.assertEqual(trio["father"], {"step": "snp_0003", "output": "snp-tables", "sample": "Father"})
+        self.assertEqual(steps["snp_contamination"]["inputs"]["samples"],
+                         [trio[role] for role in ("mother", "father", "child")])
+        self.assertEqual(steps["snp_0004"]["parameters"]["mode"], "pileup")
+        self.assertIsNone(steps["snp_0004"]["inputs"]["reference"])
+        self.assertNotIn("panel_region", steps["snp_0001"]["parameters"])
+        for name in ("dnp", "snp_0002", "snp_0003", "snp_0004"):
+            self.assertEqual(steps[name]["parameters"]["panel_region"], "autosomes")
+        record = self.runner.records[-1][1]
+        mounts = record["mounts"].mappings
+        samples = {s["id"]: s["path"] for s in plan["samples"]}
+        self.assertEqual([m["container_path"] for m in mounts[:4]],
+                         [samples[s] for s in ("Plasma", "Mother", "Father", "Child")])
+        self.assertTrue(all(m["read_only"] for m in mounts))
+        self.assertEqual([m["sample_id"] for m in record["parameters"]["sample_mapping"]],
+                         ["Plasma", "Mother", "Father", "Child"])
 
     def test_asymmetric_branches_execute_only_the_selected_analyses(self):
         cases = ((["cpi"], ["contamination"]), (["cpin"], ["cpi"]))
@@ -286,6 +362,16 @@ class FiveModuleClientTests(unittest.TestCase):
         self.assertEqual(dnp["inputs"]["samples"], ["Plasma", "Mother", "Father", "Child"])
         for number, sample_id in enumerate(dnp["inputs"]["samples"], 1):
             self.assertEqual(Path(samples[sample_id]["path"]).name, f"sample_{number:04d}.bam")
+        # A panel changed after plan creation is checked by the engine before any calling.
+        with Path(dnp["inputs"]["panel"]).open("a") as out:
+            out.write("chrX\t2\t3\tCG\tAT\n")
+        scripts = {name: script for name in ("dnp-call", "snp-call", "cpi", "cpin", "contamination")}
+        with self.assertRaisesRegex(ValidationError, "chrX:2-3.*autosomes"):
+            _preflight(local_plan, runtime / "new-analysis", scripts)
+        # Original archive plans predate the explicit scope and keep their input contract.
+        for step in local_plan["steps"]:
+            step["parameters"].pop("panel_region", None)
+        _preflight(local_plan, runtime / "new-analysis", scripts)
 
     def test_scientific_overrides_arrive_in_every_matching_step_and_run_metadata(self):
         self.workflows.scientific_settings = {"snp-call": {"min_base_quality": 17}, "cpin": {"min_coverage": 8}}
@@ -365,6 +451,43 @@ class FiveModuleClientTests(unittest.TestCase):
         call = workflows.return_value.analyze.call_args.kwargs
         self.assertEqual(call["pairs"], [["P", "M", "F"]])
         self.assertEqual(call["trios"], [["T", "M", "F", "C"]])
+
+    def test_cli_analyze_preserves_named_cpi_panels_in_each_branch(self):
+        argv = ["workflow", "analyze", "--caller", "tables", "--analyses", "cpi",
+                "--pair", "Family", "Mother", "Father", "--run-name", "panels"]
+        for marker in ("dnp", "snp"):
+            for name, path in getattr(self, marker + "_tables")[1:3]:
+                argv.extend([f"--{marker}-table", name, str(path)])
+            argv.extend([f"--{marker}-popfreq", str(getattr(self, marker + "_freq"))])
+            for index, label in enumerate(("Full panel", "First"), 1):
+                position = "chr1\t2" + ("\t3" if marker == "dnp" else "")
+                panel = self.file(f"{marker} panel,part={index}.tsv", position + "\n")
+                argv.extend([f"--{marker}-cpi-cutoff", label, str(panel)])
+        with patch("newpat.cli.ProjectLayout.discover", return_value=self.layout), \
+                patch("newpat.cli.DockerComposeRunner", return_value=self.runner), redirect_stdout(io.StringIO()):
+            self.assertEqual(main(argv), 0)
+        steps = self.plan(self.layout.runs_dir / "panels")["steps"]
+        self.assertEqual([step["id"] for step in steps], ["dnp_cpi", "snp_cpi"])
+        sources = {item["container_path"]: Path(item["host_path"])
+                   for item in self.runner.records[-1][1]["mounts"].mappings}
+        for marker, step in zip(("dnp", "snp"), steps, strict=True):
+            self.assertEqual(step["parameters"]["cutoff_mode"], "named")
+            self.assertEqual([(panel["label"], sources[panel["path"]]) for panel in step["inputs"]["cutoffs"]],
+                             [(label, self.root.resolve() / f"{marker} panel,part={index}.tsv")
+                              for index, label in enumerate(("Full panel", "First"), 1)])
+
+    def test_cli_missing_cpi_panel_reports_input_error_before_starting_a_run(self):
+        argv = ["workflow", "analyze", "--caller", "tables", "--analyses", "cpi",
+                "--pair", "Family", "Mother", "Father", "--snp-popfreq", str(self.snp_freq),
+                "--snp-cpi-cutoff", "Missing", str(self.root / "missing panel.tsv")]
+        for name, path in self.snp_tables[1:3]:
+            argv.extend(["--snp-table", name, str(path)])
+        errors = io.StringIO()
+        with patch("newpat.cli.ProjectLayout.discover", return_value=self.layout), \
+                patch("newpat.cli.DockerComposeRunner", return_value=self.runner), redirect_stderr(errors):
+            self.assertEqual(main(argv), 2)
+        self.assertIn("missing panel.tsv", errors.getvalue())
+        self.assertFalse(self.layout.runs_dir.exists() or self.runner.calls or self.runner.records)
 
     def test_invalid_scientific_overrides_fail_before_runtime(self):
         for override in ("cpin.unknown=2", "cpi.err_const_snp=0", "snp-call.min_base_quality=true"):

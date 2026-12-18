@@ -20,8 +20,9 @@ def main() -> int:
         sys.stdout = sys.stderr = stream
         print(f"\nNewPat desktop launch: {datetime.now().isoformat(timespec='seconds')}")
         from newpat.cli import main as cli_main
+        from newpat.update_handoff import HANDOFF_EXIT_CODE
         code = cli_main(["gui"])
-        if code:
+        if code not in (0, HANDOFF_EXIT_CODE):
             from newpat.desktop.windows_host import notify
             notify("NewPat · avvio non riuscito", f"NewPat non si è avviato correttamente.\nRegistro di avvio: {log_path}")
         return code

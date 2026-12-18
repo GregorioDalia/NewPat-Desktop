@@ -1,4 +1,4 @@
-"""Run the three short acceptance cases against an installed NewPat 0.9.100."""
+"""Run three short acceptance cases against the Apple Silicon candidate in the field kit."""
 from __future__ import annotations
 
 import argparse
@@ -268,10 +268,21 @@ def run_suite(project, output, expected_commit=None):
         manifest = read(project / ".distribution/macos-manifest.json")
         report.update(version=manifest["version"], commit=manifest["source_commit"])
         require(sys.platform == "darwin" and platform.machine() == manifest.get("architecture") == "arm64"
-                and manifest.get("scientific_platform") == "linux/arm64" and manifest["version"] == "0.9.100",
-                "Questa mini-suite richiede NewPat 0.9.100 per Mac Apple Silicon.")
+                and manifest.get("scientific_platform") == "linux/arm64",
+                "Questa mini-suite richiede NewPat per Mac Apple Silicon.")
         if expected_commit:
-            require(expected_commit.read_text().strip() == report["commit"], "La build installata differisce dal kit.")
+            commit = expected_commit.read_text().strip()
+            require(re.fullmatch(r"[a-f0-9]{40}", commit) and commit == report["commit"],
+                    "La build installata differisce dal kit.")
+        checksum_file = expected_commit.with_name("SHA256SUMS") if expected_commit else None
+        if checksum_file and checksum_file.is_file():
+            checksums = checksum_file.read_text().splitlines()
+            package = f"NewPat-{report['version']}-macos-arm64.pkg"
+            require(len(checksums) == 1 and re.fullmatch(r"[a-f0-9]{64} [ *]" + re.escape(package), checksums[0]),
+                    "La versione installata differisce dal pacchetto incluso nel kit.")
+        else:
+            require(report["version"] == "0.9.100",
+                    "Per questa versione servono source-commit e SHA256SUMS del kit completo.")
         sys.path[:0] = [str(project / "src"), str(project / "scripts/acceptance")]
         from installed_suite import verify_run
 

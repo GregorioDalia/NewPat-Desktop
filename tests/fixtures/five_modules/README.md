@@ -45,7 +45,7 @@ Five of the nine loci contribute to the single trio result at default settings.
 | 500 | Heterozygous mother and child, PI = 1/(0.6 + 0.4) = 1 |
 | 600 | Paternal mismatch, PI = ε/0.4 |
 
-The remaining loci have opposite mother/child homozygotes, no coverage, excessive Other reads or an unassigned paternal genotype. The product of the five contributions defines the expected scalar. ε is 0.001 for SNP and 0.0000892303778101497 for DNP. The summary must count two matches, two mismatches and one site with no obligatory allele.
+The remaining loci have opposite mother/child homozygotes, no coverage, excessive Other reads or an unassigned paternal genotype. The product of the five contributions defines the expected scalar. ε is 0.001 for SNP and 0.00008923 for DNP. The summary must count two matches, two mismatches and one site with no obligatory allele.
 
 With minimum coverage 10, site 600 drops out. Minimum coverage 101 excludes all nine loci and gives NA. Disabling the hom–het combination retains sites 300 and 500.
 

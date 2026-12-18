@@ -92,15 +92,13 @@
       cell(row.label, {color: muted}), cell(row.value),
     ])}};
   }
-  function resultSection(model, lang, short) {
+  function resultSection(model, lang, short, explanation) {
     // Very long native decimal strings belong in the detailed table. Never abbreviate a number.
     const headline = plain(model.headline) || lang.unavailable;
-    const explanation = plain(model.explanation);
     return {stack: [
       section(lang.result),
       cell(short && headline.length > 130 ? lang.more : headline, {fontSize: 18, bold: true}),
-      cell(short && explanation.length > 370 ? lang.more : explanation,
-        {fontSize: 11, lineHeight: 1.17, margin: [0, 4, 0, 1]}),
+      cell(explanation, {fontSize: 11, lineHeight: 1.17, margin: [0, 4, 0, 1]}),
     ]};
   }
 
@@ -124,12 +122,20 @@
       return (v / scale - min / scale) / (max / scale - min / scale);
     }};
   }
-  function tick(number, language) {
+  function tick(number, language, digits = 5) {
     if (number === 0) return '0';
     const size = Math.abs(number);
     return new Intl.NumberFormat(language, {
-      maximumSignificantDigits: 5, notation: size && (size < 0.001 || size >= 1000000) ? 'scientific' : 'standard',
+      maximumSignificantDigits: digits, notation: size && (size < 0.001 || size >= 1000000) ? 'scientific' : 'standard',
     }).format(number);
+  }
+  function axisLabels({min, max}, language) {
+    if (min === max) return [tick(min, language)];
+    // Up to 17 significant digits distinguish adjacent finite binary64 values.
+    for (let digits = 5; ; digits++) {
+      const labels = [tick(min, language, digits), tick(max, language, digits)];
+      if (labels[0] !== labels[1] || digits === 17) return labels;
+    }
   }
   function figure(parts, caption, keepTogether = true) {
     if (caption) parts.push(cell(caption, {fontSize: 9.5, color: muted, margin: [0, 4, 0, 0]}));
@@ -151,24 +157,33 @@
       })}});
       return figure(out, chart.caption, points.length <= 12);
     }
-    if (chart.kind !== 'line') return null;
-    const width = 391, height = 102, x = axis(points.map(p => p.x)), y = axis(points.map(p => p.y));
+    if (chart.kind !== 'line' && chart.kind !== 'scatter') return null;
+    const x = axis(points.map(p => p.x)), y = axis(points.map(p => p.y));
+    const [xmin, xmax] = axisLabels(x, language), [ymin, ymax] = axisLabels(y, language);
+    const yLabels = y.min === y.max ? ['', ymin, ''] : [ymax, '', ymin];
+    const labelWidth = Math.max(60, ...yLabels.map(label => label.length * 5 + 6));
+    const width = Math.min(391, 490 - labelWidth), height = 102;
     const xy = points.map(p => ({x: 1 + width * x.position(p.x), y: 2 + height * (1 - y.position(p.y))}));
     const shapes = [2, 2 + height / 2, 2 + height].map(at => ({
       type: 'line', x1: 0, y1: at, x2: width + 2, y2: at, lineWidth: 0.5, lineColor: line,
     }));
-    // Points and their positions are the observations reported for the selected curve.
-    shapes.push({type: 'polyline', points: xy, lineWidth: 1.7, lineColor: ink});
-    for (const p of xy) shapes.push({type: 'ellipse', x: p.x, y: p.y, r1: 1.6, r2: 1.6, color: ink});
-    const yLabels = y.min === y.max ? ['', tick(y.min, language), ''] :
-      [tick(y.max, language), '', tick(y.min, language)];
+    // Never draw a continuous segment across omitted thresholds.
+    if (chart.kind === 'line' && xy.length > 1) {
+      shapes.push({type: 'polyline', points: xy, lineWidth: 1.7, lineColor: ink});
+    }
+    const radius = chart.kind === 'scatter' ? 1.1 : 1.6;
+    for (const p of xy) shapes.push({type: 'ellipse', x: p.x, y: p.y, r1: radius, r2: radius, color: ink});
+    const median = xy[points.findIndex(p => p.x === chart.median_x)];
+    if (median) {
+      shapes.push({type: 'ellipse', x: median.x, y: median.y, r1: 4.5, r2: 4.5, lineWidth: 1.5, lineColor: accent});
+    }
     out.push(
       {text: plain(chart.y_label), fontSize: 9.5, color: muted, margin: [0, 0, 0, 5]},
-      {columns: [{width: 60, stack: yLabels.map((label, i) => ({text: label || ' ', fontSize: 8.5,
+      {columns: [{width: labelWidth, stack: yLabels.map((label, i) => ({text: label || ' ', fontSize: 8.5,
         margin: [0, 0, 4, i < yLabels.length - 1 ? height / 2 - 10 : 0], alignment: 'right'}))},
         {width: width + 2, stack: [{canvas: shapes}, x.min === x.max ?
-          {text: tick(x.min, language), alignment: 'center', fontSize: 8.5} :
-          {columns: [{text: tick(x.min, language)}, {text: tick(x.max, language), alignment: 'right'}], fontSize: 8.5},
+          {text: xmin, alignment: 'center', fontSize: 8.5} :
+          {columns: [{text: xmin}, {text: xmax, alignment: 'right'}], fontSize: 8.5},
         {text: plain(chart.x_label), alignment: 'center', fontSize: 9.5, color: muted, margin: [0, 3, 0, 0]}]}]},
     );
     return figure(out, chart.caption);
@@ -202,12 +217,14 @@
       [l.run, model.run_name, 55], [l.date, recordedDate(model.date, model.language), 44],
     ].filter(row => plain(row[1])).map(([label, value, limit]) => ({label, value: identity(value, limit)}));
     const subject = identity(model.subject, 72);
+    const fullExplanation = plain(model.explanation);
+    const explanation = short && fullExplanation.length > 370 ? l.more : fullExplanation;
     const content = [
       {text: title, fontSize: 11, bold: true, color: accent, margin: [0, 0, 0, 4]},
       {text: plain(model.module), fontSize: 24, bold: true, color: ink},
       cell([plain(model.marker), subject].filter(Boolean).join('  ·  '),
         {fontSize: 11, color: muted, margin: [0, 4, 0, 0]}),
-      resultSection(model, l, short),
+      resultSection(model, l, short, explanation),
     ];
     if (short && model.facts.length) {
       const facts = model.facts.map(row => ({
@@ -237,13 +254,15 @@
         if (choices.length) content.push(cell(choices.join('   /   '), {color: muted, margin: [0, 2, 0, 0]}));
       }
     }
-    if (model.notes.length) {
+    // A verification warning can explain the result, sometimes followed by the run status.
+    // Keep the warning when a long explanation is omitted from the summary.
+    const notes = [...new Set(model.notes.map(plain))].filter(note =>
+      note && note !== explanation && !(note.endsWith('.') && explanation.startsWith(note + ' ')));
+    if (notes.length) {
       if (!short) content.push(section(l.notes));
-      for (const note of model.notes) content.push({text: plain(note), fontSize: short ? 9 : 10,
+      for (const note of notes) content.push({text: note, fontSize: short ? 9 : 10,
         color: muted, margin: [0, short ? 5 : 3, 0, 0]});
     }
-    if (short && model.case_id) content.push(cell(l.caseId + '  ' + plain(model.case_id).slice(0, 12),
-      {fontSize: 9, color: muted, margin: [0, 12, 0, 0]}));
     return content;
   }
 
@@ -260,27 +279,29 @@
     if (combined && (!Array.isArray(summaries) || summaries.length !== results.length ||
         summaries.some((item, i) => item.run_id !== bundle.run_id || item.language !== bundle.language ||
           item.case_id !== results[i].case_id))) throw new Error(l.unavailable);
-    const content = [];
-    // Each selected result uses its standalone layout. Append a summary and/or its detailed section in order.
-    for (const [i, result] of results.entries()) {
+    // A pdfmake section owns every page of one case, including continuations
+    // of long tables. The summary and details share the same reference.
+    const content = results.map((result, i) => {
+      const section = [];
       if (short || combined) {
-        const section = {id: 'newpat-summary-' + i, stack: caseContent(summaries[i], true, l.summary, l)};
-        if (content.length) section.pageBreak = 'before';
-        content.push(section);
+        section.push({id: 'newpat-summary-' + i, stack: caseContent(summaries[i], true, l.summary, l)});
       }
       if (!short) {
         const details = caseContent(result, false, l.detailed, l);
-        if (content.length) details[0].pageBreak = 'before';
-        content.push(...details);
+        if (combined) details[0].pageBreak = 'before';
+        section.push(...details);
       }
-    }
+      const reference = result.case_id ? l.caseId + '  ' + plain(result.case_id).slice(0, 12) : '';
+      return {section, header: () => ({margin: [47, 26, 47, 0], stack: [
+        {columns: [{svg: logo, width: 99},
+          {width: '*', text: reference, alignment: 'center', fontSize: 9, color: muted},
+          {width: 125, text: l.research, alignment: 'right', fontSize: 10, color: muted}]},
+        {canvas: [{type: 'line', x1: 0, y1: 9, x2: 501, y2: 9, lineWidth: 0.65, lineColor: line}]},
+      ]})};
+    });
     return {
       info: {title, author: 'NewPat', subject: plain(model.module || model.run_name)}, language: model.language,
       pageSize: 'A4', pageMargins: [47, 76, 47, 54], defaultStyle: {font: 'Roboto', fontSize: 10.5, color: ink},
-      header: () => ({margin: [47, 26, 47, 0], stack: [
-        {columns: [{svg: logo, width: 99}, {width: '*', text: l.research, alignment: 'right', fontSize: 10, color: muted}]},
-        {canvas: [{type: 'line', x1: 0, y1: 9, x2: 501, y2: 9, lineWidth: 0.65, lineColor: line}]},
-      ]}),
       footer: (page, pages) => {
         if (short && pages !== results.length) throw new Error(l.overflow);
         const version = plain(model.version);

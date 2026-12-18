@@ -32,6 +32,8 @@ newpat wizard
 
 Help and version work without Docker. A `--dry-run` prepares the run description without testing runtime availability. `doctor --runtime` checks engine contracts. `self-test` checks the distributed examples. See the [user guide](USER_GUIDE.md) for inputs and workflows.
 
+For a review build, [check the installed commit](DISTRIBUTION.md#identify-an-installed-build) and open **Environment and help → Open demo** as the regular user. Verify the [expected counts](GUI.md#try-the-shared-example) and reopen the saved results. Check that the account can read the tables and logs without administrator privileges.
+
 | Item | Default location |
 | --- | --- |
 | Application and scientific archive | `/opt/newpat-desktop` |

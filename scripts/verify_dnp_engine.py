@@ -37,19 +37,34 @@ def keyed_rows(path: Path) -> dict[tuple[str, str, str], dict[str, str]]:
     return keyed
 
 
-def expected_rows(sample: str) -> dict[tuple[str, str, str], dict[str, str]]:
+def autosomal_dnp_fixture(identifier: str, generated: Path, *, run_container) -> Path:
+    """Copy the unchanged read recipe onto chr1 for workflows requiring an autosomal panel."""
+    from acceptance.installed_workflows import cpi_fixture_text
+
+    inputs = generated / "work"
+    (inputs / "bams").mkdir(parents=True)
+    for name in ("reference.fa", "DNP_list.txt", "expected.tsv", "reads_A.sam", "reads_B.sam"):
+        (inputs / name).write_text(cpi_fixture_text(FIXTURE / name), encoding="utf-8")
+    for number, sample in enumerate(("A", "B"), 1):
+        run_container(identifier, ["samtools", "view", "-b", "-o", f"/results/work/bams/sample_{number:04d}.bam",
+                                   f"/results/work/reads_{sample}.sam"], results=generated)
+    run_container(identifier, ["samtools", "faidx", "/results/work/reference.fa"], results=generated)
+    return inputs
+
+
+def expected_rows(sample: str, fixture: Path = FIXTURE) -> dict[tuple[str, str, str], dict[str, str]]:
     return {(row["chr"], row["pos1"], row["pos2"]): row
-            for row in table(FIXTURE / "expected.tsv") if row["sample"] == sample}
+            for row in table(fixture / "expected.tsv") if row["sample"] == sample}
 
 
-def check_dnp_outputs(run_dir: Path, samples: tuple[str, ...]) -> None:
+def check_dnp_outputs(run_dir: Path, samples: tuple[str, ...], *, fixture: Path = FIXTURE) -> None:
     output = run_dir / "output"
     sample_ids = [f"sample_{number:04d}" for number in range(1, len(samples) + 1)]
     expected_files = {f"full_output_{sample_id}.txt" for sample_id in sample_ids}
     if {path.name for path in (output / "individual_outputs").iterdir()} != expected_files:
         raise ValueError(f"Unexpected DNP sample output names in {run_dir}.")
     summary = keyed_rows(output / "summary/output_AllGenotypes.txt")
-    expected_keys = set(expected_rows(samples[0]))
+    expected_keys = set(expected_rows(samples[0], fixture))
     if set(summary) != expected_keys:
         raise ValueError(f"Unexpected DNP summary loci in {run_dir}.")
     summary_fields = ["chr", "pos1", "pos2", "REF", "ALT", *[f"GT_{sid}" for sid in sample_ids]]
@@ -60,7 +75,7 @@ def check_dnp_outputs(run_dir: Path, samples: tuple[str, ...]) -> None:
     if len(samples) > 1:
         pdfs.add("summary/DNPs_covered_UpSet_plot.pdf")
     for sample_id, source_sample in zip(sample_ids, samples):
-        expected = expected_rows(source_sample)
+        expected = expected_rows(source_sample, fixture)
         actual = keyed_rows(output / "individual_outputs" / f"full_output_{sample_id}.txt")
         if set(actual) != set(expected):
             raise ValueError(f"Unexpected loci for {sample_id} in {run_dir}.")
@@ -106,7 +121,7 @@ def check_dnp_outputs(run_dir: Path, samples: tuple[str, ...]) -> None:
         raise ValueError("DNPcall did not remove its native temporary pileup/BED after success.")
 
 
-def compare_dnp_tables(first: Path, second: Path) -> None:
+def compare_dnp_tables(first: Path, second: Path, *, renamed_contig: tuple[str, str] | None = None) -> None:
     """Compare all scientific fields, including GL, but not PDF metadata/times."""
     first_tables = {path.relative_to(first / "output"): path
                     for path in (first / "output").rglob("*.txt")
@@ -117,7 +132,14 @@ def compare_dnp_tables(first: Path, second: Path) -> None:
     if set(first_tables) != set(second_tables):
         raise ValueError("DNPcall table names differ between execution modes.")
     for name, path in first_tables.items():
-        if keyed_rows(path) != keyed_rows(second_tables[name]):
+        expected = keyed_rows(path)
+        if renamed_contig:
+            old, new = renamed_contig
+            if any(key[0] != old for key in expected):
+                raise ValueError(f"Unexpected reference contig in baseline {path}.")
+            expected = {(new, pos1, pos2): {**row, "chr": new}
+                        for (_, pos1, pos2), row in expected.items()}
+        if expected != keyed_rows(second_tables[name]):
             raise ValueError(f"DNPcall output differs between execution modes: {name}.")
 
 
@@ -216,7 +238,7 @@ def check_uncovered_dnp_locus(identifier: str, root: Path, inputs: Path, *, run_
             "mother": {"step": "dnp", "output": "dnp-tables", "sample": "maternal"},
             "father": {"step": "dnp", "output": "dnp-tables", "sample": "paternal"}}],
             "popfreq": "/inputs/population.tsv", "cutoffs": []},
-            "parameters": {"cutoff_mode": "all", "err_const": 0.0000892303778101497}},
+            "parameters": {"cutoff_mode": "all", "err_const": 0.00008923}},
     ]}
     results = root / "DNP zero coverage results"
     write_request(results, plan)

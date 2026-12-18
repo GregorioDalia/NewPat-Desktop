@@ -53,10 +53,10 @@ if(length(grep("out",args)) != 0) {
   error0 = c(error0,"out")
 }
 if(length(error0)>0) {
-  cat("\n\t # ERROR: These required arguments could not be found:\n")
-  cat(paste0("\t\t"),paste0(error0,collapse = ", "))
-  cat("\n")
-  quit()
+  cat("Missing required arguments:",
+      paste(error0, collapse = ", "),
+      "\n", file = stderr())
+  quit(save = "no", status = 2L)
 }
 
 dir.create(output, showWarnings = FALSE)
@@ -91,9 +91,27 @@ source(Sys.getenv("NEWPAT_PLOTS_HELPER", unset = "/opt/newpat/lib/newpat_scienti
 
 
 r_bamlist<-read.table(bamlist,header=F,col.names = "samples")
-r_DNPlist <- read.table(DNPlist, header=FALSE, col.names=c("chr","pos1","pos2","REF","ALT"),
-                        colClasses=c("character","integer","integer","character","character"),
-                        na.strings=NULL, quote="", comment.char="")
+panel_names <- c("chr","pos1","pos2","REF","ALT")
+r_DNPlist <- read.table(DNPlist, header=FALSE, colClasses="character",
+                       na.strings=NULL, quote="", comment.char="")
+if (ncol(r_DNPlist) != length(panel_names)) stop("DNP list requires chr, pos1, pos2, REF, ALT")
+header <- tolower(unlist(r_DNPlist[1L,], use.names=FALSE))
+if (setequal(header, tolower(panel_names))) {
+  r_DNPlist <- r_DNPlist[-1L, match(tolower(panel_names), header), drop=FALSE]
+}
+names(r_DNPlist) <- panel_names
+if (!nrow(r_DNPlist) || any(!grepl("^[0-9]+$", c(r_DNPlist$pos1, r_DNPlist$pos2))))
+  stop("Invalid DNP coordinates")
+r_DNPlist$pos1 <- as.integer(r_DNPlist$pos1)
+r_DNPlist$pos2 <- as.integer(r_DNPlist$pos2)
+r_DNPlist$REF <- toupper(r_DNPlist$REF)
+r_DNPlist$ALT <- toupper(r_DNPlist$ALT)
+if (anyNA(r_DNPlist) || any(r_DNPlist$pos1 < 2 | r_DNPlist$pos2 != as.double(r_DNPlist$pos1) + 1) ||
+    any(!grepl("^[ACGT]{2}$", c(r_DNPlist$REF, r_DNPlist$ALT))) || any(r_DNPlist$REF == r_DNPlist$ALT))
+  stop("DNP list requires adjacent coordinates and distinct two-base REF/ALT alleles")
+reference_contigs <- read.table(paste0(reference, ".fai"), sep="\t", header=FALSE, quote="",
+                               comment.char="", na.strings=NULL, colClasses=c("character", rep("NULL",4L)))[[1L]]
+r_DNPlist <- newpat_panel_sites(r_DNPlist, c("pos1", "pos2"), c("REF", "ALT"), reference_contigs)
 
 update_peak()
 
@@ -153,12 +171,12 @@ if (!nzchar(dnp_scratch)) {
 }
 dir.create(dnp_scratch, recursive = TRUE, showWarnings = FALSE)
 dnp_scratch <- normalizePath(dnp_scratch, mustWork = TRUE)
-pileup_path <- file.path(dnp_scratch, "mpileup.txt")
+pileup_path <- file.path(dnp_scratch, if (nrow(r_bamlist) > 1L) "pileups" else "mpileup.txt")
 pileup_helper <- Sys.getenv("NEWPAT_DNP_PILEUP_HELPER", unset = "/opt/newpat/lib/newpat_scientific/dnp_pileup.py")
 # samtools finishes before R starts its block workers. Give the helper the acquisition
 # budget so independent pools cannot overbook the same container.
-# The helper checks indices and dictionaries, then caps concurrent samtools
-# processes by the number of target chromosomes.
+# Independent samples share this pool. A single sample may instead use
+# chromosome tasks when the acquisition policy admits regional processing.
 acquisition_budget <- newpat_dnp_acquisition_budget(r_DNPlist$chr, nrow(r_bamlist), newpat_cfg, reference)
 acquisition_budget_path <- file.path("work", "dnp-acquisition-budget.json")
 dir.create(dirname(acquisition_budget_path), recursive = TRUE, showWarnings = FALSE)
@@ -170,51 +188,62 @@ acquisition_status <- system2("python3", c(shQuote(pileup_helper),
   "--bamlist", shQuote(bamlist), "--bed", "bedfile_for_mpileup.bed",
   "--reference", shQuote(reference), "--output", shQuote(pileup_path),
   "--scratch-dir", shQuote(dnp_scratch), "--metadata", "work/dnp-pileup.json",
-  "--budget", shQuote(acquisition_budget_path)))
+  "--budget", shQuote(acquisition_budget_path), if (nrow(r_bamlist) > 1L) "--per-sample"))
 if (acquisition_status != 0L) stop("DNP pileup acquisition failed")
 acquisition_seconds <- unname(proc.time()[["elapsed"]] - acquisition_started)
-if (identical(Sys.getenv("NEWPAT_DNP_KEEP_PILEUP"), "1")) {
-  if (!file.copy(pileup_path, "mpileup.txt", overwrite = FALSE)) stop("Cannot retain test pileup")
-}
-
-# read sample list, remove path and ".bam" extension in the name
+# Derive the same stable sample ID for BAM and CRAM input.
 read_samplelist <- function(bamlist_file) {
   list0<-scan(bamlist_file,character(),quiet=T)
-  list <- gsub("(.*/\\s*(.*$))", "\\2", list0)
-  samplelist<-gsub(".bam", "", list)
+  list <- basename(list0)
+  samplelist<-sub("\\.(bam|cram)$", "", list, ignore.case=TRUE)
   return(samplelist)
 }
 samplelist <- read_samplelist(bamlist)
 
+separate_pileups <- length(samplelist) > 1L
+pileup_paths <- if (separate_pileups) file.path(pileup_path, sprintf("sample-%04d.pileup", seq_along(samplelist))) else pileup_path
+if (identical(Sys.getenv("NEWPAT_DNP_KEEP_PILEUP"), "1")) {
+  if (separate_pileups) {
+    retain_pileups <- function(paths, names) {
+      stage <- tempfile(".keep-pileups-", tmpdir = ".")
+      if (!dir.create(stage)) stop("Cannot stage retained pileups")
+      on.exit(unlink(stage, recursive = TRUE))
+      if (file.exists("pileups") || !all(file.copy(paths, file.path(stage, paste0(names, ".pileup")))) ||
+          !file.rename(stage, "pileups")) stop("Cannot retain individual pileups")
+    }
+    retain_pileups(pileup_paths, samplelist)
+  } else if (!file.copy(pileup_path, "mpileup.txt", overwrite = FALSE)) stop("Cannot retain test pileup")
+}
+
 cat("\nReading mpileup...\n")
 newpat_progress("start", "pileup-index")
-pileup_index <- newpat_dnp_index(pileup_path, empty_samples=length(samplelist))
-# Observed reference bases belong to the reference assembly, independent of
-# what the reads carry. A swapped REF/ALT would invert an otherwise plausible call.
-pileup_keys <- paste(pileup_index$chromosomes[pileup_index$chromosome], pileup_index$positions, sep=":")
+indexes <- lapply(pileup_paths, newpat_dnp_index, empty_samples = 1L)
 panel_keys <- c(paste(r_DNPlist$chr, r_DNPlist$pos1, sep=":"),
                 paste(r_DNPlist$chr, r_DNPlist$pos2, sep=":"))
 expected <- c(substr(r_DNPlist$REF, 1L, 1L), substr(r_DNPlist$REF, 2L, 2L))
-bases <- toupper(pileup_index$reference[match(panel_keys, pileup_keys)])
-mismatch <- which(!is.na(bases) & bases != toupper(expected))
-if (length(mismatch)) stop("DNP panel REF differs from pileup at ", panel_keys[mismatch[[1L]]])
-block_plan <- newpat_dnp_plan(pileup_index, ForUniqReads, RefAltDNP)
-# Persist the strategy before scientific processing, including on later errors.
-newpat_dnp_write_metrics("work/dnp-blocks.json", list(
-  schema_version = 1L, status = "started", index_rows = pileup_index$rows,
-  index_bytes = pileup_index$bytes, column_classes = pileup_index$classes,
-  acquisition_seconds = acquisition_seconds, index_seconds = pileup_index$elapsed_seconds,
-  block_loci_limit = block_plan$max_loci, block_raw_bytes_limit = block_plan$max_bytes,
-  requested_block_raw_bytes_limit = block_plan$requested_max_bytes,
-  compatibility_reasons = I(block_plan$compatibility_reasons),
-  unmatched_coordinate_rows = block_plan$unmatched_rows,
-  repeated_qname_rows = pileup_index$repeated_qname_rows,
+for (index in indexes) {
+  keys <- paste(index$chromosomes[index$chromosome], index$positions, sep=":")
+  bases <- toupper(index$reference[match(panel_keys, keys)])
+  mismatch <- which(!is.na(bases) & bases != toupper(expected))
+  if (length(mismatch)) stop("DNP panel REF differs from pileup at ", panel_keys[mismatch[[1L]]])
+}
+plans <- lapply(indexes, newpat_dnp_plan, labels=ForUniqReads, ref_alt=RefAltDNP)
+index_metrics <- list(
+  index_seconds = sum(vapply(indexes, `[[`, numeric(1), "elapsed_seconds")),
+  index_rows = sum(vapply(indexes, `[[`, numeric(1), "rows")),
+  index_bytes = sum(vapply(indexes, `[[`, numeric(1), "bytes")),
+  column_classes = indexes[[1L]]$classes,
+  block_loci_limit = plans[[1L]]$max_loci,
+  block_raw_bytes_limit = max(vapply(plans, `[[`, numeric(1), "max_bytes")),
+  requested_block_raw_bytes_limit = plans[[1L]]$requested_max_bytes,
+  compatibility_reasons = I(unique(as.character(unlist(lapply(plans, `[[`, "compatibility_reasons"))))),
+  unmatched_coordinate_rows = sum(vapply(plans, `[[`, numeric(1), "unmatched_rows")),
+  repeated_qname_rows = sum(vapply(indexes, `[[`, numeric(1), "repeated_qname_rows")),
   memory_limit_scope = "raw input proxy; complete windows and legacy compatibility groups are never split or truncated"
-))
+)
+newpat_dnp_write_metrics("work/dnp-blocks.json", c(index_metrics, list(
+  schema_version = 1L, status = "started", acquisition_seconds = acquisition_seconds)))
 newpat_progress("end", "pileup-index", outcome = "succeeded")
-# Every sample/block pair shares one bounded pool. Complete global index and
-# compatibility groups are constructed once before any worker is started.
-common_columns <- 3
 final_merged_data <- NULL
 
 update_peak()
@@ -282,10 +311,9 @@ prepare_individual <- function(i) {
   }
 
 
-  compute_block <- function(pileup_bamlist, ForUniqReads, RefAltDNP) {
-  depth_col <- common_columns + (which(samplelist == i) - 1) * 4 + 1
-  covered <- any(pileup_bamlist[[paste0("V", depth_col)]] > 0L, na.rm=TRUE)
-  if (!nrow(pileup_bamlist)) {
+  compute_block <- function(indiv_df, ForUniqReads, RefAltDNP) {
+  covered <- any(indiv_df$V4 > 0L, na.rm=TRUE)
+  if (!nrow(indiv_df)) {
     # An uncovered block still occurs in the whole-sample final merge. Supply
     # its missing counts/likelihoods to the unchanged final formatter.
     missing <- data.frame(
@@ -301,35 +329,6 @@ prepare_individual <- function(i) {
     result$covered <- FALSE
     return(result)
   }
-  reads_col <- depth_col + 1
-  qual_col <- reads_col + 1
-  id_col <- qual_col + 1
-
-  select_indiv_df <- function(pileup_bamlist, depth_col, reads_col, qual_col, id_col) {
-    depth_sym <- sym(paste0("V", depth_col))
-    reads_sym <- sym(paste0("V", reads_col))
-    qual_sym  <- sym(paste0("V", qual_col))
-    id_sym    <- sym(paste0("V", id_col))
-    pileup_bamlist %>%
-      select(
-        V1 = V1,
-        V2 = V2,
-        V3 = V3,
-        V4 = !!depth_sym,
-        V5 = !!reads_sym,
-        V6 = !!qual_sym,
-        V7 = !!id_sym
-      )
-  }
-
-  indiv_df <- select_indiv_df(
-    pileup_bamlist,
-    depth_col = depth_col,
-    reads_col = reads_col,
-    qual_col  = qual_col,
-    id_col    = id_col
-  )
-
   update_peak_ind()
 
   # substitute . and , with reference base
@@ -787,13 +786,8 @@ prepare_individual <- function(i) {
 update_peak()
 
 processors <- lapply(samplelist, prepare_individual)
-# Parsing retains common fields and only the current sample's four columns.
-# It uses the full index's classes and original column names for every block.
-sample_columns <- lapply(seq_along(samplelist), function(number) {
-  c(seq_len(common_columns), common_columns + (number - 1L) * 4L + seq_len(4L))
-})
-processed_samples <- newpat_dnp_process_samples(pileup_index, block_plan, ForUniqReads,
-  RefAltDNP, lapply(processors, function(processor) processor$compute), columns = sample_columns,
+processed_samples <- newpat_dnp_process_samples(indexes, plans, ForUniqReads,
+  RefAltDNP, lapply(processors, function(processor) processor$compute), per_sample = TRUE,
   progress = function(sample_number, completed, total) {
     newpat_progress("progress", "dnp-processing", sample_ids = samplelist[[sample_number]],
                    completed = completed, total = total, unit = "loci")
@@ -851,16 +845,8 @@ cat(paste0("Number of individuals processed: ", length(samplelist), "\n"))
 # Plot only copies of the final genotype table; retain every scientific row.
 newpat_genotype_summary(final_merged_data, file.path(output, "summary"), locus_kind = "DNP")
 
-newpat_dnp_write_metrics("work/dnp-blocks.json", c(processing_totals, list(
+newpat_dnp_write_metrics("work/dnp-blocks.json", c(processing_totals, index_metrics, list(
   schema_version = 1L, status = "succeeded", acquisition_seconds = acquisition_seconds,
-  index_seconds = pileup_index$elapsed_seconds, index_rows = pileup_index$rows,
-  index_bytes = pileup_index$bytes, column_classes = pileup_index$classes,
-  block_loci_limit = block_plan$max_loci, block_raw_bytes_limit = block_plan$max_bytes,
-  requested_block_raw_bytes_limit = block_plan$requested_max_bytes,
-  memory_limit_scope = "raw input proxy; complete windows and legacy compatibility groups are never split or truncated",
-  compatibility_reasons = I(block_plan$compatibility_reasons),
-  unmatched_coordinate_rows = block_plan$unmatched_rows,
-  repeated_qname_rows = pileup_index$repeated_qname_rows,
   scheduling_strategy = "global-sample-blocks",
   worker_scope = "one shared pool across all samples and blocks; no nested pools",
   workers = ncores, observed_workers = observed_workers, task_count = processing_tasks,
@@ -876,7 +862,7 @@ newpat_dnp_write_metrics("work/dnp-blocks.json", c(processing_totals, list(
 )))
 
 # remove now useless files; the retained test copy is separate from scratch.
-unlink(pileup_path)
+unlink(pileup_path, recursive = separate_pileups)
 unlink("bedfile_for_mpileup.bed")
 
 cat("\nAll done!\n")

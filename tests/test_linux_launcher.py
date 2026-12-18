@@ -494,7 +494,7 @@ class LinuxLauncherSignalTests(unittest.TestCase):
                 os.write(descriptor, b"\x03")
                 until(b"Menu principale. Per uscire scegliere 0.")
                 os.write(descriptor, b"1\n1\n")
-                until(b"Percorso del primo BAM:")
+                until(b"Percorso del primo BAM o CRAM:")
                 # input() flushes its prompt before entering the terminal read.
                 # Let the child reach that read before the second synthetic
                 # keystroke, as a person interacting with the CLI would.

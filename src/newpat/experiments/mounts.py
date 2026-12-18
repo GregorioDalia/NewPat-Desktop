@@ -32,6 +32,7 @@ class InputMounts:
         self.layout = layout
         self._files: dict[PurePosixPath, Path] = {}
         self._frozen = False
+        self.fasta_sha256: str | None = None
 
     @property
     def mappings(self) -> list[dict[str, Any]]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import math
 import os
 import subprocess
@@ -10,7 +11,8 @@ import sys
 from pathlib import Path
 
 from newpat.errors import RuntimeExecutionError, ValidationError
-from newpat.experiments.runner import DockerComposeRunner
+from newpat.desktop.admission import CoordinatedComposeRunner
+from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.workflows import Workflows
 from newpat.paths import ProjectLayout
 
@@ -71,6 +73,21 @@ def compare_snp_outputs(expected_path: Path, actual_path: Path) -> int:
     return len(actual)
 
 
+SELF_TEST_OPTIONS = {"cpus", "memory_mb", "pids_limit", "execution_mode", "max_workers", "performance_diagnostics"}
+_OPTIONS_ENV = "NEWPAT_SELF_TEST_OPTIONS"
+
+
+def self_test_runner(layout: ProjectLayout) -> CoordinatedComposeRunner:
+    """Each check holds a normal admission ticket only while running an analysis."""
+    try:
+        overrides = json.loads(os.environ.get(_OPTIONS_ENV, "{}"))
+        if not isinstance(overrides, dict) or not overrides.keys() <= SELF_TEST_OPTIONS:
+            raise ValueError
+    except ValueError as exc:
+        raise ValidationError("Opzioni di esecuzione dell’autotest non valide.") from exc
+    return CoordinatedComposeRunner(layout, options=ExecutionOptions(**overrides))
+
+
 def run_snp_example(layout: ProjectLayout, run_name: str | None = None) -> Path:
     source = layout.project_dir / "scientific" / "vendor" / "NEWPAT" / "SNPcall"
     examples = source / "examples"
@@ -78,7 +95,7 @@ def run_snp_example(layout: ProjectLayout, run_name: str | None = None) -> Path:
     for path in inputs:
         if not path.is_file():
             raise ValidationError(f"File di esempio mancante: {path}")
-    run_dir = Workflows(layout, DockerComposeRunner(layout)).snp_call(
+    run_dir = Workflows(layout, self_test_runner(layout)).snp_call(
         pileup=inputs[0], panel=inputs[1], run_name=run_name,
     )
     output = run_dir / "output" / "SNPcall_output.txt"
@@ -88,9 +105,10 @@ def run_snp_example(layout: ProjectLayout, run_name: str | None = None) -> Path:
     return run_dir
 
 
-def run_self_tests(layout: ProjectLayout) -> None:
+def run_self_tests(layout: ProjectLayout, *, execution=None) -> None:
     """Run every existing reference check in its own fresh run directory."""
     environment = os.environ.copy()
+    environment[_OPTIONS_ENV] = json.dumps(execution or {}, allow_nan=False)
     environment["NEWPAT_PROJECT_DIR"] = str(layout.project_dir)
     environment["NEWPAT_WORKSPACE_DIR"] = str(layout.workspace_dir)
     environment["NEWPAT_DATA_DIR"] = str(layout.data_dir)

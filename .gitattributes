@@ -12,3 +12,5 @@ src/newpat/desktop/web/vendor/pdfmake/** -text -whitespace
 tests/fixtures/fetal_sex/**/*.txt text eol=lf
 tests/fixtures/prenatal_cpi/**/*.csv text eol=lf
 tests/fixtures/prenatal_cpi/**/*.txt text eol=lf
+# The marker catalogue checks the original panel and frequency bytes on every platform.
+src/newpat/desktop/panel_data/**/*.txt -text -whitespace

@@ -10,100 +10,35 @@ from newpat.adapters.panels import (
     read_snp_positions,
 )
 from newpat.errors import ValidationError
+from newpat.experiments.analysis_plan import bind_fetal_sex_tables, build_analysis_plan, fetal_sex_metadata
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
+from newpat.experiments.workflow_inputs import (
+    ReviewedReference, bind_alignment, bind_reference, sample_presentation, select_bams, select_cpi_cutoffs,
+)
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.paths import ProjectLayout
 from newpat.validation.files import (
+    FileIdentities,
     require_contamination_input,
     require_directory,
     require_file,
-    require_sidecar,
     require_snp_pileup,
 )
+from newpat_scientific.contamination import contamination_sample_name
 from newpat_scientific.cpi import normalize_pairs
 from newpat_scientific.files import (
-    detect_marker_type, require_count_input, require_population_frequencies,
+    FrequencyAlleles, alignment_suffix, detect_marker_type, require_count_input,
 )
 from newpat_scientific.panels import read_position_panel
 from newpat.scientific_options import normalize_config, effective_config
 from newpat_scientific.plan import validate_plan
-
-
-def _bind_bam(mounts: InputMounts, bam: Path, target: PurePosixPath) -> list[Path]:
-    mounts.bind_file(bam, target=target)
-    inputs = [bam]
-    # These workflows use mpileup -l without -r: BAM indexes are optional.
-    # Include an available standard index without requiring or creating one.
-    for suffix in (".bai", ".csi"):
-        for candidate in (Path(str(bam) + suffix), bam.with_suffix(suffix)):
-            if candidate.is_file():
-                index = candidate.resolve()
-                mounts.bind_file(index, target=PurePosixPath(str(target) + suffix))
-                inputs.append(index)
-                break
-    return inputs
-
-
-def _bind_reference(mounts: InputMounts, reference: Path) -> tuple[PurePosixPath, list[Path]]:
-    reference = require_file(reference, "FASTA")
-    index = require_sidecar(reference, ".fai", "Indice FASTA")
-    compressed = reference.suffix.lower() in {".gz", ".bgz", ".bgzf"}
-    target = INPUT_ROOT / "reference" / ("genome.fa.gz" if compressed else "genome.fa")
-    mounts.bind_file(reference, target=target)
-    mounts.bind_file(index, target=PurePosixPath(str(target) + ".fai"))
-    inputs = [reference, index]
-    if compressed:
-        gzi = require_sidecar(reference, ".gzi", "Indice FASTA BGZF")
-        mounts.bind_file(gzi, target=PurePosixPath(str(target) + ".gzi"))
-        inputs.append(gzi)
-    return target, inputs
+from newpat_scientific.settings import validate_call_acquisition
 
 
 def _write_engine_request(destination: Path, request: dict) -> None:
     with destination.open("x", encoding="utf-8", newline="\n") as handle:
         json.dump(request, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
-
-
-def _presentation(samples: list[dict]) -> dict:
-    """Keep original names separate from controlled engine identities and paths."""
-    return {
-        "samples": {sample["sample_id"]: Path(sample["original_path"]).name for sample in samples},
-        "pairs": {},
-    }
-
-
-def _select_bams(
-    *, bam: Path | None, bams: list[Path] | None, bamlist: Path | None,
-) -> tuple[list[Path], Path | None]:
-    """Resolve BAM selection once for direct analyses and composed workflows."""
-    if sum((bam is not None, bams is not None, bamlist is not None)) != 1:
-        raise ValidationError("Indicare uno o più --bam oppure un solo --bamlist.")
-    source_list = None
-    if bamlist is not None:
-        source_list = require_file(bamlist, "Lista BAM")
-        selected = []
-        try:
-            lines = source_list.read_text(encoding="utf-8-sig").splitlines()
-        except UnicodeError as exc:
-            raise ValidationError(f"Lista BAM: usare un file di testo UTF-8: {source_list}") from exc
-        for line in lines:
-            value = line.strip()
-            if not value:
-                continue
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
-            entry = Path(value).expanduser()
-            selected.append(entry if entry.is_absolute() else source_list.parent / entry)
-    else:
-        selected = [bam] if bam is not None else list(bams or [])
-    if not selected:
-        raise ValidationError("La lista BAM è vuota.")
-    checked = [require_file(path, "BAM") for path in selected]
-    if any(path.samefile(previous) for index, path in enumerate(checked)
-           for previous in checked[:index]):
-        raise ValidationError("Lo stesso BAM compare più volte nella lista.")
-    return checked, source_list
 
 
 def _snp_steps(samples: list[dict], *, panel: PurePosixPath,
@@ -146,46 +81,6 @@ def _validate_error_constant(err_const: object) -> None:
         raise ValidationError("La costante di errore deve essere finita, maggiore di zero e non superiore a uno.")
 
 
-def _select_cpi_cutoffs(
-    *, panel: Path | None, cutoffs: list[tuple[str, Path]] | None,
-    cutoff_map: str | None, panel_option: str = "--panel", marker_type: str = "DNP",
-) -> tuple[str, list[tuple[str, Path]]]:
-    if sum((panel is not None, cutoffs is not None, cutoff_map is not None)) > 1:
-        raise ValidationError(f"Scegliere {panel_option}, --cutoff oppure --cutoff-map.")
-    requested_cutoffs = list(cutoffs or [])
-    if cutoffs is not None and not requested_cutoffs:
-        raise ValidationError("Indicare almeno un cutoff.")
-    if cutoff_map is not None:
-        if not cutoff_map.strip():
-            raise ValidationError("La mappa cutoff è vuota; ometterla per la modalità ALL.")
-        for value in cutoff_map.split(","):
-            value = value.strip()
-            if "=" in value:
-                label, filename = (part.strip() for part in value.split("=", 1))
-            else:
-                label, filename = value, value
-            if not filename:
-                raise ValidationError("Percorso cutoff mancante.")
-            requested_cutoffs.append((label, Path(filename)))
-    if panel is not None:
-        requested_cutoffs.append(("", panel))
-    normalized_cutoffs = []
-    labels = set()
-    for label, source in requested_cutoffs:
-        label = label.strip()
-        if panel is None:
-            if not label or any(c in label for c in ",=") or any(ord(c) < 32 for c in label):
-                raise ValidationError("Etichetta cutoff non valida: evitare virgole e '='.")
-            if label in labels:
-                raise ValidationError(f"Etichetta cutoff duplicata: {label}")
-            labels.add(label)
-        source = require_file(source, "Pannello cutoff")
-        read_position_panel(source, marker_type)
-        normalized_cutoffs.append((label, source))
-    cutoff_mode = "panel" if panel is not None else "named" if normalized_cutoffs else "all"
-    return cutoff_mode, normalized_cutoffs
-
-
 class Workflows:
     def __init__(self, layout: ProjectLayout, runner: DockerComposeRunner,
                  scientific_settings: dict | None = None) -> None:
@@ -221,22 +116,22 @@ class Workflows:
         bamlist: Path | None = None, reference: Path, panel: Path,
         parallel: bool = False, run_name: str | None = None,
     ) -> Path:
-        checked, source_list = _select_bams(bam=bam, bams=bams, bamlist=bamlist)
+        validate_call_acquisition("dnp-call", self.scientific_settings.get("dnp-call", {}))
+        checked, source_list = select_bams(bam=bam, bams=bams, bamlist=bamlist)
         panel = require_file(panel, "Pannello DNP")
         read_dnp_list(panel)
         mounts = InputMounts(self.layout)
         panel_path = mounts.bind_file(panel, target=INPUT_ROOT / "dnp-panel.txt")
-        reference_path, reference_inputs = _bind_reference(mounts, reference)
+        reference_path, reference_inputs = bind_reference(mounts, reference)
         input_files = [*reference_inputs, panel]
         if source_list is not None:
             input_files.append(source_list)
         samples = []
         for number, path in enumerate(checked, 1):
-            # Upstream derives IDs with an unanchored .bam regex and uses shell
-            # arguments without quoting. Stable safe aliases avoid both problems.
+            # Keep stable file stems for the native caller and preserve the alignment format.
             sample_id = f"sample_{number:04d}"
-            target = INPUT_ROOT / "bams" / f"{sample_id}.bam"
-            input_files.extend(_bind_bam(mounts, path, target))
+            target = INPUT_ROOT / "bams" / f"{sample_id}{alignment_suffix(path)}"
+            input_files.extend(bind_alignment(mounts, path, target))
             samples.append({"sample_id": sample_id, "original_path": str(path),
                             "container_path": str(target)})
         run_dir = self.layout.new_run_dir("dnp-call", run_name)
@@ -250,7 +145,7 @@ class Workflows:
         ):
             request = {
                 "schema_version": 1, "workflow": "dnp-call", "panel": str(panel_path),
-                "presentation": _presentation(samples),
+                "presentation": sample_presentation(samples),
                 "samples": [
                     {"path": sample["container_path"], "sample_id": sample["sample_id"]}
                     for sample in samples
@@ -280,7 +175,7 @@ class Workflows:
         The host only selects and mounts inputs. Scientific preparation, the
         handoff of individual DNP tables and step execution stay in the image.
         """
-        checked, source_list = _select_bams(bam=bam, bams=bams, bamlist=bamlist)
+        checked, source_list = select_bams(bam=bam, bams=bams, bamlist=bamlist)
         panel = require_file(panel, "Pannello DNP")
         read_dnp_list(panel)
         contamination_panel = (panel if contamination_panel is None else
@@ -292,7 +187,7 @@ class Workflows:
             panel_path if contamination_panel == panel else
             mounts.bind_file(contamination_panel, target=INPUT_ROOT / "contamination-panel.txt")
         )
-        reference_path, reference_inputs = _bind_reference(mounts, reference)
+        reference_path, reference_inputs = bind_reference(mounts, reference)
         input_files = [*reference_inputs, panel]
         if contamination_panel != panel:
             input_files.append(contamination_panel)
@@ -301,12 +196,12 @@ class Workflows:
         samples = []
         for number, path in enumerate(checked, 1):
             sample_id = f"sample_{number:04d}"
-            target = INPUT_ROOT / "bams" / f"{sample_id}.bam"
-            input_files.extend(_bind_bam(mounts, path, target))
+            target = INPUT_ROOT / "bams" / f"{sample_id}{alignment_suffix(path)}"
+            input_files.extend(bind_alignment(mounts, path, target))
             samples.append({"sample_id": sample_id, "original_path": str(path),
                             "container_path": str(target)})
         plan = {
-            "schema_version": 1, "presentation": _presentation(samples),
+            "schema_version": 1, "presentation": sample_presentation(samples),
             "samples": [{"id": sample["sample_id"], "kind": "bam",
                          "path": sample["container_path"]} for sample in samples],
             "steps": [
@@ -406,11 +301,12 @@ class Workflows:
                 "mother_bam": original_paths["mother"], "father_bam": original_paths["father"],
             })
         panel = require_file(panel, "Pannello DNP")
-        read_dnp_list(panel)
+        records = read_dnp_list(panel, region="autosomes")
         popfreq = require_file(popfreq, "Tabella frequenze di popolazione")
-        require_population_frequencies(popfreq)
-        cutoff_mode, normalized_cutoffs = _select_cpi_cutoffs(
-            panel=cpi_panel, cutoffs=cutoffs, cutoff_map=cutoff_map, panel_option="--cpi-panel",
+        frequencies = FrequencyAlleles(popfreq, "DNP")
+        frequencies.check_panel(panel, records)
+        cutoff_mode, normalized_cutoffs = select_cpi_cutoffs(
+            panel=cpi_panel, cutoffs=cutoffs, cutoff_map=cutoff_map, panel_option="--cpi-panel", frequencies=frequencies,
         )
         if include_contamination:
             contamination_panel = (panel if contamination_panel is None else
@@ -418,7 +314,7 @@ class Workflows:
             read_position_panel(contamination_panel)
         mounts = InputMounts(self.layout)
         panel_path = mounts.bind_file(panel, target=INPUT_ROOT / "dnp-panel.txt")
-        reference_path, reference_inputs = _bind_reference(mounts, reference)
+        reference_path, reference_inputs = bind_reference(mounts, reference)
         popfreq_path = mounts.bind_file(popfreq, target=INPUT_ROOT / "population.tsv")
         input_files = [*reference_inputs, panel, popfreq]
         mapped_cutoffs = []
@@ -430,15 +326,15 @@ class Workflows:
         samples = []
         for number, path in enumerate(checked, 1):
             sample_id = f"sample_{number:04d}"
-            target = INPUT_ROOT / "bams" / f"{sample_id}.bam"
-            input_files.extend(_bind_bam(mounts, path, target))
+            target = INPUT_ROOT / "bams" / f"{sample_id}{alignment_suffix(path)}"
+            input_files.extend(bind_alignment(mounts, path, target))
             samples.append({"sample_id": sample_id, "original_path": str(path),
                             "container_path": str(target), "role": roles[sample_id]})
         steps = [{
             "id": "dnp", "workflow": "dnp-call",
             "inputs": {"samples": [sample["sample_id"] for sample in samples],
                        "reference": str(reference_path), "panel": str(panel_path)},
-            "parameters": {"parallel": parallel},
+            "parameters": {"parallel": parallel, "panel_region": "autosomes"},
         }]
         if include_contamination:
             contamination_panel_path = (panel_path if contamination_panel == panel else
@@ -448,16 +344,16 @@ class Workflows:
                 "id": "contamination", "workflow": "contamination",
                 "inputs": {"samples": [
                     {"step": "dnp", "output": "dnp-tables", "sample": sample["sample_id"]}
-                    for sample in samples
+                    for sample in samples if sample["role"] == "father"
                 ], "panel": str(contamination_panel_path)}, "parameters": {},
             })
         steps.append({
             "id": "cpi", "workflow": "cpi",
             "inputs": {"pairs": selected_pairs, "popfreq": str(popfreq_path), "cutoffs": mapped_cutoffs},
-            "parameters": {**({"err_const": err_const} if err_const is not None else {}), "cutoff_mode": cutoff_mode},
+            "parameters": {**({"err_const": err_const} if err_const is not None else {}), "cutoff_mode": cutoff_mode, "panel_region": "autosomes"},
         })
         plan = {
-            "schema_version": 1, "presentation": _presentation(samples),
+            "schema_version": 1, "presentation": sample_presentation(samples),
             "samples": [{"id": sample["sample_id"], "kind": "bam", "path": sample["container_path"]}
                         for sample in samples],
             "steps": steps,
@@ -507,7 +403,7 @@ class Workflows:
             raise ValidationError("--reference si usa soltanto con input BAM.")
         source_list = None
         if mode == "bam":
-            checked, source_list = _select_bams(bam=None, bams=bams, bamlist=bamlist)
+            checked, source_list = select_bams(bam=None, bams=bams, bamlist=bamlist)
         else:
             if not isinstance(pileups, list) or not pileups:
                 raise ValidationError("Indicare almeno un pileup SNP.")
@@ -524,7 +420,7 @@ class Workflows:
         input_files = [panel]
         reference_path = None
         if mode == "bam":
-            reference_path, reference_inputs = _bind_reference(mounts, reference)
+            reference_path, reference_inputs = bind_reference(mounts, reference)
             reference = reference_inputs[0]
             input_files.extend(reference_inputs)
         if source_list is not None:
@@ -533,16 +429,16 @@ class Workflows:
         for number, path in enumerate(checked, 1):
             identifier = f"sample_{number:04d}"
             target = INPUT_ROOT / ("bams" if mode == "bam" else "pileups") / (
-                f"{identifier}.bam" if mode == "bam" else f"{identifier}.txt")
+                f"{identifier}{alignment_suffix(path)}" if mode == "bam" else f"{identifier}.txt")
             if mode == "bam":
-                input_files.extend(_bind_bam(mounts, path, target))
+                input_files.extend(bind_alignment(mounts, path, target))
             else:
                 mounts.bind_file(path, target=target)
                 input_files.append(path)
             samples.append({"sample_id": identifier, "original_path": str(path),
                             "container_path": str(target)})
         plan = self._validate_plan({
-            "schema_version": 1, "presentation": _presentation(samples),
+            "schema_version": 1, "presentation": sample_presentation(samples),
             "samples": [{"id": sample["sample_id"], "kind": "bam" if mode == "bam" else "snp-pileup",
                          "path": sample["container_path"]} for sample in samples],
             "steps": _snp_steps(samples, panel=panel_path, reference=reference_path, mode=mode),
@@ -578,6 +474,8 @@ class Workflows:
             raise ValidationError("Con --bam occorre indicare --reference.")
         if pileup is not None and reference is not None:
             raise ValidationError("--reference si usa soltanto con --bam.")
+        if bam is not None:
+            validate_call_acquisition("snp-call", self.scientific_settings.get("snp-call", {}))
         panel = require_file(panel, "Lista SNP")
         read_snp_positions(panel, for_bed=bam is not None)
         mounts = InputMounts(self.layout)
@@ -588,9 +486,9 @@ class Workflows:
         pileup_path = None
         if bam is not None:
             bam = require_file(bam, "BAM")
-            bam_path = INPUT_ROOT / "bam" / "sample.bam"
-            input_files.extend(_bind_bam(mounts, bam, bam_path))
-            reference_path, reference_inputs = _bind_reference(mounts, reference)
+            bam_path = INPUT_ROOT / "bam" / ("sample" + alignment_suffix(bam))
+            input_files.extend(bind_alignment(mounts, bam, bam_path))
+            reference_path, reference_inputs = bind_reference(mounts, reference)
             input_files.extend(reference_inputs)
             reference = reference_inputs[0]
         else:
@@ -612,7 +510,7 @@ class Workflows:
         ):
             request = {
                 "schema_version": 1, "workflow": "snp-call",
-                "presentation": _presentation(sample_mapping),
+                "presentation": sample_presentation(sample_mapping),
                 "mode": "bam" if bam is not None else "pileup",
                 "panel": str(panel_path),
                 "bam": str(bam_path) if bam_path is not None else None,
@@ -650,11 +548,17 @@ class Workflows:
         if not selected:
             raise ValidationError("Nessuna tabella di input per Contamination.")
         checked_inputs = []
+        identities = FileIdentities()
+        seen = {}
         names = set()
         for input_path in selected:
             checked = require_file(input_path, "Tabella di conteggi SNP o DNP")
+            key = identities.key(checked)
+            if key in seen:
+                raise ValidationError(f"I campioni {seen[key]} e {input_path} usano la stessa tabella di conteggi.")
+            seen[key] = input_path
             require_contamination_input(checked)
-            name = (checked.stem + ".txt").casefold()
+            name = contamination_sample_name(checked.stem + ".txt").casefold()
             if name in names:
                 raise ValidationError(f"Nome file duplicato nello staging: {checked.stem}.txt")
             names.add(name)
@@ -689,7 +593,7 @@ class Workflows:
             request = {
                 "schema_version": 1, "workflow": "contamination", "panel": str(panel_path),
                 "marker_type": marker_type,
-                "presentation": _presentation(sample_mapping),
+                "presentation": sample_presentation(sample_mapping),
                 "samples": samples,
                 "work_dir": str(self.layout.container_path(run_dir / "work")),
                 "out_dir": str(self.layout.container_path(run_dir / "output")),
@@ -715,25 +619,25 @@ class Workflows:
             _validate_error_constant(err_const)
         input_dir = require_directory(input_dir, "Directory input CPI")
         popfreq = require_file(popfreq, "Tabella frequenze di popolazione")
-        marker_type = detect_marker_type(popfreq)
-        require_population_frequencies(popfreq, marker_type)
+        marker_type = detect_marker_type(popfreq, whitespace=False)
+        frequencies = FrequencyAlleles(popfreq, marker_type)
         pairs, names = normalize_pairs(pairs, mother_prefix, father_prefix)
         mounts = InputMounts(self.layout)
         popfreq_path = mounts.bind_file(popfreq, target=INPUT_ROOT / "population.tsv")
         checked_inputs = [popfreq]
         samples = []
+        identities = FileIdentities()
         for number, name in enumerate(names, 1):
             source = require_file(input_dir / name, "Tabella campione CPI")
-            require_count_input(source, marker_type)
-            if any(source.samefile(previous) for previous in checked_inputs[1:]):
-                raise ValidationError("La stessa tabella fisica non puo' rappresentare campioni CPI distinti.")
+            require_count_input(source, marker_type, frequencies=frequencies)
+            identities.claim_sample(source, name, "CPI")
             sample_path = mounts.bind_file(
                 source, target=INPUT_ROOT / "cpi" / f"sample_{number:04d}.txt",
             )
             samples.append({"path": str(sample_path), "name": name})
             checked_inputs.append(source)
-        cutoff_mode, normalized_cutoffs = _select_cpi_cutoffs(
-            panel=panel, cutoffs=cutoffs, cutoff_map=cutoff_map, marker_type=marker_type,
+        cutoff_mode, normalized_cutoffs = select_cpi_cutoffs(
+            panel=panel, cutoffs=cutoffs, cutoff_map=cutoff_map, marker_type=marker_type, frequencies=frequencies,
         )
         checked_inputs.extend(source for _, source in normalized_cutoffs)
         mapped_cutoffs = [
@@ -760,7 +664,7 @@ class Workflows:
             request = {
                 "schema_version": 1, "workflow": "cpi", "samples": samples,
                 "marker_type": marker_type,
-                "presentation": _presentation(sample_mapping),
+                "presentation": sample_presentation(sample_mapping),
                 "pairs": pairs, "mother_prefix": mother_prefix, "father_prefix": father_prefix,
                 "popfreq": str(popfreq_path), "cutoff_mode": cutoff_mode,
                 "cutoffs": mapped_cutoffs,
@@ -778,11 +682,13 @@ class Workflows:
         return run_dir
 
     def analyze(self, *, caller: str, analyses: list[str], run_name: str | None = None,
-                **inputs) -> Path:
+                review_draft_sha256: str | None = None,
+                reviewed_reference: ReviewedReference | None = None, **inputs) -> Path:
         """Run callers and their selected downstream analyses in one experiment."""
-        from newpat.experiments.analysis_plan import build_analysis_plan, fetal_sex_metadata
+        if reviewed_reference is not None:
+            reviewed_reference.recheck()
         plan, mounts, input_files, mapping, branch_analyses = build_analysis_plan(
-            layout=self.layout, caller=caller, analyses=analyses, **inputs)
+            layout=self.layout, caller=caller, analyses=analyses, verified_reference=reviewed_reference, **inputs)
         plan = self._validate_plan(plan)["plan"]
         sex_tables = [item for item in mapping if "fetal_sex_role" in item]
         fetal_metadata = fetal_sex_metadata(sex_tables) if sex_tables else None
@@ -792,12 +698,35 @@ class Workflows:
             maternal_id, = inputs["fetal_sex"]
             bam = next(row for row in mapping if row["sample_id"] == maternal_id)
             fetal_metadata = {"sample_id": maternal_id, "bam": bam["original_path"]}
+            if panels := inputs.get("fetal_panels"):
+                fetal_metadata["panels"] = {
+                    "autosomes": {"marker": panels["autosomes"], "path": str(inputs[panels["autosomes"].lower() + "_panel"])},
+                    **{role: {"marker": panels[role]["marker"], "path": str(panels[role]["path"])} for role in ("x", "y")},
+                }
+        checkpoint = {}
+        if review_draft_sha256 is not None:
+            # Validate the whole request first. Only the producer steps enter the
+            # engine plan, progress accounting and the caller result inventory.
+            checkpoint["draft_sha256"] = review_draft_sha256
+            for step in plan["steps"]:
+                if step["workflow"] == "fetal-sex" and not sex_tables:
+                    checkpoint["maternal_tables"] = step["inputs"]
+            checkpoint["analyses_by_marker"] = branch_analyses
+            branch_analyses = {marker: [] for marker in branch_analyses}
+            producers = [s for s in plan["steps"] if s["workflow"] in {"dnp-call", "snp-call"}]
+            plan = validate_plan({**plan, "steps": producers})["plan"]
+        # A later analysis can reuse imported counts alongside the caller outputs.
+        # Record their full identity even when automatic hashing skips large alignments.
+        table_ids = {s["id"] for s in plan["samples"] if s["kind"] in {"dnp-table", "snp-table"}}
+        count_files = frozenset(Path(row["original_path"]) for row in mapping if row["sample_id"] in table_ids)
         run_dir = self.layout.new_run_dir("analysis", run_name)
         with self._record_run(
             run_dir, workflow="analysis", inputs=input_files, mounts=mounts,
+            full_hash_inputs=count_files,
             bundled_workflow="workflow-plan-all", parameters={
                 "caller": caller, "analyses": analyses,
                 "analyses_by_marker": branch_analyses,
+                **({"calling_review": checkpoint} if checkpoint else {}),
                 **({"fetal_sex": fetal_metadata} if fetal_metadata else {}),
                 "sample_mapping": mapping,
                 "expected_steps": _expected_steps(plan), "plan": plan},
@@ -813,14 +742,13 @@ class Workflows:
 
     def fetal_sex(self, *, y: Path, autosomes: Path | None = None, x: Path | None = None,
                   dnp: Path | None = None, run_name: str | None = None) -> Path:
-        """Analyze maternal DNP counts (combined or region-specific) and Y SNP counts."""
-        from newpat.experiments.analysis_plan import bind_fetal_sex_tables, fetal_sex_metadata
-
+        """Analyze three regional count tables or the historical combined DNP and Y SNP tables."""
         mounts = InputMounts(self.layout)
         mapping = bind_fetal_sex_tables(mounts, autosomes=autosomes, x=x, y=y, dnp=dnp)
+        count_files = [Path(item["original_path"]) for item in mapping]
         run_dir = self.layout.new_run_dir("fetal-sex", run_name)
         with self._record_run(run_dir, workflow="fetal-sex", bundled_workflow="fetal-sex", mounts=mounts,
-                              inputs=[Path(item["original_path"]) for item in mapping],
+                              inputs=count_files, full_hash_inputs=frozenset(count_files),
                               parameters={"fetal_sex": fetal_sex_metadata(mapping), "sample_mapping": mapping}):
             request_file = run_dir / "work" / "engine-request.json"
             self._write_request(request_file, {
@@ -840,17 +768,17 @@ class Workflows:
         from newpat_scientific.cpin import normalize_trios
         input_dir = require_directory(input_dir, "Directory input CPI postnatale")
         popfreq = require_file(popfreq, "Frequenze di popolazione CPI postnatale")
-        marker_type = detect_marker_type(popfreq)
-        require_population_frequencies(popfreq, marker_type)
+        marker_type = detect_marker_type(popfreq, whitespace=False)
+        frequencies = FrequencyAlleles(popfreq, marker_type)
         trios, names = normalize_trios(trios, mother_prefix, father_prefix, child_prefix)
         mounts = InputMounts(self.layout)
         frequency_target = mounts.bind_file(popfreq, target=INPUT_ROOT / "population.tsv")
         input_files, samples, mapping = [popfreq], [], []
+        identities = FileIdentities()
         for number, name in enumerate(names, 1):
             source = require_file(input_dir / name, "Tabella campione CPI postnatale")
-            require_count_input(source, marker_type)
-            if any(source.samefile(previous) for previous in input_files[1:]):
-                raise ValidationError("La stessa tabella fisica non puo' rappresentare campioni CPI postnatale distinti.")
+            require_count_input(source, marker_type, frequencies=frequencies)
+            identities.claim_sample(source, name, "CPI postnatale")
             target = mounts.bind_file(source, target=INPUT_ROOT / "cpin" / f"sample_{number:04d}.txt")
             input_files.append(source)
             samples.append({"path": str(target), "name": name})
@@ -858,7 +786,8 @@ class Workflows:
         marker_target = None
         if panel is not None:
             panel = require_file(panel, "Pannello CPI postnatale")
-            records = read_position_panel(panel, marker_type)
+            records = read_position_panel(panel, marker_type, region="autosomes")
+            frequencies.check_panel(panel, records)
             if any(not record.reference or not record.alternative for record in records):
                 raise ValidationError("Il pannello CPI postnatale richiede anche gli alleli REF e ALT.")
             input_files.append(panel)
@@ -871,7 +800,7 @@ class Workflows:
                                   "panel": str(panel) if panel else None, "marker_type": marker_type,
                                   "sample_mapping": mapping}):
             request = {"schema_version": 1, "workflow": "cpin", "samples": samples,
-                       "presentation": _presentation(mapping), "trios": trios,
+                       "presentation": sample_presentation(mapping), "trios": trios,
                        "mother_prefix": mother_prefix, "father_prefix": father_prefix, "child_prefix": child_prefix,
                        "popfreq": str(frequency_target), "markers": str(marker_target) if marker_target else None,
                        "work_dir": str(self.layout.container_path(run_dir / "work")),

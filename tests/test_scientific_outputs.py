@@ -26,9 +26,9 @@ class ScientificOutputTests(unittest.TestCase):
                         "work_dir": str(self.root / "work"), "out_dir": str(self.output)}
 
     def settings(self, workflow):
-        from newpat_scientific.settings import defaults, describe_settings
+        from newpat_scientific.settings import normalize_settings, describe_settings
         (self.output / "scientific-settings.json").write_text(json.dumps({
-            "schema_version": 1, "workflow": workflow, "parameters": defaults(workflow),
+            "schema_version": 1, "workflow": workflow, "parameters": normalize_settings(workflow),
             "constants": describe_settings(workflow)["constants"]}))
 
     def snp(self, ratio, ref=1):
@@ -147,6 +147,82 @@ class ScientificOutputTests(unittest.TestCase):
         with self.assertRaises(PlanExecutionError):
             validate_standalone_outputs(request)
 
+    def test_contamination_statistics_match_the_actual_sites_before_sealing(self):
+        self.settings("contamination")
+        request = {"workflow": "contamination", "samples": [{"name": "sample.txt"}],
+                   "marker_type": "SNP", "work_dir": str(self.root / "work"), "out_dir": str(self.output)}
+
+        def verify(values, mean, sd):
+            (self.output / "contamination_summary.txt").write_text(
+                "individuo\tinformative_sites\tmean_contamination\tsd_contamination\n"
+                f"sample\t{len(values)}\t{mean}\t{sd}\n")
+            (self.output / "contamination_sample.txt").write_text(
+                "chr\tpos\tcontamination\n" + "".join(f"chr1\t{i}\t{value}\n" for i, value in enumerate(values, 1)))
+            return validate_standalone_outputs(request)
+
+        for values, mean, sd in [
+                ([], "NA", "NA"), ([0], 0, "NA"), ([0.01], 0.01, "NA"),
+                ([0, 0.02], 0.01, 0.014142135623731), ([0.1] * 3, 0.1, 0)]:
+            with self.subTest(values=values):
+                self.assertEqual(verify(values, mean, sd)["quality_warnings"], [])
+        for values, mean, sd in [
+                ([0.01], 0.08, "NA"), ([0, 0.02], 0.01, 0.01), ([], 0, "NA"), ([0], 0, 0),
+                ([0], "NA", "NA"), ([1.2], 1.2, "NA"), ([-0.1], -0.1, "NA"),
+                (["NaN"], 0, "NA"), (["NA"], 0, "NA"), ([0.02], "Inf", "NA")]:
+            with self.subTest(values=values, mean=mean, sd=sd), self.assertRaises(PlanExecutionError):
+                verify(values, mean, sd)
+
+    def test_prenatal_raw_cpi_must_agree_with_log_even_when_both_exports_match(self):
+        self.settings("cpi")
+        request = {"workflow": "cpi", "pairs": "M:F", "marker_type": "SNP", "cutoff_mode": "all",
+                   "work_dir": str(self.root / "work"), "out_dir": str(self.output)}
+        pair = "MotherM-FatherF_SNPs"
+        for name in ("plots", "curves"):
+            (self.output / name).mkdir()
+        for name in ("All_CPIplots.pdf", f"{pair}_CPIplot.pdf"):
+            (self.output / "plots" / name).write_bytes(b"%PDF-1.7")
+        het = self.output / f"{pair}_HET_child_sites.txt"
+        het.write_text("chr\tpos\tfetal_reads\nchr1\t10\t2\n")
+        (self.output / f"{pair}_HOM_child_sites.txt").write_text(
+            "chr\tpos\tPaternal_allele\tFather_genotype\tMismatch\tPaternity_Index\n")
+
+        def write_row(path, row):
+            with path.open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=row, delimiter="," if path.suffix == ".csv" else "\t")
+                writer.writeheader()
+                writer.writerow(row)
+
+        def verify(raw, log):
+            components = dict(N_sites_HET_child=1, N_sites_HOM_child=0, Matching_HET_child=1,
+                              Mismatching_HET_child=0, Matching_HOM_child=0, Mismatching_HOM_child=0,
+                              Log10_CPI_HET_child=log, Log10_CPI_HOM_child=0)
+            iteration = dict(Iteration=2, InfSites_mother=1, InfSites_father=1, Mismatch=0, NotMismatch=1,
+                             CPI=raw, log_CPI=log, **components)
+            write_row(self.output / f"{pair}_CPI_iterations.csv", iteration)
+            write_row(self.output / "curves" / f"{pair}_panel_1.tsv", dict(iteration, Cutoff="ALL", HET_with_frequency=1))
+            write_row(self.output / "Summary_FetalFraction_CPI.csv", dict(
+                Pair=pair, Marker_type="SNP", Include_homozygous_child="FALSE", Min_coverage="NA",
+                Max_other_fraction=0.1, Min_fetal_reads=2, Min_fetal_percent="NA", Error_constant=0.001,
+                N_sites_mother=1, N_sites_father=1, Median_fetal_fraction_raw=0.1, Median_fetal_fraction_percent=10,
+                Max_logCPI=log, Min_logCPI=log, Median_logCPI=log, Mean_logCPI=log, CPI_medianFF=log,
+                Log10_CPI_medianFF=log, **components))
+            return validate_standalone_outputs(request)
+
+        for raw, log in [("12589.2541179417", 4.1), (1, 0), ("Inf", 320), (0, -324),
+                         ("9.99988867182683e-321", -320), ("9.88131291682493e-324", -323)]:
+            with self.subTest(raw=raw, log=log):
+                self.assertEqual(verify(raw, log)["quality_warnings"], [])
+        for raw, log in [(2, 4.1), (0, 4.1), ("Inf", 4.1), ("NaN", 4.1), (-1, 4.1),
+                         (0, -323), ("4.94065645841247e-324", -323), ("Inf", 308)]:
+            with self.subTest(raw=raw, log=log), self.assertRaisesRegex(PlanExecutionError, "invalid CPI components"):
+                verify(raw, log)
+
+        for data in ("", "chr1\t10\t123", "chr1\t10\t1", "chr1\tbad\t2", "chr1\t0\t2",
+                     "chr1\t10\t2\n1\t10\t2", "chr1\t10\t1.5", "chrX\t10\t2"):
+            with self.subTest(data=data), self.assertRaises(PlanExecutionError):
+                het.write_text(f"chr\tpos\tfetal_reads\n{data}\n")
+                verify(1, 0)
+
     def test_cpin_summary_and_provenance_must_match_requested_settings(self):
         from newpat_scientific.settings import normalize_settings, describe_settings
         request = {"workflow": "cpin", "trios": "M:F:C", "marker_type": "SNP",
@@ -172,11 +248,11 @@ class ScientificOutputTests(unittest.TestCase):
 
         write_rows(row)
         sites = self.output / f"{native}_sites.txt"
-        table = ("Status\tGenotype_combination\tPaternity_status\tPaternity_Index\tMismatch"
+        table = ("chr\tpos\tStatus\tGenotype_combination\tPaternity_status\tPaternity_Index\tMismatch"
                  "\tRequired_paternal_allele\tPaternal_transmission\tRef_f.pop\tAlt_f.pop\n"
-                 "eligible\thom_het\tmatch\t2\tFALSE\tREF\t1\t0.5\t0.5\n"
-                 "eligible\thet_het\tno_obligatory_allele\t1\tNA\tNA\tNA\t0.5\t0.5\n"
-                 "mother_child_incompatible\tNA\tNA\tNA\tNA\tNA\tNA\t0.5\t0.5\n")
+                 "chr1\t10\teligible\thom_het\tmatch\t2\tFALSE\tREF\t1\t0.5\t0.5\n"
+                 "chr1\t20\teligible\thet_het\tno_obligatory_allele\t1\tNA\tNA\tNA\t0.5\t0.5\n"
+                 "chr1\t30\tmother_child_incompatible\tNA\tNA\tNA\tNA\tNA\tNA\t0.5\t0.5\n")
         sites.write_text(table)
         artifacts = validate_standalone_outputs(request)
         self.assertIn("scientific-settings", artifacts)
@@ -191,7 +267,9 @@ class ScientificOutputTests(unittest.TestCase):
         with self.assertRaisesRegex(PlanExecutionError, "duplicate"):
             validate_standalone_outputs(request)
         write_rows(row)
-        for changed in (table.replace("no_obligatory_allele", "mismatch"), table.replace("match\t2", "match\t4"),
+        for changed in (table.replace("chr1\t20", "1\t10"), table.replace("chr1\t30", "chr1\t10"),
+                        table.replace("chr1\t20", "chr1\tbad"), table.replace("chr1\t10", "chr1\t0"),
+                        table.replace("no_obligatory_allele", "mismatch"), table.replace("match\t2", "match\t4"),
                         table.replace("NA\tNA\tNA\tNA", "NA\tNA\t1\tNA")):
             sites.write_text(changed)
             with self.assertRaises(PlanExecutionError):
@@ -220,8 +298,11 @@ class ScientificOutputTests(unittest.TestCase):
         summary_text = ("chr\tpos1\tpos2\tREF\tALT\tGT_sample_0001\n"
                         "chr1\t10\t11\tAA\tGG\t0/0\nchr1\t20\t21\tAA\tGG\tNA\n")
         summary.write_text(summary_text, encoding="utf-8")
+        overview = summary.parent / "Unassigned_genotypes.pdf"
+        overview.write_bytes(b"%PDF-1.4 example")
         original = path.read_bytes()
         artifacts = validate_standalone_outputs(request)
+        self.assertEqual([plot["path"] for plot in artifacts["plots"]], ["output/summary/Unassigned_genotypes.pdf"])
         self.assertEqual(artifacts["quality_warnings"], [])
         self.assertEqual(artifacts["dnp-summary"]["genotypes"]["path"],
                          "output/summary/output_AllGenotypes.txt")

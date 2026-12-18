@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import select
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -108,6 +109,36 @@ class MacLauncherSignalTests(unittest.TestCase):
                 self.assertEqual(run.call_count, 1)
             self.assertEqual(leases, [False, True])
 
+    def test_foreground_child_retains_installation_lease_after_supervisor_descriptor_closes(self):
+        import fcntl
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            lock = state / "activity.lock"
+            lock.touch()
+            spawn = subprocess.Popen
+
+            def drop_supervisor_lease(*args, **kwargs):
+                child = spawn(*args, stdin=subprocess.PIPE, **kwargs)
+                try:
+                    lease.close()
+                    with lock.open("rb") as competing, self.assertRaises(BlockingIOError):
+                        fcntl.flock(competing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    child.stdin.close()
+                    child.wait(timeout=5)
+                return child
+
+            # Only the ownership metadata needs a stand-in on unprivileged CI.
+            with (patch.object(Path, "lstat", return_value=SimpleNamespace(st_uid=0, st_mode=0o600)),
+                  launcher.installation_session(state) as lease,
+                  patch.object(subprocess, "Popen", side_effect=drop_supervisor_lease)):
+                command = [sys.executable, "-c", "import sys; sys.stdin.read()"]
+                self.assertEqual(launcher.run_foreground(command, env=dict(os.environ)), 0)
+            with lock.open("rb") as competing:
+                fcntl.flock(competing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def test_restores_signal_handler_after_child_exit_and_spawn_failure(self):
         previous = signal.getsignal(signal.SIGINT)
         self.assertEqual(launcher.run_foreground(
@@ -178,7 +209,7 @@ class MacLauncherSignalTests(unittest.TestCase):
                 time.sleep(.4)
                 require_lease()
                 os.write(descriptor, b"1\n1\n")
-                until(b"Percorso del primo BAM:")
+                until(b"Percorso del primo BAM o CRAM:")
                 os.write(descriptor, b"\x03")
                 until(b"Operazione annullata. Ritorno al menu principale.")
                 require_lease()

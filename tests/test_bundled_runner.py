@@ -1,12 +1,13 @@
 """Execution boundaries for image-owned scientific workflows."""
 
 import io
+import hashlib
 import copy
 import json
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path, PureWindowsPath
 from unittest.mock import MagicMock, patch
 
@@ -19,6 +20,21 @@ from newpat.paths import ProjectLayout
 
 
 IMAGE_ID = "sha256:" + "a" * 64
+
+
+def write_success_inventory(run, workflow):
+    """Produce the validated outputs a successful mock engine must return."""
+    path = ("output/individual_outputs/full_output_sample_0001.txt" if workflow == "dnp-call"
+            else "output/result.txt")
+    (run / path).parent.mkdir(exist_ok=True)
+    (run / path).write_bytes(b"fixture")
+    item = {"path": path, "sha256": hashlib.sha256(b"fixture").hexdigest()}
+    if workflow == "dnp-call":
+        item.update(sample="sample_0001", native_name="sample_0001")
+    key = {"snp-call": "snp-tables", "dnp-call": "dnp-tables"}.get(workflow, "tables")
+    (run / "work/scientific-validation.json").write_text(json.dumps({
+        "schema_version": 1, "workflow": workflow, "status": "validated", "artifacts": {key: [item]},
+    }), encoding="utf-8")
 
 
 def engine_metadata():
@@ -42,17 +58,18 @@ def engine_metadata():
             name: {"script": f"scientific/vendor/{name}/main.R", "sha256": "c" * 64}
             for name in ("dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex")
         },
-        "workflow_interfaces": {"contamination": "contamination-v2", "snp-call": "snp-call-v2",
-                                "dnp-call": "dnp-call-v1", "cpi": "cpi-v4", "cpin": "cpin-v2", "fetal-sex": "fetal-sex-v3"},
+        "workflow_interfaces": {"contamination": "contamination-v2", "snp-call": "snp-call-v3",
+                                "dnp-call": "dnp-call-v2", "cpi": "cpi-v5", "cpin": "cpin-v3", "fetal-sex": "fetal-sex-v4"},
         "preparation": {
             "interface": "workflow-preparation-v1",
             "file_sha256": {name: "d" * 64 for name in (
                 "engine/main.py", "lib/newpat_scientific/__init__.py",
-                "lib/newpat_scientific/errors.py", "lib/newpat_scientific/panels.py",
+                "lib/newpat_scientific/errors.py", "lib/newpat_scientific/chromosomes.py", "lib/newpat_scientific/panels.py",
                 "lib/newpat_scientific/files.py", "lib/newpat_scientific/contamination.py",
                 "lib/newpat_scientific/fetal_sex.py",
                 "lib/newpat_scientific/snp.py", "lib/newpat_scientific/dnp.py",
                 "lib/newpat_scientific/cpi.py", "lib/newpat_scientific/cpin.py",
+                "lib/newpat_scientific/cpi_staging.py", "lib/newpat_scientific/reference_index.py",
                 "lib/newpat_scientific/settings.py", "lib/newpat_scientific/settings.R",
                 "lib/newpat_scientific/settings_data.json", "lib/newpat_scientific/outputs.py",
                 "lib/newpat_scientific/presentation.py", "lib/newpat_scientific/presentation.R",
@@ -65,6 +82,49 @@ def engine_metadata():
 
 
 class BundledRunnerTests(unittest.TestCase):
+    def test_module_and_plan_checks_require_only_the_selected_interfaces(self):
+        validate = DockerComposeRunner._validate_engine_description
+        description = self.plan_metadata()
+        description["plan_execution"]["workflows"] = list(description["workflows"])
+        plans = {
+            "workflow-plan": {"dnp-call", "contamination"},
+            "workflow-plan-snp": {"snp-call"},
+            "workflow-plan-cpi": {"dnp-call", "contamination", "cpi"},
+            "workflow-plan-with-snp": {"dnp-call", "contamination", "cpi", "snp-call"},
+            "workflow-plan-all": set(description["workflows"]),
+        }
+        cases = {name: {name} for name in description["workflows"]}
+        cases.update(plans)
+        cases[None] = set(description["workflows"])  # doctor and the Mac manifest
+        for selected, required in cases.items():
+            for missing in description["workflows"]:
+                with self.subTest(selected=selected, missing=missing):
+                    partial = copy.deepcopy(description)
+                    del partial["workflow_interfaces"][missing]
+                    if missing in required:
+                        with self.assertRaises(RuntimeExecutionError):
+                            validate(partial, selected)
+                    else:
+                        self.assertIs(validate(partial, selected), partial)
+
+    def test_optional_modules_are_checked_per_description_without_state_leaks(self):
+        validate = DockerComposeRunner._validate_engine_description
+        previous = engine_metadata()
+        del previous["preparation"]["file_sha256"]["lib/newpat_scientific/chromosomes.py"]
+        current = copy.deepcopy(previous)
+        current["scientific_validation"]["snp_panel_formats"] = ["headerless-chr-pos-ref-alt"]
+        with self.assertRaises(RuntimeExecutionError):
+            validate(current, "contamination")
+        current["preparation"]["file_sha256"]["lib/newpat_scientific/chromosomes.py"] = "e" * 64
+        current["manual_locus_review"] = "table-step-v1"
+        with self.assertRaises(RuntimeExecutionError):
+            validate(current, "contamination")
+        current["preparation"]["file_sha256"]["lib/newpat_scientific/locus_review.py"] = "a" * 64
+        original = copy.deepcopy(current)
+        self.assertIs(validate(current, "contamination"), current)
+        self.assertEqual(current, original)
+        self.assertIs(validate(previous, "contamination"), previous)
+
     def test_missing_or_partial_scientific_settings_are_rejected(self):
         for mutation in ("missing", "version", "workflow", "registry"):
             description = engine_metadata()
@@ -78,6 +138,25 @@ class BundledRunnerTests(unittest.TestCase):
                 del description["preparation"]["file_sha256"]["lib/newpat_scientific/settings_data.json"]
             with self.subTest(mutation=mutation), self.assertRaises(RuntimeExecutionError):
                 DockerComposeRunner._validate_engine_description(description)
+
+    def test_experimental_caller_capability_requires_its_budget_module(self):
+        description = engine_metadata()
+        validate = DockerComposeRunner._validate_engine_description
+        validate(description)
+        description["experimental_caller_overlap"] = "fixed-grant-caller-overlap-v1"
+        with self.assertRaises(RuntimeExecutionError):
+            validate(description)
+        description["preparation"]["file_sha256"]["lib/newpat_scientific/caller_budget.py"] = "f" * 64
+        validate(description)
+
+    def test_chromosome_dependent_interfaces_require_hashed_classifier(self):
+        description = engine_metadata()
+        del description["preparation"]["file_sha256"]["lib/newpat_scientific/chromosomes.py"]
+        validate = DockerComposeRunner._validate_engine_description
+        for workflow in ("dnp-call", "snp-call", "cpi", "cpin", "fetal-sex"):
+            with self.subTest(workflow=workflow), self.assertRaises(RuntimeExecutionError):
+                validate(description, workflow)
+        self.assertEqual(validate(description, "contamination"), description)
 
     def test_optional_desktop_step_budget_requires_its_hashed_module(self):
         description = engine_metadata()
@@ -140,7 +219,7 @@ class BundledRunnerTests(unittest.TestCase):
 
     def captured(self, description=None):
         return [
-            "linux", '{"services":{"scientific":{"image":"configured:custom"}}}',
+            "linux native-daemon", '{"services":{"scientific":{"image":"configured:custom"}}}',
             json.dumps({"id": IMAGE_ID, "os": "linux", "architecture": "amd64"}),
             "R version fixture\nsamtools fixture",
             json.dumps(engine_metadata() if description is None else description),
@@ -153,13 +232,18 @@ class BundledRunnerTests(unittest.TestCase):
         process.poll.return_value = code
         return process
 
-    def begin(self, name="bundled", workflow="contamination"):
+    def begin(self, name="bundled", workflow="contamination", parameters=None):
         run = self.layout.new_run_dir(workflow, name)
-        context = self.runner.record_run(
-            run, workflow=workflow, inputs=[self.source], parameters={},
-            mounts=self.mounts, bundled_workflow=workflow,
-        )
-        return run, context
+        @contextmanager
+        def simulated_engine():
+            with self.runner.record_run(
+                run, workflow=workflow, inputs=[self.source], parameters=parameters or {},
+                mounts=self.mounts, bundled_workflow=workflow,
+            ) as record:
+                yield record
+                if not self.runner.dry_run:
+                    write_success_inventory(run, workflow)
+        return run, simulated_engine()
 
     def test_doctor_verifies_the_image_without_host_scientific_sources_or_run(self):
         self.assertFalse((self.project / "scientific").exists())
@@ -171,6 +255,7 @@ class BundledRunnerTests(unittest.TestCase):
         self.assertIsNone(self.runner._image_id)
         self.assertEqual(list(self.layout.runs_dir.iterdir()), [])
         self.assertIn("DNPcall, SNPcall, Contamination, CPI", self.stdout.getvalue())
+        self.assertIn("Sesso fetale", self.stdout.getvalue())
         probes = [call.args[0] for call in capture.call_args_list if call.args[0][:2] == ["docker", "run"]]
         self.assertEqual(len(probes), 2)
         for command in probes:
@@ -193,6 +278,25 @@ class BundledRunnerTests(unittest.TestCase):
             description["preparation"]["file_sha256"][f"lib/newpat_scientific/{name}.py"] = "e" * 64
         return description
 
+    def test_dnp_phase_caps_require_engine_support_only_for_plans_with_dnp_steps(self):
+        from newpat.experiments.options import ExecutionOptions
+
+        description = self.plan_metadata()
+        description["plan_execution"]["workflows"] = list(description["workflows"])
+        steps = [{"workflow": "dnp-call"}]
+        self.runner._image_id = IMAGE_ID
+        self.runner._bundled_workflow = "workflow-plan-all"
+        self.runner.options = ExecutionOptions(dnp_r_workers=2)
+        self.runner._record = MagicMock(data={"parameters": {"plan": {"steps": steps}}, "runtime": {}})
+        with patch.object(self.runner, "_capture", side_effect=lambda *a, **kw: json.dumps(description)):
+            with self.assertRaisesRegex(RuntimeExecutionError, "limiti separati"):
+                self.runner._describe_bundled_engine()
+            steps[0]["workflow"] = "snp-call"
+            self.assertEqual(self.runner._describe_bundled_engine(), description)
+            steps[0]["workflow"] = "dnp-call"
+            description["parallel_execution"]["dnp_phase_worker_limits"] = True
+            self.assertEqual(self.runner._describe_bundled_engine(), description)
+
     def test_plan_negotiates_its_own_contract_before_analysis(self):
         description = self.plan_metadata()
         run, context = self.begin("plan", "workflow-plan")
@@ -206,19 +310,49 @@ class BundledRunnerTests(unittest.TestCase):
         self.assertEqual(record["runtime"]["engine"]["plan_execution"], description["plan_execution"])
         self.assertEqual(record["status"], "succeeded")
 
+    def test_desktop_passes_caller_trial_only_to_compatible_mixed_plans_on_request(self):
+        flag = "NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"
+        for enabled, supported, mixed, expected in (
+            ("1", True, True, True), ("0", True, True, False),
+            ("1", False, True, False), ("1", True, False, False),
+        ):
+            with self.subTest(enabled=enabled, supported=supported, mixed=mixed), patch.dict(
+                    "os.environ", {flag: enabled, "NEWPAT_CALLER_BENCHMARK": "1"}):
+                description = self.plan_metadata()
+                description["plan_execution"]["workflows"] = list(description["workflows"])
+                if supported:
+                    description["experimental_caller_overlap"] = "fixed-grant-caller-overlap-v1"
+                    description["preparation"]["file_sha256"]["lib/newpat_scientific/caller_budget.py"] = "f" * 64
+                steps = [{"workflow": "dnp-call"}]
+                if mixed:
+                    steps.append({"workflow": "snp-call"})
+                run, context = self.begin(f"trial-{enabled}-{supported}-{mixed}", "workflow-plan-all",
+                                          {"plan": {"steps": steps}})
+                with redirect_stdout(self.stdout), patch.object(self.runner, "_capture", side_effect=self.captured(description)), context:
+                    environment = json.loads((run / "work/engine-compose.json").read_text())["services"]["scientific"]["environment"]
+                self.assertEqual(environment.get(flag), "1" if expected else None)
+                self.assertEqual(environment.get("NEWPAT_CALLER_BENCHMARK"), "1" if mixed and supported else None)
+                self.assertEqual("pianificazione ordinaria" in (run / "execution.log").read_text(),
+                                 enabled == "1" and mixed and not supported)
+
     def test_cpi_plan_requires_composition_support_beyond_native_cpi(self):
         # The preceding image can run CPI alone, but cannot execute it as a
         # plan step. Reject it before starting even the upstream DNP analysis.
         legacy = self.plan_metadata()
-        self.assertEqual(legacy["workflow_interfaces"]["cpi"], "cpi-v4")
+        self.assertEqual(legacy["workflow_interfaces"]["cpi"], "cpi-v5")
         variants = [legacy]
         for key in ("workflow_interfaces", "preparation"):
             description = self.plan_metadata()
             description["plan_execution"]["workflows"].append("cpi")
             if key == "workflow_interfaces":
-                description[key]["cpi"] = "cpi-v3"
+                description[key]["cpi"] = "cpi-v4"
             else:
                 del description[key]["file_sha256"]["lib/newpat_scientific/cpi.py"]
+            variants.append(description)
+        for module in ("cpi_staging.py", "reference_index.py"):
+            description = self.plan_metadata()
+            description["plan_execution"]["workflows"].append("cpi")
+            del description["preparation"]["file_sha256"]["lib/newpat_scientific/" + module]
             variants.append(description)
         for index, description in enumerate(variants):
             with self.subTest(index=index):
@@ -377,8 +511,10 @@ class BundledRunnerTests(unittest.TestCase):
         self.assertNotIn("non confermato", self.stdout.getvalue())
 
     def test_doctor_rejects_each_missing_or_wrong_workflow_contract(self):
-        for workflow in ("dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex"):
-            for value in (None, "incompatible-v2"):
+        previous = {"dnp-call": "dnp-call-v1", "snp-call": "snp-call-v2", "contamination": "contamination-v1",
+                    "cpi": "cpi-v4", "cpin": "cpin-v2", "fetal-sex": "fetal-sex-v3"}
+        for workflow, previous_version in previous.items():
+            for value in (None, previous_version):
                 description = engine_metadata()
                 if value is None:
                     del description["workflow_interfaces"][workflow]
@@ -502,7 +638,10 @@ class BundledRunnerTests(unittest.TestCase):
     def test_callers_run_with_pinned_engine_without_client_scientific_sources(self):
         for workflow in ("snp-call", "dnp-call", "cpi", "cpin"):
             with self.subTest(workflow=workflow):
-                run, context = self.begin(f"{workflow}-bundled", workflow=workflow)
+                params = {}
+                if workflow == "dnp-call":
+                    params["sample_mapping"] = [{"sample_id": "sample_0001", "container_path": "/inputs/sample_0001.bam"}]
+                run, context = self.begin(f"{workflow}-bundled", workflow=workflow, parameters=params)
                 with redirect_stdout(self.stdout), patch.object(
                     self.runner, "_capture", side_effect=self.captured(),
                 ), patch("newpat.experiments.runner.subprocess.Popen", return_value=self.process()) as popen:
@@ -514,6 +653,8 @@ class BundledRunnerTests(unittest.TestCase):
                 self.assertEqual(record["status"], "succeeded")
                 self.assertEqual(record["bundled_workflow"], workflow)
                 self.assertEqual(record["runtime"]["image_id"], IMAGE_ID)
+                self.assertEqual(record["runtime"]["docker_daemon_id"], "native-daemon")
+                self.assertEqual(record["runtime"]["docker_target_sha256"], record["transport"]["docker_target_sha256"])
                 self.assertEqual(record["runtime"]["engine"]["workflow_interfaces"][workflow],
                                  engine_metadata()["workflow_interfaces"][workflow])
                 self.assertEqual(record["source"]["role"], "client")
@@ -567,6 +708,40 @@ class BundledRunnerTests(unittest.TestCase):
         record = json.loads((run / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(record["status"], "failed")
         self.assertEqual(record["runtime"]["image_id"], IMAGE_ID)
+
+    def test_incomplete_runtime_replies_fail_before_work_and_retain_the_error_code(self):
+        examples = [
+            (1, '{"services":{}}'), (1, "null"), (1, "invalid"),
+            (1, '{"services":{"scientific":{"image":[]}}}'),
+            (1, '{"services":{"scientific":{"image":" "}}}'),
+            (2, "[]"), (2, "{}"), (2, "truncated"),
+            (2, json.dumps({"id": IMAGE_ID, "os": "linux", "architecture": None})),
+            (4, "[" * 2000 + "]" * 2000), (4, "{"), (4, "{}"),
+        ]
+        examples.extend((4, RuntimeExecutionError("probe failed", code=code))
+                        for code in ("runtime_timeout", "runtime_unavailable", "runtime_check_failed"))
+        outcomes = []
+        self.runner._run_finished_callback = outcomes.append
+        for index, (position, reply) in enumerate(examples):
+            with self.subTest(case=index):
+                answers = self.captured()
+                answers[position] = reply
+                run, context = self.begin(f"probe-{index}")
+                with redirect_stdout(self.stdout), patch.object(
+                    self.runner, "_capture", side_effect=answers,
+                ) as capture, self.assertRaises(RuntimeExecutionError) as failure, context:
+                    self.fail("An incomplete runtime reply must not start a calculation")
+                self.assertEqual(capture.call_count, position + 1)
+                expected = getattr(reply, "code", "runtime_check_failed")
+                self.assertEqual(failure.exception.code, expected)
+                record = json.loads((run / "run.json").read_bytes())
+                self.assertEqual(record["status"], "failed")
+                self.assertEqual(record["error"]["code"], expected)
+                self.assertEqual(outcomes[-1].error, record["error"])
+                self.assertEqual(outcomes[-1].run_dir, run)
+                self.assertFalse(record["commands"])
+                self.assertFalse((run / "work/engine-compose.json").exists())
+                self.assertIsNone(self.runner._image_id)
 
     def test_failed_workflow_exit_code_is_propagated(self):
         self.inspection.side_effect = lambda *_: {"availability": "available", "owned": True,

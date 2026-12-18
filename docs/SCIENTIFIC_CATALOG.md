@@ -6,6 +6,7 @@ The catalog documents public arguments, calculation rules and input preparation 
 newpat parameters cpi --lang en
 newpat parameters dnp-call --section rules --lang en
 newpat parameters snp-call --section preparation --lang en
+newpat parameters fetal-sex --section preparation --lang en
 newpat parameters --json
 ```
 
@@ -36,12 +37,19 @@ DNPcall and SNPcall count REF, ALT and other reads and assign a genotype at each
 | Desktop result | How to read it |
 | --- | --- |
 | Contamination | The results table stores the mean across informative sites as a proportion. The desktop displays it as a percentage (for example, `0.04` appears as `4%`). Read it together with the informative site count. With no informative sites the estimate is `NA`. An estimated zero with informative sites is a possible numerical result. |
-| Prenatal CPI | For the selected pair and site panel, `CPI_medianFF` is the log₁₀ CPI at the threshold closest to the rounded median number of fetal reads. The median fetal fraction is reported separately. The desktop compares `CPI_medianFF` with the two plot guides saved for that step. The defaults are −4 and +4. When a reported value equals a guide, the display identifies the boundary because the R summary rounds to three decimal places. These guides describe the plot. |
-| Postnatal CPI | One result per trio. Read the CPI together with its base-10 logarithm, contributing site count and selected mother–child genotype combinations. The site table records each PI and the reasons for exclusion. For a supported estimate, the reference band compares the recorded log₁₀(CPI) with the two saved numeric limits. A value exactly on a limit is marked as such. |
+| Prenatal CPI | For the selected pair and panel, `Log10_CPI_medianFF` records the log₁₀(CPI) at the rounded median fetal read threshold before display rounding. The earlier `CPI_medianFF` field retains three decimals. The desktop and PDF use the same verified thresholds. At default settings both −4 and +4 belong to the inconclusive range. |
+| Postnatal CPI | One result per trio. Read the CPI together with its base-10 logarithm, contributing site count and selected mother–child genotype combinations. The site table records each PI and the reasons for exclusion. As for prenatal CPI, the [inconclusive interval](GUI.md#read-the-result-summary) includes both limits by default. Each endpoint can be configured independently. A trio with no eligible sites has no calculable index. |
+| Fetal sex | For new DNP/DNP/SNP and SNP/SNP/SNP experiments, the desktop compares the filtered site counts with `min_autosomal_sites` (30), `min_x_sites` (10) and `min_y_sites` (10). The Y count is `N_Y_sites_used`, including any retained zero-coverage sites. The [same five threshold settings](USER_GUIDE.md#fetal-sex-from-maternal-cfdna) apply to both patterns. The autosomal median of `200 × fetal_reads / (N_REF + N_ALT)` must reach `min_dnp_fraction_percent` (0.5%) or `min_snp_fraction_percent` (2%), according to the autosomal marker. These settings affect only the desktop sex assessment. The [engine fields](RUNS.md#fetal-sex-records) retain the original classification. |
+
+Both CPI analyses use only primary autosomes 1–22. Use autosomal calling and selection panels in a new family workflow. For imported counts, check excluded loci separately. Prenatal CPI lists ineligible coordinates in `CPI_excluded_non_autosomal.tsv` and the X subset in `CPI_excluded_X.tsv` when present. The prenatal HET site table gives the fetal read count at each locus so you can identify the sites contributing at a given threshold. The postnatal site table marks X with `excluded_chromosome_X` and other ineligible contigs with `excluded_non_autosomal`. The original calling tables retain all loci for other analyses.
 
 **Population allele frequencies** are supplied in a per-locus input table for each CPI marker type. `Ref_f.pop` and `Alt_f.pop` give the REF and ALT frequencies in the selected population. The catalog entry `(0, 1]` documents the allowed values. Each must be finite, greater than zero and at most one. At loci with an obligatory paternal allele, its frequency is the denominator of the site paternity index. For a heterozygous mother and heterozygous child in postnatal CPI, the denominator is the sum of the two frequencies. A zero frequency would make that division undefined. The frequencies in the demo were assigned for its simulated loci. For an analysis, record the population table and its source. [CPI input checks](INPUT_VALIDATION.md#file-requirements)
 
+**Manual exclusions** are applied before the selected calculation. For a CPI, each selected locus is removed wherever present in the pair or trio, including the maternal sample. Other families retain the original counts, even when they share a relative. For Contamination and Fetal Sex a selection applies to one sample in that analysis. Check the [saved exclusions](RUNS.md#manual-exclusions) separately from the eligibility rules in the per-site results.
+
 ## Provenance
+
+Each run records the effective settings in `scientific-settings.json`. R writes numeric values with up to 17 digits to preserve their value when read back. Compare the stored values before rounding for display.
 
 Every module entry identifies the R source path, SHA-256 and reviewed line ranges across the script. Preparation entries identify adapter sources and their hashes. CI checks both sets of references in the checkout, including the Dockerfile that pins samtools. The engine rechecks available embedded sources in the installed image. Client-only and build-only files are checked during CI.
 

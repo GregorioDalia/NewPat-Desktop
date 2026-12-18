@@ -1,0 +1,308 @@
+{
+  "baseline_commit": "73e9508cf537fda5659ba5fd17307b7eda942ec1",
+  "indexed_probe_commit": "40882cc7430c7f9ffe432d412a4d3c27d5fa2763",
+  "scope": "Monotonic elapsed time for native Linux execute-plan from process launch through validation of outputs and process exit. Excludes desktop, virtual machine startup and the external benchmark oracle.",
+  "environment": {
+    "host": "Linux VM, AMD EPYC 9V74, nine visible vCPUs",
+    "affinity": "taskset assigns both callers to the same vCPU in the one-CPU split and to disjoint CPU sets at higher budgets",
+    "filesystem": "ext4 on a virtual block device for inputs, work, temporary files and outputs",
+    "cache": "Warm filesystem cache. The input hash check read all inputs before timing. The operating system retained its cache.",
+    "enforcement": "The kernel enforces CPU affinity. The memory allowance is a planner input.",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "engine_python": "3.12.16",
+    "r": "Rscript (R) version 4.4.2 (2024-10-31)",
+    "samtools_htslib": "1.25+htslib-1.25"
+  },
+  "input": {
+    "synthetic_alignments": 2,
+    "bam_bytes": [
+      111864120,
+      44692487
+    ],
+    "total_reads": [
+      1128000,
+      432000
+    ],
+    "off_panel_reads": [
+      1000000,
+      400000
+    ],
+    "target_loci_per_caller": 128,
+    "target_contigs": 4
+  },
+  "design": {
+    "measured_rounds": 3,
+    "warmup_per_primary_strategy": 1,
+    "warmup_detail": "The two primary strategies in each experiment ran once before timing comparisons. The split-sequential control was included only in measured rounds.",
+    "round_order": "Rotate CPU budgets, alternate the order of the two primary strategies, rotate the sequential control through the three positions. Times in each array are in paired round order.",
+    "combined": "DNP indexes both BAMs, then SNP reuses them in the same engine state.",
+    "split-concurrent": "Two independent engine states in parallel, each with a share of the total planning allowance and with its own private alignment indexes.",
+    "split-sequential": "Uses the same two independent states and per-caller allocations as split-concurrent. SNP starts after DNP finishes.",
+    "overlap": "Seconds of intersection of the DNP step and union of the SNP step intervals, measured from engine timestamps."
+  },
+  "verification": {
+    "output_tables_compared_per_condition": 8,
+    "per_sample_locus_rows_checked_per_condition": 512,
+    "checked": "Coordinates, alleles, REF/ALT/other read counts and genotype against the known fixture, SHA-256 equality for all eight output tables across strategies and revisions, unchanged input hashes.",
+    "matrix_measured_conditions": 30,
+    "probe_measured_conditions": 6
+  },
+  "caller_scheduling": [
+    {
+      "cpus": 1,
+      "total_planner_memory_mib": 6144,
+      "strategy": "combined",
+      "wall_seconds": [
+        33.665009,
+        32.530034,
+        33.533892
+      ],
+      "median_wall_seconds": 33.533892,
+      "snp_sample_workers_admitted": [
+        1,
+        1,
+        1
+      ],
+      "caller_overlap_seconds": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "cpus": 1,
+      "total_planner_memory_mib": 6144,
+      "strategy": "split-concurrent",
+      "wall_seconds": [
+        38.444168,
+        37.818908,
+        39.104192
+      ],
+      "median_wall_seconds": 38.444168,
+      "snp_sample_workers_admitted": [
+        1,
+        1,
+        1
+      ],
+      "caller_overlap_seconds": [
+        33.927618,
+        33.343084,
+        34.415698
+      ]
+    },
+    {
+      "cpus": 2,
+      "total_planner_memory_mib": 6144,
+      "strategy": "combined",
+      "wall_seconds": [
+        27.178029,
+        28.012349,
+        29.885213
+      ],
+      "median_wall_seconds": 28.012349,
+      "snp_sample_workers_admitted": [
+        2,
+        2,
+        2
+      ],
+      "caller_overlap_seconds": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "cpus": 2,
+      "total_planner_memory_mib": 6144,
+      "strategy": "split-concurrent",
+      "wall_seconds": [
+        18.936837,
+        18.297304,
+        18.963881
+      ],
+      "median_wall_seconds": 18.936837,
+      "snp_sample_workers_admitted": [
+        1,
+        1,
+        1
+      ],
+      "caller_overlap_seconds": [
+        15.982344,
+        15.586926,
+        16.337728
+      ]
+    },
+    {
+      "cpus": 4,
+      "total_planner_memory_mib": 6144,
+      "strategy": "combined",
+      "wall_seconds": [
+        26.48163,
+        26.354954,
+        26.147345
+      ],
+      "median_wall_seconds": 26.354954,
+      "snp_sample_workers_admitted": [
+        2,
+        2,
+        2
+      ],
+      "caller_overlap_seconds": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "cpus": 4,
+      "total_planner_memory_mib": 6144,
+      "strategy": "split-concurrent",
+      "wall_seconds": [
+        19.770941,
+        19.886011,
+        19.553537
+      ],
+      "median_wall_seconds": 19.770941,
+      "snp_sample_workers_admitted": [
+        1,
+        1,
+        1
+      ],
+      "caller_overlap_seconds": [
+        12.462353,
+        13.349036,
+        12.209492
+      ]
+    },
+    {
+      "cpus": 4,
+      "total_planner_memory_mib": 6144,
+      "strategy": "split-sequential",
+      "wall_seconds": [
+        34.888587,
+        34.82669,
+        33.374764
+      ],
+      "median_wall_seconds": 34.82669,
+      "snp_sample_workers_admitted": [
+        1,
+        1,
+        1
+      ],
+      "caller_overlap_seconds": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "cpus": 4,
+      "total_planner_memory_mib": 3072,
+      "strategy": "combined",
+      "wall_seconds": [
+        33.862906,
+        31.447872,
+        33.346415
+      ],
+      "median_wall_seconds": 33.346415,
+      "snp_sample_workers_admitted": [
+        1,
+        1,
+        1
+      ],
+      "caller_overlap_seconds": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "cpus": 4,
+      "total_planner_memory_mib": 3072,
+      "strategy": "split-concurrent",
+      "wall_seconds": [
+        20.78533,
+        26.320082,
+        19.019039
+      ],
+      "median_wall_seconds": 20.78533,
+      "snp_sample_workers_admitted": [
+        1,
+        1,
+        1
+      ],
+      "caller_overlap_seconds": [
+        15.645053,
+        19.80342,
+        14.366464
+      ]
+    },
+    {
+      "cpus": 4,
+      "total_planner_memory_mib": 3072,
+      "strategy": "split-sequential",
+      "wall_seconds": [
+        40.50164,
+        40.09689,
+        35.742586
+      ],
+      "median_wall_seconds": 40.09689,
+      "snp_sample_workers_admitted": [
+        1,
+        1,
+        1
+      ],
+      "caller_overlap_seconds": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "private_index_reuse_at_four_cpus": [
+    {
+      "cpus": 4,
+      "total_planner_memory_mib": 6144,
+      "strategy": "candidate",
+      "wall_seconds": [
+        27.507362,
+        27.277298,
+        28.02805
+      ],
+      "median_wall_seconds": 27.507362,
+      "snp_sample_workers_admitted": [
+        2,
+        2,
+        2
+      ],
+      "coverage_probe_method": "private-alignment-index",
+      "both_sample_estimates_seconds": [
+        0.477129,
+        0.483337,
+        0.446039
+      ]
+    },
+    {
+      "cpus": 4,
+      "total_planner_memory_mib": 6144,
+      "strategy": "combined",
+      "wall_seconds": [
+        29.184658,
+        27.055415,
+        27.950704
+      ],
+      "median_wall_seconds": 27.950704,
+      "snp_sample_workers_admitted": [
+        2,
+        2,
+        2
+      ],
+      "coverage_probe_method": "private-target-index",
+      "both_sample_estimates_seconds": [
+        2.117545,
+        1.973428,
+        2.163818
+      ]
+    }
+  ]
+}

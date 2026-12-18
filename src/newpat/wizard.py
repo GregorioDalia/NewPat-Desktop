@@ -242,7 +242,8 @@ def run_wizard(
         ui.message("Ctrl+C annulla l'operazione corrente e torna al menu principale. Per uscire scegliere 0 dal menu principale.", kind="muted")
         if not settings.error and settings.preferences.check_updates_on_startup:
             try:
-                run_updates(ui, layout, settings.preferences, dry_run=dry_run, startup=True)
+                run_updates(ui, layout, settings.preferences, dry_run=dry_run, startup=True,
+                            preferences_store=preferences_store)
             except (Cancelled, KeyboardInterrupt):
                 ui.message("Verifica iniziale annullata. Ritorno al menu principale.")
         while True:
@@ -284,7 +285,8 @@ def run_wizard(
                     _check_environment(ui, workflows, dry_run)
                     continue
                 if choice == "9":
-                    if run_updates(ui, layout, settings.preferences, dry_run=dry_run):
+                    if run_updates(ui, layout, settings.preferences, dry_run=dry_run,
+                                   preferences_store=preferences_store):
                         return HANDOFF_EXIT_CODE
                     continue
                 if settings.error:
@@ -352,7 +354,9 @@ def run_wizard(
                             "n": "cpin", "f": "fetal_sex",
                         }[choice])
                         run_dir = method(**form.arguments())
-                    except KeyboardInterrupt:
+                    except KeyboardInterrupt as exc:
+                        for note in getattr(exc, "__notes__", ()):
+                            ui.message(f"Avviso: {note}", kind="warning")
                         interrupted_run = workflows.runner.last_run_dir
                         if isinstance(interrupted_run, Path) and interrupted_run != previous_run:
                             last_run = interrupted_run

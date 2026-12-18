@@ -166,7 +166,7 @@ def fixtures(work: Path) -> dict[str, Path]:
     paths = {}
     for name, content in contents.items():
         paths[name] = external / name
-        paths[name].write_text(content, encoding="utf-8")
+        paths[name].write_text(content, encoding="utf-8", newline="\n")
     return paths
 
 

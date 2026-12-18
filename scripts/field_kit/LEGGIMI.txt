@@ -1,10 +1,11 @@
-Collaudo compatto NewPat 0.9.100 con ID16_11
+Collaudo compatto NewPat con ID16_11
 Windows 11 e macOS Apple Silicon
 
 Avvio
 -----
-1. Usa la candidata già installata abbinata allo ZIP. Il kit controlla il
-   commit esatto. Se è il primo avvio di NewPat, apri l'app e completa la
+1. Usa la candidata già installata abbinata allo ZIP. Il kit controlla
+   versione e commit (source-version.txt e source-commit.txt).
+   Se è il primo avvio di NewPat, apri l'app e completa la
    preparazione del runtime.
 2. Estrai l'intero ZIP in una nuova cartella locale. Collega il computer
    all'alimentazione e chiudi eventuali esperimenti NewPat in esecuzione.

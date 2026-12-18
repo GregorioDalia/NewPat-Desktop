@@ -42,13 +42,10 @@ def collect_engine_notices(engine_version: str, destination: Path) -> dict:
 
 def main() -> None:
     base_image, source_directory = sys.argv[1:]
-    packages = dict(
-        line.split("\t", 1)
-        for line in Path("/usr/share/newpat/apt-versions.tsv").read_text().splitlines()
-    )
+    packages, other = component.dpkg_inventory(Path("/usr/share/newpat/apt-versions.tsv").read_text())
     engine_version = subprocess.check_output(["dockerd", "--version"], text=True).strip()
     marker = {
-        "schema_version": 2,
+        "schema_version": 3,
         "vendor": "newpat-desktop",
         "purpose": "dedicated-wsl-runtime",
         "source_sha256": component.source_inventory(Path(source_directory)),
@@ -56,6 +53,7 @@ def main() -> None:
         "os": "debian-bookworm",
         "architecture": subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip(),
         "apt_packages": packages,
+        "dpkg_other_states": other,
         "docker_apt_repository": "https://download.docker.com/linux/debian",
         "docker_apt_key_sha256": hashlib.sha256(
             Path("/etc/apt/keyrings/docker.asc").read_bytes()

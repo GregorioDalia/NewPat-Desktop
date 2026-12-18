@@ -6,6 +6,7 @@ import re
 import tempfile
 import unittest
 
+from reference_fixtures import bgzf_block
 from newpat_scientific.dnp import prepare_dnp
 from newpat_scientific.errors import ValidationError
 
@@ -247,7 +248,7 @@ class DnpEngineTests(unittest.TestCase):
                     self.assert_rejected_without_writes(case)
 
     def test_preexisting_staging_and_native_temporary_files_are_protected(self):
-        for name in ("work/bamlist.txt", "work/DNP_list.txt", "mpileup.txt",
+        for name in ("work/bamlist.txt", "work/DNP_list.txt", "mpileup.txt", "pileups",
                      "bedfile_for_mpileup.bed", "output/previous.txt"):
             target = self.run / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -297,17 +298,24 @@ class DnpEngineTests(unittest.TestCase):
             self.panel.write_text(line + "\n", encoding="utf-8")
             self.assert_rejected_without_writes(self.request)
 
+    def test_rejects_stale_fai_before_writing_dnp_inputs(self):
+        index = Path(str(self.reference) + ".fai")
+        index.write_bytes(index.read_bytes().replace(b"\t313\t", b"\t314\t"))
+        self.assert_rejected_without_writes(self.request)
+
     def test_compressed_reference_requires_both_indexes(self):
         for extension in (".gz", ".bgz", ".bgzf"):
             reference = self.inputs / ("genome.fa" + extension)
-            reference.write_bytes(b"compressed FASTA fixture")
+            reference.write_bytes(bgzf_block(self.reference.read_bytes()) + bgzf_block(b""))
             Path(str(reference) + ".fai").write_bytes(Path(str(self.reference) + ".fai").read_bytes())
             request = {**self.request, "reference": str(reference),
                        "work_dir": str(self.root / extension[1:] / "work"),
                        "out_dir": str(self.root / extension[1:] / "output")}
             with self.subTest(extension=extension):
                 self.assert_rejected_without_writes(request)
-                Path(str(reference) + ".gzi").write_bytes(b"compressed index")
+                Path(str(reference) + ".gzi").write_bytes(b"stale")
+                self.assert_rejected_without_writes(request)
+                Path(str(reference) + ".gzi").write_bytes(bytes(8))
                 prepared = prepare_dnp(request)
                 self.assertIn(f"--reference={reference.as_posix()}", prepared.native_arguments)
 

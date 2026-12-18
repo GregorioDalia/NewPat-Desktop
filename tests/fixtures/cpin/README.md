@@ -19,5 +19,5 @@ Population REF/ALT frequencies are 0.6/0.4. The mother is homozygous REF except 
 With all four mother/child genotype combinations enabled, five loci contribute
 to one CPI per trio, given by `1.25 × (1 / 0.6) × (epsilon / 0.4)² × 1`.
 There are two matches, two mismatches and one site without an obligatory
-paternal allele. The default epsilon is 0.001 for SNPs and 0.0000892303778101497
+paternal allele. The default epsilon is 0.001 for SNPs and 0.00008923
 for DNPs. The optional panel restricts the inputs to loci 1–3.

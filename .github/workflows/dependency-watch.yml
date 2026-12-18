@@ -1,0 +1,61 @@
+name: Upstream dependency report
+
+on:
+  schedule:
+    - cron: '43 5 * * 1'
+  workflow_dispatch:
+  push:
+    branches: [main, dev/1.0-integration]
+    paths:
+      - '.github/workflows/dependency-watch.yml'
+      - '.github/scripts/dependency_watch.py'
+      - '.github/scripts/upstream_sources.py'
+      - '.github/scripts/test_dependency_watch.py'
+      - '.github/scripts/security_inventory.py'
+      - '.github/scripts/install_inno.ps1'
+      - 'docker/scientific-runtime/Dockerfile'
+      - 'docker/scientific-runtime/r-packages.tsv'
+      - 'installer/runtime/Dockerfile'
+      - 'installer/macos/dependencies.json'
+      - 'scripts/distribution_support.py'
+      - 'src/newpat/macos_runtime.py'
+      - 'src/newpat/desktop/native/windows/dependencies.json'
+      - 'src/newpat/desktop/web/vendor/manifest.json'
+      - 'src/newpat/desktop/web/vendor/pdfmake/manifest.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-watch-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout the selected source pins
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare source pins with public upstream metadata
+        run: python3.12 .github/scripts/dependency_watch.py
+      - name: Show review candidates and incomplete checks
+        if: always()
+        run: |
+          if test -f build/upstream-dependencies/summary.md; then
+            cat build/upstream-dependencies/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Dependency report unavailable. Check source pin parsing and job logs.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Retain the report including partial results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: newpat-upstream-dependencies
+          path: |
+            build/upstream-dependencies/versions.json
+            build/upstream-dependencies/summary.md
+          retention-days: 90
+          if-no-files-found: error

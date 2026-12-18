@@ -1,7 +1,6 @@
 """Desktop result contracts: native identity, units, paging and scoped access."""
 import csv
 import hashlib
-import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,9 +43,93 @@ def make_run(root, module="contamination", name="example", marker="DNP", mapping
     return run
 
 
+def test_archived_experiment_keeps_logging_failure_separate_from_run_status(archive):
+    run = make_run(archive)
+    metadata = json.loads((run / "run.json").read_bytes())
+    store = ResultsStore(archive)
+    for reason in ("disk full", "", None, {"error": 1}):
+        write_json(run / "run.json", {**metadata, "log_error": reason})
+        record = store.get_run("example")
+        assert record["status"] == "succeeded" and record["error"] is None
+        assert record.get("log_error") == ("disk full" if reason == "disk full" else None)
+
+
+def test_archived_experiment_only_recovers_a_matching_terminal_diagnosis(archive):
+    run = make_run(archive)
+    store = ResultsStore(archive)
+    metadata = json.loads((run / "run.json").read_bytes())
+    failure = {"type": "RuntimeExecutionError", "message": "old diagnostic"}
+    command = {"status": "failed", "returncode": 137,
+               "container_diagnostics": {"diagnosis": {"kind": "sigkill_unconfirmed"}}}
+
+    def reopen(error, commands, status="failed"):
+        write_json(run / "run.json", {**metadata, "status": status, "commands": commands, "error": error})
+        original = (run / "run.json").read_bytes()
+        observed = store.get_run("example")["error"]
+        assert (run / "run.json").read_bytes() == original
+        return observed
+
+    assert reopen(failure, [command]) == {**failure, "code": "sigkill_unconfirmed"}
+    cancelled = {"type": "KeyboardInterrupt", "message": ""}
+    assert reopen(cancelled, [command], "interrupted") == {**cancelled, "code": "interrupted"}
+    for error in ("old text", {**failure, "code": "runtime_timeout"}, {**failure, "type": "ValidationError"}):
+        assert reopen(error, [command]) == error
+    for last in (None, {}, {**command, "returncode": 0}, {**command, "status": "succeeded"},
+                 {**command, "container_diagnostics": {"diagnosis": "unknown"}}):
+        assert reopen(failure, [command, last]) == failure
+
+
+def test_archive_dnp_access_requires_an_actual_dispatch(archive):
+    run = make_run(archive, "dnp-call")
+    store = ResultsStore(archive)
+    diagnostic = run / "work/dnp-pileup.json"
+    assert store.get_run("example")["dnp_acquisitions"] == []
+    write_json(diagnostic, {"schema_version": 1, "strategy": "indexed-chromosomes",
+                            "parallel": {"workers": 1, "reason": "stale-index"}})
+    assert store.get_run("example")["dnp_acquisitions"] == []
+    write_json(diagnostic, {"schema_version": 1, "index_access": "private-target-index",
+        "parallel": {"workers": 2, "planned_workers": 2, "reason": "indexed-chromosomes"}})
+    assert store.get_run("example")["dnp_acquisitions"] == [
+        {"method": "private-target-index", "workers": 2, "planned_workers": 2, "reason": "indexed-chromosomes"}]
+
+
+def test_archived_dnp_phase_override_uses_assigned_workers_and_recorded_limit(archive):
+    run = make_run(archive, "dnp-call")
+    store = ResultsStore(archive)
+    meta = json.loads((run / "run.json").read_bytes())
+    # Counts and decisions from the native synthetic DNP distributed-timing run.
+    access = {"schema_version": 1, "index_access": "private-target-index",
+              "parallel": {"workers": 3, "planned_workers": 3, "reason": "indexed-chromosomes"}}
+    budget = {"schema_version": 1, "interface": "newpat-parallel-v1", "tasks": 4,
+              "workers": 3, "reason": "acquisition-memory-budget", "max_workers": 4}
+    blocks = {"schema_version": 1, "status": "succeeded", "scheduling_strategy": "global-sample-blocks",
+              "workers": 2, "observed_workers": 2, "task_count": 2}
+    work = run / "work"
+    write_json(work / "dnp-pileup.json", access)
+    write_json(work / "dnp-acquisition-budget.json", budget)
+    write_json(work / "dnp-blocks.json", blocks)
+    assert store.get_run("example")["dnp_worker_reductions"] == []
+    meta["execution_options"] = {"max_workers": 4}
+    meta["concurrent_execution"] = {"requested_options": {"dnp_pileup_workers": 4, "dnp_r_workers": 4}}
+    write_json(run / "run.json", meta)
+    pileup, r = store.get_run("example")["dnp_worker_reductions"]
+    assert pileup == {"phase": "pileup", "requested": 4, "planned": 3, "assigned": 3,
+                      "reason": "acquisition-memory-budget"}
+    assert r == {"phase": "r", "requested": 4, "assigned": 2, "reason": "task-count"}
+
+    # A full allocation with a lower observed peak is not an allocation reduction.
+    write_json(work / "dnp-blocks.json", {**blocks, "workers": 4, "task_count": 6})
+    assert store.get_run("example")["dnp_worker_reductions"] == [pileup]
+    for partial in ({"observed_workers": 1}, {**blocks, "status": "started"}, {**blocks, "workers": True}):
+        write_json(work / "dnp-blocks.json", partial)
+        assert store.get_run("example")["dnp_worker_reductions"] == [pileup]
+    write_json(work / "dnp-pileup.json", {"schema_version": 1, "index_access": "sequential-scan"})
+    assert store.get_run("example")["dnp_worker_reductions"] == []
+
+
 def validation(run, module, artifacts, warnings=None):
     write_json(run / "work/scientific-validation.json", {"schema_version": 1, "workflow": module,
-               "status": "passed", "artifacts": artifacts, "quality_warnings": warnings or []})
+               "status": "validated", "artifacts": artifacts, "quality_warnings": warnings or []})
 
 
 def artifact(run, relative, **kw):
@@ -104,6 +187,27 @@ def test_large_table_pagination_filters_and_original_row_numbers(archive):
         store.table("example", f["id"], filters={"not-a-column": "x"})
 
 
+@pytest.mark.parametrize(("extension", "delimiter"), [("csv", ","), ("tsv", "\t")])
+def test_table_filters_count_logical_records_and_preserve_quoted_cells(archive, extension, delimiter):
+    run = make_run(archive)
+    path = run / f"output/quoted.{extension}"
+    with path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream, delimiter=delimiter)
+        writer.writerows([["note", "value"], ["unrelated", "NA"], [],
+                          ["Straße\r\nquoted" + delimiter + ' "item"', "0"], ["Straße", "NA"]])
+    store = ResultsStore(archive)
+    file_id = file_named(store, path.name)["id"]
+    page = store.table("example", file_id, limit=1, query="STRASSE", filters={"value": ["0", "NA"]})
+    assert page["rows"] == [{"note": "Straße\r\nquoted" + delimiter + ' "item"', "value": "0"}]
+    assert (page["total"], page["matched"], page["row_numbers"], page["has_more"]) == (3, 2, [1], True)
+    assert store.table("example", file_id, offset=1, query="STRASSE")["rows"] == [{"note": "Straße", "value": "NA"}]
+    assert store.table("example", file_id, filters={"value": []})["matched"] == 0
+    with path.open("ab") as stream:
+        stream.write(b"incomplete\r\n")
+    with pytest.raises(ValueError, match="riga 5"):
+        store.table("example", file_id, limit=1)
+
+
 def test_invalid_tables_and_mid_read_mutation_are_rejected(archive, monkeypatch):
     run = make_run(archive)
     target = run / "output/bad.tsv"
@@ -116,12 +220,12 @@ def test_invalid_tables_and_mid_read_mutation_are_rejected(archive, monkeypatch)
     with pytest.raises(ValueError, match="completa"):
         store.table("example", f["id"])
     target.write_text("a\tb\n1\t2\n")
-    from newpat.desktop import results
-    original = results._rows
-    def changed(path):
-        yield from original(path)
-        path.write_text("a\tb\n3\t4\nextra\trow\n")
-    monkeypatch.setattr(results, "_rows", changed)
+    from newpat.desktop import result_tables
+    original = result_tables._checked_records
+    def changed(reader, width):
+        yield from original(reader, width)
+        target.write_text("a\tb\n3\t4\nextra\trow\n")
+    monkeypatch.setattr(result_tables, "_checked_records", changed)
     with pytest.raises(ValueError, match="cambiato"):
         store.table("example", f["id"])
 
@@ -140,14 +244,43 @@ def test_native_dnp_aliases_map_to_recorded_samples_not_list_position(archive):
         artifact(run, "output/individual_outputs/full_output_sample_0002.txt", sample="paternal", native_name="sample_0002")]})
     store = ResultsStore(archive)
     first, second = store.overview("example")["modules"][0]["entries"]
-    assert first["sample_id"] == "maternal" and first["label"] == "Mother.bam"
+    assert first["sample_id"] == "maternal" and first["sample_label"] == "Mother.bam"
+    assert first["label"].startswith("maternal · Mother.bam · ")
     assert summary_metrics(first)["hom_ref"] == "1" and summary_metrics(second)["hom_alt"] == "1"
     plots = [f for f in store.files("example") if f["kind"] == "pdf"]
     assert [p["sample_id"] for p in plots] == ["maternal", "paternal"]
     assert first["plot_file_ids"] == [plots[0]["id"]]
+    # Shared plots must retain their position and may not bring in another sample's plot.
+    for shared in ("all.pdf", "totals.pdf"):
+        (run / "output" / shared).write_bytes(b"%PDF-test")
+    group, = store.overview("example")["modules"]
+    shared_files = {f["name"]: f["id"] for f in group["files"] if f["name"] in ("all.pdf", "totals.pdf")}
+    for entry, plot in zip(group["entries"], plots, strict=True):
+        assert entry["plot_file_ids"] == [shared_files["all.pdf"], plot["id"], shared_files["totals.pdf"]]
     matrix = file_named(store, "output_AllGenotypes.txt")
     columns = store.table("example", matrix["id"])["columns"]
     assert columns[3]["label"] == "Genotipo · Mother.bam"
+
+
+@pytest.mark.parametrize("ids", [("CaseA", "sample_0001"), ("sample_0002", "sample_0001")])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_dnp_matrix_resolves_aliases_from_original_ids_only(archive, ids, reverse):
+    names = ("mother.bam", "father.bam")
+    mapping = [{"sample_id": sid, "original_path": name} for sid, name in zip(ids, names, strict=True)]
+    run = make_run(archive, "dnp-call", mapping=mapping)
+    artifacts = []
+    for i, sid in enumerate(ids, 1):
+        alias = f"sample_{i:04d}"
+        path = f"output/individual_outputs/full_output_{alias}.txt"
+        table(run / path, ["chr", "pos1", "pos2", "GT"], [["chr1", 1, 2, "0/0" if i == 1 else "0/1"]])
+        artifacts.append(artifact(run, path, sample=sid, native_name=alias))
+    table(run / "output/summary/output_AllGenotypes.txt", ["chr", "pos1", "pos2", "GT_sample_0001", "GT_sample_0002"],
+          [["chr1", 1, 2, "0/0", "0/1"]])
+    validation(run, "dnp-call", {"dnp-tables": artifacts[::-1] if reverse else artifacts})
+    store = ResultsStore(archive, language="en")
+    matrix = store.table("example", file_named(store, "output_AllGenotypes.txt")["id"])
+    assert [(c["label"], matrix["rows"][0][c["key"]]) for c in matrix["columns"][3:]] == [
+        ("Genotype · mother.bam", "0/0"), ("Genotype · father.bam", "0/1")]
 
 
 def test_cpi_log_scale_family_and_named_cutoff_curve_mapping(archive):
@@ -178,6 +311,38 @@ def test_cpi_log_scale_family_and_named_cutoff_curve_mapping(archive):
     assert summary_metrics(entries[0])["CPI_medianFF"] == "0.602"
 
 
+def test_summary_resolves_each_family_and_panel_independently_of_archive_order(archive):
+    run = make_run(archive, "cpi")
+    summary = "output/Summary_FetalFraction_CPI.csv"
+    table(run / summary, ["Pair", "Cutoff", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
+          [["p2", "B", "0.3", 5, 5], ["p1", "A", "0.2", 5, 5], ["p2", "A", "0.1", 5, 5]])
+    families, expected = [], {}
+    for i, native in enumerate(("p1", "p2")):
+        curves = []
+        for j, cutoff in enumerate(("A", "B"), 1):
+            path = f"output/curves/{native}_panel_{j}.tsv"
+            table(run / path, ["Iteration", "log_CPI", "CPI"], [[1, "0.3", "2"]])
+            count = i * 2 + j
+            curves.append(artifact(run, path, cutoff=cutoff, prenatal_support={"paternal_used_at_median": count}))
+            expected[native, cutoff] = (path, str(count))
+        families.append({"pair": f"family{i}", "native_pair": native, "curves": curves})
+    validation(run, "cpi", {"summary": artifact(run, summary), "cpi-pairs": families})
+    store = ResultsStore(archive)
+    group, = store.overview("example")["modules"]
+    paths = {f["id"]: f["relative_path"] for f in group["files"]}
+    assert [entry["family_id"] for entry in group["entries"]] == ["family1", "family0", "family1"]
+    for entry in group["entries"]:
+        curve, = entry["curve_file_ids"]
+        actual = paths[curve], summary_metrics(entry)["paternal_used_at_median"]
+        assert actual == expected[entry["native_family"], entry["cutoff"]]
+
+    # A new read must use the current inventory, including files moved since the previous read.
+    (run / expected["p2", "B"][0]).unlink()
+    first, second, third = store.overview("example")["modules"][0]["entries"]
+    assert first["curve_file_ids"] == [] and "paternal_used_at_median" not in summary_metrics(first)
+    assert second["curve_file_ids"] and third["curve_file_ids"]
+
+
 def test_postnatal_scalar_uses_recorded_log_bounds_and_links_included_and_excluded_sites(archive):
     run = make_run(archive, "cpin", marker="SNP")
     names = ("family_panel_1", "second", "third", "fourth", "fifth", "sixth")
@@ -196,7 +361,8 @@ def test_postnatal_scalar_uses_recorded_log_bounds_and_links_included_and_exclud
     settings = "output/scientific-settings.json"
     write_json(run / settings, {"schema_version": 1, "workflow": "cpin",
                                 "parameters": {"log_cpi_lower": -3, "log_cpi_upper": 2}})
-    validation(run, "cpin", {"scientific-settings": artifact(run, settings), "cpin-trios": families})
+    validation(run, "cpin", {"scientific-settings": artifact(run, settings), "cpin-trios": families,
+                             "summary": artifact(run, "output/Summary_Postnatal_CPI.txt")})
     store = ResultsStore(archive, language="en")
     group = store.overview("example")["modules"][0]
     assert group["summary_columns"]["Mismatch_probability"]["label"] == "Paternal mismatch weight"
@@ -230,13 +396,16 @@ def test_cpin_selection_and_interval_endpoints_stay_separate(archive):
         analyses.append({"analysis": analysis, "curve": artifact(run, relative)})
     validation(run, "cpin", {"cpin-trios": [{"trio": "family", "native_trio": name, "analyses": analyses, "sites": artifact(run, site)}]})
     store = ResultsStore(archive)
-    entries = store.overview("example")["modules"][0]["entries"]
+    group = store.overview("example")["modules"][0]
+    entries = group["entries"]
     assert len(entries) == 2 and entries[0]["analysis"] != entries[1]["analysis"]
     assert all(e["summary"]["kind"] == "postnatal_cpi" and "guide_band" not in e["summary"] for e in entries)
     assert [summary_metrics(e)["CPI"] for e in entries] == ["0.00046474155109453", "0.000278844930656718"]
     assert [summary_metrics(e)["Log10_CPI"] for e in entries] == ["-3.33278849686833", "-3.55463724648469"]
-    assert entries[0]["curve_file_ids"] != entries[1]["curve_file_ids"]
-    page = store.table("example", entries[0]["curve_file_ids"][0])
+    assert all(not e["curve_file_ids"] for e in entries)
+    originals = [file for file in group["files"] if file["name"].endswith("_curve.tsv")]
+    assert {file["analysis"] for file in originals} == {entry["analysis"] for entry in entries}
+    page = store.table("example", originals[0]["id"])
     assert [(r["Min_child_reads"], r["Through_min_child_reads"]) for r in page["rows"]] == [("2", "5"), ("6", "6"), ("7", "10")]
     assert column_description("Status")["values"]["quality_filter"] == "Filtro di qualità non superato"
 
@@ -268,13 +437,14 @@ def test_prenatal_guides_use_published_value_support_and_run_settings(archive, m
     relative = "output/scientific-settings.json"
     write_json(run / relative, {"schema_version": 1, "workflow": "cpi",
                                "parameters": {"log_cpi_lower": -2.25, "log_cpi_upper": 3.5}})
-    validation(run, "cpi", {"scientific-settings": artifact(run, relative)})
+    validation(run, "cpi", {"scientific-settings": artifact(run, relative),
+                            "summary": artifact(run, "output/Summary_FetalFraction_CPI.csv")})
     store = ResultsStore(archive)
     entries = store.overview("example")["modules"][0]["entries"]
     assert all(e["summary"]["kind"] == "prenatal_cpi" and e["summary"]["step_status"] == "succeeded" for e in entries)
     guides = [e["summary"]["guide_band"] for e in entries]
     assert [g["position"] if g else None for g in guides] == [
-        "below", "at_lower", "between", "at_upper", "above", None, None, None, None, None]
+        "below", None, "between", None, "above", None, None, None, None, None]
     assert all(g["lower"] == "-2.25" and g["upper"] == "3.5" for g in guides if g)
     assert [summary_metrics(e)["CPI_medianFF"] for e in entries[:9]] == [*estimates[:5], None, None, None, None]
 
@@ -298,19 +468,20 @@ def test_prenatal_guides_require_valid_recorded_parameters_and_completed_step(ar
     write_json(run / "run.json", {**metadata, "status": status})
     write_json(run / "output/scientific-settings.json", {"schema_version": 1, "workflow": workflow,
                "parameters": {"log_cpi_lower": lower, "log_cpi_upper": upper}})
+    validation(run, "cpi", {"scientific-settings": artifact(run, "output/scientific-settings.json")})
     table(run / "output/Summary_FetalFraction_CPI.csv", ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
           [["family", "2", 10, 5]])
     entry = ResultsStore(archive).overview("example")["modules"][0]["entries"][0]
     assert entry["summary"]["guide_band"] is None and entry["summary"]["step_status"] == status
 
 
-def test_prenatal_workflow_steps_do_not_share_guides(archive):
+def test_prenatal_workflow_steps_do_not_share_guides_or_family_files(archive):
     from test_workflow_five_modules import plan_for
     from newpat_scientific.plan import validate_plan
     run = make_run(archive, "analysis")
     source = plan_for("SNP", called=False)
     prenatal = next(step for step in source["steps"] if step["workflow"] == "cpi")
-    source["steps"] = [{**prenatal, "id": name} for name in ("first", "second")]
+    source["steps"] = [{**prenatal, "id": name} for name in ("first", "second", "legacy")]
     del source["presentation"]
     plan = validate_plan(source)["plan"]
     expected = [{"id": s["id"], "workflow": s["workflow"]} for s in plan["steps"]]
@@ -319,16 +490,45 @@ def test_prenatal_workflow_steps_do_not_share_guides(archive):
         "sample_mapping": [{"sample_id": s["id"], "original_path": s["id"] + ".tsv", "container_path": s["path"]}
                            for s in plan["samples"]]}
     write_json(run / "run.json", metadata)
-    write_json(run / "output/workflow/workflow-state.json", {"schema_version": 1, "interface": "workflow-plan-execution-v2",
-               "status": "succeeded", "steps": [{**s, "status": "succeeded", "artifacts": {}} for s in expected]})
-    for name, upper in [("first", 1), ("second", 4)]:
-        output = run / "output/workflow/steps" / name / "output"
+    workflow_root = run / "output/workflow"
+    observed = []
+    for step in expected:
+        upper = 4 if step["id"] == "second" else 1
+        relative = f"steps/{step['id']}/output/scientific-settings.json"
+        output = (workflow_root / relative).parent
         write_json(output / "scientific-settings.json", {"schema_version": 1, "workflow": "cpi",
                    "parameters": {"log_cpi_lower": -1, "log_cpi_upper": upper}})
-        table(output / "Summary_FetalFraction_CPI.csv", ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
+        summary = output / "Summary_FetalFraction_CPI.csv"
+        table(summary, ["Pair", "CPI_medianFF", "N_sites_mother", "N_sites_father"],
               [["family", "3", "2", "1"]])
-    entries = ResultsStore(archive).overview("example")["modules"][0]["entries"]
-    assert [(e["step_id"], e["summary"]["guide_band"]["position"]) for e in entries] == [("first", "above"), ("second", "between")]
+        artifacts = {} if step["id"] == "legacy" else {"scientific-settings": artifact(workflow_root, relative)}
+        artifacts["summary"] = artifact(workflow_root, summary.relative_to(workflow_root).as_posix())
+        # Deliberately reuse both the native name and family ID in different steps.
+        if step["id"] != "legacy":
+            curve = output / "family_curve.tsv"
+            table(curve, ["Iteration", "log_CPI", "CPI"], [[1, "3", "1000"]])
+            artifacts["cpi-pairs"] = [{
+                "pair": "same_id", "native_pair": "family", "father": {"sample": step["id"]},
+                "curves": [artifact(workflow_root, curve.relative_to(workflow_root).as_posix())],
+            }]
+        observed.append({**step, "status": "succeeded", "artifacts": artifacts})
+    write_json(workflow_root / "workflow-state.json", {"schema_version": 1, "interface": "workflow-plan-execution-v2",
+               "status": "succeeded", "steps": observed})
+    group, = ResultsStore(archive).overview("example")["modules"]
+    entries = group["entries"]
+    bands = {entry["step_id"]: entry["summary"]["guide_band"] for entry in entries}
+    assert bands["first"]["position"] == "above" and bands["second"]["position"] == "between"
+    assert bands["legacy"] is None
+    files = {f["id"]: f for f in group["files"]}
+    assert [entry["step_id"] for entry in entries] == [step["id"] for step in expected]
+    by_step = {entry["step_id"]: entry for entry in entries}
+    for entry in (by_step["first"], by_step["second"]):
+        curve_id, = entry["curve_file_ids"]
+        assert entry["family_id"] == "same_id"
+        assert entry["family_label"] == files[curve_id]["family_label"] == entry["step_id"]
+        assert files[curve_id]["step_id"] == entry["step_id"]
+    assert by_step["legacy"]["family_id"] == "family"
+    assert not by_step["legacy"]["curve_file_ids"]
 
 
 def test_summaries_with_insufficient_sites_keep_original_cells(archive):
@@ -376,7 +576,7 @@ def test_interactive_prenatal_curve_is_complete_and_keeps_original_values(archiv
     assert (run / relative).read_bytes() == original
 
 
-def test_interactive_postnatal_curve_keeps_intervals_and_site_counts(archive):
+def test_archived_postnatal_tables_keep_intervals_and_site_counts_without_interactive_curve(archive):
     run = make_run(archive, "cpin")
     relative = "output/curves/family_all_compatible_sites_curve.tsv"
     columns = ["Min_child_reads", "Through_min_child_reads", "Log10_CPI", "N_sites", "Matching_sites", "Mismatching_sites"]
@@ -384,10 +584,13 @@ def test_interactive_postnatal_curve_keeps_intervals_and_site_counts(archive):
             ["6", "8", "0", "1", "1", "0"]]
     table(run / relative, columns, rows)
     store = ResultsStore(archive)
-    curve = store.curve("example", file_named(store, Path(relative).name)["id"])
+    file_id = file_named(store, Path(relative).name)["id"]
+    with pytest.raises(ValueError, match="non è una curva CPI prenatale"):
+        store.curve("example", file_id)
+    curve = store.table("example", file_id)
     assert curve["rows"] == [dict(zip(columns, row)) for row in rows]
-    assert curve["curve"]["interval_endpoints"] == "inclusive"
-    assert curve["curve"]["through_key"] == "Through_min_child_reads"
+    assert "curve" not in curve
+    assert "entrambi gli estremi" in curve["columns"][1]["description"]
     assert curve["total"] == 2  # no expansion, interpolation or repeated thresholds
 
 
@@ -408,26 +611,27 @@ def test_interactive_curves_reject_partial_or_unbounded_reads_but_keep_original_
     with pytest.raises(ValueError, match="interactive chart limit"):
         store.curve("example", file_id)
     monkeypatch.setattr(results, "_MAX_CURVE_BYTES", 1024)
-    original_rows = results._rows
+    from newpat.desktop import result_tables
+    original_rows = result_tables._checked_records
 
-    def changing_rows(selected):
-        yield from original_rows(selected)
-        selected.write_text("Iteration\tlog_CPI\n2\t8\n")
+    def changing_rows(reader, width):
+        yield from original_rows(reader, width)
+        path.write_text("Iteration\tlog_CPI\n2\t8\n")
 
-    monkeypatch.setattr(results, "_rows", changing_rows)
+    monkeypatch.setattr(result_tables, "_checked_records", changing_rows)
     with pytest.raises(ValueError, match="changed while reading"):
         store.curve("example", file_id)
 
 
 def test_interactive_curve_requires_matching_schema_and_scoped_curve_file(archive, tmp_path):
-    run = make_run(archive, "cpin")
+    run = make_run(archive, "cpi")
     path = run / "output/curves/family_curve.tsv"
-    table(path, ["Iteration", "log_CPI"], [[2, "1"]])
+    table(path, ["Min_child_reads", "Through_min_child_reads", "Log10_CPI"], [[2, 4, "1"]])
     store = ResultsStore(archive)
     file_id = file_named(store, path.name)["id"]
     with pytest.raises(ValueError, match="colonne richieste"):
         store.curve("example", file_id)
-    table(run / "output/not-a-curve.tsv", ["Min_child_reads", "Through_min_child_reads", "Log10_CPI"], [[2, 4, "1"]])
+    table(run / "output/not-a-curve.tsv", ["Iteration", "log_CPI"], [[2, "1"]])
     with pytest.raises(ValueError, match="non è una curva"):
         store.curve("example", file_named(store, "not-a-curve.tsv")["id"])
     for run_id, identifier in [("../outside", file_id), ("example", "../private")]:
@@ -470,6 +674,24 @@ def test_scoped_reads_reject_links_traversal_and_unregistered_ids(archive, tmp_p
     forged = hashlib.sha256(b"work/scientific-validation.json").hexdigest()[:32]
     with pytest.raises(ValueError):
         store.file_path("example", forged)
+
+
+def test_archive_registry_recovers_old_whitespace_and_preserves_last_valid_state(archive, tmp_path, monkeypatch):
+    store = ResultsStore(archive)
+    prior = {"schema_version": 1, "imports": {}, "hidden": [str(tmp_path / "old")]}
+    compact_size = len(json.dumps(prior, separators=(",", ":"), ensure_ascii=False).encode()) + 1
+    monkeypatch.setattr(store, "_REGISTRY_BYTES", compact_size + 4)
+    store.registry_path.parent.mkdir(exist_ok=True, parents=True)
+    store.registry_path.write_text(json.dumps(prior, indent=2), encoding="utf-8")
+    assert store.registry_path.stat().st_size > store._REGISTRY_BYTES
+    assert store._registry() == prior
+    store.hide_path(tmp_path / "old")
+    compact = store.registry_path.read_bytes()
+    assert len(compact) <= store._REGISTRY_BYTES
+    with pytest.raises(ValueError, match="dimensione"):
+        store.hide_path(tmp_path / "new")
+    assert store.registry_path.read_bytes() == compact
+    assert store._registry() == prior
 
 
 def test_import_registers_in_place_persists_and_never_changes_native_files(archive, tmp_path):
@@ -550,7 +772,10 @@ def test_export_roundtrip_preserves_scientific_identity_details_and_warnings(arc
             assert exported.read(name) == (run / name).read_bytes()
         exported.extractall(restored)
     reopened = ResultsStore(restored_root)
-    assert reopened.get_run("example") == store.get_run("example")
+    original, copied = store.get_run("example"), reopened.get_run("example")
+    # Same scientific identity, separate physical archives.
+    assert original.pop("run_token") != copied.pop("run_token")
+    assert original == copied
     assert reopened.overview("example") == before
     assert reopened.table("example", entry["site_file_id"]) == store.table("example", entry["site_file_id"])
 
@@ -693,6 +918,52 @@ def test_archive_reads_only_selected_cards_and_searches_all_runs(archive, monkey
     details.assert_not_called()
 
 
+def test_unavailable_import_does_not_hide_other_runs_or_allow_forgetting_on_access_error(
+        archive, tmp_path, monkeypatch):
+    make_run(archive, name="local")
+    imported = make_run(tmp_path / "external").resolve()
+    store = ResultsStore(archive)
+    identifier, = store.register_run(imported)["imported"]
+    stat = Path.stat
+
+    def deny_metadata(path, *args, **kwargs):
+        if path == imported / "run.json":
+            raise PermissionError("temporarily inaccessible")
+        return stat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", deny_metadata)
+        runs = {run["id"]: run for run in store.list_runs()["runs"]}
+        assert runs["local"]["status"] == "succeeded"
+        assert runs[identifier]["status"] == "unreadable"
+        assert not runs[identifier]["can_remove"]
+        assert not store.forget_missing_import(identifier)
+    restored, = store.list_runs(run_id=identifier)["runs"]
+    assert restored["status"] == "succeeded"
+
+
+def test_import_moved_between_index_and_card_can_be_reopened(archive, tmp_path, monkeypatch):
+    imported = make_run(tmp_path / "external").resolve()
+    store = ResultsStore(archive)
+    identifier, = store.register_run(imported)["imported"]
+    moved = imported.with_name("moved")
+    context = store._context
+
+    def move_before_read(*args, **kwargs):
+        imported.rename(moved)
+        return context(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_context", move_before_read)
+        row, = store.list_runs()["runs"]
+        assert row["id"] == identifier and row["status"] == "unreadable"
+        assert row["can_remove"]
+    moved.rename(imported)
+    assert not store.forget_missing_import(identifier)
+    restored, = store.list_runs()["runs"]
+    assert restored["id"] == identifier and restored["status"] == "succeeded"
+
+
 def test_archive_imports_use_one_registry_snapshot_and_reflect_external_changes(archive, tmp_path, monkeypatch):
     from unittest.mock import Mock
     external = tmp_path / "elsewhere"
@@ -765,6 +1036,40 @@ def test_archive_filters_revalidate_workflow_state_without_run_metadata_change(a
     assert store.list_runs(status="succeeded", marker="DNP")["total"] == 1
 
 
+def test_archive_shows_applied_loci_only_while_the_engine_inventory_matches_its_receipt(archive):
+    from newpat.experiments.result_receipts import receipt_database, record_receipt
+    run = make_run(archive, "dnp-contamination")
+    metadata = json.loads((run / "run.json").read_text())
+    metadata.update(result_receipt=1, run_id="reviewed-run")
+    metadata["parameters"]["sample_mapping"][0]["container_path"] = "/inputs/sample_0001.bam"
+    write_json(run / "run.json", metadata)
+    workflow_root = run / "output/workflow"
+    relative = "steps/contamination/output/Summary.txt"
+    table(workflow_root / relative, ["Sample", "N_sites"], [["A", 2]])
+    review = {"A": {"source_sha256": "a" * 64, "filtered_sha256": "b" * 64,
+                    "loci": [["chr1", 10, 11]], "total": 3, "retained": 2}}
+    counts = "steps/dnp/output/individual_outputs/full_output_sample_0001.txt"
+    details = "steps/contamination/output/contamination_A.txt"
+    for filename in (counts, details):
+        table(workflow_root / filename, ["chr", "pos1", "pos2"], [["chr1", 10, 11]])
+    state = {"schema_version": 1, "interface": "workflow-plan-execution-v2", "status": "succeeded", "exit_code": 0, "steps": [
+        {"id": "dnp", "workflow": "dnp-call", "status": "succeeded", "exit_code": 0,
+         "artifacts": {"dnp-tables": [artifact(workflow_root, counts, sample="A")]}},
+        {"id": "contamination", "workflow": "contamination", "status": "succeeded", "exit_code": 0, "locus_reviews": review,
+         "artifacts": {"summary": artifact(workflow_root, relative),
+                       "contamination-tables": [artifact(workflow_root, details, sample="A")]}}]}
+    state_file = workflow_root / "workflow-state.json"
+    write_json(state_file, state)
+    store = ResultsStore(archive, data_dir=archive.parent)
+    record_receipt(receipt_database(archive.parent), run, metadata)
+    assert store.get_run("example")["locus_reviews"] == {"contamination": review}
+    review["A"]["loci"] = [["chr1", 20, 21]]
+    write_json(state_file, state)
+    changed = store.get_run("example")
+    assert any(w["code"] == "archive.integrity" for w in changed["warnings"])
+    assert "locus_reviews" not in changed
+
+
 def test_archive_filtered_card_uses_the_observation_that_selected_it(archive):
     run = make_run(archive)
     metadata = json.loads((run / "run.json").read_text(encoding="utf-8"))
@@ -795,3 +1100,65 @@ def test_archive_lookup_by_exact_id_excludes_hidden_history(archive, monkeypatch
     assert index.call_count == 1
     assert store.list_runs(run_id="../case-1")["total"] == 0
     assert store.get_run("case-1")["id"] == "case-1"  # Removal preserved the original files.
+
+
+@pytest.mark.parametrize("language,names", [
+    ("it", ["Cromosoma X", "Cromosoma Y", "Autosomi"]),
+    ("en", ["Chromosome X", "Chromosome Y", "Autosomes"]),
+])
+def test_comparison_matrices_follow_recorded_regions_not_lexical_order(language, names):
+    from newpat.desktop.result_summaries import _add_genotypes
+
+    steps = [{"id": name, "workflow": "snp-call", "parameters": {"panel_region": region}}
+             for name, region in zip(("second", "third", "first"), ("x", "y", "autosomes"))]
+    context = {"metadata": {"workflow": "analysis"}, "parameters": {"plan": {"steps": steps}}}
+    group = {"files": [{"kind": "table", "name": "SNPcall_AllGenotypes.txt",
+                        "id": str(i), "step_id": step["id"]} for i, step in enumerate(steps)]}
+    _add_genotypes("run", group, context, {}, language, None)
+    assert [group["matrix_labels"][key] for key in group["matrix_file_ids"]] == names
+
+
+def test_open_view_shares_only_the_current_inventory(archive, monkeypatch):
+    from newpat.errors import DesktopMessageError
+
+    run = make_run(archive, "snp-call", marker="SNP")
+    table(run / "output/SNPcall_output.txt", ["GT", "total_count"], [["0/1", "102"]])
+    original = ResultsStore(archive)
+    expected = {"run": original.get_run("example"), "files": original.files("example"),
+                "overview": original.overview("example")}
+    store = ResultsStore(archive)
+    calls = []
+    for name in ("_checked_run", "_file_descriptors"):
+        def count(*args, original=getattr(store, name), **kw):
+            calls.append(original.__name__)
+            return original(*args, **kw)
+        monkeypatch.setattr(store, name, count)
+    assert store.open_view("example", run_token=expected["run"]["run_token"]) == expected
+    assert calls == ["_checked_run", "_file_descriptors"]
+    table(run / "output/added.tsv", ["id"], [["new"]])
+    assert len(store.open_view("example")["files"]) == len(expected["files"])+1
+    with pytest.raises(DesktopMessageError) as stale:
+        store.open_view("example", run_token="stale")
+    assert stale.value.code == "archive_changed"
+    build = store._build_overview
+
+    def replace_before_return(*args):
+        overview = build(*args)
+        run.rename(archive / "previous")
+        make_run(archive)
+        return overview
+
+    monkeypatch.setattr(store, "_build_overview", replace_before_return)
+    with pytest.raises(DesktopMessageError) as replaced:
+        store.open_view("example")
+    assert replaced.value.code == "archive_changed"
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("0", 0), ("001", 1), ("9" * 18, 10**18 - 1), ("9" * 19, 10**19 - 1),
+    ("1e3", 1000), ("-1", None), ("0.1", None), ("Inf", None), ("NA", None), ("1e309", None),
+])
+def test_read_native_counts_without_rounding(value, expected):
+    from newpat.desktop.result_fields import read_count
+
+    assert read_count(value) == expected

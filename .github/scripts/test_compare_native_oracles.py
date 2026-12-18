@@ -38,6 +38,26 @@ class CompareNativeOraclesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different scientific oracle subcases"):
             compare_reports(self.root, COMMIT)
 
+    def test_native_caller_results_distinguish_admission_from_fallback(self):
+        admitted = {"schema_version": 1, "admitted": True, "reason": "admitted",
+                    "overlap_seconds": 1.5, "index_actions": ["generated", "reused"]}
+        (self.root / "scientific-oracles-amd64/caller-overlap.json").write_text(json.dumps(admitted))
+        path = self.arm / "caller-overlap.json"
+        path.write_text(json.dumps(dict(admitted, admitted=False, reason="insufficient-fixed-capacity", overlap_seconds=0)))
+        summary = compare_reports(self.root, COMMIT, caller_overlap=True)
+        self.assertIn("amd64 overlap observed", summary)
+        self.assertIn("arm64 ordinary plan", summary)
+        for change in ({"overlap_seconds": 0}, {"admitted": False}, {"index_actions": ["generated", "generated"]}):
+            with self.subTest(change=change):
+                path.write_text(json.dumps({**admitted, **change}))
+                with self.assertRaises(ValueError):
+                    compare_reports(self.root, COMMIT, caller_overlap=True)
+        for arch in ("amd64", "arm64"):
+            (self.root / f"scientific-oracles-{arch}/caller-overlap.json").write_text(json.dumps(
+                dict(admitted, admitted=False, reason="insufficient-fixed-capacity", overlap_seconds=0)))
+        with self.assertRaisesRegex(ValueError, "Neither native runner"):
+            compare_reports(self.root, COMMIT, caller_overlap=True)
+
     def test_missing_native_execution_wrong_checkout_and_tool_mismatch_fail(self):
         for file, content, reason in (
             ("architecture.txt", "runner=aarch64\nimage=linux/amd64\nR=x86_64", "native environment"),

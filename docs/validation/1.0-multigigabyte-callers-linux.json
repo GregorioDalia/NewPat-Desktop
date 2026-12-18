@@ -1,0 +1,322 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "0b026f60ed444d7edd15efe5e079f265c3522bd6",
+  "candidate_code_commit": "39b3b94b124578eafdc92ff66cc16d9e586c4789",
+  "tested_runtime_files_sha256": {
+    "src/newpat_scientific/caller_budget.py": "478026ea91f0eac07fc4eadb3f73d5290987ff549677200890c50ae0f59bc3eb",
+    "src/newpat_scientific/catalog_data/dnp-call.json": "6620e117b257f7814e83db50cfc80a2d186e75b3f4c63d0c8a7b9a3c772fb0e6",
+    "src/newpat_scientific/catalog_data/snp-call.json": "7c6b1a54d762bd68ebb960e22ba2edd9b6e4bb81b19a7a388179164959557595",
+    "src/newpat_scientific/snp_parallel.py": "47cb371f5f7eaa3521cbeb765e598ad8a2747248778c4b2fb3a31ff4803fd912"
+  },
+  "scope": "One native Linux engine experiment, including index preparation, plots and internal validation. Installed desktop, VM preparation and PDF export are outside this timing.",
+  "host": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "os": "Linux",
+    "architecture": "x86_64",
+    "python": "3.12.16"
+  },
+  "r": "Rscript (R) version 4.4.2 (2024-10-31)",
+  "samtools": "1.25+htslib-1.25",
+  "filesystem": {
+    "inputs": "ext4",
+    "outputs_and_temporary_files": "ext4"
+  },
+  "cpu_enforcement": "Four logical CPUs enforced with taskset for the engine and its descendants.",
+  "memory_enforcement": "6144 MiB fixed NewPat planning allowance, no per-run kernel memory limit.",
+  "cache": "warm; full input hashes checked before measurements; no OS cache flush",
+  "fixture": {
+    "source": "Deterministic synthetic BAMs. Off-panel background reads map to one synthetic contig.",
+    "samples": {
+      "a": {
+        "bytes": 2284145787,
+        "reads": 21128000,
+        "off_panel_reads": 21000000
+      },
+      "b": {
+        "bytes": 2175112465,
+        "reads": 20032000,
+        "off_panel_reads": 20000000
+      }
+    },
+    "total_bam_bytes": 4459258252,
+    "loci_per_panel": 128,
+    "on_panel_contigs": 4,
+    "files_sha256": {
+      "dnp.tsv": "3e8ef8123158adbaa11b3717224e65c4e1fea448d51d1537904dfda07a8941cf",
+      "reference.fa": "320f0adea66af4c3749742d5ef41fbc343812e9e7bcc92dcd9c163ff427cf6c0",
+      "reference.fa.fai": "661ece108c0cf5ff49f5d93b64168cabf697174168658257f9a53f0578105b6c",
+      "sample_0001.bam": "d39174281c107c53d9d34a3c59d33b7cc71f9223c9ffeba6b57a83dccb6eb47f",
+      "sample_0001.bam.bai": "9c2269958c43b7b628b7738ae86d89b9c238f72a1b0231d22a0d6ab60bfdb846",
+      "sample_0002.bam": "4e73aa3d81b28fd6d83cb35ea797093742db1953d2e48935be960eaea47c64e1",
+      "sample_0002.bam.bai": "a4e8191566c13c8e6adb61a3b81b38962df510b36b77703e50a36710fabab46b",
+      "snp.tsv": "1be4ae49aee181ab2cd8130be017b0c33a78d1b39a8a3071d24e475878f959ec"
+    }
+  },
+  "protocol": {
+    "warmups": "Pair 0: first ordinary, then overlap requested. Excluded from the medians.",
+    "timed_pairs": 3,
+    "measured_order": [
+      "ordinary first",
+      "overlap first",
+      "ordinary first"
+    ],
+    "unit": "one completed job with a single workflow state",
+    "comparison": "100 * (median experimental / median ordinary - 1); per-pair percentages also retained."
+  },
+  "verification": {
+    "completed_jobs": 16,
+    "checked_per_job": {
+      "caller_sample_locus_rows": 512,
+      "table_sha256": 8
+    },
+    "checked_fields": [
+      "reference and alternative alleles",
+      "reference/alternative/other read counts",
+      "genotype",
+      "DNP second position",
+      "complete expected sample and locus sets"
+    ],
+    "input_digests_match_after_each_matrix": true,
+    "scientific_table_sha256": {
+      "genotypes/dnp": "9ac62a7f7b5d6201dada77e1411df62b446e3375ef89a511c9edae1b74760575",
+      "dnp/a": "af4ad1fcfe1db05dc3438d79d4937dbf6a524177e5a1cce5a1a065f96ff256f4",
+      "dnp/b": "71c355760a3b441850dcdc3a3e23e441185e4ff8c422656d90a9d01a66feccd6",
+      "genotypes/snp_a": "974a4f267a49dc1d076dae10d4df8ed8f7cc5dd277ce4cca6a96b6fe9ebea366",
+      "snp/a": "d4d7e18da28dacefbece7b3c777649ce85c937839a2512957cc525bd08accf3d",
+      "genotypes/snp_b": "e7b7b814c8bbcb744f04949b53adb426a4b48936942f6be792598fd4566a0360",
+      "snp/b": "415f52bd9603fddce667a414624b8edb7495b366b6a4ef2a83326519a6fb8f8e",
+      "genotypes/merged-snp": "92bdf61f079a754898f7a0da621a95a4a1d9e895f551f90caa0a4154062ff871"
+    }
+  },
+  "before": {
+    "runtime_source": {
+      "commit": "0b026f60ed444d7edd15efe5e079f265c3522bd6",
+      "tracked_runtime_diff_sha256": null,
+      "untracked_runtime_sha256": {}
+    },
+    "fixed_budget": {
+      "cpu_limit": 4,
+      "worker_ceiling": 4,
+      "memory_capacity_mib": 6144,
+      "memory_budget_mib": 4915
+    },
+    "trials": [
+      {
+        "pair": 0,
+        "schedule": "ordinary",
+        "decision": "ordinary",
+        "wall_seconds": 50.40891,
+        "overlap_seconds": 0.0
+      },
+      {
+        "pair": 0,
+        "schedule": "overlap_requested",
+        "decision": "fallback",
+        "wall_seconds": 55.794799,
+        "overlap_seconds": 0.0
+      },
+      {
+        "pair": 1,
+        "schedule": "ordinary",
+        "decision": "ordinary",
+        "wall_seconds": 49.174925,
+        "overlap_seconds": 0.0
+      },
+      {
+        "pair": 1,
+        "schedule": "overlap_requested",
+        "decision": "fallback",
+        "wall_seconds": 55.181978,
+        "overlap_seconds": 0.0
+      },
+      {
+        "pair": 2,
+        "schedule": "overlap_requested",
+        "decision": "fallback",
+        "wall_seconds": 55.935537,
+        "overlap_seconds": 0.0
+      },
+      {
+        "pair": 2,
+        "schedule": "ordinary",
+        "decision": "ordinary",
+        "wall_seconds": 50.693131,
+        "overlap_seconds": 0.0
+      },
+      {
+        "pair": 3,
+        "schedule": "ordinary",
+        "decision": "ordinary",
+        "wall_seconds": 49.789079,
+        "overlap_seconds": 0.0
+      },
+      {
+        "pair": 3,
+        "schedule": "overlap_requested",
+        "decision": "fallback",
+        "wall_seconds": 56.595095,
+        "overlap_seconds": 0.0
+      }
+    ],
+    "measured_summary": {
+      "ordinary_median_seconds": 49.789079,
+      "experimental_median_seconds": 55.935537,
+      "change_between_medians_percent": 12.345,
+      "individual_paired_changes_percent": [
+        12.216,
+        10.341,
+        13.67
+      ],
+      "median_paired_change_percent": 12.216
+    },
+    "experimental_admission": "snp-estimate-unavailable",
+    "experimental_child_grants": {},
+    "experimental_observed_phases": {
+      "dnp": {
+        "r_workers_planned_max": 4,
+        "acquisition_workers": 2,
+        "acquisition_observed_max": 2
+      },
+      "snp_a": {
+        "r_workers_planned_max": 1,
+        "acquisition_workers": 1,
+        "acquisition_observed_max": null
+      },
+      "snp_b": {
+        "r_workers_planned_max": 1,
+        "acquisition_workers": 1,
+        "acquisition_observed_max": null
+      }
+    },
+    "private_indexes_per_ordinary_job": {
+      "generated": 2,
+      "reused": 2
+    },
+    "private_indexes_per_experimental_job": {
+      "generated": 2,
+      "reused": 2
+    }
+  },
+  "candidate": {
+    "runtime_source": {
+      "commit": "0b026f60ed444d7edd15efe5e079f265c3522bd6",
+      "tracked_runtime_diff_sha256": "94d7394b8655849e9f5fbe3b3ef2ded5ca3e270194174934c7ddeffc57080964",
+      "untracked_runtime_sha256": {}
+    },
+    "fixed_budget": {
+      "cpu_limit": 4,
+      "worker_ceiling": 4,
+      "memory_capacity_mib": 6144,
+      "memory_budget_mib": 4915
+    },
+    "trials": [
+      {
+        "pair": 0,
+        "schedule": "ordinary",
+        "decision": "ordinary",
+        "wall_seconds": 52.528832,
+        "overlap_seconds": 0.0
+      },
+      {
+        "pair": 0,
+        "schedule": "overlap_requested",
+        "decision": "admitted",
+        "wall_seconds": 37.915792,
+        "overlap_seconds": 9.892443
+      },
+      {
+        "pair": 1,
+        "schedule": "ordinary",
+        "decision": "ordinary",
+        "wall_seconds": 50.771821,
+        "overlap_seconds": 0.0
+      },
+      {
+        "pair": 1,
+        "schedule": "overlap_requested",
+        "decision": "admitted",
+        "wall_seconds": 37.170491,
+        "overlap_seconds": 9.834958
+      },
+      {
+        "pair": 2,
+        "schedule": "overlap_requested",
+        "decision": "admitted",
+        "wall_seconds": 37.224908,
+        "overlap_seconds": 9.570196
+      },
+      {
+        "pair": 2,
+        "schedule": "ordinary",
+        "decision": "ordinary",
+        "wall_seconds": 50.32229,
+        "overlap_seconds": 0.0
+      },
+      {
+        "pair": 3,
+        "schedule": "ordinary",
+        "decision": "ordinary",
+        "wall_seconds": 49.850065,
+        "overlap_seconds": 0.0
+      },
+      {
+        "pair": 3,
+        "schedule": "overlap_requested",
+        "decision": "admitted",
+        "wall_seconds": 36.406569,
+        "overlap_seconds": 9.637443
+      }
+    ],
+    "measured_summary": {
+      "ordinary_median_seconds": 50.32229,
+      "experimental_median_seconds": 37.170491,
+      "change_between_medians_percent": -26.135,
+      "individual_paired_changes_percent": [
+        -26.789,
+        -26.027,
+        -26.968
+      ],
+      "median_paired_change_percent": -26.789
+    },
+    "experimental_admission": "admitted",
+    "experimental_child_grants": {
+      "dnp-call": {
+        "worker_ceiling": 2,
+        "cpu_limit": 2,
+        "memory_capacity_mib": 3072,
+        "memory_budget_mib": 2457
+      },
+      "snp-call": {
+        "worker_ceiling": 2,
+        "cpu_limit": 2,
+        "memory_capacity_mib": 3072,
+        "memory_budget_mib": 2457
+      }
+    },
+    "experimental_observed_phases": {
+      "dnp": {
+        "r_workers_planned_max": 2,
+        "acquisition_workers": 2,
+        "acquisition_observed_max": 2
+      },
+      "snp_a": {
+        "r_workers_planned_max": 2,
+        "acquisition_workers": 2,
+        "acquisition_observed_max": 2
+      },
+      "snp_b": {
+        "r_workers_planned_max": 2,
+        "acquisition_workers": 2,
+        "acquisition_observed_max": 2
+      }
+    },
+    "private_indexes_per_ordinary_job": {
+      "generated": 2,
+      "reused": 2
+    },
+    "private_indexes_per_experimental_job": {
+      "generated": 2,
+      "reused": 4
+    }
+  }
+}

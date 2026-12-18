@@ -74,6 +74,9 @@ def test_run_export_only_copies_allowlisted_metadata_and_logs(layout, tmp_path):
     put(run, "output/workflow/steps/dnp/work/input-validation.json", '{"status":"validated"}')
     cost_path = "output/workflow/parallel/snp/sample-estimates.json"
     put(run, cost_path, '{"snp_0001":{"probe_reason":"coverage-timeout"}}')
+    admission_dir = "output/workflow/parallel/caller-admission"
+    put(run, admission_dir + "/decision.json", '{"interface":"caller-overlap-admission-v1","reason":"admitted"}')
+    put(run, admission_dir + "/dnp-probe.json", '{"reference":"PRIVATE LOCAL REFERENCE PATH"}')
     acquisition = "output/workflow/steps/snp_0001/work/snp-acquisition.json"
     put(run, acquisition, '{"parallel":{"workers":2}}')
     for prefix in ("work/", "output/workflow/steps/dnp/work/"):
@@ -84,6 +87,8 @@ def test_run_export_only_copies_allowlisted_metadata_and_logs(layout, tmp_path):
     content = read_bundle(result["path"])
     assert content["experiment/output/workflow/steps/dnp/command.log"] == b"DNP error\n"
     assert json.loads(content["experiment/" + cost_path])["snp_0001"]["probe_reason"] == "coverage-timeout"
+    assert json.loads(content["experiment/" + admission_dir + "/decision.json"])["reason"] == "admitted"
+    assert b"PRIVATE LOCAL REFERENCE PATH" not in b"".join(content.values())
     assert json.loads(content["experiment/" + acquisition])["parallel"]["workers"] == 2
     for prefix in ("work/", "output/workflow/steps/dnp/work/"):
         assert json.loads(content["experiment/" + prefix + "dnp-block-progress.json"])["completed_groups"] == 2
@@ -115,6 +120,61 @@ def test_total_budget_bounds_collected_bytes(layout, tmp_path, monkeypatch):
     assert sum(len(v) for k, v in content.items() if k != "diagnostics.json") <= 12
     assert content["application/.runtime/macos/setup.log"] == b"90"
     assert any(x["status"] == "omitted" for x in json.loads(content["diagnostics.json"])["files"])
+
+
+def legacy_offer(i):
+    return {"interface": "step-budget-v1", "token": f"{i:032x}", "host": "/private/host",
+            "budget": {"interface": "newpat-fixed-resources-v1", "schema_version": 1,
+                       "cpu_limit": i + .5, "worker_ceiling": i, "memory_capacity_mib": 1024,
+                       "memory_budget_mib": 768, "memory_reserve_fraction": .25,
+                       "memory_allocation_per_worker_mib": 768 / i, "sample": "private-sample"}}
+
+
+def test_current_and_historical_run_grant_evidence(layout, tmp_path):
+    run = layout.runs_dir / "one"
+    initial = {"cpu_limit": 8, "memory_capacity_mib": 4096, "worker_ceiling": 8}
+    put(run, "run.json", json.dumps({"resource_budget": initial}))
+    target = tmp_path / "support.zip"
+    journal = "experiment/" + diagnostics.GRANT_JOURNAL
+    content = read_bundle(diagnostics.write_bundle(target, layout, resources={}, run_dir=run)["path"])
+    assert json.loads(content["experiment/run.json"])["resource_budget"] == initial
+    assert journal not in content
+
+    offered = legacy_offer(2)
+    put(run, diagnostics.GRANT_JOURNAL, json.dumps(offered) + "\n")
+    state = {"desktop_resource_grants": [{"token": offered["token"], "cpu_limit": 1,
+                                          "memory_capacity_mib": 512, "worker_ceiling": 1,
+                                          "next_phase": "snp-batch", "sample": "private-sample"}]}
+    put(run, "output/workflow/workflow-state.json", json.dumps(state))
+    assert journal not in read_bundle(diagnostics.write_bundle(target, layout, resources={})["path"])
+    content = read_bundle(diagnostics.write_bundle(target, layout, resources={}, run_dir=run)["path"])
+    offer = json.loads(content[journal])
+    applied, = json.loads(content["experiment/output/workflow/workflow-state.json"])["desktop_resource_grants"]
+    assert offer["grant_id"] == applied["grant_id"]
+    assert (offer["cpu_limit"], offer["memory_budget_mib"], applied["cpu_limit"], applied["next_phase"]) == (
+        2.5, 768, 1, "snp-batch")
+    assert json.loads(content["experiment/run.json"])["resource_budget"] == initial
+    for private in ("/private/host", "private-sample", offered["token"]):
+        assert private.encode() not in b"".join(content.values())
+
+
+def test_grant_journal_keeps_recent_valid_records_within_limits(layout, tmp_path, monkeypatch):
+    run = layout.runs_dir / "one"
+    lines = [json.dumps(legacy_offer(i)).encode() for i in (1, 2, 3)]
+    invalid = json.dumps({**legacy_offer(4), "token": 10**31}).encode()
+    tail = b"\n".join([lines[1], invalid, lines[2], b'{"partial":']) + b"\n"
+    put(run, diagnostics.GRANT_JOURNAL, lines[0] + b"\n" + tail)
+    monkeypatch.setattr(diagnostics, "MAX_TOTAL_BYTES", len(tail) + 10)
+    monkeypatch.setattr(diagnostics, "MAX_GRANT_ROWS", 4)
+    content = read_bundle(diagnostics.write_bundle(tmp_path / "out.zip", layout, resources={}, run_dir=run)["path"])
+    entry, = json.loads(content["diagnostics.json"])["files"]
+    assert entry["truncated"] and entry["rows"] == 2 and entry["invalid_rows"] == 2
+    assert entry["bytes"] <= len(tail) + 10
+    assert [json.loads(row)["worker_ceiling"] for row in content[entry["path"]].splitlines()] == [2, 3]
+    monkeypatch.setattr(diagnostics, "MAX_GRANT_ROWS", 2)
+    content = read_bundle(diagnostics.write_bundle(tmp_path / "out.zip", layout, resources={}, run_dir=run)["path"])
+    entry, = json.loads(content["diagnostics.json"])["files"]
+    assert entry["rows"] == entry["invalid_rows"] == 1 and entry["truncated"]
 
 
 def test_external_file_and_directory_links_are_never_exported(layout, tmp_path):

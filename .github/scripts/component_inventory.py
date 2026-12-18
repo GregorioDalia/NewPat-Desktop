@@ -2,10 +2,17 @@
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
 from pathlib import Path
 import subprocess
+
+_SPEC = importlib.util.spec_from_file_location("newpat_runtime_component",
+    Path(__file__).resolve().parents[2] / "installer/runtime/component.py")
+component = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(component)
+DPKG_FORMAT = r"${binary:Package}\t${Version}\t${db:Status-Status}\n"
 
 
 def run(image, *command):
@@ -20,6 +27,14 @@ def image_id(image):
     return subprocess.check_output(["docker", "image", "inspect", image, "--format", "{{.Id}}"], text=True).strip()
 
 
+def image_packages(image):
+    stored = run(image, "cat", "/usr/share/newpat/apt-versions.tsv")
+    actual = run(image, "dpkg-query", "-W", "-f=" + DPKG_FORMAT)
+    if component.dpkg_inventory(stored) != component.dpkg_inventory(actual):
+        raise ValueError("Stored inventory differs from the image dpkg database")
+    return stored
+
+
 def verify(path, manifest):
     """Validate inventory identities before publishing; image contents are probed during build."""
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size < 4 * 1024 * 1024:
@@ -27,7 +42,7 @@ def verify(path, manifest):
     value = json.loads(path.read_text(encoding="utf-8"))
     expected_keys = {"schema_version", "source_commit", "scientific", "wsl", "scope"}
     if (not isinstance(value, dict) or set(value) != expected_keys
-            or type(value["schema_version"]) is not int or value["schema_version"] != 1
+            or type(value["schema_version"]) is not int or value["schema_version"] not in (1, 2)
             or value["source_commit"] != manifest["source_commit"]
             or not isinstance(value["scope"], str) or not value["scope"].strip()):
         raise ValueError("Component inventory source identity mismatch")
@@ -50,15 +65,25 @@ def verify(path, manifest):
                          (science, "samtools_version"), (wsl, "apt_packages_tsv")):
         if not isinstance(group[field], str) or not group[field].strip():
             raise ValueError("Component inventory is incomplete")
-    rows = [line.split("\t") for line in wsl["apt_packages_tsv"].splitlines()]
-    if (any(len(row) != 2 for row in rows) or len({row[0] for row in rows}) != len(rows)
-            or dict(rows) != manifest["rootfs_provenance"]["apt_packages"]):
-        raise ValueError("WSL package inventory differs from its component provenance")
-    apt_rows = [line.split("\t") for line in science["apt_packages_tsv"].splitlines()]
+    if value["schema_version"] == 2:
+        component.dpkg_inventory(science["apt_packages_tsv"])
+        packages, other = component.dpkg_inventory(wsl["apt_packages_tsv"])
+        if (type(marker.get("schema_version")) is not int or marker["schema_version"] != 3
+                or marker.get("apt_packages") != packages
+                or marker.get("dpkg_other_states") != other):
+            raise ValueError("WSL package inventory differs from its component provenance")
+    else:
+        # Published v1 evidence has two columns. Its package states are unknown.
+        rows = [line.split("\t") for line in wsl["apt_packages_tsv"].splitlines()]
+        if (marker.get("schema_version") == 3 or any(len(row) != 2 for row in rows)
+                or len({row[0] for row in rows}) != len(rows) or dict(rows) != marker["apt_packages"]):
+            raise ValueError("WSL package inventory differs from its component provenance")
+        apt_rows = [line.split("\t") for line in science["apt_packages_tsv"].splitlines()]
+        if (any(len(row) != 2 or not all(row) for row in apt_rows)
+                or len({row[0] for row in apt_rows}) != len(apt_rows)):
+            raise ValueError("Scientific package inventory is not valid TSV")
     r_rows = [line.split("\t") for line in science["r_packages_tsv"].splitlines()]
-    if (any(len(row) != 2 or not all(row) for row in apt_rows)
-            or len({row[0] for row in apt_rows}) != len(apt_rows)
-            or len(r_rows) < 2 or r_rows[0] != ["Package", "Version", "License"]
+    if (len(r_rows) < 2 or r_rows[0] != ["Package", "Version", "License"]
             or any(len(row) != 3 or not all(row) for row in r_rows[1:])):
         raise ValueError("Scientific package inventory is not valid TSV")
     return {"file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
@@ -71,19 +96,21 @@ def main():
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    scientific, rootfs = image_id(args.scientific_image), image_id(args.rootfs_image)
     value = {
-        "schema_version": 1, "source_commit": args.source_commit,
-        "scientific": {"image_id": image_id(args.scientific_image),
-            "apt_packages_tsv": run(args.scientific_image, "cat", "/usr/share/newpat/apt-versions.tsv"),
-            "r_packages_tsv": run(args.scientific_image, "Rscript", "-e",
+        "schema_version": 2, "source_commit": args.source_commit,
+        "scientific": {"image_id": scientific,
+            "apt_packages_tsv": image_packages(scientific),
+            "r_packages_tsv": run(scientific, "Rscript", "-e",
                 'write.table(installed.packages()[,c("Package","Version","License")], row.names=FALSE, quote=FALSE, sep="\\t")'),
-            "samtools_version": run(args.scientific_image, "samtools", "--version"),
+            "samtools_version": run(scientific, "samtools", "--version"),
         },
-        "wsl": {"image_id": image_id(args.rootfs_image),
-            "apt_packages_tsv": run(args.rootfs_image, "cat", "/usr/share/newpat/apt-versions.tsv"),
-            "component_provenance": json.loads(run(args.rootfs_image, "cat", "/etc/newpat-runtime.json")),
+        "wsl": {"image_id": rootfs,
+            "apt_packages_tsv": image_packages(rootfs),
+            "component_provenance": json.loads(run(rootfs, "cat", "/etc/newpat-runtime.json")),
         },
-        "scope": "Resolved installed package inventories; not a completeness guarantee for a vulnerability scan.",
+        "scope": "Scientific and WSL dpkg records include binary package, version and database state. "
+                 "Only records with state installed represent installed packages. R lists installed packages.",
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")

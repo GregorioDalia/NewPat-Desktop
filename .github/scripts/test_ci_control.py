@@ -98,6 +98,7 @@ class RequiredGate(unittest.TestCase):
     def results(self, scientific="true"):
         return {
             "changes": {"result": "success", "outputs": {"run_checks": "true", "scientific": scientific,
+                        "native_parity": scientific, "source_commit": HEAD,
                         "desktop_scope": "standard", "caller_smoke": "false",
                         "runtime": scientific, "packaging": scientific, "acceptance_only": "false",
                         "acceptance_paths": "[]", "documentation_scope": "none", "client": scientific}},
@@ -105,6 +106,8 @@ class RequiredGate(unittest.TestCase):
             "linux-checks": {"result": "success"}, "windows-checks": {"result": "success"},
             "macos-checks": {"result": "success"}, "acceptance": {"result": "skipped"},
             "scientific": {"result": "success" if scientific == "true" else "skipped"},
+            "native-parity": {"result": "success" if scientific == "true" else "skipped",
+                              "outputs": {"qualified_commit": HEAD if scientific == "true" else ""}},
             "runtime": {"result": "success" if scientific == "true" else "skipped"},
             "packaging": {"result": "success" if scientific == "true" else "skipped"},
         }
@@ -203,7 +206,8 @@ class RequiredGate(unittest.TestCase):
         self.assertTrue(self.errors(results))
 
     def test_failed_cancelled_skipped_or_missing_required_jobs_fail_closed(self):
-        for name in ("changes", "linux-checks", "windows-checks", "macos-checks", "scientific", "runtime", "packaging"):
+        for name in ("changes", "linux-checks", "windows-checks", "macos-checks", "scientific",
+                     "native-parity", "runtime", "packaging"):
             for result in ("failure", "cancelled", "skipped", None):
                 with self.subTest(job=name, result=result):
                     results = self.results()
@@ -213,9 +217,38 @@ class RequiredGate(unittest.TestCase):
             del results[name]
             self.assertTrue(self.errors(results))
 
+    def test_native_comparison_must_report_the_exact_checkout(self):
+        for event, ref in (("pull_request", "refs/pull/42/merge"), ("push", "refs/heads/main"),
+                           ("workflow_dispatch", "refs/heads/main")):
+            results = self.results()
+            for commit in (None, "", "b" * 40):
+                results["native-parity"]["outputs"]["qualified_commit"] = commit
+                self.assertTrue(self.errors(results, event, ref), (event, commit))
+            results["native-parity"]["outputs"]["qualified_commit"] = HEAD
+            self.assertEqual(self.errors(results, event, ref), [])
+            del results["changes"]["outputs"]["source_commit"]
+            self.assertTrue(self.errors(results, event, ref))
+
+    def test_source_ci_owns_native_pr_selection_and_package_candidate_uses_the_same_checkout(self):
+        workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+        ci = (workflows / "ci.yml").read_text()
+        native = (workflows / "native-scientific-parity.yml").read_text()
+        call = ci.split("\n  native-parity:\n", 1)[1].split("\n  required:\n", 1)[0]
+        self.assertIn("needs.changes.outputs.native_parity == 'true'", call)
+        self.assertIn("uses: ./.github/workflows/native-scientific-parity.yml", call)
+        self.assertIn("native-parity", ci.split("\n  required:\n", 1)[1].split("runs-on:", 1)[0])
+        events = native.split("\npermissions:", 1)[0]
+        self.assertNotIn("  pull_request:", events)
+        self.assertIn("  workflow_call:", events)
+        self.assertIn("  workflow_dispatch:", events)
+        self.assertNotIn("github.event.pull_request.head.sha", native)
+        for job in ("native", "compare", "macos-preview"):
+            section = native.split(f"\n  {job}:\n", 1)[1].split("      - name:", 1)[0]
+            self.assertIn("ref: ${{ github.sha }}", section)
+
     def test_unknown_selection_fails_closed(self):
         for field in ("run_checks", "scientific", "runtime", "packaging", "documentation_scope",
-                      "acceptance_only", "acceptance_paths", "desktop_scope", "caller_smoke", "client"):
+                      "acceptance_only", "acceptance_paths", "desktop_scope", "caller_smoke", "client", "native_parity"):
             for value in (None, "", "unexpected"):
                 results = self.results()
                 results["changes"]["outputs"][field] = value
@@ -285,6 +318,17 @@ class RequiredGate(unittest.TestCase):
         self.assertIn("if: ${{ !cancelled() && steps.coverage_reports.outcome == 'success' }}", upload)
         self.assertIn("if-no-files-found: error", upload)
 
+    def test_windows_fixture_upload_requires_a_successful_producer_or_partial_evidence(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
+        job = workflow.split("\n  windows-checks:\n", 1)[1].split("\n  macos-checks:\n", 1)[0]
+        self.assertIn("id: windows_checks", job)
+        upload, = [step for step in job.split("      - name: ") if "name: newpat-windows-installer-fixture" in step]
+        on = " ".join(upload.split())
+        self.assertIn("!cancelled() && needs.changes.outputs.desktop_scope != 'focused' && "
+                      "(steps.windows_checks.outcome == 'success' || (steps.windows_checks.outcome == 'failure' "
+                      "&& hashFiles('build/windows-installer-fixture/**') != ''))", on)
+        self.assertIn("if-no-files-found: error", upload)
+
     def test_documentation_selection_does_not_hide_an_unexpected_scientific_result(self):
         results = self.results("false")
         results["scientific"]["result"] = "failure"
@@ -293,7 +337,8 @@ class RequiredGate(unittest.TestCase):
     def test_only_branch_context_may_report_delegation(self):
         results = self.results()
         results["changes"]["outputs"].update(run_checks="false", duplicate_pr="42")
-        for name in ("linux-checks", "windows-checks", "macos-checks", "scientific", "runtime", "packaging", "acceptance"):
+        for name in ("linux-checks", "windows-checks", "macos-checks", "scientific", "runtime",
+                     "packaging", "acceptance", "native-parity"):
             results[name]["result"] = "skipped"
         self.assertEqual(self.errors(results, "push", "refs/heads/feature/new"), [])
         self.assertTrue(self.errors(results))

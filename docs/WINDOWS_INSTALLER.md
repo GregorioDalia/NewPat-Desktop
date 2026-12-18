@@ -19,7 +19,7 @@ Allow space for the application, downloaded archives, imported WSL filesystem, s
 
 The setup includes its own Python bootstrap and downloads a verified application payload from GitHub. Future compatible payloads can reuse the saved installer. A newer bootstrap may be required if the installer contract changes. For a new network installation use the installer supplied on the release page.
 
-The **NewPat** shortcut opens the stable installation. If a separate testing installation is present, its **NewPat Testing** shortcut opens that copy.
+The **NewPat** shortcut opens the guided installation. An older separate **NewPat Testing** shortcut belongs to its own installation. To exercise a specific 1.0 review build, use its [complete ZIP](#complete-zip-installation) and the shortcut inside that folder.
 
 <a id="controlli-di-sicurezza-di-windows-e-del-browser"></a>
 
@@ -61,7 +61,9 @@ Keep the extracted `NewPat` directory. After preparation it contains `current.js
 
 If Windows blocks the downloaded command file, first verify the original release ZIP checksum. For a verified archive, Windows may offer **Properties → Unblock → Apply** on the ZIP. Extract it into a fresh directory after applying the change. The bundled `README.txt` describes the checksum and extraction procedure for that package. Removing the internet-origin mark does not sign the files or override Code Integrity policy.
 
-**Testing a candidate from Actions.** Extract the GitHub artifact first. The full Windows build artifact (`newpat-windows-setup`) also contains an EXE, a payload ZIP and build reports. Open the inner `NewPat-<version>-Windows-complete.zip`, extract it into its own permanent directory and follow steps 2–4 above. The Windows ZIP-only artifact (`newpat-windows-review-zip`) supplies the same type of inner archive. Its `windows-zip-build.json` records the exact ZIP filename, SHA-256, version and source commit for comparison. [Review builds](CI_CD.md)
+**Testing a candidate from Actions.** Extract the GitHub artifact first. The full Windows build artifact (`newpat-windows-setup`) also contains an EXE, a payload ZIP and build reports. Extract the inner `NewPat-<version>-Windows-complete.zip` into its own permanent directory and follow steps 3–4 above. The ZIP-only artifact (`newpat-windows-review-zip`) supplies the same type of inner archive. Its `windows-zip-build.json` records the exact ZIP filename, SHA-256, version and source commit for comparison. Use the complete ZIP even when the EXE filename matches an older download. Check [the installed build](DISTRIBUTION.md#identify-an-installed-build) before recording results.
+
+The ZIP-only build supports a local trial. The [full review build](CI_CD.md#installer-construction) provides the installer set required for acceptance. Keep the two build IDs separate.
 
 <a id="verify-an-installed-099-upgrade"></a>
 
@@ -109,7 +111,7 @@ The managed-file inventory distinguishes distributed components from user files.
 
 ## Maintenance and removal
 
-**Environment and help → Installation and storage** displays owned resources and their sizes. Active resources and the most recent prior environment are protected. For the guided setup, the following PowerShell commands locate the installed launcher and display the inventory:
+**Environment and help → Installation and storage** displays owned resources and their sizes. Active resources and the most recent prior environment are protected. For a ZIP installation, maintenance also protects the archives and environment of a pending update. Complete the update from the local shortcut before repairing or restoring the installation. If an old terminal refers to a previous version, reopen maintenance from the active version. For the guided setup, the following PowerShell commands locate the installed launcher and display the inventory:
 
 ```powershell
 $appDir = (Get-ItemProperty -LiteralPath 'HKCU:\Software\NewPat\desktop' -Name app_dir).app_dir

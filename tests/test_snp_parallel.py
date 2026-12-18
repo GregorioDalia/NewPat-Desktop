@@ -11,12 +11,14 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from newpat_scientific.executor import _atomic_json, _Cancellation, execute_plan
 from newpat_scientific.parallel import THREAD_LIMITS
+from newpat_scientific.scratch import existing_alignment_index, prepare_alignment_index, shared_input_indexes
 from newpat_scientific.snp_parallel import (
     _indexed_observations, _kill_group, _ProbeWindow, _query_budget, _sample_estimate, execute_independent_snp_steps,
 )
@@ -145,7 +147,9 @@ class SnpParallelTests(unittest.TestCase):
         # otherwise admit three samples. Changing input size affects admission.
         pileup = Path(self.plan["samples"][2]["path"])
         with pileup.open("a") as stream:
-            stream.write("chr1\t10\tA\t1\t.\tI\t" + "x" * (2 * 1024 * 1024) + "\n")
+            for position in range(11, 8211):
+                read_name = f"read{position:06d}" + "x" * 230
+                stream.write(f"chr1\t{position}\tA\t1\t.\tI\t{read_name}\n")
         state = self.execute(run, NEWPAT_MAX_WORKERS="3", SNP_FIXTURE_MEMORY_MIB="3200")
         self.assertEqual(state["status"], "succeeded", state)
         self.assertEqual(state["snp_parallel"]["workers"], 2)
@@ -179,7 +183,7 @@ class SnpParallelTests(unittest.TestCase):
         sizes = [1400, 1400, 400, 400, 400]
         for index in (3, 4):
             self.plan["steps"].append({**self.plan["steps"][2], "id": f"snp{index}"})
-        def estimate(step, source, directory, probe):
+        def estimate(step, source, directory, probe, *, admission_indexes):
             return sizes[int(step["id"][-1])] * 1024**2, {"basis": "fixture"}
         run = self.root / "weighted"
         with patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=estimate):
@@ -193,7 +197,7 @@ class SnpParallelTests(unittest.TestCase):
 
     def test_unknown_first_preserves_inner_budget_and_runs_apart_from_two_small_samples(self):
         run = self.root / "heterogeneous"
-        def estimate(step, source, directory, probe):
+        def estimate(step, source, directory, probe, *, admission_indexes):
             size = None if step["id"] == "snp0" else 800 * 1024**2
             return size, {"basis": "fixture"}
         with patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=estimate):
@@ -224,33 +228,46 @@ class SnpParallelTests(unittest.TestCase):
         self.assertEqual(observation["largest_target_contig"], 5000)
         # A highly compressible large workload is not admitted as a small BAM.
         source.write_bytes(gzip.compress(b"BAM\1" + bytes(1024 * 1024)))
-        self.assertIsNone(_sample_estimate(step, source, self.root, _Cancellation())[0])
+        with patch("newpat_scientific.executor._run_process", return_value=1):
+            self.assertIsNone(_sample_estimate(step, source, self.root, _Cancellation())[0])
         step["parameters"]["scientific_settings"] = {"max_depth": 200}
         _, bounded = _sample_estimate(step, source, self.root, _Cancellation())
         self.assertEqual((bounded["basis"], bounded["observations"]), ("configured-bam-depth", 600))
         step["parameters"].pop("scientific_settings")
-        source.with_suffix(".bai").touch()
-
         def count(command, directory, path, cancellation):
-            if command[1] == "view":
+            if "-H" in command:
                 self.assertEqual(command[:5], ["samtools", "view", "--no-PG", "-H", "-o"])
                 Path(command[-2]).write_text("@HD\tSO:coordinate\n@SQ\tSN:chr1\tLN:5000\n")
+                self.assertEqual(command[-1], str(source))
+            elif "--write-index" in command:
+                self.assertNotIn("-M", command)
+                self.assertEqual(command[-1], str(source))
+                target = Path(command[command.index("-o") + 1])
+                self.assertTrue(target.is_relative_to(directory))
+                target.write_bytes(b"selected")
+                Path(str(target) + ".csi").write_bytes(b"private")
             else:
                 self.assertEqual(command[:6], ["samtools", "bedcov", "-g", "0x704", "-c", "--max-depth"])
-                self.assertEqual(Path(command[-2]).read_text(), "chr1\t8\t11\n")
+                self.assertEqual(command[-4], "-X")
+                self.assertEqual(Path(command[-3]).read_text(), "chr1\t8\t11\n")
+                self.assertEqual(Path(command[-2]).read_bytes(), b"selected")
+                self.assertEqual(Path(command[-1]).read_bytes(), b"private")
                 path.write_text("chr1\t8\t11\t31\t12\n")
-            self.assertEqual(command[-1], str(source))
             return 0
 
-        with patch("newpat_scientific.executor._run_process", side_effect=count):
-            _, counted = _sample_estimate(step, source, self.root, _Cancellation())
-        self.assertEqual((counted["basis"], counted["observations"]), ("indexed-window-coverage", 31))
-        self.assertEqual(counted["peak_depth_bound"], 12)
-        os.utime(source.with_suffix(".bai"), ns=(1, 1))
-        with patch("newpat_scientific.executor._run_process") as probe:
-            self.assertIsNone(_sample_estimate(step, source, self.root, _Cancellation())[0])
-            probe.assert_not_called()
-        source.with_suffix(".bai").touch()
+        index = source.with_suffix(".bai")
+        for timestamp in (None, 1, source.stat().st_mtime_ns + 2_000_000_000):
+            with self.subTest(timestamp=timestamp):
+                directory = self.root / str(timestamp)
+                directory.mkdir()
+                if timestamp is not None:
+                    index.write_bytes(b"stale content")
+                    os.utime(index, ns=(timestamp, timestamp))
+                with patch("newpat_scientific.executor._run_process", side_effect=count):
+                    _, counted = _sample_estimate(step, source, directory, _Cancellation())
+                self.assertEqual((counted["basis"], counted["observations"]), ("indexed-window-coverage", 31))
+                self.assertEqual((counted["index_access"], counted["peak_depth_bound"]), ("private-target-index", 12))
+                self.assertFalse(any(directory.glob(".coverage-targets-*")))
         panel = Path(step["inputs"]["panel"])
         panel.write_text("chr\tpos\tref\talt\n" + "".join(f"chr1\t{i}\tA\tG\n" for i in range(10, 2059)))
         with patch("newpat_scientific.executor._run_process") as probe:
@@ -268,7 +285,8 @@ class SnpParallelTests(unittest.TestCase):
                   "parameters": {"mode": "bam"}} for step in self.plan["steps"]]
         source = {step["inputs"]["sample"]: str(path) for step in steps}
         from newpat_scientific.executor import _run_process
-        for case in ("header-length", "unsorted", "samtools-error", "wrong-region", "io"):
+        for case in ("header-length", "unsorted", "selection-failed", "selection-incomplete", "empty-index",
+                     "samtools-error", "wrong-region", "io"):
             with self.subTest(case=case):
                 directory = self.root / case
                 directory.mkdir()
@@ -278,10 +296,17 @@ class SnpParallelTests(unittest.TestCase):
                         return _run_process(command, work, log, cancellation)
                     if case == "io":
                         raise OSError("temporary input error")
-                    if command[1] == "view":
+                    if "-H" in command:
                         header = "@HD\tSO:" + ("unsorted" if case == "unsorted" else "coordinate")
                         length = 51 if case == "header-length" else 50
                         Path(command[-2]).write_text(header + f"\n@SQ\tSN:chr1\tLN:{length}\n")
+                    elif "--write-index" in command:
+                        target = Path(command[command.index("-o") + 1])
+                        target.write_bytes(b"selected")
+                        if case == "selection-failed":
+                            return 1
+                        if case != "selection-incomplete":
+                            Path(str(target) + ".csi").write_bytes(b"" if case == "empty-index" else b"private")
                     elif case == "samtools-error":
                         return 1
                     else:
@@ -294,6 +319,7 @@ class SnpParallelTests(unittest.TestCase):
                 self.assertEqual(result["workers"], 1)
                 estimates = json.loads((directory / "sample-estimates.json").read_text())
                 self.assertIsNone(estimates["snp0"]["memory_mib"])
+                self.assertFalse(any(directory.glob(".coverage-targets-*")))
 
     @unittest.skipUnless(shutil.which("samtools"), "requires real samtools")
     def test_real_indexed_projection_counts_overlaps_indels_skips_and_flagged_reads(self):
@@ -305,10 +331,42 @@ class SnpParallelTests(unittest.TestCase):
             for i, (flag, cigar, length) in enumerate(((0, "4M2D4M", 8), (0, "3M4N3M", 6),
                                                        (0, "2M3I3M", 8), (1024, "5M", 5)))))
         subprocess.run(["samtools", "view", "-b", "-o", str(source), str(sam)], check=True)
-        subprocess.run(["samtools", "index", str(source)], check=True)
+        # A newer, fully readable index for the empty BAM hides all four records.
+        empty_sam = self.root / "empty.sam"
+        empty_sam.write_text(header)
+        empty = self.root / "empty.bam"
+        subprocess.run(["samtools", "view", "-b", "-o", str(empty), str(empty_sam)], check=True)
+        index = Path(str(source) + ".bai")
+        subprocess.run(["samtools", "index", "-o", str(index), str(empty)], check=True)
+        newer = source.stat().st_mtime_ns + 2_000_000_000
+        os.utime(index, ns=(newer, newer))
+        before = index.read_bytes(), index.stat().st_mtime_ns
+        bed = self.root / "direct.bed"
+        bed.write_text("chr1\t11\t15\n")
+        external = subprocess.run(["samtools", "bedcov", "-g", "0x704", "-c", "-X", str(bed),
+                                   str(source), str(index)], check=True, capture_output=True, text=True)
+        self.assertEqual(external.stdout.split()[-2:], ["0", "0"])
         positions = [("chr1", 13), ("chr1", 14)] + [("chr1", i) for i in range(30, 1030)]
         self.assertEqual(_indexed_observations(source, positions, {"chr1": 10000}, self.root,
                                                "sparse", _ProbeWindow(_Cancellation())), ((22, 4), "measured"))
+        with shared_input_indexes(self.root):
+            prepared = {}
+            self.assertEqual(_indexed_observations(source, positions, {"chr1": 10000}, self.root, "admit",
+                                                   _ProbeWindow(_Cancellation()), admission_indexes=prepared),
+                             ((22, 4), "measured"))
+            self.assertEqual(prepared["admit"]["action"], "generated")
+            self.assertFalse((self.root / "coverage-admit-selection.log").exists())
+            reused = prepare_alignment_index(source, {"chr1": 10000}, lambda args: self.fail("duplicate indexing"))
+            self.assertEqual((reused["action"], reused["path"]), ("reused", prepared["admit"]["path"]))
+            with existing_alignment_index(source) as private:
+                self.assertIsNotNone(private)
+                self.assertEqual(_indexed_observations(source, positions, {"chr1": 10000}, self.root,
+                                                       "cached", _ProbeWindow(_Cancellation()), source_index=private),
+                                 ((22, 4), "measured"))
+            self.assertEqual((self.root / "coverage-cached.tsv").read_bytes(),
+                             (self.root / "coverage-sparse.tsv").read_bytes())
+        self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
+        self.assertFalse(any(self.root.glob(".coverage-targets-*")))
 
         sam.write_text(header + "".join(
             f"high{i}\t0\tchr1\t10\t60\t10M\t*\t0\t0\tAAAAAAAAAA\tIIIIIIIIII\n"
@@ -318,28 +376,262 @@ class SnpParallelTests(unittest.TestCase):
         self.assertEqual(_indexed_observations(source, positions[:1], {"chr1": 10000}, self.root,
                                                 "saturated", _ProbeWindow(_Cancellation())), (None, "coverage-outside-qualified-range"))
 
+    @unittest.skipUnless(shutil.which("samtools"), "requires real samtools")
+    def test_sample_probe_reuses_private_bai_csi_and_offline_crai(self):
+        def run(*args, check=True):
+            return subprocess.run(["samtools", *map(str, args)], check=check, capture_output=True)
+
+        reference = self.root / "selected.fa"
+        reference.write_text(">chr1\n" + "ACGT" * 2500 + "\n")
+        run("faidx", reference)
+        panel = self.root / "aliases.tsv"
+        panel.write_text("chr\tpos\tref\talt\n1\t13\tA\tC\n1\t14\tC\tA\n1\t300\tT\tG\n")
+        step = {"id": "probe", "inputs": {"reference": str(reference), "panel": str(panel)},
+                "parameters": {"mode": "bam", "scientific_settings": {"max_depth": 0}}}
+        offline = {key: str(self.root / "offline" / "%s") for key in ("REF_PATH", "REF_CACHE")}
+        for fmt in ("bai", "csi", "crai"):
+            with self.subTest(fmt=fmt), shared_input_indexes(self.root), patch.dict(os.environ, offline):
+                work = self.root / fmt
+                work.mkdir()
+                lengths = {"chr1": 10000}
+                if fmt == "csi":
+                    lengths["long"] = 2 ** 29 + 10
+                header = "@HD\tVN:1.6\tSO:coordinate\n" + "".join(
+                    f"@SQ\tSN:{chrom}\tLN:{length}\n" for chrom, length in lengths.items())
+                sam = work / "reads.sam"
+                sam.write_text(header + "".join(
+                    f"r{i}\t{flag}\tchr1\t10\t60\t{cigar}\t*\t0\t0\t{'A' * length}\t{'I' * length}\n"
+                    for i, (flag, cigar, length) in enumerate(((0, "4M2D4M", 8), (0, "3M4N3M", 6),
+                                                                (0, "2M3I3M", 8), (1024, "5M", 5)))))
+                source = work / ("reads.cram" if fmt == "crai" else "reads.bam")
+                if fmt == "crai":
+                    encoding = work / "unavailable.fa"
+                    shutil.copyfile(reference, encoding)
+                    run("faidx", encoding)
+                    run("view", "-C", "-T", encoding, "--output-fmt-option", "embed_ref=0", "-o", source, sam)
+                    encoding.unlink()
+                    Path(str(encoding) + ".fai").unlink()
+                    self.assertNotEqual(run("view", source, check=False).returncode, 0)
+                else:
+                    run("view", "-b", "-o", source, sam)
+
+                def measure(route, *, admission=None):
+                    directory = work / ("admission" if admission is not None else route)
+                    directory.mkdir()
+                    with patch("newpat_scientific.snp_parallel._small_bam_records", return_value=None):
+                        estimate, evidence = _sample_estimate(step, source, directory, _ProbeWindow(_Cancellation()),
+                                                              admission_indexes=admission)
+                    self.assertEqual(evidence["index_access"], route)
+                    self.assertEqual((evidence["observations"], evidence["peak_depth_bound"]), (22, 4))
+                    self.assertEqual((directory / "coverage-probe-selection.log").exists(), route == "private-target-index")
+                    return estimate, (directory / "coverage-probe.tsv").read_bytes()
+
+                scanned = measure("private-target-index")
+                indexes = {}
+                self.assertEqual(measure("private-alignment-index", admission=indexes), scanned)
+                self.assertEqual((indexes["probe"]["format"], indexes["probe"]["action"]), (fmt.upper(), "generated"))
+                self.assertEqual(measure("private-alignment-index"), scanned)
+
+                # Ordinary sample scheduling can prepare the same required index
+                # without overlap admission, then lend it to the caller.
+                directory = work / "batch"
+                directory.mkdir()
+                steps = [{**step, "id": name, "inputs": {**step["inputs"], "sample": name}}
+                         for name in ("first", "second")]
+                samples = {item["id"]: str(source) for item in steps}
+                with shared_input_indexes(work), patch.dict(os.environ, self.environment), patch(
+                        "newpat_scientific.snp_parallel._small_bam_records", return_value=None):
+                    budget, _ = _query_budget(steps, samples, directory, _Cancellation())
+                    self.assertEqual(budget["workers"], 2)
+                    estimates = json.loads((directory / "sample-estimates.json").read_text())
+                    for name, result in estimates.items():
+                        self.assertEqual(result["index_access"], "private-alignment-index")
+                        self.assertEqual((result["observations"], result["peak_depth_bound"]), (22, 4))
+                        self.assertEqual((directory / f"coverage-{name}.tsv").read_bytes(), scanned[1])
+                        self.assertFalse((directory / f"coverage-{name}-selection.log").exists())
+                    first = estimates["first"]
+                    self.assertEqual(first["index_action"], "generated")
+                    self.assertGreater(first["index_seconds"], 0)
+                    self.assertLessEqual(first["index_seconds"], first["estimate_seconds"])
+                    self.assertNotIn("index_seconds", estimates["second"])
+                    reused = prepare_alignment_index(source, lengths, lambda args: self.fail("duplicate indexing"))
+                    self.assertEqual((reused["format"], reused["action"]), (fmt.upper(), "reused"))
+
+    def pending_bams(self):
+        samples = {}
+        for item in self.plan["samples"]:
+            source = self.root / (item["id"] + ".bam")
+            with source.open("wb") as stream:
+                stream.truncate(16 * 1024**2)
+            samples[item["id"]] = str(source)
+        return [{**step, "parameters": {"mode": "bam"}} for step in self.plan["steps"]], samples
+
+    def test_index_pair_reuses_one_r_budget_but_real_charges_decide_sample_concurrency(self):
+        steps, samples = self.pending_bams()
+        directory = self.root / "paired"
+        directory.mkdir()
+        barrier = threading.Barrier(2, timeout=5)
+        threads = {}
+        limits = {}
+
+        def estimate(step, source, work, probe, *, admission_indexes):
+            name = step["id"]
+            threads[name] = threading.get_ident()
+            limits[name] = probe.deadline - time.monotonic()
+            if name != "snp2":
+                barrier.wait()
+            # Each worker fits by itself. A pair exceeds the 2,000 MiB budget.
+            return 1100 * 1024**2, {"basis": "fixture"}
+
+        with shared_input_indexes(self.root), patch.dict(os.environ, {
+                **self.environment, "SNP_FIXTURE_MEMORY_MIB": "2000"}), \
+                patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=estimate), \
+                patch("newpat_scientific.executor._run_process") as runner:
+            def grant(command, cwd, target, cancellation):
+                self.assertEqual(command[-2:], ["3", "768"])
+                target.write_text(json.dumps({"workers": 2, "tasks": 3, "memory_budget_mib": 2060,
+                                              "coordinator_rss_mib": 60, "memory_per_worker_mib": 768}))
+                return 0
+            runner.side_effect = grant
+            budget, _ = _query_budget(steps, samples, directory, _Cancellation())
+        runner.assert_called_once()
+        self.assertNotEqual(threads["snp0"], threads["snp1"])
+        self.assertLessEqual(max(limits["snp0"], limits["snp1"]), 2.5)
+        self.assertLessEqual(limits["snp2"], 5)
+        self.assertEqual(budget["estimate_worker_limit"], 2)
+        self.assertEqual(budget["workers"], 1)
+        self.assertEqual(budget["reason"], "workload-memory-budget")
+        self.assertEqual(list(json.loads((directory / "sample-estimates.json").read_text())),
+                         ["snp0", "snp1", "snp2"])
+
+    def test_unknown_probe_or_insufficient_budget_never_admits_unmeasured_pair(self):
+        steps, samples = self.pending_bams()
+        for capacity, width in ((1500, 1), (2500, 2)):
+            directory = self.root / str(capacity)
+            directory.mkdir()
+            with self.subTest(capacity=capacity), shared_input_indexes(self.root), \
+                    patch.dict(os.environ, {**self.environment, "SNP_FIXTURE_MEMORY_MIB": str(capacity)}), \
+                    patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=OSError("probe")):
+                budget, costs = _query_budget(steps, samples, directory, _Cancellation())
+                self.assertEqual(budget["estimate_worker_limit"], width)
+                self.assertEqual(budget["workers"], 1)
+                self.assertFalse(costs)
+                self.assertTrue(all(item["memory_mib"] is None for item in
+                                    json.loads((directory / "sample-estimates.json").read_text()).values()))
+
+    def test_pair_deadline_counts_both_checks_excludes_index_time_and_stops_before_next_pair(self):
+        steps, samples = self.pending_bams()
+        from newpat_scientific.snp_parallel import _estimate_batches
+        cancel = _Cancellation()
+        allowances = {}
+
+        def measured(step, samples, directory, probe, *, keep_index=False):
+            allowances[step["id"]] = probe.deadline
+            return {"estimate_seconds": 19.5, "index_seconds": 18.0}
+
+        with patch("newpat_scientific.snp_parallel.time.monotonic", return_value=100), \
+                patch("newpat_scientific.snp_parallel._estimate_step", side_effect=measured):
+            list(_estimate_batches(steps, samples, self.root, cancel, width=2))
+        self.assertEqual(allowances, {"snp0": 102.5, "snp1": 102.5, "snp2": 102.0})
+
+        def stop(step, samples, directory, probe, *, keep_index=False):
+            cancel.receive(signal.SIGTERM, None)
+            return measured(step, samples, directory, probe)
+
+        allowances.clear()
+        with patch("newpat_scientific.snp_parallel._estimate_step", side_effect=stop), \
+                self.assertRaises(KeyboardInterrupt):
+            list(_estimate_batches(steps, samples, self.root, cancel, width=2))
+        self.assertNotIn("snp2", allowances)
+
+    def test_failed_required_index_never_admits_a_sample_or_uses_an_external_index(self):
+        source = self.root / "unusable.bam"
+        source.touch()
+        Path(str(source) + ".bai").write_bytes(b"untrusted")
+        reference = self.root / "ref.fa"
+        Path(str(reference) + ".fai").write_text("chr1\t10000\t0\t60\t61\n")
+        steps = [{**s, "inputs": {**s["inputs"], "reference": str(reference)}, "parameters": {"mode": "bam"}}
+                 for s in self.plan["steps"][:2]]
+        samples = {s["inputs"]["sample"]: str(source) for s in steps}
+        from newpat_scientific.executor import _run_process
+
+        def run(command, work, log, cancellation):
+            if command[0] == "Rscript":
+                return _run_process(command, work, log, cancellation)
+            if "-H" in command:
+                Path(command[-2]).write_text("@HD\tSO:coordinate\n@SQ\tSN:chr1\tLN:10000\n")
+                return 0
+            self.assertEqual(command[:2], ["samtools", "index"])
+            self.assertIsInstance(cancellation, _Cancellation)
+            return 1
+
+        work = self.root / "failed-index"
+        work.mkdir()
+        with shared_input_indexes(work), patch.dict(os.environ, self.environment), patch(
+                "newpat_scientific.executor._run_process", side_effect=run):
+            budget, _ = _query_budget(steps, samples, work, _Cancellation())
+            self.assertEqual(budget["workers"], 1)
+            with existing_alignment_index(source) as private:
+                self.assertIsNone(private)
+        estimates = json.loads((work / "sample-estimates.json").read_text())
+        self.assertEqual(len(estimates), 2)
+        for item in estimates.values():
+            self.assertIsNone(item["memory_mib"])
+            self.assertEqual(item["index_action"], "unavailable")
+            self.assertLessEqual(item["index_seconds"], item["estimate_seconds"])
+        self.assertEqual(Path(str(source) + ".bai").read_bytes(), b"untrusted")
+
+    def test_required_indexing_preserves_remaining_probe_time_and_parent_cancellation(self):
+        cancel = _Cancellation()
+        with patch("newpat_scientific.snp_parallel.time.monotonic", side_effect=[10, 12, 72, 74, 76]), \
+                patch("newpat_scientific.snp_parallel.prepare_alignment_index", return_value=None):
+            probe = _ProbeWindow(cancel)
+            probe.prepare_required_index(self.root / "reads.bam", {}, self.root, "sample")
+            self.assertEqual(probe.index_seconds, 60)
+            self.assertIsNone(probe.signum)
+            self.assertEqual(probe.signum, signal.SIGTERM)
+        with patch("newpat_scientific.snp_parallel.prepare_alignment_index") as build:
+            def cancel_index(src, lengths, run_command, *, cancelled):
+                cancel.receive(signal.SIGTERM, None)
+                self.assertTrue(cancelled())
+                raise KeyboardInterrupt
+            build.side_effect = cancel_index
+            probe = _ProbeWindow(cancel)
+            with self.assertRaises(KeyboardInterrupt):
+                probe.prepare_required_index(self.root / "reads.bam", {}, self.root, "sample")
+            self.assertEqual(probe.signum, signal.SIGTERM)
+
     def test_expiring_optional_probe_reaps_a_stubborn_descendant_and_does_not_cancel_analysis(self):
         source = self.root / "reads.bam"
         source.touch()
         source.with_suffix(".bai").touch()
         fake = self.bin / "samtools"
         ext = self.root / "descendant.pid"
-        fake.write_text(f"#!{sys.executable}\n" + textwrap.dedent(f"""
-            import pathlib, signal, subprocess, sys, time
-            if sys.argv[1] == "view":
+        fake.write_text(f"#!{sys.executable}\n" + textwrap.dedent("""
+            import os, pathlib, signal, subprocess, sys, time
+            if "-H" in sys.argv:
                 pathlib.Path(sys.argv[-2]).write_text("@HD\\tSO:coordinate\\n@SQ\\tSN:chr1\\tLN:100\\n")
+            elif sys.argv[1] == "descendant":
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                marker = pathlib.Path("descendant.tmp")
+                marker.write_text(str(os.getpid()))
+                marker.replace("descendant.pid")
+                time.sleep(20)
             else:
-                child = subprocess.Popen([sys.executable, "-c",
-                    "import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); time.sleep(20)"])
-                pathlib.Path({str(ext)!r}).write_text(str(child.pid))
+                subprocess.Popen([sys.executable, __file__, "descendant"])
                 time.sleep(20)
         """))
         fake.chmod(0o755)
         real = _Cancellation()
-        with patch.dict(os.environ, self.environment), patch("newpat_scientific.snp_parallel._PROBE_SECONDS", .7):
+        # Allow for interpreter startup. Only advance the probe's clock once the
+        # descendant ignores SIGTERM. The runner's wait and escalation stay real.
+        probe = _ProbeWindow(real, seconds=10)
+        with patch.dict(os.environ, self.environment), patch("newpat_scientific.snp_parallel.time", wraps=time) as clock:
+            clock.monotonic.side_effect = lambda: probe.deadline if ext.exists() else time.monotonic()
             self.assertEqual(_indexed_observations(source, [("chr1", 12)], {"chr1": 100}, self.root,
-                                                    "timeout", _ProbeWindow(real)), (None, "coverage-timeout"))
+                                                    "timeout", probe), (None, "selection-timeout"))
         self.assertIsNone(real.signum)
+        self.assertFalse(any(self.root.glob(".coverage-targets-*")))
         self.assertTrue(ext.exists())
         self.assert_descendants_stopped(self.root)
 
@@ -353,6 +645,26 @@ class SnpParallelTests(unittest.TestCase):
             budget, _ = _query_budget(self.plan["steps"], paths, directory, _Cancellation())
         self.assertEqual(estimate.call_count, 3)
         self.assertEqual(budget["workers"], 1)
+
+    def test_only_a_fixed_single_worker_skips_sample_estimates(self):
+        fixed = {"interface": "newpat-fixed-resources-v1", "worker_ceiling": 1}
+        paths = {item["id"]: item["path"] for item in self.plan["samples"]}
+        for n, (grant, skip) in enumerate(((fixed, True), ({**fixed, "worker_ceiling": 2}, False),
+                                            ({**fixed, "worker_ceiling": True}, False),
+                                            ({**fixed, "interface": "unknown"}, False), (None, False))):
+            with self.subTest(grant=grant), patch.dict(os.environ, {
+                    **self.environment, "NEWPAT_FIXED_RESOURCE_BUDGET": json.dumps(grant)}), patch(
+                    "newpat_scientific.snp_parallel._sample_estimate", wraps=_sample_estimate) as estimate:
+                directory = self.root / str(n)
+                directory.mkdir()
+                budget, _ = _query_budget(self.plan["steps"], paths, directory, _Cancellation())
+                self.assertEqual(estimate.call_count, 0 if skip else len(self.plan["steps"]))
+                self.assertEqual(budget["workers"], 1 if skip else len(self.plan["steps"]))
+                if skip:
+                    self.assertEqual(budget["reason"], "fixed-capacity-serial")
+                    evidence = json.loads((directory / "sample-estimates.json").read_text())
+                    self.assertEqual(set(evidence), set(step["id"] for step in self.plan["steps"]))
+                    self.assertTrue(all(entry["memory_mib"] is None for entry in evidence.values()))
 
     def test_mixed_plan_batches_ready_snp_samples_and_registers_each_result_for_downstream(self):
         panel = self.root / "contamination_panel.tsv"
@@ -496,9 +808,43 @@ class SnpParallelTests(unittest.TestCase):
             # A killed child can briefly remain a zombie until the host reaps it.
             status = Path(f"/proc/{pid}/stat")
             deadline = time.monotonic() + 3
-            while status.exists() and status.read_text().split()[2] != "Z" and time.monotonic() < deadline:
+            while True:
+                try:
+                    if sys.platform == "linux":
+                        # The kernel may reap the process during the read.
+                        record = status.read_text()
+                        if record.rsplit(")", 1)[1].split()[0] == "Z":
+                            break
+                    else:
+                        # macOS has no /proc. Signal zero checks existence only.
+                        os.kill(pid, 0)
+                except (FileNotFoundError, ProcessLookupError):
+                    break
+                self.assertLess(time.monotonic(), deadline, f"Live orphan {pid}")
                 time.sleep(.05)
-            self.assertTrue(not status.exists() or status.read_text().split()[2] == "Z", f"Live orphan {pid}")
+
+    @patch("sys.platform", "linux")
+    def test_descendant_check_accepts_reaping_but_rejects_a_live_worker(self):
+        (self.root / "descendant.pid").write_text("12345")
+        for missing in (FileNotFoundError, ProcessLookupError):
+            with self.subTest(missing=missing), patch.object(Path, "read_text", side_effect=["12345", missing()]):
+                self.assert_descendants_stopped(self.root)
+        with patch.object(Path, "read_text", side_effect=["12345", "12345 (R worker) Z 1"]):
+            self.assert_descendants_stopped(self.root)
+        with patch.object(Path, "read_text", side_effect=["12345", "12345 (R worker) S 1"]), \
+                patch("time.monotonic", side_effect=[10, 14]):
+            with self.assertRaisesRegex(AssertionError, "Live orphan 12345"):
+                self.assert_descendants_stopped(self.root)
+
+    @patch("sys.platform", "darwin")
+    def test_descendant_check_without_proc_waits_for_exit_and_rejects_a_live_worker(self):
+        (self.root / "descendant.pid").write_text("12345")
+        with patch("os.kill", side_effect=[None, ProcessLookupError()]) as check, patch("time.sleep"):
+            self.assert_descendants_stopped(self.root)
+            self.assertEqual(check.call_args_list, [call(12345, 0), call(12345, 0)])
+        with patch("os.kill", return_value=None), patch("time.monotonic", side_effect=[10, 14]):
+            with self.assertRaisesRegex(AssertionError, "Live orphan 12345"):
+                self.assert_descendants_stopped(self.root)
 
     def test_failure_stops_running_siblings_and_does_not_start_pending_sample(self):
         run = self.root / "failed"
@@ -510,6 +856,29 @@ class SnpParallelTests(unittest.TestCase):
         self.assertEqual(state["steps"][1]["status"], "cancelled")
         self.assertEqual(state["steps"][2]["status"], "blocked")
         self.assertFalse((run / "steps/snp2").exists())
+        self.assert_descendants_stopped(run)
+
+    def test_killed_worker_keeps_signal_code_in_step_and_batch(self):
+        run = self.root / "killed"
+        original_poll = subprocess.Popen.poll
+        killed = []
+
+        def poll(process):
+            if (not killed and "--worker" in process.args
+                    and Path(process.args[-1]).name == "job-snp0.json"
+                    and (run / "steps/snp0/work/descendant.pid").is_file()):
+                killed.append(process)
+                process.kill()
+            return original_poll(process)
+
+        with patch.object(subprocess.Popen, "poll", poll):
+            state = self.execute(run, NEWPAT_MAX_WORKERS="2", SNP_FIXTURE_MODE="fail")
+        self.assertEqual([p.returncode for p in killed], [-signal.SIGKILL])
+        self.assertEqual(state["exit_code"], 137)
+        self.assertEqual(state["steps"][0]["exit_code"], 137)
+        self.assertEqual(state["steps"][0]["error"]["code"], "execution.worker")
+        self.assertEqual([s["status"] for s in state["steps"]], ["failed", "cancelled", "blocked"])
+        self.assertEqual(state, json.loads((run / "workflow-state.json").read_text()))
         self.assert_descendants_stopped(run)
 
     def test_cleanup_read_error_preserves_original_worker_failure_and_stops_siblings(self):

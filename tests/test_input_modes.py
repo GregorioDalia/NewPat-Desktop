@@ -5,6 +5,7 @@ import unittest
 from contextlib import nullcontext
 from pathlib import Path
 
+from reference_fixtures import bgzf_block
 from newpat.adapters.panels import read_position_panel
 from newpat.errors import ValidationError
 from newpat.experiments.workflows import Workflows
@@ -44,8 +45,17 @@ class InputModeTests(unittest.TestCase):
     def write(self, name, content):
         path = self.external / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        path.write_text(content, encoding="utf-8", newline="\n")
         return path
+
+    def test_direct_call_rejects_unsafe_acquisition_before_the_runtime(self):
+        workflows = Workflows(self.layout, self.runner, scientific_settings={
+            "dnp-call": {"min_base_quality": 0}, "snp-call": {"count_overlaps": True}})
+        for launch in (workflows.dnp_call, workflows.snp_call):
+            with self.subTest(launch=launch.__name__), self.assertRaisesRegex(ValidationError, "QNAME"):
+                launch(bam=self.external / "sample.cram", reference=self.external / "ref.fa",
+                       panel=self.external / "panel.tsv")
+        self.assertEqual(self.runner.calls, [])
 
     def cpi_args(self):
         source = FIXTURES / "cpi"
@@ -96,10 +106,46 @@ class InputModeTests(unittest.TestCase):
         self.assertEqual(self.runner.calls, [])
         self.assertFalse(self.layout.runs_dir.exists())
 
+    def test_repeated_pileup_position_cannot_substitute_for_the_target(self):
+        panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:50\tA\tC\n")
+        for coords in (("chr1", 49, 49, 51), ("chr1", 49, 51, 49), ("1", 49, 51, "049")):
+            chrom, first, second, third = coords
+            text = (f"chr1\t{first}\tA\t1\t.\tI\tr1\nchr1\t{second}\tA\t1\t.\tI\tr1\n"
+                    f"{chrom}\t{third}\tA\t1\t.\tI\tr1\n")
+            pileup = self.write("duplicate.txt", text)
+            with self.subTest(coords=coords), self.assertRaisesRegex(ValidationError, "posizione pileup duplicata"):
+                self.workflows.snp_call(pileup=pileup, panel=panel)
+        self.assertFalse(self.layout.runs_dir.exists())
+
     def test_snp_accepts_columns_after_the_seventh_qname_column(self):
         panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:100\tA\tC\n")
         pileup = self.write("extra.txt", "chr1\t100\tA\t1\t.\tI\tread1\toptional\n")
         self.workflows.snp_call(pileup=pileup, panel=panel)
+        self.assertEqual(len(self.runner.calls), 1)
+
+    def test_snp_rejects_an_import_with_two_sample_groups_before_creating_a_run(self):
+        panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:100\tA\tC\n")
+        pileup = self.write("both.pileup", "chr1\t100\tA\t2\t..\tII\ta1,a2\t2\tCC\tII\tb1,b2\n")
+        with self.assertRaisesRegex(ValidationError, r"both\.pileup: riga 1, trovate 11 colonne"):
+            self.workflows.snp_call(pileup=pileup, panel=panel)
+        self.assertEqual(self.runner.calls, [])
+        self.assertFalse(self.layout.runs_dir.exists())
+
+    def test_reference_offsets_and_line_endings_must_match_before_launch(self):
+        panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:2\tC\tA\n")
+        bam = self.write("sample.bam", "fixture")
+        reference = self.write("genome.fa", ">chr1\nACGT\nACGT\n")
+        index = self.write("genome.fa.fai", "chr1\t8\t7\t4\t5\n")
+        for offset, width, eol in ((7, 5, b"\n"), (6, 6, b"\n"), (6, 5, b"\r\n")):
+            with self.subTest(offset=offset, width=width, eol=eol):
+                reference.write_bytes(b">chr1\nACGT\nACGT\n".replace(b"\n", eol))
+                index.write_text(f"chr1\t8\t{offset}\t4\t{width}\n", encoding="ascii")
+                with self.assertRaisesRegex(ValidationError, "non corrispondono al FASTA"):
+                    self.workflows.snp_call(bam=bam, reference=reference, panel=panel)
+                self.assertEqual(self.runner.calls, [])
+                self.assertEqual(self.runner.records, [])
+        index.write_text("chr1\t8\t7\t4\t6\n", encoding="ascii")
+        self.workflows.snp_call(bam=bam, reference=reference, panel=panel)
         self.assertEqual(len(self.runner.calls), 1)
 
     def test_snp_bam_without_optional_bam_index_delegates_preparation_to_engine(self):
@@ -131,9 +177,10 @@ class InputModeTests(unittest.TestCase):
         bam = self.write("sample $ ,=.bam", "fixture")
         self.write("sample $ ,=.bai", "index")
         self.write("sample $ ,=.bam.csi", "index")
-        reference = self.write("genome $ ,=.fa.bgz", "compressed fixture")
+        reference = self.external / "genome $ ,=.fa.bgz"
+        reference.write_bytes(bgzf_block(b">chr1\nACGT\n") + bgzf_block(b""))
         self.write("genome $ ,=.fa.bgz.fai", "chr1\t4\t6\t4\t5\n")
-        self.write("genome $ ,=.fa.bgz.gzi", "index")
+        Path(str(reference) + ".gzi").write_bytes(bytes(8))
         run = self.workflows.snp_call(bam=bam, reference=reference, panel=panel)
         request = json.loads((run / "work/engine-request.json").read_text(encoding="utf-8"))
         self.assertEqual(request["reference"], "/workspace/inputs/reference/genome.fa.gz")
@@ -146,6 +193,14 @@ class InputModeTests(unittest.TestCase):
             "/workspace/inputs/reference/genome.fa.gz.gzi",
         })
         self.assertTrue(all(item["read_only"] for item in mappings))
+
+    def test_contamination_rejects_hidden_and_summary_aliases_before_staging(self):
+        panel = self.write("panel.txt", "chr\tpos1\tpos2\nchr1\t100\t101\n")
+        for name in ("summary.tsv", "Summary.txt", ".sample.txt"):
+            source = self.write(name, (FIXTURES / "contamination/samples/NoRatio.tsv").read_text())
+            with self.subTest(name=name), self.assertRaisesRegex(ValidationError, "nascosti o riservati"):
+                self.workflows.contamination(inputs=[source], panel=panel)
+        self.assertFalse(self.layout.runs_dir.exists())
 
     def test_contamination_recursive_folder_excludes_panel_and_preserves_inputs(self):
         folder = self.external / "recursive"
@@ -328,6 +383,7 @@ class InputModeTests(unittest.TestCase):
         panel = self.write("panel.tsv", "chr\tpos1\tpos2\nchr1\t100\t101\n")
         for options in ({"panel": panel, "cutoffs": [("Full", panel)]},
                         {"cutoffs": []}, {"cutoff_map": ""}, {"cutoff_map": "Full="},
+                        {"cutoffs": [('"Group A"', panel)]}, {"cutoff_map": f'"Group A"={panel}'},
                         {"cutoffs": [("bad,label", panel)]}):
             with self.subTest(options=options), self.assertRaises(ValidationError):
                 self.workflows.cpi(**args, **options)

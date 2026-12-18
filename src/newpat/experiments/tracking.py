@@ -5,16 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 import platform
+import stat
 import subprocess
 import sys
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Callable
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Iterator
 
 from newpat import __version__
-from newpat.errors import ValidationError
+from newpat.errors import InputValidationError, ValidationError
 from newpat.processes import background_process_options
 
 HASH_LIMIT_BYTES = 16 * 1024 * 1024
@@ -39,28 +40,54 @@ def input_stat_snapshot(stat) -> dict[str, int]:
             "ctime_ns": stat.st_ctime_ns, "device": stat.st_dev, "inode": stat.st_ino}
 
 
+def _unavailable_input(path: Path, error: OSError) -> InputValidationError:
+    return InputValidationError("input_unavailable", f"Input non accessibile: {path} ({error})",
+                                filename=path.name)
+
+
+def _input_snapshot(path: Path) -> dict[str, int]:
+    try:
+        return input_stat_snapshot(path.stat())
+    except OSError as exc:
+        raise _unavailable_input(path, exc) from exc
+
+
+def _input_blocks(path: Path) -> Iterator[bytes]:
+    # Keep errors from the progress callback (e.g. a full log disk) distinct
+    # from failures to open or read the input itself.
+    try:
+        with path.open("rb") as handle:
+            while block := handle.read(1024 * 1024):
+                yield block
+    except OSError as exc:
+        raise _unavailable_input(path, exc) from exc
+
+
 def file_evidence(
     path: Path, *, mode: str = "auto",
     progress: Callable[[Path, int, int], None] | None = None,
 ) -> dict[str, Any]:
-    path = path.resolve()
-    stat = path.stat()
+    try:
+        path = path.resolve()
+    except OSError as exc:
+        raise _unavailable_input(path, exc) from exc
+    snapshot = _input_snapshot(path)
+    size = snapshot["size_bytes"]
     evidence: dict[str, Any] = {
-        "path": str(path), **input_stat_snapshot(stat), "recorded_at": utc_now(),
+        "path": str(path), **snapshot, "recorded_at": utc_now(),
     }
     if mode not in {"auto", "full"}:
         raise ValidationError("Modalita di checksum degli input non valida.")
-    if mode == "full" or stat.st_size <= HASH_LIMIT_BYTES:
+    if mode == "full" or size <= HASH_LIMIT_BYTES:
         digest = hashlib.sha256()
         completed = 0
-        with path.open("rb") as handle:
+        if progress:
+            progress(path, 0, size)
+        for block in _input_blocks(path):
+            digest.update(block)
+            completed += len(block)
             if progress:
-                progress(path, 0, stat.st_size)
-            while block := handle.read(1024 * 1024):
-                digest.update(block)
-                completed += len(block)
-                if progress:
-                    progress(path, completed, stat.st_size)
+                progress(path, completed, size)
         evidence["sha256"] = digest.hexdigest()
         evidence["hash_method"] = "sha256-full-content"
     else:
@@ -68,8 +95,9 @@ def file_evidence(
         evidence["hash_note"] = (
             "Not hashed: input exceeds 16 MiB; size/mtime are metadata, not content identity."
         )
-    if input_stat_snapshot(path.stat()) != input_stat_snapshot(stat):
-        raise ValidationError(f"Input modificato durante la raccolta della provenienza: {path}")
+    if _input_snapshot(path) != snapshot:
+        raise InputValidationError("input_changed", f"Input modificato durante la raccolta della provenienza: {path}",
+                                   filename=path.name)
     return evidence
 
 
@@ -78,16 +106,15 @@ def verify_input_evidence(
 ) -> None:
     """Re-read hashed inputs; metadata-only records cannot prove content identity."""
     path = Path(evidence["path"])
-    try:
-        current = input_stat_snapshot(path.stat())
-        if any(current[key] != evidence.get(key) for key in current):
-            raise ValidationError(f"Input modificato dopo la preparazione: {path}")
-        if evidence.get("sha256") is not None:
-            observed = file_evidence(path, mode="full", progress=progress)
-            if observed["sha256"] != evidence["sha256"]:
-                raise ValidationError(f"Contenuto dell'input modificato dopo la preparazione: {path}")
-    except OSError as exc:
-        raise ValidationError(f"Input non piu accessibile dopo la preparazione: {path}") from exc
+    current = _input_snapshot(path)
+    if any(current[key] != evidence.get(key) for key in current):
+        raise InputValidationError("input_changed", f"Input modificato dopo la preparazione: {path}",
+                                   filename=path.name)
+    if evidence.get("sha256") is not None:
+        observed = file_evidence(path, mode="full", progress=progress)
+        if observed["sha256"] != evidence["sha256"]:
+            raise InputValidationError("input_changed", f"Contenuto dell'input modificato dopo la preparazione: {path}",
+                                       filename=path.name)
 
 
 def recorded_client_version(source: object) -> str | None:
@@ -146,7 +173,7 @@ def run_owned_path(run_dir: Path, relative: str) -> Path:
     path = run_dir
     for component in Path(relative).parts:
         path = path / component
-        if path.is_symlink():
+        if path.is_symlink() or path.is_junction():
             raise ValueError(f"Percorso collegato non consultabile: {relative}")
     if not path.resolve().is_relative_to(run_dir):
         raise ValueError(f"Percorso esterno alla cartella del run: {relative}")
@@ -155,6 +182,10 @@ def run_owned_path(run_dir: Path, relative: str) -> Path:
 
 def read_run_metadata(run_dir: Path, relative: str = "run.json", *,
                       max_bytes: int = MAX_RUN_METADATA_BYTES) -> dict:
+    return _metadata_snapshot(run_dir, relative, max_bytes)[0]
+
+
+def _metadata_snapshot(run_dir: Path, relative: str, max_bytes: int) -> tuple[dict, bytes]:
     path = run_owned_path(run_dir, relative)
     if not path.is_file():
         raise ValueError(f"File non disponibile: {relative}")
@@ -173,7 +204,7 @@ def read_run_metadata(run_dir: Path, relative: str = "run.json", *,
     if (not isinstance(metadata, dict) or type(metadata.get("schema_version")) is not int
             or metadata["schema_version"] != 1):
         raise ValueError(f"Formato di {relative} non supportato")
-    return metadata
+    return metadata, content
 
 
 def workflow_steps(metadata: dict, *, include_markers: bool = False) -> list[dict]:
@@ -211,6 +242,8 @@ def workflow_steps(metadata: dict, *, include_markers: bool = False) -> list[dic
                 # Normalization infers downstream marker types from typed table
                 # references, including archived plans without an explicit type.
                 item["marker"] = step["parameters"].get("marker_type")
+                if step["workflow"] == "fetal-sex" and "region_markers" in step["parameters"]:
+                    item["region_markers"] = step["parameters"]["region_markers"]
         return expected
     has_snp = workflow == "snp-batch" or parameters.get("snp_panel") is not None
     if supplied is None and not has_snp:
@@ -244,7 +277,223 @@ def read_workflow_state(run_dir: Path, workflow: str, metadata: dict | None = No
     metadata = read_run_metadata(run_dir) if metadata is None else metadata
     if metadata.get("workflow") != workflow:
         raise ValueError("Workflow e metadati non coerenti")
-    state = read_run_metadata(run_dir, "output/workflow/workflow-state.json")
+    return _workflow_snapshot(run_dir, metadata)[0]
+
+
+def _verify_artifacts(run_dir: Path, value, *, output="output/", work="work/", snapshots=None) -> bool:
+    """Verify each declared file once, including nested and repeated references."""
+    checked = {}
+    scopes = (output, work) if work else (output,)
+
+    def visit(entry, depth=0):
+        if depth > 32:
+            raise ValueError("Struttura dell’inventario troppo complessa")
+        if isinstance(entry, dict):
+            if "path" in entry or "sha256" in entry:
+                relative = entry.get("path")
+                if (not isinstance(relative, str) or not relative.startswith(scopes)
+                        or "\\" in relative or ":" in relative
+                        or any(part in ("", ".", "..") for part in relative.split("/"))):
+                    raise ValueError("Percorso di risultato non valido")
+                if relative not in checked:
+                    path = run_owned_path(run_dir, relative)
+                    try:
+                        info = path.stat()
+                    except FileNotFoundError as exc:
+                        raise ValueError(f"Risultato non disponibile: {relative}") from exc
+                    if not stat.S_ISREG(info.st_mode):
+                        raise ValueError(f"Risultato non disponibile: {relative}")
+                    if snapshots is not None:
+                        snapshots[path] = input_stat_snapshot(info)
+                    with path.open("rb") as stream:
+                        checked[relative] = hashlib.file_digest(stream, "sha256").hexdigest()
+                if checked[relative] != entry.get("sha256"):
+                    raise ValueError(f"Impronta del risultato non coerente: {relative}")
+            for key, child in entry.items():
+                # Warning locations describe source rows, not output files.
+                if depth or key != "quality_warnings":
+                    visit(child, depth + 1)
+        elif isinstance(entry, list):
+            for child in entry:
+                visit(child, depth + 1)
+
+    visit(value)
+    return any(relative.startswith(output) for relative in checked)
+
+
+def verify_dnp_tables(parameters: dict, artifacts: dict, step_id: str | None, *, sealed=True) -> None:
+    """Bind each DNP result to its own mounted alignment, including regional steps."""
+    invalid = "Tabelle DNP non coerenti con i campioni e gli alias degli allineamenti"
+    mapping = parameters.get("sample_mapping")
+    tables = artifacts.get("dnp-tables") if isinstance(artifacts, dict) else None
+    if not sealed and not tables:
+        return  # Older runs may have no per-sample inventory.
+    if (not isinstance(mapping, list) or not mapping
+            or any(not isinstance(row, dict) or not isinstance(row.get("sample_id"), str) for row in mapping)
+            or not isinstance(tables, list) or not tables or any(not isinstance(row, dict) for row in tables)):
+        raise ValueError(invalid)
+    mounts = {row["sample_id"]: row.get("container_path") for row in mapping}
+    plan = parameters.get("plan")
+    if step_id is not None and isinstance(plan, dict):
+        step = next((s for s in plan["steps"] if s["id"] == step_id), None)
+        if not step or step["workflow"] != "dnp-call":
+            raise ValueError(invalid)
+        expected = step["inputs"]["samples"]
+    else:
+        expected = list(mounts)
+    expected_ids = set(expected)
+    if len(mounts) != len(mapping) or (sealed and [row.get("sample") for row in tables] != expected):
+        raise ValueError(invalid)
+    prefix = f"steps/{step_id}/output/" if step_id is not None else "output/"
+    aliases = set()
+    for table in tables:
+        sample = table.get("sample")
+        if not isinstance(sample, str) or sample not in expected_ids or sample not in mounts:
+            raise ValueError(invalid)
+        mounted = mounts[sample]
+        if isinstance(mounted, str) and mounted:
+            # The engine uses the mounted BAM/CRAM stem, not the sample's
+            # position within a step (X can select just sample_0003).
+            alias = PurePosixPath(mounted).stem
+        elif not sealed:
+            alias = table.get("native_name")
+            if not alias:
+                continue  # No independent alias was recorded.
+        else:
+            raise ValueError(invalid)
+        if (not isinstance(alias, str) or alias in aliases or table.get("native_name", alias) != alias
+                or table.get("path") != f"{prefix}individual_outputs/full_output_{alias}.txt"
+                or sealed and not table.get("sha256")):
+            raise ValueError(invalid)
+        aliases.add(alias)
+
+
+def _verified_digest(content: bytes, snapshots: dict) -> str:
+    """An early output may change while later files are still being hashed."""
+    for path, before in snapshots.items():
+        if input_stat_snapshot(path.stat()) != before:
+            raise ValueError(f"Risultato modificato durante la verifica: {path.name}")
+    return hashlib.sha256(content).hexdigest()
+
+
+def completed_standalone_digest(run_dir: Path, metadata: dict) -> str:
+    """Seal the bytes we validated, never a second read of a replaceable inventory."""
+    validation, content = _metadata_snapshot(run_dir, "work/scientific-validation.json", MAX_RUN_METADATA_BYTES)
+    artifacts = validation.get("artifacts")
+    workflow = metadata["workflow"]
+    snapshots = {}
+    if (validation.get("workflow") != workflow or validation.get("status") != "validated"
+            or not isinstance(artifacts, dict) or not _verify_artifacts(run_dir, artifacts, snapshots=snapshots)):
+        raise ValueError("Inventario finale dei risultati non valido o incompleto")
+    if workflow == "dnp-call":
+        verify_dnp_tables(metadata["parameters"], artifacts, None)
+    if workflow == "snp-call":
+        tables = artifacts.get("snp-tables")
+        if (not isinstance(tables, list) or len(tables) != 1
+                or any(not isinstance(table, dict) or not table.get("path", "").startswith("output/")
+                       for table in tables)):
+            raise ValueError("Tabelle di risultato mancanti o non coerenti con il modulo")
+    return _verified_digest(content, snapshots)
+
+
+def _require_step_outputs(step: dict, planned: dict | None, parameters: dict) -> None:
+    """Require each planned result even if both the file and its entry disappeared."""
+    module = step["workflow"]
+    prefix = f"steps/{step['id']}/output/"
+    artifacts = step.get("artifacts")
+    if not isinstance(artifacts, dict):
+        raise ValueError(f"Inventario mancante per il passaggio {step['id']}")
+    inputs = planned["inputs"] if planned else {}
+    used = set()
+
+    def require_file(item):
+        path = item.get("path") if isinstance(item, dict) else None
+        if (not isinstance(path, str) or not path.startswith(prefix)
+                or path.startswith(prefix + "presentation/") or path in used):
+            raise ValueError(f"Risultato mancante o duplicato nel passaggio {step['id']}")
+        used.add(path)
+
+    def entries(key, field, expected):
+        rows = artifacts.get(key)
+        if (not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows)
+                or [row.get(field) for row in rows] != expected):
+            raise ValueError(f"Inventario {key} non coerente con il piano")
+        return rows
+
+    if module not in ("dnp-call", "snp-call"):
+        require_file(artifacts.get("summary"))
+    if module == "dnp-call":
+        verify_dnp_tables(parameters, artifacts, step["id"])
+    elif module in ("snp-call", "contamination"):
+        if module == "snp-call":
+            # _workflow_snapshot has already checked the SNP sample mapping.
+            expected = [step["sample_mapping"]["sample"]]
+        elif planned:
+            expected = [ref["sample"] for ref in inputs["samples"]]
+        else:
+            expected = [row["sample_id"] for row in parameters["sample_mapping"]
+                        if not parameters.get("include_contamination") or row.get("role") == "father"]
+        key = module.removesuffix("-call") + "-tables"
+        for table in entries(key, "sample", expected):
+            require_file(table)
+    elif module == "fetal-sex":
+        sites = artifacts.get("fetal-sex-sites")
+        if not isinstance(sites, dict) or set(sites) != {"autosomes", "x", "y"}:
+            raise ValueError("Tabelle regionali incomplete")
+        for table in sites.values():
+            require_file(table)
+    elif module == "cpin":
+        for trio in entries("cpin-trios", "trio", [row["id"] for row in inputs["trios"]]):
+            require_file(trio.get("sites"))
+    elif module == "cpi":
+        pairs = ([row["id"] for row in inputs["pairs"]] if planned else
+                 [row["pair_id"] for row in parameters["pair_mapping"]])
+        cutoffs = (inputs if planned else parameters)["cutoffs"]
+        mode = (planned["parameters"] if planned else parameters)["cutoff_mode"]
+        require_file(artifacts.get("combined-plot"))
+        for pair in entries("cpi-pairs", "pair", pairs):
+            require_file(pair.get("plot"))
+            curves = pair.get("curves")
+            if (not isinstance(curves, list) or len(curves) != max(1, len(cutoffs))
+                    or any(not isinstance(curve, dict) for curve in curves)
+                    or mode == "named" and [c.get("cutoff") for c in curves] != [c["label"] for c in cutoffs]):
+                raise ValueError("Curve CPI non coerenti con i pannelli richiesti")
+            for curve in curves:
+                require_file(curve)
+                require_file(curve.get("iterations"))
+                require_file(curve.get("hom_sites"))
+                require_file(curve.get("het_sites"))
+
+
+def completed_workflow_digest(run_dir: Path, metadata: dict) -> str:
+    """Verify output bytes at completion, without hashing them on every status poll."""
+    state, content = _workflow_snapshot(run_dir, metadata)
+    if state["status"] != "succeeded":
+        raise ValueError(f"Stato finale del workflow: {state['status']}")
+    for record in (state, *state["steps"]):
+        if (type(record.get("exit_code")) is not int or record["exit_code"] != 0
+                or record.get("error") is not None):
+            raise ValueError("Esito del workflow non coerente con i codici di uscita")
+    root = run_owned_path(run_dir, "output/workflow")
+    snapshots = {}
+    parameters = metadata["parameters"]
+    plan = parameters["plan"] if metadata["workflow"] == "analysis" else {}
+    planned = {step["id"]: step for step in plan.get("steps", [])}
+    for step in state["steps"]:
+        _require_step_outputs(step, planned.get(step["id"]), parameters)
+        prefix = f"steps/{step['id']}/"
+        if not _verify_artifacts(root, step["artifacts"], output=prefix + "output/",
+                                 work=prefix + "work/", snapshots=snapshots):
+            raise ValueError(f"Inventario incompleto per il passaggio {step['id']}")
+    for section in ("snp_summary", "presentation"):
+        if state.get(section) and not _verify_artifacts(
+                root, state[section], output=section + "/", work=None, snapshots=snapshots):
+            raise ValueError(f"Inventario incompleto per {section}")
+    return _verified_digest(content, snapshots)
+
+
+def _workflow_snapshot(run_dir: Path, metadata: dict) -> tuple[dict, bytes]:
+    state, content = _metadata_snapshot(run_dir, "output/workflow/workflow-state.json", MAX_RUN_METADATA_BYTES)
     steps = state.get("steps")
     allowed = {"pending", "running", "succeeded", "failed", "cancelled", "blocked"}
     expected = {step["id"]: step for step in workflow_steps(metadata)}
@@ -283,7 +532,7 @@ def read_workflow_state(run_dir: Path, workflow: str, metadata: dict | None = No
         if (not isinstance(tables, list) or len(tables) != 1
                 or not isinstance(tables[0], dict) or tables[0].get("sample") != declared["sample"]):
             raise ValueError("Risultato SNP e campione atteso non coerenti")
-    return state
+    return state, content
 
 
 def read_run_status(run_dir: Path, metadata: dict | None = None) -> str:
@@ -292,6 +541,8 @@ def read_run_status(run_dir: Path, metadata: dict | None = None) -> str:
         metadata = read_run_metadata(run_dir) if metadata is None else metadata
         status = metadata.get("status")
         if not isinstance(status, str) or status not in _RUN_STATUSES:
+            return "unreadable"
+        if status == "succeeded" and metadata.get("error") is not None:
             return "unreadable"
         workflow = metadata.get("workflow")
         if isinstance(workflow, str) and workflow in WORKFLOW_STEPS and status == "succeeded":
@@ -305,15 +556,19 @@ def read_run_status(run_dir: Path, metadata: dict | None = None) -> str:
 
 @dataclass(frozen=True)
 class RunOutcome:
-    """Persisted outcome after the command and client-side checks finish."""
+    """Terminal outcome, including an explicit diagnostic if the record was not saved."""
 
     run_dir: Path
     run_id: str
     status: str
+    persistence_error: str | None = None
+    error: dict[str, str] | None = None
+    log_error: str | None = None
 
 
 class RunRecord:
-    def __init__(self, run_dir: Path, workflow: str, parameters: dict[str, Any]):
+    def __init__(self, run_dir: Path, workflow: str, parameters: dict[str, Any], *,
+                 transport: dict[str, str]):
         self.run_dir = run_dir
         self.path = run_dir / "run.json"
         self.log_path = run_dir / "execution.log"
@@ -328,6 +583,9 @@ class RunRecord:
             "started_at": utc_now(),
             "finished_at": None,
             "parameters": parameters,
+            # Recovery must identify the backend even if the client exits
+            # during the initial input checks, before any container is created.
+            "transport": transport,
             "inputs": [],
             "input_hash_limit_bytes": HASH_LIMIT_BYTES,
             "host": {"system": platform.platform(), "python": sys.version,

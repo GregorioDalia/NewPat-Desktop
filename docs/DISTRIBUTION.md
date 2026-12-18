@@ -12,15 +12,30 @@ Choose your operating system and processor in the [installer download table](../
 
 The scientific image contains R, samtools, the analysis scripts and their dependencies. NewPat uses an image built for the target CPU architecture. Each analysis container runs offline, reads selected inputs through read-only mounts and writes to its own run directory.
 
+For an exact build, keep the full archive or installer and its checksum. On Windows choose the complete ZIP for a particular version. The online setup can download a newer stable payload when it runs. The [published guides](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/README.md) accompany 0.9.100. See the [1.0 draft notes](RELEASE_1.0.0.md) before using development features.
+
 ## Install
 
 - **Windows.** Run the setup from your regular account. It includes bootstrap Python, downloads a verified payload and prepares missing WSL prerequisites. Those steps may require internet access, an administrator and a reboot. When **NewPat: ready** appears, launch the Start menu or desktop shortcut. For the complete ZIP, extract to a permanent local directory, run `1_INSTALL.cmd` and keep the resulting `NewPat` directory. The shortcut `NewPat.lnk` inside that directory opens the app. The ZIP installation has its own update method and machine-specific WSL registration. [Windows guide](WINDOWS_INSTALLER.md)
 - **macOS.** Open the matching PKG, run Installer and open **NewPat** from Applications. First launch configures the dedicated Lima VM and requires internet access. Native Python and Lima are bundled. macOS may require explicit approval for unsigned, unnotarized software. User data lives in `~/Library/Application Support/NewPat-Desktop`. [macOS guide](MACOS_INSTALLER.md)
 - **Ubuntu.** Install the downloaded DEB with APT using its exact filename. APT resolves eligible missing dependencies. The administrator must authorize the user's access to the local Docker socket. Start **NewPat** from the applications menu. [Ubuntu guide](LINUX_INSTALLER.md)
 
+## Identify an installed build
+
+Different review builds can display the same version. Before a comparison or support request, read `version` and the full `source_commit` from the active installation. Compare them with the intended release or review build. If the values differ, keep that observation with the build you actually ran.
+
+| Installation | Where to read the identity |
+| --- | --- |
+| Windows complete ZIP | Open `NewPat\current.json`. Its `app_dir` identifies the active directory under `versions`. |
+| Windows guided setup | Use the Start menu shortcut to open the application directory. Read `.distribution\installer-manifest.json` there. |
+| macOS | Open `/Applications/NewPat.app/Contents/Resources/app/.distribution/macos-manifest.json`. Check `architecture` and `scientific_platform` as well. |
+| Ubuntu | Open `/opt/newpat-desktop/.distribution/installer-manifest.json`. |
+
+Use the [guided demo](GUI.md#try-the-shared-example) to check a first run and its counts. For technical acceptance, the [review forms](INSTALLER_ACCEPTANCE.md#collect-and-check-forms) can also read the installed manifest and the original package. A version match alone does not establish that the package or the analysis passed.
+
 ## Development installation on Ubuntu
 
-From a fresh source checkout, with Python 3.12, venv, system Docker Engine and Compose v2:
+In a fresh source checkout with Python 3.12, venv, system Docker Engine and Compose v2, run the following commands.
 
 ```bash
 python3.12 -m venv .venv

@@ -9,11 +9,19 @@ import subprocess
 import tempfile
 import unittest
 
+from newpat_scientific.files import require_count_input
+from newpat_scientific.presentation import _copy_table
 from newpat_scientific.settings import settings_context
 
-from downstream_oracle_tables import alleles, coordinate, coordinate_header, write_table
+from downstream_oracle_tables import alleles, coordinate as make_coordinate, coordinate_header, write_table
+from native_engine_helpers import execute_workflow
 from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
 from test_native_r_edge_cases import HELPERS, PAYLOAD, table
+
+
+def coordinate(marker, locus):
+    # This independent (non-CPI) model also supports arbitrary contig names.
+    return make_coordinate(marker, locus, "NA" if locus % 3 == 0 else "01")
 
 
 def write_samples(inputs, marker):
@@ -44,6 +52,68 @@ def write_samples(inputs, marker):
 
 @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
 class ContaminationOracles(unittest.TestCase):
+    def test_imported_sample_values_are_not_rebound_to_matching_aliases(self):
+        for order in ((2, 1), (1, 2)):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                panel = root / "panel.tsv"
+                write_table(panel, ("chr", "pos"), [("1", 37)])
+                labels = {f"table_{i:04d}": f"table_{n:04d}.tsv" for i, n in enumerate(order, 1)}
+                header = ("sample", "SourceID", "chr", "pos", "REF", "ALT", "N_REF", "N_ALT", "N_Other")
+                samples = []
+                for alias, n in zip(labels, order, strict=True):
+                    source = root / labels[alias]
+                    write_table(source, header, [(source.stem, f"S{n}", "1", 37, "A", "T", 97-n, 3+n, 0)])
+                    self.assertEqual(require_count_input(source, "SNP", cpi=False), [])
+                    samples.append({"path": str(source), "name": alias + ".txt"})
+                originals = {p: p.read_bytes() for p in root.iterdir()}
+                run = root / "run"
+                result = execute_workflow("contamination", run, panel=str(panel), samples=samples,
+                                          marker_type="SNP", presentation={"samples": labels, "pairs": {}})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(originals, {p: p.read_bytes() for p in originals})
+                out, display = run / "output", run / "output/presentation"
+                self.assertEqual(table(display / "sample-map.tsv"), [
+                    {"internal_id": key, "original_name": name, "display_name": name} for key, name in labels.items()])
+                self.assertEqual(table(display / "Contamination_summary.txt"), [
+                    dict(row, individuo=labels[row["individuo"]]) for row in table(out / "contamination_summary.txt")])
+                for alias, name in labels.items():
+                    native, = table(out / f"contamination_{alias}.txt")
+                    self.assertEqual({key: native[key] for key in header}, table(root / name)[0])
+                    readable, = display.glob(f"*__{alias}_*_Contamination.txt")
+                    row, = table(readable)
+                    self.assertEqual(row.pop("Sample"), name)
+                    row["sample"] = row.pop("Input_sample")
+                    self.assertEqual(row, native)
+
+    def test_reimport_readable_calls_preserves_both_sample_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            panel = root / "panel.tsv"
+            write_table(panel, ("chr", "pos"), [("1", 37), ("1", 38)])
+            calls, exported = root / "calls.txt", root / "Display_SNP.txt"
+            write_table(calls, ("chr", "pos", "REF", "ALT", "N_REF", "N_ALT", "N_Other"),
+                        [("1", 37, "A", "T", 97, 3, 0), ("1", 38, "A", "T", 96, 4, 0)])
+            _copy_table(calls, exported, {}, sample="Display.bam")
+            original = exported.read_bytes()
+            self.assertEqual(require_count_input(exported, "SNP", cpi=False), [])
+            run = root / "run"
+            result = execute_workflow("contamination", run, panel=str(panel), marker_type="SNP",
+                                      samples=[{"path": str(exported), "name": "table_0001.txt"}],
+                                      presentation={"samples": {"table_0001": exported.name}, "pairs": {}})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(exported.read_bytes(), original)
+            out = run / "output"
+            self.assertEqual(table(out / "contamination_summary.txt")[0]["mean_contamination"], "0.035")
+            native = table(out / "contamination_table_0001.txt")
+            self.assertEqual([row["Sample"] for row in native], ["Display.bam", "Display.bam"])
+            readable, = (out / "presentation").glob("*_Contamination.txt")
+            rows = table(readable)
+            for row in rows:
+                self.assertEqual(row["Sample"], exported.name)
+                row["Sample"] = row.pop("Input_Sample")
+            self.assertEqual(rows, native)
+
     def check_sample(self, output, name, summary, expected):
         rows = table(output / f"contamination_{name}.txt")
         # Keep chromosome as a string and both DNP positions in the key.
@@ -67,6 +137,36 @@ class ContaminationOracles(unittest.TestCase):
             else:
                 self.assertTrue(math.isclose(float(summary[column]), float(value), rel_tol=1e-12, abs_tol=1e-14),
                                 (name, column, value, summary[column]))
+
+    def test_external_count_coordinates_match_the_same_two_panel_loci(self):
+        for marker in ("SNP", "DNP"):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                panel = root / "panel.tsv"
+                sites = [make_coordinate(marker, number, f"chr{number}") for number in (1, 2)]
+                write_table(panel, coordinate_header(marker), sites)
+                header = (*coordinate_header(marker), "REF", "ALT", "N_REF", "N_ALT", "N_Other")
+                calls = [(*site, *alleles(marker), 100-alt, alt, 0) for site, alt in zip(sites, (1, 9))]
+                source = root / "control.txt"
+                write_table(source, header, calls)
+                original = source.read_bytes()
+                samples = [{"path": str(source), "name": source.name}]
+                for name, old, new in (("pad", b"chr2", b" chr2 "), ("quoted", b"chr2", b'"chr2"'),
+                                       ("position", b"\t20\t", b'\t"20"\t')):
+                    path = root / f"{name}.txt"
+                    path.write_bytes(original.replace(old, new))
+                    self.assertNotEqual(path.read_bytes(), original)
+                    samples.append({"path": str(path), "name": path.name})
+                before = {p: p.read_bytes() for p in root.iterdir()}
+                run = root / "run"
+                result = execute_workflow("contamination", run, panel=str(panel), samples=samples, marker_type=marker)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                summary = table(run / "output" / "contamination_summary.txt")
+                self.assertEqual({row["individuo"] for row in summary}, {"control", "pad", "quoted", "position"})
+                expected = {key: (n, Fraction(n, 100)) for key, n in zip(sites, (1, 9))}
+                for row in summary:
+                    self.check_sample(run / "output", row["individuo"], row, expected)
+                self.assertEqual(before, {p: p.read_bytes() for p in before})
 
     def test_exact_grid_at_and_on_both_sides_of_cutoffs(self):
         # Truth given directly in integer grid coordinates. The baseline Other

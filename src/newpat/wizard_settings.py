@@ -303,9 +303,12 @@ class GuidedSettings:
                 ui.message("Scegliere 1 o 2 per modificare, 9 per salvare oppure 0 per annullare.", kind="muted")
 
     def _reset(self, ui: Terminal) -> None:
-        ui.message("Il ripristino elimina solo le preferenze della CLI guidata. Dati, risultati e installazione restano disponibili; nessun file di analisi viene spostato o cancellato.", kind="muted")
+        ui.message("Il ripristino azzera le preferenze condivise fra interfaccia desktop e terminale guidato. "
+                   "Riguarda le cartelle dati e risultati, gli aggiornamenti, le risorse di calcolo, "
+                   "i parametri delle analisi e i profili salvati. I file e i risultati restano nelle cartelle attuali.",
+                   kind="muted")
         action = _menu(ui, "Ripristinare le impostazioni iniziali?", [
-            ("1", "Ripristina impostazioni", "Cartelle di installazione e parametri iniziali"),
+            ("1", "Ripristina impostazioni", "Elimina le preferenze salvate e usa i valori iniziali"),
             ("0", "Annulla", "Conserva le preferenze attuali"),
         ], default="0")
         if action != "1":
