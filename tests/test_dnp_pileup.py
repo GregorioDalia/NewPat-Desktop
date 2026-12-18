@@ -314,15 +314,21 @@ class DnpPileupTests(unittest.TestCase):
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
         try:
             record = {}
-            active = {0: (child, time.monotonic(), record)}
+            started = time.monotonic()
+            active = {0: (child, started, record)}
             parallel = {"worker_address_limit_bytes": 64 * 1024 * 1024}
             valid = "VmPeak: 4096 kB\nVmRSS: 512 kB\n"
-            with patch.object(Path, "read_text", side_effect=["", valid, "", ""]):
-                for _ in range(3):
+            with (patch.object(Path, "read_text", side_effect=["", valid, "", "", ""]),
+                  patch.object(dnp_pileup, "time", wraps=time) as clock):
+                # A valid reading resets the interval. Another worker exiting
+                # can trigger a second poll well before the supervision tick.
+                for elapsed in (0.0, 0.01, 0.08, 0.081):
+                    clock.monotonic.return_value = started + elapsed
                     dnp_pileup._watch_guarded_pool(active, parallel)
                     self.assertIsNone(child.poll())
                     self.assertNotIn("retry_reason", record)
                 self.assertEqual(parallel["sampled_pool_rss_peak_bytes"], 512 * 1024)
+                clock.monotonic.return_value = started + 0.131
                 dnp_pileup._watch_guarded_pool(active, parallel)
                 self.assertEqual(record["retry_reason"], "memory-readings-unavailable")
                 self.assertIsNotNone(child.poll())

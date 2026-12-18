@@ -66,15 +66,19 @@ def _watch_guarded_pool(active, parallel):
         resident = re.search(r"^VmRSS:\s+(\d+) kB$", status, re.MULTILINE)
         if vm is None or resident is None:
             if child.poll() is None:
-                # Linux can drop both fields just before waitpid observes a
-                # successful exit. The hard address limit still applies while
-                # the next poll distinguishes that race from a lost monitor.
+                # Linux can drop both fields while a successful child is exiting.
+                # A sibling exit can wake the pool repeatedly within one 50 ms
+                # supervision tick. Keep the hard cap and let the normal poll
+                # reap the child before treating the missing readings as persistent.
+                elapsed = time.monotonic() - started
+                first = record.setdefault("missing_memory_since_seconds", elapsed)
                 record["missing_memory_samples"] = record.get("missing_memory_samples", 0) + 1
-                if record["missing_memory_samples"] >= 2:
+                if elapsed - first >= 0.05:
                     record["retry_reason"] = "memory-readings-unavailable"
                     _stop_processes([(child, started)])
             continue
         record.pop("missing_memory_samples", None)
+        record.pop("missing_memory_since_seconds", None)
         peak = int(vm[1]) * 1024
         largest = max(largest, peak)
         rss += int(resident[1]) * 1024
