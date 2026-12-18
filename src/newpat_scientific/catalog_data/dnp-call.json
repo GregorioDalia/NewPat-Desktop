@@ -874,9 +874,9 @@
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
               156,
-              195
+              202
             ],
-            "sha256": "c4c4c7d529e0c70d1a47ec25e4102dd24c3ad065c776831eade04be81514c6d1"
+            "sha256": "47c77ecf74cc3cf4ed98935bc8a17ceb07aa30011c5f5b80edd2eb464c28d48b"
           },
           {
             "path": "src/newpat/desktop/references.py",
@@ -1095,10 +1095,10 @@
       "evidence": {
         "path": "src/newpat_scientific/dnp_pileup.py",
         "source_lines": [
-          572,
-          772
+          610,
+          810
         ],
-        "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f",
+        "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1106,15 +1106,15 @@
               39,
               39
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              467,
-              569
+              505,
+              607
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "docker/scientific-runtime/Dockerfile",
@@ -1151,10 +1151,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              775,
-              807
+              813,
+              845
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           }
         ],
         "url": "https://www.htslib.org/doc/1.25/samtools-mpileup.html"
@@ -1262,37 +1262,38 @@
         "concurrent_samtools_limit": "minimum of available sample or chromosome tasks, assigned worker ceiling, and the number fitting the phase memory budget",
         "bounded_selection": "For coordinate-sorted BAMs of at least 16 MiB on Linux with prlimit. Each selection must stay below 64 MiB and one eighth of the input size. A failed or oversized selection reverts the entire batch to the original files.",
         "index_workers": "At most two concurrent private index builds on POSIX for a BAM batch with at least two inputs of 16 MiB or more and at least two admitted workers.",
-        "selection_workers": "After indexing, eligible panel selections reuse the same limit of up to two concurrent processes. A failed pair finishes before cleanup and full-batch fallback."
+        "selection_workers": "After indexing, eligible panel selections use up to two admitted sample workers, including after successive threaded index builds. A failed pair finishes before cleanup and full-batch fallback.",
+        "index_threads": "In automatic mode the R budget reserves a separate indexing phase. For BAM-only batches using BAI, a file of at least 16 MiB can request 2–4 HTSlib decompression threads after allowing for the main and I/O threads. Five to seven available slots favor one threaded index at a time when all files qualify. A final unpaired sample can use the full allowance."
       },
       "applies_to": "dnp-call",
       "origin": "NewPat scientific engine",
       "description": {
-        "it": "Il primo caller genera BAI o CSI per ciascun BAM e CRAI per ciascun CRAM nello spazio privato dell’esperimento. Quando le risorse e i BAM lo consentono, DNPcall prepara fino a due indici alla volta. Terminata questa fase, può selezionare le letture di due campioni insieme. I passaggi successivi riusano gli indici. Per i BAM idonei anche una scansione singola può limitarsi alle letture che intersecano il pannello. Se la selezione temporanea non riesce o raggiunge il limite di spazio, il gruppo viene letto dai file originali. I digest M5 dichiarati dagli allineamenti vengono verificati rispetto al FASTA selezionato. Gli ingressi vengono verificati rispetto al riferimento e al dizionario comune delle sequenze. Con più campioni una scansione produce un file per campione, con concorrenza limitata da CPU e memoria. Per un solo ingresso si possono distribuire i cromosomi usando copie temporanee indicizzate delle letture sul BED, anche su intervalli ristretti. La scansione sequenziale conserva profondità e filtri richiesti. Oltre 8000 letture di profondità i processi idonei sono sorvegliati in memoria e gli output incompleti vengono ritentati singolarmente. Senza supervisione, i task cromosomici richiedono evidenza di profondità da un indice privato e le scansioni per campione vengono eseguite una alla volta.",
-        "en": "The first caller builds a private BAI or CSI for each BAM and a CRAI for each CRAM. DNPcall can prepare up to two indexes at a time when the budget and BAM inputs permit. Once indexing finishes, it can select reads for two eligible samples at a time. Later steps reuse the indexes. For eligible BAMs, even a single scan can read just the alignments overlapping the panel. If the temporary selection fails or reaches its size limit, the entire batch is read from the original files. Declared alignment M5 digests are checked against the selected FASTA. Every input is checked against the reference and the common sequence dictionary. Multiple inputs use one sequential scan and one output per sample, with a CPU- and memory-bounded pool. One input can use chromosome tasks over an indexed private copy of BED-overlapping reads, including eligible bounded regions. When preparation or overlap checks require a sequential scan, NewPat preserves the requested depth and filters. Above depth 8000, eligible workers are memory-supervised and incomplete outputs retry individually. Without supervision, chromosome tasks require indexed depth evidence and separate sample scans run one at a time."
+        "it": "Il primo caller genera BAI o CSI per ciascun BAM e CRAI per ciascun CRAM nello spazio privato dell’esperimento. Quando le risorse e i BAM lo consentono, DNPcall prepara fino a due indici alla volta. In automatico, per i BAM di almeno 16 MiB con indice BAI, può assegnare da due a quattro thread alla decompressione di ciascun file nel rispetto dei limiti di CPU e memoria. Terminata questa fase, può selezionare le letture di due campioni insieme. I passaggi successivi riusano gli indici. Per i BAM idonei anche una scansione singola può limitarsi alle letture che intersecano il pannello. Se la selezione temporanea non riesce o raggiunge il limite di spazio, il gruppo viene letto dai file originali. I digest M5 dichiarati dagli allineamenti vengono verificati rispetto al FASTA selezionato. Gli ingressi vengono verificati rispetto al riferimento e al dizionario comune delle sequenze. Con più campioni una scansione produce un file per campione, con concorrenza limitata da CPU e memoria. Per un solo ingresso si possono distribuire i cromosomi usando copie temporanee indicizzate delle letture sul BED, anche su intervalli ristretti. La scansione sequenziale conserva profondità e filtri richiesti. Oltre 8000 letture di profondità i processi idonei sono sorvegliati in memoria e gli output incompleti vengono ritentati singolarmente. Senza supervisione, i task cromosomici richiedono evidenza di profondità da un indice privato e le scansioni per campione vengono eseguite una alla volta.",
+        "en": "The first caller builds a private BAI or CSI for each BAM and a CRAI for each CRAM. DNPcall can prepare up to two indexes at a time when the budget and BAM inputs permit. In automatic mode, DNPcall can assign two to four decompression threads per BAM of at least 16 MiB when building BAI indexes within the CPU and memory limits. Once indexing finishes, it can select reads for two eligible samples at a time. Later steps reuse the indexes. For eligible BAMs, even a single scan can read just the alignments overlapping the panel. If the temporary selection fails or reaches its size limit, the entire batch is read from the original files. Declared alignment M5 digests are checked against the selected FASTA. Every input is checked against the reference and the common sequence dictionary. Multiple inputs use one sequential scan and one output per sample, with a CPU- and memory-bounded pool. One input can use chromosome tasks over an indexed private copy of BED-overlapping reads, including eligible bounded regions. When preparation or overlap checks require a sequential scan, NewPat preserves the requested depth and filters. Above depth 8000, eligible workers are memory-supervised and incomplete outputs retry individually. Without supervision, chromosome tasks require indexed depth evidence and separate sample scans run one at a time."
       },
       "evidence": {
         "path": "src/newpat_scientific/dnp_pileup.py",
         "source_lines": [
           349,
-          464
+          502
         ],
-        "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f",
+        "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              572,
-              772
+              610,
+              810
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              467,
-              569
+              505,
+              607
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1300,7 +1301,7 @@
               201,
               230
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1308,7 +1309,7 @@
               120,
               136
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1322,9 +1323,9 @@
             "path": "src/newpat_scientific/dnp_blocks.R",
             "source_lines": [
               575,
-              628
+              633
             ],
-            "sha256": "4e54c6576657ddbb702114fc858fee408b946d2222360206baa9e86700d0fa2e"
+            "sha256": "563ba1a72ca19847064c3ccb4695ed9163db121ed78a76f71baa80e4adb66d3f"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1340,7 +1341,7 @@
               267,
               346
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1348,7 +1349,7 @@
               50,
               85
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/panels.py",
@@ -1361,18 +1362,18 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              775,
-              807
+              813,
+              845
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
               156,
-              195
+              202
             ],
-            "sha256": "c4c4c7d529e0c70d1a47ec25e4102dd24c3ad065c776831eade04be81514c6d1"
+            "sha256": "47c77ecf74cc3cf4ed98935bc8a17ceb07aa30011c5f5b80edd2eb464c28d48b"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1380,7 +1381,7 @@
               42,
               43
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1439,7 +1440,7 @@
           1,
           570
         ],
-        "sha256": "4e54c6576657ddbb702114fc858fee408b946d2222360206baa9e86700d0fa2e",
+        "sha256": "563ba1a72ca19847064c3ccb4695ed9163db121ed78a76f71baa80e4adb66d3f",
         "dependencies": [
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1495,9 +1496,9 @@
         "path": "src/newpat_scientific/scratch.py",
         "source_lines": [
           21,
-          195
+          202
         ],
-        "sha256": "c4c4c7d529e0c70d1a47ec25e4102dd24c3ad065c776831eade04be81514c6d1",
+        "sha256": "47c77ecf74cc3cf4ed98935bc8a17ceb07aa30011c5f5b80edd2eb464c28d48b",
         "dependencies": [
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1550,7 +1551,8 @@
         "index_access": "sequential-scan, private-target-index or private-target-scan",
         "external_indexes_used": false,
         "index_worker_limit": "Separate ceiling for parallel full-file index preparation. Process timestamps show actual overlap.",
-        "selection_worker_limit": "Ceiling for panel selection after private indexing. Inspect scan-targets intervals for observed overlap."
+        "selection_worker_limit": "Ceiling for panel selection after private indexing. Inspect scan-targets intervals for observed overlap.",
+        "index_thread_limit": "Total thread allowance for the index phase. For each alignment-index process, extra_threads records the -@ request, zero for single-threaded builds."
       },
       "applies_to": "dnp-call",
       "origin": "NewPat scientific engine",
@@ -1569,18 +1571,18 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              572,
-              772
+              610,
+              810
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              467,
-              569
+              505,
+              607
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1588,15 +1590,15 @@
               241,
               264
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              775,
-              907
+              813,
+              945
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
@@ -1604,7 +1606,7 @@
               319,
               550
             ],
-            "sha256": "4e54c6576657ddbb702114fc858fee408b946d2222360206baa9e86700d0fa2e"
+            "sha256": "563ba1a72ca19847064c3ccb4695ed9163db121ed78a76f71baa80e4adb66d3f"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1620,15 +1622,15 @@
               50,
               85
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              409,
-              430
+              434,
+              468
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           }
         ]
       }
@@ -1775,15 +1777,15 @@
               201,
               230
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              467,
-              569
+              505,
+              607
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1807,7 +1809,7 @@
               383,
               549
             ],
-            "sha256": "4e54c6576657ddbb702114fc858fee408b946d2222360206baa9e86700d0fa2e"
+            "sha256": "563ba1a72ca19847064c3ccb4695ed9163db121ed78a76f71baa80e4adb66d3f"
           },
           {
             "path": "src/newpat/resources.py",
@@ -1837,13 +1839,13 @@
             "path": "src/newpat_scientific/dnp_blocks.R",
             "source_lines": [
               575,
-              628
+              633
             ],
-            "sha256": "4e54c6576657ddbb702114fc858fee408b946d2222360206baa9e86700d0fa2e"
+            "sha256": "563ba1a72ca19847064c3ccb4695ed9163db121ed78a76f71baa80e4adb66d3f"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
-            "sha256": "4e54c6576657ddbb702114fc858fee408b946d2222360206baa9e86700d0fa2e",
+            "sha256": "563ba1a72ca19847064c3ccb4695ed9163db121ed78a76f71baa80e4adb66d3f",
             "source_lines": [
               76,
               79
@@ -1884,10 +1886,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              775,
-              807
+              813,
+              845
             ],
-            "sha256": "40c305f75fa592727862f4a2cef9129ec2ef74206128aedbd608c1b17f6f7f0f"
+            "sha256": "66ada5074851b6223a9d25512761ffa3b3a2e07bfa3c9a96c3071de2f92ee709"
           }
         ]
       }

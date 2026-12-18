@@ -716,6 +716,60 @@ class DnpPileupTests(unittest.TestCase):
                                      'max_workers': 4, 'memory_worker_limit': 3})
         self.assertEqual(limited['workers'], 2)
 
+    def test_index_threads_respect_the_grant_and_never_request_one_decoder(self):
+        budget = dict(mode="auto", workers=1, worker_ceiling=12, cpu_limit=12, index_thread_limit=12)
+        for overrides, expected in [
+                ({"mode": "serial"}, 0), ({"index_thread_limit": None}, 0),
+                ({"index_thread_limit": True}, 0), ({"index_thread_limit": 4.5}, 0),
+                ({"worker_ceiling": None}, 0), ({"cpu_limit": 3.9}, 0),
+                ({"max_workers": 2}, 0), ({"worker_ceiling": 4}, 2),
+                ({"cpu_limit": 5.9}, 3), ({"index_thread_limit": 6}, 4), ({}, 4)]:
+            with self.subTest(overrides=overrides):
+                plan = dnp_pileup._budget({**budget, **overrides})
+                limit = dnp_pileup._index_thread_limit(plan)
+                self.assertEqual(dnp_pileup._index_extra_threads(limit, 1), expected)
+        for slots in range(1, 33):
+            for concurrent in range(1, min(2, slots) + 1):
+                extra = dnp_pileup._index_extra_threads(slots, concurrent)
+                self.assertIn(extra, (0, 2, 3, 4))
+                self.assertLessEqual(concurrent * (extra + 2 if extra else 1), slots)
+
+    def test_index_batches_split_threads_and_return_the_full_grant_to_an_odd_tail(self):
+        from newpat_scientific.scratch import shared_input_indexes
+
+        bams = self.samples([True, False, True])
+        size = dnp_pileup._SCAN_MIN_BYTES
+        for slots, concurrency, expected in [
+                (4, 2, (0, 0, 2)), (5, 1, (3, 3, 3)), (6, 1, (4, 4, 4)),
+                (7, 1, (4, 4, 4)), (8, 2, (2, 2, 4)), (12, 2, (4, 4, 4)),
+                (None, 2, (0, 0, 0))]:
+            with self.subTest(slots=slots), shared_input_indexes(self.root):
+                calls = {}
+                staging = self.scratch / str(slots)
+                staging.mkdir()
+
+                def execute(command, output, cancellation, document, record):
+                    if record["stage"] == "header":
+                        output.write(b"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000\n")
+                        return
+                    self.assertEqual(command[:3], ["samtools", "index", "-b"])
+                    extra = int(command[command.index("-@") + 1]) if "-@" in command else 0
+                    self.assertEqual(record["extra_threads"], extra)
+                    calls[Path(command[-1])] = extra
+                    Path(command[command.index("-o") + 1]).write_bytes(b"private")
+
+                parallel = dnp_pileup._budget(dict(mode="auto", workers=2, worker_ceiling=12,
+                                                    cpu_limit=12, index_thread_limit=slots))
+                doc = {"parallel": parallel}
+                samples = [dict(sample_id=str(i), input_bytes=size) for i in range(len(bams))]
+                with patch.object(dnp_pileup, "_tracked_execute", side_effect=execute):
+                    dnp_pileup._validated_targets(bams, samples, self.bed, self.reference, staging,
+                                                   "samtools", dnp_pileup.Cancellation(), doc)
+                self.assertEqual(doc["index_worker_limit"], concurrency)
+                self.assertEqual(doc.get("selection_worker_limit", concurrency), 2)
+                self.assertEqual(tuple(calls[b] for b in bams), expected)
+                self.assertEqual(parallel["workers"], 2)
+
     def test_header_failure_is_not_silently_replaced_by_sequential_execution(self):
         self.samples([True])
         os.environ['VIEW_FAIL'] = '1'
@@ -868,7 +922,10 @@ class ManagedSelectionTests(unittest.TestCase):
                 output = root / f"pileups-{workers}"
                 details = dnp_pileup.generate_pileup(
                     listing, bed, reference, output, root, root / f"metadata-{workers}.json",
-                    budget={"mode": "auto" if workers == 2 else "serial", "workers": 2}, per_sample=True)
+                    budget={"mode": "auto" if workers == 2 else "serial", "workers": 2,
+                            "cpu_limit": 8, "worker_ceiling": 8, "index_thread_limit": 8}, per_sample=True)
+                builds = [item for item in details["processes"] if item["stage"] == "alignment-index"]
+                self.assertEqual([item["extra_threads"] for item in builds], [2, 2] if workers == 2 else [])
                 self.assertEqual(details["index_access"], "private-target-scan")
                 self.assertEqual(details["selection_worker_limit"], workers)
                 self.assertEqual(details["parallel"]["workers"], workers)

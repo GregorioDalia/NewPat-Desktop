@@ -31,7 +31,7 @@ if __package__ in {None, ""}:
 from newpat_scientific import progress
 from newpat_scientific.parallel import wait_for_pool_change
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.scratch import existing_alignment_index, prepare_alignment_index, verify_reference_md5
+from newpat_scientific.scratch import bam_uses_bai, existing_alignment_index, prepare_alignment_index, verify_reference_md5
 from newpat_scientific.files import alignment_index_suffixes, cram_reference_options, input_text, require_sidecar
 from newpat_scientific.panels import read_bam_dictionary, reference_lengths, require_bam_targets, require_reference_windows
 from newpat_scientific.settings import samtools_options, settings_from_environment
@@ -358,6 +358,31 @@ def _prepare_samples(action, bams, samples, workers):
             list(pool.map(action, range(start, stop), bams[start:stop], samples[start:stop]))
 
 
+def _index_thread_limit(parallel):
+    """Keep the separate R indexing allocation within the caller's grant."""
+    if not parallel or parallel["budget"]["mode"] != "auto":
+        return 0
+    budget = parallel["budget"]
+    limit = budget.get("index_thread_limit")
+    if type(limit) is not int or limit < 4:
+        return 0
+    for key in ("worker_ceiling", "cpu_limit", "max_workers"):
+        bound = budget.get(key)
+        if bound is None and key == "max_workers":
+            continue
+        if type(bound) not in (int, float) or not 0 < bound <= sys.float_info.max:
+            return 0
+        limit = min(limit, int(bound))
+    return limit
+
+
+def _index_extra_threads(limit, concurrent):
+    # HTSlib adds one I/O thread alongside the main thread and the -@ pool.
+    # One decoder alone costs more than the ordinary single-threaded path.
+    decoders = limit // concurrent - 2
+    return min(4, decoders) if decoders >= 2 else 0
+
+
 def _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document):
     """Check all inputs against the panel, reference and common sequence dictionary."""
     windows = []
@@ -406,27 +431,40 @@ def _validated_targets(bams, samples, bed, reference, staging, samtools, cancell
             command, subprocess.DEVNULL, cancellation, document, {"stage": "reference-md5"}), samtools=samtools,
             cancelled=lambda: cancellation.signum is not None)
 
-    # Keep index creation after the complete preflight. Use at most two of
-    # the admitted sample workers, without extra compression threads.
-    def prepare(_index, bam, sample):
+    # Indexing starts after all headers have passed. Each batch finishes
+    # before the next, so the final unpaired sample can use the whole grant.
+    parallel = document.get("parallel")
+    managed_bams = (os.name == "posix" and os.getenv("NEWPAT_INPUT_INDEX_DIR")
+                    and all(bam.suffix.lower() == ".bam" for bam in bams))
+    limit = _index_thread_limit(parallel) if managed_bams and bam_uses_bai(alignment_lengths) else 0
+    large = sum(sample["input_bytes"] >= _SCAN_MIN_BYTES for sample in samples)
+    if managed_bams and parallel and parallel["workers"] >= 2 and large >= 2:
+        # Five to seven slots fit one build with three or four decoders,
+        # but not two threaded builds. Keep panel selection independent.
+        if 5 <= limit < 8 and large == len(samples):
+            document.update(index_worker_limit=1, selection_worker_limit=2)
+        else:
+            document["index_worker_limit"] = 2
+    workers = document.get("index_worker_limit", 1)
+
+    def prepare(position, bam, sample):
         cancellation.check()
+        extra = 0
+        if limit and sample["input_bytes"] >= _SCAN_MIN_BYTES:
+            batch_start = position - position % workers
+            extra = _index_extra_threads(limit, min(workers, len(bams) - batch_start))
         try:
             index = prepare_alignment_index(bam, alignment_lengths, lambda command: _tracked_execute(
                 command, subprocess.DEVNULL, cancellation, document,
-                {"stage": "alignment-index", "sample_id": sample["sample_id"]}),
-                samtools=samtools, cancelled=lambda: cancellation.signum is not None)
+                {"stage": "alignment-index", "sample_id": sample["sample_id"], "extra_threads": extra}),
+                samtools=samtools, cancelled=lambda: cancellation.signum is not None, extra_threads=extra)
         except PileupError as exc:
             raise PileupError(f"{bam.name}: impossibile indicizzare il campione. "
                               f"Verificare integrità e ordinamento per coordinate. {exc}") from exc
         if index:
             sample["alignment_index"] = index
 
-    parallel = document.get("parallel")
-    if (parallel and parallel["workers"] >= 2 and os.name == "posix" and os.getenv("NEWPAT_INPUT_INDEX_DIR")
-            and all(bam.suffix.lower() == ".bam" for bam in bams)
-            and sum(sample["input_bytes"] >= _SCAN_MIN_BYTES for sample in samples) >= 2):
-        document["index_worker_limit"] = 2
-    _prepare_samples(prepare, bams, samples, document.get("index_worker_limit", 1))
+    _prepare_samples(prepare, bams, samples, workers)
     return windows, lengths, targets, dictionary, all_coordinate_sorted
 
 
@@ -613,10 +651,10 @@ def _scan_inputs(bams, samples, bed, staging, samtools, cancellation, document):
     if not all(can_select_for_scan(bam, sample.get("alignment_index"))
                for bam, sample in zip(bams, samples, strict=True)):
         return bams, "sequential-scan"
-    # The index phase has finished. Reuse its bounded allocation for the
-    # optional selection, keeping paths in input order even on partial failure.
+    # The index phase has finished. Selection can use both admitted sample
+    # workers even when the indexes were built one at a time.
     selected = [staging / f"scan-{number:04d}.bam" for number in range(1, len(bams) + 1)]
-    workers = document.get("index_worker_limit", 1)
+    workers = document.get("selection_worker_limit", document.get("index_worker_limit", 1))
     document["selection_worker_limit"] = workers
 
     def select_sample(index, bam, sample):

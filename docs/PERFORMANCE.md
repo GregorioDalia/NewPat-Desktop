@@ -110,6 +110,25 @@ The Linux x86-64 comparison timed the entire DNP-only engine process with a budg
 
 One warm-up per version was excluded. The round orders were ABC, CAB and BCA on a shared host. PSS was sampled across the process tree about every 150 ms. In B and C, the median sum of read times across workers fell from 19.555 to 1.175 s while the corresponding compute times were 17.038 and 17.073 s. These sums overlap. The elapsed saving is the difference in engine medians, 11.413 s. All twelve runs produced identical table and genotype bytes, with 2,400 REF, 1,600 ALT and zero other reads per locus. Machine-specific results require an installed benchmark.
 
+### Private BAM indexing before DNP acquisition
+
+The [index allocation](RESOURCES.md#run-budget-and-workers) applies to automatic DNPcall acquisition. The engine can decompress blocks of a large BAM concurrently even if all panel loci are on one chromosome. Building a private BAI still reads the whole BAM. DNPcall and SNPcall can share it within that experiment.
+
+The following comparison used Linux x86-64, Python 3.12.16, R 4.5.0, libdeflate 1.23 and the samtools version for each engine (1.21 for A, 1.25 for B and C). The synthetic input came from `scripts/benchmark_caller_overlap.py prepare` with `--background-reads 32000000 32000000`. The two BAMs contained 64.16 million reads in total, including 64 million outside the panels. The ordinary combined plan used both samples and all 128 loci per panel. The DNP-only plan used the first 32 loci and the first BAM (3,480,242,174 bytes). Each BAM had a valid adjacent index. CPU affinity and a 6,144 MiB planning allowance were fixed for each comparison. Each run used a new working directory on a shared host with the filesystem cache enabled.
+
+| Plan | CPUs | Round order | A · 0.9.100 (`9bdfcc6`) | B · 1.0 (`7507cc2`) | C · 1.0 with threaded indexing | Private index time B → C |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| DNP + SNP | 8 | ABC, CAB, BCA | 35.696 s | 34.907 s | 28.411 s | 14.178 → 7.777 s |
+| DNP only | 6 | BAC, CAB | 7.446 s | 21.245 s | 10.917 s | 14.738 → 4.765 s |
+| DNP only | 4 | ACB, BCA | 5.577 s | 21.283 s | 13.380 s | 14.947 → 7.504 s |
+| DNP only | 1 | CAB, BAC | 5.872 s | 21.029 s | 20.675 s | 14.689 → 14.446 s |
+
+Times are medians after excluding one warm-up per version and configuration. Engine time includes startup, computation, output and internal validation. The final column measures the union of index build intervals within the engine time. All runs reproduced the expected scientific table and genotype hashes. Separate checks verified allele counts and genotypes at 512 sample/locus combinations per combined run and 32 per DNP-only run.
+
+With eight CPUs, median engine CPU consumption rose from 61.88 to 67.02 CPU-seconds between B and C. Median peak proportional memory across the process tree was 837 and 815 MiB respectively, sampled about every 125 ms. Each of the two index processes used two decoders. SNPcall reused both private indexes. The combined plan finished sooner in all three rounds.
+
+For the single BAM, 0.9.100 could read the target region using the supplied index. Both 1.0 builds independently verified the input by rebuilding the index, protecting against an incorrect adjacent index. Threading narrowed this gap at four and six CPUs. Both builds used the same single-threaded command with one CPU. These short series describe the tested workloads and do not establish a general speedup on installed systems.
+
 ### Two callers on distinct disk-backed alignments
 
 The 1.0 development benchmark ran the complete DNPcall and SNPcall engine steps on two different synthetic BAMs with 1,128,000 and 432,000 reads (149.3 MiB combined). Both panels covered 128 loci on four contigs. The two samples had different expected genotypes and coverage. Timing included engine startup, both callers, plots and internal output validation. After each run, the benchmark also compared the eight output tables by SHA-256 and verified the expected alleles, counts and genotypes across 512 sample/locus results.

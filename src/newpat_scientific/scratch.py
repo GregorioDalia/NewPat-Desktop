@@ -172,7 +172,12 @@ def verify_reference_md5(bam, expected, reference, staging, run_command, *, samt
             raise ValidationError(f"{bam.name}: MD5 (M5) di {chrom} incompatibile con {reference.name}.")
 
 
-def prepare_alignment_index(bam, lengths, run_command, *, samtools="samtools", cancelled=None):
+def bam_uses_bai(lengths):
+    return all(length <= 2**29 for length in lengths.values())
+
+
+def prepare_alignment_index(bam, lengths, run_command, *, samtools="samtools", cancelled=None,
+                            extra_threads=0):
     """Bind the full-file index to current input bytes in a fresh managed experiment."""
     directory = os.getenv("NEWPAT_INPUT_INDEX_DIR")
     if not directory:
@@ -180,10 +185,12 @@ def prepare_alignment_index(bam, lengths, run_command, *, samtools="samtools", c
         return None
     if bam.suffix.lower() == ".cram":
         suffix, options = ".crai", []
-    elif any(length > 2**29 for length in lengths.values()):
+    elif not bam_uses_bai(lengths):
         suffix, options = ".csi", ["-c"]
     else:
         suffix, options = ".bai", ["-b"]
+        if extra_threads:
+            options.extend(["-@", str(extra_threads)])
 
     def build(destination):
         if run_command([samtools, "index", *options, "-o", str(destination), str(bam)]):

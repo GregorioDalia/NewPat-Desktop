@@ -136,6 +136,62 @@ class ScientificScratchTests(unittest.TestCase):
             with existing_alignment_index(source) as index:
                 self.assertIsNone(index)
 
+    def test_only_bai_accepts_the_decompression_pool(self):
+        for extension, length, suffix, options in [
+                ("bam", 2**29, "BAI", ["-b", "-@", "3"]),
+                ("bam", 2**29 + 1, "CSI", ["-c"]),
+                ("cram", 100, "CRAI", [])]:
+            with self.subTest(suffix=suffix), shared_input_indexes(self.work):
+                source = self.root / ("input." + extension)
+                source.write_bytes(b"sample")
+
+                def build(args):
+                    self.assertEqual(args[:args.index("-o")], ["samtools", "index", *options])
+                    Path(args[-2]).write_bytes(b"private")
+
+                result = prepare_alignment_index(source, {"chr1": length}, build, extra_threads=3)
+                self.assertEqual(result["format"], suffix)
+                reused = prepare_alignment_index(source, {"chr1": length}, lambda args: self.fail(args))
+                self.assertEqual(reused["path"], result["path"])
+                self.assertEqual(reused["action"], "reused")
+
+    @unittest.skipUnless(os.name == "posix" and SAMTOOLS, "native samtools unavailable")
+    def test_threaded_bai_matches_serial_and_does_not_publish_a_damaged_block(self):
+        bam = self.root / "sample.bam"
+        sam = self.root / "sample.sam"
+        with sam.open("w") as stream:
+            stream.write("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100000\n")
+            for i in range(1, 12001):
+                stream.write(f"r{i}\t0\tchr1\t{i}\t60\t4M\t*\t0\t0\tACGT\tIIII\n")
+        subprocess.run([SAMTOOLS, "view", "-b", "-o", str(bam), str(sam)], check=True)
+        lengths = {"chr1": 100000}
+
+        def runner(args):
+            return subprocess.run([SAMTOOLS, *args[1:]], capture_output=True, timeout=15).returncode
+
+        original = bam.read_bytes()
+        with shared_input_indexes(self.work):
+            serial = prepare_alignment_index(bam, lengths, runner)
+            expected = Path(serial["path"]).read_bytes()
+        for threads in (2, 3, 4):
+            with self.subTest(threads=threads), shared_input_indexes(self.work):
+                result = prepare_alignment_index(bam, lengths, runner, extra_threads=threads)
+                self.assertEqual(Path(result["path"]).read_bytes(), expected)
+
+        # Flip a CRC bit in an interior BGZF block, leaving the EOF marker intact.
+        data = bytearray(original)
+        start = int.from_bytes(data[16:18], "little") + 1
+        end = start + int.from_bytes(data[start + 16:start + 18], "little") + 1
+        self.assertLess(end, len(data) - 28)
+        data[end - 8] ^= 1
+        bam.write_bytes(data)
+        with shared_input_indexes(self.work):
+            with self.assertRaises(ValidationError):
+                prepare_alignment_index(bam, lengths, runner, extra_threads=4)
+            with existing_alignment_index(bam) as private:
+                self.assertIsNone(private)
+            self.assertFalse(any(Path(os.environ["NEWPAT_INPUT_INDEX_DIR"]).rglob("*.bai")))
+
     def test_native_execution_uses_unique_run_disk_directories_and_restores_environment(self):
         os.environ["NEWPAT_DNP_SCRATCH"] = "original"
         created = []

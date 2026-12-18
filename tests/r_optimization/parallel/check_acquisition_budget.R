@@ -33,6 +33,9 @@ main <- function() {
     "assert budget['workers'] <= budget['tasks']",
     "assert budget['workers'] <= budget['cpu_limit']",
     "assert budget['workers'] <= budget['memory_worker_limit']",
+    "limit = budget['index_thread_limit']",
+    "assert type(limit) is int and 1 <= limit <= min(budget['worker_ceiling'], budget['cpu_limit'])",
+    "if budget['max_workers'] is not None: assert limit <= budget['max_workers']",
     "assert budget['mode'] in ('serial', 'auto')",
     "if budget['mode'] == 'serial': assert budget['workers'] == 1",
     "if budget['max_workers'] is not None: assert budget['workers'] <= budget['max_workers']",
@@ -74,6 +77,7 @@ main <- function() {
     list(name = "larger-pair-over-budget", mode = "auto", maximum = "4"),
     list(name = "pair-only", mode = "auto", maximum = "4"),
     list(name = "one-cpu", mode = "auto", maximum = "4"),
+    list(name = "index-memory-limit", mode = "auto", maximum = "", cpus = 8L, memory = 1024L),
     list(name = "unknown-reference", mode = "auto", maximum = "4"),
     list(name = "one-chromosome", mode = "auto", maximum = "12"),
     list(name = "large-reference", mode = "auto", maximum = "12"),
@@ -177,6 +181,11 @@ main <- function() {
                            "three-bams" = 3L, "eight-bams" = 8L,
                            "unlimited-depth" = 5L, "high-depth" = 5L, "multi-high-depth" = 2L, 1L)
         stopifnot(evidence$budget$workers == expected)
+        # Indexing can use all of its own grant even with just one chromosome.
+        index_limit <- switch(configuration$name, "serial" = 1L, "multi-serial" = 1L, "nested" = 1L,
+                              "one-cpu" = 1L, "manual-phase" = 3L, "multi-capped" = 2L,
+                              "one-chromosome" = 12L, "multi-bam" = 12L, "index-memory-limit" = 2L)
+        if (!is.null(index_limit)) stopifnot(evidence$budget$index_thread_limit == index_limit)
         if (configuration$name %in% c("unlimited-depth", "high-depth", "multi-high-depth"))
           stopifnot(identical(evidence$budget$verify_depth_limit, 8000L))
         if (configuration$name %in% c("multi-bam", "multi-limited", "three-bams", "eight-bams")) {

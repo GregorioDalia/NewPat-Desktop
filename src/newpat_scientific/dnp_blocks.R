@@ -577,6 +577,11 @@ newpat_dnp_acquisition_budget <- function(chromosomes, samples, settings, refere
   requested <- newpat_parallel_positive(Sys.getenv("NEWPAT_DNP_PILEUP_WORKERS"), "NEWPAT_DNP_PILEUP_WORKERS")
   tasks <- if (samples > 1L) samples else length(chromosomes)
   plan <- newpat_parallel_budget(tasks, workers = requested, workload_observed = FALSE)
+  # Full-file indexing finishes before pileup. A single target chromosome
+  # limits pileup tasks, not the number of compressed blocks in the BAM.
+  # Use the shared CPU, PID and memory policy again, charging each thread
+  # the usual coordinator-based allowance, including for a single sample.
+  plan$index_thread_limit <- newpat_parallel_budget(plan$worker_ceiling, workers = requested)$workers
   if (!identical(plan$reason, "workload-not-observed") || samples < 1L ||
       tasks < 2L || !length(chromosomes) ||
       !settings$baq || settings$redo_baq || settings$mapping_quality_adjustment > 0L ||
