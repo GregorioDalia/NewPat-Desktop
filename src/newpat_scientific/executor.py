@@ -391,10 +391,14 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                                                      f"{step['id']} preparation exited with code {code}; see {record['preparation_log']}.")
                         return code
 
-                    _, acquisition = prepared.plan_acquisition(
-                        lambda command: run_snp_preparation(command, {
+                    def run_snp_check(command):
+                        log = "index-budget.log" if command[0] == "Rscript" else {
                             "view": "bam-header.log", "dict": "reference-md5.log", "index": "alignment-index.log",
-                        }[command[1]]), work,
+                        }[command[1]]
+                        return run_snp_preparation(command, log)
+
+                    _, acquisition = prepared.plan_acquisition(
+                        run_snp_check, work,
                         cancelled=lambda: cancellation.signum is not None)
                     with phase("pileup", workflow=step["workflow"], step=step["id"]):
                         run_snp_preparation(acquisition, "preparation.log")

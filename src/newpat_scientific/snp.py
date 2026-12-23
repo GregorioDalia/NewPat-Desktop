@@ -19,7 +19,9 @@ if __package__ in {None, ""}:
 from newpat_scientific import dnp_pileup as pileup_pool
 from newpat_scientific import progress
 
-from newpat_scientific.scratch import prepare_alignment_index, verify_reference_indexes, verify_reference_md5
+from newpat_scientific.scratch import (
+    bam_uses_bai, existing_alignment_index, prepare_alignment_index, verify_reference_indexes, verify_reference_md5,
+)
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
 from newpat_scientific.files import alignment_index_suffixes, cram_reference_options, require_file, require_sidecar, require_snp_pileup, write_input_report
@@ -81,20 +83,55 @@ class SnpPreparation:
             reason = "non-coordinate-header" if not sorted_header else "single-chromosome"
         elif any(name == "." or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) for name in contigs):
             reason = "ambiguous-contig"
-        index = prepare_alignment_index(self.bam, sequences, run_command, cancelled=cancelled)
+        largest = max(self.target_lengths.values())
+        budget = None
+        extra_threads = 0
+        if reason in (None, "single-chromosome") and _needs_index_budget(self.bam, sequences):
+            # Run the existing acquisition query early, before the private build.
+            # A single target chromosome limits mpileup, not BAM decompression.
+            with TemporaryDirectory(prefix=".index-budget-", dir=work_dir) as directory:
+                target = Path(directory) / "budget.json"
+                code = run_command([*_budget_command(len(contigs), largest), str(target)])
+                if code:
+                    return code, None
+                try:
+                    budget = json.loads(target.read_text(encoding="utf-8"))
+                    if not isinstance(budget, dict):
+                        raise ValueError("Expected an R budget object")
+                    limit = pileup_pool._index_thread_limit(pileup_pool._budget(budget))
+                except (OSError, ValueError, pileup_pool.PileupError) as exc:
+                    raise ValidationError("Budget R non valido per l’indicizzazione SNP.") from exc
+                extra_threads = pileup_pool._index_extra_threads(limit, 1)
+        index = prepare_alignment_index(self.bam, sequences, run_command, cancelled=cancelled,
+                                        extra_threads=extra_threads)
         metadata = work_dir / "snp-acquisition.json"
         plan = {"strategy": "sequential-scan" if reason else "planning", "contigs": contigs,
                 "index_access": "sequential-scan" if reason else None, "external_indexes_used": False,
-                "largest_target_length": max(self.target_lengths.values()),
+                "largest_target_length": largest,
                 "parallel": {"reason": reason or "planning", "workers": 1,
                              "observed_max_processes": None, "measurement": "direct-command-unmeasured"
                              if reason else "awaiting-supervisor"}, "processes": []}
+        if budget is not None:
+            plan["parallel"]["budget"] = budget
         if index:
+            if index["action"] == "generated" and index["format"] == "BAI":
+                index["extra_threads"] = extra_threads
             plan["alignment_index"] = index
         pileup_pool._write_json(metadata, plan)
         if reason and not (sorted_header and pileup_pool.can_select_for_scan(self.bam, index)):
             return 0, self.preparation_command
         return 0, [sys.executable, str(Path(__file__).resolve()), str(metadata), *self.preparation_command[2:]]
+
+
+def _needs_index_budget(bam, sequences):
+    from newpat_scientific.snp_parallel import _fixed_single_worker
+
+    if (os.name != "posix" or not os.getenv("NEWPAT_INPUT_INDEX_DIR") or bam.suffix.lower() != ".bam"
+            or not bam_uses_bai(sequences) or bam.stat().st_size < pileup_pool._SCAN_MIN_BYTES
+            or _fixed_single_worker()):
+        return False
+    with existing_alignment_index(bam) as private:
+        return private is None
 
 
 # Use the same R function as the other engine phases for cgroups, affinity,
@@ -103,8 +140,19 @@ _R_BUDGET = """
 a <- commandArgs(trailingOnly=TRUE)
 source(a[[1]])
 p <- newpat_parallel_budget(as.integer(a[[2]]), memory_mib=as.numeric(a[[3]]))
-cat(jsonlite::toJSON(p, auto_unbox=TRUE, null="null"))
+if (length(a) == 4L) p$index_thread_limit <- newpat_parallel_budget(p$worker_ceiling)$workers
+cat(jsonlite::toJSON(p, auto_unbox=TRUE, null="null"), file=if (length(a) == 4L) a[[4]] else "")
 """
+
+
+def _worker_estimate(largest):
+    # Allow for reference expansion and scratch/reader buffers per samtools.
+    return max(256, 2 * (64 + (largest + 1048575) // 1048576))
+
+
+def _budget_command(tasks, largest):
+    return ["Rscript", "--vanilla", "-e", _R_BUDGET, str(Path(__file__).with_name("parallel.R")),
+            str(tasks), str(_worker_estimate(largest))]
 
 
 class _PoolMemoryLimit(RuntimeError):
@@ -143,10 +191,9 @@ def _run_acquisition(metadata, arguments):
             prefix=".snp-acquisition-", dir=output.parent) as tmp:
         staging = Path(tmp)
         budget_path = staging / "budget.json"
-        # Allow for reference expansion and scratch/reader buffers per samtools.
         # Depth is deliberately unchanged. The live pool also has an RSS guard
         # because deep coverage and variable read lengths exceed static estimates.
-        estimate = max(256, 2 * (64 + (document["largest_target_length"] + 1048575) // 1048576))
+        estimate = _worker_estimate(document["largest_target_length"])
         staged_output = staging / "pileup.txt"
         try:
             if document["strategy"] == "sequential-scan":
@@ -156,11 +203,12 @@ def _run_acquisition(metadata, arguments):
                 plan.update(tasks=1, planned_workers=1, observed_max_processes=0,
                             measurement="supervised-samtools")
             else:
-                with budget_path.open("xb") as handle:
-                    pileup_pool._execute(["Rscript", "--vanilla", "-e", _R_BUDGET,
-                                          str(Path(__file__).with_name("parallel.R")), str(len(contigs)),
-                                          str(estimate)], handle, cancellation)
-                budget = json.loads(budget_path.read_text())
+                budget = document["parallel"].get("budget")
+                if budget is None:
+                    with budget_path.open("xb") as handle:
+                        pileup_pool._execute(_budget_command(len(contigs), document["largest_target_length"]),
+                                             handle, cancellation)
+                    budget = json.loads(budget_path.read_text())
                 plan = pileup_pool._budget(budget)
                 available = max(0, (budget.get("memory_budget_mib") or 0) - (budget.get("coordinator_rss_mib") or 0)) / 2
                 plan["workers"] = min(plan["workers"], max(1, int(available // estimate)))

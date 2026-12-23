@@ -591,7 +591,7 @@ class SnpParallelTests(unittest.TestCase):
             self.assertIsNone(probe.signum)
             self.assertEqual(probe.signum, signal.SIGTERM)
         with patch("newpat_scientific.snp_parallel.prepare_alignment_index") as build:
-            def cancel_index(src, lengths, run_command, *, cancelled):
+            def cancel_index(src, lengths, run_command, *, cancelled, extra_threads=0):
                 cancel.receive(signal.SIGTERM, None)
                 self.assertTrue(cancelled())
                 raise KeyboardInterrupt
@@ -930,6 +930,76 @@ class SnpParallelTests(unittest.TestCase):
         self.assertEqual(state["exit_code"], 143)
         self.assertEqual([item["status"] for item in state["steps"]], ["cancelled", "cancelled", "blocked"])
         self.assert_descendants_stopped(run)
+
+    def test_admission_splits_bai_threads_per_pair_and_releases_slots_for_the_last_sample(self):
+        steps, samples = self.pending_bams()
+        reference = self.root / "ref.fa"
+        Path(str(reference) + ".fai").write_text("chr1\t5000\t0\t5000\t5001\n")
+        for step in steps:
+            step["inputs"]["reference"] = str(reference)
+            step["parameters"]["scientific_settings"] = {"max_depth": 0}
+        grant = dict(mode="auto", workers=2, tasks=3, worker_ceiling=8, cpu_limit=8,
+                     memory_budget_mib=4096, coordinator_rss_mib=60, memory_per_worker_mib=768)
+        for overrides, expected in [
+                ({"index_thread_limit": 8}, (2, 2, 4)),
+                ({"index_thread_limit": 6}, (0, 0, 4)),
+                ({"index_thread_limit": 4}, (0, 0, 2)),
+                ({"index_thread_limit": 8, "max_workers": 2}, (0, 0, 0)),
+                ({"index_thread_limit": 8, "mode": "serial", "workers": 1}, (0, 0, 0)),
+                ({"index_thread_limit": 8.5}, (0, 0, 0)), ({}, (0, 0, 0))]:
+            with self.subTest(overrides=overrides), shared_input_indexes(self.root), \
+                    patch.dict(os.environ, self.environment), tempfile.TemporaryDirectory(dir=self.root) as tmp:
+                work = Path(tmp)
+                cancel = _Cancellation()
+                calls = {}
+
+                def run(command, directory, output, cancellation):
+                    if "-H" in command:
+                        Path(command[-2]).write_text("@HD\tSO:coordinate\n@SQ\tSN:chr1\tLN:5000\n")
+                    elif command[1] == "index":
+                        self.assertIs(cancellation, cancel)
+                        self.assertEqual(command[:3], ["samtools", "index", "-b"])
+                        calls[command[-1]] = command[3:command.index("-o")]
+                        Path(command[command.index("-o") + 1]).write_bytes(b"private")
+                    else:
+                        self.assertEqual(command[:2], ["samtools", "bedcov"])
+                        self.assertEqual(Path(command[-1]).read_bytes(), b"private")
+                        output.write_text("chr1\t8\t11\t3\t1\n")
+                    return 0
+
+                with patch("newpat_scientific.snp_parallel._r_budget", return_value={**grant, **overrides}) as planner, \
+                        patch("newpat_scientific.executor._run_process", side_effect=run):
+                    budget, _ = _query_budget(steps, samples, work, cancel)
+                planner.assert_called_once_with(3, "768", work, cancel)
+                self.assertEqual(budget["estimate_worker_limit"], overrides.get("workers", 2))
+                estimates = json.loads((work / "sample-estimates.json").read_text())
+                for step, extra in zip(steps, expected, strict=True):
+                    item = estimates[step["id"]]
+                    self.assertEqual(calls[samples[step["inputs"]["sample"]]], ["-@", str(extra)] if extra else [])
+                    self.assertEqual((item["index_action"], item["index_extra_threads"]), ("generated", extra))
+                    self.assertEqual((item["index_access"], item["observations"]), ("private-alignment-index", 3))
+
+    def test_admission_never_threads_small_bams_csi_or_cram_and_reuses_the_private_index(self):
+        for name, length, size, fmt in [("small.bam", 5000, 128, "BAI"),
+                                        ("long.bam", 2**29 + 1, 16 * 1024**2, "CSI"),
+                                        ("reads.cram", 5000, 16 * 1024**2, "CRAI")]:
+            with self.subTest(name=name), shared_input_indexes(self.root):
+                source = self.root / name
+                with source.open("wb") as stream:
+                    stream.truncate(size)
+
+                def build(command, directory, output, cancellation):
+                    self.assertEqual(command[:2], ["samtools", "index"])
+                    self.assertNotIn("-@", command)
+                    Path(command[command.index("-o") + 1]).write_bytes(b"private")
+                    return 0
+
+                probe = _ProbeWindow(_Cancellation(), extra_threads=4)
+                with patch("newpat_scientific.executor._run_process", side_effect=build) as runner:
+                    for action in ("generated", "reused"):
+                        record = probe.prepare_required_index(source, {"chr1": length}, self.root, name)
+                        self.assertEqual((record["format"], record["action"]), (fmt, action))
+                runner.assert_called_once()
 
 
 if __name__ == "__main__":

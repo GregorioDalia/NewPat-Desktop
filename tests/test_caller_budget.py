@@ -256,3 +256,25 @@ def test_sequential_probes_keep_the_original_caller_decision(tmp_path, case):
     assert estimate.call_count == 2
     assert estimate.call_args_list[0].args[3] is estimate.call_args_list[1].args[3]
     assert grants and json.loads((directory / "decision.json").read_bytes())["estimate_worker_limit"] == 1
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX engine only")
+@pytest.mark.parametrize(("fixed", "expected"), [(8, [2, 2, 4]), (4, [0, 0, 2])])
+def test_preparation_splits_the_smaller_of_fixed_and_runtime_grants(tmp_path, fixed, expected):
+    steps, samples = _pending_inputs(tmp_path, "abc")
+    actual = runtime(mode="auto", worker_ceiling=8, cpu_limit=8, index_thread_limit=8)
+    directory = tmp_path / "admission"
+
+    def estimate(step, source, work, probe, *, admission_indexes):
+        admission_indexes[step["id"]] = {"action": "generated", "extra_threads": probe.extra_threads}
+        probe.index_started = time.monotonic()
+        probe.index_seconds = 0.000001
+        return 800 * 1024**2, {"panel_sites": 100}
+
+    with shared_input_indexes(tmp_path), patch.dict(os.environ, NEWPAT_FIXED_RESOURCE_BUDGET=json.dumps(grant(fixed))), \
+            patch.object(caller_budget, "_runtime_budget", return_value=actual), \
+            patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=estimate):
+        grants = caller_budget.caller_allocations({}, steps, samples, directory, _Cancellation())
+    assert sum(item["worker_ceiling"] for item in grants.values()) <= fixed
+    probes = json.loads((directory / "decision.json").read_text())["snp_probes"]
+    assert [probes[key]["index_extra_threads"] for key in "abc"] == expected

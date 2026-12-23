@@ -78,8 +78,9 @@ def _small_bam_records(path):
 
 class _ProbeWindow:
     """Use the production runner's group cancellation for optional measurement."""
-    def __init__(self, cancellation, *, seconds=None):
+    def __init__(self, cancellation, *, seconds=None, extra_threads=0):
         self.cancellation = cancellation
+        self.extra_threads = extra_threads
         self.deadline = time.monotonic() + (_PROBE_SECONDS if seconds is None else seconds)
         self.index_seconds = 0.0
         self.index_started = None
@@ -95,14 +96,21 @@ class _ProbeWindow:
     def prepare_required_index(self, source, sequences, directory, identifier):
         """Charge required input indexing to the job, outside the optional coverage deadline."""
         from newpat_scientific.executor import _run_process
+        from newpat_scientific.dnp_pileup import _SCAN_MIN_BYTES
 
         started = time.monotonic()
         self.index_started = started
         try:
             log = directory / f"coverage-{identifier}-index.log"
-            return prepare_alignment_index(source, sequences,
+            extra = self.extra_threads if (self.extra_threads and source.suffix.lower() == ".bam"
+                                           and source.stat().st_size >= _SCAN_MIN_BYTES) else 0
+            record = prepare_alignment_index(source, sequences,
                 lambda args: _run_process(args, directory, log, self.cancellation),
+                extra_threads=extra,
                 cancelled=lambda: self.cancellation.signum is not None)
+            if record and record["action"] == "generated" and record["format"] == "BAI":
+                record["extra_threads"] = extra
+            return record
         finally:
             elapsed = time.monotonic() - started
             self.deadline += elapsed
@@ -249,8 +257,9 @@ def _r_budget(tasks, memory, directory, cancellation):
 
     expression = ('a <- commandArgs(TRUE); source(a[[1]]); observed <- a[[3]] != "unknown"; '
                   'm <- if (observed) as.numeric(a[[3]]) else NULL; '
-                  'cat(jsonlite::toJSON(newpat_parallel_budget(as.integer(a[[2]]), '
-                  'memory_mib=m, workload_observed=observed), auto_unbox=TRUE, null="null", digits=NA))')
+                  'b <- newpat_parallel_budget(as.integer(a[[2]]), memory_mib=m, workload_observed=observed); '
+                  'b$index_thread_limit <- newpat_parallel_budget(b$worker_ceiling)$workers; '
+                  'cat(jsonlite::toJSON(b, auto_unbox=TRUE, null="null", digits=NA))')
     target = directory / "budget.json"
     code = _run_process(["Rscript", "-e", expression, str(Path(__file__).with_name("parallel.R")), str(tasks), memory],
                         directory, target, cancellation)
@@ -320,14 +329,19 @@ def _estimate_step(step, samples, directory, probe, *, keep_index=False):
         evidence["index_started_seconds"] = probe.index_started - _STARTED
         evidence["index_seconds"] = probe.index_seconds - index_before
         evidence["index_action"] = record["action"] if record else "unavailable"
+        if record and "extra_threads" in record:
+            evidence["index_extra_threads"] = record["extra_threads"]
     return {**evidence, "estimate_seconds": time.monotonic() - started,
             "memory_mib": (size + _MIB - 1) // _MIB if size else None}
 
 
-def _estimate_batches(steps, samples, directory, cancellation, *, width, keep_indexes=False):
+def _estimate_batches(steps, samples, directory, cancellation, *, width, keep_indexes=False, budget=None):
     """Finish each batch before deciding whether another one is necessary."""
+    from newpat_scientific.dnp_pileup import _index_extra_threads, _index_thread_limit
+
+    limit = _index_thread_limit({"budget": budget}) if budget and budget.get("mode") == "auto" else 0
     if width == 1:
-        probe = _ProbeWindow(cancellation)
+        probe = _ProbeWindow(cancellation, extra_threads=_index_extra_threads(limit, 1))
         for step in steps:
             yield {step["id"]: _estimate_step(step, samples, directory, probe, keep_index=keep_indexes)}
         return
@@ -340,9 +354,11 @@ def _estimate_batches(steps, samples, directory, cancellation, *, width, keep_in
                 raise KeyboardInterrupt
             pair = steps[start:start + 2]
             share = remaining / len(pair)
+            extra = _index_extra_threads(limit, len(pair))
             estimates = {}
             jobs = [pool.submit(_estimate_step, step, samples, directory,
-                                _ProbeWindow(cancellation, seconds=share), keep_index=keep_indexes) for step in pair]
+                                _ProbeWindow(cancellation, seconds=share, extra_threads=extra),
+                                keep_index=keep_indexes) for step in pair]
             for step, job in zip(pair, jobs, strict=True):
                 item = job.result()
                 estimates[step["id"]] = item
@@ -374,7 +390,7 @@ def _query_budget(steps, samples, directory, cancellation):
                      for step in steps}
     else:
         estimates = {}
-        for batch in _estimate_batches(steps, samples, directory, cancellation, width=width):
+        for batch in _estimate_batches(steps, samples, directory, cancellation, width=width, budget=budget):
             estimates.update(batch)
     if cancellation.signum is not None:
         raise KeyboardInterrupt

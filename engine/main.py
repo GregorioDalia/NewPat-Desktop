@@ -457,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
                             prepared = prepare_snp(request)
                             if prepared.preparation_command is not None:
                                 stack.enter_context(shared_input_indexes(Path(request["work_dir"])))
-                                def run_samtools_check(command):
+                                def run_snp_check(command):
                                     code = run_preparation(command)
                                     if code:
                                         raise subprocess.CalledProcessError(code, command)
@@ -465,9 +465,10 @@ def main(argv: list[str] | None = None) -> int:
 
                                 try:
                                     returncode, acquisition = prepared.plan_acquisition(
-                                        run_samtools_check, Path(request["work_dir"]))
+                                        run_snp_check, Path(request["work_dir"]))
                                 except subprocess.CalledProcessError as exc:
-                                    print(f"samtools {exc.cmd[1]} exited with code {exc.returncode}: "
+                                    stage = "SNP index budget" if exc.cmd[0] == "Rscript" else f"samtools {exc.cmd[1]}"
+                                    print(f"{stage} exited with code {exc.returncode}: "
                                           f"{exc.cmd[-1]}", file=sys.stderr)
                                     preparation_state["outcome"] = "failed"
                                     return exc.returncode

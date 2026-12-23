@@ -62,6 +62,8 @@ SNP processing from BAM or CRAM keeps `work/snp_regions.bed`, `work/pileup.txt` 
 
 In DNPcall, `parallel.budget.index_thread_limit` gives the allocation for private index creation before pileup. The optional `index_worker_limit` and `selection_worker_limit` describe how many sample files the engine can process together in each phase. For each `alignment-index` process, `extra_threads` records the number of decoders requested from samtools. Zero means the ordinary index command. For a threaded build, allow for the main and I/O threads as well. Use process timestamps to check actual overlap. Reusing an index within the same experiment does not start another index process.
 
+When SNPcall builds a BAI during acquisition, `work/snp-acquisition.json` reports `alignment_index.extra_threads`. For an early R allocation, `parallel.budget.index_thread_limit` gives the total allowance. When the index is built during a coverage check, look for `index_extra_threads` in `parallel/snp/sample-estimates.json` or in `snp_probes` in `parallel/caller-admission/decision.json`. These counts describe the requested decoders. Reused indexes have no new decoder request.
+
 ### Fetal sex records
 
 For the [two maternal examples](../tests/fixtures/fetal_sex/README.md), the native column contains F or M. In a new 1.0 analysis the desktop and report both say **Not assessable** at the default settings because the autosomal and X counts fall below their minima.

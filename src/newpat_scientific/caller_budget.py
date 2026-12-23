@@ -23,6 +23,7 @@ request <- jsonlite::fromJSON(a[[3]])
 b <- newpat_parallel_budget(2L)
 d <- newpat_dnp_acquisition_budget(request$chromosomes, request$samples,
                                    request$settings, request$reference)
+b$index_thread_limit <- d$index_thread_limit
 block <- newpat_dnp_estimate_mib(newpat_dnp_requested_bytes())
 b$dnp_estimate_mib <- if (!is.null(d$memory_per_worker_mib) &&
     d$workload_model %in% c('single-bam-bounded-depth-reference-and-rss',
@@ -160,7 +161,7 @@ def _probe_samples(steps, samples, directory, cancellation, capacity, grant, run
     """Use the unpartitioned grant only for preparation, before either caller starts."""
     from newpat_scientific.snp_parallel import _estimate_batches, _pending_bam_batch, _SAMPLE_BASE_BYTES
 
-    _, memory, dnp_min = capacity
+    slots, memory, dnp_min = capacity
     usable = 1 - grant["memory_reserve_fraction"]
     rss = runtime["coordinator_rss_mib"]
     # _capacity already established two available workers. Check the memory
@@ -170,8 +171,9 @@ def _probe_samples(steps, samples, directory, cancellation, capacity, grant, run
     width = 2 if enough and _pending_bam_batch(steps, samples) else 1
     evidence["estimate_worker_limit"] = width
     work = 0
+    preparation = dict(runtime, worker_ceiling=slots)
     with closing(_estimate_batches(steps, samples, directory, cancellation,
-                                    width=width, keep_indexes=True)) as batches:
+                                    width=width, keep_indexes=True, budget=preparation)) as batches:
         for batch in batches:
             if cancellation.signum is not None:
                 raise KeyboardInterrupt
@@ -183,7 +185,7 @@ def _probe_samples(steps, samples, directory, cancellation, capacity, grant, run
                 evidence["snp_task_estimates_mib"][identifier] = item["memory_mib"]
                 evidence["snp_probes"][identifier] = {key: item[key] for key in (
                     "basis", "probe_status", "index_access", "estimate_seconds",
-                    "index_started_seconds", "index_seconds") if key in item}
+                    "index_started_seconds", "index_seconds", "index_extra_threads") if key in item}
             for item in batch.values():
                 estimate = item["memory_mib"]
                 if not _positive(estimate):

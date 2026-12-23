@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from newpat_scientific import dnp_pileup, snp
+from newpat_scientific.errors import ValidationError
 from newpat_scientific.scratch import shared_input_indexes
 
 
@@ -56,6 +57,116 @@ elif args[0] == "mpileup":
 else:
     raise SystemExit(99)
 '''
+
+
+@unittest.skipUnless(os.name == "posix", "private BAM index thread grants require POSIX")
+class SnpIndexBudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.bam = self.root / "sample.bam"
+        with self.bam.open("wb") as stream:
+            stream.truncate(dnp_pileup._SCAN_MIN_BYTES)
+        self.metadata = self.root / "snp-acquisition.json"
+        self.calls = []
+        self.budget = dict(mode="auto", workers=1, worker_ceiling=6, cpu_limit=6, index_thread_limit=6)
+        self.enterContext(patch.dict(os.environ, NEWPAT_EXECUTION_MODE="auto", NEWPAT_MAX_WORKERS="6",
+                                     NEWPAT_PARALLEL_CHILD="0", NEWPAT_FIXED_RESOURCE_BUDGET=""))
+
+    def plan(self, *, order="coordinate", background_length=200, failure=None):
+        lengths = {"chr1": 200, "chr2": background_length}
+        output = self.root / "pileup.txt"
+        command = ["samtools", "mpileup", "-l", str(self.root / "panel.bed"), "-o", str(output), str(self.bam)]
+        prep = snp.SnpPreparation(command, [], output, self.bam, {"chr1": 200}, lengths, self.root / "ref.fa")
+
+        def run(argv):
+            self.calls.append(argv)
+            if argv[:2] == ["samtools", "view"]:
+                Path(argv[-2]).write_text(f"@HD\tVN:1.6\tSO:{order}\n" +
+                                          "".join(f"@SQ\tSN:{c}\tLN:{n}\n" for c, n in lengths.items()))
+            elif argv[0] == "Rscript":
+                self.assertEqual(argv[-3:-1], ["1", "256"])
+                invalid = {"json": "{", "null": "null", "schema": "{}", "string": '"not-a-path"'}
+                Path(argv[-1]).write_text(invalid.get(failure, json.dumps(self.budget)))
+                return 17 if failure == "budget" else 0
+            else:
+                self.assertEqual(argv[:2], ["samtools", "index"])
+                Path(argv[argv.index("-o") + 1]).write_bytes(b"private index")
+                return 9 if failure == "index" else 0
+            return 0
+
+        return prep.plan_acquisition(run, self.root)
+
+    def test_single_chromosome_grant_is_for_indexing_only_and_never_charged_on_reuse(self):
+        for grant, expected in ((6, 4), (4, 2), (None, 0)):
+            with self.subTest(grant=grant), shared_input_indexes(self.root):
+                if grant is None:
+                    del self.budget["index_thread_limit"]
+                else:
+                    self.budget["index_thread_limit"] = grant
+                self.calls.clear()
+                self.assertEqual(self.plan()[0], 0)
+                header, query, index = self.calls
+                self.assertEqual(header[:2], ["samtools", "view"])
+                self.assertEqual(query[:3], ["Rscript", "--vanilla", "-e"])
+                self.assertFalse(Path(query[-1]).exists())
+                options = ["-@", str(expected)] if expected else []
+                self.assertEqual(index[:index.index("-o")], ["samtools", "index", "-b", *options])
+                doc = json.loads(self.metadata.read_text())
+                self.assertEqual(doc["parallel"]["workers"], 1)
+                self.assertEqual(doc["parallel"]["reason"], "single-chromosome")
+                built = doc["alignment_index"]
+                self.assertEqual((built["action"], built["extra_threads"]), ("generated", expected))
+                self.calls.clear()
+                self.assertEqual(self.plan()[0], 0)
+                self.assertEqual([argv[:2] for argv in self.calls], [["samtools", "view"]])
+                reused = json.loads(self.metadata.read_text())["alignment_index"]
+                self.assertEqual((reused["action"], reused["path"]), ("reused", built["path"]))
+                self.assertNotIn("extra_threads", reused)
+
+    def test_ineligible_inputs_keep_the_original_index_command_without_an_early_budget_query(self):
+        fixed = json.dumps({"interface": "newpat-fixed-resources-v1", "worker_ceiling": 1})
+        for env, options, flag in (
+                ({"NEWPAT_EXECUTION_MODE": "serial"}, {}, "-b"),
+                ({"NEWPAT_PARALLEL_CHILD": "1"}, {}, "-b"),
+                ({"NEWPAT_MAX_WORKERS": "1"}, {}, "-b"),
+                ({"NEWPAT_FIXED_RESOURCE_BUDGET": fixed}, {}, "-b"),
+                ({}, {"order": "unsorted"}, "-b"),
+                ({}, {"background_length": 2**29 + 1}, "-c")):
+            with self.subTest(env=env, options=options), shared_input_indexes(self.root), patch.dict(os.environ, env):
+                self.calls.clear()
+                self.assertEqual(self.plan(**options)[0], 0)
+                _, index = self.calls
+                self.assertEqual(index[:4], ["samtools", "index", flag, "-o"])
+        with patch.dict(os.environ, NEWPAT_INPUT_INDEX_DIR=""):
+            self.calls.clear()
+            self.assertEqual(self.plan()[0], 0)
+            self.assertEqual([argv[:2] for argv in self.calls], [["samtools", "view"]])
+        for suffix, size in ((".cram", dnp_pileup._SCAN_MIN_BYTES), (".bam", dnp_pileup._SCAN_MIN_BYTES - 1)):
+            with self.subTest(suffix=suffix), shared_input_indexes(self.root):
+                self.bam = self.bam.with_suffix(suffix)
+                with self.bam.open("wb") as stream:
+                    stream.truncate(size)
+                self.calls.clear()
+                self.assertEqual(self.plan()[0], 0)
+                _, index = self.calls
+                self.assertEqual(index[:2], ["samtools", "index"])
+                self.assertNotIn("-@", index)
+
+    def test_budget_and_index_failures_do_not_publish_a_plan_or_cache_partial_indexes(self):
+        with shared_input_indexes(self.root):
+            for failure in ("budget", "json", "null", "schema", "string", "index"):
+                with self.subTest(failure=failure):
+                    self.calls.clear()
+                    if failure == "budget":
+                        self.assertEqual(self.plan(failure=failure), (17, None))
+                    else:
+                        with self.assertRaises(ValidationError):
+                            self.plan(failure=failure)
+                    self.assertEqual(len(self.calls), 3 if failure == "index" else 2)
+                    self.assertFalse(Path(self.calls[1][-1]).exists())
+                    self.assertFalse(self.metadata.exists())
+                    cache = Path(os.environ["NEWPAT_INPUT_INDEX_DIR"])
+                    self.assertFalse([p for p in cache.iterdir() if p.suffix != ".lock"])
 
 
 class SnpAcquisitionTests(unittest.TestCase):
@@ -344,6 +455,42 @@ class SnpAcquisitionTests(unittest.TestCase):
         panel.write_text("chr\tpos\tref\talt\n" + "".join(
             f"{c}\t{pos}\tA\tC\n" for c in reversed(self.contigs) for pos in (20, 21, 110)))
         return fa, panel
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("samtools"), "real samtools and POSIX required")
+    def test_multi_chromosome_scan_reuses_the_early_budget_and_preserves_real_pileup(self):
+        fa, panel = self.real_inputs()
+        work = self.root / "early-budget"
+        prep = snp.prepare_snp(dict(schema_version=1, workflow="snp-call", mode="bam",
+            bam=str(self.bam), reference=str(fa), pileup=None, panel=str(panel),
+            work_dir=str(work), out_dir=str(self.root / "out"), scientific_settings={"max_depth": 3}))
+        subprocess.run(prep.preparation_command, check=True, capture_output=True)
+        expected = prep.generated_pileup.read_bytes()
+        self.assertTrue(expected)
+        prep.generated_pileup.unlink()
+        budget = dict(self.budget, max_workers=4, cpu_limit=4, worker_ceiling=4, index_thread_limit=4)
+        calls = []
+
+        def run(argv):
+            calls.append(argv)
+            if argv[0] == "Rscript":
+                self.assertEqual(argv[-3:-1], [str(len(self.contigs)), "256"])
+                Path(argv[-1]).write_text(json.dumps(budget))
+                return 0
+            return subprocess.run(argv, capture_output=True).returncode
+
+        with shared_input_indexes(work), patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0), \
+                patch.dict(os.environ, NEWPAT_MAX_WORKERS="4", NEWPAT_FIXED_RESOURCE_BUDGET=""):
+            code, command = prep.plan_acquisition(run, work)
+            self.assertEqual(code, 0)
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(calls[-1][:5], ["samtools", "index", "-b", "-@", "2"])
+            with patch.object(dnp_pileup, "_execute", side_effect=AssertionError("second R budget query")):
+                snp._run_acquisition(Path(command[2]), command[3:])
+        report = json.loads((work / "snp-acquisition.json").read_text())
+        self.assertEqual(report["parallel"]["budget"], budget)
+        self.assertEqual(report["parallel"]["workers"], 2)
+        self.assertEqual(report["strategy"], "indexed-chromosomes")
+        self.assertEqual(prep.generated_pileup.read_bytes(), expected)
 
     @unittest.skipUnless(sys.platform == "linux" and shutil.which("samtools") and shutil.which("prlimit"),
                          "real samtools and Linux file limit required")
