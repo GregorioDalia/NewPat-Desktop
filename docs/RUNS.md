@@ -68,6 +68,8 @@ When SNPcall builds a BAI during acquisition, `work/snp-acquisition.json` report
 
 With [experimental desktop reuse](RESOURCES.md#experimental-bai-reuse-in-the-desktop), an `alignment_index` action of `restored` indicates a verified BAI from an earlier experiment in this session. The action `generated` indicates a new build, and `reused` indicates a private index already available within the current experiment. For an index prepared during an SNP coverage check, look for `index_action` in the estimate.
 
+During a new BAI build, `fingerprint: during-index` records that the engine computed the full BAM fingerprint on the indexing pass. If this optional digest is unavailable, the private index remains usable in this experiment and `cache: not-stored` rules out a handoff. A failed index build still stops the analysis.
+
 NewPat transfers selected index entries through a temporary folder named `.newpat-index-transfer-*` in the run's top-level `work/` directory. Indexes can reveal coverage information. The results ZIP excludes this folder. NewPat removes it after completion, cancellation or a handled failure. A forced shutdown or a cleanup error can leave files behind. Once the run has stopped and NewPat is closed, remove any leftover transfer folder before copying the run.
 
 ### Fetal sex records

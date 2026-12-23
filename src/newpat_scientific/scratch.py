@@ -195,15 +195,17 @@ def prepare_alignment_index(bam, lengths, run_command, *, samtools="samtools", c
         if extra_threads:
             options.extend(["-@", str(extra_threads)])
 
-    slot = key = None
+    slot = key = helper = None
     restored = False
     if suffix == ".bai" and bam.suffix.lower() == ".bam" and os.getenv("NEWPAT_INDEX_CACHE_DIR"):
         from newpat_scientific import index_reuse
         slot = index_reuse.transfer_slot(bam)
 
     def build(destination):
-        nonlocal key, restored
+        nonlocal key, restored, helper
         if slot is not None:
+            helper = index_reuse.cold_builder(slot, samtools)
+        if slot is not None and helper is None:
             try:
                 key = index_reuse.fingerprint(bam, extra_threads, cancelled)
             except (OSError, RuntimeError):
@@ -211,17 +213,24 @@ def prepare_alignment_index(bam, lengths, run_command, *, samtools="samtools", c
                 key = None
             if key is not None:
                 restored = index_reuse.restore(slot, key, destination)
-            if cancelled and cancelled():
-                raise KeyboardInterrupt
             if restored:
+                if cancelled and cancelled():
+                    raise KeyboardInterrupt
                 return
-        if run_command([samtools, "index", *options, "-o", str(destination), str(bam)]):
+        if cancelled and cancelled():
+            raise KeyboardInterrupt
+        if run_command([helper or samtools, "index", *options, "-o", str(destination), str(bam)]):
             raise ValidationError(f"{bam.name}: impossibile creare l'indice {suffix}. "
                                   "Verificare integrità e ordinamento per coordinate.")
+
+        if helper is not None:
+            key = index_reuse.built_fingerprint(destination)
 
     path, reused = _cached_index(bam, Path(directory), suffix, build, cancelled)
     record = {"format": suffix[1:].upper(), "action": "reused" if reused else "generated",
               "source": str(bam), "path": str(path), "bytes": path.stat().st_size}
+    if helper is not None:
+        record.update(fingerprint="during-index" if key is not None else "unavailable", cache="not-stored")
     if restored:
         record.update(action="restored", cache="hit")
     elif key is not None:

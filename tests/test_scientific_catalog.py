@@ -18,7 +18,7 @@ from newpat.catalog_ui import catalog_lines, show_catalog
 from newpat.cli import build_parser, main
 from newpat.terminal import Terminal
 from newpat_scientific.catalog import (
-    CatalogError, WORKFLOWS, load_catalog, validate_catalog, verify_review_dependencies,
+    BUILD_EVIDENCE, CatalogError, WORKFLOWS, load_catalog, validate_catalog, verify_review_dependencies,
 )
 
 
@@ -35,7 +35,7 @@ class ScientificCatalogTests(unittest.TestCase):
         }
         for relative in paths:
             if engine_bundle and (relative.startswith("src/newpat/")
-                                  or relative == "docker/scientific-runtime/Dockerfile"):
+                                  or relative in BUILD_EVIDENCE):
                 continue
             target = relative
             if engine_bundle and relative.startswith("src/newpat_scientific/"):

@@ -22,6 +22,8 @@ BAI = b"BAI\x01" + (1).to_bytes(4, "little") + bytes(16)
 
 @pytest.fixture
 def transfer(tmp_path, monkeypatch):
+    # Unit doubles for samtools must not pick up a host-installed companion.
+    monkeypatch.setenv("PATH", str(tmp_path))
     source = tmp_path / "sample with spaces.bam"
     with source.open("wb") as stream:
         stream.truncate(LARGE + 123)
@@ -310,3 +312,113 @@ def test_dnp_rejects_replaced_bam_between_restore_and_selection(transfer, monkey
                     source, source.parent / "targets.bed", source.parent / "target.bam",
                     "samtools", dnp_pileup.Cancellation(), {}, {}, reference=None, index=index)
             execute.assert_not_called()
+
+
+@pytest.fixture
+def companion(transfer, monkeypatch):
+    source, slot = transfer
+    monkeypatch.setenv("NEWPAT_INDEX_CACHE_NONCE", "d" * 32)
+    tool = source.parent / "samtools"
+    helper = source.parent / "newpat-index-fingerprint"
+    for executable in (tool, helper):
+        executable.touch(mode=0o700)
+    assert index_reuse.cold_builder(slot, "samtools") == str(helper)
+    return source, slot, helper
+
+
+@pytest.mark.parametrize("threads", [0, 2, 4])
+def test_first_build_hashes_in_the_reader_and_restores_with_full_verification(companion, monkeypatch, threads):
+    source, slot, helper = companion
+    expected = entry(source)
+    key = index_reuse.fingerprint(source, 0, None)
+    commands = []
+
+    def native(command):
+        commands.append(command)
+        flags = ["-@", str(threads)] if threads else []
+        assert command[:-2] == [str(helper), "index", "-b", *flags, "-o"]
+        assert command[-1] == str(source)
+        Path(command[-2]).write_bytes(BAI)
+        Path(command[-2] + ".sha256").write_bytes(key)
+        return 0
+
+    with shared_input_indexes(source.parent), patch.object(
+            index_reuse, "fingerprint", side_effect=AssertionError("redundant input scan")):
+        result = prepare_alignment_index(source, LENGTHS, native, extra_threads=threads)
+        assert result["fingerprint"] == "during-index" and result["cache"] == "miss"
+        assert not list(Path(os.environ["NEWPAT_INPUT_INDEX_DIR"]).rglob("*.sha256"))
+        assert prepare_alignment_index(source, LENGTHS, native)["action"] == "reused"
+    assert len(commands) == 1 and slot.read_bytes() == expected
+    monkeypatch.setenv("NEWPAT_INDEX_CACHE_TICKETS", hashlib.sha256(expected).hexdigest())
+    with shared_input_indexes(source.parent), patch.object(
+            index_reuse, "fingerprint", wraps=index_reuse.fingerprint) as verify:
+        result = prepare_alignment_index(source, LENGTHS, unexpected_build, extra_threads=threads)
+        assert result["action"] == "restored" and result["cache"] == "hit"
+        verify.assert_called_once_with(source, threads, None)
+    with source.open("ab") as stream:
+        stream.write(b"changed")
+    with shared_input_indexes(source.parent):
+        result = prepare_alignment_index(source, LENGTHS, build)
+        assert result["action"] == "generated" and result["cache"] == "miss"
+        assert slot.read_bytes() == entry(source)
+
+
+@pytest.mark.parametrize("failure", ["missing", "short", "extra", "symlink", "hardlink"])
+def test_failed_digest_keeps_private_index_without_handoff(companion, failure, capsys):
+    source, slot, _ = companion
+
+    def incomplete(command):
+        path = Path(command[-2])
+        path.write_bytes(BAI)
+        key = Path(str(path) + ".sha256")
+        if failure in ("symlink", "hardlink"):
+            other = source.parent / "other"
+            other.write_bytes(b"x" * 32)
+            if failure == "symlink":
+                key.symlink_to(other)
+            else:
+                os.link(other, key)
+        elif failure != "missing":
+            key.write_bytes(b"x" * (31 if failure == "short" else 33))
+        return 0
+
+    with shared_input_indexes(source.parent):
+        result = prepare_alignment_index(source, LENGTHS, incomplete)
+        assert result["cache"] == "not-stored" and result["fingerprint"] == "unavailable"
+        assert Path(result["path"]).read_bytes() == BAI
+    assert not slot.exists() and capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("failure", ["cancel", "failed", "changed"])
+def test_native_failure_never_admits_an_entry(companion, failure):
+    source, slot, _ = companion
+    ran = False
+
+    def incomplete(command):
+        nonlocal ran
+        ran = True
+        Path(command[-2]).write_bytes(BAI)
+        Path(command[-2] + ".sha256").write_bytes(b"x" * 32)
+        if failure == "changed":
+            with source.open("ab") as stream:
+                stream.write(b"x")
+        return int(failure == "failed")
+
+    with shared_input_indexes(source.parent):
+        with pytest.raises(KeyboardInterrupt if failure == "cancel" else ValidationError):
+            prepare_alignment_index(source, LENGTHS, incomplete, cancelled=lambda: ran and failure == "cancel")
+        assert ran and not slot.exists()
+        assert not list(Path(os.environ["NEWPAT_INPUT_INDEX_DIR"]).glob("*.ticket"))
+
+
+def test_companion_must_be_executable_next_to_selected_samtools(companion, monkeypatch):
+    source, slot, helper = companion
+    helper.chmod(0o600)
+    assert index_reuse.cold_builder(slot, "samtools") is None
+    with shared_input_indexes(source.parent):
+        assert prepare_alignment_index(source, LENGTHS, build)["cache"] == "miss"
+        assert slot.read_bytes() == entry(source)
+    helper.chmod(0o700)
+    assert index_reuse.cold_builder(slot, "different-tool") is None
+    monkeypatch.delenv("NEWPAT_INDEX_CACHE_NONCE")
+    assert index_reuse.cold_builder(slot, "samtools") is None

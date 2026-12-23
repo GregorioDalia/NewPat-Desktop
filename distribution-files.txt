@@ -24,6 +24,9 @@ compose.yaml
 config/defaults.toml
 distribution-files.txt
 docker/scientific-runtime/Dockerfile
+docker/scientific-runtime/check-index-fingerprint.py
+docker/scientific-runtime/index-fingerprint.c
+docker/scientific-runtime/index-fingerprint.mk
 docker/scientific-runtime/r-packages.tsv
 docker/scientific-runtime/verify-packages.R
 docs/ARCHITECTURE.md

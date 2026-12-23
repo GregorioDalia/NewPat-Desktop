@@ -96,7 +96,7 @@ To test repeated analyses of the same BAM, rebuild the engine with `session-bai-
 
 The desktop can retain private BAI entries from verified successful runs in memory until the session closes. Reuse requires the same data directory, engine image and BAM path. Each job considers up to 32 selected BAMs of at least 16 MiB. The cache holds up to 64 MiB in total, with an 8 MiB limit per entry. CSI and CRAI are excluded.
 
-The first use adds a full BAM read to the normal index build. Later experiments still read the entire BAM to [verify its contents and the index](INPUT_VALIDATION.md#file-requirements). See [session index records](RUNS.md#session-index-records) for transfer files and cleanup.
+On first use the bundled Linux helper feeds the BAM bytes to SHA-256 while HTSlib builds the BAI. The same I/O thread handles both operations. This avoids a separate full-file read and uses the existing indexing budget. Engines with session support but without the helper still read the BAM separately for the fingerprint. Later experiments still read the entire BAM to [verify its contents and the index](INPUT_VALIDATION.md#file-requirements). See [session index records](RUNS.md#session-index-records) for transfer files and cleanup.
 
 ## Limit a single run
 

@@ -129,6 +129,9 @@ def project_evidence(project: Path) -> dict[str, Any]:
     files += list((project / "scientific").rglob("*.R"))
     files += [project / name for name in (
         "scientific/SHA256SUMS", "compose.yaml", "pyproject.toml",
+        "docker/scientific-runtime/index-fingerprint.c",
+        "docker/scientific-runtime/index-fingerprint.mk",
+        "docker/scientific-runtime/check-index-fingerprint.py",
         "docker/scientific-runtime/Dockerfile",
     )]
     hashes = {}

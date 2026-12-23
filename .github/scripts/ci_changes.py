@@ -68,6 +68,9 @@ SCIENTIFIC_FILES = {
 
 
 SAMTOOLS_COMPARISON_FILES = {
+    "docker/scientific-runtime/index-fingerprint.c",
+    "docker/scientific-runtime/index-fingerprint.mk",
+    "docker/scientific-runtime/check-index-fingerprint.py",
     "docker/scientific-runtime/Dockerfile", ".github/scripts/qualify_native.sh",
     ".github/scripts/compare_samtools.py", ".github/scripts/test_compare_samtools.py",
     ".github/scripts/compare_native_oracles.py", ".github/workflows/native-scientific-parity.yml",

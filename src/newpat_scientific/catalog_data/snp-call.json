@@ -635,8 +635,8 @@
       "applies_to": "bam",
       "origin": "newpat_engine",
       "description": {
-        "it": "Il riferimento FASTA richiede .fai e, se compresso con BGZF, .gzi. La GUI ricostruisce FAI/GZI mancanti o non validi di un BGZF nella cache privata. Di norma il primo caller indicizza l’intero allineamento nello spazio privato dell’esperimento, con BAI o CSI per BAM e CRAI per CRAM. Gli altri passaggi riusano lo stesso indice. Per ogni tag M5 presente, il caller controlla la sequenza del FASTA locale tramite MD5. Tutte le finestre devono rientrare nel riferimento. I contig condivisi devono avere uguali nomi e lunghezze e tutti i contig CRAM devono essere presenti nel FASTA locale, passato esplicitamente a samtools anche per la selezione dei target. Il visualizzatore crea un indice CRAI privato dal CRAM corrente e lo riusa nella stessa sessione finché il file e l’indice corrispondono alle identità registrate. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA. Per le anteprime dei riferimenti registrati e all’avvio, il desktop riutilizza la verifica della struttura solo dopo aver confrontato le impronte SHA-256 complete del FASTA e di ciascun indice. Il motore esegue un controllo indipendente. Con il desktop avviato dai sorgenti, un motore compatibile e l’opzione NEWPAT_EXPERIMENTAL_INDEX_REUSE=1, per BAM di almeno 16 MiB si può ripristinare una copia privata del BAI della stessa sessione e dello stesso motore dopo aver verificato il contenuto completo di BAM e indice.",
-        "en": "The FASTA reference requires .fai and, for BGZF compression, .gzi. The desktop rebuilds missing or invalid BGZF FAI/GZI indexes in its private cache. By default, the first caller indexes the entire alignment in experiment scratch using BAI or CSI for BAM and CRAI for CRAM. Other steps reuse the same index. For every M5 tag present, the caller checks the MD5 of the corresponding local FASTA sequence. All windows must fit the reference. Shared contigs must match in name and length and every CRAM contig must exist in the local FASTA, explicitly passed to samtools during target selection. The viewer builds a private CRAI from the current CRAM and reuses it in the same session while the file and index match their recorded identities. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA. When previewing a registered reference or starting an analysis, the desktop reuses the layout check only after matching full SHA-256 digests of the FASTA and every index. The engine verifies the layout independently. For BAM files of at least 16 MiB, a compatible engine and the experimental desktop option NEWPAT_EXPERIMENTAL_INDEX_REUSE=1 can restore a private BAI copy from the same session and engine after checking the complete BAM and index contents."
+        "it": "Il riferimento FASTA richiede .fai e, se compresso con BGZF, .gzi. La GUI ricostruisce FAI/GZI mancanti o non validi di un BGZF nella cache privata. Di norma il primo caller indicizza l’intero allineamento nello spazio privato dell’esperimento, con BAI o CSI per BAM e CRAI per CRAM. Gli altri passaggi riusano lo stesso indice. Per ogni tag M5 presente, il caller controlla la sequenza del FASTA locale tramite MD5. Tutte le finestre devono rientrare nel riferimento. I contig condivisi devono avere uguali nomi e lunghezze e tutti i contig CRAM devono essere presenti nel FASTA locale, passato esplicitamente a samtools anche per la selezione dei target. Il visualizzatore crea un indice CRAI privato dal CRAM corrente e lo riusa nella stessa sessione finché il file e l’indice corrispondono alle identità registrate. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA. Per le anteprime dei riferimenti registrati e all’avvio, il desktop riutilizza la verifica della struttura solo dopo aver confrontato le impronte SHA-256 complete del FASTA e di ciascun indice. Il motore esegue un controllo indipendente. Con il desktop avviato dai sorgenti, un motore compatibile e l’opzione NEWPAT_EXPERIMENTAL_INDEX_REUSE=1, per BAM di almeno 16 MiB si può ripristinare una copia privata del BAI della stessa sessione e dello stesso motore dopo aver verificato il contenuto completo di BAM e indice. In assenza di una copia candidata, il motore con il componente nativo calcola l’impronta del BAM durante la creazione del BAI. Il ripristino continua a richiedere la verifica completa.",
+        "en": "The FASTA reference requires .fai and, for BGZF compression, .gzi. The desktop rebuilds missing or invalid BGZF FAI/GZI indexes in its private cache. By default, the first caller indexes the entire alignment in experiment scratch using BAI or CSI for BAM and CRAI for CRAM. Other steps reuse the same index. For every M5 tag present, the caller checks the MD5 of the corresponding local FASTA sequence. All windows must fit the reference. Shared contigs must match in name and length and every CRAM contig must exist in the local FASTA, explicitly passed to samtools during target selection. The viewer builds a private CRAI from the current CRAM and reuses it in the same session while the file and index match their recorded identities. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA. When previewing a registered reference or starting an analysis, the desktop reuses the layout check only after matching full SHA-256 digests of the FASTA and every index. The engine verifies the layout independently. For BAM files of at least 16 MiB, a compatible engine and the experimental desktop option NEWPAT_EXPERIMENTAL_INDEX_REUSE=1 can restore a private BAI copy from the same session and engine after checking the complete BAM and index contents. When no candidate is available, the native helper fingerprints the BAM during BAI creation. Restoring an index still requires full verification."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
@@ -690,9 +690,9 @@
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
               159,
-              231
+              240
             ],
-            "sha256": "21a24d9228a10dd377d3bdaa110504bc7bebf78343f73474204c59795711f47e"
+            "sha256": "9154f6988353cd5c5674ce94690e3e8a4729705f2da00d8962784adeda3b7d50"
           },
           {
             "path": "src/newpat/desktop/references.py",
@@ -762,9 +762,9 @@
             "path": "src/newpat_scientific/index_reuse.py",
             "source_lines": [
               1,
-              167
+              197
             ],
-            "sha256": "8004ff2805a94e2cfa6124d01ecfbd9af8a91c5c5f3a994a7f6bd10a89e4a3e8"
+            "sha256": "2da64dbd1fe1dbbbae18e4c5b76a6bb8b0185081bcea2674613ff9aa22f34144"
           },
           {
             "path": "src/newpat/experiments/index_session.py",
@@ -773,6 +773,30 @@
               148
             ],
             "sha256": "07958502ee24e7a5e3f87d170313aa975788ad92ea297af5bb9d320847b815d0"
+          },
+          {
+            "path": "docker/scientific-runtime/index-fingerprint.c",
+            "source_lines": [
+              1,
+              171
+            ],
+            "sha256": "4ce7431b9e14df5f599b2f92ae6fadeed97c05271ebb9644d8348165d618ab2b"
+          },
+          {
+            "path": "docker/scientific-runtime/index-fingerprint.mk",
+            "source_lines": [
+              1,
+              6
+            ],
+            "sha256": "df5171a6132e255e06972873fe45db70a3edf30eb7b9494a13f15bbc5563512a"
+          },
+          {
+            "path": "docker/scientific-runtime/check-index-fingerprint.py",
+            "source_lines": [
+              1,
+              68
+            ],
+            "sha256": "a333582d85a1230ce99016960db5aeb47f7d832e5c3c4f4a6b2c939206ab3d64"
           }
         ]
       }
@@ -869,7 +893,7 @@
               5,
               6
             ],
-            "sha256": "ad4e09f53da7871ca8ef8a8cf6da13a02a425635c9e66c8d546ba8456f20cdcf"
+            "sha256": "0c6a1a71d04521d26c7bc7ae727c98327f6ec96c0292be340aff61ede01271fb"
           },
           {
             "path": "src/newpat_scientific/settings.py",
@@ -1226,9 +1250,9 @@
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
               178,
-              231
+              240
             ],
-            "sha256": "21a24d9228a10dd377d3bdaa110504bc7bebf78343f73474204c59795711f47e"
+            "sha256": "9154f6988353cd5c5674ce94690e3e8a4729705f2da00d8962784adeda3b7d50"
           }
         ]
       }
@@ -1303,7 +1327,7 @@
               57,
               137
             ],
-            "sha256": "21a24d9228a10dd377d3bdaa110504bc7bebf78343f73474204c59795711f47e"
+            "sha256": "9154f6988353cd5c5674ce94690e3e8a4729705f2da00d8962784adeda3b7d50"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",

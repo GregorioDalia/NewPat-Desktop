@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import os
 from pathlib import Path
+import shutil
 import stat
 import sys
 import tempfile
@@ -100,6 +101,35 @@ def transfer_slot(source):
     except OSError:
         return None
     return root / name
+
+
+def cold_builder(slot, samtools):
+    """Use only the companion shipped beside samtools, and only on a cold slot."""
+    if not os.getenv("NEWPAT_INDEX_CACHE_NONCE") or Path(samtools).name != "samtools":
+        return None
+    if os.getenv("NEWPAT_INDEX_CACHE_TICKETS") and os.path.lexists(slot):
+        return None  # Always check a candidate against the entire BAM first.
+    executable = shutil.which(samtools)
+    if executable:
+        helper = Path(executable).with_name("newpat-index-fingerprint")
+        if helper.is_absolute() and helper.is_file() and os.access(helper, os.X_OK):
+            return str(helper)
+    return None
+
+
+def built_fingerprint(destination):
+    """Only accept a complete digest from this build's private temporary directory."""
+    path = destination.with_name(destination.name + ".sha256")
+    try:
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == 32:
+            with path.open("rb") as stream:
+                data = stream.read(33)
+            if len(data) == 32:
+                return data
+    except OSError:
+        pass
+    return None  # Keep the new private index, skip the optional handoff.
 
 
 def restore(slot, key, destination):

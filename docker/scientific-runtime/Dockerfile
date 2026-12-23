@@ -6,6 +6,7 @@ ARG SAMTOOLS_VERSION=1.25
 ARG SAMTOOLS_SHA256=8bbd2b3cb447953149a74ab0b00e3ec4e88a789a27b8373a31fa6b5b2dee02b1
 ENV NEWPAT_CRAN_REPOSITORY=https://p3m.dev/cran/__linux__/noble/2025-02-27
 
+COPY docker/scientific-runtime/index-fingerprint.c docker/scientific-runtime/index-fingerprint.mk docker/scientific-runtime/check-index-fingerprint.py /tmp/newpat-index/
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential \
@@ -14,6 +15,7 @@ RUN apt-get update \
         libbz2-dev \
         libcairo2-dev \
         libcurl4-openssl-dev \
+        libdeflate-dev \
         libfontconfig1-dev \
         libfreetype6-dev \
         libfribidi-dev \
@@ -38,6 +40,11 @@ RUN apt-get update \
     && ./configure --prefix=/usr/local \
     && make -j"$(nproc)" \
     && make install \
+    && make -C "htslib-${SAMTOOLS_VERSION}" htslib_static.mk \
+    && make -f /tmp/newpat-index/index-fingerprint.mk HTSDIR="htslib-${SAMTOOLS_VERSION}" newpat-index-fingerprint \
+    && install -m 0755 newpat-index-fingerprint /usr/local/bin/ \
+    && python3 /tmp/newpat-index/check-index-fingerprint.py \
+    && rm -rf /tmp/newpat-index \
     && install -D -m 0644 LICENSE /usr/share/doc/newpat-samtools/samtools/LICENSE \
     && install -D -m 0644 "htslib-${SAMTOOLS_VERSION}/LICENSE" \
         /usr/share/doc/newpat-samtools/htslib/LICENSE \
@@ -63,6 +70,7 @@ COPY docker/scientific-runtime/r-packages.tsv /usr/share/newpat/r-packages.tsv
 COPY docker/scientific-runtime/verify-packages.R /usr/local/lib/newpat/verify-packages.R
 RUN Rscript /usr/local/lib/newpat/verify-packages.R \
     && test "$(samtools --version-only)" = "${SAMTOOLS_VERSION}+htslib-${SAMTOOLS_VERSION}" \
+    && samtools --version | grep -q 'libdeflate=yes' \
     && R --version | head -n 1
 
 # Cairo embeds readable Latin/Greek sample labels in presentation PDF copies.
