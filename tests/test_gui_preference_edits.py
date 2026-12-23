@@ -207,6 +207,35 @@ def test_defaults_reply_preserves_active_edit(editor, method, expected):
     assert stored == draft == int(expected)
 
 
+def test_resource_reply_preserves_backward_selection(editor):
+    page = editor.page
+    page.evaluate("NewPatApp.navigate('settings')")
+    page.locator("#defaults-resource-mode").select_option("manual")
+    page.locator("#defaults-pids_limit").fill("512")
+    with hold_reply(editor.app.server, "resources.get") as ready:
+        page.locator('[data-action="save-preferences"]').click()
+        assert ready.wait(8)
+        original = start_typing(page, page.locator("#defaults-dnp_block_loci"), "46")
+        # Reproduce Chromium 138 losing selection while retaining focus on move.
+        original.evaluate("""el => {
+            el.setSelectionRange(1, 2, 'backward');
+            const move = Element.prototype.moveBefore;
+            if (move) Element.prototype.moveBefore = function(node, ref) {
+                move.call(this, node, ref);
+                if (node === el) el.setSelectionRange(0, 0);
+            };
+        }""")
+    wait(page, PREFERENCES_READY)
+    assert original.evaluate("""el => [el === document.activeElement, el.selectionStart,
+                                        el.selectionEnd, el.selectionDirection]""") == [
+        True, 1, 2, "backward"]
+    page.keyboard.type("9")
+    assert original.input_value() == "49"
+    page.locator('[data-action="save-preferences"]').click()
+    wait(page, PREFERENCES_READY)
+    assert editor.service.preferences_get()["execution"]["dnp_block_loci"] == 49
+
+
 @pytest.mark.parametrize("valid", [True, False], ids=["saved", "rejected"])
 def test_profile_reply_leaves_later_dialog_open(editor, valid):
     page = editor.page

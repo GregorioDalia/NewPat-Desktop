@@ -2100,9 +2100,10 @@ function keepPreferenceInput(html){
  }else{
   next.replaceWith(active);
   active.focus({preventScroll:true});
-  active.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
  }
  for(const node of old)node.remove();
+ // Some webviews retain focus across moveBefore but lose the text selection.
+ active.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
  return true;
 }
 // A reference check or a language change may finish between keystrokes.
