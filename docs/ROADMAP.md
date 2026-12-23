@@ -36,6 +36,7 @@ For Contamination, [check imported SNP and DNP counts](INPUT_VALIDATION.md#file-
 
 | Topic | What remains to decide |
 | --- | --- |
+| Postnatal CPI at a threshold | Agree on the interpretation when the exact product is on a threshold but the recorded sum of logarithms is just above or below it. A rounded display value alone cannot establish equality. Keep genuinely distinct values on their respective sides of the limit. [Boundary review](https://github.com/GregorioDalia/NewPat-Desktop/issues/111) |
 | DNP population frequencies | Verify the flagged REF and ALT sums before distribution, especially sums above one. Keep original frequencies and review the signed deviations separately from the Other read filter. |
 | Representative data | When the synthetic family datasets are ready, agree on expected results and acceptance criteria per condition. Include known mixtures, related and unrelated comparisons, low fetal fractions, controls and contamination. Record the observed coverage in the [validation worksheet](VALIDATION.md). |
 
@@ -49,6 +50,7 @@ Before starting the full installer build, record the decisions and evidence for 
 
 | Item | Evidence to retain |
 | --- | --- |
+| Postnatal CPI interpretation | Record the agreed equality rule and compare the desktop and PDF at both limits, including custom limits and archived results. |
 | Panel and frequency review | Confirm the original DNP files or record the replacements. If an input changes, update the catalog hashes, recheck all three cutoffs in both assemblies and reconcile the [English](GUI.md#choose-bundled-panels) and [Italian](QUICKSTART_IT.md#scegliere-i-pannelli-predefiniti) counts. |
 | Scientific comparisons | Agree on the expected results and acceptance criteria for each [representative condition](VALIDATION.md#reproducible-comparisons-for-family-wgs-cases). Record results only after the actual run. |
 | Application identity | Confirm the icon and the numeric version in both the client and package metadata. Match the versioned release notes and distribution inventory to the chosen source. Keep stable download links on the published release. |

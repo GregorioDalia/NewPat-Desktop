@@ -39,4 +39,6 @@ When checking fetal sex, compare the [native output and desktop assessment](../t
 
 ## Qualification still open
 
+The postnatal CPI summary and PDF compare the recorded log₁₀(CPI) with the saved limits. A mathematical equality can yield a logged value just above or below a limit. The interpretation of that case is [under review](https://github.com/GregorioDalia/NewPat-Desktop/issues/111).
+
 Before selecting the build for testing, complete the [candidate checklist](ROADMAP.md#select-the-build-for-testing). The [acceptance record](INSTALLER_ACCEPTANCE.md#candidate-observations) separates 15 desktop scenarios and seven mandatory upgrade routes from the six module reviews. The final installer tests, performance comparisons on target machines and validation on representative data remain open.
