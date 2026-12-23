@@ -147,6 +147,22 @@ def launch(arguments: list[str], app: Path) -> int:
         return _launch(arguments, app, refresh_mount=True)
 
 
+def _field_callers(arguments: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Translate the paired kit's private request without inheriting shell flags."""
+    if arguments[:1] != ["--field-callers"]:
+        return arguments, {}
+    match arguments[1:]:
+        case [("ordinary" | "overlap") as mode, "--data-dir", _, "--runs-dir", _,
+              "--execution-mode", "auto", "workflow", "analyze", "--caller", "both",
+              "--reference", _, "--dnp-panel", _, "--snp-panel", _, "--run-name", _,
+              "--sample", _, _, *more] if len(more) % 3 == 0 and all(arg == "--sample" for arg in more[::3]):
+            flags = {"NEWPAT_CALLER_BENCHMARK": "1"}
+            if mode == "overlap":
+                flags["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
+            return arguments[2:], flags
+    raise ValueError("Richiesta di confronto dei caller non valida.")
+
+
 def _launch(arguments: list[str], app: Path, *, refresh_mount: bool) -> int:
     if sys.platform != "darwin" or os.geteuid() == 0:
         raise ValueError("Avviare NewPat su macOS con il proprio utente, senza sudo.")
@@ -154,6 +170,7 @@ def _launch(arguments: list[str], app: Path, *, refresh_mount: bool) -> int:
         raise ValueError("NewPat richiede macOS 14 o successivo.")
     if not refresh_mount:
         validate_host_installation(app)
+    arguments, client_flags = _field_callers(arguments)
     resources = app.parent
     env = environment(app, resources, dict(os.environ))
     python = resources / "python/bin/python3.12"
@@ -199,7 +216,7 @@ def _launch(arguments: list[str], app: Path, *, refresh_mount: bool) -> int:
         env["NEWPAT_RUNTIME_IMAGE"] = identifier
         return run_foreground([str(python), "-I", "-B", "-c", CLI_CODE,
                                str(app / "src"), *(arguments or ["gui"])],
-                              env=env, cwd=workspace / "data")
+                              env={**env, **client_flags}, cwd=workspace / "data")
 
 
 def main(arguments: list[str] | None = None) -> int:

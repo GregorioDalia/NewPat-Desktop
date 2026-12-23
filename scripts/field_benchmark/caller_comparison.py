@@ -49,15 +49,20 @@ def input_files(samples, reference, dnp, snp):
 
 def time_job(install, session, name, experimental, samples, reference, dnp, snp):
     # Extended diagnostics suppress concurrent callers. Both arms use the ordinary CLI instrumentation.
-    command = [*install.cli, "--data-dir", str(session / "data"), "--runs-dir", str(session / "runs"),
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NEWPAT_", "NIPAT_", "PYTHON"))}
+    cli = list(install.cli)
+    if install.backend == "lima":
+        # NewPat.command clears all inherited NEWPAT_* variables.
+        cli.extend(["--field-callers", "overlap" if experimental else "ordinary"])
+    else:
+        env["NEWPAT_CALLER_BENCHMARK"] = "1"
+        if experimental:
+            env["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
+    command = [*cli, "--data-dir", str(session / "data"), "--runs-dir", str(session / "runs"),
                "--execution-mode", "auto", "workflow", "analyze", "--caller", "both", "--reference", str(reference),
                "--dnp-panel", str(dnp), "--snp-panel", str(snp), "--run-name", name]
     for alias, path in samples.items():
         command.extend(["--sample", alias, str(path)])
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NEWPAT_", "NIPAT_", "PYTHON"))}
-    env["NEWPAT_CALLER_BENCHMARK"] = "1"
-    if experimental:
-        env["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     with (session / (name + ".log")).open("xb") as log:
         started = time.perf_counter()
@@ -247,7 +252,8 @@ def run(options, app, output):
               "os_release": platform.release(), "architecture": platform.machine(), "trials": [],
               "cache": "First access is timed before the kit hashes the inputs. Prior OS/VM cache state is unverified. "
                        "Timed pairs follow both initial runs and a full input read.",
-              "timing_scope": "One installed CLI job through exit. Runtime preparation, kit checks and PDF export are outside the timer."}
+              "timing_scope": "One installed CLI invocation through exit, including any per-launch runtime checks. "
+                              "Initial installation and runtime checks, kit validation and PDF export are outside the timer."}
     bench.save(session, report)
     try:
         sys.path[:0] = [str(app / "src"), str(app / "scripts/acceptance")]

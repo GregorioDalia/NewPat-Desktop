@@ -49,6 +49,72 @@ class MacLauncherSignalTests(unittest.TestCase):
             with patch.object(launcher.sys, "platform", "darwin"), patch.object(launcher.os, "geteuid", return_value=501), patch.object(launcher.platform, "mac_ver", return_value=("14.7", (), "")), patch.object(launcher.platform, "machine", return_value="arm64"), patch.object(launcher.Path, "home", return_value=user), patch.object(launcher, "load_manifest", return_value={"architecture": "arm64"}), patch.object(launcher, "mount_repair_required", return_value=True), patch.object(launcher, "installation_session", side_effect=session):
                 yield app, lock, leases
 
+    def test_field_callers_reach_only_the_installed_cli(self):
+        with patch.object(sys, "path", [str(PROJECT / "scripts/field_benchmark"), *sys.path]):
+            import caller_comparison as compare
+
+        for overlap in (False, True):
+            with self.subTest(overlap=overlap), self.relocated_launch() as (app, _, leases):
+                cli = app.parent / "NewPat.command"
+                install = compare.bench.Installation(app, [cli], "lima", "", "", [], "")
+                samples = {"A": "one file.bam"}
+                if overlap:
+                    samples["B"] = "two.bam"
+                with patch.object(subprocess, "Popen") as spawn:
+                    spawn.return_value.wait.return_value = 0
+                    compare.time_job(install, app, "paired", overlap, samples, "ref.fa", "dnp.tsv", "snp.tsv")
+                command, = spawn.call_args.args
+                self.assertEqual(command[0], cli)
+                inherited = dict(spawn.call_args.kwargs["env"], NEWPAT_EXPERIMENTAL_INDEX_REUSE="1",
+                                 NEWPAT_EXPERIMENTAL_CALLER_OVERLAP="1")
+                # The overlap case also exercises the launcher's stale-mount retry.
+                returns = [os.EX_TEMPFAIL, 0, 0] if overlap else [0, 0]
+                with (patch.dict(os.environ, inherited, clear=True),
+                      patch.object(launcher, "mount_repair_required", return_value=False),
+                      patch.object(launcher, "run_foreground", side_effect=returns) as run):
+                    self.assertEqual(launcher.launch(command[1:], app), 0)
+                self.assertEqual(leases, [False, True] if overlap else [False])
+                *preparations, client = run.call_args_list
+                self.assertEqual(len(preparations), len(leases))
+                self.assertIn(launcher.CLI_CODE, client.args[0])
+                self.assertEqual(client.args[0][6:], [
+                    "--data-dir", str(app / "data"), "--runs-dir", str(app / "runs"),
+                    "--execution-mode", "auto", "workflow", "analyze", "--caller", "both",
+                    "--reference", "ref.fa", "--dnp-panel", "dnp.tsv", "--snp-panel", "snp.tsv",
+                    "--run-name", "paired", "--sample", "A", "one file.bam"]
+                    + (["--sample", "B", "two.bam"] if overlap else []))
+                for prepare in preparations:
+                    self.assertIn(launcher.RUNTIME_CODE, prepare.args[0])
+                    for flag in ("NEWPAT_CALLER_BENCHMARK", "NEWPAT_EXPERIMENTAL_CALLER_OVERLAP",
+                                 "NEWPAT_EXPERIMENTAL_INDEX_REUSE"):
+                        self.assertNotIn(flag, prepare.kwargs["env"])
+                env = client.kwargs["env"]
+                self.assertEqual(env.get("NEWPAT_CALLER_BENCHMARK"), "1")
+                self.assertEqual(env.get("NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"), "1" if overlap else None)
+                self.assertNotIn("NEWPAT_EXPERIMENTAL_INDEX_REUSE", env)
+
+    def test_field_callers_ignore_ambient_flags_and_reject_other_commands(self):
+        flags = {"NEWPAT_CALLER_BENCHMARK": "1", "NEWPAT_EXPERIMENTAL_CALLER_OVERLAP": "1"}
+        analysis = ["--data-dir", "data", "--runs-dir", "runs", "--execution-mode", "auto",
+                    "workflow", "analyze", "--caller", "both"]
+        inputs = ["--reference", "ref.fa", "--dnp-panel", "dnp.tsv", "--snp-panel", "snp.tsv",
+                  "--run-name", "paired", "--sample", "A", "a.bam"]
+        with (self.relocated_launch() as (app, _, _), patch.dict(os.environ, flags),
+              patch.object(launcher, "gui_startup"),
+              patch.object(launcher, "run_foreground", return_value=0) as run):
+            for args in (["gui"], ["--runtime", "prepare"], analysis + inputs):
+                self.assertEqual(launcher.launch(args, app), 0)
+            for call in run.call_args_list:
+                self.assertTrue(flags.keys().isdisjoint(call.kwargs["env"]))
+            run.reset_mock()
+            for args in (["overlap", "gui"], ["ordinary", "--runtime", "prepare"],
+                         ["unknown", *analysis, *inputs], ["ordinary", *analysis[:-1], "snp", *inputs],
+                         ["overlap", *analysis, *inputs, "--caller", "dnp"],
+                         ["overlap", *analysis, *inputs, "--sample", "B"]):
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    launcher.launch(["--field-callers", *args], app)
+            self.assertEqual(run.call_count, 0)
+
     def test_relocation_holds_exclusive_lease_then_downgrades_before_cli(self):
         import fcntl
         with self.relocated_launch() as (app, lock, leases):

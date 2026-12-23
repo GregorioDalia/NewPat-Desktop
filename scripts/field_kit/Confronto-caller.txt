@@ -18,7 +18,8 @@ Terminale Mac
 Il kit misura il primo accesso, riscalda l'altra modalità e ripete tre
 coppie alternando l'ordine. Con --first overlap puoi invertire il primo
 accesso in una nuova sessione. Lo stato iniziale della cache dipende dal
-sistema. La preparazione della VM è fuori dal tempo del job.
+sistema. Il tempo del job include l'avvio del comando fino alla sua
+uscita, compresi i controlli che il programma ripete a ogni avvio.
 
 Il report.json di questa sessione riporta i tempi del job, la sovrapposizione
 misurata e le verifiche di uguaglianza delle tabelle e dei parametri. Un
@@ -44,8 +45,10 @@ anche quante prove forniscono solo un limite inferiore (lower_bounds).
 Lo stato di ciascuna misura è complete se il dato è completo in tutte
 le prove, unavailable se manca sempre e partial negli altri casi.
 
-Il campo preparation_seconds misura a parte i controlli dell'installazione
-e la preparazione del runtime. Per ogni prova puoi confrontare le risorse
+Il campo preparation_seconds misura a parte i controlli iniziali
+dell'installazione e la prima preparazione del runtime. Su Mac il tempo
+del singolo job include anche il controllo di Lima ripetuto a ogni
+avvio. Per ogni prova puoi confrontare le risorse
 dell'host con quelle suggerite, configurate e rilevate nella VM. Il campo
 admission_seconds indica il tempo speso per valutare l'esecuzione
 simultanea. cgroup_peak_mib riporta il picco di memoria dell'intero gruppo
