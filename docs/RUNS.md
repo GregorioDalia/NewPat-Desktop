@@ -64,6 +64,12 @@ In DNPcall, `parallel.budget.index_thread_limit` gives the allocation for privat
 
 When SNPcall builds a BAI during acquisition, `work/snp-acquisition.json` reports `alignment_index.extra_threads`. For an early R allocation, `parallel.budget.index_thread_limit` gives the total allowance. When the index is built during a coverage check, look for `index_extra_threads` in `parallel/snp/sample-estimates.json` or in `snp_probes` in `parallel/caller-admission/decision.json`. These counts describe the requested decoders. Reused indexes have no new decoder request.
 
+### Session index records
+
+With [experimental desktop reuse](RESOURCES.md#experimental-bai-reuse-in-the-desktop), an `alignment_index` action of `restored` indicates a verified BAI from an earlier experiment in this session. The action `generated` indicates a new build, and `reused` indicates a private index already available within the current experiment. For an index prepared during an SNP coverage check, look for `index_action` in the estimate.
+
+NewPat transfers selected index entries through a temporary folder named `.newpat-index-transfer-*` in the run's top-level `work/` directory. Indexes can reveal coverage information. The results ZIP excludes this folder. NewPat removes it after completion, cancellation or a handled failure. A forced shutdown or a cleanup error can leave files behind. Once the run has stopped and NewPat is closed, remove any leftover transfer folder before copying the run.
+
 ### Fetal sex records
 
 For the [two maternal examples](../tests/fixtures/fetal_sex/README.md), the native column contains F or M. In a new 1.0 analysis the desktop and report both say **Not assessable** at the default settings because the autosomal and X counts fall below their minima.

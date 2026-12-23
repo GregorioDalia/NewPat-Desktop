@@ -893,42 +893,42 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              113,
-              131
+              118,
+              136
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "dd0ae2ba74f5954a3aa14b16f7cc3cb3e64d694b6d7c5de9fe6988bcf26a47fa"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              278,
-              308
+              290,
+              322
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "dd0ae2ba74f5954a3aa14b16f7cc3cb3e64d694b6d7c5de9fe6988bcf26a47fa"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              159,
-              170
+              161,
+              173
             ],
-            "sha256": "d21b1583044ddbe925a19f02d72787037c6831d2f16bd4f04fb6c37ca39a1e05"
+            "sha256": "9a4143c20231c534efceceff1e0de7e791e6aaf0206a85540a2f68be14c3a26f"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              223,
-              241
+              226,
+              244
             ],
-            "sha256": "d21b1583044ddbe925a19f02d72787037c6831d2f16bd4f04fb6c37ca39a1e05"
+            "sha256": "9a4143c20231c534efceceff1e0de7e791e6aaf0206a85540a2f68be14c3a26f"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              434,
-              442
+              440,
+              448
             ],
-            "sha256": "d21b1583044ddbe925a19f02d72787037c6831d2f16bd4f04fb6c37ca39a1e05"
+            "sha256": "9a4143c20231c534efceceff1e0de7e791e6aaf0206a85540a2f68be14c3a26f"
           },
           {
             "path": "src/newpat/desktop/admission.py",

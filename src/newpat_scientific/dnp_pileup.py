@@ -682,7 +682,10 @@ def _scan_inputs(bams, samples, bed, staging, samtools, cancellation, document):
 def _stage_target_bam(bam, bed, target, samtools, cancellation, document, record, *, reference, metadata=None, index=None):
     command = target_scan_command(samtools, bam, bed, target, reference, index=index)
     try:
-        _tracked_execute(command, subprocess.DEVNULL, cancellation, document, record, metadata=metadata)
+        with existing_alignment_index(bam) as private:
+            if index is not None and (private is None or str(private) != index["path"]):
+                raise ValidationError(f"{bam.name}: indice privato non più valido.")
+            _tracked_execute(command, subprocess.DEVNULL, cancellation, document, record, metadata=metadata)
         size = target.stat().st_size
         index_bytes = Path(str(target) + ".csi").stat().st_size
     except (PileupError, OSError) as exc:

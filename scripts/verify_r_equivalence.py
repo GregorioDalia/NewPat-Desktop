@@ -55,7 +55,7 @@ SCRIPTS = dict(zip(("dnp-call", "snp-call"), (
     "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
 )))
 SUPPORTING_SOURCES = tuple(f"src/newpat_scientific/{name}" for name in (
-    "dnp_blocks.R", "dnp_pileup.py", "scratch.py", "progress.py", "progress.R", "parallel.R", "parallel.py", "plots.R",
+    "dnp_blocks.R", "dnp_pileup.py", "scratch.py", "index_reuse.py", "progress.py", "progress.R", "parallel.R", "parallel.py", "plots.R",
     "settings.py", "settings.R", "settings_data.json",
 ))
 PARALLEL_CASES = {"dnp-blocks-1", "dnp-multi-blocks-2", "dnp-multi-blocks-3", "dnp-multi-blocks-6",

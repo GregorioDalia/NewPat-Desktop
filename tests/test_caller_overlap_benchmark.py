@@ -169,6 +169,26 @@ def test_shared_index_oracle_accepts_both_creation_orders_and_rejects_duplicate_
         benchmark.check_shared_indexes(records, tmp_path)
 
 
+def test_shared_index_oracle_requires_a_single_verified_restore_per_input(tmp_path):
+    a = tmp_path / "sample_0001.bam"
+    b = tmp_path / "sample_0002.bam"
+    hit = {"action": "restored", "cache": "hit"}
+    records = {
+        a: [("admission/snp_a", dict(hit, path="a.bai")), ("dnp", dict(action="reused", path="a.bai")),
+            ("snp_a", dict(action="reused", path="a.bai"))],
+        b: [("dnp", dict(hit, path="b.bai")), ("snp_b", dict(action="reused", path="b.bai"))],
+    }
+    benchmark.check_shared_indexes(records, tmp_path)
+    for replacement in [{"action": "restored"}, {"action": "restored", "cache": "miss"}]:
+        invalid = [("dnp", dict(replacement, path="b.bai")), records[b][1]]
+        with pytest.raises(ValueError, match="expected one shared index"):
+            benchmark.check_shared_indexes({**records, b: invalid}, tmp_path)
+    for duplicate in [hit, {"action": "generated"}]:
+        invalid = [records[a][0], ("dnp", dict(duplicate, path="a.bai")), records[a][2]]
+        with pytest.raises(ValueError, match="expected one shared index"):
+            benchmark.check_shared_indexes({**records, a: invalid}, tmp_path)
+
+
 def test_integrated_evidence_rejects_silent_serialization_and_oversubscription(tmp_path):
     run = tmp_path / "combined"
     run.mkdir()

@@ -53,7 +53,7 @@ FETAL_SEX_SOURCE = "scientific/vendor/NEWPAT/Fetal_sex/Fetal_sex.R"
 CPIN_SOURCE = "scientific/vendor/NEWPAT/CPI_postnatal/Postnatal_CPI.R"
 ANALYSIS_HELPERS = ("__init__.py", "errors.py", "settings.py", "settings.R", "settings_data.json", "parallel.R", "plots.R")
 CALLER_SUPPORTING_SOURCES = tuple("src/nipat_scientific/" + name for name in (
-    "dnp_blocks.R", "dnp_pileup.py", "scratch.py", "progress.py", "progress.R", "parallel.R", "parallel.py",
+    "dnp_blocks.R", "dnp_pileup.py", "scratch.py", "index_reuse.py", "progress.py", "progress.R", "parallel.R", "parallel.py",
     "plots.R", "settings.py", "settings.R", "settings_data.json",
 ))
 REVISED_R_SOURCE_SCOPE = "reviewed-operative-changes-with-tested-r-equivalence-v1"

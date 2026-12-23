@@ -13,7 +13,9 @@ import threading
 import time
 import uuid
 
+from newpat.environment import setting
 from newpat.errors import DesktopMessageError, RuntimeInterruptedError, ValidationError, run_error_record
+from newpat.experiments.index_session import IndexSession
 from newpat.experiments.options import MIN_MEMORY_MIB
 from newpat.experiments.progress import ProgressSnapshot
 from newpat.experiments.recovery import cleanup_confirmed, cleanup_targets, reconcile_run
@@ -162,6 +164,7 @@ class GuiRunner(CoordinatedComposeRunner):
     def __init__(self, prepared: PreparedAnalysis, job: Job):
         self.job = job
         super().__init__(prepared.layout, options=prepared.execution,
+                         index_session=job._manager._index_session if job._manager is not None else None,
                          progress_callback=job.progressed, run_finished_callback=job.outcome,
                          queued_siblings=job.queued_siblings,
                          after_admission=self._admitted,
@@ -275,7 +278,7 @@ class GuiRunner(CoordinatedComposeRunner):
                 self._cancel_point()
             self.job.status = "finalizing"
         # Input rechecks and receipt creation can involve slow storage.
-        super()._finalize_status(record, status)
+        return super()._finalize_status(record, status)
 
     @contextmanager
     def record_run(self, run_dir, *, parameters, **kwargs):
@@ -322,6 +325,7 @@ class GuiRunner(CoordinatedComposeRunner):
 class JobManager:
     def __init__(self, *, runner_factory=GuiRunner, workflows_factory=Workflows,
                  reconcile=reconcile_run):
+        self._index_session = IndexSession() if setting("EXPERIMENTAL_INDEX_REUSE") == "1" else None
         self._runner_factory = runner_factory
         self._workflows_factory = workflows_factory
         self._reconcile = reconcile
@@ -352,6 +356,8 @@ class JobManager:
         """Reject in-flight submissions once the native host is gone."""
         with self._lock:
             self._closed = True
+            if self._index_session is not None and len(self._finished) == len(self._jobs):
+                self._index_session.close()
 
     def close_if_idle(self) -> tuple[str, ...]:
         """Seal this session against submissions or return the jobs preventing closure."""
@@ -360,7 +366,7 @@ class JobManager:
             if not active:
                 # The native window can close while an RPC is still verifying
                 # files. Commit the decision under the same lock as submission.
-                self._closed = True
+                self.stop_accepting()
             return active
 
     def cancel_for_close(self) -> bool:
@@ -483,6 +489,8 @@ class JobManager:
         job.done.set()
         if len(self._finished) == len(self._jobs):
             self._stopping = False
+            if self._closed and self._index_session is not None:
+                self._index_session.close()
             # Maintenance can resize or replace the VM between bursts.
             self._preparation_slots = 1
 

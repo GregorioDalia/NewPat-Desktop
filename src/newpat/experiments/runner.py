@@ -22,8 +22,10 @@ from newpat.experiments.diagnostics import (
     diagnose, inspect_container, observe_lima_failure, sampled_oom_kills, settle_oom_observation,
 )
 from newpat.experiments.engine_contract import (
-    BUNDLED_WORKFLOW_INTERFACES, CALLER_OVERLAP_INTERFACE, PLAN_WORKFLOWS, validate_engine_description,
+    BUNDLED_WORKFLOW_INTERFACES, CALLER_OVERLAP_INTERFACE, INDEX_REUSE_INTERFACE, PLAN_WORKFLOWS,
+    validate_engine_description,
 )
+from newpat.experiments.index_session import IndexSession
 from newpat.experiments.mounts import InputMounts
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.performance import ContainerPerformanceObserver
@@ -62,10 +64,13 @@ class DockerComposeRunner:
         self, layout: ProjectLayout, dry_run: bool = False, *,
         transport: DockerTransport | None = None,
         options: ExecutionOptions | None = None,
+        index_session: IndexSession | None = None,
         progress_callback: Callable[[ProgressSnapshot], None] | None = None,
         run_finished_callback: Callable[[RunOutcome], None] | None = None,
     ) -> None:
         self.layout = layout
+        self._index_session = index_session
+        self._index_transfer = None
         self._progress_callback = progress_callback
         self._run_finished_callback = run_finished_callback
         self._write_lock = threading.RLock()
@@ -166,8 +171,8 @@ class DockerComposeRunner:
             if record is not None:
                 self._log_failure(record, exc)
 
-    def _finalize_status(self, record: RunRecord, status: str) -> None:
-        """Set the terminal status before saving run metadata and its report."""
+    def _finalize_status(self, record: RunRecord, status: str) -> bool | None:
+        """Set terminal status. Return True only for a verified, receipted success."""
         record.data["status"] = status
         if status == "planned":
             return
@@ -181,6 +186,7 @@ class DockerComposeRunner:
             from newpat.experiments.result_receipts import receipt_database, record_receipt
             record.data["result_receipt"] = 1
             record_receipt(receipt_database(self.layout.data_dir), record.run_dir, record.data)
+            return status == "succeeded"
         except (OSError, ValueError, sqlite3.Error) as exc:
             self._final_message(record, f"Ricevuta di integrità non disponibile ({exc}). "
                                 "Il referto richiede una nuova verifica.\n")
@@ -239,6 +245,12 @@ class DockerComposeRunner:
             command.extend(["-f", self._transport.host_path(self._input_mounts_file)])
         return command
 
+    def _index_cleanup_warning(self, error):
+        message = ("Could not delete the temporary index transfer directory"
+                   if self._scheduling_language == "en" else
+                   "Impossibile rimuovere la cartella temporanea di trasferimento degli indici")
+        self._final_message(self._record, f"{message} ({error}).\n")
+
     def _write_engine_compose(self, image: str) -> None:
         """Create an independent service; Compose overrides retain legacy mounts."""
         if self._record is None:
@@ -276,6 +288,8 @@ class DockerComposeRunner:
             "VROOM_THREADS": "1",
         })
         if not self.dry_run:
+            if self._index_transfer is not None:
+                service["environment"].update(self._index_transfer.environment)
             from newpat.resources import fixed_execution_budget
             budget = self._record.data.get("resource_budget")
             if budget is None:
@@ -610,6 +624,7 @@ class DockerComposeRunner:
             raise ValidationError(f"Workflow incorporato non supportato: {bundled_workflow}")
         # A published "preparing" run must already be protected from stale
         # run recovery, even when acquiring the runtime lock was slow.
+        verified = False
         lifetime = ExitStack()
         self.admission_warning = False
         self.last_run_dir = None
@@ -676,11 +691,15 @@ class DockerComposeRunner:
                             record.data["engine_verification"] = "not_run_dry_run"
                             image = f"${{NEWPAT_RUNTIME_IMAGE:-newpat-scientific-runtime:{__version__}}}"
                         else:
-                            self._describe_bundled_engine()
+                            engine = self._describe_bundled_engine()
                             record.data["engine_verification"] = "verified"
                             image = self._image_id
                             if not isinstance(image, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", image) is None:
                                 raise RuntimeExecutionError("Identità immutabile dell'immagine non valida.")
+                            if (self._index_session is not None
+                                    and engine.get("experimental_index_reuse") == INDEX_REUSE_INTERFACE):
+                                self._index_transfer = self._index_session.prepare(
+                                    self.layout, record, image, logs, self._index_cleanup_warning)
                         self._write_engine_compose(image)
                     record.data["status"] = "planned" if self.dry_run else "running"
                     if bundled_workflow and not self.dry_run:
@@ -688,7 +707,7 @@ class DockerComposeRunner:
                     record.save()
                     yield record
                     self._verify_inputs("after_execution")
-                    self._finalize_status(record, "planned" if self.dry_run else "succeeded")
+                    verified = self._finalize_status(record, "planned" if self.dry_run else "succeeded")
                 except BaseException as exc:
                     execution_error = exc
                     with _finish_cleanup():
@@ -716,6 +735,8 @@ class DockerComposeRunner:
                             # Preserve interrupt semantics; the callback also carries the storage error.
                         else:
                             finalized = True
+                            if self._index_transfer is not None and verified:
+                                self._index_transfer.capture()
                             self._write_run_report(record)
         finally:
             try:
@@ -728,6 +749,7 @@ class DockerComposeRunner:
                         self._release_resources(lifetime)
             finally:
                 self._record = None
+                self._index_transfer = None
                 self._image_id = None
                 self._input_mounts_file = None
                 self._engine_compose_file = None
@@ -867,6 +889,8 @@ class DockerComposeRunner:
             assert process.stdout is not None
             with process.stdout:
                 for line in process.stdout:
+                    if self._index_transfer is not None and self._index_transfer.observe(line):
+                        continue
                     self._write(line)
                     if progress_directory is not None and line.startswith("NewPat cgroup oom_kill "):
                         event = re.fullmatch(rf"NewPat cgroup oom_kill {oom_token} ([0-9]{{1,30}}) ([0-9]{{1,30}})",

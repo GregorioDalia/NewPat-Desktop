@@ -115,7 +115,7 @@ For double-nucleotide polymorphism (DNP) calling, supply one or more BAM or CRAM
 | --- | --- |
 | Reference FASTA | Pass the sequence file to `--reference` with a matching `.fai` alongside it. BGZF also requires a `.gzi`. The [desktop reference catalog](GUI.md#choose-a-reference-genome) can import gzip or ZIP and prepare private BGZF indexes if missing or mismatched. |
 | CRAM | Select the local FASTA used for encoding. NewPat supplies it to samtools for every decoding step, including target selection. Both callers verify available `@SQ M5` tags against local sequence digests before acquisition. |
-| Alignment indexes | The first caller builds a private index once per alignment for reuse within the experiment. Adjacent indexes remain optional and unchanged. NewPat uses BAI or CSI for BAM and CRAI for CRAM. [IGV](GUI.md#inspect-alignments-in-igv) builds a separate CRAI for a coordinate-sorted CRAM. |
+| Alignment indexes | By default, callers share a private index only within the experiment. Desktop builds run from source can test [experimental BAI reuse across experiments](RESOURCES.md#experimental-bai-reuse-in-the-desktop). Adjacent indexes remain optional and unchanged. NewPat uses BAI or CSI for BAM and CRAI for CRAM. [IGV](GUI.md#inspect-alignments-in-igv) builds a separate CRAI for a coordinate-sorted CRAM. |
 
 The reference dictionary is generated once per reference version in an experiment. DNPcall produces one seven-column pileup per sample. It can use the private index to retrieve just the reads overlapping the panel, including in serial mode. If the temporary selection would be too large, NewPat scans the original alignment. With one input, chromosome workers can also index the selected reads temporarily.
 

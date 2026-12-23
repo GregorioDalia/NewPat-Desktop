@@ -30,6 +30,7 @@ BUNDLED_WORKFLOW_LABELS = {
     "workflow-plan-with-snp": "Workflow automatico con SNPcall",
 }
 PLAN_EXECUTION_INTERFACE = "workflow-plan-execution-v2"
+INDEX_REUSE_INTERFACE = "session-bai-v1"
 CALLER_OVERLAP_INTERFACE = "fixed-grant-caller-overlap-v1"
 PLAN_WORKFLOWS = {
     "workflow-plan-all": tuple(BUNDLED_WORKFLOW_INTERFACES),
@@ -49,6 +50,7 @@ _PREPARATION_FILES = frozenset({
     "snp_summary.py", "snp_parallel.py", "reference_index.py", "cpi_staging.py",
 })
 _OPTIONAL_FILES = (
+    ("experimental_index_reuse", INDEX_REUSE_INTERFACE, "index_reuse.py"),
     ("manual_locus_review", "table-step-v1", "locus_review.py"),
     ("desktop_scheduling", "step-budget-v1", "desktop_scheduling.py"),
     ("experimental_caller_overlap", CALLER_OVERLAP_INTERFACE, "caller_budget.py"),

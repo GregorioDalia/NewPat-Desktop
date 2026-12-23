@@ -138,6 +138,8 @@ def check_bundled_run(run_dir: Path, layout: ProjectLayout, *, workflow: str = "
         required.add("lib/newpat_scientific/locus_review.py")
     if engine.get("desktop_scheduling") == "step-budget-v1":
         required.add("lib/newpat_scientific/desktop_scheduling.py")
+    if engine.get("experimental_index_reuse") == "session-bai-v1":
+        required.add("lib/newpat_scientific/index_reuse.py")
     if engine.get("experimental_caller_overlap") == "fixed-grant-caller-overlap-v1":
         required.add("lib/newpat_scientific/caller_budget.py")
     if set(hashes) != required or any(not re.fullmatch(r"[0-9a-f]{64}", digest) for digest in hashes.values()):

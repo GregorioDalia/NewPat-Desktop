@@ -198,14 +198,16 @@ def schedule(folder, target, strategy, cpus, memory, source=ROOT):
 
 
 def check_shared_indexes(records, inputs):
-    """Verify one actual build per input, including indexes prepared during admission."""
+    """Verify one private build or authenticated restore per input, including admission."""
     for i, sample in enumerate(IDS, 1):
         source = inputs / f"sample_{i:04d}.bam"
         indexes = records.get(source, [])
         snp = "snp_" + sample
         steps = sorted(step for step, _ in indexes)
+        actions = ["generated" if index["action"] == "restored" and index.get("cache") == "hit"
+                   else index["action"] for _, index in indexes]
         if (steps not in (["dnp", snp], ["admission/" + snp, "dnp", snp])
-                or sorted(index["action"] for _, index in indexes) != ["generated"] + ["reused"] * (len(steps) - 1)
+                or sorted(actions) != ["generated"] + ["reused"] * (len(steps) - 1)
                 or len({index["path"] for _, index in indexes}) != 1):
             raise ValueError(f"{sample}: expected one shared index for DNP and SNP")
 

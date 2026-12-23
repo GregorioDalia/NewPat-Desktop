@@ -339,6 +339,7 @@ src/newpat/experiments/__init__.py
 src/newpat/experiments/analysis_plan.py
 src/newpat/experiments/diagnostics.py
 src/newpat/experiments/engine_contract.py
+src/newpat/experiments/index_session.py
 src/newpat/experiments/mounts.py
 src/newpat/experiments/options.py
 src/newpat/experiments/performance.py
@@ -401,6 +402,7 @@ src/newpat_scientific/errors.py
 src/newpat_scientific/executor.py
 src/newpat_scientific/fetal_sex.py
 src/newpat_scientific/files.py
+src/newpat_scientific/index_reuse.py
 src/newpat_scientific/locus_review.py
 src/newpat_scientific/outputs.py
 src/newpat_scientific/chromosomes.py
