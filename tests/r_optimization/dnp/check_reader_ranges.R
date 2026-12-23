@@ -118,14 +118,16 @@ checks <- checks + 1L
 cat("DNP byte-range reader:", checks,
     "strict checks passed (order, repeats, gaps, EOL, large rows and NUL warnings/errors).\n")
 
-# Compare the joint-pileup decoder and its fallback with the standard reader.
+# Compare the tab decoder and its fallback with the standard reader.
 # Count scanner calls to ensure ordinary pileups actually exercise the shortcut.
-check_arm_decoder <- function() {
-  flag <- "NEWPAT_DNP_OPTIMIZED_IO"
-  previous <- Sys.getenv(flag, unset = NA_character_)
-  on.exit(if (is.na(previous)) Sys.unsetenv(flag) else Sys.setenv(NEWPAT_DNP_OPTIMIZED_IO = previous))
+check_tab_decoder <- function() {
   api <- new.env(parent = globalenv())
   sys.source(file.path(root, "src/newpat_scientific/dnp_blocks.R"), api)
+  standard_api <- new.env(parent = globalenv())
+  sys.source(file.path(root, "src/newpat_scientific/dnp_blocks.R"), standard_api)
+  # Force the independent base R scanner for the expected value. This also
+  # compares warnings, errors and column projection for unusual input.
+  standard_api$newpat_dnp_parse_tabs <- function(...) NULL
   scans <- 0L
   api$read.csv <- function(...) {
     scans <<- scans + 1L
@@ -139,21 +141,40 @@ check_arm_decoder <- function() {
     index <- newpat_dnp_index(path)
     if (!is.null(classes)) index$classes <- classes
     reader <- function(i, r, c) api$newpat_dnp_read(i, r, c, columns)
-    Sys.unsetenv(flag)
-    standard <- capture(reader, index, rows)
+    standard <- capture(function(i, r, c) standard_api$newpat_dnp_read(i, r, c, columns), index, rows)
     scans <<- 0L
-    Sys.setenv(NEWPAT_DNP_OPTIMIZED_IO = "1")
-    arm <- capture(reader, index, rows)
-    stopifnot(identical(arm, standard), scans == expected_scans)
+    actual <- capture(reader, index, rows)
+    stopifnot(identical(actual, standard), scans == expected_scans)
     count <<- count + 1L
   }
   text <- paste0(
     'chr1\t17\tA\t2\t.,\tI#\t01,02\t0\t*\t*\t*\n',
     'chr2\t21\tC\t1\t.\tI\tNA\t1\t,\t"\tfoo\\bar\n',
     'chr2\t22\tG\t1\t,\tI\t#abc\t1\t.\tI\t001\n')
-  # A real single-BAM pileup keeps the standard scanner, even on this guest.
+  # Short per-sample rows keep the standard scanner.
   single <- "chr1\t17\tA\t2\t.,\tII\t01,02\nchr1\t18\tC\t1\t.\tI\tNA\n"
   compare(single, 1:2, expected_scans = 1L)
+  # The threshold applies to the mean byte length of the requested rows.
+  # Include a short row and exercise noncontiguous/repeated projections.
+  wide <- function(bytes) {
+    prefix <- "chr1\t17\tA\t2\t.,\tI#\t01,"
+    suffix <- "\nchr1\t18\tC\t1\t.\tI\tNA\n"
+    paste0(prefix, strrep("x", bytes - nchar(prefix) - nchar(suffix)), suffix)
+  }
+  boundary <- 2 * 64 * 1024
+  compare(wide(boundary - 1), 1:2, expected_scans = 1L)
+  compare(wide(boundary), 1:2)
+  deep <- wide(boundary + 1024)
+  compare(deep, 1:2, 1:7)
+  compare(deep, c(2L, 1L, 1L), c(7L, 2L, 1L))
+  compare(deep, 1L, 4L)
+  compare(deep, 2L, expected_scans = 1L)
+  for (unusual in c(sub("NA", "foo bar", deep), sub("NA", "fo\u00f2", deep),
+                    gsub("\n", "\r\n", deep), sub("\n$", "", deep),
+                    sub("\tI#\t", "\t\t", deep), sub("\t2\t", "\t01\t", deep),
+                    sub("\t2\t", "\t2147483648\t", deep))) {
+    compare(unusual, 1:2, expected_scans = 1L)
+  }
   last <- c(11:8, 3:1)
   for (columns in list(NULL, last, c(2L, 4L, 8L), 11L)) {
     for (rows in list(1:3, c(3L, 1L, 2L, 2L), c(1L, 3L), 2L, integer())) {
@@ -171,6 +192,6 @@ check_arm_decoder <- function() {
   compare(sub("\t2\t", "\tinvalid\t", text), 1:3, last)
   compare(text, 1:3, c(1L, 2L), expected_scans = 1L,
           classes = c("character", "numeric", rep("character", 9L)))
-  cat("DNP joint-pileup tab decoder:", count, "differential checks passed.\n")
+  cat("DNP pileup tab decoder:", count, "differential checks passed.\n")
 }
-check_arm_decoder()
+check_tab_decoder()

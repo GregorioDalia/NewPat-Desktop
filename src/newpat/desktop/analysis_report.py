@@ -2,36 +2,50 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-import hashlib
-import json
 import math
-from pathlib import PurePosixPath, PureWindowsPath
 
-from newpat.desktop.report_charts import detail_charts, site_label
-from newpat.desktop.results import FIELDS, MISSING, _read_count, _signature, column_description
+from newpat.desktop.report_charts import detail_charts, sample_cpi_curve, site_label
+from newpat.desktop.result_fields import FIELDS, MISSING, column_description, read_count
+from newpat.desktop.result_files import case_digest, public_label
+from newpat.errors import ValidationError
+from newpat_scientific.chromosomes import prefix_alias
+from newpat_scientific.locus_review import exclusion_reasons
 
 
 _PREVIEW_ROWS = 8
 _MAX_CURVE_POINTS = 120
+_MAX_POSTNATAL_ROWS = 20_000
+_MAX_POSTNATAL_BYTES = 16 * 1024 * 1024
+
+
+@dataclass
+class PostnatalSiteBudget:
+    """Keep the complete postnatal tables bounded across one PDF, including batches."""
+    rows: int = 0
+    size: int = 0
+
+    def read(self, store, run_id, descriptor, require_digest):
+        self.size += descriptor["size_bytes"]
+        if self.size <= _MAX_POSTNATAL_BYTES:
+            table = store.report_table(run_id, descriptor, limit=_MAX_POSTNATAL_ROWS - self.rows,
+                                       require_digest=require_digest)
+            self.rows += table["total"]
+            if self.rows <= _MAX_POSTNATAL_ROWS and len(table["rows"]) == table["total"]:
+                return table
+        # A partial site list cannot stand in for all contributions to a trio's CPI.
+        raise ValidationError(_text(store.language,
+            "Il PDF dettagliato può includere fino a 20.000 righe e 16 MiB di tabelle dei siti postnatali "
+            "tra tutti i trii selezionati. Seleziona meno trii oppure esporta il PDF sintetico e consulta "
+            "le tabelle complete dei siti nell’archivio.",
+            "A detailed PDF can include up to 20,000 postnatal site rows and 16 MiB of site tables "
+            "across the selected trios. Select fewer trios or export the summary PDF and consult "
+            "the complete site tables in the archive."))
 
 
 def _text(language, it, en):
     return en if language == "en" else it
-
-
-def _public_label(value):
-    # An imported archive can use a host path as a display name. Only its filename
-    # belongs on a portable report. Preserve names and the GUI's family separator.
-    parts = []
-    for label in str(value).split(" / "):
-        windows = PureWindowsPath(label)
-        if windows.drive or "\\" in label:
-            label = windows.name
-        elif PurePosixPath(label).is_absolute() or label.startswith(("~/", "../", "./")):
-            label = PurePosixPath(label).name
-        parts.append(label)
-    return " / ".join(parts)
 
 
 def _display(value, description, language, *, concise=False, guides=None):
@@ -79,12 +93,35 @@ def _pair(label, value):
     return {"label": label, "value": str(value)}
 
 
+def _public_label(value):
+    public = public_label(value)
+    # Use the portable Latin subset of the bundled fonts. Keep commonly used
+    # Greek and Cyrillic letters, and spell out other glyphs as code points.
+    def printable(c):
+        return c.isprintable() and (ord(c) <= 0x17F or "Α" <= c <= "ω" or "А" <= c <= "я"
+                                    or c in "–—‘’“”…−")
+
+    return "".join(c if printable(c) else f"U+{ord(c):04X} " for c in public).rstrip()
+
+
+def _panel_label(entry, language):
+    """Distinguish redacted, unprintable and abbreviated panel identifiers."""
+    original = entry["cutoff"]
+    label = _public_label(original)
+    # The short PDF truncates the entire selection to 42 characters. Put the
+    # same source row as in the result selector first, before any truncation.
+    if label != original or len(label) > 33:
+        row = _text(language, "riga", "row")
+        return f"[{row} {entry['row_number'] + 1}] {label}".rstrip()
+    return label
+
+
 def _archive_entry(entry, language):
     # The Results view names an entry independently of the report's case selector.
     label = entry.get("label") or entry.get("sample_label") or entry.get("family_id") or _text(language, "Riepilogo", "Overview")
     parts = [_public_label(label)]
-    if cutoff := entry.get("cutoff"):
-        parts.append(_public_label(cutoff))
+    if entry.get("cutoff"):
+        parts.append(_panel_label(entry, language))
     return " · ".join(parts)
 
 
@@ -115,14 +152,29 @@ def _result_basis(case, entry, language):
                  f"The sample table records {observations} in total across the individual sites.") + " " + method
 
     if module == "fetal-sex":
-        return t("I conteggi provengono dallo stesso campione di DNA libero circolante materno. "
-                 "Confronta la media delle letture non materne nei DNP autosomici e del cromosoma X con la media "
-                 "delle letture REF e ALT negli SNP del cromosoma Y. I tre rapporti sono valutati con le soglie registrate.",
-                 "The counts come from the same maternal cell-free DNA sample. The analysis compares mean "
-                 "non-maternal reads at autosomal and X-chromosome DNPs with mean REF and ALT reads at Y-chromosome "
-                 "SNPs. The three ratios are evaluated using the recorded thresholds.")
+        method = t("I conteggi provengono dallo stesso campione di DNA libero circolante materno. "
+                   "I tre rapporti confrontano le letture medie per sito sugli autosomi, su X e su Y. "
+                   "Sugli autosomi e su X si contano le letture non materne, su Y le letture REF e ALT.",
+                   "The counts come from the same maternal cell-free DNA sample. The three ratios compare mean "
+                   "reads per site on autosomes, X and Y. Autosomal and X counts use non-maternal reads and Y counts use REF and ALT reads.")
+        if entry["summary"].get("conclusion"):
+            method += t(" Per la valutazione si verificano i minimi di siti informativi sugli autosomi e su X "
+                        "e di siti inclusi su Y dopo i filtri e le esclusioni manuali.",
+                        " Assessment checks the minimum informative autosomal and X sites and included Y sites "
+                        "after filtering and manual exclusions.")
+            if "fraction_percent" in entry["summary"]["conclusion"]:
+                method += t(" La frazione fetale autosomica è la mediana delle percentuali per sito "
+                            "(200 × letture non materne / (N_REF + N_ALT)). La media delle letture "
+                            "non materne sugli autosomi resta il denominatore dei rapporti A e B.",
+                            " The autosomal fetal fraction is the median of per-site percentages "
+                            "(200 × non-maternal reads / (N_REF + N_ALT)). Mean non-maternal reads "
+                            "per autosomal site remain the denominator of ratios A and B.")
+        elif measures.get("Fetal_sex") in {"F", "M", "Undetermined"}:
+            method += t(" Per DNP autosomici, DNP X e SNP Y si applicano le soglie registrate.",
+                        " Recorded thresholds apply to autosomal DNPs, X DNPs and Y SNPs.")
+        return method
     if module == "contamination":
-        count = _read_count(measures.get("informative_sites"))
+        count = read_count(measures.get("informative_sites"))
         if count is None:
             return t("La tabella del campione non riporta un conteggio utilizzabile dei siti informativi per la stima.",
                      "The sample table has no usable count of informative sites for the estimate.")
@@ -139,11 +191,11 @@ def _result_basis(case, entry, language):
                  "At each site, the denominator counts reads carrying either the reference or the alternative allele.")
 
     if module == "cpi":
-        maternal = _read_count(measures.get("N_sites_mother"))
-        used = _read_count(measures.get("paternal_used_at_median"))
-        candidates = _read_count(measures.get("N_sites_father"))
+        maternal = read_count(measures.get("N_sites_mother"))
+        used = read_count(measures.get("paternal_used_at_median"))
+        candidates = read_count(measures.get("N_sites_father"))
         pair = (t("Per la coppia e il pannello selezionati", "For the selected pair and panel")
-                if entry.get("cutoff") not in (None, *MISSING) else t("Per la coppia selezionata", "For the selected pair"))
+                if entry.get("cutoff") else t("Per la coppia selezionata", "For the selected pair"))
         maternal_sites = quantity(maternal, t("sito informativo", "informative site"), t("siti informativi", "informative sites"))
         maternal_basis = (t(f"il riepilogo riporta {maternal_sites} nel campione materno.",
                             f"the summary records {maternal_sites} in the maternal sample.")
@@ -153,8 +205,11 @@ def _result_basis(case, entry, language):
             if used is None:
                 return t("La coppia non ha una stima utilizzabile alla soglia mediana di letture fetali.",
                          "The pair has no usable estimate at the median fetal read threshold.")
-            het = _read_count(entry["row"].get("N_sites_HET_child"))
-            hom = _read_count(entry["row"].get("N_sites_HOM_child"))
+            if used == 0:
+                return t(f"{pair}, {maternal_basis} Nessun sito dei gruppi HET e HOM ha contribuito al CPI alla soglia mediana.",
+                         f"{pair}, {maternal_basis} No HET or HOM sites contributed to the CPI at the median threshold.")
+            het = read_count(entry["row"].get("N_sites_HET_child"))
+            hom = read_count(entry["row"].get("N_sites_HOM_child"))
             return t(f"Il confronto alla soglia mediana di letture fetali si basa su {sites(used)}. "
                      f"Di questi, {het} rientrano nel gruppo con feto presunto eterozigote (HET) e {hom} "
                      "nel gruppo con feto presunto omozigote (HOM). Ogni sito conteggiato ha un indice di paternità valido.",
@@ -175,7 +230,7 @@ def _result_basis(case, entry, language):
                                "The number of paternal sites used at the median fetal read threshold is unrecorded.")
         return f"{pair}, {maternal_basis} {paternal_basis}"
 
-    count = _read_count(measures.get("N_sites"))
+    count = read_count(measures.get("N_sites"))
     if count is None:
         return t("Il riepilogo del trio non riporta un conteggio utilizzabile dei siti che contribuiscono al confronto.",
                  "The trio summary has no usable count of the sites contributing to the comparison.")
@@ -191,22 +246,37 @@ def _result_basis(case, entry, language):
              "Each site’s contribution uses the observed genotypes and the allele frequencies in the reference population.")
 
 
-def _cases(store, run_id, *, notes=None):
-    overview = store.overview(run_id)
+def _case_reviews(record, step_id, module, entry):
+    reviews = record.get("locus_reviews", {}).get(step_id, {})
+    if module == "contamination":
+        sample = entry.get("sample_id")
+        return {sample: reviews[sample]} if sample in reviews else {}
+    return reviews
+
+
+def _cases(store, run_id, *, notes=None, snapshot=None):
+    record, overview = snapshot if snapshot is not None else store.report_snapshot(run_id)
+    failures = [item["message"] for item in record["warnings"] if item.get("code") == "archive.integrity"]
+    if failures:
+        if notes is not None:
+            notes.extend(failures)
+        return
     lang = store.language
     for group in overview["modules"]:
-        if group.get("summary_truncated") and notes is not None:
+        if notes is not None:
             scope = " · ".join(str(x) for x in (group["label"], group["marker"]) if x)
-            notes.append(scope + " — " + _text(lang, "L’elenco mostra fino a 10.000 righe per tabella. "
-                                               "Le altre righe sono consultabili nella tabella originale.",
-                                               "The list shows up to 10,000 rows per table. "
-                                               "Additional rows are available in the original table."))
+            notes.extend(f"{scope} — {warning}" for warning in group["warnings"])
         files = {item["id"]: item for item in group["files"]}
         for entry in group["entries"]:
             summary = entry["summary"]
             if summary.get("step_status") != "succeeded":
                 continue
             source = files[entry["file_id"]]
+            if record["integrity_required"] and not source.get("recorded_sha256"):
+                if notes is not None:
+                    notes.append(_text(lang, "File assente dall’inventario verificato: ",
+                                        "File absent from the verified inventory: ") + source["name"])
+                continue
             row = entry.get("row", {})
             # A postnatal case is one scalar result per trio. Subset summaries
             # cannot identify the contributing rows of its per-site table.
@@ -216,22 +286,26 @@ def _cases(store, run_id, *, notes=None):
             if row.get("Marker_type") and marker != row["Marker_type"]:
                 continue
             family = entry.get("family_id")
-            subject = entry.get("sample_label") or entry.get("family_label") or entry.get("label") or source["name"]
+            subject = (entry.get("caller_label") or entry.get("sample_label") or entry.get("family_label")
+                       or entry.get("label") or source["name"])
             subject = _public_label(subject)
             if family and _public_label(family) != subject:
                 subject = f"{_public_label(family)} ({subject})"
             selection = []
-            if entry.get("cutoff") not in (None, *MISSING):
-                selection.append(_text(lang, "Pannello", "Panel") + " " + _public_label(entry["cutoff"]))
+            # Named panels are identifiers. Missing-value sentinels apply only to measurements.
+            if entry.get("cutoff"):
+                selection.append(_text(lang, "Pannello", "Panel") + " " + _panel_label(entry, lang))
             step_id = source.get("step_id") or entry.get("step_id")
-            identity = [run_id, group["module"], marker, step_id, source["id"], entry.get("row_number"),
-                        family, entry.get("sample_id"), subject, row, summary.get("guide_band"),
-                        [(m["key"], m["value"]) for m in summary["metrics"]]]
-            case_id = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            case_id = case_digest(run_id, group, source, entry, subject,
+                                  _case_reviews(record, step_id, group["module"], entry))
             selection = " · ".join(selection)
-            label = " · ".join(str(s) for s in (group["label"], marker, subject, selection) if s)
+            label = " · ".join(str(s) for s in (group["label"], marker, entry.get("family_context_label"), subject, selection) if s)
+            if entry.get("caller_label"):
+                label += " · " + case_id[:12]
             case = dict(id=case_id, label=label, module=group["module"], marker=marker, subject=subject,
                         selection=selection, step_id=step_id, file_id=source["id"], row_number=entry.get("row_number"))
+            if entry.get("family_context"):
+                case["family_context"] = entry["family_context"]
             yield case, group, entry, source
 
 
@@ -259,11 +333,28 @@ def _outcome(entry, module, language, *, concise):
     summary = entry["summary"]
     measures = {m["key"]: m for m in summary["metrics"]}
     if module == "fetal-sex":
+        if verdict := summary.get("conclusion"):
+            return verdict["category"], verdict["title"], verdict["explanation"]
         call = measures["Fetal_sex"]
         if not call["available"]:
             return "nonassessable", t("Risultato non disponibile", "Result unavailable"), t(
                 "Il riepilogo archiviato non contiene una classificazione riconosciuta.",
                 "The archived summary contains no recognized classification.")
+        if call["value"] == "Not classified":
+            reason = t(
+                "I criteri di classificazione devono essere validati per questa combinazione di marcatori. Sono disponibili i conteggi e i rapporti osservati.",
+                "Classification criteria need validation for this marker combination. The observed counts and ratios are available.")
+            regions = [measures.get(key, {}) for key in ("Marker_autosomes", "Marker_x", "Marker_y")]
+            if all(region.get("available") for region in regions):
+                a, x, y = [region["value"] for region in regions]
+                if a == x == y == "SNP":
+                    reason = t("Il motore originale ha registrato i conteggi e i rapporti senza classificare "
+                               "questa combinazione. L’archivio non contiene le soglie della frazione fetale.",
+                               "The original engine recorded counts and ratios without classifying this "
+                               "combination. This archive has no fetal fraction thresholds.")
+                reason += t(f" Marcatori utilizzati sugli autosomi ({a}), su X ({x}) e su Y ({y}).",
+                            f" Markers used on autosomes ({a}), X ({x}) and Y ({y}).")
+            return "nonassessable", t("Sesso fetale non classificato", "Fetal sex not classified"), reason
         if call["value"] == "Undetermined":
             return "inconclusive", t("Sesso fetale indeterminato", "Fetal sex undetermined"), t(
                 "I dati del campione non permettono di assegnare il sesso fetale con le soglie utilizzate.",
@@ -273,16 +364,32 @@ def _outcome(entry, module, language, *, concise):
         return "descriptive", headline, t(
             "La stima deriva dai marcatori del DNA libero circolante materno. Le soglie di classificazione sono preliminari.",
             "This estimate uses markers from maternal cell-free DNA. The classification thresholds are preliminary.")
-    primary = {"cpi": "CPI_medianFF", "cpin": "CPI", "contamination": "mean_contamination"}.get(module, "assigned")
-    if module == "cpin" and not measures[primary]["available"] and measures["Log10_CPI"]["available"]:
-        primary = "Log10_CPI"
+    if module in {"cpi", "cpin"}:
+        verdict = summary["conclusion"]
+        explanation = verdict["explanation"]
+        band = summary.get("guide_band")
+        if band and not concise:
+            # The decision also requires a negative or positive log index.
+            # Zero always belongs to the inconclusive range, even if both
+            # configured thresholds are on the same side of it.
+            lower = _display(min(Decimal(0), Decimal(band["lower"])), {}, language)
+            upper = _display(max(Decimal(0), Decimal(band["upper"])), {}, language)
+            if band.get("exclude_at_lower") or band.get("include_at_upper"):
+                left = "<" if band["exclude_at_lower"] else "≤"
+                right = "<" if band["include_at_upper"] else "≤"
+                interval = f"{lower} {left} log₁₀(CPI) {right} {upper}"
+                explanation += t(f" L’intervallo inconclusivo è definito da {interval}.",
+                                 f" The inconclusive interval is defined by {interval}.")
+            else:
+                explanation += t(f" Intervallo inconclusivo del log₁₀(CPI), estremi inclusi: [{lower}, {upper}].",
+                                 f" Inconclusive log₁₀(CPI) range, including both bounds: [{lower}, {upper}].")
+        return verdict["category"], verdict["title"], explanation
+    primary = "mean_contamination" if module == "contamination" else "assigned"
     selected = measures[primary]
     valid = selected["available"]
     value = _display(selected["value"], selected, language, concise=concise, guides=summary.get("guide_band"))
     if not valid:
-        supports = {"cpi": ("N_sites_mother", "N_sites_father"), "cpin": ("N_sites",),
-                    "contamination": ("informative_sites",)}.get(module, ())
-        if any(_number(measures[k]["value"]) == 0 for k in supports):
+        if module == "contamination" and _number(measures["informative_sites"]["value"]) == 0:
             return "nonassessable", t("Risultato non disponibile", "Result unavailable"), t(
                 "Il numero di siti utilizzabili è insufficiente per questo confronto.",
                 "There are insufficient usable sites for this analysis.")
@@ -291,67 +398,16 @@ def _outcome(entry, module, language, *, concise):
             "The data recorded for this analysis do not provide a usable estimate.")
     if primary == "assigned":
         total = measures["site_count"]["value"]
-        return "descriptive", t(f"Genotipo determinato in {value} siti su {total}", f"Genotype determined at {value} of {total} sites"), t(
+        site_it = "sito" if value == "1" else "siti"
+        site_en = "site" if str(total) == "1" else "sites"
+        return "descriptive", t(f"Genotipo determinato in {value} {site_it} su {total}",
+                                f"Genotype determined at {value} of {total} {site_en}"), t(
             "Il genotipo descrive la combinazione di alleli osservata nel campione in una posizione del DNA.",
             "The genotype describes the combination of alleles observed in the sample at a position in its DNA.")
     if primary == "mean_contamination":
         return "descriptive", t(f"Contaminazione media stimata: {value}", f"Estimated mean contamination: {value}"), t(
             "La stima si basa sulle letture inattese nei siti informativi del campione.",
             "The estimate uses unexpected reads at informative sites in this sample.")
-    band = summary.get("guide_band")
-    if not band:
-        return "nonassessable", t("Conclusione sulla paternità non disponibile", "Paternity conclusion unavailable"), t(
-            "NewPat ha calcolato un indice per questi campioni. Il risultato archiviato non fornisce i dati necessari per classificarlo.",
-            "NewPat calculated an index for these samples. The archived result lacks the information needed to classify it.")
-    position = band["position"]
-    log_value = Decimal(measures["CPI_medianFF" if module == "cpi" else "Log10_CPI"]["value"])
-    inconclusive = t("Esito inconcludente", "Inconclusive result")
-    plain_inconclusive = t("Per i campioni analizzati, il confronto del DNA non permette di confermare o escludere "
-                        "che l’uomo esaminato sia il padre.",
-                        "For these samples, the DNA comparison does not establish or rule out that the tested man is the father.")
-    # Prenatal reference lines are plot guides. Even outside them, the sign of
-    # the likelihood ratio can describe relative evidence, never prove parentage.
-    if position in {"at_lower", "at_upper"}:
-        category, title = "inconclusive", inconclusive
-        if concise:
-            explanation = plain_inconclusive
-        elif module == "cpi":
-            explanation = t("Il valore prenatale arrotondato coincide con un limite del grafico. "
-                            "Da questo valore non si può stabilire una conclusione sulla paternità.",
-                            "The rounded prenatal value falls on a plot boundary. "
-                            "This value does not settle the question of paternity.")
-        else:
-            explanation = t("Il risultato coincide con un limite della fascia inconcludente di questa analisi. "
-                            "Il confronto non permette di confermare o escludere la paternità.",
-                            "The result falls on the boundary of the inconclusive range for this analysis. "
-                            "It neither establishes nor excludes paternity.")
-    elif position == "between":
-        category, title = "inconclusive", inconclusive
-        explanation = plain_inconclusive
-    elif position == "above" and log_value > 0:
-        category, title = "favorable", t("Il confronto favorisce l’ipotesi di paternità", "The comparison favors paternity")
-        explanation = t("I dati genetici osservati sono più probabili se l’uomo esaminato è il padre che se il padre "
-                        "è un altro uomo non imparentato.", "The genetic findings are more likely if the tested man "
-                        "is the father than if another, unrelated man is the father.")
-    elif position == "below" and log_value < 0:
-        category, title = "unfavorable", t("Il confronto sfavorisce l’ipotesi di paternità", "The comparison weighs against paternity")
-        explanation = t("I dati genetici osservati sono più probabili se il padre è un altro uomo non imparentato "
-                        "che se l’uomo esaminato è il padre.", "The genetic findings are more likely if another, "
-                        "unrelated man is the father than if the tested man is the father.")
-    else:
-        # Valid user-defined guides may lie on the same side of zero. A
-        # negative log index can never favor paternity merely because it lies
-        # above a negative upper guide (and conversely for a positive one).
-        category, title = "inconclusive", inconclusive
-        explanation = plain_inconclusive if concise else t("Con i limiti scelti per questa analisi, il confronto non consente una conclusione sulla paternità.",
-                        "With the limits chosen for this analysis, the comparison does not settle the question of paternity.")
-    if not concise:
-        low = _display(band["lower"], {}, language)
-        high = _display(band["upper"], {}, language)
-        guidance = (t("Guide grafiche prenatali", "Prenatal plot guides") if module == "cpi" else
-                    t("Limiti del confronto postnatale", "Postnatal comparison limits"))
-        explanation += f" {guidance} (log₁₀): {low}, {high}."
-    return category, title, explanation
 
 
 def _number(value):
@@ -367,22 +423,9 @@ def _chart(title, kind, x_label, y_label, data):
             "points": [{"label": str(label), "x": x, "y": y} for label, x, y in data]} if data else None
 
 
-def _detail_table(store, run_id, file_id, *, curve=False):
-    path, descriptor = store._file(run_id, file_id)
-    snapshot = _signature(path)
-    digest = descriptor.get("recorded_sha256")
-    if digest:
-        store.verify_count_table(path, digest)
-    table = store.curve(run_id, file_id) if curve else store.table(run_id, file_id, limit=_PREVIEW_ROWS)
-    if _signature(path) != snapshot:
-        raise ValueError("The archived report source changed while reading.")
-    return table
-
-
-def _prenatal_components(store, run_id, entry, result):
+def _prenatal_components(lang, entry, result, read_table):
     """Read the two recorded contributions at the reported median threshold and its panel-specific site table."""
     row = entry["row"]
-    lang = store.language
     def t(it, en):
         return _text(lang, it, en)
     points = [(category, i, _number(row.get(f"Log10_CPI_{category}_child")))
@@ -403,7 +446,7 @@ def _prenatal_components(store, run_id, entry, result):
         result["notes"].append(t("Tabella dei siti HOM non disponibile per la coppia e il pannello selezionati.",
                                  "HOM site table unavailable for the selected pair and panel."))
         return
-    table = _detail_table(store, run_id, entry["site_file_id"])
+    table = read_table(entry["site_file_id"])
     columns = {col["key"]: col for col in table["columns"]}
     keys = [key for key in ("chr", "pos", "pos1", "pos2", "Paternal_allele", "Paternity_Index") if key in columns]
     if "Paternity_Index" not in keys:
@@ -416,8 +459,44 @@ def _prenatal_components(store, run_id, entry, result):
                   f"Rows shown: {len(table['rows'])} of {table['total']}.")})
 
 
-def _details(store, run_id, case, entry, result):
-    lang = store.language
+def _prenatal_chart(curve, band, notes, t):
+    rows = curve["rows"]
+    if not rows:
+        return None
+    points = [(r.get("Iteration"), _number(r.get("Iteration")), _number(r.get("log_CPI"))) for r in rows]
+    if (any(x is None or y is None for _, x, y in points)
+            or any(b[1] - a[1] != 1 for a, b in zip(points, points[1:]))):
+        notes.append(t("La curva contiene soglie o valori non utilizzabili. Consulta la tabella originale.",
+                       "The curve contains unavailable thresholds or values. See the original table."))
+        return None
+
+    median = curve["file"].get("median_fetal_reads")
+    shown = sample_cpi_curve(points, median, band, _MAX_CURVE_POINTS)
+    if not shown:
+        notes.append(t("Il grafico ometterebbe soglie in prossimità dei valori di riferimento. Consulta la curva completa in NewPat.",
+                       "The chart would require skipping thresholds where the index crosses a reference value. "
+                       "View the full curve in NewPat."))
+        return None
+    sampled = len(shown) < len(rows)
+    chart = _chart(t("Indice per soglia di letture fetali", "Index by fetal read threshold"),
+                   "scatter" if sampled else "line",
+                   t("Letture fetali minime", "Minimum fetal reads"), "log₁₀(CPI)", shown)
+    caption = []
+    if sampled:
+        caption.append(t(f"Sono mostrate {len(shown)} soglie su {len(rows)}, compresi minimo e massimo. "
+                         "Consulta la curva completa in NewPat.",
+                         f"Showing {len(shown)} of {len(rows)} thresholds, including the minimum and maximum. "
+                         "View the full curve in NewPat."))
+    if median is not None and any(x == median for _, x, _ in shown):
+        chart["median_x"] = median
+        caption.append(t(f"Il cerchio indica la soglia mediana di {median} letture.",
+                         f"The ring marks the median threshold of {median} reads."))
+    if caption:
+        chart["caption"] = " ".join(caption)
+    return chart
+
+
+def _details(lang, case, entry, result, read_table):
     def t(it, en):
         return _text(lang, it, en)
 
@@ -436,24 +515,35 @@ def _details(store, run_id, case, entry, result):
                 "Sugli autosomi e su X si contano le letture non materne. Su Y si contano le letture REF e ALT.",
                 "Autosomal and X counts include non-maternal reads. Y counts include REF and ALT reads.")
         result["tables"] = []
-        keys_by_file = {"Autosomal_informative_sites.txt": ("chr", "pos1", "pos2", "fetal_reads"),
-                        "X_informative_sites.txt": ("chr", "pos1", "pos2", "fetal_reads"),
-                        "Y_sites.txt": ("chr", "pos", "Y_reads", "Included")}
-        for name, keys in keys_by_file.items():
+        autosomal_counts = (("N_REF", "N_ALT", "fetal_reads")
+                            if "Median_fetal_fraction_percent" in overview_metrics else ("fetal_reads",))
+        site_files = (("Autosomal_informative_sites.txt", "Marker_autosomes", autosomal_counts),
+                      ("X_informative_sites.txt", "Marker_x", ("fetal_reads",)),
+                      ("Y_sites.txt", "Marker_y", ("Y_reads", "Included")))
+        for name, marker_key, counts in site_files:
             file_id = entry["site_tables"].get(name)
             if not file_id:
                 result["notes"].append(t("Tabella dei siti non disponibile", "Site table unavailable") + f" ({name}).")
                 continue
-            table = _detail_table(store, run_id, file_id)
-            columns = {col["key"]: col for col in table["columns"]}
-            if not all(key in columns for key in keys):
-                raise ValueError("Missing site columns.")
-            result["tables"].append({
-                "title": table["file"]["label"],
-                "columns": [columns[k]["label"] for k in keys],
-                "rows": [[_display(row[k], columns[k], lang) for k in keys] for row in table["rows"]],
-                "note": t(f"Righe mostrate: {len(table['rows'])} di {table['total']}.",
-                          f"Rows shown: {len(table['rows'])} of {table['total']}.")})
+            try:
+                table = read_table(file_id)
+                columns = {col["key"]: col for col in table["columns"]}
+                coordinates = tuple(key for key in ("pos", "pos1", "pos2") if key in columns)
+                marker = {("pos",): "SNP", ("pos1", "pos2"): "DNP"}.get(coordinates)
+                if marker is None or entry["row"].get(marker_key, marker) != marker:
+                    raise ValueError("Inconsistent site coordinates.")
+                keys = ("chr", *coordinates, *counts)
+                if not all(key in columns for key in keys):
+                    raise ValueError("Missing site columns.")
+                result["tables"].append({
+                    "title": table["file"]["label"],
+                    "columns": [columns[k]["label"] for k in keys],
+                    "rows": [[_display(row[k], columns[k], lang) for k in keys] for row in table["rows"]],
+                    "note": t(f"Righe mostrate: {len(table['rows'])} di {table['total']}.",
+                              f"Rows shown: {len(table['rows'])} of {table['total']}.")})
+            except (OSError, ValueError):
+                result["notes"].append(t("Impossibile verificare o leggere la tabella dei siti",
+                                         "Unable to verify or read the site table") + f" ({name}).")
         return
     count_keys = (("hom_ref", "heterozygous", "hom_alt", "unassigned") if module in {"dnp-call", "snp-call"} else
                   ("Matching_sites", "Mismatching_sites", "No_obligatory_allele_sites") if module == "cpin" else ())
@@ -464,24 +554,8 @@ def _details(store, run_id, case, entry, result):
             result["chart"] = _chart(title, "bar", "", t("Numero di siti", "Site count"),
                                      [(m["label"], i, _number(m["value"])) for i, m in enumerate(counts)])
     if module == "cpi" and len(entry.get("curve_file_ids", [])) == 1:
-        curve = _detail_table(store, run_id, entry["curve_file_ids"][0], curve=True)
-        rows = curve["rows"]
-        points = [(r.get("Iteration"), _number(r.get("Iteration")), _number(r.get("log_CPI"))) for r in rows]
-        # Connecting points across an unavailable threshold would invent a curve segment.
-        if points and all(x is not None and y is not None for label, x, y in points) and all(
-                b[1] - a[1] == 1 for a, b in zip(points, points[1:])):
-            if len(points) > _MAX_CURVE_POINTS:
-                # Preserve the native endpoints and disclose the sampling of a dense curve.
-                last = len(points) - 1
-                points = [points[round(i * last / (_MAX_CURVE_POINTS - 1))] for i in range(_MAX_CURVE_POINTS)]
-                result["notes"].append(t(f"Il grafico mostra {len(points)} delle {len(rows)} soglie registrate, inclusi gli estremi.",
-                                         f"The chart shows {len(points)} of the {len(rows)} recorded thresholds, including both endpoints."))
-            result["chart"] = _chart(t("Indice per soglia di letture fetali", "Index by fetal read threshold"), "line",
-                                     t("Letture fetali minime", "Minimum fetal reads"), "log₁₀(CPI)", points)
-        elif points:
-            result["notes"].append(t("La curva contiene soglie o valori non utilizzabili. Consulta la tabella originale.",
-                                     "The curve contains unavailable thresholds or values. See the original table."))
-        table = curve
+        table = read_table(entry["curve_file_ids"][0], curve=True)
+        result["chart"] = _prenatal_chart(table, entry["summary"].get("guide_band"), result["notes"], t)
         keys = (("Iteration", "log_CPI", "N_sites_HET_child", "N_sites_HOM_child")
                 if "Include_homozygous_child" in entry["row"] else
                 ("Iteration", "log_CPI", "InfSites_mother", "InfSites_father"))
@@ -490,18 +564,28 @@ def _details(store, run_id, case, entry, result):
             return
         file_id = entry.get("site_file_id") if not module.endswith("-call") else entry["file_id"]
         if not file_id:
+            if module == "cpin":
+                result["notes"].append(t("La tabella dei contributi per locus del trio non è disponibile.",
+                                         "The trio’s per-locus contribution table is unavailable."))
             return
-        table = _detail_table(store, run_id, file_id)
+        table = read_table(file_id)
         keys = ("chr", "pos1", "pos2", "pos", "GT", "total_count") if module.endswith("-call") else (
             ("chr", "pos1", "pos2", "pos", "contamination") if module == "contamination" else
             ("chr", "pos1", "pos2", "pos", "Status", "Paternity_Index"))
     columns = {c["key"]: c for c in table["columns"]}
     keys = [key for key in keys if key in columns]
-    rows = table["rows"][:_PREVIEW_ROWS]
+    rows = table["rows"] if module == "cpin" else table["rows"][:_PREVIEW_ROWS]
+    if module == "cpin":
+        required = {"chr", "Status", "Paternity_Index"}
+        required.update(("pos1", "pos2") if case["marker"] == "DNP" else ("pos",))
+        if not required.issubset(keys):
+            raise ValueError("Missing postnatal site columns.")
     if not keys or not rows:
         return
     title = (t("Soglie della curva", "Curve thresholds") if "Iteration" in keys else
              t("Dettaglio dei siti", "Site details"))
+    if module == "cpin":
+        title = t("Contributo di ciascun locus al CPI postnatale", "Contribution of each locus to the postnatal CPI")
     result["table"] = {"title": title, "columns": [columns[k]["label"] for k in keys],
                        "rows": [[_display(row.get(k), columns[k], lang) for k in keys] for row in rows],
                        "note": t(f"Righe mostrate: {len(rows)} di {table['total']}.", f"Rows shown: {len(rows)} of {table['total']}.")}
@@ -512,6 +596,9 @@ def _details(store, run_id, case, entry, result):
             if value is not None and 0 <= value <= 1:
                 points.append((site_label(row, i + 1, lang == "en"), i, value * 100))
         result["chart"] = _chart(t("Contaminazione nei siti mostrati", "Contamination at the sites shown"), "bar", "", "%", points)
+    if module == "cpin":
+        # The chart remains a labelled preview. The table above includes every row.
+        table = {**table, "rows": rows[:_PREVIEW_ROWS]}
     result["charts"] = detail_charts(module, table, lang)
 
 
@@ -520,39 +607,72 @@ def build_report(store, run_id, case_id, *, detailed=False):
     def t(it, en):
         return _text(lang, it, en)
 
-    selected = next((row for row in _cases(store, run_id) if row[0]["id"] == case_id), None)
+    notes = []
+    snapshot = store.report_snapshot(run_id)
+    record, _ = snapshot
+    selected = next((row for row in _cases(store, run_id, notes=notes, snapshot=snapshot) if row[0]["id"] == case_id), None)
     if selected is None:
-        raise ValueError(t("Seleziona un risultato completato. Aggiorna l’elenco se l’esperimento è cambiato.",
-                           "Select a completed result. Refresh the list if the experiment has changed."))
-    return _build_selected_report(store, run_id, selected, store.get_run(run_id), detailed=detailed)
+        message = t("Seleziona un risultato completato. Aggiorna l’elenco se l’esperimento è cambiato.",
+                    "Select a completed result. Refresh the list if the experiment has changed.")
+        raise ValueError(" ".join([message, *notes]))
+    return _build_selected_report(store, run_id, selected, record, detailed=detailed)
 
 
-def _build_selected_report(store, run_id, selected, record, *, detailed):
+def _manual_exclusions(record, case, entry, family):
+    """Only receipt-verified selections for this result, once per family locus."""
+    reviews = _case_reviews(record, case["step_id"], case["module"], entry)
+    if not reviews:
+        return []
+    if case["module"] in {"cpi", "cpin"}:
+        if not family:
+            raise ValueError("Missing family for a reviewed CPI result.")
+        members = [family.get(role) for role in ("mother", "father", "child")]
+    elif case["module"] in {"contamination", "fetal-sex"}:
+        members = reviews  # One sample, possibly across multiple regions.
+    else:
+        return []
+    sites = {}
+    for member in members:
+        for key, reason in exclusion_reasons(reviews.get(member, {})).items():
+            chrom, *positions = key
+            marker = "SNP" if len(positions) == 1 else "DNP"
+            coordinate = f"{chrom}:" + "–".join(map(str, positions))
+            sites.setdefault((prefix_alias(chrom), *positions), [coordinate, marker, reason])
+    return list(sites.values())
+
+
+def _build_selected_report(store, run_id, selected, record, *, detailed, postnatal_sites=None, table_digests=None):
     lang = store.language
     def t(it, en):
         return _text(lang, it, en)
 
-    case, group, entry, _ = selected
+    case, group, entry, source = selected
     case_id = case["id"]
     step_id = case["step_id"]
     if not any(s["id"] == step_id and s["status"] == "succeeded" for s in record["steps"]):
         raise ValueError(t("La fase selezionata non è completata.", "The selected step has not completed."))
-    metrics = {m["key"]: _pair(m["label"], _display(m["value"], m, lang, concise=not detailed,
+    guide_note = entry["summary"].get("guide_note")
+    concise = not detailed and not guide_note and case["module"] != "cpin"
+    metrics = {m["key"]: _pair(m["label"], _display(m["value"], m, lang, concise=concise,
                                                    guides=entry["summary"].get("guide_band")))
                for m in entry["summary"]["metrics"]}
     for metric in entry["metrics"]:
         if metric["key"] not in metrics:
             metrics[metric["key"]] = _pair(metric["label"], _display(metric["value"], metric, lang))
-    facts = {"fetal-sex": ("N_A_sites", "N_X_sites", "N_Y_sites_used"),
+    facts = {"fetal-sex": ("Median_fetal_fraction_percent", "N_A_sites", "N_X_sites", "N_Y_sites_used"),
              "cpi": ("CPI_medianFF", "paternal_used_at_median", "Median_fetal_fraction_percent"),
              "cpin": ("CPI", "Log10_CPI", "N_sites"), "contamination": ("mean_contamination", "informative_sites"),
              "dnp-call": ("assigned", "site_count", "unassigned"), "snp-call": ("assigned", "site_count", "unassigned")}
+    if (case["module"] == "cpin" and not entry["summary"]["metrics"][0]["available"]
+            and entry["summary"]["metrics"][1]["available"]):
+        facts["cpin"] = ("Log10_CPI", "N_sites")
     if not detailed and case["module"] in {"cpi", "cpin"}:
-        facts["cpi"] = ("paternal_used_at_median",)
-        facts["cpin"] = ("N_sites",)
-        for key in facts[case["module"]]:
-            if key in metrics:
-                metrics[key] = _pair(t("Posizioni del DNA confrontate", "DNA positions compared"), metrics[key]["value"])
+        facts["cpi"] = ("CPI_medianFF", "paternal_used_at_median") if guide_note else ("paternal_used_at_median",)
+        if not guide_note:
+            facts["cpin"] = ("Log10_CPI", "N_sites")
+        key = "N_sites" if case["module"] == "cpin" else "paternal_used_at_median"
+        if key in metrics:
+            metrics[key] = _pair(t("Posizioni del DNA confrontate", "DNA positions compared"), metrics[key]["value"])
     category, headline, explanation = _outcome(entry, case["module"], lang, concise=not detailed)
     if record["status"] != "succeeded":
         explanation += t(" La fase selezionata è completata; l’esperimento nel suo insieme non risulta completato.",
@@ -562,6 +682,11 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
               "subject": case["subject"], "selection": case["selection"], "outcome_category": category, "headline": headline, "explanation": explanation,
               "facts": [metrics[k] for k in facts[case["module"]] if k in metrics], "metrics": [], "chart": None,
               "table": None, "notes": []}
+    # Keep the native outcome even if a long explanation is omitted from the short PDF.
+    native_note = (entry["summary"].get("conclusion") or {}).get("native_note")
+    for note in (source.get("verification_note"), guide_note, native_note):
+        if note and note not in result["notes"]:
+            result["notes"].append(note)
     family = next((f for f in record["families"] if f["id"] == entry.get("family_id") and f["step_id"] == step_id
                    and f["native_id"] == entry.get("native_family")), None)
     result["subjects"] = []
@@ -573,17 +698,28 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
             if sample_id:
                 label = _public_label(labels.get(sample_id, sample_id))
                 identifier = _public_label(sample_id)
-                result["subjects"].append(_pair(t(it, en), identifier if identifier == label else f"{identifier} · {label}"))
+                if identifier != label and not label.startswith(identifier + " · "):
+                    label = f"{identifier} · {label}"
+                result["subjects"].append(_pair(t(it, en), label))
     if result["subjects"]:
         result["subject"] = _public_label(entry["family_id"])
+    elif entry.get("family_context"):
+        result["subjects"] = [_pair(t("Contesto familiare", "Family context"), entry["family_context_label"])]
     elif entry.get("native_family") and _public_label(entry["native_family"]) != result["subject"]:
         result["subjects"] = [_pair(t("Identificativo nella tabella", "Identifier in the source table"),
                                     _public_label(entry["native_family"]))]
+    exclusions = _manual_exclusions(record, case, entry, family)
+    if exclusions:
+        count = _pair(t("Loci esclusi manualmente", "Manually excluded loci"), len(exclusions))
+        result["facts"].append(count)
+        metrics["manual_exclusions"] = count
     if not detailed:
         return result
     result["result_basis"] = _result_basis(case, entry, lang)
     result["archive_entry"] = _archive_entry(entry, lang)
     for k, value in entry.get("row", {}).items():
+        if k == "Classification_status" and "fraction_percent" in entry["summary"].get("conclusion", {}):
+            continue  # This is the native engine status, available in the original table.
         if k in FIELDS and k not in metrics and k not in {"Trio", "Pair", "Analysis", "Cutoff", "Marker_type", "individuo"}:
             column = column_description(k, language=lang, headers=entry["row"])
             metrics[k] = _pair(column["label"], _display(value, column, lang))
@@ -591,12 +727,37 @@ def _build_selected_report(store, run_id, selected, record, *, detailed):
     if group["warnings"] or any(w.get("step_id") in (None, "", step_id) for w in record["warnings"]):
         result["notes"].append(t("L’esperimento contiene avvisi. Consulta i dettagli della fase in NewPat.",
                                  "The experiment contains warnings. Review the step details in NewPat."))
+    files = {item["id"]: item for item in group["files"]}
+
+    def read_table(file_id, *, curve=False):
+        descriptor = files[file_id]
+        if case["module"] == "cpin":
+            budget = postnatal_sites or PostnatalSiteBudget()
+            table = budget.read(store, run_id, descriptor, record["integrity_required"])
+        else:
+            table = store.report_table(run_id, descriptor, limit=_PREVIEW_ROWS, curve=curve,
+                                       require_digest=record["integrity_required"])
+        if table_digests is not None and descriptor.get("recorded_sha256"):
+            table_digests[descriptor["relative_path"]] = descriptor["recorded_sha256"]
+        return table
+
     try:
-        _details(store, run_id, case, entry, result)
+        _details(lang, case, entry, result, read_table)
         if case["module"] == "cpi" and "Include_homozygous_child" in entry["row"]:
-            _prenatal_components(store, run_id, entry, result)
+            _prenatal_components(lang, entry, result, read_table)
     except (OSError, ValueError):
         result["notes"].append(t("Il dettaglio per sito o per soglia non è disponibile nell’archivio.",
                                  "Site or threshold details are unavailable in the archive."))
     result["charts"] = ([result["chart"]] if result["chart"] else []) + result.get("charts", [])
+    if exclusions:
+        has_reasons = any(reason for _, _, reason in exclusions)
+        scope = t("Famiglia", "Family") if family else t("Campione", "Sample")
+        columns = [t("Coordinate", "Coordinates"), t("Marcatore", "Marker"), scope]
+        if has_reasons:
+            columns.append(t("Motivazione", "Reason"))
+        rows = [[coordinate, marker, result["subject"], *([reason] if has_reasons else [])]
+                for coordinate, marker, reason in exclusions]
+        result.setdefault("tables", [result["table"]] if result["table"] else []).append({
+            "title": t("Esclusioni manuali", "Manual exclusions") + " · " + result["module"],
+            "columns": columns, "rows": rows})
     return result

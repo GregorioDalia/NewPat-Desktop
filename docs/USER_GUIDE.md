@@ -1,6 +1,6 @@
 # Input files, commands and workflows
 
-This guide covers input formats and repeatable commands for the six scientific modules. To run a first experiment from the desktop, use the [guided demo](GUI.md#try-the-shared-example) or the [guida rapida in italiano](QUICKSTART_IT.md).
+This guide covers the six modules in the [1.0 development branch](RELEASE_1.0.0.md). For the published installers use the [0.9.100 command reference](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/USER_GUIDE.md). To run a first experiment from the desktop, use the [guided demo](GUI.md#try-the-shared-example) or the [guida rapida in italiano](QUICKSTART_IT.md).
 
 <a id="comandi-diretti"></a>
 
@@ -29,7 +29,53 @@ $newpat = Join-Path $active.app_dir 'newpat.cmd'
 & $newpat --version
 ```
 
-Supply your own data paths in the commands below. Global options such as `--runs-dir`, `--execution-mode`, `--scientific-config` and `--dry-run` go before the module name. Each module has its own `--help`. A successful dry run writes a `planned` request; use a fresh run name for the calculation.
+Keep this PowerShell window open. The variable `$newpat` now points to the installed launcher, so you can change to the folder containing your data. Global options such as `--runs-dir`, `--execution-mode`, `--scientific-config` and `--dry-run` go before the module name. Each module has its own `--help`. A successful dry run writes a `planned` request. Use a fresh run name for the calculation or let NewPat generate one.
+
+## Plan an analysis with the example tables
+
+This example checks a plan for Contamination, prenatal CPI and postnatal CPI using the same DNP counts. In the 1.0 desktop, choose **Environment and help → Save example data**. In the resulting `synthetic-trio` folder, look for `synthetic-trio-v2` in the README and the three directories `counts`, `panels` and `frequencies`. The v2 trio uses three sites on an artificial `chr1`. The timing dataset and the earlier v1 trio use different references.
+
+**Windows PowerShell.** After [setting the launcher](#choose-your-launcher), use `Set-Location -LiteralPath` with the full path to that `synthetic-trio` folder. Run this command in the same window.
+
+```powershell
+& $newpat --dry-run workflow analyze --caller tables `
+  --dnp-table mother counts/dnp/mother.txt --dnp-table father counts/dnp/father.txt `
+  --dnp-table child counts/dnp/child.txt --analyses "contamination,cpi,cpin" `
+  --dnp-contamination-panel panels/dnp-full.tsv --dnp-popfreq frequencies/dnp.tsv `
+  --dnp-cpi-cutoff Full panels/dnp-full.tsv --dnp-cpi-cutoff First panels/dnp-first.tsv `
+  --pair pair1 mother father --trio trio1 mother father child
+```
+
+**macOS and Ubuntu.** In Terminal, change to the extracted `synthetic-trio` directory. Run the following block in Bash or Zsh. The shell expands `$PWD` before the macOS launcher switches to its own data directory. Keep the quotes around paths, including when a folder name contains spaces.
+
+```bash
+newpat_cli=newpat
+if [ "$(uname -s)" = Darwin ]; then
+  newpat_cli="/Applications/NewPat.app/Contents/Resources/NewPat.command"
+fi
+"$newpat_cli" --dry-run workflow analyze --caller tables \
+  --dnp-table mother "$PWD/counts/dnp/mother.txt" --dnp-table father "$PWD/counts/dnp/father.txt" \
+  --dnp-table child "$PWD/counts/dnp/child.txt" --analyses contamination,cpi,cpin \
+  --dnp-contamination-panel "$PWD/panels/dnp-full.tsv" --dnp-popfreq "$PWD/frequencies/dnp.tsv" \
+  --dnp-cpi-cutoff Full "$PWD/panels/dnp-full.tsv" --dnp-cpi-cutoff First "$PWD/panels/dnp-first.tsv" \
+  --pair pair1 mother father --trio trio1 mother father child
+```
+
+### Check the plan and the results
+
+Open the printed run folder. Expect `planned` in `run.json` and three steps in `work/engine-plan.json` in the order `dnp_contamination`, `dnp_cpi`, `dnp_cpin`. Only the prenatal step uses the two named selections. The plan creates no scientific results.
+
+To calculate the results, remove `--dry-run` and repeat the command. With the bundled defaults, check these values in the [completed experiment](RUNS.md#outputs-by-analysis).
+
+| Analysis | Expected result for these synthetic tables |
+| --- | --- |
+| Contamination | Three informative maternal sites and a mean of 4%. The father and child each have zero informative sites and an unavailable mean. |
+| Prenatal CPI | For `pair1`, `Full` uses three sites and `First` uses one. Both yield 8% median fetal fraction. The rounded `CPI_medianFF` values on the log₁₀ scale are 0.903 and 0.301 respectively. Use `Log10_CPI_medianFF` for the value before display rounding. |
+| Postnatal CPI | For `trio1`, three sites give CPI 8 and log₁₀(CPI) about 0.903090. |
+
+Both prenatal selections and the postnatal trio fall inside the default inconclusive interval. The first site also belongs to `Full`. Compare the two selections separately. The contamination mean of 4% and median fetal fraction of 8% are different measurements.
+
+For SNP counts, replace `dnp` with `snp` in the option names **and** file paths above. Keep the same IDs and roles. Expect the same values and the step IDs `snp_contamination`, `snp_cpi` and `snp_cpin`. For the sixth module, use the [separate fetal sex cases](../tests/fixtures/fetal_sex/README.md).
 
 <a id="percorsi-e-cartelle"></a>
 
@@ -43,17 +89,37 @@ Supply your own data paths in the commands below. Global options such as `--runs
 | Ubuntu | `$XDG_DATA_HOME/newpat-desktop/runs`, or `~/.local/share/newpat-desktop/runs` when the variable is unset |
 | Source checkout | A `runs` directory next to the checkout, unless the workspace or results directory is overridden |
 
-Use the run's open-folder action to find an experiment if a custom directory was selected. Keep data and results in writable locations separate from the installed program. On Windows the runtime uses fixed local drives. On macOS the paths must be accessible to Lima. On Ubuntu they must be accessible to the local Docker Engine. Relative paths on the command line resolve from the current directory. Relative paths inside a BAM list resolve from the list file's directory.
+Use the run's open-folder action to find an experiment if a custom directory was selected. Keep data and results in writable locations separate from the installed program. On Windows the runtime uses fixed local drives. On macOS the paths must be accessible to Lima. On Ubuntu they must be accessible to the local Docker Engine.
+
+On Windows and Ubuntu, relative CLI paths resolve from the current directory. The [macOS launcher](MACOS_INSTALLER.md#command-line-and-diagnostics) starts the client in its own `data` directory. Pass absolute paths on macOS, including for configuration and output locations. On all platforms, paths **inside** a BAM list resolve from the directory containing the list.
 
 <a id="input-dei-cinque-moduli"></a>
 
 ## Input formats and examples
 
+### Bundled marker panels in the desktop
+
+The [desktop panel selector](GUI.md#choose-bundled-panels) provides GRCh37 and GRCh38 files offline. Each marker type has autosomal lists at cutoffs 0.3, 0.5 and 0.8, with a matching population frequency table for each list. The cutoff selects the autosomal loci only. The X lists for DNP and SNP and the shared SNP Y list are separate.
+
+For a DNP population table, choose **Review DNP frequencies**. NewPat highlights all nonzero differences in red, including differences due to decimal precision. Check the original values, the signed difference and the rows whose sum exceeds one. A separate filter counts differences greater than 0.000001 in absolute value. [Counts by cutoff](GUI.md#choose-bundled-panels) apply to each assembly. The original frequencies are used unchanged after you confirm the warning for a bundled DNP table. You can also supply your own frequencies. **Use bundled file** restores a single file.
+
+Match DNP and SNP list coordinates to the reference used for alignment. In the [desktop reference catalog](GUI.md#choose-a-reference-genome), both GRCh37 / hg19 and GRCh38 / hg38 accept a local FASTA or a UCSC download. Declare the build of custom lists when known. The desktop checks for conflicts during preview. Verify unfamiliar lists with their provider. Count tables alone require no reference FASTA.
+
+The command line takes explicit file paths. Supply your matching panel and frequency files to the corresponding workflow options.
+
 ### DNPcall
 
-For double-nucleotide polymorphism (DNP) calling, supply one or more aligned BAMs, the reference FASTA and a DNP panel. Use repeated `--bam` arguments or `--bamlist` with one file per line and no header. Give `--reference` the sequence file itself. Keep its matching `.fai` index next to it; BGZF-compressed FASTA also requires `.gzi`. A suitable BAM index enables indexed acquisition. An unindexed BAM can use the scanning path.
+For double-nucleotide polymorphism (DNP) calling, supply one or more BAM or CRAM alignments, the reference FASTA and a DNP panel. You can mix BAM and CRAM in one experiment. Use repeated `--bam` arguments or `--bamlist` with one file per line and no header.
 
-The DNP panel contains five space- or tab-separated fields per line and no header: `chr pos1 pos2 REF ALT`. Use unique loci, adjacent positions (`pos1 >= 2` and `pos2 = pos1 + 1`) and two-base alleles made of A, C, G or T. Check that the BAM, reference and panel describe the same assembly and contigs.
+| File | What to provide |
+| --- | --- |
+| Reference FASTA | Pass the sequence file to `--reference` with a matching `.fai` alongside it. BGZF also requires a `.gzi`. The [desktop reference catalog](GUI.md#choose-a-reference-genome) can import gzip or ZIP and prepare private BGZF indexes if missing or mismatched. |
+| CRAM | Select the local FASTA used for encoding. NewPat supplies it to samtools for every decoding step, including target selection. Both callers verify available `@SQ M5` tags against local sequence digests before acquisition. |
+| Alignment indexes | By default, callers share a private index only within the experiment. Desktop builds run from source can test [experimental BAI reuse across experiments](RESOURCES.md#experimental-bai-reuse-in-the-desktop). Adjacent indexes remain optional and unchanged. NewPat uses BAI or CSI for BAM and CRAI for CRAM. [IGV](GUI.md#inspect-alignments-in-igv) builds a separate CRAI for a coordinate-sorted CRAM. |
+
+The reference dictionary is generated once per reference version in an experiment. DNPcall produces one seven-column pileup per sample. It can use the private index to retrieve just the reads overlapping the panel, including in serial mode. If the temporary selection would be too large, NewPat scans the original alignment. With one input, chromosome workers can also index the selected reads temporarily.
+
+The DNP panel contains five space- or tab-separated fields per line, with an optional header: `chr pos1 pos2 REF ALT`. Use adjacent positions (`pos1 >= 2` and `pos2 = pos1 + 1`) and two-base alleles made of A, C, G or T. The reference and alignment must agree on the assembly and the names of target contigs. For chromosomes 1–22, X and Y, the panel can use either spelling, such as `1` or `chr1`. Repeated loci with the same alleles are counted once and logged. Conflicting alleles at the same locus stop the analysis.
 
 ```powershell
 & $newpat dnp-call --bam ".\sample.bam" --reference ".\genome.fa" --panel ".\dnp-panel.txt"
@@ -61,13 +127,15 @@ The DNP panel contains five space- or tab-separated fields per line and no heade
 
 ### SNPcall
 
-For single-nucleotide polymorphism (SNP) calling, supply a SNP panel and either a BAM with its indexed reference or a single-sample pileup. The panel is tab-separated with headers `chr`, `pos`, `ref`, `alt`. It can also contain `pos`, `ref`, `alt` with a coordinate such as `chr1:1770788` in `pos`. Each coordinate must be unique, with distinct reference and alternate bases. The chromosome name excludes whitespace and colons. For the three-base window, positions range from 2 through 2147483646.
+For single-nucleotide polymorphism (SNP) calling, supply a SNP panel and either a BAM or CRAM alignment with its indexed local reference, or a single-sample pileup. Supply either four tab-separated columns (`chr`, `pos`, `ref`, `alt`) or three (`chr:pos`, `ref`, `alt`). Both layouts accept an optional header. In the three-column header, name the coordinate column `pos`. For human chromosomes 1–22, X and Y, NewPat matches names with or without the `chr` prefix to the selected reference or imported pileup. Other contig names must match exactly. At each coordinate, supply distinct reference and alternate bases. NewPat keeps the first of any identical duplicates, logs the repeated rows and rejects conflicting alleles. The chromosome name excludes whitespace and colons. For the three-base window, positions range from 2 through 2147483646.
 
-Imported pileups are tab-separated, have no header and include QNAME (read names) in column seven. Their acquisition filters come from the command that generated them. For BAM input NewPat generates the pileup with read names. Both callers default to 2147483647 reads per BAM per position, passed to samtools 1.21 as `-d 0`.
+Import one pileup per sample. Use a tab-separated file with the same number of fields on every row, QNAME (read names) in column seven, and no header. NewPat accepts trailing fields when the layout identifies a single sample, for example `--output-extra FLAG` or `--output-extra FLAG,POS,MAPQ`. If NewPat reports an ambiguous layout, regenerate the pileup from one BAM with `samtools mpileup --output-QNAME` and omit extra fields. For multiple samples, generate each pileup from its own BAM and submit the files together using `workflow snp-batch`. Acquisition filters come from the command that generated the pileup. For BAM or CRAM input NewPat generates the pileup with read names. Both callers default to 2147483647 reads per BAM per position, passed to samtools as `-d 0`.
 
 ```powershell
 & $newpat snp-call --pileup ".\sample.pileup" --panel ".\snp-panel.tsv"
 ```
+
+SNPcall can retrieve the reads overlapping the panel using the same private alignment index as DNPcall. It can scan these reads with one worker or index a temporary copy for chromosome-level parallel processing. See [resource settings](RESOURCES.md) for when NewPat scans the original alignment.
 
 `SNPcall_output.txt` records coordinates and alleles, `N_REF`, `N_ALT`, `N_Other`, `total_count`, the REF fraction among REF and ALT counts, natural-log genotype likelihoods (`GL0`, `GL1`, `GL2`), the assigned genotype (`GT`), indel discard counts and ratios, and paired `combined_bases` and `combined_counts` fields. `GT` can be `NA` when informative observations are absent or the other-base filter fails.
 
@@ -75,11 +143,17 @@ Imported pileups are tab-separated, have no header and include QNAME (read names
 
 Give `--input` once per individual count table or `--input-dir` for recursive discovery of TXT and TSV files. The latter excludes the selected panel; use explicit inputs if the folder also contains summaries or unrelated tables.
 
-Count tables need nonnegative integer `N_REF`, `N_ALT` and `N_Other` and unique coordinates (`chr,pos` for SNP or `chr,pos1,pos2` for DNP). Supply a matching coordinate panel. The other-base filter uses `N_Other / (N_REF + N_ALT + N_Other)`. The per-site estimate uses unexpected counts divided by `N_REF + N_ALT`. Check the number of informative sites alongside the mean and standard deviation. A fraction of `0.025` represents 2.5%.
+Supply a matching coordinate panel and one tab-separated count table per sample. Each table needs unique coordinates (`chr`, `pos` for SNP or `chr`, `pos1`, `pos2` for DNP), both `REF` and `ALT`, and nonnegative integer counts in `N_REF`, `N_ALT` and `N_Other`. Enter two distinct alleles, one per field, using one A/C/G/T base for SNP or two for DNP. The panel only selects sites. If the error names a missing allele column, obtain a complete table from the original caller.
+
+The other-base filter uses `N_Other / (N_REF + N_ALT + N_Other)`. The per-site estimate uses unexpected counts divided by `N_REF + N_ALT`. Check the number of informative sites alongside the mean and standard deviation. A fraction of `0.025` represents 2.5%.
 
 ```powershell
 & $newpat contamination --input ".\sample-counts.txt" --panel ".\dnp-panel.txt"
 ```
+
+In each SNP or DNP branch, NewPat uses the selected families to decide which samples to analyze for contamination. Prenatal CPI selects the alleged father. Postnatal CPI selects the mother, alleged father and child. When families share a sample, NewPat estimates it once and displays it under each applicable role in the desktop results and PDF. With Contamination alone, NewPat analyzes all selected samples. The resulting per-sample tables are retained in the archive. In readable individual tables, `Sample` identifies the analyzed sample. An input column with the same name, including a different capitalization, keeps its canonical values under an `Input_` prefix and a numeric suffix if needed.
+
+New CPI analyses check that each calling panel supplying a selected family contains only autosomal markers (chromosomes 1–22). This also applies to optional prenatal cutoff lists and postnatal marker lists. The error identifies the file, row and locus before calling starts. When using previously computed count tables, CPI records excluded non-autosomal coordinates in its scientific output.
 
 ### Prenatal CPI
 
@@ -95,6 +169,8 @@ With the default prefixes, `--pairs A1:A1` selects `MotherA1.txt` and `FatherA1.
 & $newpat cpi --input-dir ".\pairs" --pairs "A1:A1" --popfreq ".\population.tsv"
 ```
 
+The desktop [prenatal CPI plot](GUI.md#inspect-prenatal-cpi-curves) opens with log₁₀(CPI) and both site-count series overlaid when all three are available. The red vertical line marks the archived rounded median fetal read count for the eligible HET sites, when it matches a verified threshold. **Export HTML chart** saves all three series for offline inspection in a browser. The file contains results even though sample names and paths are omitted. Share it only with authorised recipients.
+
 ### Postnatal CPI
 
 The desktop labels this analysis **Postnatal CPI**. The CLI command and configuration prefix are `cpin`. Supply the mother, alleged father and child tables, trio assignments and population frequencies. Use three distinct samples per trio, the same coordinate scheme as the frequency table, and both REF and ALT alleles in an optional postnatal CPI filter panel. With the default prefixes, `--trios A:A:A` selects `MotherA.txt`, `FatherA.txt` and `ChildA.txt`. Separate multiple trios with commas. All four compatible mother–child genotype combinations are enabled by default. You can exclude combinations individually or require a minimum total coverage in each trio member. The output contains one CPI and log₁₀(CPI) per trio and a table with the decision for every evaluated site. [Postnatal settings and site rules](../scientific/vendor/NEWPAT/CPI_postnatal/README.md)
@@ -103,7 +179,27 @@ The desktop labels this analysis **Postnatal CPI**. The CLI command and configur
 & $newpat cpin --input-dir ".\trios" --trios "A:A:A" --popfreq ".\population.tsv"
 ```
 
+Only prenatal CPI supports interactive charts and HTML export. Historical postnatal threshold tables remain available under **Original files**.
+
 See [input validation](INPUT_VALIDATION.md) for file checks and warnings, and the [scientific catalog](SCIENTIFIC_CATALOG.md) for formulas, thresholds and settings.
+
+### Configure CPI interpretation
+
+For prenatal (`cpi`) and postnatal (`cpin`) analyses, `log_cpi_lower` and `log_cpi_upper` default to −4 and +4. The [desktop and PDF](GUI.md#read-the-result-summary) treat equality at either limit as inconclusive by default. These two independent settings change the interpretation of exact values and leave the calculated CPI unchanged.
+
+| Setting | Effect when `true` |
+| --- | --- |
+| `log_cpi_exclude_at_lower` | Exclusion at the exact lower limit when that limit is negative. |
+| `log_cpi_include_at_upper` | Attribution at the exact upper limit when that limit is positive. |
+
+For example, preview prenatal settings with an inconclusive interval of (−3, +2]. A log₁₀(CPI) of −3 gives exclusion and +2 remains inconclusive.
+
+```powershell
+& $newpat --set cpi.log_cpi_lower=-3 --set cpi.log_cpi_upper=2 `
+  --set cpi.log_cpi_exclude_at_lower=true --set cpi.log_cpi_include_at_upper=false settings cpi
+```
+
+To use these settings in an analysis, put the same `--set` options before the `cpi` command or `workflow analyze`. For postnatal CPI use the `cpin.` prefix.
 
 ## Inspect and set scientific parameters
 
@@ -134,7 +230,7 @@ In this example the same two BAMs feed both callers. The DNP counts go to prenat
 
 Use `--pair ID MATERNAL_CFDNA FATHER` for prenatal CPI and `--trio ID MOTHER FATHER CHILD` for postnatal CPI. Assign the roles explicitly for each family. If both branches use a pair or trio, its sample IDs must be present in both. The shared `--analyses` option sets the downstream analyses for all selected branches; `--dnp-analyses` and `--snp-analyses` select individual branches. Each prenatal or postnatal CPI branch needs its corresponding frequencies.
 
-**Presets.** `workflow dnp-contamination`, `workflow dnp-cpi` and `workflow dnp-contamination-cpi` use the DNP counts for their downstream stages. An optional `--snp-panel` adds SNP calling on the same BAMs. `workflow snp-batch` accepts multiple BAMs (or a BAM list) or multiple existing pileups. Use `workflow analyze` for explicit sample IDs and branch-specific choices.
+**Presets.** `workflow dnp-contamination`, `workflow dnp-cpi` and `workflow dnp-contamination-cpi` use the DNP counts for their downstream stages. An optional `--snp-panel` adds SNP calling on the same BAMs. `workflow snp-batch` accepts multiple BAM or CRAM files (or a list of their paths) or multiple existing pileups. Use `workflow analyze` for explicit sample IDs and branch-specific choices.
 
 ```powershell
 & $newpat workflow dnp-contamination --bam ".\a.bam" --bam ".\b.bam" `
@@ -147,16 +243,22 @@ Use `--pair ID MATERNAL_CFDNA FATHER` for prenatal CPI and `--trio ID MOTHER FAT
 
 ## Reuse existing count tables
 
-Choose the existing-tables option in the workflow or use `workflow analyze --caller tables`. Supply `--dnp-table ID PATH` and/or `--snp-table ID PATH` for the branches being analyzed. Define the sample pairs or trios as for a BAM workflow. The source DNP run's `output/individual_outputs/` directory holds individual counts. Use the source sample map to preserve identities and record where each table came from.
+To inspect new calls before the downstream analyses, select **Review loci after calling** at the final wizard step. In the archive choose **Review loci and continue**. This creates a separate experiment that reuses the saved counts. Review each pair or trio separately. When the same sample participates in multiple calculations, you can explicitly copy exclusions for identical input counts in the current draft. Each optional reason is included in the detailed PDF.
+
+For existing inputs, choose **Calling tables** or open a completed experiment and choose **New analysis from calling tables**. [Review exclusions](GUI.md#review-loci-after-calling) before starting. At the command line, use `workflow analyze --caller tables`. Supply `--dnp-table ID PATH` and/or `--snp-table ID PATH` for the branches being analyzed. Define the sample pairs or trios as for a BAM or CRAM workflow. Supply the matching contamination panel explicitly for each imported branch that needs one. See the [complete example](#plan-an-analysis-with-the-example-tables).
+
+For a standalone DNP run, use `output/individual_outputs/`. For a composite run, locate the caller step in `output/workflow/workflow-state.json` and open its individual [output tables](RUNS.md#outputs-by-analysis). Use the sample map to preserve identities and record where each table came from.
 
 ## Fetal sex from maternal cfDNA
 
-In the desktop wizard, choosing **Fetal sex** with a maternal cfDNA BAM automatically enables both DNP and SNP calling for the experiment. From the command line, run both callers on the same sample. Include autosomal and X loci in the DNP panel and Y loci in the SNP panel. With several BAMs, the ID after `--fetal-sex` selects the maternal one. NewPat reuses its counts for this estimate. Use X and Y markers previously validated for specificity.
+In the desktop wizard, choose **Fetal sex** and the maternal cfDNA BAM or CRAM. The autosomal panel of the selected SNP or DNP branch supplies chromosomes 1–22. Choose separate panels for X and Y. X uses the autosomal marker type and Y requires SNPs. The same combinations apply to imported tables. NewPat runs each regional panel with the corresponding caller on the same maternal sample and reuses the autosomal counts. The X and Y panels must contain markers previously validated for specificity. With **both** autosomal branches enabled, choose which one supplies Fetal Sex.
+
+SNP panels accept four tab-separated columns (`chr`, `pos`, `ref`, `alt`) or three (`chr:pos`, `ref`, `alt`). DNP calling panels take five columns (`chr`, `pos1`, `pos2`, `ref`, `alt`). The header is optional. For human chromosomes 1–22, X and Y, NewPat matches either spelling (for example `1` or `chr1`) to the reference or imported pileup. It records identical duplicates in the input-validation log and reports conflicting alleles before calling.
 
 ```powershell
-& $newpat workflow analyze --caller both --sample Mother ".\maternal.bam" `
-  --reference ".\genome.fa" --dnp-panel ".\autosomes-X.txt" --snp-panel ".\snp-with-Y.tsv" `
-  --fetal-sex Mother
+& $newpat workflow analyze --caller snp --sample Mother ".\maternal.bam" `
+  --reference ".\genome.fa" --snp-panel ".\autosomal-snps.tsv" `
+  --fetal-sex Mother --fetal-autosomes SNP --fetal-x SNP ".\x-snps.tsv" --fetal-y SNP ".\y-snps.tsv"
 ```
 
 With two existing tables, pass the maternal sample ID, the combined autosomal/X DNP table and the Y SNP table in that order. NewPat assigns DNP rows to regions using the chromosome column, then applies the scientific filters.
@@ -165,13 +267,17 @@ With two existing tables, pass the maternal sample ID, the combined autosomal/X 
 & $newpat workflow analyze --caller tables --fetal-sex Mother ".\maternal_DNP.txt" ".\maternal_Y.txt"
 ```
 
-If autosomal and X DNP counts are in separate tables, supply the three files by name.
+For three regional count tables, supply the autosomal, X and Y files by name. The coordinate columns identify the marker type in each table.
 
 ```powershell
 & $newpat fetal-sex --autosomes ".\maternal_autosomes.txt" --x ".\maternal_X.txt" --y ".\maternal_Y.txt"
 ```
 
-The summary records the classification (F, M or Undetermined), three ratios, site counts and the thresholds used. Three site tables document the underlying observations. The classification thresholds are preliminary. The published [inputs and expected outputs](https://github.com/lpistacchia/NEWPAT/tree/dde1a759e4b994a42ec9c9651f896394c546b109/Fetal_sex/examples) can be used to check an installation.
+In new DNP/DNP/SNP and SNP/SNP/SNP experiments the desktop checks the [three site minima](GUI.md#select-fetal-sex-inputs) and the autosomal fetal fraction after filtering and manual exclusions. For each retained informative autosomal site, calculate `200 × fetal_reads / (N_REF + N_ALT)`. The median of these site percentages must reach 0.5% for DNP or 2% for SNP by default. You can set each minimum separately. These thresholds apply only to fetal sex. An unavailable fraction or an unmet minimum gives **Not assessable**.
+
+`MFF_A` remains the arithmetic mean of non-maternal reads per informative autosomal site. The three ratios are `A = MFF_X / MFF_A`, `B = MFF_Y / MFF_A` and `C = MFF_Y / MFF_X`. With the default thresholds, the female pattern requires A ≥ 0.5, B ≤ 0.1 and C ≤ 0.1. The male pattern requires A < 0.5, B ≥ 1 and C ≥ 2. A missing ratio or disagreement gives **Undetermined**.
+
+Read `Fetal_sex_summary.txt` as the **native engine output**. It records F, M or Undetermined for DNP/DNP/SNP and **Not classified** for the other combinations, including SNP/SNP/SNP. The 1.0 desktop and PDF apply the recorded minima and ratio thresholds for both supported combinations. The [two worked cases](../tests/fixtures/fetal_sex/README.md) show how to check the native tables and the desktop assessment separately.
 
 ## Text wizard and troubleshooting
 

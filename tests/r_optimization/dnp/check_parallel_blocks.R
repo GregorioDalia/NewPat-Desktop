@@ -245,7 +245,7 @@ main <- function() {
   real_size_labels <- data.frame(df.chr = paste0("chr1:", rows), uniq = rows)
   real_size_refs <- data.frame(POS = as.character(rows))
   Sys.unsetenv("NEWPAT_MAX_WORKERS")
-  for (profile in list(list(cpu = 4L, ram = 3905, rss = 192, target = 4827818, blocks = 106L, pool = 4L),
+  for (profile in list(list(cpu = 4L, ram = 3905, rss = 192, target = 20840448, blocks = 23L, pool = 2L),
                        list(cpu = 32L, ram = 15858, rss = 191, target = 27809109, blocks = 18L, pool = 7L))) {
     env <- resource_env(profile$ram, profile$cpu, profile$rss * 1024)
     sized <- env$newpat_dnp_plan(real_size_index, real_size_labels, real_size_refs)
@@ -256,9 +256,8 @@ main <- function() {
               pool$coordinator_rss_mib + pool$workers * peak <= pool$memory_budget_mib,
               identical(unlist(lapply(sized$blocks, `[[`, "locus_ids")), rows))
   }
-  # Moving a large run across the translated-worker threshold must not
-  # fragment it into a separate read/task per locus to expose extra workers.
-  Sys.setenv(NEWPAT_DNP_LIMA_ARM64 = "1", NEWPAT_DNP_OPTIMIZED_IO = "1")
+  # Adding one MiB at the 4 GiB boundary must not fragment the same
+  # pileup into a separate read/task per locus to expose extra workers.
   capacities <- c(4096L, 4097L, 5120L, 6144L, 7168L, 8192L)
   expected_workers <- c(2L, 2L, 2L, 3L, 3L, 4L)
   blocks <- integer(length(capacities))
@@ -273,7 +272,6 @@ main <- function() {
               identical(unlist(lapply(plan$blocks, `[[`, "locus_ids")), rows))
   }
   stopifnot(blocks[[1L]] == 22L, blocks[[2L]] == blocks[[1L]])
-  Sys.unsetenv(c("NEWPAT_DNP_LIMA_ARM64", "NEWPAT_DNP_OPTIMIZED_IO"))
   cat("DNP deep scheduling: VM profiles, both block limits, ordered loci and estimated concurrent memory passed.\n")
   cat("DNP resource profiles: 2/4/8 GiB fixed budgets preserve numeric values, read identity, row order and indivisible windows.\n")
   cat("DNP parallel dispatcher: ordered fork results, isolated connections, parent progress, errors and limits passed.\n")

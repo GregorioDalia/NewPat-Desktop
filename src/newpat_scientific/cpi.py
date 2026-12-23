@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
-import shutil
 import unicodedata
 
+from newpat_scientific.chromosomes import chromosome_region
+from newpat_scientific.cpi_staging import CpiStaging
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
 from newpat_scientific.files import (
-    require_count_input, require_file, require_population_frequencies, detect_marker_type,
+    FileIdentities, locus_key, nonnegative_integer, table_rows,
+    inspect_count_input, require_file, FrequencyAlleles, detect_marker_type,
     write_input_report,
 )
 from newpat_scientific.panels import read_position_panel, write_position_panel
@@ -21,6 +23,16 @@ REQUEST_FIELDS = {
     "schema_version", "workflow", "samples", "pairs", "mother_prefix", "father_prefix",
     "popfreq", "cutoff_mode", "cutoffs", "work_dir", "out_dir",
 }
+
+
+def validate_cutoff_label(label: str, *, language: str = "it") -> None:
+    # R parses comma/equal separators, then writes the curve as unquoted TSV.
+    # A literal double quote can be decoded as a field delimiter on readback.
+    if not label or any(char in ',="' or unicodedata.category(char) == "Cc" for char in label):
+        raise ValidationError(
+            "Enter a CPI panel name without commas, equal signs, double quotes or control characters."
+            if language == "en" else
+            "Etichetta cutoff non valida. Evitare virgole, '=', virgolette doppie e caratteri di controllo.")
 
 
 def _absolute_path(value: object, label: str) -> Path:
@@ -91,7 +103,7 @@ def normalize_pairs(pairs: object, mother_prefix: object, father_prefix: object)
 
 
 def prepare_cpi(request: object) -> list[str]:
-    """Validate a CPI request before writing byte-preserving staged inputs."""
+    """Validate a CPI request before writing staged inputs."""
     if not isinstance(request, dict) or not REQUEST_FIELDS.issubset(request) or set(request) - REQUEST_FIELDS - {"presentation", "marker_type", "scientific_settings", "err_const"}:
         raise ValidationError("Richiesta CPI non valida: campi mancanti o inattesi.")
     validate_request_presentation(request)
@@ -101,7 +113,7 @@ def prepare_cpi(request: object) -> list[str]:
         raise ValidationError("Workflow della richiesta CPI non valido.")
     popfreq = require_file(_absolute_path(request["popfreq"], "Frequenze di popolazione"),
                            "Frequenze di popolazione")
-    marker = detect_marker_type(popfreq)
+    marker = detect_marker_type(popfreq, whitespace=False)
     if request.get("marker_type") not in (None, "auto", marker):
         raise ValidationError("Tipo di marcatore diverso dalle frequenze di popolazione.")
     overrides = normalize_settings("cpi", request.get("scientific_settings", {}))
@@ -116,7 +128,10 @@ def prepare_cpi(request: object) -> list[str]:
     if not isinstance(selected, list) or not selected:
         raise ValidationError("Nessuna tabella di input per CPI.")
     samples: dict[str, Path] = {}
-    warnings = []
+    identities = FileIdentities()
+    frequencies = FrequencyAlleles(popfreq, marker)
+    warnings = frequencies.warnings
+    count_contigs = {}
     for item in selected:
         if not isinstance(item, dict) or set(item) != {"path", "name"}:
             raise ValidationError("Descrizione campione CPI non valida.")
@@ -124,13 +139,13 @@ def prepare_cpi(request: object) -> list[str]:
         if name not in required_names or name in samples:
             raise ValidationError(f"Campione CPI inatteso o duplicato: {name}")
         source = require_file(_absolute_path(item["path"], "Output del caller"), "Output del caller")
-        if any(source.samefile(previous) for previous in samples.values()):
-            raise ValidationError("Uno stesso file non può rappresentare campioni CPI distinti.")
-        warnings.extend(require_count_input(source, marker_type=marker, cpi=True))
+        identities.claim_sample(source, name, "CPI")
+        issues, count_contigs[name] = inspect_count_input(source, marker, cpi=True, frequencies=frequencies)
+        warnings.extend(issues)
         samples[name] = source
     if set(samples) != set(required_names):
         raise ValidationError("Mancano campioni richiesti dalle coppie CPI.")
-    warnings.extend(require_population_frequencies(popfreq, marker_type=marker))
+    staging = CpiStaging(count_contigs, frequencies)
 
     mode = request["cutoff_mode"]
     cutoffs = request["cutoffs"]
@@ -153,13 +168,15 @@ def prepare_cpi(request: object) -> list[str]:
         if mode == "panel":
             if label:
                 raise ValidationError("Il pannello singolo CPI non richiede un'etichetta.")
-        elif not label or any(char in ",=" or unicodedata.category(char) == "Cc" for char in label):
-            raise ValidationError("Etichetta cutoff non valida: evitare virgole, '=' e caratteri di controllo.")
+        else:
+            validate_cutoff_label(label)
         if label in labels:
             raise ValidationError(f"Etichetta cutoff duplicata: {label}")
         labels.add(label)
         source = require_file(_absolute_path(item["path"], "Pannello cutoff"), "Pannello cutoff")
-        panels.append((label, source, read_position_panel(source, marker_type=marker)))
+        records = read_position_panel(source, marker_type=marker, contigs=staging.contigs, warnings=warnings)
+        frequencies.check_panel(source, records)
+        panels.append((label, source, records))
 
     work_dir = _absolute_path(request["work_dir"], "Cartella di lavoro")
     out_dir = _absolute_path(request["out_dir"], "Cartella risultati")
@@ -181,7 +198,8 @@ def prepare_cpi(request: object) -> list[str]:
     staged_dir = work_dir / "inputs"
     native_panels = [work_dir / (f"{marker}panel.txt" if mode == "panel" else f"cutoff_{number:03d}.tsv")
                      for number in range(1, len(panels) + 1)]
-    for destination in [staged_dir, *native_panels, work_dir / "input-validation.json"]:
+    native_population = work_dir / "population.tsv"
+    for destination in [staged_dir, *native_panels, native_population, work_dir / "input-validation.json"]:
         if destination.exists() or destination.is_symlink():
             raise ValidationError(f"Preparazione già presente: {destination}")
 
@@ -189,15 +207,13 @@ def prepare_cpi(request: object) -> list[str]:
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     staged_dir.mkdir()
-    for name in required_names:
-        shutil.copy2(samples[name], staged_dir / name)
+    popfreq, normalized = staging.prepare(samples, staged_dir, popfreq, native_population)
     maps = []
     for (label, _, records), destination in zip(panels, native_panels):
         write_position_panel(records, destination, marker_type=marker)
         maps.append(f"{label}={destination}" if label else str(destination))
-    write_input_report(work_dir, "cpi", warnings,
-                       normalized=[(source, destination) for (_, source, _), destination
-                                   in zip(panels, native_panels)])
+    normalized.extend((source, destination) for (_, source, _), destination in zip(panels, native_panels))
+    write_input_report(work_dir, "cpi", warnings, normalized=normalized)
     arguments = [
         "--pileup_dir", str(staged_dir), "--out_dir", str(out_dir),
         f"--pairs={pairs}", f"--mother_prefix={request['mother_prefix']}",
@@ -210,3 +226,111 @@ def prepare_cpi(request: object) -> list[str]:
     if maps:
         arguments.append("--cutoff_map=" + ",".join(maps))
     return arguments
+
+
+def _shared_candidates(work: Path, marker: str, mother: str, father: str, panel: Path | None,
+                       settings: dict, expected_maternal: int) -> int:
+    """Count qualifying shared loci before frequency and paternal genotype selection."""
+    coordinates = {"chr", "pos"} if marker == "SNP" else {"chr", "pos1", "pos2"}
+    selected = None if panel is None else {
+        locus_key(row, panel, line, marker) for line, row in table_rows(panel, coordinates, "CPI panel")
+    }
+
+    def covered(name):
+        path = work / "inputs" / name
+        columns = coordinates | {"N_REF", "N_ALT", "N_Other", "total_count"}
+        for line, row in table_rows(path, columns, "CPI counts", whitespace=True):
+            key = locus_key(row, path, line, marker)
+            if chromosome_region(key[0]) != "autosomes" or (selected is not None and key not in selected):
+                continue
+            if row["total_count"] == "NA":
+                continue
+            total = nonnegative_integer(row["total_count"], path, line, "total_count")
+            if total < (settings["min_coverage"] or 1):
+                continue
+            ref, alt, other = (nonnegative_integer(row[col], path, line, col)
+                               for col in ("N_REF", "N_ALT", "N_Other"))
+            if ref + alt + other != total:
+                raise ValidationError("CPI: inconsistent staged read counts.")
+            yield key, ref, alt
+
+    maternal = set()
+    for key, ref, alt in covered(mother):
+        if ref + alt == 0:
+            continue
+        ratio = ref / (ref + alt)
+        if ratio >= settings["homozygous_ref_min"]:
+            reads = alt
+        elif ratio <= settings["homozygous_alt_max"]:
+            reads = ref
+        else:
+            continue
+        if (reads >= (settings["min_fetal_reads"] or 1)
+                and 100 * reads / (ref + alt) >= (settings["min_fetal_percent"] or 0)):
+            maternal.add(key)
+    count = other_only = 0
+    for key, ref, alt in covered(father):
+        if key in maternal:
+            count += 1
+            other_only += int(ref + alt == 0)
+    if not other_only or len(maternal) != expected_maternal:
+        raise ValidationError("CPI: unable to reconcile missing paternal candidate count.")
+    return count
+
+
+def publish_cpi_summary(request: dict) -> None:
+    """Resolve the native 0/0 count only when an all-Other father passed the filters.
+
+    The native curve already keeps these candidates without assigning a genotype
+    or PI. Its HET_with_frequency omits sites without a population row, so that
+    column alone cannot replace N_sites_father. Preserve the native CSV in work.
+    """
+    settings = normalize_settings("cpi", request.get("scientific_settings"))
+    if settings["other_fraction_max"] != 1:
+        return
+    work, output = Path(request["work_dir"]), Path(request["out_dir"])
+    path = output / "Summary_FetalFraction_CPI.csv"
+    if path.is_symlink() or not path.is_file():
+        raise ValidationError("Missing or invalid prenatal CPI summary.")
+    marker = request.get("marker_type", "DNP")
+    pairs = {}
+    for pair in request["pairs"].split(","):
+        mother, father = (name.strip() for name in pair.split(":"))
+        pairs[f"Mother{mother}-Father{father}_{marker}s"] = (
+            request["mother_prefix"] + mother + ".txt", request["father_prefix"] + father + ".txt")
+    if request["cutoff_mode"] == "all":
+        panels = {None: None}
+    elif request["cutoff_mode"] == "panel":
+        panel = work / f"{marker}panel.txt"
+        panels = {str(panel): panel}
+    else:
+        panels = {entry["label"].strip(): work / f"cutoff_{index:03d}.tsv"
+                  for index, entry in enumerate(request["cutoffs"], 1)}
+    columns = {"Pair", "N_sites_mother", "N_sites_father"}
+    lines = None
+    for line, row in table_rows(path, columns, "CPI summary", delimiter=","):
+        if row["N_sites_father"] != "NA":
+            continue
+        if row["Pair"] not in pairs or row.get("Cutoff") not in panels:
+            raise ValidationError("Unexpected prenatal CPI pair or cutoff.")
+        maternal = nonnegative_integer(row["N_sites_mother"], path, line, "N_sites_mother")
+        count = _shared_candidates(work, marker, *pairs[row["Pair"]], panels[row.get("Cutoff")],
+                                   settings, maternal)
+        # Preserve R's exact quoting and precision outside the one missing cell.
+        # Pair and Cutoff cannot contain commas or newlines in the native map.
+        if lines is None:
+            original = path.read_bytes()
+            lines = original.splitlines(keepends=True)
+        index = list(row).index("N_sites_father")
+        fields = lines[line - 1].split(b",")
+        if len(fields) != len(row) or fields[index] != b"NA":
+            raise ValidationError("Unexpected native prenatal CPI summary format.")
+        fields[index] = str(count).encode("ascii")
+        lines[line - 1] = b",".join(fields)
+    if lines is not None:
+        with (work / "native-Summary_FetalFraction_CPI.csv").open("xb") as native:
+            native.write(original)
+        prepared = output / ".cpi-summary.csv"
+        with prepared.open("xb") as stream:
+            stream.writelines(lines)
+        prepared.replace(path)

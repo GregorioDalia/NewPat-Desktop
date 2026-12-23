@@ -9,56 +9,38 @@ import signal
 import subprocess
 import sys
 import threading
+import sqlite3
 import uuid
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Iterator, TextIO
 
 from newpat import __version__
 from newpat.environment import setting
-from newpat.errors import RuntimeExecutionError, RuntimeInterruptedError, ValidationError
+from newpat.errors import RuntimeExecutionError, RuntimeInterruptedError, ValidationError, run_error_record
 from newpat.experiments.diagnostics import (
     diagnose, inspect_container, observe_lima_failure, sampled_oom_kills, settle_oom_observation,
 )
+from newpat.experiments.engine_contract import (
+    BUNDLED_WORKFLOW_INTERFACES, CALLER_OVERLAP_INTERFACE, INDEX_REUSE_INTERFACE, PLAN_WORKFLOWS,
+    validate_engine_description,
+)
+from newpat.experiments.index_session import IndexSession
 from newpat.experiments.mounts import InputMounts
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.performance import ContainerPerformanceObserver
 from newpat.experiments.progress import ProgressObserver, ProgressRenderer, ProgressSnapshot
-from newpat.experiments.recovery import incomplete_runs, ownership_labels, reconcile_run
+from newpat.experiments.recovery import (
+    _native_daemon_matches, command_stopped_by_user, incomplete_runs, ownership_labels, reconcile_run,
+    reports_missing_container,
+)
 from newpat.experiments.tracking import (
-    RunOutcome, RunRecord, file_evidence, project_evidence, read_run_status, utc_now, verify_input_evidence,
+    RunOutcome, RunRecord, file_evidence, project_evidence, utc_now, verify_input_evidence,
 )
 from newpat.experiments.transport import DockerTransport, cleanup_process_options
 from newpat.processes import background_process_options
 from newpat.paths import ProjectLayout
 from newpat.validation.integrity import verify_sha256_manifest
-
-
-BUNDLED_WORKFLOW_INTERFACES = {
-    "dnp-call": "dnp-call-v1",
-    "contamination": "contamination-v2",
-    "snp-call": "snp-call-v2",
-    "cpi": "cpi-v4",
-    "cpin": "cpin-v2",
-    "fetal-sex": "fetal-sex-v3",
-}
-BUNDLED_WORKFLOW_LABELS = {
-    "contamination": "Contamination", "dnp-call": "DNPcall", "snp-call": "SNPcall", "cpi": "CPI prenatale",
-    "cpin": "CPI postnatale", "fetal-sex": "Sesso fetale",
-    "workflow-plan-all": "Workflow di analisi",
-    "workflow-plan": "Workflow automatico",
-    "workflow-plan-cpi": "Workflow automatico con CPI",
-    "workflow-plan-snp": "Workflow SNPcall su piu' campioni",
-    "workflow-plan-with-snp": "Workflow automatico con SNPcall",
-}
-PLAN_EXECUTION_INTERFACE = "workflow-plan-execution-v2"
-PLAN_WORKFLOWS = {
-    "workflow-plan-all": tuple(BUNDLED_WORKFLOW_INTERFACES),
-    "workflow-plan": ("dnp-call", "contamination"),
-    "workflow-plan-cpi": ("dnp-call", "contamination", "cpi"),
-    "workflow-plan-snp": ("snp-call",),
-    "workflow-plan-with-snp": ("dnp-call", "contamination", "cpi", "snp-call"),
-}
 
 
 @contextmanager
@@ -82,10 +64,13 @@ class DockerComposeRunner:
         self, layout: ProjectLayout, dry_run: bool = False, *,
         transport: DockerTransport | None = None,
         options: ExecutionOptions | None = None,
+        index_session: IndexSession | None = None,
         progress_callback: Callable[[ProgressSnapshot], None] | None = None,
         run_finished_callback: Callable[[RunOutcome], None] | None = None,
     ) -> None:
         self.layout = layout
+        self._index_session = index_session
+        self._index_transfer = None
         self._progress_callback = progress_callback
         self._run_finished_callback = run_finished_callback
         self._write_lock = threading.RLock()
@@ -101,7 +86,10 @@ class DockerComposeRunner:
             dry_run=dry_run,
         )
         self._backend_ready = False
+        self._producer_options = {}
         self.last_run_dir: Path | None = None
+        self._scheduling_language = "it"
+        self.admission_warning = False
         self._hash_progress_key: tuple[Path, int] | None = None
 
     @contextmanager
@@ -114,6 +102,18 @@ class DockerComposeRunner:
         # lock is reentrant when record_run calls run in the same process.
         with analysis_session(self.layout):
             yield
+
+    def _release_resources(self, stack: ExitStack) -> None:
+        """Preserve the recorded outcome and any original error on release failure."""
+        try:
+            stack.close()
+        except (OSError, RuntimeExecutionError, ValidationError) as exc:
+            self.admission_warning = True
+            warning = ("Could not confirm release of the resource reservation"
+                       if self._scheduling_language == "en" else
+                       "Rilascio della prenotazione delle risorse non confermato")
+            with suppress(OSError, ValueError):
+                self._write(f"{warning} ({type(exc).__name__}).\n", log=False)
 
     def _record_resource_snapshot(self) -> None:
         if self.dry_run or self._record is None:
@@ -135,28 +135,93 @@ class DockerComposeRunner:
         )
         self._record.save()
 
-    def _finalize_status(self, record: RunRecord, status: str) -> None:
-        """Set the terminal status before saving run metadata and its report."""
+    def _log_failure(self, record: RunRecord, error: OSError) -> None:
+        if "log_error" in record.data:
+            return
+        # A file exception may include a private path. Only retain its type and code.
+        code = f", errno {error.errno}" if error.errno is not None else ""
+        diagnostic = f"execution.log ({type(error).__name__}{code})"
+        record.data["log_error"] = diagnostic
+        with suppress(OSError):
+            self._write(f"Registro tecnico incompleto: {diagnostic}.\n", log=False)
+
+    @contextmanager
+    def _execution_log(self, record: RunRecord) -> Iterator[None]:
+        try:
+            log = record.log_path.open("x", encoding="utf-8", newline="\n")
+        except OSError as exc:
+            self._log_failure(record, exc)
+            raise
+        self._log = log
+        try:
+            yield
+        finally:
+            self._log = None
+            try:
+                log.close()
+            except OSError as exc:
+                # A deferred flush must not replace a persisted result or its cause.
+                self._log_failure(record, exc)
+
+    def _final_message(self, record: RunRecord | None, text: str) -> None:
+        """Only terminal diagnostics are optional. Earlier log errors still fail the run."""
+        try:
+            self._write(text)
+        except OSError as exc:
+            if record is not None:
+                self._log_failure(record, exc)
+
+    def _finalize_status(self, record: RunRecord, status: str) -> bool | None:
+        """Set terminal status. Return True only for a verified, receipted success."""
         record.data["status"] = status
+        if status == "planned":
+            return
+        try:
+            # Even the inventory lookup can fail if a results volume goes
+            # offline. Never replace the engine outcome with a receipt error.
+            if status != "succeeded" and not self._check_partial_results(record):
+                return
+            if not self._bundled_workflow:
+                return
+            from newpat.experiments.result_receipts import receipt_database, record_receipt
+            record.data["result_receipt"] = 1
+            record_receipt(receipt_database(self.layout.data_dir), record.run_dir, record.data)
+            return status == "succeeded"
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._final_message(record, f"Ricevuta di integrità non disponibile ({exc}). "
+                                "Il referto richiede una nuova verifica.\n")
 
     def _write_run_report(self, record: RunRecord) -> None:
         try:
             from newpat.run_report import write_run_report
             record.data["report"] = write_run_report(record.run_dir)
-            self._write(f"Resoconto: {record.run_dir / record.data['report']['summary']}\n")
+            self._final_message(record, f"Resoconto: {record.run_dir / record.data['report']['summary']}\n")
         except Exception as exc:
             # A report failure must be visible, but must not change the outcome
             # of a completed scientific computation or replace its exception.
             record.data["report_error"] = {"type": type(exc).__name__, "message": str(exc)}
-            self._write("Resoconto leggibile non creato; risultati, execution.log e run.json "
-                        "restano disponibili.\n")
+            self._final_message(record, "Resoconto leggibile non creato. "
+                                "Risultati e run.json restano disponibili.\n")
+
+    def _save_terminal_record(self, record: RunRecord, error: BaseException | None) -> None:
+        try:
+            record.save()
+        except OSError:
+            if not isinstance(error, KeyboardInterrupt):
+                raise
+            # A transient I/O failure during cancellation must not leave the
+            # final run marked as running. Never retry the command itself.
+            record.save()
+            error.add_note("Stato finale salvato in run.json al secondo tentativo.")
+
+    def _save_report_metadata(self, record: RunRecord) -> None:
         try:
             record.save()
         except (OSError, ValueError, TypeError) as exc:
             # The final scientific status was saved before this optional report
             # hook. A second metadata write must not replace that outcome.
-            self._write(f"Metadati del resoconto non salvati ({type(exc).__name__}); "
-                        "consultare il run.json gia' presente.\n")
+            self._final_message(record, f"Metadati del resoconto non salvati ({type(exc).__name__}). "
+                                "Consultare il run.json già presente.\n")
 
     def _write_sample_mapping(self, parameters: dict[str, Any]) -> None:
         from newpat.run_report import sample_rows
@@ -179,6 +244,12 @@ class DockerComposeRunner:
         if self._input_mounts_file is not None:
             command.extend(["-f", self._transport.host_path(self._input_mounts_file)])
         return command
+
+    def _index_cleanup_warning(self, error):
+        message = ("Could not delete the temporary index transfer directory"
+                   if self._scheduling_language == "en" else
+                   "Impossibile rimuovere la cartella temporanea di trasferimento degli indici")
+        self._final_message(self._record, f"{message} ({error}).\n")
 
     def _write_engine_compose(self, image: str) -> None:
         """Create an independent service; Compose overrides retain legacy mounts."""
@@ -217,6 +288,8 @@ class DockerComposeRunner:
             "VROOM_THREADS": "1",
         })
         if not self.dry_run:
+            if self._index_transfer is not None:
+                service["environment"].update(self._index_transfer.environment)
             from newpat.resources import fixed_execution_budget
             budget = self._record.data.get("resource_budget")
             if budget is None:
@@ -225,26 +298,31 @@ class DockerComposeRunner:
             service["environment"]["NEWPAT_FIXED_RESOURCE_BUDGET"] = json.dumps(
                 budget, ensure_ascii=True, allow_nan=False, separators=(",", ":"),
             )
-        scheduling = self._record.data.get("concurrent_execution", {}).get("step_scheduling")
-        if scheduling and scheduling.get("interface") == "step-budget-v1":
-            service["environment"]["NEWPAT_DESKTOP_SCHEDULER"] = str(
-                self.layout.container_path(run_dir / "work" / "desktop-scheduling")).replace("$", "$$")
-        if self.options.max_workers is not None:
-            service["environment"]["NEWPAT_MAX_WORKERS"] = str(self.options.max_workers)
+            trial = setting("EXPERIMENTAL_CALLER_OVERLAP") == "1"
+            measure = setting("CALLER_BENCHMARK") == "1"
+            if trial or measure:
+                steps = self._record.data.get("parameters", {}).get("plan", {}).get("steps", ())
+                if {"dnp-call", "snp-call"}.issubset(step["workflow"] for step in steps):
+                    engine = self._record.data["runtime"]["engine"]
+                    if engine.get("experimental_caller_overlap") == CALLER_OVERLAP_INTERFACE:
+                        if trial:
+                            service["environment"]["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
+                        if measure:
+                            service["environment"]["NEWPAT_CALLER_BENCHMARK"] = "1"
+                    elif trial:
+                        self._write("Il motore installato non supporta l'esecuzione sperimentale simultanea "
+                                    "di DNPcall e SNPcall. NewPat usa la pianificazione ordinaria.\n")
+        for limit in ("max_workers", "dnp_pileup_workers", "dnp_r_workers"):
+            value = getattr(self.options, limit)
+            if value is not None:
+                service["environment"]["NEWPAT_" + limit.upper()] = str(value)
         if self.options.cpus is not None:
             service["environment"]["NEWPAT_CPU_LIMIT"] = str(self.options.cpus)
         if self.options.memory_mb is not None:
             service["environment"]["NEWPAT_MEMORY_LIMIT_MIB"] = str(self.options.memory_mb)
-        backend = self._transport.backend
-        architecture = platform.machine().lower()
-        arm_lima = backend == "lima" and architecture == "arm64"
-        if backend == "lima":
+        if self._transport.backend == "lima":
             from newpat.macos_runtime import scientific_platform
-            service["platform"] = scientific_platform(architecture)
-        if arm_lima:
-            service["environment"]["NEWPAT_DNP_LIMA_ARM64"] = "1"
-        if arm_lima or (backend == "native" and sys.platform == "linux" and architecture == "x86_64"):
-            service["environment"]["NEWPAT_DNP_OPTIMIZED_IO"] = "1"
+            service["platform"] = scientific_platform(platform.machine().lower())
         service.update(self.options.compose_limits())
         destination = run_dir / "work" / "engine-compose.json"
         with destination.open("x", encoding="utf-8", newline="\n") as handle:
@@ -269,8 +347,11 @@ class DockerComposeRunner:
         if self._record is None:
             return
         self._hash_progress_key = None
+        # A stopped job's progress callback would immediately raise cancellation
+        # again, even for an intact input of a completed step.
+        progress = None if phase == "after_failure" else self._hash_progress
         for evidence in self._record.data["inputs"]:
-            verify_input_evidence(evidence, progress=self._hash_progress)
+            verify_input_evidence(evidence, progress=progress)
         self._record.data.setdefault("input_verifications", []).append({
             "phase": phase, "verified_at": utc_now(),
             "hashed_inputs": sum(item.get("sha256") is not None
@@ -278,7 +359,29 @@ class DockerComposeRunner:
             "metadata_only_inputs": sum(item.get("sha256") is None
                                         for item in self._record.data["inputs"]),
         })
-        self._record.save()
+        if phase != "after_failure":
+            self._record.save()
+
+    def _check_partial_results(self, record: RunRecord) -> bool:
+        """Check provenance and return whether there is an inventory to seal."""
+        error = record.data["error"]
+        if error.get("code") == "unverified":
+            return False  # Do not retry sealing an inventory that just failed verification.
+        if error.get("code") in ("input_changed", "input_unavailable"):
+            record.data["input_verification_error"] = error
+        if (not self._bundled_workflow or self.dry_run
+                or not (record.run_dir / "output/workflow/workflow-state.json").is_file()):
+            return False
+        if ("input_verification_error" in record.data
+                or any(item["phase"] == "after_execution" for item in record.data.get("input_verifications", []))):
+            return True
+        try:
+            self._verify_inputs("after_failure")
+        except Exception as exc:
+            # Keep the original execution error and the provenance failure separately.
+            record.data["input_verification_error"] = run_error_record(exc)
+            self._final_message(record, f"Verifica finale degli input non riuscita: {exc}\n")
+        return True
 
     def reconcile_run(self, run_dir: Path, *, stop: bool = False) -> dict[str, Any]:
         if self.dry_run:
@@ -293,156 +396,45 @@ class DockerComposeRunner:
             raise ValidationError("La verifica delle esecuzioni richiede il runtime; rimuovere --dry-run.")
         return incomplete_runs(self)
 
-    @staticmethod
-    def _validate_engine_description(
-        description: Any, workflow: str | None = None,
-    ) -> dict[str, Any]:
-        """Validate the negotiated contract, recording image-owned source hashes."""
-        digest = re.compile(r"[0-9a-f]{64}\Z")
-        required_workflows = set(BUNDLED_WORKFLOW_INTERFACES)
-        required_preparation = {
-            "engine/main.py", "lib/newpat_scientific/__init__.py",
-            "lib/newpat_scientific/errors.py", "lib/newpat_scientific/panels.py",
-            "lib/newpat_scientific/files.py", "lib/newpat_scientific/contamination.py",
-            "lib/newpat_scientific/fetal_sex.py",
-            "lib/newpat_scientific/snp.py", "lib/newpat_scientific/dnp.py",
-            "lib/newpat_scientific/cpi.py", "lib/newpat_scientific/cpin.py",
-            "lib/newpat_scientific/settings.py", "lib/newpat_scientific/settings.R",
-            "lib/newpat_scientific/settings_data.json",
-            "lib/newpat_scientific/outputs.py",
-            "lib/newpat_scientific/presentation.py", "lib/newpat_scientific/presentation.R",
-            "lib/newpat_scientific/parallel.py", "lib/newpat_scientific/parallel.R",
-            "lib/newpat_scientific/plots.R", "lib/newpat_scientific/snp_summary.py",
-            "lib/newpat_scientific/snp_parallel.py",
-        }
+    _validate_engine_description = staticmethod(validate_engine_description)
 
-        def has_digest(value: Any) -> bool:
-            return isinstance(value, str) and digest.fullmatch(value) is not None
-
-        def relative_path(value: Any, prefix: str) -> bool:
-            return (isinstance(value, str) and value.startswith(prefix) and "\\" not in value
-                    and all(part not in ("", ".", "..") for part in value.split("/")))
-
-        is_plan = workflow in PLAN_WORKFLOWS
-        if is_plan:
-            required_preparation.update({
-                "lib/newpat_scientific/plan.py", "lib/newpat_scientific/executor.py",
-            })
-        expected_interfaces = (
-            BUNDLED_WORKFLOW_INTERFACES if workflow is None else
-            {name: BUNDLED_WORKFLOW_INTERFACES[name] for name in PLAN_WORKFLOWS[workflow]}
-            if is_plan else
-            {workflow: BUNDLED_WORKFLOW_INTERFACES.get(workflow)}
-        )
-        valid = isinstance(description, dict) and all(expected_interfaces.values())
-        if valid:
-            manifest = description.get("manifest")
-            workflows = description.get("workflows")
-            interfaces = description.get("workflow_interfaces")
-            preparation = description.get("preparation")
-            validation = description.get("scientific_validation")
-            parallel = description.get("parallel_execution")
-            settings = description.get("scientific_settings")
-            valid = (
-                type(description.get("schema_version")) is int
-                and description.get("schema_version") == 1
-                and description.get("interface") == "native-r-v1"
-                and isinstance(interfaces, dict)
-                and all(interfaces.get(name) == expected
-                        for name, expected in expected_interfaces.items())
-                and isinstance(manifest, dict)
-                and manifest.get("path") == "scientific/SHA256SUMS"
-                and has_digest(manifest.get("sha256"))
-                and isinstance(workflows, dict)
-                and set(workflows) == required_workflows
-                and all(isinstance(source, dict)
-                        and relative_path(source.get("script"), "scientific/")
-                        and has_digest(source.get("sha256")) for source in workflows.values())
-                and isinstance(preparation, dict)
-                and preparation.get("interface") == "workflow-preparation-v1"
-                and isinstance(preparation.get("file_sha256"), dict)
-                and isinstance(validation, dict)
-                and isinstance(parallel, dict)
-                and isinstance(settings, dict)
-                and settings.get("interface") == "scientific-settings-v1"
-                and isinstance(settings.get("workflows"), list)
-                and all(isinstance(name, str) for name in settings["workflows"])
-                and required_workflows.issubset(settings["workflows"])
-                and parallel.get("interface") == "newpat-parallel-v1"
-                and type(parallel.get("schema_version")) is int
-                and parallel.get("schema_version") == 1
-                and parallel.get("default_mode") == "auto"
-                and parallel.get("modes") == ["auto", "serial"]
-                and parallel.get("max_workers") is True
-                and isinstance(parallel.get("workflows"), list)
-                and (required_workflows - {"fetal-sex"}).issubset(
-                    name for name in parallel["workflows"] if isinstance(name, str))
-                and validation.get("interface") == "scientific-validation-v1"
-                and validation.get("snp_alleles") == "uppercase-working-copy"
-                and all(isinstance(validation.get(key), list)
-                        and all(isinstance(name, str) for name in validation[key])
-                        and required_workflows.issubset(validation[key])
-                        for key in ("input_workflows", "output_workflows"))
-            )
-            if valid:
-                files = preparation["file_sha256"]
-                if description.get("desktop_scheduling") == "step-budget-v1":
-                    required_preparation.add("lib/newpat_scientific/desktop_scheduling.py")
-                valid = required_preparation.issubset(files) and all(
-                    (path == "engine/main.py" or relative_path(path, "lib/newpat_scientific/"))
-                    and has_digest(value) for path, value in files.items()
-                )
-            if valid and is_plan:
-                execution = description.get("plan_execution")
-                valid = (
-                    isinstance(execution, dict)
-                    and execution.get("interface") == PLAN_EXECUTION_INTERFACE
-                    and type(execution.get("schema_version")) is int
-                    and execution["schema_version"] == 1
-                    and isinstance(execution.get("workflows"), list)
-                    and set(PLAN_WORKFLOWS[workflow]).issubset(
-                        value for value in execution["workflows"] if isinstance(value, str)
-                    )
-                    and execution.get("scheduling") == "dependency-order-with-bounded-independent-snp"
-                    and execution.get("resume") is False
-                )
-        if not valid:
-            label = (BUNDLED_WORKFLOW_LABELS.get(workflow, workflow)
-                     if workflow is not None else "dei moduli scientifici")
-            contracts = ", ".join(str(value) for value in expected_interfaces.values())
-            if is_plan:
-                contracts = PLAN_EXECUTION_INTERFACE + ", " + contracts
-            raise RuntimeExecutionError(
-                f"L'immagine non offre il contratto {label} "
-                f"incorporato richiesto ({contracts}), con metadati scientifici completi. "
-                "Usare un runtime costruito per questa versione di NewPat."
-                " Sono richiesti i controlli scientific-validation-v1 sugli input e sugli output."
-                " Il runtime deve includere il supporto ai nomi originali nei risultati."
-                " E' richiesto il parallelismo configurabile newpat-parallel-v1."
-            )
-        return description
+    def _probe_image(self, *command: str) -> str:
+        """Check the pinned image without mounting client or experiment files."""
+        if self._image_id is None:
+            raise RuntimeExecutionError("Il runtime incorporato non è stato preparato.",
+                                        code="runtime_unavailable")
+        probe_name = "newpat-probe-" + uuid.uuid4().hex
+        return self._capture([
+            "docker", "run", "--rm", "--pull=never", "--name", probe_name,
+            "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=128m",
+            "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp", self._image_id, *command,
+        ], container_name=probe_name)
 
     def _describe_bundled_engine(self) -> dict[str, Any]:
-        if self._image_id is None:
-            raise RuntimeExecutionError("Il runtime incorporato non è stato preparato.")
-        probe_name = "newpat-probe-" + uuid.uuid4().hex
         try:
-            output = self._capture([
-                "docker", "run", "--rm", "--pull=never", "--name", probe_name,
-                "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=128m",
-                "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp", self._image_id,
-                "python3", "/opt/newpat/engine/main.py", "describe", "--json",
-            ], container_name=probe_name)
+            output = self._probe_image("python3", "/opt/newpat/engine/main.py", "describe", "--json")
             description = json.loads(output)
-        except (RuntimeExecutionError, ValueError) as exc:
+        except (RuntimeExecutionError, ValueError, RecursionError) as exc:
+            if getattr(exc, "code", None):
+                raise
             raise RuntimeExecutionError(
                 "Verifica del motore scientifico incorporato fallita. "
                 "Usare un runtime costruito per questa versione di NewPat."
-                + (" Consultare execution.log per i dettagli." if self._record else "")
+                + (" Consultare execution.log per i dettagli." if self._record else ""),
+                code="runtime_check_failed",
             ) from exc
         verified = self._validate_engine_description(
             description, self._bundled_workflow,
         )
+        if self.options.dnp_pileup_workers is not None or self.options.dnp_r_workers is not None:
+            plan = self._record.data.get("parameters", {}).get("plan", {}) if self._record else {}
+            runs_dnp = (any(step.get("workflow") == "dnp-call" for step in plan["steps"]) if "steps" in plan
+                        else self._bundled_workflow == "dnp-call" or
+                        "dnp-call" in PLAN_WORKFLOWS.get(self._bundled_workflow, ()))
+            if runs_dnp and verified["parallel_execution"].get("dnp_phase_worker_limits") is not True:
+                raise RuntimeExecutionError(
+                    "Il motore installato non supporta i limiti separati per pileup e calcolo R dei DNP. "
+                    "Aggiornare il motore o ripristinare la selezione automatica delle due fasi.")
         if self.options.performance_diagnostics:
             capability = verified.get("performance_diagnostics")
             files = verified.get("preparation", {}).get("file_sha256", {})
@@ -528,15 +520,15 @@ class DockerComposeRunner:
             if result.returncode:
                 raise RuntimeExecutionError(
                     f"Controllo del runtime fallito (codice {result.returncode}). "
-                    + self._transport.unavailable_message
+                    + self._transport.unavailable_message, code="runtime_check_failed",
                 )
             return result.stdout.strip()
         except FileNotFoundError as exc:
-            raise RuntimeExecutionError(self._transport.unavailable_message) from exc
+            raise RuntimeExecutionError(self._transport.unavailable_message, code="runtime_unavailable") from exc
         except subprocess.TimeoutExpired as exc:
             raise RuntimeExecutionError(
                 f"Il controllo del runtime ha superato {timeout} secondi. "
-                + self._transport.unavailable_message
+                + self._transport.unavailable_message, code="runtime_timeout",
             ) from exc
         finally:
             with _finish_cleanup():
@@ -546,51 +538,71 @@ class DockerComposeRunner:
                 if self._record:
                     self._record.save()
 
-    def _prepare_runtime(self) -> None:
-        os_type = self._capture(["docker", "info", "--format", "{{.OSType}}"])
-        if os_type != "linux":
-            raise RuntimeExecutionError("Il runtime NewPat richiede Docker con container Linux.")
-        # Compose provides image selection only. Probes run without host mounts.
+    def _configured_image(self) -> str:
         base = ["docker", "compose", "-f", self._transport.host_path(self.layout.compose_file)]
-        config = json.loads(self._capture(base + ["config", "--format", "json"]))
-        image_name = config["services"]["scientific"]["image"]
-        inspected = json.loads(self._capture([
+        output = self._capture(base + ["config", "--format", "json"])
+        try:
+            image = json.loads(output)["services"]["scientific"]["image"]
+            if not isinstance(image, str) or not image.strip() or "\0" in image:
+                raise ValueError
+            return image
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:
+            raise RuntimeExecutionError(
+                "Docker Compose non ha indicato un'immagine valida per il servizio scientifico.",
+                code="runtime_check_failed",
+            ) from exc
+
+    def _inspect_image(self, image_name: str) -> tuple[str, str]:
+        output = self._capture([
             "docker", "image", "inspect", image_name,
             "--format", '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}}}',
-        ]))
-        image_id, image_os, architecture = (
-            inspected["id"], inspected["os"], inspected["architecture"]
-        )
+        ])
+        try:
+            inspected = json.loads(output)
+            image_id, image_os, architecture = inspected["id"], inspected["os"], inspected["architecture"]
+            if not isinstance(architecture, str) or not architecture.strip():
+                raise ValueError
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:
+            raise RuntimeExecutionError(
+                "Docker ha restituito metadati incompleti o non validi per l'immagine scientifica.",
+                code="runtime_check_failed",
+            ) from exc
         if image_os != "linux":
-            raise RuntimeExecutionError("L'immagine scientifica deve essere Linux.")
-        if (
-            not isinstance(image_id, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None
-        ):
-            raise RuntimeExecutionError("Identità immutabile dell'immagine non valida.")
+            raise RuntimeExecutionError("L'immagine scientifica deve essere Linux.", code="runtime_check_failed")
+        if not isinstance(image_id, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
+            raise RuntimeExecutionError("Identità immutabile dell'immagine non valida.", code="runtime_check_failed")
+        return image_id, architecture
+
+    def _prepare_runtime(self) -> None:
+        # A named context can be repointed to another daemon without changing
+        # its name. Capture the native engine identity in the existing probe.
+        native = self._transport.backend == "native"
+        fields = "{{.OSType}} {{.ID}}" if native else "{{.OSType}}"
+        os_type, _, daemon = self._capture(["docker", "info", "--format", fields]).partition(" ")
+        if os_type != "linux":
+            raise RuntimeExecutionError("Il runtime NewPat richiede Docker con container Linux.",
+                                        code="runtime_check_failed")
+        image_name = self._configured_image()
+        image_id, architecture = self._inspect_image(image_name)
         self._image_id = image_id
         if self._record:
             self._record.data["runtime"] = {
                 **self._transport.metadata,
+                **({"docker_daemon_id": daemon} if native and daemon else {}),
                 "requested_image": image_name, "image_id": image_id,
-                "os": image_os, "architecture": architecture,
+                "os": os_type, "architecture": architecture,
             }
             self._record.save()
         # Pin execution to this image ID; later changes to its tag cannot change this run.
-        probe_name = "newpat-probe-" + uuid.uuid4().hex
-        isolation = [
-            "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=128m",
-            "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp",
-        ]
-        versions = self._capture([
-            "docker", "run", "--rm", "--pull=never", "--name", probe_name,
-            *isolation, image_id, "sh", "-c",
+        versions = self._probe_image(
+            "sh", "-c",
             "set -e; Rscript -e 'cat(R.version.string, \"\\n\"); "
             "p <- c(\"argparse\",\"ComplexUpset\",\"dplyr\",\"ggplot2\",\"openxlsx\","
             "\"optparse\",\"patchwork\",\"purrr\",\"readr\",\"readxl\",\"stringr\","
             "\"tidyr\",\"tidyverse\"); "
             "for (x in p) cat(x, as.character(packageVersion(x)), \"\\n\")'; "
             "samtools --version",
-        ], container_name=probe_name)
+        )
         if self._record:
             self._record.data["runtime"]["versions_output"] = versions
             self._record.save()
@@ -603,33 +615,47 @@ class DockerComposeRunner:
         self, run_dir: Path, *, workflow: str, inputs: list[Path], parameters: dict[str, Any],
         mounts: InputMounts | None = None,
         bundled_workflow: str | None = None,
+        full_hash_inputs: frozenset[Path] = frozenset(),
     ) -> Iterator[RunRecord]:
         if self._record is not None:
             raise RuntimeExecutionError("Questo runner sta già registrando un'esecuzione.")
         if (bundled_workflow is not None and bundled_workflow not in BUNDLED_WORKFLOW_INTERFACES
                 and bundled_workflow not in PLAN_WORKFLOWS):
             raise ValidationError(f"Workflow incorporato non supportato: {bundled_workflow}")
-        record = RunRecord(run_dir, workflow, parameters)
+        # A published "preparing" run must already be protected from stale
+        # run recovery, even when acquiring the runtime lock was slow.
+        verified = False
+        lifetime = ExitStack()
+        self.admission_warning = False
+        self.last_run_dir = None
+        try:
+            lifetime.enter_context(self._analysis_session())
+            record = RunRecord(run_dir, workflow, parameters, transport=self._transport.metadata)
+        except BaseException:
+            self._release_resources(lifetime)
+            raise
         self.last_run_dir = run_dir
         self._record = record
         self._bundled_workflow = bundled_workflow
         # A wizard can reuse this runner after WSL has stopped between analyses.
         self._backend_ready = False
-        record.data["transport"] = self._transport.metadata
-        lifetime = ExitStack()
         finalized = False
+        persistence_error = None
+        execution_error = None
         try:
-            with record.log_path.open("x", encoding="utf-8", newline="\n") as log:
-                self._log = log
+            with ExitStack() as logs:
                 try:
-                    lifetime.enter_context(self._analysis_session())
+                    # The initial run record already exists. Opening the log
+                    # must go through the same failure path as other setup.
+                    logs.enter_context(self._execution_log(record))
                     self._write(f"NewPat {workflow}: {run_dir}\n")
                     self._write_sample_mapping(parameters)
                     self.layout.ensure_storage_dirs()
                     record.data["execution_options"] = self.options.as_dict()
                     self._hash_progress_key = None
                     record.data["inputs"] = [file_evidence(
-                        path, mode=self.options.input_hashes, progress=self._hash_progress,
+                        path, mode="full" if path in full_hash_inputs else self.options.input_hashes,
+                        progress=self._hash_progress,
                     ) for path in inputs]
                     record.data["input_hash_limit_bytes"] = (
                         None if self.options.input_hashes == "full" else record.data["input_hash_limit_bytes"]
@@ -665,46 +691,77 @@ class DockerComposeRunner:
                             record.data["engine_verification"] = "not_run_dry_run"
                             image = f"${{NEWPAT_RUNTIME_IMAGE:-newpat-scientific-runtime:{__version__}}}"
                         else:
-                            self._describe_bundled_engine()
+                            engine = self._describe_bundled_engine()
                             record.data["engine_verification"] = "verified"
                             image = self._image_id
                             if not isinstance(image, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", image) is None:
                                 raise RuntimeExecutionError("Identità immutabile dell'immagine non valida.")
+                            if (self._index_session is not None
+                                    and engine.get("experimental_index_reuse") == INDEX_REUSE_INTERFACE):
+                                self._index_transfer = self._index_session.prepare(
+                                    self.layout, record, image, logs, self._index_cleanup_warning)
                         self._write_engine_compose(image)
                     record.data["status"] = "planned" if self.dry_run else "running"
+                    if bundled_workflow and not self.dry_run:
+                        record.data["result_receipt"] = 1
                     record.save()
                     yield record
                     self._verify_inputs("after_execution")
-                    self._finalize_status(record, "planned" if self.dry_run else "succeeded")
+                    verified = self._finalize_status(record, "planned" if self.dry_run else "succeeded")
                 except BaseException as exc:
+                    execution_error = exc
                     with _finish_cleanup():
                         status = "interrupted" if isinstance(exc, (KeyboardInterrupt, SystemExit, RuntimeInterruptedError)) else "failed"
+                        record.data["error"] = run_error_record(exc)
                         self._finalize_status(record, status)
-                        record.data["error"] = {"type": type(exc).__name__, "message": str(exc)}
-                        self._write(f"{record.data['status']}: {type(exc).__name__}: {exc}\n")
+                        self._final_message(record, f"{record.data['status']}: {type(exc).__name__}: {exc}\n")
+                        if log_error := record.data.get("log_error"):
+                            exc.add_note(log_error)
                     raise
                 else:
-                    self._write(f"{record.data['status']}: {workflow}\n")
+                    self._final_message(record, f"{record.data['status']}: {workflow}\n")
                 finally:
                     with _finish_cleanup():
                         record.data["finished_at"] = utc_now()
-                        record.save()
-                        finalized = True
-                        self._write_run_report(record)
+                        try:
+                            self._save_terminal_record(record, execution_error)
+                        except OSError as save_error:
+                            persistence_error = f"run.json: {save_error}"
+                            if execution_error is None:
+                                raise RuntimeExecutionError(persistence_error) from save_error
+                            execution_error.add_note(persistence_error)
+                            if isinstance(execution_error, Exception):
+                                raise RuntimeExecutionError(f"{execution_error} ({persistence_error})") from execution_error
+                            # Preserve interrupt semantics; the callback also carries the storage error.
+                        else:
+                            finalized = True
+                            if self._index_transfer is not None and verified:
+                                self._index_transfer.capture()
+                            self._write_run_report(record)
         finally:
             try:
                 with _finish_cleanup():
-                    lifetime.close()
+                    try:
+                        if finalized:
+                            # Include the log close diagnostic in the optional metadata write.
+                            self._save_report_metadata(record)
+                    finally:
+                        self._release_resources(lifetime)
             finally:
-                self._log = None
                 self._record = None
+                self._index_transfer = None
                 self._image_id = None
                 self._input_mounts_file = None
                 self._engine_compose_file = None
                 self._bundled_workflow = None
                 self._backend_ready = False
-            if finalized and self._run_finished_callback is not None:
-                outcome = RunOutcome(run_dir, record.data["run_id"], read_run_status(run_dir))
+            if (finalized or persistence_error) and self._run_finished_callback is not None:
+                # Report the verified outcome we saved. Later loss of access
+                # is an archive availability issue, not a second run outcome.
+                status = record.data["status"] if finalized else (
+                    "interrupted" if record.data["status"] == "interrupted" else "failed")
+                outcome = RunOutcome(run_dir, record.data["run_id"], status, persistence_error,
+                                     record.data["error"], record.data.get("log_error"))
                 try:
                     self._run_finished_callback(outcome)
                 except Exception:
@@ -716,6 +773,18 @@ class DockerComposeRunner:
     ) -> None:
         with self._analysis_session():
             self._run_command(command, working_dir=working_dir)
+
+    def _start_command(self, stage):
+        """Create the client at the point where a GUI cancellation must serialize."""
+        return subprocess.Popen(
+            stage["argv"], cwd=self.layout.project_dir, env=self._environment(),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace", bufsize=1,
+            **background_process_options(), **self._producer_options,
+        )
+
+    def _command_failed(self) -> None:
+        """Notify interactive runners before diagnostics and cleanup can block."""
 
     def _run_command(
         self, command: Iterable[str | PurePosixPath], *, working_dir: PurePosixPath | None = None
@@ -790,12 +859,7 @@ class DockerComposeRunner:
         oom_evidence = None
         interrupted = False
         try:
-            process = subprocess.Popen(
-                docker_command, cwd=self.layout.project_dir, env=self._environment(),
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                text=True, encoding="utf-8", errors="replace", bufsize=1,
-                **background_process_options(),
-            )
+            process = self._start_command(stage)
             if progress_directory is not None:
                 try:
                     from newpat.run_report import sample_rows
@@ -825,6 +889,8 @@ class DockerComposeRunner:
             assert process.stdout is not None
             with process.stdout:
                 for line in process.stdout:
+                    if self._index_transfer is not None and self._index_transfer.observe(line):
+                        continue
                     self._write(line)
                     if progress_directory is not None and line.startswith("NewPat cgroup oom_kill "):
                         event = re.fullmatch(rf"NewPat cgroup oom_kill {oom_token} ([0-9]{{1,30}}) ([0-9]{{1,30}})",
@@ -832,6 +898,8 @@ class DockerComposeRunner:
                         if event and int(event[2]) > int(event[1]):
                             oom_evidence = {"before": int(event[1]), "after": int(event[2]), "source": "engine"}
             stage["returncode"] = process.wait()
+            if stage["returncode"]:
+                self._command_failed()
             with _finish_cleanup():
                 stage["container_diagnostics"] = inspect_container(self, container_name, expected_labels)
                 stage["container_diagnostics"] = settle_oom_observation(
@@ -852,20 +920,24 @@ class DockerComposeRunner:
                 )
             if stage["returncode"]:
                 diagnosis = stage["container_diagnostics"]["diagnosis"]
+                if (self._record is not None and diagnosis["kind"] != "oom_confirmed"
+                        and command_stopped_by_user(self._record.run_dir, self._record.data["run_id"], stage)):
+                    raise KeyboardInterrupt("Analisi annullata dall’utente.")
                 message = f"Il comando di esecuzione è terminato con codice {stage['returncode']}. {diagnosis['message']}"
                 if diagnosis["kind"] == "lima_vm_stopped":
-                    raise RuntimeInterruptedError(message)
-                raise RuntimeExecutionError(message)
+                    raise RuntimeInterruptedError(message, code=diagnosis["kind"])
+                raise RuntimeExecutionError(message, code=diagnosis["kind"])
             stage["status"] = "succeeded"
         except FileNotFoundError as exc:
             stage["status"] = "failed"
-            raise RuntimeExecutionError(self._transport.unavailable_message) from exc
+            raise RuntimeExecutionError(self._transport.unavailable_message, code="runtime_unavailable") from exc
         except BaseException as exc:
             interrupted = isinstance(exc, (KeyboardInterrupt, SystemExit))
             with _finish_cleanup():
-                if interrupted:
-                    self._write("Annullamento richiesto. Attendere l'arresto del calcolo e il salvataggio dei log.\n")
                 stage["status"] = "interrupted" if interrupted or isinstance(exc, RuntimeInterruptedError) else "failed"
+                if interrupted:
+                    self._final_message(self._record, "Annullamento richiesto. Attendere l'arresto del calcolo "
+                                        "e il salvataggio dei log.\n")
                 if process is not None:
                     stage["returncode"] = process.poll()
             raise
@@ -888,40 +960,22 @@ class DockerComposeRunner:
                             stage["performance_diagnostics"] = {
                                 "enabled": True, "status": "partial", "reason": type(exc).__name__,
                             }
-                            self._write("Diagnostica prestazioni incompleta; consultare i file gia salvati.\n")
+                            self._final_message(self._record, "Diagnostica prestazioni incompleta. "
+                                                "Consultare i file gia salvati.\n")
                     if process is not None:
-                        if "container_diagnostics" not in stage:
-                            stage["container_diagnostics"] = inspect_container(self, container_name, expected_labels)
-                        observed = stage["container_diagnostics"]
-                        if oom_evidence is not None:
-                            observed["cgroup_oom_kill"] = oom_evidence
-                        observed["diagnosis"] = diagnose(observed, stage["returncode"], interrupted=interrupted)
-                        if observed.get("owned") is True:
-                            # Never pass a reusable name after an inspection. A
-                            # concurrent replacement cannot redirect our cleanup.
-                            stage["container_cleanup"] = self._stop_container(observed["container_id"])
-                        else:
-                            stage["container_cleanup"] = {
-                                "status": "absent" if observed.get("availability") == "absent" else "not_confirmed",
-                                "reason": observed.get("reason", "ownership_not_verified"),
-                            }
-                            if stage["container_cleanup"]["status"] == "not_confirmed":
-                                self._write("Identita del container non verificabile: arresto automatico non eseguito. "
-                                            "Consultare la verifica delle esecuzioni prima di modificare le risorse.\n")
-                        if process.poll() is None:
-                            try:
-                                process.terminate()
-                                try:
-                                    process.wait(timeout=10)
-                                except subprocess.TimeoutExpired:
-                                    process.kill()
-                                    process.wait(timeout=5)
-                            except (OSError, subprocess.SubprocessError) as cleanup_error:
-                                stage["client_cleanup_error"] = str(cleanup_error)
-                                self._write("Arresto del processo di collegamento al runtime non confermato; consultare execution.log.\n")
+                        self._cleanup_command(process, stage, expected_labels, interrupted, oom_evidence)
                     stage["finished_at"] = utc_now()
                     if self._record:
-                        self._record.save()
+                        try:
+                            self._record.save()
+                        except OSError as exc:
+                            if stage["status"] not in ("interrupted", "failed"):
+                                raise
+                            # record_run will try the complete record again. The
+                            # cleanup write must not mask the command's cause.
+                            stage["persistence_error"] = f"run.json: {exc}"
+                            self._final_message(self._record, "Stato del comando non salvato. "
+                                                "Nuovo tentativo con il salvataggio finale di run.json.\n")
                 finally:
                     if progress_observer is not None:
                         try:
@@ -929,14 +983,69 @@ class DockerComposeRunner:
                         except Exception as exc:
                             stage["progress"]["unavailable_reason"] = type(exc).__name__
 
-    def _stop_container(self, container_name: str) -> dict[str, Any]:
-        with _finish_cleanup():
-            return self._stop_container_protected(container_name)
+    def _finish_client(self, process, stage: dict) -> None:
+        try:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError) as exc:
+            stage["client_cleanup_error"] = str(exc)
+            self._final_message(self._record, "Arresto del processo di collegamento al runtime non confermato. "
+                                "Consultare execution.log.\n")
 
-    def _stop_container_protected(self, container_name: str) -> dict[str, Any]:
+    def _cleanup_command(self, process, stage, expected_labels, interrupted, oom_evidence):
+        name = stage["container_name"]
+        observed = stage.get("container_diagnostics")
+        client_checked = False
+        if observed is None:
+            observed = inspect_container(self, name, expected_labels)
+            # If Compose was still starting a container when interrupted, the
+            # first negative observation is provisional. Wait for the producer
+            # to exit, then check ownership again before releasing its budget.
+            if observed.get("availability") == "absent":
+                self._finish_client(process, stage)
+                client_checked = True
+                if "client_cleanup_error" not in stage:
+                    observed = inspect_container(self, name, expected_labels)
+            stage["container_diagnostics"] = observed
+        if oom_evidence is not None:
+            observed["cgroup_oom_kill"] = oom_evidence
+        observed["diagnosis"] = diagnose(observed, stage["returncode"], interrupted=interrupted)
+        if observed.get("owned") is True:
+            # Never pass a reusable name after an inspection.
+            cleanup = self._stop_container(observed["container_id"])
+        else:
+            cleanup = {
+                "status": "absent" if observed.get("availability") == "absent" else "not_confirmed",
+                "reason": observed.get("reason", "ownership_not_verified"),
+            }
+            if cleanup["status"] == "not_confirmed":
+                self._final_message(self._record, "Identita del container non verificabile: arresto automatico non "
+                                    "eseguito. Consultare la verifica delle esecuzioni prima di modificare le risorse.\n")
+        if not client_checked:
+            self._finish_client(process, stage)
+        if "client_cleanup_error" in stage and cleanup["status"] == "absent":
+            cleanup = {"status": "not_confirmed", "reason": "client_cleanup_error"}
+        stage["container_cleanup"] = cleanup
+
+    def _stop_container(self, container_name: str, *, graceful_stop: bool | None = None,
+                        expected_daemon: str | None = None) -> dict[str, Any]:
+        if graceful_stop is None:
+            graceful_stop = self._bundled_workflow in PLAN_WORKFLOWS
+        with _finish_cleanup():
+            return self._stop_container_protected(container_name, graceful_stop, expected_daemon)
+
+    def _stop_container_protected(self, container_name: str, graceful_stop: bool,
+                                  expected_daemon: str | None) -> dict[str, Any]:
         command = None
         graceful = None
-        if self._bundled_workflow in PLAN_WORKFLOWS:
+        if graceful_stop:
+            if expected_daemon and not _native_daemon_matches(self, expected_daemon, timeout=5):
+                return {"status": "not_confirmed", "reason": "unverified_daemon"}
             # The plan coordinator must receive SIGTERM before removal so it
             # can stop its child process group and persist cancelled/blocked
             # step states. Forced removal remains a bounded fallback.
@@ -952,6 +1061,8 @@ class DockerComposeRunner:
                 graceful = {"returncode": stopped.returncode, "message": stopped.stderr.strip()}
             except (OSError, subprocess.SubprocessError, RuntimeExecutionError, ValidationError) as exc:
                 graceful = {"returncode": None, "message": str(exc)}
+        if expected_daemon and not _native_daemon_matches(self, expected_daemon, timeout=5):
+            return {"status": "not_confirmed", "reason": "unverified_daemon"}
         try:
             command = self._transport.command(
                 ["docker", "rm", "--force", "--volumes", container_name], self._environment(),
@@ -965,8 +1076,7 @@ class DockerComposeRunner:
             cleanup = {
                 "status": ("removed" if result.returncode == 0 else
                            "stopped" if graceful and graceful["returncode"] == 0 else
-                           "absent" if any(message in result.stderr.lower() for message in
-                                           ("no such container", "no such object")) else
+                           "absent" if reports_missing_container(result.stderr, container_name) else
                            "not_confirmed"),
                 "returncode": result.returncode, "message": result.stderr.strip(),
             }
@@ -977,8 +1087,8 @@ class DockerComposeRunner:
         if graceful is not None:
             cleanup["graceful_stop"] = graceful
         if cleanup["status"] == "not_confirmed":
-            self._write(
-                f"Arresto del container {container_name} non confermato; "
+            self._final_message(
+                self._record, f"Arresto del container {container_name} non confermato; "
                 "verificarne lo stato nel runtime NewPat.\n"
             )
         return cleanup
@@ -1006,18 +1116,20 @@ class DockerComposeRunner:
             raise ValidationError("doctor richiede controlli reali; rimuovere --dry-run.")
         self._backend_ready = False
         if shutil.which(self._transport.executable) is None:
-            raise ValidationError(
+            raise RuntimeExecutionError(
                 f"Comando '{self._transport.executable}' non trovato nel PATH. "
-                + self._transport.unavailable_message
+                + self._transport.unavailable_message, code="runtime_unavailable",
             )
         if not self.layout.compose_file.is_file():
-            raise ValidationError(f"compose.yaml non trovato: {self.layout.compose_file}")
+            raise RuntimeExecutionError(f"compose.yaml non trovato: {self.layout.compose_file}",
+                                        code="runtime_check_failed")
         self.layout.ensure_storage_dirs()
         self._capture(["docker", "compose", "version"])
         if check_runtime:
             try:
                 self._prepare_runtime()
                 self._describe_bundled_engine()
-                self._write("Contratti scientifici verificati: DNPcall, SNPcall, Contamination, CPI prenatale, CPI postnatale.\n")
+                self._write("Contratti scientifici verificati: DNPcall, SNPcall, Contamination, "
+                            "CPI prenatale, CPI postnatale, Sesso fetale.\n")
             finally:
                 self._image_id = None

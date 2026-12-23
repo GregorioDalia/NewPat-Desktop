@@ -5,9 +5,16 @@
 
 # NewPat
 
-NewPat is a desktop application for research on genetic markers and parentage. It calls genotypes at sites in a supplied SNP or DNP panel, estimates contamination and fetal sex, and calculates prenatal and postnatal combined paternity indices. In the desktop window you can set up an experiment, inspect read alignments in IGV, and export tables, plots and PDF reports.
+NewPat is a desktop application for genetic marker and parentage research. It calls SNPs and DNPs, estimates contamination and fetal sex, and calculates prenatal and postnatal combined paternity indices (CPI). Inspect reads in IGV, compare results and export tables, plots and PDF reports.
 
-Analyses run on your computer. NewPat packages R and samtools with the scientific engine. After you prepare the runtime, you can analyze local files offline. A command-line interface supports scripted runs using the same inputs and settings.
+Analyses run locally using the bundled R and samtools environment. After setup you can work offline with local inputs. A [command-line interface](docs/USER_GUIDE.md) supports scripted analyses.
+
+| Version | Start here |
+| --- | --- |
+| **0.9.100 · stable** | [Download an installer](#installers-by-platform) · [Published guides](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/README.md) · [Guida rapida in italiano](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/QUICKSTART_IT.md) |
+| **1.0 · in development** | [What changes](docs/RELEASE_1.0.0.md) · [English desktop guide](docs/GUI.md) · [Guida rapida in italiano](docs/QUICKSTART_IT.md) · [Identify a review build](docs/DISTRIBUTION.md#identify-an-installed-build) |
+
+The installers below deliver the stable application. The analysis options and examples on this branch describe 1.0, which still requires [installer testing and scientific review](docs/ROADMAP.md#follow-up-verification).
 
 ## Download
 
@@ -24,11 +31,11 @@ Use the version number from the tag in place of `<version>`. The complete Window
 
 | System | Download for NewPat 0.9.100 | How to install |
 | --- | --- | --- |
-| Windows 11 x64 or Windows 10 22H2 x64 (build 19045) | [NewPat-0.9.100-Windows-complete.zip](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/NewPat-0.9.100-Windows-complete.zip) | [Extract the ZIP and run `1_INSTALL.cmd`](docs/WINDOWS_INSTALLER.md#complete-zip-installation) |
-| Same Windows versions, online setup | [NewPat-Setup.exe](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/NewPat-Setup.exe) | [Run the guided setup](docs/WINDOWS_INSTALLER.md#guided-setup) |
-| macOS 14 or later, Apple Silicon (M-series) | [NewPat-0.9.100-macos-arm64.pkg](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/NewPat-0.9.100-macos-arm64.pkg) | [Open the Apple Silicon package](docs/MACOS_INSTALLER.md#install-and-start) |
-| macOS 14 or later, Intel | [NewPat-0.9.100-macos-x86_64.pkg](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/NewPat-0.9.100-macos-x86_64.pkg) | [Open the Intel package](docs/MACOS_INSTALLER.md#install-and-start) |
-| Ubuntu 24.04 LTS, x86_64 | [newpat-desktop_0.9.100_amd64.deb](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/newpat-desktop_0.9.100_amd64.deb) | [Install the DEB with APT](docs/LINUX_INSTALLER.md#install-and-start) |
+| Windows 11 x64 or Windows 10 22H2 x64 (build 19045) | [NewPat-0.9.100-Windows-complete.zip](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/NewPat-0.9.100-Windows-complete.zip) | [Extract the ZIP and run `1_INSTALL.cmd`](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/WINDOWS_INSTALLER.md#complete-zip-installation) |
+| Same Windows versions, online setup | [NewPat-Setup.exe](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/NewPat-Setup.exe) | [Run the guided setup](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/WINDOWS_INSTALLER.md#guided-setup) |
+| macOS 14 or later, Apple Silicon (M-series) | [NewPat-0.9.100-macos-arm64.pkg](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/NewPat-0.9.100-macos-arm64.pkg) | [Open the Apple Silicon package](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/MACOS_INSTALLER.md#install-and-start) |
+| macOS 14 or later, Intel | [NewPat-0.9.100-macos-x86_64.pkg](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/NewPat-0.9.100-macos-x86_64.pkg) | [Open the Intel package](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/MACOS_INSTALLER.md#install-and-start) |
+| Ubuntu 24.04 LTS, x86_64 | [newpat-desktop_0.9.100_amd64.deb](https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v0.9.100/newpat-desktop_0.9.100_amd64.deb) | [Install the DEB with APT](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/LINUX_INSTALLER.md#install-and-start) |
 
 The Windows ZIP contains the application and scientific runtime for 0.9.100. The online setup downloads the stable application package available when you run it.
 
@@ -36,31 +43,36 @@ The Windows ZIP contains the application and scientific runtime for 0.9.100. The
 
 ## What you can analyze
 
+Start from [aligned reads or existing count tables](OVERVIEW.md). For BAM or CRAM, select the exact reference used for alignment. The desktop can prepare a local FASTA from gzip or a ZIP with one FASTA. Match the reference and the panel coordinates to the same assembly.
+
 | Analysis | What to supply | What you get |
 | --- | --- | --- |
-| **DNPcall** | One or more BAMs, an indexed reference FASTA, and a double nucleotide polymorphism (DNP) panel | Allele counts and genotypes per sample, summary tables and plots |
-| **SNPcall** | A single nucleotide polymorphism (SNP) panel, plus a BAM with an indexed FASTA or a pileup with base qualities and read names | Allele counts, genotype likelihoods, genotypes, indel statistics and plots |
-| **Contamination** | SNP or DNP count tables and a matching coordinate panel | Per-site contamination estimates and a summary per sample |
+| **DNPcall** | One or more BAM or CRAM alignments, a reference FASTA, and a double nucleotide polymorphism (DNP) panel | Allele counts and genotypes per sample, summary tables and plots |
+| **SNPcall** | A single nucleotide polymorphism (SNP) panel, plus a BAM or CRAM with a reference FASTA or a single-sample pileup with base qualities and read names | Allele counts, genotype likelihoods, genotypes, indel statistics and plots |
+| **Contamination** | SNP or DNP count tables with `REF` and `ALT` in each file, plus a matching coordinate panel | Per-site contamination estimates and a summary per sample |
 | **Prenatal CPI** | Count tables for maternal cell-free DNA and the alleged father, sample pairings, and population allele frequencies | Fetal fraction and CPI, a curve across read thresholds, and separate contributions from putative heterozygous and optional homozygous fetal sites |
 | **Postnatal CPI** | Mother, alleged father and child count tables, sample trios, and population allele frequencies | One CPI per trio, its base-10 logarithm and a table of included and excluded sites |
-| **Fetal sex** | Maternal DNP counts for autosomes and X (one file or two), plus maternal Y SNP counts | F, M or Undetermined, three ratios and three site tables |
+| **Fetal sex** | Maternal cfDNA from one sample, with DNP or SNP markers on autosomes and X, and SNPs on Y | Regional counts, available ratios, three site tables and a classification status |
 
-For fetal sex, NewPat accepts separate autosomal and X DNP tables, a combined autosomal/X table, or input from both callers running directly on the maternal BAM.
-
-Run a module on its own or build a workflow. DNPcall and SNPcall can share BAM inputs and feed separate analyses. Each branch uses its own panels and population frequencies. For parentage analyses, assign samples to family roles explicitly.
+- **Panels.** Use the [bundled GRCh37 or GRCh38 files](docs/GUI.md#choose-bundled-panels) or your own panels and matching frequencies. The bundled DNP frequencies are under review. Inspect the flagged sums before confirming use of the original values.
+- **Families.** Assign the sample roles for each pair or trio. For CPI from alignments, use autosomal panels (chromosomes 1–22). For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), choose DNP/DNP/SNP or SNP/SNP/SNP for autosomes, X and Y in that order.
+- **Reusing counts.** DNPcall and SNPcall can share alignments. Choose **Review loci after calling** to pause before the downstream analyses. To start from completed calls, use **New analysis from calling tables**. [Review exclusions](docs/GUI.md#review-loci-after-calling) for each family or sample. NewPat keeps the original tables.
 
 ## Run your first experiment
 
-**Try the demo.** Open **Environment and help → Open demo**. NewPat opens a draft for three simulated samples with DNP and SNP selected. Review the settings and choose **Start experiment**. Open **Experiments and results** when it finishes. Each caller should report three loci per sample, with 100 reads per locus. [Guida rapida in italiano](docs/QUICKSTART_IT.md) · [English desktop walkthrough](docs/GUI.md#try-the-shared-example)
+1. Open **Environment and help → Open demo**. Review the three simulated samples, then choose **Start experiment**.
+2. In **Experiments and results**, check both **DNP** and **SNP**. Each should show three sites per sample. At every site expect 96 REF and 4 ALT reads for `mother`, and 50 REF and 50 ALT for each of `father` and `child`.
+3. To test Contamination and both CPI modules, use **Save example data** and follow the README in the saved folder. [Expected results for the v2 trio](docs/USER_GUIDE.md#check-the-plan-and-the-results) · [Esempio in italiano](docs/QUICKSTART_IT.md#provare-contaminazione-e-cpi)
+4. For fetal sex, use the [separate maternal examples](tests/fixtures/fetal_sex/README.md). The demo trio contains only autosomal sites. The maternal examples illustrate why the desktop can report **Not assessable** even when the native table contains F or M.
 
-Choose **Save example data** to copy the BAMs, reference, panels, expected results and instructions to a local folder. The separate timing dataset lets you compare runs on different computers with the same BAM and panels. [Example ZIP](examples/newpat-synthetic-trio.zip) · [SHA-256 checksum](examples/newpat-synthetic-trio.zip.sha256)
+Use the files saved by your installation. Keep `synthetic-trio-v1` from 0.9.100 and `synthetic-trio-v2` from this branch in separate folders. The v2 trio uses three sites on an artificial `chr1`. [1.0 example ZIP](examples/newpat-synthetic-trio.zip) · [SHA-256 checksum](examples/newpat-synthetic-trio.zip.sha256)
 
-**Use your own files.** Open **New experiment**, select the sample BAMs, the exact reference FASTA used for alignment and the panel for each caller. Review the configuration and start the experiment. You can reopen the results in the desktop window or read `run-report.html` in the run folder. [Choosing a reference genome](docs/GUI.md#choose-a-reference-genome) · [Reading run results](docs/RUNS.md)
+**For your own data**, choose **New experiment** and review the [inputs](docs/USER_GUIDE.md#input-formats-and-examples) and [reference](docs/GUI.md#choose-a-reference-genome). Read the results in the desktop or open `run-report.html` in the run folder. [Back up an experiment](docs/RUNS.md#back-up-and-reopen-an-experiment) before moving it.
 
-For a DNP run from PowerShell, open the application directory containing `newpat.cmd` and substitute your file paths.
+For a DNP run from PowerShell, [locate the installed launcher](docs/USER_GUIDE.md#choose-your-launcher) for the ZIP or guided setup. Set `$newpat` as shown there and substitute your file paths.
 
 ```powershell
-.\newpat.cmd dnp-call --bam "C:\Data\sample.bam" `
+& $newpat dnp-call --bam "C:\Data\sample.bam" `
   --reference "C:\Data\genome.fa" --panel "C:\Data\dnp-panel.txt"
 ```
 

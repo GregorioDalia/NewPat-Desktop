@@ -1,8 +1,10 @@
-"""Scope execution diagnostics and thread limits around one scientific R invocation."""
+"""Coordinate scientific child processes, thread limits and diagnostics."""
 
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import select
+import time
 
 
 THREAD_LIMITS = {
@@ -42,3 +44,32 @@ def execution_environment(work_dir: Path | None = None):
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+
+
+def wait_for_pool_change(processes):
+    """Wake on the first child exit or the next 50 ms supervision tick.
+
+    The caller still polls every child and owns all reaping, error handling
+    and cancellation. Never wait for just the first job in submission order.
+    """
+    if hasattr(os, "pidfd_open") and hasattr(select, "poll"):
+        descriptors = []
+        try:
+            watcher = select.poll()
+            for process in processes:
+                if process.returncode is not None:
+                    return
+                descriptor = os.pidfd_open(process.pid)
+                descriptors.append(descriptor)
+                watcher.register(descriptor, select.POLLIN)
+            if descriptors:
+                watcher.poll(50)
+            return
+        except OSError:
+            # pidfds may be disabled by the runtime or temporarily unavailable.
+            pass
+        finally:
+            # Release even a partially registered set before launching more work.
+            for descriptor in descriptors:
+                os.close(descriptor)
+    time.sleep(0.05)

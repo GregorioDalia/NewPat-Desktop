@@ -154,6 +154,36 @@ class UpdateDiscoveryTests(unittest.TestCase):
                              if "/releases/download/" in url]
                 self.assertEqual(requested, [feed])
 
+    def test_installed_channel_does_not_claim_to_be_current_when_only_other_feeds_advance(self):
+        for platform, other in (
+            ("windows-zip-x86_64", "windows-x86_64"),
+            ("windows-bootstrap-x86_64", "windows-x86_64"),
+            ("darwin-arm64", "linux-x86_64"),
+            ("darwin-x86_64", "windows-x86_64"),
+            ("windows-x86_64", "darwin-arm64"),
+            ("linux-x86_64", "windows-zip-x86_64"),
+        ):
+            with self.subTest(platform=platform):
+                self.setUp()
+                current = release_fixture("1.0.0", platform=platform)
+                newer = release_fixture("1.1.0", platform=other)
+                self.install(newer, current)
+                result = self.check("stable", "1.0.0", platform)
+                self.assertEqual(result.status, "no_eligible_release")
+                self.assertIsNone(result.offer)
+                self.assertEqual(len(self.network.calls), 2)
+
+                self.install(current, release_fixture("1.1.0", platform=other, prerelease=True))
+                self.assertEqual(self.check("stable", "1.0.0", platform).status, "up_to_date")
+                self.assertEqual(self.check("testing", "1.0.0", platform).status, "no_eligible_release")
+
+                self.install(newer, current, release_fixture("1.0.10", platform=platform))
+                patch = self.check("stable", "1.0.0", platform)
+                self.assertEqual((patch.offer.version, patch.offer.asset.platform), ("1.0.10", platform))
+                self.install(release_fixture("1.1.0", platform=platform), current)
+                minor = self.check("stable", "1.0.0", platform)
+                self.assertEqual((minor.offer.version, minor.offer.asset.platform), ("1.1.0", platform))
+
     def test_bootstrap_payload_cannot_be_substituted_with_exe_or_full_zip(self):
         for name in ("NewPat-Setup.exe", "NewPat-0.8.99-Windows-complete.zip"):
             with self.subTest(name=name):
@@ -315,10 +345,104 @@ class UpdateDiscoveryTests(unittest.TestCase):
         self.network.add_json(f"{API}/releases?per_page=100&page=1", [])
         client = UpdateClient(opener=self.network, clock=clock)
         self.assertEqual(client.check("0.6.0", "testing", "windows-x86_64").status, "incomplete")
-        release, _ = release_fixture()
+        self.network.add_json(f"{API}/releases?per_page=100&page=1", [{"id": i} for i in range(100)])
+        self.network.add_json(f"{API}/releases?per_page=100&page=2", [])
+        self.network.calls.clear()
+        capped = UpdateClient(opener=self.network, max_pages=2)
+        self.assertEqual(capped.check("0.6.0", "testing", "windows-x86_64").status, "incomplete")
+        self.assertEqual(sum("/releases?" in url for url, _ in self.network.calls), 2)
+
+    def test_discovery_reads_past_three_pages_even_if_the_highest_version_is_last(self):
+        for count in (299, 300, 301, 1001):
+            for channel in ("stable", "testing"):
+                with self.subTest(count=count, channel=channel):
+                    self.network.calls.clear()
+                    latest = release_fixture("2.0.0")
+                    self.install(latest)
+                    items = [release_fixture(f"1.0.{i}")[0] for i in range(count - 1)] + [latest[0]]
+                    for index, item in enumerate(items, 1):
+                        item["id"] = index
+                    for offset in range(0, count + 1, 100):
+                        self.network.add_json(f"{API}/releases?per_page=100&page={offset // 100 + 1}",
+                                              items[offset:offset + 100])
+                        if offset:
+                            self.network.add_json(f"{API}/releases?per_page=1&page={offset}", [items[offset - 1]])
+                    result = self.check(channel=channel, current="1.0.0")
+                    self.assertEqual(result.status, "available")
+                    self.assertEqual(result.offer.version, "2.0.0")
+                    self.assertEqual(sum("/releases?" in url for url, _ in self.network.calls), 2 * (count // 100) + 1)
+
+    def test_removed_release_cannot_hide_the_highest_version_at_a_page_boundary(self):
+        lower, latest = release_fixture("1.0.9"), release_fixture("1.0.10")
+        self.install(lower, latest)
+        first = [dict(lower[0], id=1)] + [{"id": i} for i in range(2, 101)]
+        moved = dict(latest[0], id=101)
+        page_one = f"{API}/releases?per_page=100&page=1"
+        self.network.add_json(page_one, first)
+        # A removal shifts release 101 to position 100. Even an empty second
+        # page must trigger a check of the previous boundary before offering 1.0.9.
+        self.network.add_json(f"{API}/releases?per_page=100&page=2", [])
+        self.network.add_json(f"{API}/releases?per_page=1&page=100", [moved])
+        result = self.check(current="1.0.0")
+        self.assertEqual(result.status, "incomplete")
+        self.assertIsNone(result.offer)
+        self.assertFalse(any("/releases/download/" in url for url, _ in self.network.calls))
+        self.network.add_json(page_one, first[:-1] + [moved])
+        self.assertEqual(self.check(current="1.0.0").offer.version, "1.0.10")
+
+    def test_boundary_check_uses_only_remaining_time_and_honors_rate_limits(self):
+        clock = Mock(return_value=0.0)
+        boundary = f"{API}/releases?per_page=1&page=100"
+
+        def finish_page(url):
+            clock.return_value = 4.75
+            return Response(b"[]", url)
+
+        self.network.add_json(f"{API}/releases?per_page=100&page=1", [{"id": i} for i in range(100)])
+        self.network.routes[f"{API}/releases?per_page=100&page=2"] = finish_page
+        self.network.routes[boundary] = HTTPError(boundary, 429, "retry", {}, None)
+        client = UpdateClient(opener=self.network, check_budget=5, clock=clock)
+        result = client.check("1.0.0", "stable", "linux-x86_64")
+        self.assertEqual(result.status, "rate_limited")
+        self.assertIsNone(result.offer)
+        self.assertEqual(self.network.calls[-1], (boundary, 0.25))
+
+    def test_large_release_page_retries_at_the_first_unread_item(self):
+        latest = release_fixture("1.1.0")
+        self.install(latest)
+        self.network.add_json(f"{API}/releases?per_page=100&page=1", [{"id": n} for n in range(100)])
+        self.network.routes[f"{API}/releases?per_page=100&page=2"] = b" " * (2 * 1024**2 + 1)
+        self.network.add_json(f"{API}/releases?per_page=50&page=3", [latest[0]])
+        self.network.add_json(f"{API}/releases?per_page=1&page=100", [{"id": 99}])
+        self.assertEqual(self.check(current="1.0.0").offer.version, "1.1.0")
+
+    def test_catalogue_changed_or_unavailable_on_page_four_never_offers_partial_results(self):
+        self.install(release_fixture("1.0.1"))
         for page in range(1, 4):
-            self.network.add_json(f"{API}/releases?per_page=100&page={page}", [release] * 100)
-        self.assertEqual(self.check().status, "incomplete")
+            items = [{"id": page * 100 + i} for i in range(100)]
+            if page == 1:
+                items[0] = release_fixture("1.0.1")[0]
+            self.network.add_json(f"{API}/releases?per_page=100&page={page}", items)
+            self.network.add_json(f"{API}/releases?per_page=1&page={page * 100}", [items[-1]])
+        last = f"{API}/releases?per_page=100&page=4"
+        for response, status in ((b'[{"id":399}]', "incomplete"),
+                                 (b'[{"id":101}]', "incomplete"),  # Seen on page one.
+                                 (b'[{"id":401},{"id":401}]', "incomplete"),
+                                 (b"[false]", "invalid_metadata"),
+                                 (URLError("offline"), "offline"),
+                                 (HTTPError(last, 429, "retry", {}, None), "rate_limited")):
+            with self.subTest(status=status):
+                self.network.routes[last] = response
+                result = self.check(current="1.0.0")
+                self.assertEqual(result.status, status)
+                self.assertIsNone(result.offer)
+
+    def test_manifest_limit_still_distinguishes_incomplete_from_no_eligible_package(self):
+        self.install(*(release_fixture(f"1.0.{i}", platform="linux-x86_64") for i in range(1, 13)))
+        result = self.check(current="1.0.0", platform="windows-x86_64")
+        self.assertEqual(result.status, "incomplete")
+        self.assertEqual(sum(url.endswith("update-manifest.json") for url, _ in self.network.calls), 10)
+        self.assertIsNone(result.offer)
 
     def test_malformed_json_duplicate_keys_and_oversized_payload_are_rejected(self):
         self.install(release_fixture())

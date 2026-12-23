@@ -1,6 +1,6 @@
 # Prova della candidata Apple Silicon
 
-Per il collaudo breve installare il pacchetto e fare doppio clic su **Mini-Test-NewPat.command** nella cartella estratta. Condividere il file **Esito-NewPat.html** che si trova in Download, nella nuova cartella `NewPat-Mini-…`. Nel kit completo la guida in italiano è nel file `LEGGIMI.txt`.
+Per il collaudo breve installa il pacchetto del kit e fai doppio clic su **Mini-Test-NewPat.command** nella cartella estratta. Il kit di anteprima contiene `MINI_SUITE_MAC.md`. Il kit della build completa contiene `LEGGIMI.txt`. Conserva `Esito-NewPat.html` nella nuova cartella `NewPat-Mini-…` in Download. Se devi misurare anche la prima preparazione, esegui prima la prova estesa descritta sotto.
 
 ## Extended timing comparison
 
@@ -14,6 +14,8 @@ The original Apple M1 run used battery power and a four-CPU guest exposing 3905 
 
 ## Measured on Apple M1
 
+These are historical 0.9.99 measurements. For the 1.0 candidate, record the installed commit and new measurements separately.
+
 Candidate `f106f3e` completed all 12 runs on a MacBook Air M1 with 8 GiB of RAM, on battery, with the same four CPUs and 3905 MiB available to the guest as in the [0.9.10 baseline](validation/0.9.10-apple-silicon-timing.json). The guest and R ran on ARM64 with Rosetta disabled. All 56 DNP and SNP table checksums, including the warm-up runs, matched the baseline.
 
 | Synthetic BAMs | 0.9.10 median | 0.9.99 median | Time reduction | Concurrent samtools processes in DNP | Concurrent R workers in DNP |
@@ -22,4 +24,4 @@ Candidate `f106f3e` completed all 12 runs on a MacBook Air M1 with 8 GiB of RAM,
 | 2 | 59.872 s | 40.479 s | 32.4% | 1 | 2 |
 | 4 | 106.122 s | 67.241 s | 36.6% | 1 | 2 |
 
-The times are medians of three measured experiments per size after warm-up. The process counts are observed peaks for each phase. This Mac had already prepared the 0.9.99 runtime before the benchmark. For 0.9.99 release qualification, record a fresh installation of the final PKG separately. Associate field timings with their actual commit and inputs.
+The times are medians of three measured experiments per size after warm-up. The process counts are observed peaks for each phase. This Mac had already prepared the 0.9.99 runtime before the benchmark. Associate field timings with their actual commit and inputs.

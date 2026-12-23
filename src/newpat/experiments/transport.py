@@ -6,6 +6,8 @@ Container paths, scientific arguments and R code remain opaque argv elements.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import ntpath
 import os
 import re
@@ -105,7 +107,14 @@ class DockerTransport:
 
     @property
     def metadata(self) -> dict[str, str]:
-        return {"backend": self.backend}
+        # Match the native scheduler's interpretation of explicit hosts,
+        # named contexts and currentContext. Never persist URLs or credentials.
+        from newpat.resources import _native_queue_target
+        target = _native_queue_target(Path.home())
+        if target[-1] is None:  # unresolved Docker configuration
+            return {"backend": self.backend}
+        digest = hashlib.sha256(json.dumps(target).encode()).hexdigest()
+        return {"backend": self.backend, "docker_target_sha256": digest}
 
     @property
     def unavailable_message(self) -> str:

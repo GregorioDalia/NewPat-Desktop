@@ -27,9 +27,9 @@ under test:
   `0.903` for every fetal-read threshold 2 through 4.
 - A named panel selecting only the first site retains the same fetal fraction,
   one maternal/paternal site and log10 CPI rounded to `0.301`.
-- Contamination retains all three maternal sites with `4 / 100 = 0.04` per site:
-  the mean is 0.04 and the sample standard deviation is 0. The paternal sample
-  has no informative contamination sites, giving count 0 and `NA` estimates.
+- Prenatal Contamination selects the alleged father. His three heterozygous
+  sites yield zero informative sites and `NA` estimates. The maternal plasma
+  contributes only to the CPI calculation after calling.
 
 The full preset must execute DNPcall once, then Contamination and CPI. CPI reads
 DNPcall's original individual tables directly. Passing the Contamination output

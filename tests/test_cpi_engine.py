@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import csv
+import hashlib
+import json
 import math
 from pathlib import Path
 import tempfile
 import unittest
 
-from newpat_scientific.cpi import normalize_pairs, prepare_cpi
+from newpat_scientific.cpi import normalize_pairs, prepare_cpi, publish_cpi_summary
 from newpat_scientific.errors import ValidationError
 
 
@@ -32,7 +35,7 @@ class CpiEngineTests(unittest.TestCase):
             "schema_version": 1, "workflow": "cpi", "samples": samples,
             "pairs": " A : B , A:C ", "mother_prefix": "Mother", "father_prefix": "Father",
             "popfreq": str(self.popfreq), "cutoff_mode": "all", "cutoffs": [],
-            "err_const": 0.0000892303778101497, "work_dir": str(self.run / "work"),
+            "err_const": 0.00008923, "work_dir": str(self.run / "work"),
             "out_dir": str(self.run / "output"),
         }
 
@@ -51,6 +54,98 @@ class CpiEngineTests(unittest.TestCase):
     def panel_request(self):
         return {**self.request, "cutoff_mode": "panel",
                 "cutoffs": [{"label": "", "path": str(self.panel)}]}
+
+    def test_population_alias_only_changes_chr_and_records_both_hashes(self):
+        population = ("pos1\tchr\tpos2\tRef_f.pop\tAlt_f.pop\tannotation\n"
+                      "100\t1\t101\t0,80\t0,20\t1\n"
+                      "200\tNC_000001.11\t201\t0.5\t0.5\tchr1\n")
+        self.popfreq.write_bytes(population.encode("utf-8-sig"))
+        original = self.popfreq.read_bytes()
+        argv = prepare_cpi(self.request)
+        staged = Path(argv[argv.index("--popfreq") + 1])
+        self.assertEqual(staged.read_text(), population.replace("100\t1\t", "100\tchr1\t"))
+        self.assertEqual(self.popfreq.read_bytes(), original)
+        report = json.loads((self.run / "work/input-validation.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["normalizations"], [{
+            "source": str(self.popfreq), "prepared": str(staged),
+            "source_sha256": hashlib.sha256(original).hexdigest(),
+            "prepared_sha256": hashlib.sha256(staged.read_bytes()).hexdigest(),
+        }])
+
+    def test_only_confirmed_missing_paternal_counts_are_published(self):
+        request = {**self.request, "marker_type": "DNP", "scientific_settings": {"other_fraction_max": 1},
+                   "cutoff_mode": "named", "cutoffs": [{"label": "Group A", "path": str(self.panel)}]}
+        prepare_cpi(request)
+        summary = self.run / "output/Summary_FetalFraction_CPI.csv"
+        original = (b'"Pair","Cutoff","N_sites_mother","N_sites_father","CPI_medianFF"\n'
+                    b'"MotherA-FatherB_DNPs","Group A",1,NA,NA\n'
+                    b'"MotherA-FatherC_DNPs","Group A",1,1,1.255\n')
+        summary.write_bytes(original)
+        with self.assertRaisesRegex(ValidationError, "unable to reconcile"):
+            publish_cpi_summary(request)
+        self.assertEqual(summary.read_bytes(), original)
+        father = self.run / "work/inputs/FatherB.txt"
+        father.write_bytes(self.sample_bytes.replace(b"98 2 0", b"0 0 100"))
+        summary.write_bytes(original.replace(b",1,NA,", b",2,NA,"))
+        with self.assertRaisesRegex(ValidationError, "unable to reconcile"):
+            publish_cpi_summary(request)
+        summary.write_bytes(original)
+        publish_cpi_summary(request)
+        self.assertEqual(summary.read_bytes(), original.replace(b",1,NA,", b",1,1,"))
+        self.assertEqual((self.run / "work/native-Summary_FetalFraction_CPI.csv").read_bytes(), original)
+
+    def test_population_quotes_are_decoded_once_for_native_tsv(self):
+        population = ('"chr"\tpos1\t"pos2"\t"Ref_f.pop"\tAlt_f.pop\t"source pos label"\r\n'
+                      '"chr1"\t"100"\t101\t"0,80"\t0,20\t"label ""A"""\r\n'
+                      'chr1\t200\t201\t1\t"1e-400"\tother\r\n').encode("utf-8-sig")
+        self.popfreq.write_bytes(population)
+        argv = prepare_cpi(self.request)
+        staged = Path(argv[argv.index("--popfreq") + 1])
+        self.assertNotEqual(staged, self.popfreq)
+        self.assertEqual(staged.read_bytes(),
+                         b'chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\tsource pos label\n'
+                         b'chr1\t100\t101\t0,80\t0,20\tlabel "A"\n'
+                         b'chr1\t200\t201\t1\t1e-400\tother\n')
+        self.assertEqual(self.popfreq.read_bytes(), population)
+        report = json.loads((self.run / "work/input-validation.json").read_text(encoding="utf-8"))
+        copy, = report["normalizations"]
+        self.assertEqual(copy["source_sha256"], hashlib.sha256(population).hexdigest())
+        self.assertEqual(copy["prepared_sha256"], hashlib.sha256(staged.read_bytes()).hexdigest())
+
+    def test_unrepresentable_population_fields_rejected_before_staging(self):
+        for separator in ("\t", "\n", "\r", "\0"):
+            for header in (True, False):
+                with self.subTest(separator=separator, header=header):
+                    unsafe = f'"one{separator}two"'
+                    name, value = (unsafe, "data") if header else ("annotation", unsafe)
+                    self.popfreq.write_bytes((f"chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\t{name}\n"
+                                              f"chr1\t100\t101\t0.8\t0.2\t{value}\n").encode())
+                    self.reject(self.request)
+
+    def test_ambiguous_chromosome_quotes_rejected_before_staging(self):
+        original = self.popfreq.read_bytes()
+        for chromosome in (b"'chr1'", b'chr1"', b'"""chr1"""'):
+            with self.subTest(chromosome=chromosome):
+                self.popfreq.write_bytes(original.replace(b"chr1", chromosome))
+                self.reject(self.request)
+
+    def test_frequency_duplicates_rejected_without_panel_before_staging(self):
+        self.popfreq.write_bytes(self.popfreq.read_bytes() + b"1\t100\t101\t0.8\t0.2\n")
+        self.reject(self.request)
+
+    def test_mixed_sample_spellings_are_resolved_without_changing_loci_or_originals(self):
+        source = Path(self.request["samples"][0]["path"])
+        original = self.sample_bytes.replace(b"chr1", b"1") + b"chr1 200 201 AA TT 25 75 0 100\r\n"
+        source.write_bytes(original)
+        argv = prepare_cpi(self.panel_request())
+        self.assertEqual(Path(argv[argv.index("--popfreq") + 1]), self.popfreq)
+        staged = self.run / "work/inputs/MotherA.txt"
+        with staged.open() as handle:
+            rows = list(csv.reader(handle, delimiter="\t"))
+        self.assertEqual(rows[1:], [["chr1", "100", "101", "AC", "GT", "98", "2", "0", "100"],
+                                    ["chr1", "200", "201", "AA", "TT", "25", "75", "0", "100"]])
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual((staged.parent / "FatherB.txt").read_bytes(), self.sample_bytes)
 
     def test_all_stages_reused_samples_once_without_modifying_any_input(self):
         before = {path: path.read_bytes() for path in self.inputs.iterdir()}
@@ -135,7 +230,12 @@ class CpiEngineTests(unittest.TestCase):
         for path in (source, linked):
             request = deepcopy(self.request)
             request["samples"][1]["path"] = str(path)
-            self.reject(request)
+            before = self.snapshot()
+            with self.assertRaises(ValidationError) as failure:
+                prepare_cpi(request)
+            for sample in request["samples"][:2]:
+                self.assertIn(sample["name"], str(failure.exception))
+            self.assertEqual(self.snapshot(), before)
 
     def test_schema_types_and_error_constant_reject_before_writes(self):
         cases = [None, [], "request", {}, {**self.request, "extra": 1}]
@@ -189,7 +289,7 @@ class CpiEngineTests(unittest.TestCase):
         cases = [(None, []), ([], []), ("other", []), ("all", [valid]), ("panel", []),
                  ("panel", [valid]), ("panel", [valid, valid]), ("named", []), ("named", None),
                  ("named", [{}]), ("named", [{**valid, "extra": 1}]), ("named", [valid, valid])]
-        for label in (None, [], "", "A=B", "A,B", "A\nB", "A\x7fB"):
+        for label in (None, [], "", "A=B", "A,B", '"Group A"', 'Group "A"', "A\nB", "A\x7fB"):
             cases.append(("named", [{**valid, "label": label}]))
         for mode, cutoffs in cases:
             with self.subTest(mode=mode, cutoffs=cutoffs):

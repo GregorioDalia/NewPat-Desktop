@@ -18,6 +18,8 @@ from unittest.mock import Mock, patch
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "src"))
 from newpat import linux_update as update
+from newpat.resources import ResourceLockBusy, admission_directory, analysis_session
+
 SPEC = importlib.util.spec_from_file_location("linux_update_builder", PROJECT / "scripts/build_linux_installer.py")
 builder = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(builder)
@@ -29,6 +31,8 @@ class LinuxUpdateTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        self.enterContext(patch.dict(os.environ, HOME=str(self.root), NEWPAT_BACKEND="native",
+                                     DOCKER_CONTEXT="", DOCKER_HOST="unix:///var/run/docker.sock"))
         self.package = self.root / "newpat-desktop_0.6.1_amd64.deb"
         self.package.write_bytes(b"verified package fixture")
         self.checksum = hashlib.sha256(self.package.read_bytes()).hexdigest()
@@ -127,9 +131,29 @@ class LinuxUpdateTests(unittest.TestCase):
             self.assertEqual(update.run_handoff(pending[0]), 1)
         run.assert_not_called()
 
+    def test_unconfirmed_terminal_cannot_offer_a_package_changed_during_launch(self):
+        def modify(*args):
+            self.package.write_bytes(b"?" * self.size)
+            return False
+
+        with (patch.object(update, "require_supported_host"),
+              patch.object(update.os, "geteuid", return_value=1000),
+              patch.object(update.os, "access", return_value=True),
+              patch.object(update, "LOCK", self.lock), patch.object(update, "MARKER", self.marker),
+              patch.object(update, "_cache_directory", return_value=self.root),
+              patch.object(update, "_process_identity", return_value="123"),
+              patch.object(update.subprocess, "Popen"),
+              patch.object(update, "_wait_for_acknowledgement", side_effect=modify),
+              self.assertRaises(update.LinuxPackageError)):
+            update.start_linux_update(self.package, self.checksum, self.size, project_dir=update.APP)
+        directory, = self.root.glob("handoff-*")
+        self.assertTrue((directory / "cancel").is_file())
+
     def test_timeout_and_interrupt_cancel_the_pending_handoff(self):
-        for outcome in (False, KeyboardInterrupt()):
-            with self.subTest(outcome=type(outcome).__name__):
+        for phase in ("timeout", "interrupt_wait", "interrupt_spawn", "spawn_error"):
+            expected = KeyboardInterrupt if phase.startswith("interrupt") else update.LinuxUpdateError
+            spawn_error = {"interrupt_spawn": KeyboardInterrupt(), "spawn_error": OSError()}.get(phase)
+            with self.subTest(phase=phase):
                 self.request.unlink(missing_ok=True)
                 with patch.object(update, "require_supported_host"), \
                         patch.object(update.os, "geteuid", return_value=1000), \
@@ -138,13 +162,15 @@ class LinuxUpdateTests(unittest.TestCase):
                         patch.object(update, "_cache_directory", return_value=self.root), \
                         patch.object(update, "_process_identity", return_value="123"), \
                         patch.dict(os.environ, {"NEWPAT_LAUNCHER_PID": ""}), \
-                        patch.object(update.subprocess, "Popen"), \
-                        patch.object(update, "_wait_for_acknowledgement", side_effect=outcome if isinstance(outcome, BaseException) else None,
-                                     return_value=False), \
-                        self.assertRaises(KeyboardInterrupt if isinstance(outcome, BaseException) else update.LinuxUpdateError):
+                        patch.object(update.subprocess, "Popen", side_effect=spawn_error), \
+                        patch.object(update, "_wait_for_acknowledgement", return_value=False,
+                                     side_effect=KeyboardInterrupt if phase == "interrupt_wait" else None), \
+                        self.assertRaises(expected):
                     update.start_linux_update(self.package, self.checksum, self.size,
                                               parent_pid=1234, project_dir=update.APP)
-                self.assertTrue(all(path.with_name("cancel").exists() for path in self.root.glob("handoff-*/request.json")))
+                requests = list(self.root.glob("handoff-*/request.json"))
+                self.assertTrue(requests)
+                self.assertTrue(all(path.with_name("cancel").exists() for path in requests))
 
     def test_acknowledgement_deadline_is_bounded(self):
         with patch.object(update.time, "monotonic", side_effect=[0, 16]):
@@ -234,10 +260,35 @@ class LinuxUpdateTests(unittest.TestCase):
         self.assertEqual(list(actual.iterdir()), [])
         self.assertEqual(actual.stat().st_mode & 0o777, 0o755)
 
-    def test_source_checkout_does_not_auto_install_system_package(self):
-        with patch.object(update, "require_supported_host"), patch.object(update.os, "geteuid", return_value=1000), \
-                self.assertRaisesRegex(update.LinuxUpdateError, "pacchetto installato"):
-            update.start_linux_update(self.package, self.checksum, self.size, project_dir=self.root)
+    def test_manual_installation_requires_current_package_and_channel(self):
+        from newpat.errors import NewPatError
+
+        original = self.package.read_bytes()
+        with (patch.object(update, "require_supported_host"),
+              patch.object(update.os, "geteuid", return_value=1000),
+              patch.object(update.os, "access", return_value=False),
+              patch.object(update.subprocess, "Popen") as launch):
+            for project in (self.root, update.APP):
+                for fault in ("intact", "changed", "missing", "channel"):
+                    with self.subTest(project=project, fault=fault):
+                        self.package.write_bytes(original)
+                        channel = Mock()
+                        if fault == "changed":
+                            self.package.write_bytes(b"?" * self.size)
+                        elif fault == "missing":
+                            self.package.unlink()
+                        elif fault == "channel":
+                            channel.side_effect = NewPatError("Channel changed")
+                        expected = {"intact": update.LinuxUpdateError, "channel": NewPatError}
+                        with self.assertRaises(expected.get(fault, update.LinuxPackageError)) as caught:
+                            update.start_linux_update(self.package, self.checksum, self.size,
+                                                      project_dir=project, before_handoff=channel)
+                        self.assertEqual(update.manual_install_command(self.package) in str(caught.exception),
+                                         fault == "intact")
+                        self.assertEqual(channel.call_count, int(fault in ("intact", "channel")))
+                        if project == self.root and fault == "intact":
+                            self.assertIn("pacchetto installato", str(caught.exception))
+            launch.assert_not_called()
 
     def test_handoff_waits_then_installs_prepares_and_reopens_as_original_user(self):
         completed = subprocess.CompletedProcess([], 0)
@@ -320,6 +371,43 @@ class LinuxUpdateTests(unittest.TestCase):
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
             process.communicate(timeout=10)
+
+    def test_detached_worker_also_rejects_an_orphan_registered_via_native_alias(self):
+        from newpat.desktop.admission import DesktopAdmission
+        from newpat.experiments.options import ExecutionOptions
+        with patch.dict(os.environ, DOCKER_CONTEXT="lab"):
+            ticket = DesktopAdmission({"backend": "native"}, "alias")
+            with ticket.registration():
+                ticket.try_admit(4, 4096, ExecutionOptions(), None, daemon_id="alpha")
+                ticket.unconfirmed_cleanup = True
+        with self.assertRaises(update.LinuxUpdateError), update._native_installation_lease():
+            self.fail("An alias reservation was not checked before installation")
+        self.assertTrue(ticket.path.is_file())
+
+    def test_late_reservation_vetoes_apt_and_helper_keeps_resource_lock_until_apt_exits(self):
+        queue = admission_directory(self.root, {"backend": "native"})
+        queue.mkdir(parents=True)
+        ticket = queue / "late.json"
+
+        def apt(*args, **kwargs):
+            with self.assertRaises(ResourceLockBusy), analysis_session():
+                self.fail("Analysis started during installation")
+            return subprocess.CompletedProcess(args, 1)
+
+        with (patch.object(update, "require_supported_host"), patch.object(update, "wait_for_parents"),
+              patch.object(update, "LOCK", self.lock), patch.object(update, "MARKER", self.marker),
+              patch.object(update.subprocess, "run", side_effect=apt) as run):
+            with analysis_session():
+                self.assertEqual(update.run_handoff(self.request), 1)
+            ticket.write_bytes(b'{"state":"running"}')
+            self.assertEqual(update.run_handoff(self.request), 1)
+            self.assertTrue(ticket.exists())
+            run.assert_not_called()
+            ticket.unlink()
+            self.assertEqual(update.run_handoff(self.request), 1)
+            run.assert_called_once()
+            with analysis_session():
+                self.assertTrue(self.package.is_file())
 
     def test_other_session_prevents_apt_or_any_process_termination(self):
         with patch.object(update, "require_supported_host"), patch.object(update, "wait_for_parents"), \

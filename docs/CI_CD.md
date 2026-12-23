@@ -5,14 +5,22 @@ The repository separates source verification, installer construction and publica
 | Workflow | Trigger | Result |
 | --- | --- | --- |
 | [CI](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/ci.yml) | Pull request, push to `main`, or manual dispatch | Required checks for the changed files, with dedicated Linux jobs for documentation and release acceptance |
+| [Native scientific parity](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/native-scientific-parity.yml) | Called by source CI for relevant changes, by the installer workflow, or manually | Compares the scientific tests on native Linux AMD64 and ARM64 runners. A qualifying release-branch PR also produces an Apple Silicon package preview. |
 | [Installers (review build)](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/windows-installer.yml) | Manual dispatch on a reviewed release revision | Full installer set and its qualification by default, or a Windows ZIP for local testing on request |
 | [Prepare or publish verified release](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/publish-windows-release.yml) | Manual dispatch on `main` | Verified draft, publication of a verified draft, or combined preparation and publication |
 | [Publish accepted release](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/publish-accepted-release.yml) | Successful qualifying CI push on `main` | Selection of acceptance-only changes and publication of the identified accepted build |
-| [Published runtime security report](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/security-monitoring.yml) | Scheduled or manual dispatch | Inventory and findings for published images |
+| [Published runtime security report](https://github.com/GregorioDalia/NewPat-Desktop/blob/main/.github/workflows/security-monitoring.yml) | Scheduled or manual dispatch | Reports completed scans for triage, including scans with findings. An incomplete scan fails the monitoring job and available diagnostics are retained. |
+| [Upstream dependency report](#upstream-dependency-monitoring) | Weekly, manual or push touching watched paths | Compares the selected source pins with public release metadata and retains review candidates and missing evidence. |
+
+The [dependency review](https://github.com/GregorioDalia/NewPat-Desktop/issues/108) and `docs/DEPENDENCIES_1.0.md` in the source checkout record the current choices and the evidence still needed for a change.
 
 ## Source verification
 
 CI checks a development branch when it has an open pull request. Each update evaluates the full difference between the PR base and the proposed merge. A new commit can replace an earlier CI run on the same PR. After integration, each push to `main` gets its own run for the full interval from the previous main revision to the new one. Two consecutive merges can therefore finish independently. The `required` check enforces the jobs selected for each revision.
+
+For source changes, the `changes` job runs `python3.12 .github/scripts/verify_release_source.py --delta-only` before the platform jobs. This compares the checked-out Git commit with the observed baseline from the latest applicable acceptance record, using the same rules as the full installer build. Changes limited to guides, image notices or acceptance records keep their dedicated checks.
+
+The three Linux caller benchmarks linked from the [performance guide](PERFORMANCE.md) and the Apple Silicon timing reference each have a separate SHA-256 digest. Updating a distributed report requires reviewing its exact path and Git contents. The source check grants no build or publication authorization.
 
 | Example change | Checks selected |
 | --- | --- |
@@ -20,6 +28,7 @@ CI checks a development branch when it has an open pull request. Each update eva
 | Playwright test dependency (`.github/gui-test-requirements.txt`) | Linux browser interactions and focused Windows and macOS client checks |
 | Desktop reference registration, FASTA download or browser application logic | Client checks plus the DNP/SNP synthetic workflow |
 | Caller, scientific scripts, analysis plan, scheduler or runtime used by the calculations | Full scientific qualification, plus other affected layers |
+| Native test runner, its discovered scientific tests, or the engine entry point in the image | Compare AMD64 and ARM64 results for the proposed merge revision and verify that revision in the required check |
 | An edit to a recognized guide | Linux documentation checks |
 | A new guide added to the installer file list (`distribution-files.txt`) | Linux and Windows checks, plus packaging checks |
 | An acceptance record only | Linux acceptance verification and the required gate |
@@ -27,11 +36,17 @@ CI checks a development branch when it has an open pull request. Each update eva
 
 The classifier combines requirements for mixed changes. A graphical change added to a PR that already changes an algorithm still requires the scientific checks. A manual CI run selects all integration layers. Installer construction is a separate manual operation.
 
-When a change consists entirely of recognized guides, CI runs the `documentation` job on Linux. It checks repository links and heading anchors, parses CLI examples in the current user guides, validates the documented workflow plan and compares shipping text with the contents of small archives created by the Windows package builders. Changes to `LICENSE` or `THIRD_PARTY_NOTICES.md` trigger scientific qualification. CI also checks both files inside the built image against their source hashes.
+When a change consists entirely of recognized guides, CI runs the `documentation` job on Linux. It checks repository links and heading anchors, parses CLI examples in the current user guides and validates the documented workflow plan. The package check resolves local links in every shipped Markdown file against the installer inventory. A directory link needs at least one distributed file beneath it. The check compares the selected bytes with small archives created by the Windows package builders.
+
+The full CI script suite also compares the [PowerShell and Bash example arguments](USER_GUIDE.md#plan-an-analysis-with-the-example-tables) and builds the plan from the extracted trio ZIP in dry-run mode. Changes to `LICENSE` or `THIRD_PARTY_NOTICES.md` trigger scientific qualification. CI also checks both files inside the built image against their source hashes.
 
 An unavailable comparison or an unfamiliar workflow change receives conservative coverage. Changes to core CI, its selector or installer construction retain applicable integration levels. Changes limited to the manual publisher activate its fast and packaging checks. Changes to automatic publication select the complete integration matrix. A simultaneous scientific change requires scientific checks.
 
 A change limited to `.github/release-acceptance/vVERSION.json` uses `acceptance` and `required` on Linux. The job fetches bounded textual evidence to verify the build, source, completed platform jobs, four package digests, common manifest, historical baseline and scientific reports. A mixed change checks the affected acceptance records alongside the applicable source checks. Missing or mismatched records fail verification.
+
+From 1.0.0, schema 9 requires seven installed upgrades alongside the native Apple Silicon scientific identity and [candidate observations](INSTALLER_ACCEPTANCE.md#candidate-observations). CI and the publisher check both endpoints on both release channels. For the first forward trial they verify the second manual build and its evidence. For subsequent releases they read the earlier acceptance from Git. The reviewer verifies the linked reports and actual installation outcomes.
+
+The Linux pytest job runs 20 Chromium scenarios in Italian and English across five simulated package formats. It exercises stable and testing catalogues with 300 and 1,001 releases, a corrupted download, retry, cache reuse and invalidation of a stale offer after overlapping pages. The [staged bench](INSTALLER_ACCEPTANCE.md#launch-the-installed-gui-for-a-staged-trial) uses the same local transport. The browser checks stop before the OS installer runs and cannot count as installed observations.
 
 | Area | Coverage and interpretation |
 | --- | --- |
@@ -41,12 +56,18 @@ A change limited to `.github/release-acceptance/vVERSION.json` uses `acceptance`
 | Windows | Prerequisites, staged embedded Python, bootstrap, layout, repair/removal, Inno fixture and signature inventory. |
 | Ubuntu | APT dependencies, fresh installation, non-root analyses and reinstall/removal. |
 | macOS | Native Intel and ARM64 packages, launchers, Lima transport and configuration. Runtime tests on actual VMs require the separate jobs described below. |
-| Scientific engine | Five modules, composed workflows, synthetic BAMs, invalid inputs, numerical comparisons and original inputs preserved. Domain-researcher validation on real datasets is separate. |
+| Scientific engine | Native tests cover six modules including Fetal Sex. The historical five-module comparison keeps its own reference set. Domain review on representative data is separate. |
 | Documentation | Repository Markdown links, assets and anchors are checked offline. External site availability and scientific claims need separate review. |
+
+### Python build and test dependencies
+
+For the full Python suite, install `python -m pip install -e '.[dev]'` with Python 3.12 in a clean virtual environment. CI installs the same tool versions from `.github/quality-requirements.txt`. A policy test compares all pins with the development extra and the build backend. The browser interaction checks also require `.github/gui-test-requirements.txt` and a supported browser.
+
+The Python suite builds a wheel in a temporary directory with the pinned backend, without downloading packages. It compares all application files in `distribution-files.txt` and the license texts byte for byte, and checks the package version, license expression and dependency metadata. Platform installers have separate checks.
 
 ## Scientific checks
 
-The shorter DNP/SNP workflow uses the three BAMs in the [offline synthetic trio (ZIP)](../examples/newpat-synthetic-trio.zip). It goes through desktop plan preparation and the execution engine. For each caller it checks three loci per sample against the [versioned regression oracle](https://github.com/GregorioDalia/NewPat-Desktop/blob/caf6cf4c0c9473831a01250fc0f3f84d3e64cf0e/tests/fixtures/synthetic-trio-v1/README.md), including chromosome, coordinates, alleles, counts and genotype. The oracle records input digests and expected results independently of tables written by the candidate. This catches broken input handling while keeping the independent upstream comparisons available for scientific changes.
+The shorter DNP/SNP workflow uses the three BAMs in the [offline synthetic trio (ZIP)](../examples/newpat-synthetic-trio.zip). It goes through desktop plan preparation and the execution engine. For each caller it compares the chromosome, coordinates, alleles, counts and genotype at three loci per sample with the [18 expected rows](../tests/fixtures/synthetic-trio-v2/expected.tsv). The [input checksums](../tests/fixtures/synthetic-trio-v2/inputs.sha256) identify the exact BAMs, reference, indexes and panels used in the comparison. This catches broken input handling while keeping the independent upstream comparisons available for scientific changes.
 
 The same rapid check runs two small cases from the existing engine fixtures in the candidate image. DNP sample A has 20 ALT reads and one Other read at positions 230–231 and must return `1/1`. The two SNP sites have one Other read among seven and six total reads, respectively. Both must return the literal `NA` at the default 10% Other threshold. The check compares coordinates, alleles, counts and genotypes for all five additional rows against the versioned tables. The three-sample desktop demo still has its original 18 expected rows.
 
@@ -60,7 +81,19 @@ The container supplies R, samtools, model scripts, adapters and orchestration. T
 
 Both scientific reports are required and must identify the same immutable image. Upstream reference fixtures stay in tests. Apple Silicon additionally requires the Linux ARM64 image and its native oracle results. The full installer job binds the Mac package to the ARM build record and to the source inventory shared with the other platforms.
 
+For source changes selected for native parity, `required` verifies that the two native runs completed their comparison on the same revision as source CI. A failed, cancelled or skipped comparison blocks the merge when selected. On a PR from a `release/` branch the selector also checks the Mac builder's `distribution-files.txt` allowlist. Changing a shipped input, including a guide or the installation profile, builds and verifies the Apple Silicon preview PKG. On ordinary development branches, guide edits retain the documentation checks. An acceptance-record-only change retains its existing acceptance verification. First installation and launch on a Mac require separate observations.
+
+### Isolated samtools comparison
+
+Changes to the scientific Dockerfile, the comparison workflow, its scripts or its selected fixtures enable a paired run on both native Linux runners. Source CI uses the full PR diff. A manual native run can enable `compare_samtools`. For each architecture the normal 1.25 run provides the candidate evidence. The second run uses that same immutable image with only the executable replaced by samtools 1.21 and its bundled HTSlib, built offline from the digest pinned before `70d9939`. The older binary stays outside the installer.
+
+The verifier requires both reports to pass the complete native suite on the same checkout, with equal R versions and case identities. Each runner generates its own synthetic inputs and replays the same bytes across its two samtools versions. The fixtures omit temporary paths and variable archive timestamps. The CRAM test checks that the original reference is unavailable, the dictionary retains its M5 checksums and decoding still requires an external reference. These fixture changes apply only to synthetic test files.
+
+The comparison script (`.github/scripts/compare_native_oracles.py`) checks file lengths and SHA-256 digests first between versions on each runner, then between AMD64 and ARM64. It covers 31 inputs and 43 selected results, including pileups and tables from plain, gzip and ZIP references, BAM, lossless CRAM, mixed samples, the distributed 128-locus panels and a six-module family workflow. A difference identifies the affected case and file. Inspect `fingerprints/` and `baseline/` in each `scientific-oracles-*` artifact. Both versions must also satisfy the existing independent expectations. This tests a dependency substitution on Linux. Installed application performance and scientific validation require separate evidence.
+
 ## Installer construction
+
+The build compares each stored dpkg inventory with the database in the exact AMD64 scientific image and exported WSL rootfs. Schema 2 of `component-inventory.json` records binary package name, version and dpkg state in the TSV columns. Count rows in state `installed` for the installed package total. The WSL provenance marker (schema 3) separates installed versions in `apt_packages` from residual or transitional records in `dpkg_other_states`. Earlier two-column inventories remain verifiable and contain no package state information.
 
 The manual build accepts a matching release revision of `main`, `release/VERSION` or `release/VERSION-…`. Package and client versions must match the reviewed source. The Windows checks and Linux runtime build can run in parallel after source verification. Windows package construction depends on the relevant Windows and runtime outputs. The default full build requires all four installers and their shared archive to pass `installer-required`.
 
@@ -105,9 +138,39 @@ The Windows job verifies reproducibility of the C# components involved. The Inno
 
 For real Lima tests, enable `qualify_macos_runtime` on trusted self-hosted runners labeled `macOS`, `newpat-runtime` and `ARM64` or `X64`, with virtualization available. Record host architecture, hardware, macOS, Lima version, scientific image architecture and Rosetta setting, commit and PKG hash. Treat architectures separately. Finder permissions and Gatekeeper interactions require their own device observations. Run trusted release code on these dedicated runners.
 
+## Upstream dependency monitoring
+
+The `dependency-watch.yml` workflow checks pushes that touch its scripts or watched inputs on `dev/1.0-integration` and `main`. Once the workflow is on the default branch, GitHub also runs it on Mondays at 05:43 UTC and enables manual dispatch. The scheduled job checks the default branch. The report uses read-only repository access. It never installs a candidate or changes a pin.
+
+Open the job summary for the comparison table. The `newpat-upstream-dependencies` artifact retains `summary.md` and `versions.json` for 90 days. The JSON includes the checkout commit, source hashes, registry URLs, response hashes, time window and per-component observations. A newer release or a changed digest prompts review. A failed lookup marks the report incomplete and fails this separate job after saving the other observations. Source parsing errors are reported in the job log.
+
+To reproduce a check from a clean source checkout on Linux with Python 3.12, Git, `dpkg` and network access, run the following command.
+
+```bash
+python3.12 .github/scripts/dependency_watch.py --output-dir build/upstream-dependencies
+```
+
+See `docs/DEPENDENCIES_1.0.md` in the checkout for the selection rules and qualification matrix. The published component scan below uses the bytes of a released package. The two reports answer different questions.
+
+## Published component monitoring
+
+The weekly job resolves `latest` once. For a manual run, select a complete published tag such as `v0.9.100`. The expanded inventory requires the four desktop packages and their verification records. Older releases without this layout can still use the script's runtime-only mode. Release metadata, exact sizes, hashes and source identity are recorded in `inputs/release-inputs.json`. The job keeps JSON evidence for 90 days. A failed transfer, incomplete inventory or unsuccessful scan fails the job and retains the available diagnostics.
+
+On Linux with Python 3.12, `dpkg-deb` and `bsdtar` available, choose a fresh output directory with space for downloads, temporary image expansion, scanner binaries and the Grype database.
+
+```bash
+python3 .github/scripts/security_inventory.py --tag v0.9.100 --include-desktop --output-dir build/security-report
+```
+
+The readers never launch a packaged program. The Mac reader verifies every regular file and checks link targets against the release build record without creating links. The ARM64 scientific tar comes from the Apple Silicon PKG. The Windows ZIP, Ubuntu DEB and Intel PKG must contain the same AMD64 scientific tar as the verified release asset. Syft scans that image once. The WSL export becomes a temporary single-layer OCI layout that references the original compressed bytes. Its layer digest and uncompressed tar digest are checked without a Docker import.
+
+Each `security-summary.json` entry links to the release inputs, the SBOM and its digest, the Grype report digest, the database information and the candidate association count. Syft scans the two scientific images, WSL, four desktop payloads and both Lima trees. The Windows scope includes the bootstrap file and embedded Python. Four supplementary CycloneDX reports identify the top-level dependencies whose shipped files were checked, including minified browser libraries. These reports can overlap. Do not sum their counts. An association needs review for the actual component and platform. Host WebViews, provisioned VM packages, executable internals and embedded libraries without identifiable metadata require additional evidence.
+
 ## Publication and reruns
 
 Integrate the built source first. Merging an acceptance-only PR can trigger publication after Linux acceptance CI succeeds on `main`. The publisher checks the originating CI attempt, its successful acceptance and required jobs, and the full push interval recorded by CI. A normal code merge ends with CI. Automatic publication requires that the entire push changed only acceptance records, including when the merge adds several commits. The publisher verifies package and remote asset digests, permits recovery of a matching draft and serializes manual and automatic publishing. A mixed change or a deliberate two-stage release can use manual dispatch. Follow the [release procedure](../.github/RELEASE.md) for exact inputs, records, update feeds and draft verification.
+
+On an automatic retry for an existing public version, the publisher reconstructs the expected inventory from the accepted build and compares the complete set of assets, sizes and digests before reporting success. This check is read-only. If the original build evidence is unavailable or has expired, the job reports that verification could not complete.
 
 The recorded `stable` channel publishes a numeric official release. GitHub **Latest** advances only when the accepted version is newer than the current default download. `testing` publishes a prerelease. CI artifacts and drafts do not enter the update feeds. Active installers distinguish Windows bootstrap, complete ZIP, Ubuntu and macOS feeds. The [validation record](VALIDATION.md) tracks domain observations independently.
 

@@ -19,6 +19,12 @@ from newpat_scientific.errors import ValidationError
 
 
 WORKFLOWS = ("dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex")
+BUILD_EVIDENCE = frozenset({
+    "docker/scientific-runtime/Dockerfile",
+    "docker/scientific-runtime/index-fingerprint.c",
+    "docker/scientific-runtime/index-fingerprint.mk",
+    "docker/scientific-runtime/check-index-fingerprint.py",
+})
 CATALOG_DIRECTORY = Path(__file__).with_name("catalog_data")
 SOURCE_PATHS = {
     "dnp-call": "scientific/vendor/DNPcall/DNPcall.R",
@@ -93,7 +99,7 @@ def verify_review_dependencies(document: dict, source_root: Path, *, require_all
     preferences. An engine bundle relocates ``src/newpat_scientific`` to
     ``lib/newpat_scientific``. With ``require_all=False`` only in that layout,
     absent host-only ``src/newpat`` evidence and the build-only scientific
-    Dockerfile are skipped; engine dependencies and R evidence must still exist
+    sources are skipped; engine dependencies and R evidence must still exist
     and match. This is not a full checkout or build-input check.
     """
     root = source_root.resolve()
@@ -111,7 +117,7 @@ def verify_review_dependencies(document: dict, source_root: Path, *, require_all
             path = root / "lib" / Path(*relative.parts[1:])
         elif (bundled and not require_all and not path.exists()
               and (relative.parts[:2] == ("src", "newpat")
-                   or relative.as_posix() == "docker/scientific-runtime/Dockerfile")):
+                   or relative.as_posix() in BUILD_EVIDENCE)):
             continue
         path = path.resolve()
         _require(path.is_relative_to(root), "Catalog evidence escapes the bundle.")

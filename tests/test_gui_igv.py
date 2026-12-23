@@ -88,7 +88,9 @@ def test_reference_and_bam_indexes_are_discovered_and_returned(local_igv, tmp_pa
     assert result["locus"] == "all"
     assert result["chromosomes"] == [{"name": "1", "length": 4}, {"name": "X", "length": 4}]
     assert result["sources"]["reference"]["index"] == str(fasta) + ".fai"
-    assert result["sources"]["tracks"][0]["index"] == str(bam) + ".bai"
+    assert result["sources"]["tracks"][0]["index"] == ""
+    assert result["tracks"][0]["indexed"] is False
+    assert "indexURL" not in result["tracks"][0]
     assert result["tracks"][0]["format"] == "bam"
 
 
@@ -160,12 +162,11 @@ def test_reference_only_remains_valid_but_empty_form_requests_fasta(local_igv, t
     assert result["tracks"] == []
 
 
-def test_bam_header_and_bai_reference_count_are_checked(local_igv, tmp_path):
+def test_bam_header_is_checked_and_external_bai_is_not_used(local_igv, tmp_path):
     fasta, bam = _reference(tmp_path), _bam(tmp_path)
     params = {"reference": {"fasta": str(fasta)}, "tracks": [{"path": str(bam)}]}
     Path(str(bam) + ".bai").write_bytes(b"BAI\x01" + struct.pack("<i", 2))
-    with pytest.raises(ValidationError, match="numero di cromosomi"):
-        local_igv.prepare(params)
+    assert "indexURL" not in local_igv.prepare(params)["tracks"][0]
     bam.write_bytes(b"not a BAM")
     with pytest.raises(ValidationError, match="intestazione BAM"):
         local_igv.prepare(params)
@@ -359,3 +360,47 @@ def test_archived_bgzf_rejects_valid_but_replaced_gzi(local_igv, tmp_path):
     gzi.write_bytes(struct.pack("<QQQ", 1, len(first), plain.stat().st_size))
     with pytest.raises(ValidationError, match="differisce"):
         local_igv.prepare({"reference": selection})
+
+
+@pytest.mark.parametrize("hashed", [True, False])
+def test_archive_track_binding_survives_reload_and_rejects_replaced_alignment(tmp_path, hashed):
+    from newpat.desktop.results import ResultsStore
+    from newpat.experiments.tracking import file_evidence
+    from test_gui_results import make_run, write_json
+
+    fasta, bam = _reference(tmp_path), _bam(tmp_path)
+    run = make_run(tmp_path, "dnp-call", mapping=[{"sample_id": "Mother", "original_path": str(bam)}])
+    meta = json.loads((run / "run.json").read_text())
+    evidence = file_evidence(bam)
+    if not hashed:
+        evidence["sha256"] = None
+    write_json(run / "run.json", {**meta, "inputs": [evidence]})
+    sample = {"id": "Mother", "kind": "bam", "path": str(bam)}
+    write_json(run / "gui.json", {"schema_version": 1, "draft": {"reference": str(fasta), "samples": [sample]}})
+    store = ResultsStore(tmp_path)
+    ref, tracks = store.igv_sources("example", pin_tracks=True)
+    registered = []
+
+    def register(path):
+        registered.append(path)
+        return {"url": f"http://127.0.0.1/resources/{len(registered)}"}
+
+    igv = LocalIGV(register, language="en")
+    selection = {"reference": ref, "tracks": tracks}
+    loaded = igv.prepare(selection)["sources"]
+    assert loaded["tracks"][0]["archive_input"] == tracks[0]["archive_input"]
+    assert bam in registered
+    registered.clear()
+    if hashed:
+        # A digest mismatch alone must fail, even with matching stat fields.
+        with pytest.raises(ValidationError, match="original alignment"):
+            igv.prepare({**selection, "tracks": [{**tracks[0], "archive_input": {
+                **tracks[0]["archive_input"], "sha256": "0" * 64}}]})
+    replacement = _bam(tmp_path, name="other", chromosome="X")
+    replacement.replace(bam)
+    for params in (selection, loaded, {**selection, "tracks": [{**tracks[0], "archive_input": {}}]}):
+        with pytest.raises(ValidationError, match="original alignment"):
+            igv.prepare(params)
+    assert bam not in registered
+    manual = igv.prepare({"reference": ref, "tracks": [{"path": str(bam)}]})
+    assert manual["tracks"][0]["name"] == bam.name

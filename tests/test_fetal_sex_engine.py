@@ -32,6 +32,18 @@ def test_fetal_sex_plan_requires_two_dnp_tables_and_one_snp_table():
         validate_plan(plan)
 
 
+@pytest.mark.parametrize("role,coordinates", [("autosomes", "chr1\t1_0\t11\tAC\tGT"), ("y", "chrY\t1_0\tC\tT")])
+def test_regional_coordinates_reject_python_numeric_separators_before_staging(tmp_path, role, coordinates):
+    request = request_at(tmp_path)
+    header = Path(request[role]).read_text().splitlines()[0]
+    source = tmp_path / "external.tsv"
+    source.write_text(f"{header}\n{coordinates}\t30\t0\t0\t30\n")
+    request[role] = str(source)
+    with pytest.raises(ValidationError, match=r"external.tsv: row 2, pos"):
+        prepare_fetal_sex(request)
+    assert not (tmp_path / "work").exists()
+
+
 def test_fetal_sex_rejects_swapped_x_and_autosomes_before_staging(tmp_path):
     request = request_at(tmp_path)
     request["autosomes"], request["x"] = request["x"], request["autosomes"]
@@ -52,6 +64,36 @@ def test_fetal_sex_accepts_upstream_total_above_read_sum_and_percent_only(tmp_pa
     assert not Path(argv[argv.index("--out") + 1]).exists()
 
 
+@pytest.mark.parametrize("role,first,second", [
+    ("autosomes", "chr1\t10\t11\tAC\tGT", "1\t10\t11\tAC\tGT"),
+    ("x", "X\t10\t11\tAC\tGT", "CHRX\t10\t11\tAC\tGT"),
+    ("y", "chrY\t10\tC\tT", "chrY\t10\tC\tT"),
+    ("y", "chrY\t10\tC\tT", "Y\t010\tC\tT"),
+    ("y", "chrY\t10\tC\tT", "chrY\t10\tC\tG"),
+])
+def test_regional_duplicates_report_both_input_lines(tmp_path, role, first, second):
+    request = request_at(tmp_path)
+    header = Path(request[role]).read_text().splitlines()[0]
+    source = tmp_path / "input.tsv"
+    source.write_text(f"{header}\n{first}\t30\t0\t0\t30\n\n{second}\t30\t0\t0\t30\n")
+    request[role] = str(source)
+    with pytest.raises(ValidationError, match=r"input.tsv: duplicate marker on lines 2 and 4"):
+        prepare_fetal_sex(request)
+    assert not Path(request["out_dir"]).exists()
+
+
+@pytest.mark.parametrize("ref,alt", [("A", "C,G"), ("A", "a"), ("N", "C"), ("", "T")])
+def test_imported_y_snp_requires_two_distinct_single_bases(tmp_path, ref, alt):
+    request = request_at(tmp_path)
+    header = Path(request["y"]).read_text().splitlines()[0]
+    source = tmp_path / "input.tsv"
+    source.write_text(f"{header}\nchrY\t10\t{ref}\t{alt}\t1\t2\t0\t3\n")
+    request["y"] = str(source)
+    with pytest.raises(ValidationError, match="distinct single SNP bases on line 2"):
+        prepare_fetal_sex(request)
+    assert not Path(request["out_dir"]).exists()
+
+
 def test_fetal_sex_validates_sample_settings_and_site_counts(tmp_path):
     request = request_at(tmp_path)
     out = tmp_path / "output"
@@ -67,6 +109,33 @@ def test_fetal_sex_validates_sample_settings_and_site_counts(tmp_path):
     with pytest.raises(ValidationError, match="autosomes site table"):
         validate_tables(request, out)
 
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("N_Y_sites_used", "11"), ("N_Y_sites_used", "9"), ("N_Y_sites_used", "n/a"),
+    ("N_Y_sites_used", "9.5"), ("N_Y_sites_used", "-1"), ("N_Y_covered_sites", "1"),
+])
+def test_used_and_covered_counts_must_match_the_y_table(tmp_path, field, value):
+    out = tmp_path / "output"
+    shutil.copytree(FIXTURE / "outputs/Female_fetus", out)
+    summary = out / "Fetal_sex_summary.txt"
+    header, data = summary.read_text().splitlines()
+    row = data.split("\t")
+    row[header.split("\t").index(field)] = value
+    summary.write_text(header + "\n" + "\t".join(row) + "\n")
+    with pytest.raises(ValidationError, match=field):
+        validate_tables(request_at(tmp_path), out)
+
+
+@pytest.mark.parametrize("flags", ["TRUE\tTRUE", "FALSE\tFALSE", "FALSE\tNA"])
+def test_y_site_flags_must_match_read_coverage_and_policy(tmp_path, flags):
+    out = tmp_path / "output"
+    shutil.copytree(FIXTURE / "outputs/Female_fetus", out)
+    table = out / "Y_sites.txt"
+    table.write_text(table.read_text().replace("FALSE\tTRUE", flags, 1))
+    with pytest.raises(ValidationError, match="Y_sites.txt: row 2"):
+        validate_tables(request_at(tmp_path), out)
+
+
 def combined_request(root):
     request = request_at(root)
     autosomes = Path(request.pop("autosomes"))
@@ -76,6 +145,36 @@ def combined_request(root):
     mixed = root / autosomes.name
     mixed.write_text("\n".join([header, a_rows[0], *x_rows, *a_rows[1:]]) + "\n")
     return dict(request, dnp=str(mixed))
+
+
+@pytest.mark.parametrize("role,chrom", [("autosomes", "chr1"), ("x", "chrX"), ("y", "chrY"), ("dnp", "chrX")])
+@pytest.mark.parametrize("ref,alt", [
+    ("GA", "GA"), ("ga", "Ga"), ("GA", "A"), ("GA", "TT,CC"), ("GA", "NN"),
+    ("ACG", "TT"), ("N", "TT"), ("", "TT"), ("GA", "NA"),
+])
+def test_dnp_alleles_checked_before_analysis_and_when_staging(tmp_path, role, chrom, ref, alt):
+    from newpat_scientific.fetal_sex import stage_calling_tables, validate_inputs
+
+    request = combined_request(tmp_path) if role == "dnp" else request_at(tmp_path)
+    source = tmp_path / "maternal.tsv"
+    first = "chr1" if role == "dnp" else chrom
+    source.write_text("chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\n"
+                      f"{first}\t10\t11\tga\tTt\t98\t2\t0\t100\n"
+                      f"{chrom}\t20\t21\t{ref}\t{alt}\t99\t1\t0\t100\n")
+    request[role] = str(source)
+    before = source.read_bytes()
+    tables = {name: Path(request[name]) for name in (*ROLES, "dnp") if name in request}
+    error = r"maternal\.tsv: REF and ALT must be distinct two-base DNP alleles on line 3"
+    with pytest.raises(ValidationError, match=error):
+        validate_inputs(**tables)
+    with pytest.raises(ValidationError, match=error):
+        prepare_fetal_sex(request)
+    with pytest.raises(ValidationError, match=error):
+        stage_calling_tables(tables, tmp_path / "stage")
+    assert source.read_bytes() == before
+    assert not (tmp_path / "work/regional-dnp").exists()
+    assert not (tmp_path / "stage").exists()
+    assert not (tmp_path / "output").exists()
 
 
 def test_combined_regions_stage_without_altering_input_or_sample_identity(tmp_path):
@@ -244,3 +343,29 @@ def test_registered_split_tables_normalize_only_zero_dnp_rows_and_keep_region_as
     with pytest.raises(ValidationError, match="total_count"):
         stage_calling_tables(tables, tmp_path / "invalid-stage")
     assert not (tmp_path / "invalid-stage").exists()
+
+
+@pytest.mark.parametrize("combined", [False, True])
+def test_region_projection_keeps_reviewed_loci_with_padded_chromosome_names(tmp_path, combined):
+    from newpat_scientific.fetal_sex import stage_calling_tables, validate_inputs
+    from newpat_scientific.locus_review import review_page
+
+    request = combined_request(tmp_path) if combined else request_at(tmp_path)
+    sources, originals = {}, {}
+    for role in (("dnp", "y") if combined else ROLES):
+        original = Path(request[role]).read_text()
+        padded = original.replace("chr1\t", " chr1\t", 1).replace("chrX\t", " chrX \t", 1).replace("chrY\t", "chrY \t", 1)
+        source = tmp_path / f"{role}.tsv"
+        source.write_text(padded)
+        sources[role] = source
+        originals[role] = source.read_bytes()
+    review = review_page(sources["y"], "SNP")
+    assert review["rows"][0]["locus"] == ["chrY", 3010000]
+    validate_inputs(**sources, project_regions=True)
+    staged, _, _ = stage_calling_tables(sources, tmp_path / "stage")
+    assert len(staged["y"].read_text().splitlines()) - 1 == review["total"]
+    for role, alias in ROLES.items():
+        assert staged[role].read_text() == (FIXTURE / "inputs" / f"Female_fetus_{alias}.txt").read_text()
+    assert {role: path.read_bytes() for role, path in sources.items()} == originals
+    with pytest.raises(ValidationError, match="does not belong"):
+        validate_inputs(**sources)

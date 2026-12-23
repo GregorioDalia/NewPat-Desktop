@@ -41,7 +41,8 @@ SOURCES = {
         "3b425de206296a5c8053023fa5ca61da43cfe78c1737c12e58c83367c7e83c21"),
 }
 CHUNK = 1024 * 1024
-ACTIVE = {"downloading", "unpacking", "indexing"}
+CANCELLABLE = {"downloading", "unpacking", "indexing"}
+ACTIVE = CANCELLABLE | {"registering"}
 
 
 class _Cancelled(Exception):
@@ -105,6 +106,7 @@ def _install(catalog, build, source, cancel, update, language):
                            if language == "en" else
                            f"Il riferimento installato è cambiato. Sposta {final} e riprova il download.")
                 raise ValidationError(message) from exc
+            update(status="registering")
             return catalog.register(build, final / name)
 
         temporary = root / (source.name + ".partial")
@@ -130,6 +132,7 @@ def _install(catalog, build, source, cancel, update, language):
                                check_cancel, phase_progress)
             archive.unlink()
             ensure_index(temporary / name)
+            update(status="registering")
             temporary.rename(final)
             return catalog.register(build, final / name)
         finally:
@@ -143,6 +146,7 @@ class ReferenceDownloads:
         self._lock = threading.RLock()
         self._states = {}
         self._cancellations = {}
+        self._closed = False
 
     def call(self, action, params):
         build = params.get("build")
@@ -151,23 +155,37 @@ class ReferenceDownloads:
                 or build not in SOURCES or language not in ("it", "en")):
             raise ValidationError("Seleziona GRCh37 o GRCh38. / Select GRCh37 or GRCh38.")
         with self._lock:
+            if action == "start" and self._closed:
+                raise ValidationError("NewPat is closing. Download not started." if language == "en" else
+                                      "NewPat è in chiusura. Download non avviato.")
             state = self._states.setdefault(build, {
                 "build": build, "status": "idle", "received_bytes": 0,
                 "total_bytes": SOURCES[build].packed_size, "entry": None, "error": None,
             })
-            if action == "cancel" and state["status"] in ACTIVE:
+            if action == "cancel" and state["status"] in CANCELLABLE:
                 self._cancellations[build].set()
             elif action == "start" and state["status"] not in ACTIVE:
                 cancel = threading.Event()
                 self._cancellations[build] = cancel
                 state.update(status="downloading", received_bytes=0, phase_bytes=0, phase_total_bytes=0, entry=None, error=None)
-                threading.Thread(target=self._run, args=(build, language, cancel),
-                                 name=f"NewPat-{build}", daemon=False).start()
+                try:
+                    threading.Thread(target=self._run, args=(build, language, cancel),
+                                     name=f"NewPat-{build}", daemon=False).start()
+                except (RuntimeError, OSError) as exc:
+                    del self._cancellations[build]
+                    message = ("Unable to start the reference download. Try again." if language == "en" else
+                               "Impossibile avviare il download del riferimento. Riprova.")
+                    state.update(status="failed", error=message)
+                    raise ValidationError(message) from exc
             return state.copy()
 
     def _run(self, build, language, cancel):
         def update(**fields):
             with self._lock:
+                # The transition and cancellation request use the same lock.
+                # From here publication and catalog registration must finish together.
+                if fields.get("status") == "registering" and cancel.is_set():
+                    raise _Cancelled()
                 self._states[build].update(fields)
         try:
             entry = _install(self._catalog(language), build, SOURCES[build], cancel, update, language)
@@ -183,5 +201,7 @@ class ReferenceDownloads:
 
     def close(self):
         with self._lock:
-            for cancel in self._cancellations.values():
-                cancel.set()
+            self._closed = True
+            for build, cancel in self._cancellations.items():
+                if self._states[build]["status"] in CANCELLABLE:
+                    cancel.set()

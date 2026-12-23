@@ -1,4 +1,4 @@
-"""Rebuild the public example and its ZIP in a fresh output directory (samtools 1.21)."""
+"""Rebuild the public example and its ZIP in a fresh output directory (samtools 1.25)."""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +14,7 @@ from zipfile import ZIP_STORED, ZipFile, ZipInfo
 PROJECT = Path(__file__).resolve().parents[1]
 FIXTURES = PROJECT / "tests/fixtures"
 sys.path.insert(0, str(PROJECT / "scripts/acceptance"))
-from installed_workflows import _positive_sams
+from installed_workflows import _positive_sams, cpi_fixture_text
 
 ROLES = {"mother": (96, 4), "father": (50, 50), "child": (50, 50)}
 ARCHIVE = "newpat-synthetic-trio.zip"
@@ -90,10 +90,11 @@ def create_timing_inputs(folder: Path, samtools: str) -> None:
 def create_inputs(root: Path, samtools: str) -> None:
     for folder in ("alignments", "reference", "panels", "frequencies", "counts/dnp", "counts/snp"):
         (root / folder).mkdir(parents=True)
-    shutil.copyfile(FIXTURES / "dnp_engine/reference.fa", root / "reference/synthetic.fa")
-    subprocess.run([samtools, "faidx", root / "reference/synthetic.fa"], check=True)
+    reference = root / "reference/synthetic.fa"
+    reference.write_text(cpi_fixture_text(FIXTURES / "dnp_engine/reference.fa"), encoding="ascii", newline="\n")
+    subprocess.run([samtools, "faidx", reference], check=True)
     panel = root / "panels/dnp.tsv"
-    shutil.copyfile(FIXTURES / "dnp_engine/DNP_list.txt", panel)
+    panel.write_text(cpi_fixture_text(FIXTURES / "dnp_engine/DNP_list.txt"), encoding="ascii", newline="\n")
     with panel.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.reader(handle, delimiter="\t"))
     dnp_loci = [(chrom, int(first), int(second)) for chrom, first, second, _, _ in rows]

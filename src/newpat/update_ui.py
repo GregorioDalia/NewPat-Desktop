@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 import time
 from typing import Any, Callable
@@ -9,9 +10,10 @@ from typing import Any, Callable
 from newpat import __version__
 from newpat.errors import NewPatError
 from newpat.paths import ProjectLayout
-from newpat.preferences import Preferences
+from newpat.preferences import Preferences, PreferencesStore
+from newpat.resources import update_session
 from newpat.terminal import Terminal
-from newpat.updates import UpdateClient, detect_platform
+from newpat.updates import UpdateClient, detect_platform, download_in_session
 from newpat.update_handoff import HANDOFF_EXIT_CODE
 
 
@@ -60,6 +62,7 @@ def run_updates(
     *,
     dry_run: bool = False,
     startup: bool = False,
+    preferences_store: PreferencesStore | None = None,
     client: Any = None,
     platform: str | None = None,
     download_directory: Path | None = None,
@@ -79,19 +82,27 @@ def run_updates(
         return False
     handoff_started = False
     try:
+        # A long-lived CLI shares preferences with other desktop sessions.
+        channel = preferences_store.load().update_channel if preferences_store else preferences.update_channel
+
+        def require_current_channel():
+            if preferences_store and preferences_store.load().update_channel != channel:
+                raise NewPatError("Il canale di aggiornamento è cambiato. Ripetere la ricerca.")
+
         if startup:
             ui.message("Verifica aggiornamenti all'avvio in corso...", kind="muted")
         else:
             ui.heading("Verifica aggiornamenti")
             ui.message(f"Versione installata: NewPat {current_version}")
-            ui.message("Canale selezionato: " + ("Testing" if preferences.update_channel == "testing" else "Stabile"))
+            ui.message("Canale selezionato: " + ("Testing" if channel == "testing" else "Stabile"))
             ui.message("Consultazione delle release pubblicate su GitHub in corso...", kind="muted")
         selected_platform = platform or detect_platform()
         if selected_platform == "windows-x86_64":
             from newpat.update_handoff import windows_installation_platform
             selected_platform = windows_installation_platform(layout.project_dir)
         update_client = client if client is not None else UpdateClient()
-        result = update_client.check(current_version, preferences.update_channel, selected_platform)
+        result = update_client.check(current_version, channel, selected_platform)
+        require_current_channel()
         if result.status != "available" or result.offer is None:
             if not startup or result.status not in {"up_to_date", "no_eligible_release"}:
                 ui.message(result.message, kind="warning" if result.status in {
@@ -115,9 +126,12 @@ def run_updates(
             from newpat.update_handoff import update_cache_directory
             download_directory = update_cache_directory(layout.project_dir)
         ui.message("Download in corso. Ctrl+C interrompe il download e torna al menu.", kind="muted")
-        downloaded = update_client.download(
-            offer, download_directory / offer.version, progress=DownloadProgress(ui),
-        )
+        require_current_channel()
+        with update_session():
+            downloaded = download_in_session(
+                update_client, offer, download_directory / offer.version, progress=DownloadProgress(ui),
+            )
+        require_current_channel()
         ui.message(f"Download verificato: {downloaded}", kind="success")
         if selected_platform.startswith("darwin-"):
             ui.message("Per installare: chiudere tutte le sessioni NewPat, quindi aprire il file .pkg verificato indicato sopra.", kind="info")
@@ -131,11 +145,15 @@ def run_updates(
             return False
         if handoff is None:
             from newpat.update_handoff import begin_update
-            handoff = begin_update
-        if not handoff(offer, downloaded, layout.project_dir):
+            handoff = partial(begin_update, before_handoff=require_current_channel)
+        require_current_channel()
+        with update_session():
+            # The helper is armed before the runtime lease is released. An
+            # interrupted unlock must close this session, not offer a retry.
+            handoff_started = handoff(offer, downloaded, layout.project_dir)
+        if not handoff_started:
             ui.message("Installazione non avviata. Il file verificato resta nella cache; la sessione NewPat rimane aperta.", kind="warning")
             return False
-        handoff_started = True
         ui.message("Aggiornamento affidato al programma di installazione. Chiusura della sessione NewPat in corso.", kind="success")
         return True
     except (KeyboardInterrupt, EOFError):

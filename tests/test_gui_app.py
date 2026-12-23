@@ -39,13 +39,16 @@ def app(tmp_path):
         root = tmp_path / "archive"
         def _run(self, run_id):
             return tmp_path / "run"
+        def get_run(self, run_id):
+            return {"warnings": [], "integrity_required": True}
         def file_path(self, run_id, file_id):
             if (run_id, file_id) != ("run", "file"):
                 raise ValueError("Unknown file")
             return tmp_path / "run" / "original.tsv"
-        def export_paths(self, run_id):
+        def export_paths(self, run_id, *, digests=None):
             return [(self.file_path(run_id, "file"), "output/original.tsv")]
-    service = SimpleNamespace(_results=lambda: Store(), call=lambda *_: {"active": False, "jobs": []})
+    service = SimpleNamespace(_results=lambda: Store(), release_handoff=Mock(), jobs=SimpleNamespace(close_if_idle=Mock(return_value=()), stop_accepting=Mock()),
+                              call=lambda *_: {"active": False, "jobs": []})
     (tmp_path / "run").mkdir()
     app = DesktopApplication(host=host, service=service)
     yield app
@@ -75,6 +78,11 @@ def test_pdf_export_uses_the_native_save_dialog_and_preserves_source(app, tmp_pa
             app.call("reports.save", {**request, "data_base64": invalid})
     assert target.read_bytes() == pdf
     assert app.host.save_file.call_count == 1
+    app.host.save_file.return_value = tmp_path / "removed" / "report.pdf"
+    for language, phrase in (("en", "Choose another destination"), ("it", "altra destinazione")):
+        with pytest.raises(ValidationError, match=phrase) as error:
+            app.call("reports.save", {**request, "language": language})
+        assert error.value.code == "export_folder"
     for protected in (tmp_path / "run/report.pdf", tmp_path / "archive/other/report.pdf", tmp_path / "run.cmd"):
         app.host.save_file.return_value = protected
         with pytest.raises(ValidationError):
@@ -92,21 +100,19 @@ def test_igv_guide_opens_only_its_public_page(app, monkeypatch, outcome):
     open_tab.assert_called_once_with("https://igv.org/doc/webapp/")
 
 
-def test_igv_uses_scoped_urls_and_requires_indexes(app, tmp_path):
+def test_igv_uses_scoped_urls_without_external_bam_indexes(app, tmp_path):
+    from test_gui_igv import _bam
     fasta, fai = reference(tmp_path)
-    bam = tmp_path / "sample.bam"
-    bam.write_bytes(b"BAM\x01" + struct.pack("<iii", 0, 1, 5) + b"chr1\0" + struct.pack("<i", 4))
+    bam = _bam(tmp_path, chromosome="chr1")
+    Path(str(bam) + ".bai").unlink()
     args = {"reference": {"fasta": str(fasta), "index": str(fai)}, "tracks": [{"path": str(bam)}]}
-    with pytest.raises(ValidationError, match="BAI"):
-        app.prepare_igv(args)
-    Path(str(bam) + ".bai").write_bytes(b"BAI\x01" + struct.pack("<iii", 1, 0, 0))
     result = app.prepare_igv(args)
     assert result["locus"] == "all"
     assert result["loadDefaultGenomes"] is False
-    for url in [result["reference"]["fastaURL"], result["tracks"][0]["url"], result["tracks"][0]["indexURL"]]:
+    for url in [result["reference"]["fastaURL"], result["tracks"][0]["url"]]:
         assert url.startswith(app.server.base_url + "resources/")
         assert str(tmp_path) not in url
-    assert result["tracks"][0]["indexed"] is True
+    assert result["tracks"][0]["indexed"] is False
 
 
 def test_igv_invalid_reference_and_remote_paths(app, tmp_path):
@@ -165,10 +171,63 @@ def test_cancel_dialogs_and_active_close(app, tmp_path):
     assert app.export_file({"run_id": "run", "file_id": "file"}) == {"cancelled": True}
     assert app.dialog({}) == {"paths": []}
     assert app.on_close() is True
-    app.service.call = lambda *_: {"active": True, "jobs": [{"id": "one"}]}
+    app.service.jobs.close_if_idle.return_value = ("one",)
     assert app.on_close() is False
     assert app.call("app.close", {}) == {"closing": True}
     assert app.host.closed
+
+
+@pytest.mark.parametrize("operation", ["updates.install", "installation.maintain"])
+@pytest.mark.parametrize("scenario,expected", [
+    ("accepted", 85), ("not_started", 0), ("ordinary_close", 0), ("no_callback", 0),
+    ("declined", 0), ("post_failed", 0), ("window_failed", 1), ("linux", 0),
+])
+def test_handoff_requires_acknowledgement_and_completed_windows_close(
+        app, tmp_path, monkeypatch, operation, scenario, expected):
+    from newpat.desktop import app as desktop
+
+    monkeypatch.setattr(desktop, "sys", SimpleNamespace(platform="linux" if scenario == "linux" else "win32"))
+    app.service.layout = SimpleNamespace(workspace_dir=tmp_path)
+    active = scenario == "declined"
+
+    app.service.jobs.close_if_idle.side_effect = lambda: ("one",) if active else ()
+
+    def service_call(method, params=None):
+        if method == "updates.handoff_status":
+            return {"close_required": operation == "updates.install"}
+        assert method == operation and params == {"confirmed": True}
+        if scenario == "not_started":
+            return {"status": "not_started", "close_required": False}
+        return {"status": "handoff_started", "close_required": True}
+
+    def window(url, on_close, **kwargs):
+        nonlocal active
+        result = app.call(operation, {"confirmed": True})
+        if scenario != "linux":
+            recovered = app.call("updates.handoff_status", {"offer_id": "test"})
+            assert recovered["close_required"] == (operation == "updates.install" and scenario != "not_started")
+        if scenario == "post_failed":
+            app.host.request_close = lambda: False
+            with pytest.raises(ValidationError):
+                app.call("app.close", {})
+        elif result["close_required"] and scenario != "ordinary_close":
+            app.call("app.close", {})
+        if scenario == "declined":
+            assert not on_close()
+            active = False
+            with pytest.raises(ValidationError, match="riapri"):
+                app.call(operation, {"confirmed": True})
+        if scenario != "no_callback":
+            assert on_close()
+        if scenario not in ("linux", "ordinary_close"):
+            assert not app.call("updates.handoff_status", {"offer_id": "test"})["close_required"]
+        return 1 if scenario == "window_failed" else 0
+
+    app.host.run_window = window
+    app.service.call = service_call
+    assert app.run() == expected
+    app.service.jobs.stop_accepting.assert_called_once_with()
+    app.service.release_handoff.assert_called_once_with()
 
 
 def test_sessions_export_durable_paths_not_capabilities(app, tmp_path, monkeypatch):
@@ -181,3 +240,41 @@ def test_sessions_export_durable_paths_not_capabilities(app, tmp_path, monkeypat
     app.save_igv_session({"session": session})
     assert dialog.call_args.args[1] == "NewPat_IGV_session.json"
     assert json.loads(Path(app.host.destination).read_text(encoding="utf-8")) == session
+
+
+@pytest.mark.parametrize("language, titles, close, pending", [
+    ("it", ["Salva il file originale", "Salva i risultati", "Salva la diagnostica", "Salva la sessione IGV"],
+     "Analisi in corso", "Attività"),
+    ("en", ["Save original file", "Save experiment results", "Save diagnostics", "Save IGV session"],
+     "Analysis in progress", "Activity"),
+])
+def test_native_dialogs_follow_the_saved_language_without_changing_user_files(app, language, titles, close, pending):
+    app.service.ui_get = lambda: {"language": language}
+    app.host.save_file = Mock(return_value=None)
+    for method, params in (("files.export", {"run_id": "run", "file_id": "file"}),
+                           ("runs.export", {"run_id": "run"}), ("diagnostics.export", {}),
+                           ("igv.session.save", {"session": {"name": "cpi"}})):
+        assert app.call(method, params) == {"cancelled": True}
+    for actual, expected in zip(app.host.save_file.call_args_list, titles, strict=True):
+        assert actual.args[0].startswith(expected)
+    assert app.host.save_file.call_args_list[0].args[1] == "original.tsv"
+    assert app.host.save_file.call_args_list[1].args[2][0]["name"] == ("ZIP archive" if language == "en" else "Archivio ZIP")
+    app.service.jobs.close_if_idle.return_value = ("one",)
+    app.service.jobs.cancel_for_close = Mock(return_value=False)
+    app.host.confirm = Mock(return_value=False)
+    assert not app.on_close()
+    assert app.host.confirm.call_args.args[0] == close
+    app.service.jobs.cancel_for_close.assert_not_called()
+    app.host.confirm.return_value = True
+    app.host.notify = Mock()
+    assert not app.on_close()
+    assert pending in app.host.notify.call_args.args[1]
+    app.service.jobs.cancel_for_close.assert_called_once_with()
+
+
+def test_native_close_stays_available_if_preferences_are_damaged(app):
+    app.service.ui_get = Mock(side_effect=ValidationError("damaged preferences"))
+    app.service.jobs.close_if_idle.return_value = ("one",)
+    app.host.confirm = Mock(return_value=False)
+    assert not app.on_close()
+    assert app.host.confirm.call_args.args[0] == "Analisi in corso"

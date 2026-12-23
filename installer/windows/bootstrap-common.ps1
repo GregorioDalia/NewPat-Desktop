@@ -11,8 +11,14 @@ function Get-NewPatApplicationVersion {
 }
 
 function Read-NewPatInstallerManifest([string] $Path) {
+    return Read-NewPatVersionManifest $Path (Get-NewPatApplicationVersion)
+}
+
+# Maintenance can inspect the assets of a different, pending ZIP version.
+# Setup and launch always use the running build's version above.
+function Read-NewPatVersionManifest([string] $Path, [string] $ExpectedVersion) {
     $manifest = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($manifest.schema_version -ne 1 -or $manifest.version -cne (Get-NewPatApplicationVersion) -or
+    if ($manifest.schema_version -ne 1 -or $manifest.version -cne $ExpectedVersion -or
         $manifest.release_tag -cne ('v' + $manifest.version) -or
         $manifest.source_commit -cnotmatch '^[a-f0-9]{40}$' -or
         $manifest.runtime_image -cnotmatch '^sha256:[a-f0-9]{64}$') {

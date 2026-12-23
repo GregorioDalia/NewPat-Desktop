@@ -33,6 +33,42 @@ def site_label(row, row_number, en):
     return f"Row {row_number}" if en else f"Riga {row_number}"
 
 
+def _threshold_positions(count, limit, required):
+    """Keep the original endpoints and spread the remaining slots over unselected rows."""
+    required = {0, count - 1, *required}
+    if count <= limit:
+        return list(range(count))
+    if len(required) > limit:
+        return []
+    # Start with evenly spaced thresholds. Replace only the nearest optional
+    # points when a required observation falls between them.
+    grid = {round(i * (count - 1) / (limit - 1)) for i in range(limit)}
+    optional = grid - required
+    for anchor in sorted(required - grid):
+        optional.remove(min(optional, key=lambda i: (abs(i - anchor), i)))
+    return sorted(required | optional)
+
+
+def sample_cpi_curve(points, median, band, limit):
+    """Preserve the verified median, extremes and both sides of any guide or zero crossing."""
+    if len(points) <= limit:
+        return points
+    required = {i for i, (_, x, _) in enumerate(points) if x == median}
+    values = [value for _, _, value in points]
+    required.update((values.index(min(values)), values.index(max(values))))
+    # Keep exact touches as well as crossings. This selects observations for
+    # display without applying a new classification to the archived result.
+    guides = {0}
+    if band:
+        guides.update((float(band["lower"]), float(band["upper"])))
+    for i, (a, b) in enumerate(zip(values, values[1:])):
+        if a != b and any(min(a, b) <= guide <= max(a, b) for guide in guides):
+            required.update((i, i + 1))
+            if len(required) > limit:
+                return []
+    return [points[i] for i in _threshold_positions(len(points), limit, required)]
+
+
 def detail_charts(module, table, language):
     """Summarize only the rows actually read for this sample, family and panel."""
     en = language == "en"
@@ -44,7 +80,11 @@ def detail_charts(module, table, language):
     if module == "cpi":
         # Do not draw a new continuous curve through missing or sampled thresholds.
         if len(positions) > 8:
-            positions = [round(i * (len(rows) - 1) / 7) for i in range(8)]
+            median = table.get("file", {}).get("median_fetal_reads")
+            required = [] if median is None else [
+                i for i, row in enumerate(rows) if row.get("Iteration") == str(median)
+            ]
+            positions = _threshold_positions(len(rows), 8, required)
         title = "Paternal sites used at each read threshold" if en else "Siti paterni usati per soglia di letture fetali"
         unit = "Number of contributing sites" if en else "Numero di siti utilizzati"
         explanation = ("The thresholds refer to the selected pair and panel." if en else

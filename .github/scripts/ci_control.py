@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import urllib.parse
@@ -86,6 +87,9 @@ def gate_errors(results, *, event_name, ref):
     docs = outputs.get("documentation_scope")
     desktop = outputs.get("desktop_scope")
     smoke = outputs.get("caller_smoke")
+    parity = outputs.get("native_parity")
+    if parity not in {"true", "false"}:
+        errors.append("unknown native parity selection")
     if desktop not in {"focused", "standard"} or smoke not in {"true", "false"}:
         errors.append("unknown desktop or caller smoke selection")
     if outputs.get("client") not in {"true", "false"}:
@@ -112,7 +116,7 @@ def gate_errors(results, *, event_name, ref):
     if metadata == "true" and not records:
         errors.append("inconsistent acceptance path selection")
     if event_name == "workflow_dispatch" and (
-            docs != "none" or metadata != "false" or desktop != "standard" or smoke != "false"
+            docs != "none" or metadata != "false" or desktop != "standard" or smoke != "false" or parity != "true"
             or any(outputs.get(layer) != "true" for layer in ("client", "scientific", "runtime", "packaging"))):
         errors.append("a manual verification must run the full checks")
     if selected == "false":
@@ -124,6 +128,7 @@ def gate_errors(results, *, event_name, ref):
         expected = dict.fromkeys(("documentation", "linux-checks", "windows-checks", "macos-checks",
                                   "scientific", "caller-smoke", "runtime", "packaging"), "skipped")
         expected["acceptance"] = "skipped"
+        expected["native-parity"] = "skipped"
     else:
         if selected != "true":
             errors.append("unknown check-ownership decision")
@@ -137,6 +142,12 @@ def gate_errors(results, *, event_name, ref):
                     or outputs.get("scientific") != ("true" if docs == "image" else "false")):
                 errors.append("documentation or acceptance selection conflicts with changed application layers")
         expected["caller-smoke"] = "success" if smoke == "true" else "skipped"
+        expected["native-parity"] = "success" if parity == "true" else "skipped"
+        if parity == "true":
+            source = outputs.get("source_commit") or ""
+            qualified = results.get("native-parity", {}).get("outputs", {}).get("qualified_commit")
+            if not re.fullmatch(r"[a-f0-9]{40}", source) or qualified != source:
+                errors.append("native reports did not qualify the selected checkout")
         for layer in ("scientific", "runtime", "packaging"):
             selected_layer = outputs.get(layer)
             if selected_layer not in {"true", "false"}:

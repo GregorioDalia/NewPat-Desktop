@@ -20,7 +20,7 @@ function viewer(config) {
   };
 }
 const environment = {
-  URL, console,
+  URL, console, File: require('node:buffer').File,
   location: new URL('http://127.0.0.1:40123/app/index.html'),
   igv: {
     createBrowser: async (_container, config) => {
@@ -144,6 +144,16 @@ const rejects=(call,code)=>assert.rejects(call, e=>e.code===code);
   assert.equal(api.getNavigation().end-api.getNavigation().start+1,100);
   await api.wholeGenome();
   assert.equal(api.getNavigation().wholeGenome,true);
+  const exact=copy();
+  exact.chromosomes=[{name:'1',length:4},{name:'chr1',length:100},{name:'MT',length:8},{name:'chrM',length:15}];
+  exact.locus='all';
+  await api.mount(container,exact);
+  await api.search('chr1:20-50');
+  assert.equal(api.getNavigation().locus,'chr1:20-50');
+  await rejects(()=>api.search('1:5-8'),'igv_search');
+  await api.search('chrM:10-15');
+  assert.equal(api.getNavigation().locus,'chrM:10-15');
+  await rejects(()=>api.search('M:1'),'igv_search');
   const stale=active[0];
   api.dispose();
   const notifications=navigation.length;

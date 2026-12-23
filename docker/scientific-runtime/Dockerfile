@@ -2,10 +2,11 @@
 # scientific regression suite against the resulting image.
 FROM rocker/r-ver:4.4.2@sha256:df26749182af64d5263bf64149d51a427b476ed28c4e046997143be3f97fdd7c
 
-ARG SAMTOOLS_VERSION=1.21
-ARG SAMTOOLS_SHA256=05724b083a6b6f0305fcae5243a056cc36cf826309c3cb9347a6b89ee3fc5ada
+ARG SAMTOOLS_VERSION=1.25
+ARG SAMTOOLS_SHA256=8bbd2b3cb447953149a74ab0b00e3ec4e88a789a27b8373a31fa6b5b2dee02b1
 ENV NEWPAT_CRAN_REPOSITORY=https://p3m.dev/cran/__linux__/noble/2025-02-27
 
+COPY docker/scientific-runtime/index-fingerprint.c docker/scientific-runtime/index-fingerprint.mk docker/scientific-runtime/check-index-fingerprint.py /tmp/newpat-index/
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential \
@@ -14,6 +15,7 @@ RUN apt-get update \
         libbz2-dev \
         libcairo2-dev \
         libcurl4-openssl-dev \
+        libdeflate-dev \
         libfontconfig1-dev \
         libfreetype6-dev \
         libfribidi-dev \
@@ -38,6 +40,11 @@ RUN apt-get update \
     && ./configure --prefix=/usr/local \
     && make -j"$(nproc)" \
     && make install \
+    && make -C "htslib-${SAMTOOLS_VERSION}" htslib_static.mk \
+    && make -f /tmp/newpat-index/index-fingerprint.mk HTSDIR="htslib-${SAMTOOLS_VERSION}" newpat-index-fingerprint \
+    && install -m 0755 newpat-index-fingerprint /usr/local/bin/ \
+    && python3 /tmp/newpat-index/check-index-fingerprint.py \
+    && rm -rf /tmp/newpat-index \
     && install -D -m 0644 LICENSE /usr/share/doc/newpat-samtools/samtools/LICENSE \
     && install -D -m 0644 "htslib-${SAMTOOLS_VERSION}/LICENSE" \
         /usr/share/doc/newpat-samtools/htslib/LICENSE \
@@ -46,7 +53,6 @@ RUN apt-get update \
     && install -D -m 0644 lz4/LICENSE /usr/share/doc/newpat-samtools/lz4/LICENSE \
     && rm -rf /tmp/samtools-src /tmp/samtools.tar.bz2 \
     && install -d /usr/share/newpat \
-    && dpkg-query -W -f='${Package}\t${Version}\n' > /usr/share/newpat/apt-versions.tsv \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
@@ -63,13 +69,14 @@ RUN install2.r --error --skipinstalled --ncpus -1 --repos "$NEWPAT_CRAN_REPOSITO
 COPY docker/scientific-runtime/r-packages.tsv /usr/share/newpat/r-packages.tsv
 COPY docker/scientific-runtime/verify-packages.R /usr/local/lib/newpat/verify-packages.R
 RUN Rscript /usr/local/lib/newpat/verify-packages.R \
-    && samtools --version | head -n 1 \
+    && test "$(samtools --version-only)" = "${SAMTOOLS_VERSION}+htslib-${SAMTOOLS_VERSION}" \
+    && samtools --version | grep -q 'libdeflate=yes' \
     && R --version | head -n 1
 
 # Cairo embeds readable Latin/Greek sample labels in presentation PDF copies.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fonts-dejavu-core \
-    && dpkg-query -W -f='${Package}\t${Version}\n' > /usr/share/newpat/apt-versions.tsv \
+    && dpkg-query -W -f='${binary:Package}\t${Version}\t${db:Status-Status}\n' > /usr/share/newpat/apt-versions.tsv \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
@@ -86,10 +93,11 @@ COPY scientific/vendor/NEWPAT/CPI_postnatal/Postnatal_CPI.R /opt/newpat/scientif
 COPY scientific/vendor/NEWPAT/Fetal_sex/Fetal_sex.R /opt/newpat/scientific/vendor/NEWPAT/Fetal_sex/Fetal_sex.R
 COPY src/newpat_scientific/fetal_sex.py src/newpat_scientific/cpin.py src/newpat_scientific/settings.py src/newpat_scientific/settings.R src/newpat_scientific/settings_data.json /opt/newpat/lib/newpat_scientific/
 COPY engine/main.py /opt/newpat/engine/main.py
-COPY src/newpat_scientific/__init__.py src/newpat_scientific/errors.py src/newpat_scientific/panels.py src/newpat_scientific/files.py src/newpat_scientific/contamination.py src/newpat_scientific/snp.py src/newpat_scientific/snp_summary.py src/newpat_scientific/snp_parallel.py src/newpat_scientific/dnp.py src/newpat_scientific/cpi.py src/newpat_scientific/catalog.py src/newpat_scientific/plan.py src/newpat_scientific/executor.py src/newpat_scientific/desktop_scheduling.py src/newpat_scientific/outputs.py src/newpat_scientific/presentation.py src/newpat_scientific/presentation.R src/newpat_scientific/plots.R src/newpat_scientific/performance.py /opt/newpat/lib/newpat_scientific/
+COPY src/newpat_scientific/__init__.py src/newpat_scientific/errors.py src/newpat_scientific/chromosomes.py src/newpat_scientific/locus_review.py src/newpat_scientific/panels.py src/newpat_scientific/files.py src/newpat_scientific/contamination.py src/newpat_scientific/snp.py src/newpat_scientific/snp_summary.py src/newpat_scientific/snp_parallel.py src/newpat_scientific/caller_budget.py src/newpat_scientific/dnp.py src/newpat_scientific/cpi.py src/newpat_scientific/catalog.py src/newpat_scientific/plan.py src/newpat_scientific/executor.py src/newpat_scientific/desktop_scheduling.py src/newpat_scientific/outputs.py src/newpat_scientific/presentation.py src/newpat_scientific/presentation.R src/newpat_scientific/plots.R src/newpat_scientific/performance.py /opt/newpat/lib/newpat_scientific/
 COPY src/newpat_scientific/catalog_data/ /opt/newpat/lib/newpat_scientific/catalog_data/
-COPY src/newpat_scientific/scratch.py src/newpat_scientific/dnp_pileup.py src/newpat_scientific/dnp_blocks.R src/newpat_scientific/progress.py src/newpat_scientific/progress.R /opt/newpat/lib/newpat_scientific/
+COPY src/newpat_scientific/scratch.py src/newpat_scientific/index_reuse.py src/newpat_scientific/dnp_pileup.py src/newpat_scientific/dnp_blocks.R src/newpat_scientific/progress.py src/newpat_scientific/progress.R /opt/newpat/lib/newpat_scientific/
 COPY src/newpat_scientific/parallel.py src/newpat_scientific/parallel.R /opt/newpat/lib/newpat_scientific/
+COPY src/newpat_scientific/cpi_staging.py src/newpat_scientific/reference_index.py /opt/newpat/lib/newpat_scientific/
 RUN python3 /opt/newpat/engine/main.py verify \
     && python3 /opt/newpat/engine/main.py catalog --json > /tmp/newpat-catalog-check.json \
     && rm /tmp/newpat-catalog-check.json

@@ -123,14 +123,15 @@ def step_presentation(plan: dict, step: dict, request: dict, bindings: list[dict
     pair_labels = {}
     workflow = step["workflow"]
     if workflow == "dnp-call":
-        selected = {f"sample_{number:04d}": labels[identity]
-                    for number, identity in enumerate(step["inputs"]["samples"], 1)}
+        selected = {sample["sample_id"]: labels[identity]
+                    for sample, identity in zip(request["samples"], step["inputs"]["samples"], strict=True)}
     elif workflow == "snp-call":
         selected = {"sample_0001": labels[step["inputs"]["sample"]]}
     elif workflow == "fetal-sex":
         region = step["inputs"]
-        if isinstance(region.get("dnp"), dict):
-            selected = {role: labels[region["dnp"]["sample"]] for role in ("autosomes", "x", "y")}
+        first = next(iter(region.values()))
+        if isinstance(first, dict):
+            selected = {role: labels[first["sample"]] for role in ("autosomes", "x", "y")}
         elif step["parameters"].get("project_regions") and "dnp" in region:
             selected = {"autosomes": labels[region["dnp"]], "x": labels[region["dnp"]], "y": labels[region["y"]]}
         else:
@@ -159,18 +160,22 @@ def prepare_presentation(request: dict, script: Path, arguments: list[str]) -> l
     output, work = Path(request["out_dir"]), Path(request["work_dir"])
     directory = output / "presentation"
     directory.mkdir(exist_ok=False)
+    workflow = request["workflow"]
     samples = _unique_labels(value["samples"])
     pairs = _pair_map(request, samples, value["pairs"])
     replacements = {**samples, **pairs}
-    replacements.update({f"GT_{key}": f"GT_{label}" for key, label in samples.items()})
+    # Only the callers generate GT_<id> headers. Elsewhere GT_A can itself be a sample ID.
+    if workflow in {"snp-call", "dnp-call"}:
+        replacements.update({f"GT_{key}": f"GT_{label}" for key, label in samples.items()})
     plots = {}
     tables = {}
 
-    def export(source: str, target: str, *, sample: str | None = None, kind: str = "table") -> None:
+    def export(source: str, target: str, *, sample: str | None = None, kind: str = "table", optional=False) -> None:
         record = {"source": source, "target": target, "sample": sample}
+        if optional:
+            record["optional"] = True
         (plots if kind == "plot" else tables)[source] = record
 
-    workflow = request["workflow"]
     if workflow == "dnp-call":
         for identity, label in samples.items():
             stem = _filename(label, identity)
@@ -204,14 +209,16 @@ def prepare_presentation(request: dict, script: Path, arguments: list[str]) -> l
             export(f"{identity}_sites.txt", f"{_filename(label, identity)}_sites.txt")
     else:
         # The original summary retains its exact numbers and row order.
-        for source in ("Summary_FetalFraction_CPI.csv",):
-            export(source, source)
+        export("Summary_FetalFraction_CPI.csv", "Summary_FetalFraction_CPI.csv")
+        for name in ("CPI_excluded_X.tsv", "CPI_excluded_non_autosomal.tsv"):
+            export(name, name, optional=True)
         panels = len(request.get("cutoffs", [])) if request["cutoff_mode"] == "named" else 1
         for identity, label in pairs.items():
             for index in range(1, panels + 1):
                 panel = f"_panel_{index}" if panels > 1 else ""
-                for suffix in ("_CPI_iterations.csv", "_HOM_child_sites.txt"):
-                    export(f"{identity}{panel}{suffix}", f"{_filename(label, identity)}{panel}{suffix}")
+                for suffix in ("_CPI_iterations.csv", "_HOM_child_sites.txt", "_HET_child_sites.txt"):
+                    export(f"{identity}{panel}{suffix}", f"{_filename(label, identity)}{panel}{suffix}",
+                           optional=suffix == "_HET_child_sites.txt")
             export(f"plots/{identity}_CPIplot.pdf", f"{_filename(label, identity)}_CPI.pdf", kind="plot")
         export("plots/All_CPIplots.pdf", "All_CPIplots.pdf", kind="plot")
     config = {
@@ -232,6 +239,23 @@ def prepare_presentation(request: dict, script: Path, arguments: list[str]) -> l
     return ["Rscript", str(Path(__file__).with_suffix(".R")), *arguments]
 
 
+def _individual_headers(headers: list[str]) -> list[str]:
+    """Reserve Sample for this export, even when reimporting a previous copy."""
+    used = {name.casefold() for name in headers}
+    result = ["Sample"]
+    for name in headers:
+        if name.casefold() == "sample":
+            candidate = f"Input_{name}"
+            suffix = 2
+            while candidate.casefold() in used:
+                candidate = f"Input_{name}_{suffix}"
+                suffix += 1
+            used.add(candidate.casefold())
+            name = candidate
+        result.append(name)
+    return result
+
+
 def _copy_table(source: Path, target: Path, replacements: dict[str, str], *, sample: str | None = None) -> None:
     delimiter = "," if source.suffix == ".csv" else "\t"
     with source.open(encoding="utf-8-sig", newline="") as source_stream:
@@ -239,18 +263,23 @@ def _copy_table(source: Path, target: Path, replacements: dict[str, str], *, sam
         headers = next(reader, None)
         if headers is None:
             raise PlanExecutionError("presentation.table", f"Tabella senza intestazione: {source.name}")
-        if sample is not None and "Sample" in headers:
-            raise PlanExecutionError("presentation.table", "La tabella scientifica contiene già una colonna Sample.")
-        identity_columns = [index for index, header in enumerate(headers)
-                            if header in {"Pair", "Trio", "individuo", "sample"}]
-        output_headers = [_spreadsheet_label(replacements.get(header, header)) if header.startswith("GT_") else header
-                          for header in headers]
-        sample_prefix = [] if sample is None else [_spreadsheet_label(sample)]
+        if sample is not None:
+            # Individual tables carry the identity in the export record. All
+            # source columns are data, even when they resemble internal IDs.
+            identity_columns = []
+            output_headers = _individual_headers(headers)
+            sample_prefix = [_spreadsheet_label(sample)]
+        else:
+            identity_columns = [index for index, header in enumerate(headers)
+                                if header in {"Pair", "Trio", "individuo", "sample"}]
+            output_headers = [_spreadsheet_label(replacements.get(header, header)) if header.startswith("GT_") else header
+                              for header in headers]
+            sample_prefix = []
         destination = target.open("x", encoding="utf-8", newline="")
         try:
             with destination:
                 writer = csv.writer(destination, delimiter=delimiter, lineterminator="\n")
-                writer.writerow((["Sample"] if sample_prefix else []) + output_headers)
+                writer.writerow(output_headers)
                 for row in reader:
                     if len(row) != len(headers):
                         raise PlanExecutionError("presentation.table", f"Tabella non rettangolare: {source.name}")
@@ -291,6 +320,8 @@ def finish_presentation(request: dict, root: Path) -> dict | None:
     files = []
     for source, entry in config["tables"].items():
         native, readable = output / source, directory / entry["target"]
+        if entry.get("optional") and not native.exists():
+            continue
         _file_record(native, root)
         _copy_table(native, readable, config["replacements"],
                     sample=config["samples"][entry["sample"]] if entry["sample"] else None)
@@ -354,8 +385,8 @@ def _interpretation_notes(workflow: str) -> str:
             "Il grafico dei genotipi non assegnati è suddiviso in pagine per mantenere leggibili tutti i loci.</p>"),
         "cpi": (
             "<p>Median_fetal_fraction_raw è una frazione; Median_fetal_fraction_percent è la stessa misura in percentuale. "
-            "Le colonne logCPI e, per compatibilità con lo script originale, CPI_medianFF contengono log10(CPI), "
-            "non CPI grezzo. I grafici distinguono log10(CPI) dai conteggi dei siti matching/mismatching. "
+            "logCPI riporta il log10(CPI) a ogni soglia. Log10_CPI_medianFF conserva il risultato prima "
+            "dell’arrotondamento alla soglia mediana. CPI_medianFF lo riporta a tre decimali. I grafici distinguono log10(CPI) dai conteggi dei siti matching/mismatching. "
             "I confronti senza siti informativi mantengono NA e sono indicati come privi di dati.</p>"),
         "cpin": (
             "<p>Il riepilogo riporta un unico CPI per trio, calcolato come prodotto degli indici dei siti "
@@ -365,6 +396,9 @@ def _interpretation_notes(workflow: str) -> str:
             "Per i siti inclusi, Paternity_status distingue match, mismatch e assenza di un allele paterno "
             "obbligato quando madre e figlio sono entrambi eterozigoti.</p>"),
         "contamination": (
+            "<p>Nelle tabelle individuali Sample identifica il campione analizzato. Le eventuali colonne "
+            "omonime del file di ingresso mantengono i valori originali della tabella canonica e sono indicate "
+            "con il prefisso Input_ e, se necessario, un suffisso numerico.</p>"
             "<p>Le stime di contaminazione sono frazioni: 0,025 corrisponde al 2,5%. La tabella di riepilogo separa "
             "i campioni e riporta anche il numero di loci usati. Un campione senza loci informativi mantiene "
             "le stime NA; non deve essere interpretato come contaminazione nulla.</p>"),

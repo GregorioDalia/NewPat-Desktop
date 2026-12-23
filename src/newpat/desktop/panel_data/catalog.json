@@ -1,0 +1,272 @@
+[
+  {
+    "build": "grch37",
+    "marker": "DNP",
+    "role": "autosomes",
+    "cutoff": "0.3",
+    "source": "DNPs_Autosomes_cutoff0.3.txt",
+    "sha256": "6c048e3c2975bffe605e66b329e8ad35b866b5de91b53ab5c077dca06db6fee1",
+    "loci": 798
+  },
+  {
+    "build": "grch37",
+    "marker": "DNP",
+    "role": "autosomes",
+    "cutoff": "0.5",
+    "source": "DNPs_Autosomes_cutoff0.5.txt",
+    "sha256": "4b660a1359e9f0c589b241de2aad6cdcdf797b19f4a516fc46a086a4314308e4",
+    "loci": 759
+  },
+  {
+    "build": "grch37",
+    "marker": "DNP",
+    "role": "autosomes",
+    "cutoff": "0.8",
+    "source": "DNPs_Autosomes_cutoff0.8.txt",
+    "sha256": "e892ad9f32ec4fb118c34ad650970554694ca478c919fd5df7b3a3c46de300f6",
+    "loci": 602
+  },
+  {
+    "build": "grch37",
+    "marker": "DNP",
+    "role": "frequencies",
+    "cutoff": "0.3",
+    "source": "PopFreq_DNPs_cutoff0.3.txt",
+    "sha256": "0ec04067ba74e37e06580b731af123f68ec2d19becaa1b294bda280db5786935",
+    "frequency_warnings": 45
+  },
+  {
+    "build": "grch37",
+    "marker": "DNP",
+    "role": "frequencies",
+    "cutoff": "0.5",
+    "source": "PopFreq_DNPs_cutoff0.5.txt",
+    "sha256": "668521b6d1f53d942007599acc1dbc98763a1e036525208789b235613437cf90",
+    "frequency_warnings": 41
+  },
+  {
+    "build": "grch37",
+    "marker": "DNP",
+    "role": "frequencies",
+    "cutoff": "0.8",
+    "source": "PopFreq_DNPs_cutoff0.8.txt",
+    "sha256": "8f02ef8b45434d12881ba64d04a5c0cb84987cf6086859d7f6f943bf77a8d417",
+    "frequency_warnings": 38
+  },
+  {
+    "build": "grch37",
+    "marker": "DNP",
+    "role": "x",
+    "cutoff": null,
+    "source": "DNPs_chrX.txt",
+    "sha256": "e17600e9ff1dd1e99ae1890ca0d0148d0d81c1f86921ff97180739a210ddaceb",
+    "loci": 76
+  },
+  {
+    "build": "grch37",
+    "marker": "SNP",
+    "role": "autosomes",
+    "cutoff": "0.3",
+    "source": "SNPs_Autosomes_cutoff0.3.txt",
+    "sha256": "12391d496e804d3cc17eb93d770f66484dcf5b40030d4b647baf44261ccb77bf",
+    "loci": 798
+  },
+  {
+    "build": "grch37",
+    "marker": "SNP",
+    "role": "autosomes",
+    "cutoff": "0.5",
+    "source": "SNPs_Autosomes_cutoff0.5.txt",
+    "sha256": "44b48c79c27aeb8d0158656a310d1781394cc9f51ca30cf2f2b96fc2613dbe42",
+    "loci": 759
+  },
+  {
+    "build": "grch37",
+    "marker": "SNP",
+    "role": "autosomes",
+    "cutoff": "0.8",
+    "source": "SNPs_Autosomes_cutoff0.8.txt",
+    "sha256": "5311cb5d62ceeb4d3d16f9dc66c949695278dd9449d12af1daf741ec8a887201",
+    "loci": 602
+  },
+  {
+    "build": "grch37",
+    "marker": "SNP",
+    "role": "frequencies",
+    "cutoff": "0.3",
+    "source": "PopFreq_SNPs_cutoff0.3.txt",
+    "sha256": "6957b1e972387b26d2d1a34157e65c28ab07434598335fb1b773de0990ac7e25",
+    "frequency_warnings": 0
+  },
+  {
+    "build": "grch37",
+    "marker": "SNP",
+    "role": "frequencies",
+    "cutoff": "0.5",
+    "source": "PopFreq_SNPs_cutoff0.5.txt",
+    "sha256": "b666b60734d01145a01081bbdc96feb521cf2e65b4e4ca216543938e3ac94acd",
+    "frequency_warnings": 0
+  },
+  {
+    "build": "grch37",
+    "marker": "SNP",
+    "role": "frequencies",
+    "cutoff": "0.8",
+    "source": "PopFreq_SNPs_cutoff0.8.txt",
+    "sha256": "80d14c67928190aed38d480d41795892c05750478bea7862255041f7d374a0fe",
+    "frequency_warnings": 0
+  },
+  {
+    "build": "grch37",
+    "marker": "SNP",
+    "role": "x",
+    "cutoff": null,
+    "source": "SNPs_chrX.txt",
+    "sha256": "aa5d0158b092f442ada9ae710af1c01a10b1dbc63c17260381dbf67d89b5a04e",
+    "loci": 76
+  },
+  {
+    "build": "grch37",
+    "marker": "SNP",
+    "role": "y",
+    "cutoff": null,
+    "source": "SNPs_chrY.txt",
+    "sha256": "83dc1f90b9b68c51df046362ae0aa6c6dc6950dffe26d4de3062997eef23399e",
+    "loci": 54
+  },
+  {
+    "build": "grch38",
+    "marker": "DNP",
+    "role": "autosomes",
+    "cutoff": "0.3",
+    "source": "DNPs_list_cutoff0.3_GRCh38.txt",
+    "sha256": "71cef28622c2e36966f37cd37385ce9faa032bf6d62a94e27fdc61d6346d30ee",
+    "loci": 798
+  },
+  {
+    "build": "grch38",
+    "marker": "DNP",
+    "role": "autosomes",
+    "cutoff": "0.5",
+    "source": "DNPs_list_cutoff0.5_GRCh38.txt",
+    "sha256": "e81e25f5f15341103a89341c35db86bd91f30759cd099020cc1f68b336f6f465",
+    "loci": 759
+  },
+  {
+    "build": "grch38",
+    "marker": "DNP",
+    "role": "autosomes",
+    "cutoff": "0.8",
+    "source": "DNPs_list_cutoff0.8_GRCh38.txt",
+    "sha256": "892116e40fa2e8354b3ac7ed796d27a367a241993e63ca82f16269746c9e62d7",
+    "loci": 602
+  },
+  {
+    "build": "grch38",
+    "marker": "DNP",
+    "role": "frequencies",
+    "cutoff": "0.3",
+    "source": "PopFreq_DNPs_cutoff0.3.txt",
+    "sha256": "cf0be6a8601426e0fe71b6bcc136354cb4882d7070535aaf864eaca71fde3127",
+    "frequency_warnings": 45
+  },
+  {
+    "build": "grch38",
+    "marker": "DNP",
+    "role": "frequencies",
+    "cutoff": "0.5",
+    "source": "PopFreq_DNPs_cutoff0.5.txt",
+    "sha256": "146c34e6ab8f8f58677b1a5db7eaf54ae5b443641bba2dc154df524b62a8dcc7",
+    "frequency_warnings": 41
+  },
+  {
+    "build": "grch38",
+    "marker": "DNP",
+    "role": "frequencies",
+    "cutoff": "0.8",
+    "source": "PopFreq_DNPs_cutoff0.8.txt",
+    "sha256": "85ef8061caf1d330381b3928bae213397ec45f259dd72cba03bfce648645d306",
+    "frequency_warnings": 38
+  },
+  {
+    "build": "grch38",
+    "marker": "DNP",
+    "role": "x",
+    "cutoff": null,
+    "source": "DNPs_chrX.txt",
+    "sha256": "f662a53687c2f5e3acff25eb4aeee9f974897e7ac594c0a774e669289ec8c2d6",
+    "loci": 76
+  },
+  {
+    "build": "grch38",
+    "marker": "SNP",
+    "role": "autosomes",
+    "cutoff": "0.3",
+    "source": "SNPs_list_cutoff0.3_GRCh38.txt",
+    "sha256": "0bfa0875e526e2b5e2f9cff174712cd37c6f3dbe5b54912ca93102be1b63dd11",
+    "loci": 798
+  },
+  {
+    "build": "grch38",
+    "marker": "SNP",
+    "role": "autosomes",
+    "cutoff": "0.5",
+    "source": "SNPs_list_cutoff0.5_GRCh38.txt",
+    "sha256": "790631fd241afbf27000c05e6989f6f59bf27c1f6d5999a25bc8a12d9d4ede5e",
+    "loci": 759
+  },
+  {
+    "build": "grch38",
+    "marker": "SNP",
+    "role": "autosomes",
+    "cutoff": "0.8",
+    "source": "SNPs_list_cutoff0.8_GRCh38.txt",
+    "sha256": "16bc65258c5191b0e423f03fc288a02ea022064a5e94a89956def537febddf78",
+    "loci": 602
+  },
+  {
+    "build": "grch38",
+    "marker": "SNP",
+    "role": "frequencies",
+    "cutoff": "0.3",
+    "source": "PopFreq_SNPs_cutoff0.3.txt",
+    "sha256": "8ac835bdff3406ce69f07b7b30d8a60a9e42f21052d416550521cbfbba8ccf73",
+    "frequency_warnings": 0
+  },
+  {
+    "build": "grch38",
+    "marker": "SNP",
+    "role": "frequencies",
+    "cutoff": "0.5",
+    "source": "PopFreq_SNPs_cutoff0.5.txt",
+    "sha256": "e713f53d396ca00c671d6d63eaac9a7112f6354dd5348c9291d0ca2247e5a1db",
+    "frequency_warnings": 0
+  },
+  {
+    "build": "grch38",
+    "marker": "SNP",
+    "role": "frequencies",
+    "cutoff": "0.8",
+    "source": "PopFreq_SNPs_cutoff0.8.txt",
+    "sha256": "6866add0232ac30031c75d90f7d75b7a65a9bc52c31cd55c64250bbcd19c42ec",
+    "frequency_warnings": 0
+  },
+  {
+    "build": "grch38",
+    "marker": "SNP",
+    "role": "x",
+    "cutoff": null,
+    "source": "SNPs_chrX.txt",
+    "sha256": "2757856ab47416da0bddfac7f5486d4c72d4dd49ffb0489f109c123560bf4226",
+    "loci": 76
+  },
+  {
+    "build": "grch38",
+    "marker": "SNP",
+    "role": "y",
+    "cutoff": null,
+    "source": "SNPs_chrY.txt",
+    "sha256": "1a011dfcfe737178a47b32b45c3f0c210b046d43699fd74e21b3b85d0b4dd05d",
+    "loci": 54
+  }
+]

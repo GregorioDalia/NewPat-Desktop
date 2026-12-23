@@ -1,23 +1,21 @@
 """Acquire DNP pileup within the shared scientific process budget.
 
-The BED comes from DNPcall and acquisition options from the scientific registry.
-Indexed view selects alignments overlapping the same BED; reads are not
-deduplicated by name and original BAMs remain read-only. The scientific
-depth limit applies per input BAM at each position.
-An explicit R-owned budget enables indexed chromosome tasks, with exactly one
-samtools process per task. Output is reassembled in BAM dictionary order.
-Regression tests also exercise the indexed selection path without a supplied budget.
+Each input in a multi-sample call produces one independent BAM/CRAM pileup.
+A single input can instead be divided into chromosome tasks that query only
+private target BAM and index pairs. Scientific filters apply in mpileup.
 """
 
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager, nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import math
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -31,12 +29,18 @@ import time
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from newpat_scientific import progress
+from newpat_scientific.parallel import wait_for_pool_change
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.files import input_text, require_sidecar
+from newpat_scientific.scratch import bam_uses_bai, existing_alignment_index, prepare_alignment_index, verify_reference_md5
+from newpat_scientific.files import alignment_index_suffixes, cram_reference_options, input_text, require_sidecar
 from newpat_scientific.panels import read_bam_dictionary, reference_lengths, require_bam_targets, require_reference_windows
 from newpat_scientific.settings import samtools_options, settings_from_environment
 
 MPILEUP_OPTIONS = ["--output-QNAME", "--no-output-ins", "--no-output-del", "--no-output-ends"]
+
+# A second samtools launch and a temporary selection rarely pay for tiny inputs.
+_SCAN_MIN_BYTES = 16 * 1024**2
+_SCAN_MAX_TARGET_BYTES = 64 * 1024**2
 
 
 class PileupError(RuntimeError):
@@ -62,9 +66,19 @@ def _watch_guarded_pool(active, parallel):
         resident = re.search(r"^VmRSS:\s+(\d+) kB$", status, re.MULTILINE)
         if vm is None or resident is None:
             if child.poll() is None:
-                record["retry_reason"] = "memory-readings-unavailable"
-                _stop_processes([(child, started)])
+                # Linux can drop both fields while a successful child is exiting.
+                # A sibling exit can wake the pool repeatedly within one 50 ms
+                # supervision tick. Keep the hard cap and let the normal poll
+                # reap the child before treating the missing readings as persistent.
+                elapsed = time.monotonic() - started
+                first = record.setdefault("missing_memory_since_seconds", elapsed)
+                record["missing_memory_samples"] = record.get("missing_memory_samples", 0) + 1
+                if elapsed - first >= 0.05:
+                    record["retry_reason"] = "memory-readings-unavailable"
+                    _stop_processes([(child, started)])
             continue
+        record.pop("missing_memory_samples", None)
+        record.pop("missing_memory_since_seconds", None)
         peak = int(vm[1]) * 1024
         largest = max(largest, peak)
         rss += int(resident[1]) * 1024
@@ -126,25 +140,33 @@ def _stop_processes(processes):
             process.stdout.close()
 
 
-def _wait(processes, cancellation):
-    finished = {}
-    while len(finished) != len(processes):
-        cancellation.check()
-        for index, (process, started) in enumerate(processes):
-            if index in finished:
-                continue
-            code = process.poll()
-            if code is not None:
-                finished[index] = {"returncode": code, "elapsed_seconds": time.monotonic() - started}
-                if code:
-                    # Group cancellation can terminate samtools just before
-                    # this poll observes the signal handled by the helper.
-                    cancellation.check()
-                    raise PileupError(f"samtools process {index + 1} failed with exit code {code}; see stderr")
-        if len(finished) != len(processes):
-            time.sleep(0.05)
+def _wait(process, cancellation):
     cancellation.check()
-    return [finished[index] for index in range(len(processes))]
+    try:
+        descriptor = os.pidfd_open(process.pid)
+    except (AttributeError, OSError):
+        # Older kernels and hosts without pidfds can still check cancellation.
+        while True:
+            try:
+                code = process.wait(timeout=0.05)
+                break
+            except subprocess.TimeoutExpired:
+                cancellation.check()
+    else:
+        try:
+            # A pidfd becomes readable on exit. The timeout bounds cancellation
+            # latency even if only the helper, not its child, receives SIGTERM.
+            watcher = select.poll()
+            watcher.register(descriptor, select.POLLIN)
+            while not watcher.poll(50):
+                cancellation.check()
+            code = process.wait()
+        finally:
+            os.close(descriptor)
+    cancellation.check()
+    if code:
+        raise PileupError(f"samtools process 1 failed with exit code {code}; see stderr")
+    return code
 
 
 def _execute(command, output, cancellation):
@@ -154,39 +176,18 @@ def _execute(command, output, cancellation):
         started = time.monotonic()
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output)
         processes.append((process, started))
-        return _wait(processes, cancellation)[0]
-    finally:
-        _stop_processes(processes)
-
-
-def _pipeline(view_command, pileup_command, output, cancellation):
-    processes = []
-    try:
-        cancellation.check()
-        started = time.monotonic()
-        view = subprocess.Popen(view_command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-        processes.append((view, started))
-        cancellation.check()
-        started = time.monotonic()
-        pileup = subprocess.Popen(pileup_command, stdin=view.stdout, stdout=output)
-        processes.append((pileup, started))
-        # Without closing this duplicate FD, an early consumer failure could
-        # leave view blocked forever rather than receiving a broken pipe.
-        view.stdout.close()
-        return _wait(processes, cancellation)
+        code = _wait(process, cancellation)
+        return {"returncode": code, "elapsed_seconds": time.monotonic() - started}
     finally:
         _stop_processes(processes)
 
 
 def _index_candidates(bam):
-    candidates = []
-    for suffix in (".bai", ".csi"):
-        for path in (Path(str(bam) + suffix), bam.with_suffix(suffix)):
-            if path.is_symlink() or path.exists():
-                if not path.is_file():
-                    raise PileupError(f"BAM index is not a readable file: {path}")
-                candidates.append(str(path))
-    return list(dict.fromkeys(candidates))
+    # Report neighbouring sidecars for provenance only. Missing, inaccessible
+    # or malformed external indexes do not participate in this acquisition.
+    return list(dict.fromkeys(str(path) for suffix in alignment_index_suffixes(bam)
+                              for path in (Path(str(bam) + suffix), bam.with_suffix(suffix))
+                              if os.path.isfile(path)))
 
 
 def _write_json(path, document):
@@ -241,7 +242,7 @@ def _finish_record(record, process, started, cancellation):
                            "succeeded" if code == 0 else "failed"))
 
 
-def _tracked_execute(command, output, cancellation, document, record):
+def _tracked_execute(command, output, cancellation, document, record, *, metadata=None):
     """Run one planning/fallback child with the same cancellation and evidence."""
     process = None
     started = time.monotonic()
@@ -255,7 +256,9 @@ def _tracked_execute(command, output, cancellation, document, record):
         if "parallel" in document:
             document["parallel"]["observed_max_processes"] = max(
                 1, document["parallel"]["observed_max_processes"])
-        _wait([(process, started)], cancellation)
+        if metadata is not None:
+            _write_json(metadata, document)
+        _wait(process, cancellation)
     finally:
         if process is not None:
             _stop_processes([(process, started)])
@@ -280,9 +283,7 @@ def _probe_rows(command, deadline, cancellation):
         cancellation.check()
 
 
-def _sample_depth_evidence(bam, indexes, bed, windows, limit, samtools, deadline, cancellation):
-    if any(Path(index).stat().st_mtime_ns < bam.stat().st_mtime_ns for index in indexes):
-        return "stale-index", None
+def _sample_depth_evidence(bam, index, bed, windows, limit, samtools, deadline, cancellation):
     if len(windows) > 2048:
         # For a large panel, traverse the indexed regions once. Even if all
         # selected reads overlap, their total bounds the pileup depth.
@@ -297,7 +298,7 @@ def _sample_depth_evidence(bam, indexes, bed, windows, limit, samtools, deadline
     # to the left or to the right. Twice the largest interval count therefore
     # bounds simultaneous reads, also outside the reported intervals.
     rows = _probe_rows([samtools, "bedcov", "-g", "0x704", "-c", "--max-depth", str(limit + 1),
-                        "-X", str(bed), str(bam), indexes[0]], deadline, cancellation)
+                        "-X", str(bed), str(bam), str(index)], deadline, cancellation)
     if len(rows) != len(windows):
         return "target-counts-unavailable", None
     peak = 0
@@ -312,10 +313,7 @@ def _sample_depth_evidence(bam, indexes, bed, windows, limit, samtools, deadline
     return "indexed-target-counts", 2 * peak
 
 
-def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancellation, parallel):
-    limit = parallel["budget"].get("verify_depth_limit")
-    if limit is None or parallel["workers"] < 2 or len(targets) < 2:
-        return
+def _guard_depth_pool(parallel, task_count):
     # The engine runs in Linux on all desktop platforms. Divide only the R
     # coordinator's acquisition allowance among its admitted workers. An OS
     # address-space limit bounds even fast-growing children between RSS samples.
@@ -323,20 +321,25 @@ def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancell
     budget = parallel["budget"]
     pool = budget.get("acquisition_pool_budget_mib")
     estimate = budget.get("memory_per_worker_mib")
-    workers = min(parallel["workers"], len(targets))
+    workers = min(parallel["workers"], task_count)
     if (sys.platform == "linux" and shutil.which("prlimit") and
             type(pool) in (int, float) and math.isfinite(pool) and 0 < pool < 2**40 and
             type(estimate) in (int, float) and math.isfinite(estimate) and
-            0 < estimate <= pool / workers and
-            all(all(Path(p).stat().st_mtime_ns >= bam.stat().st_mtime_ns
-                    for p in sample["index_candidates"]) for bam, sample in zip(bams, samples))):
+            0 < estimate <= pool / workers):
         parallel.update(depth_budget="limited-address-space", workers=workers,
                         worker_address_limit_bytes=math.floor(pool * 2**20 / workers))
+        return True
+    return False
+
+
+def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancellation, parallel):
+    limit = parallel["budget"].get("verify_depth_limit")
+    if limit is None or parallel["workers"] < 2 or len(targets) < 2 or _guard_depth_pool(parallel, len(targets)):
         return
     deadline = time.monotonic() + 5
     for bam, sample in zip(bams, samples):
         try:
-            basis, depth = _sample_depth_evidence(bam, sample["index_candidates"], bed, windows,
+            basis, depth = _sample_depth_evidence(bam, Path(str(bam) + ".csi"), bed, windows,
                                                   limit, samtools, deadline, cancellation)
         except OSError:
             basis, depth = "index-counts-unavailable", None
@@ -347,8 +350,45 @@ def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancell
     parallel["depth_budget"] = "verified-for-parallel-acquisition"
 
 
-def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation, document):
-    """Validate the joint target IDs before choosing an acquisition strategy."""
+def _prepare_samples(action, bams, samples, workers):
+    """Finish each pair before starting another or removing temporary files."""
+    if workers == 1:
+        for index, (bam, sample) in enumerate(zip(bams, samples, strict=True)):
+            action(index, bam, sample)
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for start in range(0, len(bams), workers):
+            stop = min(start + workers, len(bams))
+            list(pool.map(action, range(start, stop), bams[start:stop], samples[start:stop]))
+
+
+def _index_thread_limit(parallel):
+    """Keep the separate R indexing allocation within the caller's grant."""
+    if not parallel or parallel["budget"]["mode"] != "auto":
+        return 0
+    budget = parallel["budget"]
+    limit = budget.get("index_thread_limit")
+    if type(limit) is not int or limit < 4:
+        return 0
+    for key in ("worker_ceiling", "cpu_limit", "max_workers"):
+        bound = budget.get(key)
+        if bound is None and key == "max_workers":
+            continue
+        if type(bound) not in (int, float) or not 0 < bound <= sys.float_info.max:
+            return 0
+        limit = min(limit, int(bound))
+    return limit
+
+
+def _index_extra_threads(limit, concurrent):
+    # HTSlib adds one I/O thread alongside the main thread and the -@ pool.
+    # One decoder alone costs more than the ordinary single-threaded path.
+    decoders = limit // concurrent - 2
+    return min(4, decoders) if decoders >= 2 else 0
+
+
+def _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document):
+    """Check all inputs against the panel, reference and common sequence dictionary."""
     windows = []
     with input_text(bed) as handle:
         for line in handle:
@@ -365,16 +405,18 @@ def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation,
     if not targets:
         raise PileupError(f"{bed.name}: no target intervals")
     dictionary = None
+    alignment_lengths = {}
     all_coordinate_sorted = True
-    for number, bam in enumerate(bams, 1):
+    tagged_headers = []
+    for number, (bam, sample) in enumerate(zip(bams, samples, strict=True), 1):
         header = staging / f"header-{number:04d}.sam"
         with header.open("xb") as handle:
-            _tracked_execute([samtools, "view", "--no-PG", "-H", str(bam)], handle,
-                             cancellation, document, {"stage": "header", "sample_id": samples[number - 1]["sample_id"]})
-        sequences, coordinate_sorted = read_bam_dictionary(header, bam)
-        require_bam_targets(bam, sequences, targets, lengths)
-        order = list(sequences.items())
-        # Joint mpileup matches BAM target IDs by position, even in serial mode.
+            _tracked_execute([samtools, "view", "--no-PG", *cram_reference_options(bam, reference), "-H", str(bam)], handle,
+                             cancellation, document, {"stage": "header", "sample_id": sample["sample_id"]})
+        md5s = {}
+        alignment_lengths, coordinate_sorted = read_bam_dictionary(header, bam, md5s=md5s)
+        require_bam_targets(bam, alignment_lengths, targets, lengths)
+        order = list(alignment_lengths.items())
         if dictionary is not None and order != dictionary:
             raise PileupError(
                 f"Dizionari BAM incompatibili: i contig e le lunghezze di {bam.name} "
@@ -382,71 +424,112 @@ def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation,
             )
         dictionary = order
         all_coordinate_sorted &= coordinate_sorted
-    if not all(sample["indexed"] for sample in samples):
-        return [], "missing-index", {}
+        if md5s:
+            tagged_headers.append((bam, header))
+    # Keep header preflight cheap even for a large cohort. A later incompatible
+    # dictionary must not trigger a scan of the reference or any alignment.
+    for bam, header in tagged_headers:
+        md5s = {}
+        read_bam_dictionary(header, bam, md5s=md5s)
+        verify_reference_md5(bam, md5s, reference, staging, lambda command: _tracked_execute(
+            command, subprocess.DEVNULL, cancellation, document, {"stage": "reference-md5"}), samtools=samtools,
+            cancelled=lambda: cancellation.signum is not None)
+
+    # Indexing starts after all headers have passed. Each batch finishes
+    # before the next, so the final unpaired sample can use the whole grant.
+    parallel = document.get("parallel")
+    managed_bams = (os.name == "posix" and os.getenv("NEWPAT_INPUT_INDEX_DIR")
+                    and all(bam.suffix.lower() == ".bam" for bam in bams))
+    limit = _index_thread_limit(parallel) if managed_bams and bam_uses_bai(alignment_lengths) else 0
+    large = sum(sample["input_bytes"] >= _SCAN_MIN_BYTES for sample in samples)
+    if managed_bams and parallel and parallel["workers"] >= 2 and large >= 2:
+        # Five to seven slots fit one build with three or four decoders,
+        # but not two threaded builds. Keep panel selection independent.
+        if 5 <= limit < 8 and large == len(samples):
+            document.update(index_worker_limit=1, selection_worker_limit=2)
+        else:
+            document["index_worker_limit"] = 2
+    workers = document.get("index_worker_limit", 1)
+
+    def prepare(position, bam, sample):
+        cancellation.check()
+        extra = 0
+        if limit and sample["input_bytes"] >= _SCAN_MIN_BYTES:
+            batch_start = position - position % workers
+            extra = _index_extra_threads(limit, min(workers, len(bams) - batch_start))
+        try:
+            index = prepare_alignment_index(bam, alignment_lengths, lambda command: _tracked_execute(
+                command, subprocess.DEVNULL, cancellation, document,
+                {"stage": "alignment-index", "sample_id": sample["sample_id"], "extra_threads": extra}),
+                samtools=samtools, cancelled=lambda: cancellation.signum is not None, extra_threads=extra)
+        except PileupError as exc:
+            raise PileupError(f"{bam.name}: impossibile indicizzare il campione. "
+                              f"Verificare integrità e ordinamento per coordinate. {exc}") from exc
+        if index:
+            sample["alignment_index"] = index
+
+    _prepare_samples(prepare, bams, samples, workers)
+    return windows, lengths, targets, dictionary, all_coordinate_sorted
+
+
+def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation, document):
+    windows, lengths, targets, dictionary, all_coordinate_sorted = _validated_targets(
+        bams, samples, bed, reference, staging, samtools, cancellation, document)
+    parallel = document.get("parallel")
+    if parallel is not None:
+        parallel["planned_workers"] = min(parallel["workers"], len(targets))
     if not all_coordinate_sorted:
-        return [], "non-coordinate-header", {}
+        return [], "non-coordinate-header", {}, windows
+    if parallel is None:
+        return [], "single-worker", {}, windows
     selected = [name for name, _ in dictionary if name in targets]
     # ':' and region metacharacters can change -r interpretation. Exotic but
     # valid BAM names still work through the unpartitioned fallback.
     if any(name == "." or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) for name in selected):
-        return [], "ambiguous-contig", {}
-    if "parallel" in document:
-        _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancellation, document["parallel"])
+        return [], "ambiguous-contig", {}, windows
+    if len(targets) == 1:
+        return [], "single-chromosome", {}, windows
+    if parallel["workers"] == 1:
+        return [], "single-worker", {}, windows
     regions = {}
-    if "parallel" in document and os.environ.get("NEWPAT_DNP_OPTIMIZED_IO") == "1":
-        # One bounding interval retains every BED window for this contig without
-        # splitting depth/overlap handling across tasks or staging new BAMs.
-        bounds = {}
-        for name, first, last in windows:
-            lo, hi = bounds.get(name, (first, last))
-            bounds[name] = min(lo, first), max(hi, last)
-        for name, (first, last) in bounds.items():
-            width = last - first + 1
-            # Keep the existing scan for dispersed panels and small contigs.
-            if width * 2 <= lengths[name] and lengths[name] - width >= 1_000_000:
-                regions[name] = f"{{{name}}}:{first}-{last}"
-    return selected, "indexed-chromosomes", regions
+    # One bounding interval retains every BED window for this contig without
+    # splitting depth/overlap handling across tasks or staging new BAMs.
+    bounds = {}
+    for name, first, last in windows:
+        lo, hi = bounds.get(name, (first, last))
+        bounds[name] = min(lo, first), max(hi, last)
+    for name, (first, last) in bounds.items():
+        width = last - first + 1
+        # Keep the existing scan for dispersed panels and small contigs.
+        if width * 2 <= lengths[name] and lengths[name] - width >= 1_000_000:
+            regions[name] = f"{{{name}}}:{first}-{last}"
+    return selected, "indexed-chromosomes", regions, windows
 
 
-def _parallel_chromosomes(contigs, command, staging, output, cancellation, document, metadata, *,
-                          monitor=None, inputs=(), stream_serial=False, regions=None):
-    """Bound concurrent samtools processes and assemble targets in dictionary order."""
+def _run_pileup_tasks(tasks, cancellation, document, metadata, *, monitor=None):
+    """Run bounded samtools tasks, retaining successful outputs through guarded retries."""
     parallel = document["parallel"]
     workers = parallel["workers"]
     address_limit = parallel.get("worker_address_limit_bytes")
-    initial_command = (["prlimit", f"--as={address_limit}", "--core=0", "--", *command]
-                       if address_limit is not None else command)
-    if regions is None:
-        regions = {}
+    prefix = ["prlimit", f"--as={address_limit}", "--core=0", "--"] if address_limit is not None else []
     active = {}
-    paths = []
     retries = []
     next_index = 0
     try:
-        while next_index < len(contigs) or active:
+        while next_index < len(tasks) or active:
             cancellation.check()
-            while next_index < len(contigs) and len(active) < workers:
+            while next_index < len(tasks) and len(active) < workers:
                 cancellation.check()
-                index, contig = next_index, contigs[next_index]
-                # With one worker each child already follows dictionary order.
-                # Its output can go straight into the caller's unpublished file.
-                path = None
-                if not stream_serial or workers != 1:
-                    path = staging / f"chromosome-{index:06d}.pileup"
-                    paths.append(path)
-                record = {"stage": "mpileup-chromosome", "task_index": index + 1,
-                          "contig": contig, "pid": None, "started_at_unix": time.time(),
+                index = next_index
+                command, path, details = tasks[index]
+                record = {**details, "task_index": index + 1, "pid": None, "started_at_unix": time.time(),
                           "finished_at_unix": None, "elapsed_seconds": None,
                           "returncode": None, "outcome": "running"}
-                region = regions.get(contig, contig)
-                if region != contig:
-                    record["region"] = region
                 document["processes"].append(record)
                 started = time.monotonic()
                 try:
-                    with (path.open("xb") if path is not None else nullcontext(output)) as handle:
-                        process = subprocess.Popen([*initial_command, "-r", region, *inputs],
+                    with path.open("xb") as handle:
+                        process = subprocess.Popen([*prefix, *command],
                                                    stdin=subprocess.DEVNULL, stdout=handle)
                 except BaseException:
                     record.update(outcome="failed", finished_at_unix=time.time(),
@@ -486,37 +569,20 @@ def _parallel_chromosomes(contigs, command, staging, output, cancellation, docum
                 _write_json(metadata, document)
             if failed is not None:
                 cancellation.check()
-                raise PileupError(f"samtools chromosome {failed['contig']} failed with exit code {failed['returncode']}; see stderr")
+                task = failed.get("contig", failed.get("sample_id"))
+                raise PileupError(f"samtools {task} failed with exit code {failed['returncode']}; see stderr")
             if active and not completed:
-                time.sleep(0.05)
+                wait_for_pool_change(item[0] for item in active.values())
         if retries:
-            # Discard the incomplete fragments. Retry these chromosomes alone
-            # with the ordinary serial invocation; completed shards stay private
-            # and are reused. Permanent errors still fail before publication.
+            # Successful files stay private while failed tasks retry without a memory cap.
             parallel["serial_retry"] = {"workers": 1, "tasks": len(retries)}
             _write_json(metadata, document)
             for index in sorted(retries):
                 cancellation.check()
-                contig = contigs[index]
-                region = regions.get(contig, contig)
-                record = {"stage": "mpileup-chromosome", "task_index": index + 1,
-                          "contig": contig, "attempt": "serial-retry"}
-                if region != contig:
-                    record["region"] = region
-                with paths[index].open("wb") as handle:
-                    _tracked_execute([*command, "-r", region, *inputs], handle, cancellation, document, record)
-        # Concatenate in BAM dictionary order, never completion or lexical order.
-        # Read fixed-size chunks, including when a high-depth pileup line is huge.
-        for path in paths:
-            cancellation.check()
-            with path.open("rb") as source:
-                while True:
-                    cancellation.check()
-                    chunk = source.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    output.write(chunk)
-            path.unlink()
+                command, path, details = tasks[index]
+                record = {**details, "task_index": index + 1, "attempt": "serial-retry"}
+                with path.open("wb") as handle:
+                    _tracked_execute(command, handle, cancellation, document, record)
     finally:
         _stop_processes([(process, started) for process, started, _ in active.values()])
         for process, started, record in active.values():
@@ -525,55 +591,269 @@ def _parallel_chromosomes(contigs, command, staging, output, cancellation, docum
                 record["outcome"] = "aborted"
 
 
-def _budgeted_acquisition(bams, samples, bed, reference, staging, output, cancellation,
-                          document, metadata, samtools):
-    contigs, reason, regions = _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation, document)
-    selected_list = staging / "original-bamlist.txt"
-    parallel = document["parallel"]
-    parallel.update(tasks=len(contigs) or 1, workers=min(parallel["workers"], len(contigs)) if contigs else 1,
-                    reason=reason)
-    document["strategy"] = "indexed-chromosomes" if contigs else "sequential-budgeted"
+def _parallel_chromosomes(contigs, command, staging, output, cancellation, document, metadata, *,
+                          monitor=None, inputs=(), regions=None):
+    """Assemble independently acquired chromosome fragments in dictionary order."""
+    tasks = []
+    for index, contig in enumerate(contigs):
+        region = (regions or {}).get(contig, contig)
+        details = {"stage": "mpileup-chromosome", "contig": contig}
+        if region != contig:
+            details["region"] = region
+        tasks.append(([*command, "-r", region, *inputs], staging / f"chromosome-{index:06d}.pileup", details))
+    _run_pileup_tasks(tasks, cancellation, document, metadata, monitor=monitor)
+    for _, path, _ in tasks:
+        cancellation.check()
+        with path.open("rb") as source:
+            while chunk := source.read(1024 * 1024):
+                cancellation.check()
+                output.write(chunk)
+        path.unlink()
+
+
+def target_scan_command(samtools, bam, bed, target, reference, *, index=None, write_index=True):
+    """Select overlapping records in alignment order, using only an engine-built index."""
+    access = ["-M", "-X"] if index else []
+    inputs = [str(bam), index["path"]] if index else [str(bam)]
+    output_index = ["--write-index"] if write_index else []
+    return [samtools, "view", "--no-PG", *cram_reference_options(bam, reference), *access,
+            "-b", "-L", str(bed), *output_index, "-o", str(target), *inputs]
+
+
+def can_select_for_scan(bam, index):
+    """Only accelerate full scans with an engine-owned BAM index and a disk guard."""
+    return bool(index and bam.suffix.lower() == ".bam" and bam.stat().st_size >= _SCAN_MIN_BYTES
+                and sys.platform == "linux" and shutil.which("prlimit"))
+
+
+def _selection_limit(bam):
+    return min(_SCAN_MAX_TARGET_BYTES, bam.stat().st_size // 8)
+
+
+def select_for_scan(bam, index, bed, target, samtools, cancellation, document, sample_id):
+    """Keep the original alignment order and visit a read spanning several windows once.
+
+    No chromosome split and no index of the selected file. Bound this optional
+    copy even when a small panel happens to contain most of the reads.
+    """
+    limit = _selection_limit(bam)
+    record = {"stage": "scan-targets", "sample_id": sample_id, "selection_limit_bytes": limit}
+    with existing_alignment_index(bam) as private:
+        if private is None or str(private) != index["path"]:
+            raise ValidationError(f"{bam.name}: indice privato non più valido.")
+        guard = ["prlimit", f"--fsize={limit}", "--core=0", "--"]
+        command = target_scan_command(samtools, bam, bed, target, None, index=index, write_index=False)
+        _tracked_execute([*guard, *command], subprocess.DEVNULL, cancellation, document, record)
+    size = target.stat().st_size
+    if not 0 < size < limit:
+        raise PileupError(f"Unusable target selection for {bam.name}")
+    return size
+
+
+def _scan_inputs(bams, samples, bed, staging, samtools, cancellation, document):
+    """Use one access strategy for the batch, including on projection failure."""
+    if not all(can_select_for_scan(bam, sample.get("alignment_index"))
+               for bam, sample in zip(bams, samples, strict=True)):
+        return bams, "sequential-scan"
+    # The index phase has finished. Selection can use both admitted sample
+    # workers even when the indexes were built one at a time.
+    selected = [staging / f"scan-{number:04d}.bam" for number in range(1, len(bams) + 1)]
+    workers = document.get("selection_worker_limit", document.get("index_worker_limit", 1))
+    document["selection_worker_limit"] = workers
+
+    def select_sample(index, bam, sample):
+        cancellation.check()
+        with progress.phase("dnp-target-selection", workflow="dnp-call", sample_ids=[sample["sample_id"]]):
+            size = select_for_scan(bam, sample["alignment_index"], bed, selected[index], samtools,
+                                   cancellation, document, sample["sample_id"])
+        sample.update(selected_bytes=size, staged_bytes=size)
+
+    try:
+        _prepare_samples(select_sample, bams, samples, workers)
+    except (OSError, PileupError) as exc:
+        cancellation.check()
+        document["selection_fallback"] = str(exc)
+        for path in selected:
+            path.unlink(missing_ok=True)
+        return bams, "sequential-scan"
+    return selected, "private-target-scan"
+
+
+def _stage_target_bam(bam, bed, target, samtools, cancellation, document, record, *, reference, metadata=None, index=None):
+    command = target_scan_command(samtools, bam, bed, target, reference, index=index)
+    try:
+        with existing_alignment_index(bam) as private:
+            if index is not None and (private is None or str(private) != index["path"]):
+                raise ValidationError(f"{bam.name}: indice privato non più valido.")
+            _tracked_execute(command, subprocess.DEVNULL, cancellation, document, record, metadata=metadata)
+        size = target.stat().st_size
+        index_bytes = Path(str(target) + ".csi").stat().st_size
+    except (PileupError, OSError) as exc:
+        raise PileupError(f"Could not prepare target reads for {bam.name}: {exc}") from exc
+    if not size or not index_bytes:
+        raise PileupError(f"Empty private target BAM or CSI for {bam.name}")
+    return size, index_bytes
+
+
+def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, document, sample_id):
+    """Check whether HTSlib's template overlap state must span chromosome boundaries."""
+    if "-x" in mpileup_options:
+        return None
+    # Match the caller's flag and MAPQ policy. With its default exclusion mask
+    # (UNMAP, SECONDARY, QCFAIL, DUP), supplementary alignments are still eligible.
+    excluded = (int(mpileup_options[mpileup_options.index("--ff") + 1], 0)
+                if "--ff" in mpileup_options else 0x704)
+    paired = 0x1 if "-A" in mpileup_options else 0x3  # also require PROPER_PAIR without -A
+    if excluded & paired:
+        return None
+    # HTSlib indexes overlapping mates by QNAME and rules out cross-contig
+    # pairs only when RNEXT is known. Non-primary or multi-segment records,
+    # or the shared QNAME "*", can also change that state across a split.
+    overlap_filter = ('((flag & 2304) != 0 || (flag & 192) == 0 || (flag & 192) == 192'
+                      ' || qname == "*" || mrefid < 0)')
+    command = [samtools, "view", "-c", "-f", str(paired), "-e", overlap_filter, "-F", str(excluded | 0x4)]
+    if "-q" in mpileup_options:
+        command.extend(["-q", mpileup_options[mpileup_options.index("-q") + 1]])
+    record = {"stage": "overlap-check", "sample_id": sample_id}
+    try:
+        # Count on the already selected private BAM. The output has constant
+        # size regardless of depth, number of sites or repeated template names.
+        with tempfile.TemporaryFile(dir=bam.parent) as count:
+            _tracked_execute([*command, str(bam)], count, cancellation, document, record)
+            count.seek(0)
+            raw = count.read(65)
+        if len(raw) > 64 or not raw.strip().isdigit():
+            return "overlap-check-unavailable"
+    except (PileupError, OSError):
+        cancellation.check()
+        return "overlap-check-unavailable"
+    record["potential_overlap_records"] = int(raw)
+    return "paired-read-overlap" if record["potential_overlap_records"] else None
+
+
+def _stage_target_bams(bams, samples, bed, directory, samtools, cancellation, document, metadata, reference):
     selected = []
     for number, (bam, sample) in enumerate(zip(bams, samples), 1):
         cancellation.check()
-        if contigs or not sample["indexed"]:
-            sample["strategy"] = "indexed-chromosomes" if contigs else "sequential-no-index"
-            selected.append(str(bam))
-            continue
-        # Stage every indexed input, even if another BAM has no index, so a corrupt
-        # index surfaces during selection. Process one input at a time to keep
-        # the fallback within the acquisition budget.
-        directory = staging / f"sample-{number:04d}"
-        directory.mkdir()
-        destination = directory / bam.name
-        record = {"stage": "indexed-selection", "sample_id": sample["sample_id"]}
-        with progress.phase("dnp-indexed-selection", workflow="dnp-call", sample_ids=[sample["sample_id"]]):
-            with destination.open("xb") as handle:
-                _tracked_execute([samtools, "view", "--no-PG", "-u", "-M", "-L", str(bed), str(bam)],
-                                 handle, cancellation, document, record)
-        size = destination.stat().st_size
-        sample.update(strategy="indexed-disk", elapsed_seconds=record["elapsed_seconds"],
-                      selected_bytes=size, staged_bytes=size)
-        selected.append(str(destination))
-    selected_list.write_text("".join(name + "\n" for name in selected), encoding="utf-8")
+        sample_dir = directory / f"sample-{number:04d}"
+        sample_dir.mkdir()
+        target = sample_dir / (bam.stem + ".bam")
+        record = {"stage": "scan-targets", "sample_id": sample["sample_id"]}
+        with progress.phase("dnp-target-selection", workflow="dnp-call", sample_ids=[sample["sample_id"]]):
+            size, index_bytes = _stage_target_bam(bam, bed, target, samtools, cancellation, document, record,
+                                                  reference=reference, metadata=metadata, index=sample.get("alignment_index"))
+        sample.update(elapsed_seconds=record["elapsed_seconds"], selected_bytes=size,
+                      staged_bytes=size + index_bytes)
+        selected.append(target)
+    return selected
+
+
+def _acquire(bams, samples, bed, reference, staging, output, cancellation, document, metadata, samtools):
+    contigs, reason, regions, windows = _chromosomes(bams, samples, bed, reference, staging,
+                                                     samtools, cancellation, document)
+    parallel = document.get("parallel")
+    inputs = bams
+    access = "sequential-scan"
+    if not contigs and reason in {"single-worker", "single-chromosome"}:
+        inputs, access = _scan_inputs(bams, samples, bed, staging, samtools, cancellation, document)
+    if contigs:
+        private = staging / "targets"
+        try:
+            private.mkdir()
+            inputs = _stage_target_bams(bams, samples, bed, private, samtools, cancellation, document, metadata, reference)
+        except (PileupError, OSError) as exc:
+            cancellation.check()
+            # Release space occupied by complete or partial targets before the
+            # original BAMs are read again, including after a disk-full error.
+            if private.exists():
+                shutil.rmtree(private)
+            inputs = bams
+            contigs = []
+            reason = "target-index-unavailable"
+            document["preparation_error"] = str(exc)
+        else:
+            _verify_depth_budget(inputs, samples, bed, windows, contigs, samtools, cancellation, parallel)
+            if parallel["workers"] == 1:
+                contigs = []
+                reason = "depth-budget"
+                access = "private-target-scan"
+            else:
+                access = "private-target-index"
+                for bam, sample in zip(inputs, samples, strict=True):
+                    overlap_reason = chromosome_overlap_reason(bam, document["mpileup_options"], samtools,
+                                                               cancellation, document, sample["sample_id"])
+                    if overlap_reason:
+                        contigs = []
+                        reason = overlap_reason
+                        access = "private-target-scan"
+                        break
+
+    document["index_access"] = access
+    for sample in samples:
+        sample["strategy"] = access
+    document["strategy"] = ("indexed-chromosomes" if contigs else
+                            "sequential-budgeted" if parallel is not None else "sequential")
+    if parallel is not None:
+        parallel.update(tasks=len(contigs) or 1, workers=min(parallel["workers"], len(contigs)) if contigs else 1,
+                        reason=reason)
+    _write_json(metadata, document)
+    selected_list = staging / "bamlist.txt"
+    selected_list.write_text("".join(str(path) + "\n" for path in inputs), encoding="utf-8")
     command = [samtools, "mpileup", "-l", str(bed), "-f", str(reference),
                *document["mpileup_options"], "-b", str(selected_list)]
-    _write_json(metadata, document)
     sample_ids = [sample["sample_id"] for sample in samples]
-    with progress.phase("dnp-indexed-pileup" if contigs else "dnp-pileup",
-                        workflow="dnp-call", sample_ids=sample_ids):
+    with progress.phase("dnp-indexed-pileup" if contigs else "dnp-pileup", workflow="dnp-call", sample_ids=sample_ids):
         if contigs:
-            stream_serial = os.environ.get("NEWPAT_DNP_OPTIMIZED_IO") == "1" and parallel["workers"] == 1
-            if stream_serial:
-                parallel["output_strategy"] = "direct-dictionary-order"
-            _parallel_chromosomes(contigs, command, staging, output, cancellation, document,
-                                  metadata, stream_serial=stream_serial, regions=regions)
+            _parallel_chromosomes(contigs, command, staging, output, cancellation, document, metadata, regions=regions)
         else:
-            _tracked_execute(command, output, cancellation, document, {"stage": "mpileup"})
+            # BED position filtering alone does not request indexed I/O. In
+            # particular, there is no regional prefilter on a mixed BAM list.
+            try:
+                _tracked_execute(command, output, cancellation, document, {"stage": "mpileup"})
+            except (PileupError, OSError) as exc:
+                if "preparation_error" in document:
+                    raise PileupError(f"Private target preparation failed ({document['preparation_error']}); "
+                                      f"sequential acquisition failed: {exc}") from exc
+                raise
 
 
-def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, samtools="samtools", budget=None):
-    """Return acquisition metadata only after both processes and output succeed."""
+def _acquire_per_sample(bams, samples, bed, reference, staging, directory, cancellation, document, metadata, samtools):
+    # Apply the same target, reference and alignment checks before launching any pileup.
+    *_, sorted_inputs = _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document)
+    inputs, access = bams, "sequential-scan"
+    if sorted_inputs:
+        inputs, access = _scan_inputs(bams, samples, bed, staging, samtools, cancellation, document)
+    tasks = []
+    options = [samtools, "mpileup", "-l", str(bed), "-f", str(reference), *document["mpileup_options"]]
+    for index, (bam, sample) in enumerate(zip(inputs, samples, strict=True), 1):
+        output = directory / f"sample-{index:04d}.pileup"
+        sample.update(strategy=access, pileup=output.name)
+        details = {"stage": "mpileup-sample", "sample_id": sample["sample_id"]}
+        tasks.append(([*options, str(bam)], output, details))
+    document.update(index_access=access, strategy="per-sample")
+    parallel = document.get("parallel")
+    if parallel is not None:
+        parallel.update(tasks=len(tasks), planned_workers=min(len(tasks), parallel["workers"]))
+        parallel["workers"] = parallel["planned_workers"]
+        parallel["reason"] = "sample-budget"
+        if (parallel["budget"].get("verify_depth_limit") and parallel["workers"] > 1
+                and not _guard_depth_pool(parallel, len(tasks))):
+            # Per-sample pileups do not rely on a depth probe.
+            parallel.update(workers=1, reason="depth-budget", depth_budget="single-worker")
+    _write_json(metadata, document)
+    with progress.phase("dnp-pileup", workflow="dnp-call", sample_ids=[sample["sample_id"] for sample in samples]):
+        if parallel is not None and parallel["workers"] > 1:
+            _run_pileup_tasks(tasks, cancellation, document, metadata)
+        else:
+            for index, (command, output, details) in enumerate(tasks, 1):
+                with output.open("xb") as handle:
+                    _tracked_execute(command, handle, cancellation, document, {**details, "task_index": index})
+    for sample, (_, path, _) in zip(samples, tasks, strict=True):
+        sample["pileup_bytes"] = path.stat().st_size
+
+
+def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, samtools="samtools", budget=None, per_sample=False):
+    """Publish a pileup only after the selected acquisition path succeeds."""
     scientific = settings_from_environment("dnp-call")
     mpileup_options = [*MPILEUP_OPTIONS, *samtools_options("dnp-call", scientific)]
     parallel = _budget(budget)
@@ -607,21 +887,20 @@ def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, s
                for bam in bams]
     for sample in samples:
         sample["indexed"] = bool(sample["index_candidates"])
-    indexed = sum(sample["indexed"] for sample in samples)
-    strategy = "indexed-pipe" if len(bams) == 1 and indexed else "indexed-disk" if indexed else "sequential"
     disk = os.statvfs(scratch_dir)
     started = time.monotonic()
     document = {
-        "schema_version": 1, "status": "running", "strategy": strategy, "samples": samples,
+        "schema_version": 1, "status": "running", "strategy": "planning", "samples": samples,
+        "external_indexes_used": False,
         "scratch": {"storage": "disk", "available_bytes_before": disk.f_bavail * disk.f_frsize},
         "mpileup_options": mpileup_options, "scientific_settings": scientific,
         "processes": [], "output_bytes": None,
         "elapsed_seconds": None,
-        "timing_scope": "all acquisition work, including indexed selection and disk staging; pipeline stages overlap",
-        "byte_scope": "input file sizes and disk intermediates; pipe transfer bytes are not measured",
+        "timing_scope": "all acquisition work, including target selection and private target indexing",
+        "byte_scope": "input file sizes and sizes of successfully prepared target BAMs and optional CSI files",
     }
     if parallel is not None:
-        document.update(strategy="planning", parallel=parallel)
+        document["parallel"] = parallel
     # Claim only the explicitly supplied new metadata destination. Subsequent
     # atomic replacements update this invocation's own record.
     with metadata.open("x", encoding="utf-8") as handle:
@@ -633,65 +912,23 @@ def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, s
         with cancellation_handlers(cancellation), tempfile.TemporaryDirectory(
                 prefix="indexed-", dir=scratch_dir) as temporary:
             staging = Path(temporary)
-            if parallel is not None:
+            if per_sample:
+                # Stage on the destination filesystem, including for a nested scratch mount.
+                partial = Path(tempfile.mkdtemp(prefix=".pileups-", dir=output.parent))
+                _acquire_per_sample(bams, samples, bed, reference, staging, partial,
+                                    cancellation, document, metadata, samtools)
+                output_bytes = sum(sample["pileup_bytes"] for sample in samples)
+            else:
                 descriptor, name = tempfile.mkstemp(prefix=".pileup-", suffix=".partial", dir=output.parent)
                 partial = Path(name)
                 with os.fdopen(descriptor, "wb") as handle:
-                    _budgeted_acquisition(bams, samples, bed, reference, staging, handle,
-                                          cancellation, document, metadata, samtools)
-                cancellation.check()
-                os.replace(partial, output)
-                partial = None
-                document.update(status="succeeded", output_bytes=output.stat().st_size)
-                return document
-            _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation, document)
-            selected_list = staging / "bamlist.txt"
-            selected = []
-            if strategy == "indexed-pipe":
-                selected = ["-"]
-            else:
-                for number, (bam, sample) in enumerate(zip(bams, samples), 1):
-                    cancellation.check()
-                    if not sample["indexed"]:
-                        sample["strategy"] = "sequential-no-index"
-                        selected.append(str(bam))
-                        continue
-                    directory = staging / f"sample-{number:04d}"
-                    directory.mkdir()
-                    destination = directory / bam.name
-                    command = [samtools, "view", "--no-PG", "-u", "-M", "-L", str(bed), str(bam)]
-                    with progress.phase("dnp-indexed-selection", workflow="dnp-call", sample_ids=[sample["sample_id"]]):
-                        with destination.open("xb") as handle:
-                            result = _execute(command, handle, cancellation)
-                    sample.update(strategy="indexed-disk", elapsed_seconds=result["elapsed_seconds"],
-                                  selected_bytes=destination.stat().st_size, staged_bytes=destination.stat().st_size)
-                    document["processes"].append({"stage": "indexed-selection", "sample_id": sample["sample_id"], **result})
-                    selected.append(str(destination))
-            selected_list.write_text("".join(name + "\n" for name in selected), encoding="utf-8")
-            inputs = ["-"] if strategy == "indexed-pipe" else ["-b", str(selected_list)]
-            # samtools 1.21 accepts stdin as a positional input, but its -b
-            # file-list reader rejects a list entry named "-" as missing.
-            command = [samtools, "mpileup", "-l", str(bed), "-f", str(reference), *mpileup_options, *inputs]
-            descriptor, name = tempfile.mkstemp(prefix=".pileup-", suffix=".partial", dir=output.parent)
-            partial = Path(name)
-            sample_ids = [sample["sample_id"] for sample in samples]
-            with os.fdopen(descriptor, "wb") as handle:
-                if strategy == "indexed-pipe":
-                    view = [samtools, "view", "--no-PG", "-u", "-M", "-L", str(bed), str(bams[0])]
-                    with progress.phase("dnp-indexed-pileup", workflow="dnp-call", sample_ids=sample_ids):
-                        results = _pipeline(view, command, handle, cancellation)
-                    samples[0].update(strategy="indexed-pipe", elapsed_seconds=results[0]["elapsed_seconds"])
-                    document["processes"].extend([
-                        {"stage": stage, **result} for stage, result in zip(("indexed-selection", "mpileup"), results)
-                    ])
-                else:
-                    with progress.phase("dnp-pileup", workflow="dnp-call", sample_ids=sample_ids):
-                        result = _execute(command, handle, cancellation)
-                    document["processes"].append({"stage": "mpileup", **result})
+                    _acquire(bams, samples, bed, reference, staging, handle,
+                             cancellation, document, metadata, samtools)
+                output_bytes = partial.stat().st_size
             cancellation.check()
             os.replace(partial, output)
             partial = None
-            document.update(status="succeeded", output_bytes=output.stat().st_size)
+            document.update(status="succeeded", output_bytes=output_bytes)
     except Cancelled as error:
         document.update(status="cancelled", exit_code=128 + error.signum,
                         error={"type": "cancelled", "signal": error.signum})
@@ -702,7 +939,10 @@ def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, s
         raise
     finally:
         if partial is not None:
-            partial.unlink(missing_ok=True)
+            if per_sample:
+                shutil.rmtree(partial)
+            else:
+                partial.unlink(missing_ok=True)
         document["elapsed_seconds"] = time.monotonic() - started
         document["staged_bytes"] = sum(sample["staged_bytes"] for sample in samples)
         try:
@@ -717,10 +957,11 @@ def main(argv=None):
     for option in ("bamlist", "bed", "reference", "output", "scratch-dir", "metadata"):
         parser.add_argument("--" + option, type=Path, required=True)
     parser.add_argument("--budget", type=Path, help="Shared process budget generated by the R coordinator")
+    parser.add_argument("--per-sample", action="store_true", help="Publish one seven-column pileup per input")
     args = parser.parse_args(argv)
     try:
         generate_pileup(args.bamlist, args.bed, args.reference, args.output, args.scratch_dir, args.metadata,
-                        budget=args.budget)
+                        budget=args.budget, per_sample=args.per_sample)
     except Cancelled as error:
         print(str(error), file=sys.stderr)
         return 128 + error.signum

@@ -1,16 +1,17 @@
-"""Validate postnatal trio inputs and stage byte-preserving calling tables."""
+"""Validate postnatal trio inputs and stage private calling tables."""
 
 from __future__ import annotations
 
 from pathlib import Path
 import re
-import shutil
 import unicodedata
 
+from newpat_scientific.cpi_staging import CpiStaging
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.files import (
-    detect_marker_type, require_count_input, require_file,
-    require_population_frequencies, write_input_report,
+    FileIdentities,
+    detect_marker_type, inspect_count_input, require_file,
+    FrequencyAlleles, write_input_report,
 )
 from newpat_scientific.panels import read_position_panel, write_position_panel
 from newpat_scientific.presentation import validate_request_presentation
@@ -85,14 +86,17 @@ def prepare_cpin(request: object) -> list[str]:
                                           request["father_prefix"], request["child_prefix"])
     population = require_file(_absolute_path(request["popfreq"], "Frequenze di popolazione"),
                               "Frequenze di popolazione")
-    marker_type = detect_marker_type(population)
+    marker_type = detect_marker_type(population, whitespace=False)
     if request.get("marker_type") not in (None, marker_type):
         raise ValidationError("Il tipo di marcatori CPI postnatale non corrisponde alle frequenze.")
-    warnings = require_population_frequencies(population, marker_type)
+    frequencies = FrequencyAlleles(population, marker_type)
+    warnings = frequencies.warnings
     selected = request["samples"]
     if not isinstance(selected, list) or not selected:
         raise ValidationError("Nessuna tabella di input CPI postnatale.")
-    samples, source_names = {}, {}
+    samples = {}
+    identities = FileIdentities()
+    count_contigs = {}
     for item in selected:
         if not isinstance(item, dict) or set(item) != {"path", "name"}:
             raise ValidationError("Descrizione campione CPI postnatale non valida.")
@@ -100,21 +104,22 @@ def prepare_cpin(request: object) -> list[str]:
         if not isinstance(name, str) or name not in required_names or name in samples:
             raise ValidationError("Nome di campione CPI postnatale inatteso o duplicato.")
         source = require_file(_absolute_path(item["path"], "Tabella di conteggi"), "Tabella di conteggi")
-        if any(source.samefile(previous) for previous in source_names):
-            raise ValidationError("La stessa tabella non può identificare due campioni CPI postnatale distinti.")
-        source_names[source] = name
-        warnings.extend(require_count_input(source, marker_type, cpi=True))
+        identities.claim_sample(source, name, "CPI postnatale")
+        issues, count_contigs[name] = inspect_count_input(source, marker_type, cpi=True, frequencies=frequencies)
+        warnings.extend(issues)
         if any(warning.get("code") == "input.total_count_mismatch" for warning in warnings):
             raise ValidationError("CPI postnatale richiede total_count uguale a N_REF + N_ALT + N_Other.")
         samples[name] = source
     if set(samples) != set(required_names):
         raise ValidationError("Mancano campioni richiesti dalle terne CPI postnatale.")
+    staging = CpiStaging(count_contigs, frequencies)
     validate_request_presentation(request)
     panel = None
     records = None
     if request.get("markers") is not None:
         panel = require_file(_absolute_path(request["markers"], "Pannello CPI postnatale"), "Pannello CPI postnatale")
-        records = read_position_panel(panel, marker_type)
+        records = read_position_panel(panel, marker_type, contigs=staging.contigs, warnings=warnings)
+        frequencies.check_panel(panel, records)
         if any(not record.reference or not record.alternative for record in records):
             raise ValidationError("Il pannello CPI postnatale richiede anche gli alleli REF e ALT.")
     work = _absolute_path(request["work_dir"], "Cartella di lavoro")
@@ -131,15 +136,14 @@ def prepare_cpin(request: object) -> list[str]:
         raise ValidationError("La cartella risultati CPI postnatale deve essere vuota.")
     staged = work / "inputs"
     native_panel = work / "markers.tsv"
-    for target in (staged, native_panel, work / "input-validation.json"):
+    native_population = work / "population.tsv"
+    for target in (staged, native_panel, native_population, work / "input-validation.json"):
         if target.exists() or target.is_symlink():
             raise ValidationError(f"Preparazione già presente: {target}")
     work.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
     staged.mkdir()
-    for name in required_names:
-        shutil.copy2(samples[name], staged / name)
-    normalized = []
+    population, normalized = staging.prepare(samples, staged, population, native_population)
     if panel:
         write_position_panel(records, native_panel, marker_type)
         normalized.append((panel, native_panel))

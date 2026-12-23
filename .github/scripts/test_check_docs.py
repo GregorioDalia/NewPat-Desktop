@@ -68,6 +68,15 @@ class DocumentationLinksTests(unittest.TestCase):
         (self.root / "scientific/vendor/tool/LICENSE").unlink()
         self.assertIn("missing file", check_repository(self.root)[1][0])
 
+    def test_example_and_desktop_snp_instructions_are_checked(self):
+        self.write("examples/synthetic-trio/README.md", "[Timing](#removed)")
+        self.write("scientific/vendor/NEWPAT/SNPcall/README.md", "[Caller](SNPcall.R)")
+        count, errors = check_repository(self.root)
+        self.assertEqual(count, 2)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("missing heading anchor", errors[0])
+        self.assertIn("missing file", errors[1])
+
     def test_local_link_cannot_escape_repository(self):
         self.write("README.md", "[outside](../../external.md)")
         self.assertIn("outside repository", check_repository(self.root)[1][0])

@@ -23,7 +23,7 @@ from downstream import run_downstream
 from measurements import read_run_metrics, wave_metrics
 from synthetic import check_synthetic_calls, prepare_synthetic
 
-VERSION = "0.9.100"
+from kit_identity import manifest_path, read_identity
 
 
 def read(path):
@@ -40,11 +40,6 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def manifest_path(app):
-    name = "macos-manifest.json" if sys.platform == "darwin" else "installer-manifest.json"
-    return app / ".distribution" / name
-
-
 @dataclass
 class Installation:
     app: Path
@@ -53,19 +48,21 @@ class Installation:
     commit: str
     image: str
     docker: list
+    version: str
+
+
+def verify_installation(install):
+    manifest = read(manifest_path(install.app))
+    require(manifest.get("version") == install.version and manifest.get("source_commit") == install.commit,
+            "Installazione cambiata durante il collaudo.")
 
 
 def installation(app, session):
     from installed_suite import verify_run  # verify required acceptance helpers before expensive runs
     from installed_workflows import check_plan
 
-    manifest = read(manifest_path(app))
-    commit = manifest.get("source_commit", "")
-    require(manifest.get("version") == VERSION and re.fullmatch("[0-9a-f]{40}", commit),
-            "Il manifest deve identificare l’installazione NewPat " + VERSION)
-    stamp = Path(__file__).resolve().parents[1] / "source-commit.txt"
-    if stamp.is_file():
-        require(stamp.read_text(encoding="ascii").strip() == commit, "Il kit e la build installata hanno commit diversi.")
+    manifest = read_identity(Path(__file__).resolve().parents[1], app)
+    commit = manifest["source_commit"]
     if sys.platform == "win32":
         from newpat.experiments.transport import WslDockerTransport
         state = read(app / ".runtime/installer/state.json")
@@ -98,7 +95,7 @@ def installation(app, session):
     else:
         raise ValueError("Questa suite richiede Windows 11 x64 o macOS Apple Silicon.")
     require(re.fullmatch("sha256:[0-9a-f]{64}", image), "Identità immagine non valida.")
-    return Installation(app, cli, backend, commit, image, docker), verify_run, check_plan
+    return Installation(app, cli, backend, commit, image, docker, manifest["version"]), verify_run, check_plan
 
 
 def bam_indexes(bam):
@@ -151,7 +148,7 @@ def command(install, session, name, mode, samples, reference, dnp, snp, case):
 
 def check_client_identity(record, install):
     source = record["source"]
-    require(record["runtime"]["backend"] == install.backend and source["newpat_version"] == VERSION,
+    require(record["runtime"]["backend"] == install.backend and source["newpat_version"] == install.version,
             "Backend o versione inattesi.")
     release = source.get("release")
     if install.backend == "lima" and release is None:
@@ -295,7 +292,7 @@ def summary(session, report):
     for run in report["runs"]:
         by_mode.setdefault((run["case"], run["mode"]), []).append(run)
     columns = (
-        "case", "mode", "runs", "scientific_outputs_verified", "telemetry_status", "single_run_wall_seconds",
+        "case", "mode", "runs", "scientific_outputs_verified", "telemetry_status", "phase_timing_status", "single_run_wall_seconds",
         "batch_wall_seconds", "speedup_vs_serial", "throughput_vs_isolated_auto",
         "peak_overlapping_engines", "engine_overlap_seconds", "peak_cpu_active_interval_experiments",
         "cpu_active_interval_overlap_seconds", "dnp_pileup_seconds", "dnp_index_seconds", "dnp_r_seconds",
@@ -307,7 +304,7 @@ def summary(session, report):
         case, mode = wave["case"], wave["mode"]
         runs = by_mode[case, mode]
         row = dict(case=case, mode=mode, runs=len(runs), scientific_outputs_verified=wave["verified"],
-                   telemetry_status=wave["telemetry_status"])
+                   telemetry_status=wave["telemetry_status"], phase_timing_status=wave["phase_timing_status"])
         for key in ("peak_overlapping_engines", "engine_overlap_seconds",
                     "peak_cpu_active_interval_experiments", "cpu_active_interval_overlap_seconds"):
             row[key] = wave.get(key)
@@ -362,7 +359,7 @@ def run(args, session, report):
     start = time.perf_counter()
     install, verify_run, check_plan = installation(app, session)
     durations["runtime"] = round(time.perf_counter() - start, 3)
-    report.update(commit=install.commit, runtime_image=install.image, backend=install.backend)
+    report.update(version=install.version, commit=install.commit, runtime_image=install.image, backend=install.backend)
     data = session / "data"
     data.mkdir()
     print("Preparazione del riferimento, dei pannelli e dei due BAM artificiali…", flush=True)
@@ -434,6 +431,8 @@ def run(args, session, report):
                         (m.get("memory_kernel_peak_mib") is None and m.get("memory_sampled_mib") is None) for m in metrics)):
                 health = "partial"
             wave["telemetry_status"] = health
+            timings = {m["phase_timing_status"] for m in metrics}
+            wave["phase_timing_status"] = next(iter(timings)) if len(timings) == 1 else "partial"
             wave["verified"] = all(row["parity"] == "MATCH" for row in wave_rows) and not errors
             report["waves"].append(wave)
             save(session, report)
@@ -447,9 +446,10 @@ def run(args, session, report):
         report["inputs_unchanged"] = snapshot(files) == before
         durations["input_hashes_after"] = round(time.perf_counter() - start, 3)
     require(report["inputs_unchanged"], "Gli input sono cambiati durante il collaudo.")
-    require(read(manifest_path(app))["source_commit"] == install.commit, "Installazione cambiata durante il collaudo.")
+    verify_installation(install)
     require(all(row["parity"] == "MATCH" for row in report["runs"]), "Riferimento seriale incompleto.")
-    return "PASS" if all(w["telemetry_status"] == "complete" for w in report["waves"]) else "TELEMETRIA_INCOMPLETA"
+    complete = all(w["telemetry_status"] == w["phase_timing_status"] == "complete" for w in report["waves"])
+    return "PASS" if complete else "TELEMETRIA_INCOMPLETA"
 
 
 def main(argv=None):
@@ -461,7 +461,7 @@ def main(argv=None):
     session = args.output.expanduser().resolve() / (
         "NewPat-ID16-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
     session.mkdir(parents=True)
-    report = dict(schema_version=2, version=VERSION, platform=sys.platform, os_release=platform.release(),
+    report = dict(schema_version=2, version=None, platform=sys.platform, os_release=platform.release(),
                   macos=platform.mac_ver()[0] or None, architecture=platform.machine(), profile="compact-id16",
                   started_utc=datetime.now(timezone.utc).isoformat(),
                   status="IN_CORSO", runs=[], waves=[])

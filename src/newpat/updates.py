@@ -5,6 +5,7 @@ downloads. These checks do not claim that an executable has a code-signing certi
 """
 from __future__ import annotations
 
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 import hashlib
 from http.client import HTTPException
@@ -16,8 +17,9 @@ import re
 import stat
 import sys
 import tempfile
+import threading
 import time
-from typing import Callable
+from typing import Callable, Iterator
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -48,6 +50,10 @@ class UpdateError(NewPatError):
     def __init__(self, message: str, *, status: str = "invalid_metadata"):
         super().__init__(message)
         self.status = status
+
+
+class _MetadataTooLarge(UpdateError):
+    """Only a release list can be retried in smaller pages."""
 
 
 def version_key(version: str) -> tuple[int, int, int, int, int]:
@@ -198,11 +204,88 @@ def _validate_offer(offer: UpdateOffer) -> None:
     _validated_asset(vars(offer.asset), offer.version, offer.release_tag)
 
 
+class DownloadTransfer:
+    """Own the temporary file independently of a possibly blocked HTTP reader."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._closed = False
+        self._partial = None
+
+    def close(self):
+        # A daemon HTTP handler may not return before the native process exits.
+        # Release the file synchronously without waiting for another network read.
+        with self._lock:
+            self._closed = True
+            self._discard()
+
+    def _discard(self):
+        stream, self._partial = self._partial, None
+        if stream is not None:
+            with suppress(OSError):
+                stream.close()
+            with suppress(OSError):
+                Path(stream.name).unlink(missing_ok=True)
+
+    def _check_open(self):
+        if self._closed:
+            raise UpdateError("Download interrotto alla chiusura dell’applicazione.", status="offline")
+
+    def _write(self, chunk):
+        with self._lock:
+            self._check_open()
+            self._partial.write(chunk)
+
+    @contextmanager
+    def stage(self, destination: Path):
+        with self._lock:
+            self._check_open()
+            _required(self._partial is None, "Download già in corso.")
+            stream = tempfile.NamedTemporaryFile(
+                mode="wb", prefix=destination.name + ".newpat-", suffix=".part",
+                dir=destination.parent, delete=False)
+            self._partial = stream
+        try:
+            yield self._write
+            with self._lock:
+                self._check_open()
+                stream.flush()
+                os.fsync(stream.fileno())
+                stream.close()
+                _safe_directory(destination.parent)
+                _regular_or_missing(destination)
+                os.replace(stream.name, destination)
+                self._partial = None
+        finally:
+            with self._lock:
+                if self._partial is stream:
+                    self._discard()
+
+
+def download_in_session(client, offer: UpdateOffer, directory: Path, **options) -> Path:
+    """Only call under the exclusive update_session shared by GUI and CLI."""
+    # The lock rules out another NewPat transfer. Recover only our package's
+    # marked temporary files after a hard process exit, never arbitrary .part files.
+    if directory.is_dir() and offer.asset.name == _installer_name(offer.version, offer.asset.platform):
+        folder = _safe_directory(directory)
+        pattern = re.compile(re.escape(offer.asset.name) + r"\.newpat-[a-z0-9_]{8}\.part")
+        for candidate in folder.iterdir():
+            if pattern.fullmatch(candidate.name):
+                with suppress(OSError):
+                    info = candidate.lstat()
+                    if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                            and (not hasattr(os, "getuid") or info.st_uid == os.getuid())):
+                        candidate.unlink()
+    return client.download(offer, directory, **options)
+
+
 class UpdateClient:
     """Public GitHub reads only; no account, telemetry or scientific inputs are sent."""
 
     def __init__(self, *, opener=None, timeout: float = 5.0, check_budget: float = 15.0,
-                 max_pages: int = 3, max_manifests: int = 10, clock: Callable[[], float] = time.monotonic):
+                 max_pages: int | None = None, max_manifests: int = 10, clock: Callable[[], float] = time.monotonic,
+                 transfer: DownloadTransfer | None = None):
+        self._transfer = transfer or DownloadTransfer()
         self._open = opener or build_opener(_SafeRedirectHandler()).open
         self.timeout, self.check_budget = timeout, check_budget
         self.max_pages, self.max_manifests, self.clock = max_pages, max_manifests, clock
@@ -251,9 +334,9 @@ class UpdateClient:
                         break
                     chunks.append(chunk)
                     size += len(chunk)
-                    _required(size <= limit, "Metadati di aggiornamento troppo grandi.")
+                    if size > limit:
+                        raise _MetadataTooLarge("Metadati di aggiornamento troppo grandi.")
                 content = b"".join(chunks)
-            _required(len(content) <= limit, "Metadati di aggiornamento troppo grandi.")
             if self.clock() > deadline:
                 raise UpdateError("Controllo aggiornamenti incompleto: tempo disponibile esaurito.", status="incomplete")
             return json.loads(content.decode("utf-8"), object_pairs_hook=_unique_object)
@@ -272,16 +355,58 @@ class UpdateClient:
                   "Identità della repository GitHub ufficiale non verificata.")
         return info["full_name"]
 
-    def _releases(self, api: str, deadline: float) -> list[dict]:
-        releases = []
-        for page in range(1, self.max_pages + 1):
-            batch = self._json(f"{api}/releases?per_page=100&page={page}", deadline=deadline)
-            _required(isinstance(batch, list) and len(batch) <= 100 and all(isinstance(item, dict) for item in batch),
+    def _releases(self, api: str, deadline: float) -> Iterator[dict]:
+        # GitHub orders by publication history, not by numeric version. Exhaust
+        # the catalogue under the original time budget before offering anything.
+        requests = 0
+
+        def read_page(size: int, number: int) -> list[dict]:
+            nonlocal requests
+            if self.max_pages is not None and requests >= self.max_pages:
+                raise UpdateError("Controllo aggiornamenti incompleto: elenco delle release troppo esteso.",
+                                  status="incomplete")
+            requests += 1
+            items = self._json(f"{api}/releases?per_page={size}&page={number}", deadline=deadline)
+            _required(isinstance(items, list) and len(items) <= size and all(isinstance(item, dict) for item in items),
                       "Elenco delle release non valido.")
-            releases.extend(batch)
-            if len(batch) < 100:
-                return releases
-        raise UpdateError("Controllo aggiornamenti incompleto: elenco delle release troppo esteso.", status="incomplete")
+            return items
+
+        changed = "Controllo aggiornamenti incompleto: elenco delle release cambiato."
+        offset = 0
+        per_page = 100
+        previous_id = None
+        seen_ids: set[int] = set()
+        while True:
+            try:
+                batch = read_page(per_page, offset // per_page + 1)
+            except _MetadataTooLarge:
+                # Asset-heavy releases can exceed the JSON bound. Use divisors
+                # so the first unread item is still at the same absolute offset.
+                if per_page == 1:
+                    raise
+                per_page = {100: 50, 50: 25, 25: 5, 5: 1}[per_page]
+                continue
+            # Reordering can repeat an ID several pages later and silently skip
+            # a newer release. Never offer a candidate from a partial catalogue.
+            for item in batch:
+                release_id = item.get("id")
+                if type(release_id) is int:
+                    if release_id in seen_ids:
+                        raise UpdateError(changed, status="incomplete")
+                    seen_ids.add(release_id)
+            if offset:
+                # Deletion can move an unread release onto the preceding page
+                # without a duplicate. Recheck its last position after reading
+                # the next page, even if empty or resized after a large response.
+                boundary = read_page(1, offset)
+                current_id = boundary[0].get("id") if boundary else None
+                if type(previous_id) is not int or type(current_id) is not int or current_id != previous_id:
+                    raise UpdateError(changed, status="incomplete")
+            yield from batch
+            if len(batch) < per_page:
+                return
+            previous_id = batch[-1].get("id")
+            offset += per_page
 
     def _verify_source(self, api: str, tag: str, source: str, deadline: float) -> None:
         record = self._json(f"{api}/git/ref/tags/{tag}", deadline=deadline)
@@ -360,6 +485,7 @@ class UpdateClient:
             deadline = self.clock() + self.check_budget
             candidates = []
             had_managed_release = False
+            newer_published = False
             repository = self._repository(deadline)
             for release in self._releases(f"https://api.github.com/repos/{repository}", deadline):
                 if release.get("draft") is True or not release.get("published_at"):
@@ -373,21 +499,31 @@ class UpdateClient:
                 if channel == "stable" and release["prerelease"]:
                     continue
                 _required(release.get("html_url") == f"https://github.com/{repository}/releases/tag/{tag}", "Release appartenente a un altro progetto.")
+                # A published version may lack the feed for this installation.
+                # Its existence still rules out reporting this client as current.
+                key = version_key(tag[1:])
+                if key > current:
+                    newer_published = True
                 has_manifest = isinstance(release.get("assets"), list) and any(
                     isinstance(asset, dict) and asset.get("name") == feed for asset in release["assets"])
                 if not has_manifest:
                     continue
                 had_managed_release = True
-                if version_key(tag[1:]) > current:
-                    candidates.append((version_key(tag[1:]), tag[1:], release))
-            candidates.sort(key=lambda item: item[0], reverse=True)
+                if key > current:
+                    candidates.append((key, tag[1:], release))
+                    # Keep one extra entry to distinguish an exhausted search
+                    # from a manifest budget exceeded, even in a long catalogue.
+                    candidates.sort(key=lambda item: item[0], reverse=True)
+                    del candidates[self.max_manifests + 1:]
+            if self.clock() > deadline:
+                raise UpdateError("Controllo aggiornamenti incompleto: tempo disponibile esaurito.", status="incomplete")
             for index, (_, version, release) in enumerate(candidates):
                 if index >= self.max_manifests:
                     raise UpdateError("Controllo aggiornamenti incompleto: troppe release da verificare.", status="incomplete")
                 offer = self._manifest(release, version, platform, repository, deadline)
                 if offer:
                     return UpdateCheck("available", f"{PRODUCT_NAME} {offer.version} disponibile nel canale {offer.channel}.", offer)
-            if had_managed_release and not candidates:
+            if had_managed_release and not newer_published:
                 return UpdateCheck("up_to_date", "Non risultano versioni piu' recenti nel canale selezionato.")
             return UpdateCheck("no_eligible_release", "Nessuna release con aggiornamento compatibile per questo sistema nel canale selezionato.")
         except UpdateError as exc:
@@ -404,47 +540,32 @@ class UpdateClient:
             if progress:
                 progress(offer.asset.size, offer.asset.size)
             return destination
-        part: Path | None = None
         try:
-            with self._request(offer.asset.url) as response:
+            with self._transfer.stage(destination) as write, self._request(offer.asset.url) as response:
                 content_length = response.headers.get("Content-Length")
                 if content_length is not None:
                     _required(isinstance(content_length, str) and len(content_length) <= 20
                               and bool(re.fullmatch(r"[0-9]+", content_length)) and int(content_length) == offer.asset.size,
                               "Dimensione del download diversa dal manifest.")
-                with tempfile.NamedTemporaryFile(mode="wb", prefix=offer.asset.name + ".", suffix=".part",
-                                                 dir=destination_dir, delete=False) as stream:
-                    part = Path(stream.name)
-                    digest = hashlib.sha256()
-                    count = 0
+                digest = hashlib.sha256()
+                count = 0
+                if progress:
+                    progress(0, offer.asset.size)
+                while chunk := response.read(1024 * 1024):
+                    count += len(chunk)
+                    _required(count <= offer.asset.size, "Il download supera la dimensione dichiarata.")
+                    write(chunk)
+                    digest.update(chunk)
                     if progress:
-                        progress(0, offer.asset.size)
-                    while chunk := response.read(1024 * 1024):
-                        count += len(chunk)
-                        _required(count <= offer.asset.size, "Il download supera la dimensione dichiarata.")
-                        stream.write(chunk)
-                        digest.update(chunk)
-                        if progress:
-                            progress(count, offer.asset.size)
-                    _required(count == offer.asset.size, "Download incompleto: dimensione non corrispondente.")
-                    _required(digest.hexdigest() == offer.asset.sha256, "Checksum del download non corrispondente. Il file non verra' utilizzato.")
-                    stream.flush()
-                    os.fsync(stream.fileno())
-            _safe_directory(destination_dir)
-            _regular_or_missing(destination)
-            os.replace(part, destination)
-            part = None
+                        progress(count, offer.asset.size)
+                _required(count == offer.asset.size, "Download incompleto: dimensione non corrispondente.")
+                _required(digest.hexdigest() == offer.asset.sha256,
+                          "Checksum del download non corrispondente. Il file non verra' utilizzato.")
             return destination
         except UpdateError:
             raise
         except (OSError, URLError, TimeoutError, HTTPException) as exc:
             raise UpdateError("Download interrotto o file non scrivibile. Nessun aggiornamento e' stato avviato.", status="offline") from exc
-        finally:
-            if part is not None:
-                try:
-                    part.unlink(missing_ok=True)
-                except OSError:
-                    pass
 
 
 def _is_link(path: Path) -> bool:
@@ -477,7 +598,8 @@ def _file_matches(path: Path, asset: UpdateAsset) -> bool:
         with os.fdopen(descriptor, "rb") as stream:
             info = os.fstat(stream.fileno())
             _required(stat.S_ISREG(info.st_mode), "Il pacchetto salvato non e' un file regolare.")
-            if info.st_size != asset.size:
+            # The Linux installer requires a single link, even when the bytes match.
+            if info.st_size != asset.size or (asset.platform == "linux-x86_64" and info.st_nlink != 1):
                 return False
             return hashlib.file_digest(stream, "sha256").hexdigest() == asset.sha256
     except OSError as exc:

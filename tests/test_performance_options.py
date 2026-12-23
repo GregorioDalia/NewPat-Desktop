@@ -47,8 +47,13 @@ class DiagnosticCliTests(unittest.TestCase):
             "panel": Path("panel.tsv"), "run_name": None,
         })
 
+    def test_self_test_forwards_diagnostics_to_numerical_checks(self):
+        with patch("newpat.cli.run_self_tests") as checks:
+            self.assertEqual(main(["--performance-diagnostics", "self-test"]), 0)
+        self.assertEqual(checks.call_args.kwargs["execution"], {"performance_diagnostics": True})
+
     def test_non_analysis_commands_cannot_silently_ignore_diagnostics(self):
-        for command in (["doctor"], ["self-test"], ["resources", "inspect"],
+        for command in (["doctor"], ["resources", "inspect"],
                         ["parameters", "dnp-call"], ["build-runtime"], ["runs", "inspect"]):
             with self.subTest(command=command), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
                 main(["--performance-diagnostics", *command])

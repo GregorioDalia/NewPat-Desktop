@@ -108,6 +108,33 @@ class RevisedRAcceptanceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             acceptance.validate(record, "0.8.9", COMMIT, 123, self.installer_set)
 
+    def test_independent_bam_references_bind_samples_pileups_and_joint_genotypes(self):
+        names = ("Boundary", "Boundary2")
+        references = {n: ("a" if n == "Boundary" else "b") * 64 for n in names}
+        pileup = {"comparison": "exact-sample-columns", "samples":
+                  {n + ".pileup": {"sha256": references[n], "rows": 2} for n in names}}
+        table_names = ["summary/output_AllGenotypes.txt", *(f"individual_outputs/full_output_{n}.txt" for n in names)]
+        case = {"case": "dnp-multi-blocks-2", "individual_reference_sha256": references,
+                "pileup": pileup, "table_sha256": dict.fromkeys(table_names, "e" * 64),
+                "execution_variants": {"candidate": {"individual_reference_sha256": references.copy(),
+                                                     "pileup": copy.deepcopy(pileup)}}}
+        acceptance.verify_individual_dnp_references(case, "1.0.0")
+        for bad in ("missing-oracle", "variant-disagrees", "missing-matrix", "pileup-differs", "missing-sample"):
+            other = copy.deepcopy(case)
+            if bad == "missing-oracle":
+                del other["individual_reference_sha256"]
+                acceptance.verify_individual_dnp_references(other, "0.9.100")
+            elif bad == "variant-disagrees":
+                other["execution_variants"]["candidate"]["individual_reference_sha256"]["Boundary"] = "c" * 64
+            elif bad == "missing-matrix":
+                del other["table_sha256"]["summary/output_AllGenotypes.txt"]
+            elif bad == "pileup-differs":
+                other["execution_variants"]["candidate"]["pileup"]["samples"]["Boundary.pileup"]["sha256"] = "f" * 64
+            else:
+                del other["individual_reference_sha256"]["Boundary2"]
+            with self.subTest(case=bad), self.assertRaises(ValueError):
+                acceptance.verify_individual_dnp_references(other, "1.0.0")
+
     def test_exact_sources_build_and_scientific_evidence_pass_without_domain_claim(self):
         acceptance.validate(self.record, "0.8.9", COMMIT, 123, self.installer_set)
         baseline = acceptance.verify_baseline(self.record, self.read_source)
