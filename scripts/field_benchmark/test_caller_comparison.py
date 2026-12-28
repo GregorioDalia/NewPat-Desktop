@@ -65,10 +65,16 @@ def installed_command(argv):
         write(root / "parallel/caller-admission/decision.json", {
             "reason": "admitted", "admission_seconds": .2,
             "alignment_indexes": {"a": {"source": str(samples[0][1])}},
+            "snp_probes": {"1": {"index_started_seconds": .01, "index_seconds": .15, "path": str(samples[0][1])},
+                           "2": {"index_started_seconds": .02, "index_seconds": .12},
+                           "unrelated": {"index_seconds": .1}},
             "site_samples": {"dnp-call": 256, "snp-call": 64},
             "snp_task_estimates_mib": {"snp_a": 910, "snp_b": 812}})
     elif requested and marker == b"fallback":
-        write(root / "parallel/caller-admission/decision.json", {"reason": "snp-estimate-exceeds-share"})
+        write(root / "parallel/caller-admission/decision.json", {
+            "reason": "snp-estimate-exceeds-share",
+            "snp_probes": {"1": {"index_started_seconds": True, "index_seconds": .1},
+                           "2": {"index_started_seconds": -1, "index_seconds": "invalid"}}})
     write(root / "plan.json", plan)
     state["plan_sha256"] = bench.digest(root / "plan.json")
     write(root / "workflow-state.json", state)
@@ -179,7 +185,15 @@ def test_installed_comparison_validates_real_command_records_and_output_bytes(
         assert trial["phases"]["0"]["r_task_records_complete"] == (marker != b"incomplete-workers")
         assert trial["worker_overlap_seconds"] == (None if marker == b"incomplete-workers" else int(admitted))
         assert trial["cgroup_peak_mib"] == (1750 if admitted or marker == b"partial-workers" else None)
+        timings = trial["admission_index_timings"]
+        if trial["decision"] == "ordinary" or trial["budget"]["worker_ceiling"] == 1:
+            assert timings == {}
+        elif trial["decision"] == "fallback":
+            assert timings == {"1": {"index_started_seconds": None, "index_seconds": .1},
+                               "2": {"index_started_seconds": None, "index_seconds": None}}
         if admitted:
+            assert timings == {"1": {"index_started_seconds": .01, "index_seconds": .15},
+                               "2": {"index_started_seconds": .02, "index_seconds": .12}}
             assert trial["workload"]["largest_snp_task_mib"] == 910
             assert trial["workload"]["site_samples"]["dnp-call"] == 256
             assert trial["admission_seconds"] == .2

@@ -166,6 +166,7 @@ def observe(run, experimental):
             "decision": evidence["decision"], "allocations": evidence["allocations"], "phases": evidence["phases"],
             "reason": admission.get("reason"),
             "admission_seconds": admission.get("admission_seconds"),
+            "admission_index_timings": evidence["admission_index_timings"],
             "cgroup_peak_mib": evidence["cgroup_peak_mib"]}
 
 

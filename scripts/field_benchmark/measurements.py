@@ -529,11 +529,22 @@ def caller_schedule_evidence(run, state, fixed, overlap, *, experimental):
                 "worker_overlap_seconds": worker_overlap if complete or worker_overlap else None,
                 "worker_records_complete": complete and worker_overlap is not None,
                 "cgroup_peak_mib": peak / 2**20 if type(peak) is int and 0 < peak < 2**63 else None}
+    # Admission can build an index before either caller starts, including on fallback.
+    # Keep one interval per SNP step. Concurrent probes must not be added together.
+    evidence["admission_index_timings"] = {}
     record = run / "parallel/caller-admission/decision.json"
     if record.is_file():
         admission = json.loads(record.read_bytes())
         if not experimental or (admission["reason"] == "admitted") != bool(grants):
             raise ValueError("The admission decision disagrees with the experiment state")
+        probes = admission.get("snp_probes")
+        if isinstance(probes, dict):
+            for step in state["steps"]:
+                probe = probes.get(step["id"])
+                if step["workflow"] == "snp-call" and isinstance(probe, dict):
+                    evidence["admission_index_timings"][step["id"]] = {
+                        k: _num(probe.get(k)) for k in ("index_started_seconds", "index_seconds")
+                    }
         # Index records include machine-specific source paths. Keep them in the local run.
         evidence["admission"] = {key: admission[key] for key in (
             "interface", "reason", "admission_seconds", "site_samples", "minimum_capacity_mib",

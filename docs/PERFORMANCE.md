@@ -314,6 +314,8 @@ The ordinary field kit records `alignment_index_seconds` per caller step in `rep
 
 In `confronto.csv`, `dnp_alignment_index_seconds` is part of `dnp_pileup_seconds`. The separate `dnp_index_seconds` measures R indexing of the pileup. The `snp_max_alignment_index_seconds` column gives the largest individual SNP step value when every sample has a timer. The preliminary SNP estimates can include index work before those steps. Inspect `snp_sample_estimates[].index_seconds` separately. Use the job wall clock for totals. Adding nested or concurrent times would double-count work.
 
+In the paired kit, experimental admission can prepare indexes before either step starts, even if the plan falls back to ordinary scheduling. Both steps may then report reuse. Each trial’s `admission_index_timings` lists the recorded SNP probes by step ID. The start offset uses the probe module’s monotonic clock origin. The durations can overlap and are already included in `admission_seconds`. Missing values provide no timing evidence.
+
 Both columns stay empty for dual runs. A missing step timer on a BAM leaves the corresponding value unavailable and makes ordinary field phase telemetry incomplete. The paired comparison continues to assess matching outputs, budgets, overlap and admission independently.
 
 ## Interpreting measurements

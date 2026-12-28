@@ -64,6 +64,12 @@ quanti indici sono stati creati (generated), riutilizzati (reused) o
 ripristinati dalla cache (restored). Questi tempi sono già inclusi nella
 durata della prova.
 
+Il piano sperimentale può preparare gli indici prima di avviare entrambi
+i moduli, anche se alla fine sceglie di eseguirli uno alla volta. Se trovi
+solo riusi, controlla admission_index_timings. Per ogni stima SNP registrata
+trovi l’istante di inizio sul cronometro interno e la durata, quando
+disponibili. Le durate possono sovrapporsi e rientrano in admission_seconds.
+
 overlap_seconds misura quanto tempo i due caller sono rimasti aperti
 insieme. worker_overlap_seconds considera solo gli intervalli registrati
 per i processi samtools e le attività R. Se worker_records_complete è
