@@ -31,6 +31,8 @@ Starting with 0.9.10, acceptance also verifies the archived `native-r.json` agai
 
 ## Candidate observations
 
+For an Italian checklist organized by platform, see the [1.0.0 field test guide](COLLAUDO_1.0_IT.md).
+
 Start from the installer set and numeric run ID of one full review build from 1.0.0 onward. Use a separate form for each machine, scenario or scientific review. Keep working files outside the repository. The maintainer can assemble these forms from the testers' reports.
 
 | Desktop scenario | Installation to exercise |

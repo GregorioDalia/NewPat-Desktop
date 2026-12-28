@@ -32,6 +32,7 @@ docker/scientific-runtime/verify-packages.R
 docs/ARCHITECTURE.md
 docs/CI_CD.md
 docs/CODE_GUIDE.md
+docs/COLLAUDO_1.0_IT.md
 docs/DISTRIBUTION.md
 docs/GUI.md
 docs/INPUT_VALIDATION.md
