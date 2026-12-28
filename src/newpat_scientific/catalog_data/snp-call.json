@@ -852,7 +852,7 @@
               5,
               8
             ],
-            "sha256": "083b97d519fedddf29ee0f7d52d77aa67ac30665cd5750f7c0ec83acdb62fe07"
+            "sha256": "c9e6cb0e139c188cbdc7542ee36564a96b21d5689746382fdd0fe18b214a6db4"
           },
           {
             "path": "src/newpat_scientific/settings.py",

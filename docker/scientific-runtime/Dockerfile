@@ -11,7 +11,7 @@ ARG LIBDEFLATE_SHA256=fd87458fadf2cbac51d66762c81f41ed7c7a2bb42047f3c4e6cb74675b
 # test executables out of the scientific image and leave system codecs alone.
 FROM base AS deflate-build
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl \
+    && apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl zlib1g-dev \
     && curl -fsSL --retry 3 \
         "https://github.com/ebiggers/libdeflate/releases/download/v${LIBDEFLATE_VERSION}/libdeflate-${LIBDEFLATE_VERSION}.tar.gz" \
         -o /tmp/libdeflate.tar.gz \
