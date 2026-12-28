@@ -52,6 +52,8 @@ def installed_command(argv):
         metric = "dnp-pileup.json" if kind == "dnp" else "snp-acquisition.json"
         indexes = ({"samples": [{"alignment_index": {"action": "generated"}} for _ in samples]}
                    if kind == "dnp" else {"alignment_index": {"action": "reused"}})
+        if marker == b"restored-caller" and kind == "dnp":
+            indexes["samples"][0]["alignment_index"]["action"] = "restored"
         write(work / metric, {**indexes, "alignment_index_seconds": .2 if kind == "dnp" else .01,
                               "parallel": {"workers": 1, "observed_max_processes": 1},
                               "processes": [{"started_at_unix": start, "finished_at_unix": start + .75}]})
@@ -64,7 +66,8 @@ def installed_command(argv):
         state["caller_overlap"] = {"allocations": {kind: grant for kind in ("dnp-call", "snp-call")}}
         write(root / "parallel/caller-admission/decision.json", {
             "reason": "admitted", "admission_seconds": .2,
-            "alignment_indexes": {"a": {"source": str(samples[0][1])}},
+            "alignment_indexes": {"a": {"source": str(samples[0][1]),
+                                        "action": "restored" if marker == b"restored-probe" else "generated"}},
             "snp_probes": {"1": {"index_started_seconds": .01, "index_seconds": .15, "path": str(samples[0][1])},
                            "2": {"index_started_seconds": .02, "index_seconds": .12},
                            "unrelated": {"index_seconds": .1}},
@@ -108,6 +111,7 @@ import pytest
 
 @pytest.mark.parametrize(("marker", "status"), [
     (b"example", "PASS"), (b"different-budget", "BUDGET_DIFFERENTI"), (b"wrong-merged", "FAIL"),
+    (b"restored-caller", "FAIL"), (b"restored-probe", "FAIL"),
     (b"fallback", "CONFRONTO_INCOMPLETO"), (b"waited", "CONFRONTO_INCOMPLETO"),
     (b"shared", "CONFRONTO_INCOMPLETO"), (b"missing-queue", "CONFRONTO_INCOMPLETO"),
     (b"incomplete-workers", "PASS"), (b"partial-workers", "PASS"),
@@ -140,9 +144,11 @@ def test_installed_comparison_validates_real_command_records_and_output_bytes(
     assert report["status"] == status
     assert console.splitlines()[-1] == f"{status} · {session / 'report.json'}"
     if status == "FAIL":
-        assert "comparison" not in report and len(report["trials"]) == 2
+        restored = marker.startswith(b"restored-")
+        assert "comparison" not in report and len(report["trials"]) == (1 if restored else 2)
         assert "measurement_coverage" not in report and "misure complete" not in console
-        assert "tabelle scientifiche" in (session / "errore-locale.log").read_text(encoding="utf-8")
+        reason = "index from another experiment" if restored else "tabelle scientifiche"
+        assert reason in (session / "errore-locale.log").read_text(encoding="utf-8")
         return
     assert len(report["signatures"]["tables"]) == 8
     assert report["inputs_unchanged"] is True

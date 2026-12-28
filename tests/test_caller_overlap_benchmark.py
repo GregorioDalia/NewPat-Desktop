@@ -169,24 +169,47 @@ def test_shared_index_oracle_accepts_both_creation_orders_and_rejects_duplicate_
         benchmark.check_shared_indexes(records, tmp_path)
 
 
-def test_shared_index_oracle_requires_a_single_verified_restore_per_input(tmp_path):
+@pytest.mark.parametrize("stage", ["dnp", "snp_a", "admission/snp_a"])
+@pytest.mark.parametrize("extra", [{}, {"cache": "hit"}, {"cache": "miss"}])
+def test_shared_index_oracle_rejects_restores_at_every_stage(tmp_path, stage, extra):
     a = tmp_path / "sample_0001.bam"
     b = tmp_path / "sample_0002.bam"
-    hit = {"action": "restored", "cache": "hit"}
+    steps = ["dnp", "snp_a"]
+    if stage.startswith("admission/"):
+        steps.insert(0, stage)
     records = {
-        a: [("admission/snp_a", dict(hit, path="a.bai")), ("dnp", dict(action="reused", path="a.bai")),
-            ("snp_a", dict(action="reused", path="a.bai"))],
-        b: [("dnp", dict(hit, path="b.bai")), ("snp_b", dict(action="reused", path="b.bai"))],
+        a: [(step, dict(action="reused", path="a.bai")) for step in steps],
+        b: [("dnp", dict(action="generated", path="b.bai")), ("snp_b", dict(action="reused", path="b.bai"))],
     }
-    benchmark.check_shared_indexes(records, tmp_path)
-    for replacement in [{"action": "restored"}, {"action": "restored", "cache": "miss"}]:
-        invalid = [("dnp", dict(replacement, path="b.bai")), records[b][1]]
-        with pytest.raises(ValueError, match="expected one shared index"):
-            benchmark.check_shared_indexes({**records, b: invalid}, tmp_path)
-    for duplicate in [hit, {"action": "generated"}]:
-        invalid = [records[a][0], ("dnp", dict(duplicate, path="a.bai")), records[a][2]]
-        with pytest.raises(ValueError, match="expected one shared index"):
-            benchmark.check_shared_indexes({**records, a: invalid}, tmp_path)
+    records[a][steps.index(stage)][1].update(action="restored", **extra)
+    with pytest.raises(ValueError, match="expected one shared index"):
+        benchmark.check_shared_indexes(records, tmp_path)
+
+
+def test_separate_plans_require_two_private_builds_per_input(tmp_path):
+    records = {
+        tmp_path / f"sample_{i:04d}.bam": [
+            ("dnp", dict(action="generated", path=f"dnp/{sample}.bai")),
+            (f"snp_{sample}", dict(action="generated", path=f"snp/{sample}.bai")),
+        ] for i, sample in enumerate(benchmark.IDS, 1)
+    }
+    benchmark.check_shared_indexes(records, tmp_path, single_plan=False)
+    snp = records[tmp_path / "sample_0001.bam"][1][1]
+    for action in ("restored", "reused"):
+        snp["action"] = action
+        with pytest.raises(ValueError, match="independent DNP and SNP"):
+            benchmark.check_shared_indexes(records, tmp_path, single_plan=False)
+    snp["action"] = "reused"
+    benchmark.check_shared_indexes(records, tmp_path, single_plan=False, probe_actions={"snp_a": "generated"})
+    for wrong_probe in [{"snp_b": "generated"}, {"snp_a": "restored"}, {"snp_a": "reused"}]:
+        with pytest.raises(ValueError, match="independent DNP and SNP"):
+            benchmark.check_shared_indexes(records, tmp_path, single_plan=False, probe_actions=wrong_probe)
+    snp["action"] = "generated"
+    with pytest.raises(ValueError, match="independent DNP and SNP"):
+        benchmark.check_shared_indexes(records, tmp_path, single_plan=False, probe_actions={"snp_a": "generated"})
+    snp.update(action="generated", path="dnp/a.bai")
+    with pytest.raises(ValueError, match="independent DNP and SNP"):
+        benchmark.check_shared_indexes(records, tmp_path, single_plan=False)
 
 
 def test_integrated_evidence_rejects_silent_serialization_and_oversubscription(tmp_path):

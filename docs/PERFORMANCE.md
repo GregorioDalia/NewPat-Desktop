@@ -310,7 +310,7 @@ The next decision about automatic overlap needs these comparisons on Windows/WSL
 
 ### Reading private alignment index times
 
-The ordinary field kit records `alignment_index_seconds` per caller step in `report.json`. The paired kit includes the same measure under each trial’s `phases`. It covers elapsed time preparing private alignment indexes, including waits. Check `alignment_index_actions` for counts of indexes generated, reused within the job or restored from a validated cache. Several DNP builds can overlap. One timer covers the batch.
+The ordinary field kit records `alignment_index_seconds` per caller step in `report.json`. The paired kit includes the same measure under each trial’s `phases`. It covers elapsed time preparing private alignment indexes, including waits. Check `alignment_index_actions` for counts of indexes generated and shared within the job. A historical `restored` action indicates an experimental cross-job transfer. Exclude such trials from independent-run comparisons. Several DNP builds can overlap. One timer covers the batch.
 
 In `confronto.csv`, `dnp_alignment_index_seconds` is part of `dnp_pileup_seconds`. The separate `dnp_index_seconds` measures R indexing of the pileup. The `snp_max_alignment_index_seconds` column gives the largest individual SNP step value when every sample has a timer. The preliminary SNP estimates can include index work before those steps. Inspect `snp_sample_estimates[].index_seconds` separately. Use the job wall clock for totals. Adding nested or concurrent times would double-count work.
 

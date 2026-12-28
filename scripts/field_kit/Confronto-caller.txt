@@ -60,9 +60,10 @@ Nel campo phases di ogni prova, alignment_index_seconds misura il tempo
 di preparazione degli indici privati, incluse le attese. Per DNP copre
 l’intero gruppo di campioni. Per SNP riguarda il singolo passaggio ed
 esclude il lavoro delle stime preliminari. alignment_index_actions indica
-quanti indici sono stati creati (generated), riutilizzati (reused) o
-ripristinati dalla cache (restored). Questi tempi sono già inclusi nella
-durata della prova.
+quanti indici sono stati creati (generated) o usati di nuovo in un altro
+passaggio dello stesso esperimento (reused). Questi tempi sono già inclusi
+nella durata della prova. Se in un vecchio report compare restored, escludi
+quella prova dal confronto tra esperimenti indipendenti.
 
 Il piano sperimentale può preparare gli indici prima di avviare entrambi
 i moduli, anche se alla fine sceglie di eseguirli uno alla volta. Se trovi

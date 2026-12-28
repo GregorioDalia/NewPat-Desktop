@@ -64,9 +64,6 @@ def shared_input_indexes(parent=None):
         os.environ[key] = directory
         try:
             yield
-            if os.getenv("NEWPAT_INDEX_CACHE_NONCE"):
-                from newpat_scientific.index_reuse import emit_tickets
-                emit_tickets(Path(directory))
         finally:
             if previous is None:
                 os.environ.pop(key, None)
@@ -122,11 +119,15 @@ def _cached_index(source, directory, suffix, build, cancelled, *, sidecars=()):
                     if cancelled and cancelled():
                         raise KeyboardInterrupt
                     time.sleep(0.05)
+        if cancelled and cancelled():
+            raise KeyboardInterrupt
         reused = cached.exists()
         if not reused:
             with tempfile.TemporaryDirectory(dir=directory) as temporary:
                 generated = Path(temporary) / ("generated" + suffix)
                 build(generated)
+                if cancelled and cancelled():
+                    raise KeyboardInterrupt
                 if not generated.is_file() or not generated.stat().st_size:
                     raise ValidationError(f"{source.name}: indice {suffix} assente o vuoto.")
                 if identity() != stamp:
@@ -195,46 +196,11 @@ def prepare_alignment_index(bam, lengths, run_command, *, samtools="samtools", c
         if extra_threads:
             options.extend(["-@", str(extra_threads)])
 
-    slot = key = helper = None
-    restored = False
-    if suffix == ".bai" and bam.suffix.lower() == ".bam" and os.getenv("NEWPAT_INDEX_CACHE_DIR"):
-        from newpat_scientific import index_reuse
-        slot = index_reuse.transfer_slot(bam)
-
     def build(destination):
-        nonlocal key, restored, helper
-        if slot is not None:
-            helper = index_reuse.cold_builder(slot, samtools)
-        if slot is not None and helper is None:
-            try:
-                key = index_reuse.fingerprint(bam, extra_threads, cancelled)
-            except (OSError, RuntimeError):
-                # The ordinary full-file build remains authoritative on read errors.
-                key = None
-            if key is not None:
-                restored = index_reuse.restore(slot, key, destination)
-            if restored:
-                if cancelled and cancelled():
-                    raise KeyboardInterrupt
-                return
-        if cancelled and cancelled():
-            raise KeyboardInterrupt
-        if run_command([helper or samtools, "index", *options, "-o", str(destination), str(bam)]):
+        if run_command([samtools, "index", *options, "-o", str(destination), str(bam)]):
             raise ValidationError(f"{bam.name}: impossibile creare l'indice {suffix}. "
                                   "Verificare integrità e ordinamento per coordinate.")
 
-        if helper is not None:
-            key = index_reuse.built_fingerprint(destination)
-
     path, reused = _cached_index(bam, Path(directory), suffix, build, cancelled)
-    record = {"format": suffix[1:].upper(), "action": "reused" if reused else "generated",
-              "source": str(bam), "path": str(path), "bytes": path.stat().st_size}
-    if helper is not None:
-        record.update(fingerprint="during-index" if key is not None else "unavailable", cache="not-stored")
-    if restored:
-        record.update(action="restored", cache="hit")
-    elif key is not None:
-        if cancelled and cancelled():
-            raise KeyboardInterrupt
-        record["cache"] = "miss" if index_reuse.publish(slot, key, path) else "not-stored"
-    return record
+    return {"format": suffix[1:].upper(), "action": "reused" if reused else "generated",
+            "source": str(bam), "path": str(path), "bytes": path.stat().st_size}

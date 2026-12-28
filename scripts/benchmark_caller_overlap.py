@@ -197,19 +197,28 @@ def schedule(folder, target, strategy, cpus, memory, source=ROOT):
     return time.perf_counter() - started, [target / job[0] for job in jobs]
 
 
-def check_shared_indexes(records, inputs):
-    """Verify one private build or authenticated restore per input, including admission."""
+def check_shared_indexes(records, inputs, *, single_plan=True, probe_actions=None):
+    """Require one fresh build per input and experiment, including admission work."""
     for i, sample in enumerate(IDS, 1):
         source = inputs / f"sample_{i:04d}.bam"
         indexes = records.get(source, [])
         snp = "snp_" + sample
         steps = sorted(step for step, _ in indexes)
-        actions = ["generated" if index["action"] == "restored" and index.get("cache") == "hit"
-                   else index["action"] for _, index in indexes]
-        if (steps not in (["dnp", snp], ["admission/" + snp, "dnp", snp])
-                or sorted(actions) != ["generated"] + ["reused"] * (len(steps) - 1)
-                or len({index["path"] for _, index in indexes}) != 1):
-            raise ValueError(f"{sample}: expected one shared index for DNP and SNP")
+        actions = sorted(index["action"] for _, index in indexes)
+        paths = {index["path"] for _, index in indexes}
+        if single_plan:
+            if (steps not in (["dnp", snp], ["admission/" + snp, "dnp", snp])
+                    or actions != ["generated"] + ["reused"] * (len(steps) - 1)
+                    or len(paths) != 1):
+                raise ValueError(f"{sample}: expected one shared index for DNP and SNP")
+            continue
+        # A separate SNP plan can index its own inputs in the coverage probe,
+        # before assigning samples to workers. Count that build only once.
+        probe = (probe_actions or {}).get(snp)
+        by_step = {step: index["action"] for step, index in indexes}
+        if (steps != ["dnp", snp] or len(paths) != 2 or by_step["dnp"] != "generated"
+                or (probe, by_step[snp]) not in ((None, "generated"), ("generated", "reused"))):
+            raise ValueError(f"{sample}: expected independent DNP and SNP index builds")
 
 
 def expected_sites(folder, kind):
@@ -300,12 +309,21 @@ def verify_outcomes(runs, folder, *, source_state_info=None):
     expected = {}
     hashes, events, index_actions = {}, {}, {}
     indexes_by_input = {}
+    probe_actions = {}
     acquisition_seconds = {}
     dnp_index_seconds = None
     for run in runs:
         state = json.loads((run / "workflow-state.json").read_bytes())
         if state["status"] != "succeeded":
             raise ValueError(f"{run}: execution did not succeed")
+        estimates = run / "parallel/snp/sample-estimates.json"
+        if len(runs) > 1 and not external_indexes and estimates.is_file():
+            for step, estimate in json.loads(estimates.read_bytes()).items():
+                if "index_action" in estimate:
+                    if step in probe_actions or estimate["index_action"] != "generated":
+                        raise ValueError(f"{step}: expected a fresh SNP probe index")
+                    probe_actions[step] = estimate["index_action"]
+                    index_actions["probe/" + step] = [estimate["index_action"]]
         decision = run / "parallel/caller-admission/decision.json"
         if decision.is_file():
             for step, index in json.loads(decision.read_bytes()).get("alignment_indexes", {}).items():
@@ -378,8 +396,9 @@ def verify_outcomes(runs, folder, *, source_state_info=None):
             hashes["genotypes/merged-snp"] = actual
     if set(events) != {"dnp", "snp_a", "snp_b"} or len(hashes) != 8:
         raise ValueError("Incomplete set of caller results")
-    if len(runs) == 1 and not external_indexes:
-        check_shared_indexes(indexes_by_input, folder / "inputs")
+    if not external_indexes:
+        check_shared_indexes(indexes_by_input, folder / "inputs", single_plan=len(runs) == 1,
+                             probe_actions=probe_actions)
     return hashes, {**_step_timing(events, single_plan=len(runs) == 1), "index_actions": index_actions,
                     "sample_loci_checked": sum(len(panel) for panel in expected.values()) * len(IDS),
                     "dnp_index_build_seconds": dnp_index_seconds,

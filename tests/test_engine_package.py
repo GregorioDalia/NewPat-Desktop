@@ -115,10 +115,12 @@ class EnginePackageTests(unittest.TestCase):
             "snp_panel_formats": ["chr-pos-ref-alt", "legacy-chr:pos-ref-alt", "headerless-Y-chr-pos-ref-alt",
                                   "headerless-chr-pos-ref-alt", "headerless-chr:pos-ref-alt"],
         })
+        self.assertNotIn("experimental_index_reuse", metadata)
         hashes = metadata["preparation"]["file_sha256"]
+        self.assertNotIn("lib/newpat_scientific/index_reuse.py", hashes)
         self.assertEqual(len(hashes), 1 + len(engine.PREPARATION_FILES) + len(engine.CATALOG_FILES))
         self.assertIn("lib/newpat_scientific/performance.py", hashes)
-        for name in ("caller_budget.py", "scratch.py", "index_reuse.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R", "parallel.py", "parallel.R"):
+        for name in ("caller_budget.py", "scratch.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R", "parallel.py", "parallel.R"):
             self.assertIn(f"lib/newpat_scientific/{name}", hashes)
         self.assertIn("engine/main.py", hashes)
         self.assertIn("lib/newpat_scientific/contamination.py", hashes)

@@ -41,7 +41,7 @@ The desktop, CLI and engine check sequence names, lengths, byte offsets and line
 
 The desktop checks the layout when it registers a reference or previews an unregistered FASTA. For a registered reference, each preview reads the complete FASTA and its indexes and compares their SHA-256 digests with those recorded in the catalog at validation. Older entries without a layout check still require that check. Before starting a reviewed analysis, the desktop compares the full digests again with those from the preview. The engine verifies the layout independently.
 
-The callers use private alignment indexes and ignore adjacent indexes when selecting reads. With [experimental desktop reuse](RESOURCES.md#experimental-bai-reuse-in-the-desktop), the engine checks the entire BAM using SHA-256 over ordered block digests and the file length. The SHA-256 digest of the transferred entry, including every BAI byte, must match the digest of the copy held in desktop memory. A missing or mismatched entry triggers a private rebuild. Reference, header and panel checks still apply.
+Each experiment builds its own private alignment indexes from the input files. The callers ignore adjacent indexes when selecting reads. A later step can share an index only within the same experiment and for the same input identity. Reference, header and panel checks still apply.
 
 For [IGV](GUI.md#inspect-alignments-in-igv), NewPat prepares a separate CRAI for a coordinate-sorted CRAM. Imported pileup validation checks file structure. It cannot reconstruct acquisition settings or validate the full encoded base grammar. An empty panel or frequency table is invalid. A header-only count table can represent a case with no sites in some analyses. Fetal sex requires rows for every region.
 

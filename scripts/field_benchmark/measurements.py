@@ -515,10 +515,13 @@ def caller_schedule_evidence(run, state, fixed, overlap, *, experimental):
         observed = acquisition.get("observed_max_processes")
         if max(acquisition["workers"], observed or 0) > limit["worker_ceiling"]:
             raise ValueError(f"{step['id']}: acquisition exceeds its assigned worker ceiling")
+        actions = _index_actions(record, kind == "dnp-call")
+        if "restored" in actions:
+            raise ValueError("Caller comparison cannot use an index from another experiment")
         phases[step["id"]] = {"r_workers_planned_max": planned, "r_tasks_observed_max": peak_tasks,
                               "r_task_records_complete": tasks_complete, "r_plan_reasons": reasons,
                               "alignment_index_seconds": _num(record.get("alignment_index_seconds")),
-                              "alignment_index_actions": _index_actions(record, kind == "dnp-call"),
+                              "alignment_index_actions": actions,
                               "acquisition_workers": acquisition["workers"], "acquisition_reason": acquisition.get("reason"),
                               "acquisition_observed_max": observed}
     decision = "ordinary" if not experimental else "admitted" if grants else "fallback"
@@ -537,6 +540,8 @@ def caller_schedule_evidence(run, state, fixed, overlap, *, experimental):
         admission = json.loads(record.read_bytes())
         if not experimental or (admission["reason"] == "admitted") != bool(grants):
             raise ValueError("The admission decision disagrees with the experiment state")
+        if any(index.get("action") == "restored" for index in admission.get("alignment_indexes", {}).values()):
+            raise ValueError("Caller admission cannot use an index from another experiment")
         probes = admission.get("snp_probes")
         if isinstance(probes, dict):
             for step in state["steps"]:

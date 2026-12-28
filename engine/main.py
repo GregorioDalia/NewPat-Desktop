@@ -31,7 +31,7 @@ SCRIPT_PATHS = {
 PREPARATION_FILES = (
     "__init__.py", "errors.py", "chromosomes.py", "locus_review.py", "panels.py", "files.py", "contamination.py", "snp.py", "dnp.py", "cpi.py",
     "catalog.py", "plan.py", "executor.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "performance.py",
-    "scratch.py", "index_reuse.py", "reference_index.py", "cpi_staging.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R",
+    "scratch.py", "reference_index.py", "cpi_staging.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R",
     "parallel.py", "parallel.R", "plots.R", "snp_summary.py", "snp_parallel.py", "caller_budget.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "settings_data.json",
 )
 CATALOG_FILES = tuple(f"catalog_data/{workflow}.json" for workflow in SCRIPT_PATHS)
@@ -138,7 +138,6 @@ def verify_bundle(bundle_root: Path) -> dict:
         "workflow_interfaces": WORKFLOW_INTERFACES.copy(),
         "manual_locus_review": "table-step-v1",
         "desktop_scheduling": "step-budget-v1",
-        "experimental_index_reuse": "session-bai-v1",
         "experimental_caller_overlap": "fixed-grant-caller-overlap-v1",
         "scientific_validation": {
             "interface": "scientific-validation-v1",
@@ -345,9 +344,13 @@ def main(argv: list[str] | None = None) -> int:
     arguments = build_parser().parse_args(argv)
     observer = None
     initial_oom_count = None
+    inherited_indexes = None
     try:
         description = verify_bundle(BUNDLE_ROOT)
         if arguments.command in {"execute", "execute-plan"}:
+            # Only children within a plan may inherit its private directory.
+            # Standalone requests validate the FASTA before opening their own scope.
+            inherited_indexes = os.environ.pop("NEWPAT_INPUT_INDEX_DIR", None)
             library = preparation_root(BUNDLE_ROOT).resolve()
             sys.path.insert(0, str(library))
             from newpat_scientific.performance import PerformanceSession, oom_kill_counter, report_oom_kills
@@ -468,7 +471,7 @@ def main(argv: list[str] | None = None) -> int:
 
                                 stop = Cancellation()
                                 try:
-                                    # During full-file verification there is no subprocess to forward signals to.
+                                    # Cancellation must also interrupt waits for the private index lock.
                                     with cancellation_handlers(stop):
                                         returncode, acquisition = prepared.plan_acquisition(
                                             run_snp_check, Path(request["work_dir"]),
@@ -523,6 +526,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"NewPat scientific engine: {exc}", file=sys.stderr)
         return 2
     finally:
+        if inherited_indexes is not None:
+            os.environ["NEWPAT_INPUT_INDEX_DIR"] = inherited_indexes
         if initial_oom_count is not None:
             report_oom_kills(oom_token, initial_oom_count)
         if observer is not None:

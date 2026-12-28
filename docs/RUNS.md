@@ -64,13 +64,11 @@ In DNPcall, `parallel.budget.index_thread_limit` gives the allocation for privat
 
 When SNPcall builds a BAI during acquisition, `work/snp-acquisition.json` reports `alignment_index.extra_threads`. For an early R allocation, `parallel.budget.index_thread_limit` gives the total allowance. When the index is built during a coverage check, look for `index_extra_threads` in `parallel/snp/sample-estimates.json` or in `snp_probes` in `parallel/caller-admission/decision.json`. These counts describe the requested decoders. Reused indexes have no new decoder request.
 
-### Session index records
+### Private index records
 
-With [experimental desktop reuse](RESOURCES.md#experimental-bai-reuse-in-the-desktop), an `alignment_index` action of `restored` indicates a verified BAI from an earlier experiment in this session. The action `generated` indicates a new build, and `reused` indicates a private index already available within the current experiment. For an index prepared during an SNP coverage check, look for `index_action` in the estimate.
+The `alignment_index` action `generated` records a fresh build. The action `reused` means an earlier step in **this experiment** already prepared the index. For an index built during an SNP coverage check, look for `index_action` in the estimate. A failed build stops the analysis.
 
-During a new BAI build, `fingerprint: during-index` records that the engine computed the full BAM fingerprint on the indexing pass. If this optional digest is unavailable, the private index remains usable in this experiment and `cache: not-stored` rules out a handoff. A failed index build still stops the analysis.
-
-NewPat transfers selected index entries through a temporary folder named `.newpat-index-transfer-*` in the run's top-level `work/` directory. Indexes can reveal coverage information. The results ZIP excludes this folder. NewPat removes it after completion, cancellation or a handled failure. A forced shutdown or a cleanup error can leave files behind. Once the run has stopped and NewPat is closed, remove any leftover transfer folder before copying the run.
+Older development experiments may show `restored` when an experimental build imported an index from another experiment. Keep these records separate when comparing timings. Older runs can also contain a leftover `.newpat-index-transfer-*` directory under `work/` after an interrupted transfer. Indexes can reveal coverage information. Once the run has stopped and NewPat is closed, remove any such leftover directory before copying the run.
 
 ### Fetal sex records
 

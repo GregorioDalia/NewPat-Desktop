@@ -538,18 +538,18 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              118,
-              136
+              113,
+              131
             ],
-            "sha256": "dd0ae2ba74f5954a3aa14b16f7cc3cb3e64d694b6d7c5de9fe6988bcf26a47fa"
+            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              290,
-              322
+              278,
+              308
             ],
-            "sha256": "dd0ae2ba74f5954a3aa14b16f7cc3cb3e64d694b6d7c5de9fe6988bcf26a47fa"
+            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
           },
           {
             "path": "scientific/vendor/NEWPAT/contamination/detect_contamination.R",
@@ -562,26 +562,26 @@
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              161,
-              173
+              159,
+              170
             ],
-            "sha256": "9a4143c20231c534efceceff1e0de7e791e6aaf0206a85540a2f68be14c3a26f"
+            "sha256": "d21b1583044ddbe925a19f02d72787037c6831d2f16bd4f04fb6c37ca39a1e05"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              226,
-              244
+              223,
+              241
             ],
-            "sha256": "9a4143c20231c534efceceff1e0de7e791e6aaf0206a85540a2f68be14c3a26f"
+            "sha256": "d21b1583044ddbe925a19f02d72787037c6831d2f16bd4f04fb6c37ca39a1e05"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
             "source_lines": [
-              440,
-              448
+              434,
+              442
             ],
-            "sha256": "9a4143c20231c534efceceff1e0de7e791e6aaf0206a85540a2f68be14c3a26f"
+            "sha256": "d21b1583044ddbe925a19f02d72787037c6831d2f16bd4f04fb6c37ca39a1e05"
           },
           {
             "path": "src/newpat/desktop/admission.py",
