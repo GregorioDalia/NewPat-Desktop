@@ -1,0 +1,57 @@
+NewPat per Windows 11 | Confrontare 0.9.100 e 1.0
+
+Prima di iniziare
+
+Conserva la 0.9.100 ufficiale e installa lo ZIP della 1.0 in una cartella
+separata. Completa il primo avvio di entrambe le versioni. Usa il kit
+NewPat-Field-Benchmark della stessa build della 1.0. Estrai l'intero kit.
+Chiudi gli altri esperimenti e collega il portatile all'alimentazione.
+Prepara BAM, FASTA indicizzato e pannelli coerenti con lo stesso assembly.
+Mantieni gli indici originali accanto al BAM se fanno parte della prova.
+
+Con un doppio clic
+
+Apri Confronta-Versioni-Windows.cmd. Se il kit chiede la posizione della
+candidata, seleziona il suo current.json o NewPat.exe. Nella finestra per
+la 0.9.100 scegli il file della versione ufficiale. Seleziona un BAM, il
+FASTA, il pannello DNP e il pannello SNP. Viene eseguito un piano con
+entrambi i moduli. Sono previsti dieci avvii del motore. La preparazione
+delle due installazioni e la verifica dei file richiedono tempo aggiuntivo.
+
+Prove mirate, da PowerShell nella cartella estratta
+
+Per misurare soltanto SNPcall, ad esempio con 4 CPU e 6144 MiB, adatta
+i percorsi e lancia il comando seguente su una sola riga.
+
+.\Avvia-Collaudo-Windows.cmd --baseline "D:\NewPat-stabile\current.json" --bam "D:\Dati\A.bam" --reference "D:\Dati\ref.fa" --snp-panel "D:\Dati\snp.tsv" --cpus 4 --memory-mb 6144
+
+Per DNPcall sostituisci --snp-panel con --dnp-panel e seleziona il file
+DNP. Per entrambi indica i due pannelli. Ripeti --bam per aggiungere
+campioni. Se usi il setup indica NewPat.exe in --baseline. I limiti
+facoltativi valgono per la prova e non riconfigurano WSL. Omettili per
+misurare il profilo automatico. --rounds accetta un numero pari da 2 in su.
+Il valore predefinito è 4.
+
+Come leggere il risultato
+
+Il primo accesso della 0.9.100 e il riscaldamento della 1.0 sono separati
+dalle quattro coppie, due per ciascun ordine. La cache del sistema operativo
+resta attiva. Ogni avvio usa una cartella nuova. La 1.0 genera i propri
+indici e può condividerli tra i moduli del medesimo piano.
+
+Il file report.json è nella nuova cartella NewPat-versioni sotto
+%LOCALAPPDATA%\NewPat-Desktop\collaudi oppure nella cartella --output.
+I tempi comprendono l'avvio del comando fino alla sua uscita. Le durate
+delle fasi sono già incluse. Non sommare tempi di fasi sovrapposte.
+
+PASS indica risultati e parametri coincidenti e misure confrontabili.
+Un delta positivo indica che la 1.0 ha richiesto più tempo. La mediana è
+calcolata sugli scarti delle singole coppie. BUDGET_DIFFERENTI indica
+risorse diverse o non verificabili. CONFRONTO_INCOMPLETO indica coda,
+concorrenza o assenza delle prove di ammissione. FAIL segnala che un
+controllo è fallito. In questi ultimi casi non si calcola una mediana.
+
+Conserva localmente gli input, i risultati e i log, che possono contenere
+percorsi personali. Per il confronto tecnico è sufficiente report.json,
+che contiene anche le impronte dei file. Il test non misura l'interfaccia
+grafica o il PDF e non attesta la correttezza scientifica su casi reali.

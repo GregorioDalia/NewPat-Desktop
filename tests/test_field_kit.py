@@ -46,7 +46,7 @@ class FieldKitTests(unittest.TestCase):
 import json, platform, sys
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd()))
-import avvia_kit, avvio, field_benchmark
+import avvia_kit, avvio, field_benchmark, version_comparison
 platform.machine = lambda: 'arm64'
 app = Path('application')
 for system in ('win32', 'darwin'):
@@ -63,6 +63,18 @@ for system in ('win32', 'darwin'):
         else:
             raise AssertionError('Mismatched installed package accepted')
     path.write_text(json.dumps(original))
+sys.platform = 'win32'
+selected = iter([Path('legacy/current.json'), Path('sample.bam'), Path('ref.fa'), Path('dnp.txt'), Path('snp.txt')])
+avvio.select_file = lambda *_: next(selected)
+version_comparison.baseline_app = lambda path: None
+def check_selected(opts, selected_app, output):
+    assert opts.baseline == Path('legacy/current.json') and selected_app == app.resolve()
+    assert opts.bam == [Path('sample.bam')] and opts.reference == Path('ref.fa')
+    assert opts.dnp_panel == Path('dnp.txt') and opts.snp_panel == Path('snp.txt')
+    assert opts.rounds == 4
+    return 17
+version_comparison.run = check_selected
+assert avvia_kit.main(['--app',str(app),'--choose-versions','--output','reports']) == 17
 for name in ('source-version.txt', 'source-commit.txt'):
     stamp = Path(name)
     data = stamp.read_bytes()

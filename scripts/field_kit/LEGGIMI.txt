@@ -1,6 +1,9 @@
 Collaudo compatto NewPat con ID16_11
 Windows 11 e macOS Apple Silicon
 
+Per confrontare la 0.9.100 con la candidata Windows in due installazioni
+distinte, leggi Confronto-versioni.txt e usa Confronta-Versioni-Windows.cmd.
+
 Avvio
 -----
 1. Usa la candidata già installata abbinata allo ZIP. Il kit controlla

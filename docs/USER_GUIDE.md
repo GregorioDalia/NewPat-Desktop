@@ -24,7 +24,7 @@ $newpat = Join-Path $appDir 'newpat.cmd'
 For a complete ZIP installation, open the installed `NewPat` folder in File Explorer. Open PowerShell **in that folder**, alongside `current.json` and `NewPat.lnk`, and run:
 
 ```powershell
-$active = Get-Content -Raw -LiteralPath '.\current.json' | ConvertFrom-Json
+$active = Get-Content -Encoding UTF8 -Raw -LiteralPath '.\current.json' | ConvertFrom-Json
 $newpat = Join-Path $active.app_dir 'newpat.cmd'
 & $newpat --version
 ```

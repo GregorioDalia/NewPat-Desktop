@@ -9,7 +9,7 @@ The package includes a synthetic suite for the six current modules and their wor
 Open the extracted folder containing `1_INSTALL.cmd`. Inside it, open the installed `NewPat` folder containing `NewPat.lnk` and `current.json`. Click the File Explorer address bar, type `powershell` and press Enter. Identify the installed build.
 
 ```powershell
-$current = Get-Content -LiteralPath '.\current.json' -Raw -ErrorAction Stop | ConvertFrom-Json
+$current = Get-Content -Encoding UTF8 -LiteralPath '.\current.json' -Raw -ErrorAction Stop | ConvertFrom-Json
 $current | Select-Object version, source_commit, app_dir
 ```
 
@@ -26,7 +26,7 @@ The guided installation records its active application directory in the registry
 ```powershell
 $app = (Get-ItemProperty -LiteralPath 'HKCU:\Software\NewPat\desktop' -Name app_dir).app_dir
 $manifest = Join-Path $app '.distribution\installer-manifest.json'
-Get-Content -Raw -LiteralPath $manifest -ErrorAction Stop | ConvertFrom-Json | Select-Object version, source_commit
+Get-Content -Encoding UTF8 -Raw -LiteralPath $manifest -ErrorAction Stop | ConvertFrom-Json | Select-Object version, source_commit
 ```
 
 Once you have identified the installation, run the suite in the same window.

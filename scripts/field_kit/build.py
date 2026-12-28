@@ -13,9 +13,10 @@ HERE = Path(__file__).resolve().parent
 RUNNER = HERE.parent / "field_benchmark"
 PROJECT = HERE.parents[1] / "pyproject.toml"
 DRIVERS = ("field_benchmark.py", "measurements.py", "synthetic.py", "downstream.py", "caller_comparison.py",
-           "kit_identity.py")
+           "kit_identity.py", "version_comparison.py")
 LAUNCHERS = ("LEGGIMI.txt", "Avvia-Collaudo-Mac.command", "Avvia-Collaudo-Windows.cmd",
-             "avvio.py", "avvia_kit.py", "avvio_windows.ps1", "Confronto-caller.txt")
+             "avvio.py", "avvia_kit.py", "avvio_windows.ps1", "Confronto-caller.txt",
+             "Confronta-Versioni-Windows.cmd", "Confronto-versioni.txt")
 
 
 def member(name):

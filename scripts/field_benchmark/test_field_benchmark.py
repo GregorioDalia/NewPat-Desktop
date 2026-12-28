@@ -52,7 +52,11 @@ def fake_cli(argv):
             mounts.append({"host_path": host, "container_path": "/inputs/" + option[2:], "read_only": True})
     plan = {"samples": [{"id": alias, "path": "/inputs/" + alias} for alias, _ in aliases], "steps": []}
     state = {"status": "succeeded", "exit_code": 0, "steps": []}
-    kinds = ["dnp-call", "contamination"] if value("--caller") == "dnp" else ["dnp-call", *(["snp-call"] * len(aliases))]
+    kinds = ["dnp-call"] if value("--caller") in {"dnp", "both"} else []
+    if "--dnp-analyses" in argv:
+        kinds.append("contamination")
+    if value("--caller") in {"snp", "both"}:
+        kinds.extend(["snp-call"] * len(aliases))
     phases = []
     for ix, kind in enumerate(kinds):
         step = root / "steps" / str(ix)
@@ -65,7 +69,7 @@ def fake_cli(argv):
         arts = {}
         label = kind.split("-")[0]
         rows = []
-        step_samples = [aliases[ix - 1]] if kind == "snp-call" else aliases
+        step_samples = [aliases[ix - kinds.index(kind)]] if kind == "snp-call" else aliases
         for alias, bam in step_samples:
             path = out / (alias + ".txt")
             data = b"different" if mode == "auto" and bam.read_bytes() == b"mismatch" else b"chr1\t2\tA\n"
@@ -77,9 +81,10 @@ def fake_cli(argv):
         elif kind == "dnp-call":
             if aliases[0][1].read_bytes() != b"missing-phase":
                 write(step / "work/dnp-blocks.json", {"index_seconds": .2, "processing_seconds": .7})
+            restored = mode == "auto" and aliases[0][1].read_bytes() == b"restored"
             write(step / "work/dnp-pileup.json", {
                 "elapsed_seconds": 1.2, "alignment_index_seconds": .8,
-                "samples": [{"alignment_index": {"action": "generated"}} for _ in aliases],
+                "samples": [{"alignment_index": {"action": "restored" if restored else "generated"}} for _ in aliases],
                 "parallel": {"workers": 2, "observed_max_processes": 2}})
         elif kind == "snp-call":
             write(step / "work/snp-acquisition.json", {"alignment_index_seconds": .01 * ix,
@@ -90,6 +95,8 @@ def fake_cli(argv):
         state["steps"].append(dict(id=str(ix), workflow=kind, status="succeeded", exit_code=0,
                                    started_utc="2026-11-28T12:00:00+00:00",
                                    finished_utc="2026-11-28T12:00:03+00:00", artifacts=arts))
+    if mode == "auto" and aliases[0][1].read_bytes() == b"restored-snp":
+        write(root / "parallel/snp/sample-estimates.json", {"snp_0001": {"index_action": "restored"}})
     write(root / "plan.json", plan)
     state["plan_sha256"] = bench.digest(root / "plan.json")
     write(root / "workflow-state.json", state)
@@ -236,6 +243,28 @@ class FieldRunnerTests(unittest.TestCase):
                 self.assertEqual(row["metrics"]["memory_kernel_peak_mib"], 10)
                 self.assertEqual(row["metrics"]["sampled_block_io_read_bytes"], 300)
                 self.assertEqual(row["metrics"]["mean_container_cpu_cores"], 1)
+
+    def test_compact_rejects_an_index_restored_during_snp_estimation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, report, session = self.perform(Path(tmp), b"restored-snp")
+            self.assertEqual((code, report["status"]), (1, "FAIL"))
+            self.assertTrue(report["runs"][-1]["metrics"]["restored_snp_probe"])
+            self.assertIn("altro esperimento", (session / "errore-locale.log").read_text(encoding="utf-8"))
+
+    def test_compact_rejects_restored_index_even_when_the_tables_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, report, session = self.perform(Path(tmp), b"restored")
+            self.assertEqual((code, report["status"]), (1, "FAIL"))
+            self.assertEqual(len(report["runs"]), 2)
+            failed = report["runs"][-1]
+            self.assertEqual(failed["metrics"]["steps"][0]["alignment_index_actions"], {"restored": 1})
+            self.assertEqual((failed["execution"], failed["parity"]), ("FAIL", "UNVERIFIED"))
+            self.assertIn("altro esperimento", (session / "errore-locale.log").read_text(encoding="utf-8"))
+            with (session / "confronto.csv").open(encoding="utf-8-sig") as stream:
+                auto = list(csv.DictReader(stream))[-1]
+            self.assertEqual(auto["mode"], "auto")
+            self.assertEqual(auto["speedup_vs_serial"], "")
+            self.assertEqual(auto["scientific_outputs_verified"], "False")
 
     def test_missing_one_snp_time_leaves_the_maximum_blank(self):
         with tempfile.TemporaryDirectory() as tmp:

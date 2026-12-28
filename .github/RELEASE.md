@@ -34,7 +34,7 @@ The builder checks the client, qualifies the scientific image, exports the commo
 
 ### Local Windows ZIP review
 
-To test a candidate on a Windows PC, enable `windows_zip_only` when dispatching the installer workflow on its reviewed revision. Download `newpat-windows-review-zip`, extract the complete ZIP inside it and run `1_INSTALL.cmd`. The release publisher requires the full four-platform build and its scientific and installer evidence.
+To test a candidate on a Windows PC, enable `windows_zip_only` when dispatching the installer workflow on its reviewed revision. Download `newpat-windows-review-zip`, extract the complete ZIP inside it and run `1_INSTALL.cmd`. Download `NewPat-Field-Benchmark` from the same run for [the installed version comparison](https://github.com/GregorioDalia/NewPat-Desktop/blob/dev/1.0-integration/scripts/field_kit/Confronto-versioni.txt). The ZIP review and the full build both bind the kit to their own source revision. The release publisher requires the full four-platform build and its scientific and installer evidence.
 
 ### Platform evidence
 

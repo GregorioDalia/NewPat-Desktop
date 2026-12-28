@@ -271,6 +271,10 @@ def _caller_overlap(intervals):
     return _overlap(merged)[1]
 
 
+def _restored_probe(estimates):
+    return any(isinstance(v, dict) and v.get("index_action") == "restored" for v in estimates.values())
+
+
 def _index_actions(acquisition, dnp):
     """Only export counts, never identifiers or private index paths."""
     counts = {}
@@ -390,6 +394,7 @@ def read_run_metrics(run_dir: Path) -> dict:
     out["snp_sample_budget"] = {k: snp_budget[k] for k in
                                 ("workers", "reason", "memory_budget_mib", "sample_budget_mib")
                                 if k in snp_budget}
+    out["restored_snp_probe"] = _restored_probe(estimates)
     out["snp_sample_estimates"] = [
         {"step": step, "index_seconds": _num(estimate.get("index_seconds")),
          **{k: estimate[k] for k in ("basis", "memory_mib", "charge_mib", "exclusive",
@@ -524,6 +529,9 @@ def caller_schedule_evidence(run, state, fixed, overlap, *, experimental):
                               "alignment_index_actions": actions,
                               "acquisition_workers": acquisition["workers"], "acquisition_reason": acquisition.get("reason"),
                               "acquisition_observed_max": observed}
+    estimates = _json(run / "parallel/snp/sample-estimates.json")
+    if _restored_probe(estimates):
+        raise ValueError("SNP estimation cannot use an index from another experiment")
     decision = "ordinary" if not experimental else "admitted" if grants else "fallback"
     metrics = _json(run / "parallel/caller-metrics.json")
     peak = metrics.get("memory_peak_bytes") if metrics.get("scope") == "engine-cgroup-at-plan-completion" else None

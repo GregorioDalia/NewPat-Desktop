@@ -15,9 +15,9 @@ import field_benchmark as bench
 from measurements import caller_schedule_evidence, read_run_metrics
 
 
-def schedule(rounds, first):
+def schedule(rounds, first, *, other=None):
     """Keep the first access separate and warm both modes before timed pairs."""
-    modes = (first, "overlap" if first == "ordinary" else "ordinary")
+    modes = (first, other or ("overlap" if first == "ordinary" else "ordinary"))
     yield "first-access", 0, modes[0]
     yield "warmup", 0, modes[1]
     for pair in range(1, rounds + 1):
@@ -35,7 +35,11 @@ def input_stamps(files):
 
 
 def input_files(samples, reference, dnp, snp):
-    files = {"FASTA": reference, "FAI": Path(str(reference) + ".fai"), "DNP-panel": dnp, "SNP-panel": snp}
+    files = {"FASTA": reference, "FAI": Path(str(reference) + ".fai")}
+    if dnp:
+        files["DNP-panel"] = dnp
+    if snp:
+        files["SNP-panel"] = snp
     if reference.suffix.lower() in (".gz", ".bgz", ".bgzf"):
         files["GZI"] = Path(str(reference) + ".gzi")
     for alias, bam in samples.items():
@@ -47,20 +51,26 @@ def input_files(samples, reference, dnp, snp):
     return files
 
 
-def time_job(install, session, name, experimental, samples, reference, dnp, snp):
+def time_job(install, session, name, experimental, samples, reference, dnp, snp, *, limits=(), ordinary_cli=False):
     # Extended diagnostics suppress concurrent callers. Both arms use the ordinary CLI instrumentation.
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NEWPAT_", "NIPAT_", "PYTHON"))}
     cli = list(install.cli)
     if install.backend == "lima":
         # NewPat.command clears all inherited NEWPAT_* variables.
         cli.extend(["--field-callers", "overlap" if experimental else "ordinary"])
-    else:
+    elif not ordinary_cli:
         env["NEWPAT_CALLER_BENCHMARK"] = "1"
         if experimental:
             env["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
+    caller = "both" if dnp and snp else "dnp" if dnp else "snp"
     command = [*cli, "--data-dir", str(session / "data"), "--runs-dir", str(session / "runs"),
-               "--execution-mode", "auto", "workflow", "analyze", "--caller", "both", "--reference", str(reference),
-               "--dnp-panel", str(dnp), "--snp-panel", str(snp), "--run-name", name]
+               "--execution-mode", "auto", *limits, "workflow", "analyze", "--caller", caller,
+               "--reference", str(reference)]
+    if dnp:
+        command.extend(["--dnp-panel", str(dnp)])
+    if snp:
+        command.extend(["--snp-panel", str(snp)])
+    command.extend(["--run-name", name])
     for alias, path in samples.items():
         command.extend(["--sample", alias, str(path)])
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
@@ -86,7 +96,8 @@ def signatures(run, install, helpers, samples, reference, dnp, snp):
     opts = record["execution_options"]
     bench.require(opts.get("execution_mode") == "auto" and opts.get("performance_diagnostics") is False
                   and opts.get("max_workers") is None, "Profilo effettivo diverso da quello richiesto.")
-    root, plan, state = check_plan(run, ["dnp-call", *(["snp-call"] * len(samples))])
+    workflows = (["dnp-call"] if dnp else []) + (["snp-call"] * len(samples) if snp else [])
+    root, plan, state = check_plan(run, workflows)
     mounts = {m["container_path"]: Path(m["host_path"]).resolve() for m in record["input_mounts"] if m["read_only"]}
     bench.require([(s["id"], mounts.get(s["path"])) for s in plan["samples"]] == list(samples.items()),
                   "BAM o campioni del piano diversi dalla richiesta.")
@@ -113,9 +124,10 @@ def signatures(run, install, helpers, samples, reference, dnp, snp):
         # The installed check_plan verifies each declared step artifact against the bytes on disk.
         tables["genotypes/" + identity] = artifacts[kind + "-summary"]["genotypes"]["sha256"]
         settings[identity] = bench.read(root / "steps" / identity / "output/scientific-settings.json")["parameters"]
-    bench.require(all(kind + "/" + alias in tables for alias in samples for kind in ("dnp", "snp")), "Tabelle mancanti.")
+    kinds = [kind for kind, panel in (("dnp", dnp), ("snp", snp)) if panel]
+    bench.require(all(kind + "/" + alias in tables for alias in samples for kind in kinds), "Tabelle mancanti.")
     groups = state.get("snp_summary", [])
-    bench.require(len(groups) == int(len(samples) > 1), "Riepilogo SNP multi-campione mancante o inatteso.")
+    bench.require(len(groups) == int(bool(snp) and len(samples) > 1), "Riepilogo SNP multi-campione mancante o inatteso.")
     if groups:
         group, = groups
         bench.require(group["samples"] == list(samples), "Campioni del riepilogo SNP diversi dal piano.")
@@ -228,19 +240,24 @@ def print_coverage(coverage):
           f" · solo limite inferiore {workers['lower_bounds']} · assenti {workers['missing']}")
 
 
+def sample_paths(paths):
+    samples = {}
+    for number, value in enumerate(paths, 1):
+        path = value.expanduser().resolve(strict=True)
+        bench.require(path.is_file() and path.suffix.lower() == ".bam", "Seleziona un file BAM per ciascun campione.")
+        bench.require(not any(path.samefile(previous) for previous in samples.values()),
+                      "Ogni campione del confronto richiede un BAM distinto.")
+        samples[f"Sample{number:04d}"] = path
+    return samples
+
+
 def run(options, app, output):
     bench.require(options.rounds >= 2, "Servono almeno due coppie per alternare l’ordine delle modalità.")
     bench.require(options.reference and options.dnp_panel and options.snp_panel,
                   "Con --bam indica --reference, --dnp-panel e --snp-panel.")
     reference, dnp, snp = (path.expanduser().resolve(strict=True)
                            for path in (options.reference, options.dnp_panel, options.snp_panel))
-    samples = {}
-    for number, value in enumerate(options.bam, 1):
-        path = value.expanduser().resolve(strict=True)
-        bench.require(path.is_file() and path.suffix.lower() == ".bam", "Seleziona un file BAM per ciascun campione.")
-        bench.require(not any(path.samefile(previous) for previous in samples.values()),
-                      "Ogni campione del confronto richiede un BAM distinto.")
-        samples[f"Sample{number:04d}"] = path
+    samples = sample_paths(options.bam)
 
     def inputs():
         return input_files(samples, reference, dnp, snp)

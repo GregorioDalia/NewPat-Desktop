@@ -10,6 +10,9 @@ import avvio
 
 
 def main(argv):
+    if any(arg in {"--baseline", "--choose-versions"} or arg.startswith("--baseline=") for arg in argv):
+        from version_comparison import main as compare_versions
+        return compare_versions(argv)
     if not any(arg == "--bam" or arg.startswith("--bam=") for arg in argv):
         return avvio.run(avvio.arguments(argv))
     parser = argparse.ArgumentParser(description="Confronto accoppiato DNPcall e SNPcall su BAM locali.")

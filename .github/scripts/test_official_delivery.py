@@ -450,6 +450,9 @@ class OfficialDeliveryTests(unittest.TestCase):
         self.assertIn("runs-on: windows-", native)
         self.assertLess(native.index("*review-inventory"), native.index("*review-zip"))
         self.assertLess(native.index("*review-zip"), native.index("name: newpat-windows-review-zip"))
+        self.assertLess(native.index("*review-zip"), native.index("*build-field-kit"))
+        self.assertLess(native.index("*build-field-kit"), native.index("*upload-field-kit"))
+        self.assertIn('scripts/field_kit/build.py --source-commit "$GITHUB_SHA"', workflow)
         self.assertIn("installer/windows/zip_package.py build", workflow)
         self.assertIn("installer/windows/test-zip-package.ps1", workflow)
         for forbidden in ("newpat-installer-set-evidence", "newpat-acceptance-template", "newpat-windows-setup",

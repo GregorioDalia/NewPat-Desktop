@@ -146,7 +146,7 @@ To run a source checkout with an already prepared, compatible installation, open
 
 ```powershell
 $newpatApp = Read-Host "NewPat application directory"
-$newpatBackend = Get-Content -Raw -LiteralPath (Join-Path $newpatApp '.runtime\backend.json') | ConvertFrom-Json
+$newpatBackend = Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path $newpatApp '.runtime\backend.json') | ConvertFrom-Json
 $env:NEWPAT_BACKEND = 'wsl'
 $env:NEWPAT_WSL_DISTRO = $newpatBackend.wsl_distro
 $env:NEWPAT_RUNTIME_IMAGE = $newpatBackend.runtime_image

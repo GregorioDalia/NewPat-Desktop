@@ -826,9 +826,12 @@ jobs:
         run: |
           echo "[NewPat $TRIAL_VERSION · Kit finale Mac Apple Silicon]($TRIAL_URL)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build the Windows and macOS field benchmark for this exact candidate
+      - &build-field-kit
+        name: Build the Windows and macOS field benchmark for this exact candidate
+        shell: bash
         run: python scripts/field_kit/build.py --source-commit "$GITHUB_SHA" --output build/NewPat-Field-Benchmark.zip
-      - name: Retain the Windows and macOS benchmark
+      - &upload-field-kit
+        name: Retain the Windows and macOS benchmark
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: NewPat-Field-Benchmark
@@ -959,3 +962,5 @@ jobs:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
+      - *build-field-kit
+      - *upload-field-kit

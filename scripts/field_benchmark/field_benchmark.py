@@ -57,6 +57,28 @@ def verify_installation(install):
             "Installazione cambiata durante il collaudo.")
 
 
+def windows_installation(app, session, manifest):
+    """Prepare a Windows installation whose source identity the caller already checked."""
+    commit = manifest["source_commit"]
+    from newpat.experiments.transport import WslDockerTransport
+    state = read(app / ".runtime/installer/state.json")
+    binding = read(app / ".runtime/backend.json")
+    require(state.get("phase") == "ready" and state.get("source_commit") == binding.get("source_commit") == commit
+            and binding.get("backend") == "wsl" and binding.get("wsl_distro") == state.get("wsl_distro"),
+            "Completa la preparazione WSL della candidata.")
+    image = binding["runtime_image"]
+    require(image == state.get("resolved_runtime_image"), "Il runtime WSL non corrisponde alla preparazione.")
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    cli = [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", app / "scripts/windows/run.ps1"]
+    transport = WslDockerTransport(binding["wsl_distro"])
+    with (session / "preparazione.log").open("xb") as log:
+        subprocess.run(transport.ensure_command(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                       timeout=300, check=True)
+    docker = transport.command(["docker"], {})
+    require(re.fullmatch("sha256:[0-9a-f]{64}", image), "Identità immagine non valida.")
+    return Installation(app, cli, "wsl", commit, image, docker, manifest["version"])
+
+
 def installation(app, session):
     from installed_suite import verify_run  # verify required acceptance helpers before expensive runs
     from installed_workflows import check_plan
@@ -64,23 +86,8 @@ def installation(app, session):
     manifest = read_identity(Path(__file__).resolve().parents[1], app)
     commit = manifest["source_commit"]
     if sys.platform == "win32":
-        from newpat.experiments.transport import WslDockerTransport
-        state = read(app / ".runtime/installer/state.json")
-        binding = read(app / ".runtime/backend.json")
-        require(state.get("phase") == "ready" and state.get("source_commit") == binding.get("source_commit") == commit
-                and binding.get("backend") == "wsl" and binding.get("wsl_distro") == state.get("wsl_distro"),
-                "Completa la preparazione WSL della candidata.")
-        image = binding["runtime_image"]
-        require(image == state.get("resolved_runtime_image"), "Il runtime WSL non corrisponde alla preparazione.")
-        powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        cli = [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", app / "scripts/windows/run.ps1"]
-        transport = WslDockerTransport(binding["wsl_distro"])
-        with (session / "preparazione.log").open("xb") as log:
-            subprocess.run(transport.ensure_command(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                           timeout=300, check=True)
-        docker = transport.command(["docker"], {})
-        backend = "wsl"
-    elif sys.platform == "darwin" and platform.machine() == manifest.get("architecture") == "arm64":
+        return windows_installation(app, session, manifest), verify_run, check_plan
+    if sys.platform == "darwin" and platform.machine() == manifest.get("architecture") == "arm64":
         from newpat.macos_runtime import LimaRuntime
         cli = [app.parent / "NewPat.command"]
         workspace = Path.home() / "Library/Application Support/NewPat-Desktop"
@@ -418,6 +425,9 @@ def run(args, session, report):
                 report["runs"].append(row)
                 try:
                     require(code == 0, f"{name}: il client è terminato con codice {code}.")
+                    require(not measured["restored_snp_probe"] and
+                            not any("restored" in step["alignment_index_actions"] for step in measured["steps"]),
+                            "Il collaudo ha usato un indice di un altro esperimento.")
                     row["signatures"] = scientific_signatures(folder, selected, case, install, mode, (verify_run, check_plan),
                                                               reference=ref, dnp_panel=dnp_panel, snp_panel=snp_panel)
                     require(not measured.get("oom_kill_confirmed") and not measured.get("oom_kill_delta")

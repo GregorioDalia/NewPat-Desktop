@@ -299,6 +299,12 @@ Switch to samtools and HTSlib **1.25** for the timed runs. Compare clean checkou
 - `dnp_to_snp_gap_seconds` includes workload estimates and worker startup. It is available for a single plan when DNP finishes before or at the first SNP start.
 - `dnp_index_build_seconds` measures the union of private alignment-index process intervals recorded during DNP acquisition. It excludes earlier admission work and the later R pileup index. Missing or incomplete build records give `null`. These builds are already included in DNP time. Each development run built one private index per BAM and reused both for SNP.
 
+### Windows comparison with 0.9.100
+
+Install the review ZIP in a separate location and keep both installations ready. Use [the version comparison](https://github.com/GregorioDalia/NewPat-Desktop/blob/dev/1.0-integration/scripts/field_kit/Confronto-versioni.txt) from the matching benchmark kit. Its Windows launcher runs a joint DNPcall and SNPcall plan on one BAM. The command line also supports individual callers, multiple samples and optional CPU and memory limits. The published baseline is bound to the exact v0.9.100 commit. The candidate must match its own kit.
+
+The kit times each installed CLI process through exit, with ordinary automatic scheduling. Each version has a separate data and results directory. First access and warmup stay outside the balanced timed pairs. Each trial checks the image, source, settings, counts and genotypes. The candidate must account for its own private indexes, including SNP estimates. Read phase times as parts of the total. Resource differences and incomplete admission evidence suppress timing conclusions. A successful comparison can report a slowdown. The desktop, VM setup, extended process diagnostics and PDF export require separate checks.
+
 ### Container checks for caller comparisons
 
 The scientific CI job runs `scripts/verify_performance.py` against the built image. It uses three separate containers with the bundled synthetic timing BAM. The ordinary and experimental plans request two CPUs and 6,144 MiB each. The third requests overlap with two CPUs and 3,072 MiB. The checks use the effective grants. When the lower grant cannot fit both callers, admission should skip optional SNP coverage probes and index creation. The analysis can still build its required index later.

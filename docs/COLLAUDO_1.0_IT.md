@@ -66,7 +66,7 @@ Programma le prove di rimozione per ultime o su un’altra installazione della c
 
 Usa i [criteri dettagliati per sistema](INSTALLER_ACCEPTANCE.md#recording-desktop-tests). Per avvio a freddo e coesistenza WSL2 (I14) e recupero Lima dopo una chiusura anomala (I15), segui le [prove isolate](INSTALLER_ACCEPTANCE.md#runtime-field-trials). Se trovi un contenitore residuo con blocco libero, lascia attiva la VM e attendi la fine del lavoro.
 
-Per le [misure prestazionali](PERFORMANCE.md) confronta la 0.9.100 con la candidata sulla stessa macchina a parità di input compatibili, parametri e risorse. Separa avvio a freddo e ripetizioni, indicizzazione, primo risultato, tempo totale e memoria. Verifica prima l’accordo scientifico. Il [kit per Windows e Apple Silicon](PERFORMANCE.md#measuring-an-installed-windows-or-apple-silicon-job) confronta due modalità della stessa build.
+Per le [misure prestazionali](PERFORMANCE.md) confronta la 0.9.100 con la candidata sulla stessa macchina a parità di input compatibili, parametri e risorse. Separa avvio a freddo e ripetizioni, indicizzazione, primo risultato, tempo totale e memoria. Verifica prima l’accordo scientifico. Su Windows usa il [confronto tra versioni](https://github.com/GregorioDalia/NewPat-Desktop/blob/dev/1.0-integration/scripts/field_kit/Confronto-versioni.txt) con le due installazioni separate. Il [confronto tra modalità](PERFORMANCE.md#measuring-an-installed-windows-or-apple-silicon-job) sulla stessa build rimane disponibile per Windows e Apple Silicon.
 
 ## Consegna del rapporto
 

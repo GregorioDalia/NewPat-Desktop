@@ -19,7 +19,11 @@ def installed_command(argv):
     run = Path(value("--runs-dir")) / value("--run-name")
     root = run / "output/workflow"
     requested = os.environ.get("NEWPAT_EXPERIMENTAL_CALLER_OVERLAP") == "1"
-    assert os.environ["NEWPAT_CALLER_BENCHMARK"] == "1"
+    versions = "--versions" in argv
+    if versions:
+        assert not requested and "NEWPAT_CALLER_BENCHMARK" not in os.environ
+    else:
+        assert os.environ["NEWPAT_CALLER_BENCHMARK"] == "1"
     fixed = {"cpu_limit": 4, "worker_ceiling": 4, "memory_capacity_mib": 6144, "memory_budget_mib": 4915,
              "memory_reserve_fraction": .2}
     if requested and marker == b"different-budget":
@@ -54,10 +58,20 @@ def installed_command(argv):
                    if kind == "dnp" else {"alignment_index": {"action": "reused"}})
         if marker == b"restored-caller" and kind == "dnp":
             indexes["samples"][0]["alignment_index"]["action"] = "restored"
+        if versions:
+            indexes["external_indexes_used"] = False
+            for n, sample in enumerate(indexes["samples"] if kind == "dnp" else [indexes]):
+                idx = sample["alignment_index"]
+                if value("--caller") == "snp":
+                    idx["action"] = "generated"
+                seq = n if kind == "dnp" else [item[0] for item in samples].index(rows[0]["sample"])
+                idx.update(path=f"/private-run/index-{seq}.bai", bytes=800)
+                if marker == b"unexplained":
+                    idx["action"] = "reused"
         write(work / metric, {**indexes, "alignment_index_seconds": .2 if kind == "dnp" else .01,
                               "parallel": {"workers": 1, "observed_max_processes": 1},
                               "processes": [{"started_at_unix": start, "finished_at_unix": start + .75}]})
-    if len(samples) > 1:
+    if len(samples) > 1 and value("--caller") != "dnp":
         table = root / "merged.tsv"
         table.write_bytes(b"changed" if requested and marker == b"wrong-merged" else b"merged")
         state["snp_summary"] = [{"samples": [alias for alias, _ in samples],
@@ -82,6 +96,8 @@ def installed_command(argv):
     state["plan_sha256"] = bench.digest(root / "plan.json")
     write(root / "workflow-state.json", state)
     env = {"NEWPAT_FIXED_RESOURCE_BUDGET": json.dumps(fixed), "NEWPAT_CALLER_BENCHMARK": "1"}
+    if versions:
+        del env["NEWPAT_CALLER_BENCHMARK"]
     peak_available = admitted or marker == b"partial-workers"
     write(root / "parallel/caller-metrics.json", {"scope": "engine-cgroup-at-plan-completion",
                                                   "memory_peak_bytes": 1750 * 2**20 if peak_available else None})
@@ -99,6 +115,19 @@ def installed_command(argv):
     if marker != b"missing-queue":
         record["concurrent_execution"] = {"participants_at_admission": 2 if marker == b"shared" else 1,
                                            "waited": requested and marker == b"waited"}
+    if versions:
+        manifest = bench.read(bench.manifest_path(Path(value("--fake-app"))))
+        record["source"]["newpat_version"] = manifest["version"]
+        record["runtime"]["image_id"] = manifest["runtime_image"]
+        record["resource_snapshot"]["runtime"]["effective"]["cpus"] = 4
+        if manifest["version"] == "1.0.0" and marker == b"other-settings":
+            for name in ("work/effective-scientific-settings.json", "output/scientific-settings.json"):
+                path = root / "steps/0" / name
+                settings = bench.read(path)
+                settings["parameters"]["max_depth"] = 8000
+                write(path, settings)
+        if manifest["version"] == "1.0.0" and marker == b"wrong-output":
+            (root / state["steps"][0]["artifacts"][state["steps"][0]["workflow"].split("-")[0]+"-tables"][0]["path"]).write_bytes(b"edited")
     write(run / "run.json", record)
 
 

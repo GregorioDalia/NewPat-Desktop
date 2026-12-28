@@ -1,0 +1,243 @@
+"""Compare the published 0.9.100 with an independently installed Windows review build."""
+import argparse
+from datetime import datetime, timezone
+import json
+import math
+import os
+from pathlib import Path
+from statistics import median
+import sys
+import time
+import traceback
+from uuid import uuid4
+
+import caller_comparison as callers
+import field_benchmark as bench
+from field_benchmark import require
+from measurements import read_run_metrics
+
+
+STABLE = "9bdfcc6fa65c890a4d2673d312012220412230a2"
+BUDGET = ("worker_ceiling", "cpu_limit", "memory_capacity_mib", "memory_budget_mib", "memory_reserve_fraction")
+
+
+def baseline_app(pointer):
+    path = pointer.expanduser().resolve(strict=True)
+    require(path.is_file() and path.name.lower() in {"current.json", "newpat.exe"},
+            "Scegli current.json della ZIP o NewPat.exe del setup 0.9.100.")
+    if path.name.lower() == "current.json":
+        directory = Path(bench.read(path)["app_dir"])
+        require(directory.is_absolute(), "Percorso di installazione 0.9.100 non valido.")
+        app = directory.resolve(strict=True)
+    else:
+        app = path.parent
+    manifest = bench.read(bench.manifest_path(app))
+    require(manifest.get("version") == "0.9.100" and manifest.get("source_commit") == STABLE,
+            "Serve la 0.9.100 ufficiale, commit 9bdfcc6.")
+    return app, manifest
+
+
+def prepare(app, pointer, session):
+    stable, manifest = baseline_app(pointer)
+    require(not app.samefile(stable), "Scegli due installazioni distinte.")
+    sys.path[:0] = [str(app / "src"), str(app / "scripts/acceptance")]
+    for arm in ("candidate", "stable"):
+        (session / arm).mkdir()
+    candidate, verify, check_plan = bench.installation(app, session / "candidate")
+    require(candidate.commit != STABLE and candidate.version.startswith("1.") and candidate.backend == "wsl",
+            "Avvia il kit abbinato alla 1.0 per Windows.")
+    reference = bench.windows_installation(stable, session / "stable", manifest)
+    return {"stable": reference, "candidate": candidate}, (verify, check_plan)
+
+
+def private_indexes(root, sample_count):
+    """Prove a fresh build for each sample, including indexes prepared by SNP estimation."""
+    estimates = root / "parallel/snp/sample-estimates.json"
+    probes = bench.read(estimates) if estimates.exists() else {}
+    generated = set()
+    for step in bench.read(root / "workflow-state.json")["steps"]:
+        dnp = step["workflow"] == "dnp-call"
+        work = root / "steps" / step["id"] / "work"
+        doc = bench.read(work / ("dnp-pileup.json" if dnp else "snp-acquisition.json"))
+        require(doc.get("external_indexes_used") is False, "Accesso agli indici esterni non escluso.")
+        samples = doc["samples"] if dnp else [doc]
+        require(len(samples) == (sample_count if dnp else 1), "Registrazione degli indici incompleta.")
+        for sample in samples:
+            index = sample["alignment_index"]
+            # The BAM stem used internally by DNP can differ from the SNP sample alias.
+            # The private index path identifies the same input within one invocation.
+            key = index["path"]
+            require(isinstance(key, str) and key and index["bytes"] > 0, "Indice privato non verificato.")
+            probe = probes.get(step["id"], {}).get("index_action")
+            require(probe in (None, "generated", "reused"), "Origine dell’indice SNP non verificata.")
+            if probe == "generated":
+                generated.add(key)
+            require(index["action"] == "generated" or (index["action"] == "reused" and key in generated),
+                    "Indice non generato da questo esperimento.")
+            generated.add(key)
+    require(len(generated) == sample_count, "Indici privati mancanti.")
+
+
+def observe(run, candidate, samples):
+    record = bench.read(run / "run.json")
+    env = bench.read(run / "work/engine-compose.json")["services"]["scientific"]["environment"]
+    fixed = record["resource_budget"]
+    require(json.loads(env["NEWPAT_FIXED_RESOURCE_BUDGET"]) == fixed and
+            not env.get("NEWPAT_EXPERIMENTAL_CALLER_OVERLAP") and not env.get("NEWPAT_CALLER_BENCHMARK"),
+            "Budget o modalità del motore inattesi.")
+    if candidate:
+        private_indexes(run / "output/workflow", len(samples))
+    metrics = read_run_metrics(run)
+    queue = metrics["admission"]
+    alone = (type(queue["participants_at_admission"]) is int and queue["participants_at_admission"] == 1
+             and queue["waited"] is False)
+    return {"budget": {k: fixed.get(k) for k in BUDGET}, "vm": metrics["vm"], "admission": queue,
+            "isolated": alone, "steps": metrics["steps"], "snp_estimates": metrics["snp_sample_estimates"]}
+
+
+def summarize(trials, rounds, cpus, memory):
+    pairs = [row for row in trials if row["stage"] == "paired"]
+    require(len(pairs) == rounds * 2, "Coppie incomplete.")
+    if not all(row["isolated"] for row in pairs):
+        return "CONFRONTO_INCOMPLETO", None
+    budget, vm = pairs[0]["budget"], pairs[0]["vm"]
+    if (not all(type(n) in (float, int) and math.isfinite(n) and n > 0
+                for row in pairs for n in [*row["budget"].values(), *row["vm"].values()])
+            or (cpus and cpus != budget["cpu_limit"]) or (memory and memory != budget["memory_capacity_mib"])
+            or any(row["budget"] != budget or row["vm"] != vm for row in pairs)):
+        return "BUDGET_DIFFERENTI", None
+    changes = []
+    for i in range(1, rounds + 1):
+        times = {row["arm"]: row["wall_seconds"] for row in pairs if row["pair"] == i}
+        a, b = times["stable"], times["candidate"]
+        changes.append({"pair": i, "stable_seconds": a, "candidate_seconds": b,
+                        "delta_seconds": b - a, "delta_percent": 100 * (b / a - 1)})
+    return "PASS", {"pairs": changes, "median_delta_seconds": median(c["delta_seconds"] for c in changes),
+                    "median_delta_percent": median(c["delta_percent"] for c in changes),
+                    "candidate_faster": sum(c["delta_seconds"] < 0 for c in changes)}
+
+
+def run(options, app, output):
+    require(options.rounds >= 2 and options.rounds % 2 == 0, "Scegli un numero pari di coppie, almeno due.")
+    limits = []
+    for flag, value in (("--cpus", options.cpus), ("--memory-mb", options.memory_mb)):
+        if value is not None:
+            require(value > 0, f"Limite non valido per {flag}.")
+            limits.extend([flag, str(value)])
+    samples = callers.sample_paths(options.bam)
+    reference = options.reference.expanduser().resolve(strict=True)
+    dnp = options.dnp_panel.expanduser().resolve(strict=True) if options.dnp_panel else None
+    snp = options.snp_panel.expanduser().resolve(strict=True) if options.snp_panel else None
+    require(dnp or snp, "Indica almeno un pannello.")
+
+    def files():
+        return callers.input_files(samples, reference, dnp, snp)
+
+    session = output / ("NewPat-versioni-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8])
+    session.mkdir(parents=True)
+    print(f"Sessione locale: {session}", flush=True)
+    report = {"schema_version": 1, "profile": "windows-version-pairs", "status": "IN_CORSO",
+              "started_utc": datetime.now(timezone.utc).isoformat(), "trials": [], "rounds": options.rounds,
+              "requested_cpus": options.cpus, "requested_memory_mib": options.memory_mb,
+              "timing_scope": "Installed CLI through exit. First access and warmup excluded. OS cache uncontrolled."}
+    bench.save(session, report)
+    try:
+        started = time.perf_counter()
+        installs, helpers = prepare(app, options.baseline, session)
+        report["preparation_seconds"] = time.perf_counter() - started
+        report["builds"] = {key: {"version": v.version, "commit": v.commit, "image": v.image}
+                            for key, v in installs.items()}
+        initial = callers.input_stamps(files())
+        for stage, pair, arm in callers.schedule(options.rounds, "stable", other="candidate"):
+            install = installs[arm]
+            name = f"{stage}-{pair}-{arm}"
+            row = {"stage": stage, "pair": pair, "arm": arm, "status": "IN_CORSO"}
+            report["trials"].append(row)
+            bench.save(session, report)
+            require(callers.input_stamps(files()) == initial, "Input cambiati tra due prove.")
+            bench.verify_installation(install)
+            print(f"{stage} {pair} · {install.version}", flush=True)
+            folder = session / arm
+            code, seconds = callers.time_job(install, folder, name, False, samples, reference, dnp, snp,
+                                             limits=limits, ordinary_cli=True)
+            row["wall_seconds"] = seconds
+            require(code == 0 and seconds > 0, f"Analisi {name} fallita. Consulta il log locale.")
+            job = folder / "runs" / name
+            signature = callers.signatures(job, install, helpers, samples, reference, dnp, snp)
+            require(signature == report.setdefault("signatures", signature),
+                    "Le tabelle, i genotipi o i parametri non coincidono.")
+            row.update(observe(job, arm == "candidate", samples))
+            require(callers.input_stamps(files()) == initial, "Input cambiati durante la prova.")
+            if stage == "first-access":
+                report["inputs"] = bench.snapshot(files())
+            row["status"] = "PASS"
+            bench.save(session, report)
+        require(bench.snapshot(files()) == report["inputs"] and callers.input_stamps(files()) == initial,
+                "Impronte finali degli input diverse.")
+        for install in installs.values():
+            bench.verify_installation(install)
+        require(baseline_app(options.baseline)[0] == installs["stable"].app, "Installazione 0.9.100 cambiata.")
+        report["inputs_unchanged"] = True
+        report["status"], report["comparison"] = summarize(report["trials"], options.rounds,
+                                                           options.cpus, options.memory_mb)
+    except KeyboardInterrupt:
+        report["status"] = "INTERROTTO"
+    except Exception as exc:
+        report["status"] = "FAIL"
+        (session / "errore-locale.log").write_text(traceback.format_exc(), encoding="utf-8")
+        print(str(exc), file=sys.stderr)
+    finally:
+        if report["trials"] and report["trials"][-1]["status"] == "IN_CORSO":
+            report["trials"][-1]["status"] = report["status"]
+        bench.save(session, report)
+        print(f"{report['status']} · {session / 'report.json'}", flush=True)
+    if report["status"] == "PASS":
+        delta = report["comparison"]["median_delta_seconds"]
+        print(f"Differenza mediana 1.0 meno 0.9.100 · {delta:+.2f} s")
+        return 0
+    return 1
+
+
+def choose_inputs(options):
+    from avvio import select_file
+
+    home = Path.home()
+    options.baseline = select_file("Apri current.json o NewPat.exe della 0.9.100", home,
+                                   "NewPat 0.9.100|current.json;NewPat.exe")
+    baseline_app(options.baseline)
+    bam = select_file("Scegli un BAM per DNPcall e SNPcall", home / "Downloads", "BAM|*.bam")
+    options.bam = [bam]
+    options.reference = select_file("Scegli il FASTA indicizzato del BAM", bam.parent,
+                                    "FASTA|*.fa;*.fasta;*.fna;*.gz;*.bgz;*.bgzf|Tutti i file|*.*")
+    for marker in ("dnp", "snp"):
+        path = select_file(f"Scegli il pannello {marker.upper()}", bam.parent,
+                           "Pannelli|*.txt;*.tsv;*.tab;*.bed|Tutti i file|*.*")
+        setattr(options, marker + "_panel", path)
+
+
+def main(argv):
+    from avvio import read_identity
+    parser = argparse.ArgumentParser(description="Confronto Windows tra la 0.9.100 e la candidata installata.")
+    parser.add_argument("--app", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--baseline", type=Path)
+    source.add_argument("--choose-versions", action="store_true")
+    parser.add_argument("--bam", type=Path, action="append")
+    parser.add_argument("--reference", type=Path)
+    parser.add_argument("--dnp-panel", type=Path)
+    parser.add_argument("--snp-panel", type=Path)
+    parser.add_argument("--rounds", type=int, default=4)
+    parser.add_argument("--cpus", type=int)
+    parser.add_argument("--memory-mb", type=int)
+    parser.add_argument("--output", type=Path)
+    options = parser.parse_args(argv)
+    require(sys.platform == "win32", "Il confronto tra installazioni richiede Windows.")
+    app = options.app.expanduser().resolve(strict=True)
+    read_identity(app)
+    if options.choose_versions:
+        require(not any((options.bam, options.reference, options.dnp_panel, options.snp_panel)),
+                "Scegli i file nelle finestre oppure usa --baseline con i percorsi.")
+        choose_inputs(options)
+    require(options.bam and options.reference, "Indica --bam e --reference.")
+    output = options.output or Path(os.environ["LOCALAPPDATA"]) / "NewPat-Desktop" / "collaudi"
+    return run(options, app, output.expanduser().resolve())
