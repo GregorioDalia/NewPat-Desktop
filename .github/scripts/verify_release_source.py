@@ -36,6 +36,17 @@ def validate_dispatch(event, ref, version, profile):
         raise ValueError("The official build requires the Desktop installation identity.")
 
 
+def validate_release_notes(version):
+    """Check the selected build's notes before any platform jobs start."""
+    notes = Path(f"docs/RELEASE_{version}.md")
+    inventory = Path("distribution-files.txt").read_text(encoding="utf-8-sig").splitlines()
+    if notes.as_posix() not in {line.strip() for line in inventory} or not notes.is_file() or notes.is_symlink():
+        raise ValueError(f"Missing packaged release notes: {notes}")
+    title = notes.read_text(encoding="utf-8-sig").lstrip().partition("\n")[0]
+    if title.split()[:3] != ["#", "NewPat", version]:
+        raise ValueError(f"Expected the heading '# NewPat {version}' in {notes}")
+
+
 def historical_baseline(version, directory):
     target = tuple(map(int, version.split(".")))
     records = {}
@@ -105,6 +116,7 @@ def main():
         return
     profile = json.loads(Path("installer/windows/install-profile.json").read_text(encoding="utf-8"))
     validate_dispatch(os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"], version, profile)
+    validate_release_notes(version)
     if os.environ.get("NEWPAT_CHECK_ACCEPTANCE_DELTA") == "1":
         baseline = os.environ.get("NEWPAT_OBSERVED_BASELINE") or historical_baseline(version, records)
         check_reviewable_delta(version, baseline, os.environ["GITHUB_SHA"])

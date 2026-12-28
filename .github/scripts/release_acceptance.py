@@ -1576,7 +1576,7 @@ def main():
                 candidate.read_installation(record, observation, *files)
             if args.upgrade_snapshots:
                 snapshots = args.upgrade_snapshots
-                require(len({path.resolve() for path in snapshots}) == 3, "Measure each phase separately")
+                candidate.require_distinct_files(snapshots, "Measure each phase separately")
                 for phase, path in zip(("before", "recovered", "after"), snapshots, strict=True):
                     observation["upgrade"][phase] = candidate.parse_record(path.read_bytes())
                 candidate.validate_upgrade(observation, candidate.form(record, args.form)["upgrade"], measured=True)

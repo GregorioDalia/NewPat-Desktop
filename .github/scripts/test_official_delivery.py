@@ -307,6 +307,33 @@ class OfficialDeliveryTests(unittest.TestCase):
             with self.subTest(ref=ref):
                 source.validate_dispatch("workflow_dispatch", ref, version, profile)
 
+    def test_review_build_checks_only_the_selected_versions_packaged_notes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            policy = root / "installer/windows/install-profile.json"
+            policy.parent.mkdir(parents=True)
+            policy.write_text(json.dumps(source.PROFILE), encoding="utf-8")
+            notes = root / "docs/RELEASE_1.0.1.md"
+            notes.parent.mkdir()
+            (root / "pyproject.toml").write_text('[project]\nversion = "1.0.1"\n', encoding="utf-8")
+            previous = "docs/RELEASE_1.0.0.md"
+            (root / previous).write_text("# NewPat 1.0.0\n", encoding="utf-8")
+            env = dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", NEWPAT_CHECK_ACCEPTANCE_DELTA="0",
+                       GITHUB_REF="refs/heads/release/1.0.1-check")
+            for title, included, valid in (("1.0.1", True, True), ("1.0.1", False, False),
+                                            ("1.0.0", True, False), ("1.0.10", True, False)):
+                with self.subTest(title=title, included=included):
+                    notes.write_text(f"# NewPat {title}\n", encoding="utf-8")
+                    inventory = f"distribution-files.txt\n{previous}\n"
+                    if included:
+                        inventory += "docs/RELEASE_1.0.1.md\n"
+                    (root / "distribution-files.txt").write_text(inventory, encoding="utf-8")
+                    result = subprocess.run([sys.executable, source.__file__], env=env, cwd=root,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, valid, result.stderr)
+                    if not valid:
+                        self.assertIn(notes.name, result.stderr)
+
     def test_candidate_summary_reuses_original_package_artifacts(self):
         record = {"publication_authorized": False}
         for key, value in (("windows", "a"), ("linux", "b"), ("macos_arm64", "c"), ("macos_x86_64", "d")):

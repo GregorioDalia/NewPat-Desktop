@@ -567,6 +567,39 @@ class LocalWorkflowTests(unittest.TestCase):
         self.invoke("--check-observations", target, "--output", target, success=False)
         self.assertEqual(target.read_bytes(), original)
 
+    def test_upgrade_requires_independent_files_even_for_identical_contents(self):
+        check = "windows_11_zip_upgrade"
+        manifest = self.root / "installer-manifest.json"
+        manifest.write_bytes(json.dumps(self.packages).encode())
+        update = self.root / "NewPat-1.0.0-Windows-complete.zip"
+        update.write_bytes(b"windows_zip")
+        samples = {name: self.root / name for name in upgrade_snapshot.FILES}
+        for path in samples.values():
+            path.write_bytes(b"identical fixture")
+        before = upgrade_snapshot.snapshot(check, manifest, update, samples)
+        alias = self.root / "alias"
+        try:
+            alias.hardlink_to(samples["local_result"])
+        except OSError as exc:
+            self.skipTest(f"Hard links unavailable: {exc}")
+        with self.subTest("retained files"), self.assertRaisesRegex(ValueError, "distinct retained files"):
+            upgrade_snapshot.snapshot(check, manifest, update, dict(samples, imported_result=alias))
+
+        other = self.root / "other.json"
+        other.write_text(json.dumps(companion_set()), encoding="utf-8")
+        original, recovered, target = (self.root / f"{name}.json" for name in ("before", "recovered", "after"))
+        original.write_bytes(json.dumps(before).encode())
+        recovered.hardlink_to(original)
+        target.write_bytes(json.dumps(dict(before, version="1.0.1", source_commit="d" * 40,
+                                           update_sha256=digest("other windows_zip"))).encode())
+        args = ("--form", check, "--companion-set", other, "--companion-run-id", "456",
+                "--upgrade-snapshots", original, recovered, target)
+        result = self.invoke(*args, "--output", self.root / "invalid.json", success=False)
+        self.assertIn("Measure each phase separately", result.stderr)
+        recovered.unlink()
+        recovered.write_bytes(original.read_bytes())
+        self.invoke(*args, "--output", self.root / "independent.json")
+
     def test_measure_upgrade_snapshots_and_attach_without_claiming_an_automatic_pass(self):
         samples = {name: self.root / (name + "-private") for name in upgrade_snapshot.FILES}
         for name, file in samples.items():

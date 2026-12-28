@@ -161,6 +161,14 @@ def form(record, check):
     return row
 
 
+def require_distinct_files(paths, message):
+    """Two names for the same file cannot provide independent measurements."""
+    seen = []
+    for path in paths:
+        require(not any(path.samefile(previous) for previous in seen), message)
+        seen.append(path)
+
+
 def file_digest(path, label):
     require(path.is_file() and not path.is_symlink() and path.stat().st_size,
             f"Missing or empty {label}")

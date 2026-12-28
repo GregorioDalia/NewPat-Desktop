@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 
-from candidate_evidence import UPGRADES, file_digest, parse_record, require
+from candidate_evidence import UPGRADES, file_digest, parse_record, require, require_distinct_files
 from release_layout import is_modern_release
 
 
@@ -36,8 +36,8 @@ def snapshot(check, manifest, update, retained):
         require(installed.get("provider") == "lima" and installed.get("architecture") == package[6:],
                 "Unexpected Mac runtime or architecture")
     require(update.name == UPDATES[package].format(version=version), "Wrong update file or version")
-    require(set(retained) == set(FILES) and len({path.resolve() for path in retained.values()}) == len(FILES),
-            "Select four distinct retained files")
+    require(set(retained) == set(FILES), "Select four distinct retained files")
+    require_distinct_files(retained.values(), "Select four distinct retained files")
     hashes = [file_digest(retained[name], name) for name in FILES]
     return {"version": version, "source_commit": commit, "update_sha256": file_digest(update, "update"),
             "state_sha256": hashlib.sha256("".join(hashes).encode("ascii")).hexdigest()}
