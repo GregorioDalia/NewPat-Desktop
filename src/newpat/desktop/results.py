@@ -16,6 +16,7 @@ import threading
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from newpat.desktop.calling_review import draft_digest
@@ -127,6 +128,25 @@ def _file_label(name, language="it"):
         "Grafico di paternità": "Paternity plot",
     }
     return english.get(label, label) if language == "en" else label
+
+
+def _matches_local_date(started: str, query: str) -> bool:
+    """Match the local short date/time rendered by the desktop (it-IT or en-GB)."""
+    try:
+        stamp = datetime.fromisoformat(started)
+        if len(started) == 10:  # JavaScript treats a date without a time as UTC midnight.
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        local = stamp.astimezone()
+    except (ValueError, OverflowError, OSError):
+        return False
+    clock = f"{local.hour:02}:{local.minute:02}"
+    if query == clock:
+        return True
+    day = f"{local.day:02}/{local.month:02}/"
+    for year in (f"{local.year:04}", f"{local.year % 100:02}"):
+        if query in (day + year, day + year + " " + clock):
+            return True
+    return False
 
 
 @dataclass
@@ -640,7 +660,7 @@ class ResultsStore:
         name = _run_name(_gui_metadata(run, metadata), metadata, run_id)
         started = metadata.get("started_at")
         started = started if isinstance(started, str) else ""
-        searchable = " ".join([name, run_id, started, *(s["original_name"] for s in samples),
+        searchable = " ".join([name, run_id, *(s["original_name"] for s in samples),
                                *(s["sample_id"] for s in samples)]).casefold()
         workflow = metadata.get("workflow") in WORKFLOW_STEPS
         active = metadata.get("status") in ("running", "preparing")
@@ -701,6 +721,11 @@ class ResultsStore:
                 "Identificativo del risultato non valido.", "Invalid result ID."
             ), self.language))
         query = query.casefold()
+        # A bare clock refers to the displayed time. Keep raw ISO searches available
+        # without parsing every timestamp on Home or when looking up a sample.
+        local_query = " ".join(query.replace(",", " ").split())
+        local_clock = bool(re.fullmatch(r"[0-9]{2}:[0-9]{2}", local_query))
+        local_date = local_clock or "/" in local_query
         registry = self._registry()
         found, updated = [], {}
         archive_total, checking = 0, False
@@ -716,7 +741,9 @@ class ResultsStore:
                     run = self._run(identifier, registry["imports"])
                     entry = self._archive_entry(identifier, run)
                     updated[identifier] = entry
-                    if query not in entry.searchable:
+                    if (query not in entry.searchable
+                            and (local_clock or query not in entry.started.casefold())
+                            and not (local_date and _matches_local_date(entry.started, local_query))):
                         continue
                     if marker or status:
                         actual, markers, observation = self._archive_filters(run, entry)

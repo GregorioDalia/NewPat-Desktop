@@ -2,6 +2,9 @@
 window.NewPatI18n = (() => {
 const strings = {
  nativeFetalSummary:['Tabella originale dello script R','Original R summary'],
+ noHomSites:['Nessun sito HOM in questa tabella.','No HOM sites in this table.'],
+ hetOriginals:['I siti con feto presunto eterozigote (HET), se disponibili, si trovano in «{originals}».','Presumed heterozygous fetal sites (HET), when available, are listed under “{originals}”.'],
+ openHetSites:['Apri siti HET','Open HET sites'],
  nativeFetalHelp:['La colonna Fetal_sex conserva il risultato dello script R prima dei controlli sul numero di siti e sulla frazione fetale autosomica. Per la stima che applica le soglie registrate, consulta il riepilogo di NewPat.','Fetal_sex preserves the R output before the site count and autosomal fetal fraction checks. See the NewPat result above for the assessment using the recorded thresholds.'],
  'customMarkerFiles':['File personalizzati','Custom files'],
  'panelAssembly':['Assembly dei pannelli predefiniti','Bundled panel assembly'],

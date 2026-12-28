@@ -91,10 +91,8 @@ async function pageBack(){
  }else{
   if(page.view==='catalog')state.catalogDefaults=page.catalogDefaults;
   if(page.list)Object.assign(state,page.list);
-  await navigate(page.view,{remember:false});
-  if(page.viewer&&state.view==='igv'){
-   Object.assign(state.igv,page.viewer);referenceForms.delete(state.igv);await action('igv-load',{});
-  }
+  if(page.viewer)await loadIgvViewer(page.viewer);
+  else await navigate(page.view,{remember:false});
  }
  if(state.view===page.view)window.scrollTo?.(0,page.scroll||0);
 }
@@ -456,8 +454,11 @@ async function choosePath(key,filter='all',multiple=false){
  const extensions={bam:['bam','cram'],pileup:['txt','tsv','pileup'],table:['txt','tsv','csv'],fai:['fai'],bai:['bai','csi'],crai:['crai'],tabix:['tbi','csi'],index:['fai','bai','crai','csi','tbi'],alignment:['bam','cram','vcf','bed','gff','gff3','gtf','bw','bigwig','bb','bigbed','wig','bedgraph','seg','gz','bgz'],all:['*']}[filter]||['*'];
  const draft=state.draft,revision=draftRevision,draftField=!!key&&/^(reference$|resource\.|fetal-panel\.|cutoff\.)/.test(key);
  const scope=key==='reference'?'new':key?.startsWith('igv-reference.')?'igv':null;
+ const trackIndex=key?.startsWith('igv-track.')?Number(key.split('.')[1]):null;
+ const track=trackIndex!==null&&state.igv.tracks[trackIndex],viewerVersion=igvLoadVersion;
  const form=scope?referenceForm(scope):null,token=form?++form.token:null;
- const current=()=>(!draftField||draft===state.draft&&revision===draftRevision)&&(!scope||activeReferenceSelection(scope,form,token));
+ const current=()=>(!draftField||draft===state.draft&&revision===draftRevision)&&(!scope||activeReferenceSelection(scope,form,token))&&
+  (trackIndex===null||viewerVersion===igvLoadVersion&&track&&track===state.igv.tracks[trackIndex]);
  try{
   const referencePicker=filter==='reference'||filter==='igv-reference';
   const result=referencePicker?await rpc('references.register',{direct:true,build:'custom',language:L.language}):
@@ -822,7 +823,7 @@ async function addSamples(){
   syncPanelPresets();
  }
  invalidate();
- render();
+ refreshWizard();
 }
 function acceptsSample(source,sample){
  return source==='mixed'||(source==='tables')===sample.kind.endsWith('-table');
@@ -1103,7 +1104,7 @@ async function checkDraftPlan({review=false}={}){
  // The review picker and Show planned steps validate the same draft. Only the
  // latest request may publish a plan or report a failure, even across controls.
  const cached=review&&!state.error&&state.preview;
- if(!cached&&(state.preview||state.error)){setPlan(null);render()}
+ if(!cached&&(state.preview||state.error)){setPlan(null);refreshWizard()}
  if(review){
   locusEditor=null;
   modal(t('reviewCountTables'),esc(t('loading')));
@@ -1125,7 +1126,7 @@ async function checkDraftPlan({review=false}={}){
   toast(L.language==='it'?'La configurazione è cambiata. Verificala di nuovo.':'Configuration changed. Validate it again.');
   return;
  }
- setPlan(preview);render();
+ setPlan(preview);refreshWizard();
  if(markerPanels.assemblyChange(preview))revealWizardTop();
  if(!review)return;
  const targets=preview.reviewable_tables||[];
@@ -1322,6 +1323,28 @@ function revealWizardTop(){
  // Align the whole panel to keep its alert below the sticky step bar.
  const panel=$('experiment-wizard');
  if(window.scrollY>0&&panel&&panel.getBoundingClientRect().top<0)panel.scrollIntoView({block:'start'});
+}
+// Disabling the triggering button drops focus before a native picker or
+// validation request opens. Its replacement may be a different control.
+function wizardFocusAfterAction(button){
+ const {action,key}=button.dataset;
+ if(document.activeElement!==button||!['choose-path','reference-register','add-samples','validate-plan'].includes(action)||
+    !button.closest('#experiment-wizard'))return;
+ const {draft,step}=state;
+ return ()=>{
+  if(document.activeElement!==document.body||state.view!=='new'||state.draft!==draft||state.step!==step||
+     $('modal-root').firstChild)return;
+  if(state.error||(action==='validate-plan'&&markerPanels.assemblyChange())){
+   $('wizard-step-'+step)?.focus({preventScroll:true});
+   return;
+  }
+  const selector=`[data-action="${action}"]`+(key?`[data-key="${CSS.escape(key)}"]`:'');
+  // Registering a local FASTA replaces Browse with the saved-file list.
+  const next=$('experiment-wizard')?.querySelector(selector)||(key==='reference'?$('new-registered-fasta'):null);
+  const section=next?.closest('details');
+  if(section)section.open=true;
+  next?.focus();
+ };
 }
 function renderArchive(){if(state.run)return renderRun();return heading(t('archive'),t('archiveCopy'),button(t('openFolder'),'import-run',{},'','archive')+button(t('new'),'navigate',{view:'new'},'primary','plus'))+`<section class="panel"><div class="panel-body"><div class="toolbar"><input class="input stretch" id="archive-search" maxlength="1000" placeholder="${t('archiveSearch')}" aria-label="${t('search')}" value="${esc(state.archiveSearch)}" data-search="archive">${select(t('status'),'archive-status',[['all',t('all')],['succeeded',t('succeeded')],['failed',t('failed')],['running',t('running')],['interrupted',t('interrupted')],['unknown',t('unknown')]],state.archiveStatus,'data-field="archiveStatus"')}${select(t('markers'),'archive-marker',[['all',t('all')],['DNP','DNP'],['SNP','SNP']],state.archiveMarker,'data-field="archiveMarker"')}</div></div><div id="archive-results">${archiveRows()}</div></section>`}
 function jobProgress(job){const p=job.progress;if(p&&Number.isFinite(p.completed)&&Number.isFinite(p.total)&&p.total>0)return Math.max(0,Math.min(100,p.completed/p.total*100));if(typeof p==='number')return Math.max(0,Math.min(100,p));if(p&&typeof p==='object'){const value=p.percent??p.percentage??p.overall_percent;if(Number.isFinite(Number(value)))return Math.max(0,Math.min(100,Number(value)))}return null}
@@ -1678,7 +1701,36 @@ function rowLocus(row){
  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(last)||start<1||last<start)return null;
  return String(chromosome)+':'+start+'-'+last;
 }
-function tableView(table,{compact=false,all=state.allColumns}={}){if(!table)return empty(t('noResults'));const columns=shownColumns(table,all);return `<div class="table-scroll" tabindex="0" role="region" aria-label="${esc(table.file?.label||t('results'))}"><table class="table result-table"><caption>${format(table.matched,0)} / ${format(table.total,0)} ${t('rows')}</caption><thead><tr>${columns.map(c=>`<th scope="col" title="${esc(c.description||'')}">${esc(c.label)}${c.unit&&!['proportion','log10','%','percentage_points'].includes(c.unit)?`<small> ${esc(c.unit)}</small>`:''}</th>`).join('')}<th scope="col">${t('details')}</th></tr></thead><tbody>${table.rows.map((row,i)=>`<tr>${columns.map(col=>`<td>${resultCell(row[col.key],col)}</td>`).join('')}<td><div class="actions">${button(t('details'),'row-details',{file:table.file.id,row:table.row_numbers?.[i]??table.offset+i},'quiet small','arrow')}${!table.file?.diagnostic&&state.run?.has_igv_inputs&&rowLocus(row)?button(t('viewInIgv'),'run-igv',{locus:rowLocus(row)},'quiet small','igv'):''}</div></td></tr>`).join('')}</tbody></table>${!table.rows.length?empty(t('noRows')):''}</div>${compact?'':`<div class="pager"><span>${format(table.rows.length?table.offset+1:0,0)}–${format(Math.min(table.offset+table.rows.length,table.matched),0)} / ${format(table.matched,0)}</span><div class="actions"><button class="button small" data-action="table-page" data-offset="${Math.max(0,table.offset-table.limit)}" ${table.offset===0?'disabled':''}>${t('previous')}</button><button class="button small" data-action="table-page" data-offset="${table.offset+table.limit}" ${table.has_more?'':'disabled'}>${t('next')}</button></div></div>`}`}
+function tablePager(table){
+ const pending=table.appliedQuery!==state.tableSearch;
+ const first=table.rows.length?table.offset+1:0;
+ const last=Math.min(table.offset+table.rows.length,table.matched);
+ const pageButton=(key,offset,enabled)=>
+  `<button class="button small" data-action="table-page" data-offset="${offset}" ${enabled&&!pending?'':'disabled'}>${t(key)}</button>`;
+ const previous=pageButton('previous',Math.max(0,table.offset-table.limit),table.offset>0);
+ const next=pageButton('next',table.offset+table.limit,table.has_more);
+ return `<div class="pager"><span>${format(first,0)}–${format(last,0)} / ${format(table.matched,0)}</span><div class="actions">${previous}${next}</div></div>`;
+}
+function tableView(table,{compact=false,all=state.allColumns}={}){
+ if(!table)return empty(t('noResults'));
+ const columns=shownColumns(table,all);
+ const header=columns.map(c=>{
+  const unit=c.unit&&!['proportion','log10','%','percentage_points'].includes(c.unit)?`<small> ${esc(c.unit)}</small>`:'';
+  return `<th scope="col" title="${esc(c.description||'')}">${esc(c.label)}${unit}</th>`;
+ }).join('');
+ const rows=table.rows.map((row,i)=>{
+  const cells=columns.map(col=>`<td>${resultCell(row[col.key],col)}</td>`).join('');
+  const details=button(t('details'),'row-details',{file:table.file.id,row:table.row_numbers?.[i]??table.offset+i},'quiet small','arrow');
+  const locus=!table.file.diagnostic&&state.run?.has_igv_inputs&&rowLocus(row);
+  const igv=locus?button(t('viewInIgv'),'run-igv',{locus},'quiet small','igv'):'';
+  return `<tr>${cells}<td><div class="actions">${details}${igv}</div></td></tr>`;
+ }).join('');
+ const caption=`${format(table.matched,0)} / ${format(table.total,0)} ${t('rows')}`;
+ const message=table.rows.length?'':empty(t(emptyHomTable(table)?'noHomSites':'noRows'));
+ return `<div class="table-scroll" tabindex="0" role="region" aria-label="${esc(table.file?.label||t('results'))}"><table class="table result-table">`+
+  `<caption>${caption}</caption><thead><tr>${header}<th scope="col">${t('details')}</th></tr></thead><tbody>${rows}</tbody></table>`+
+  `${message}</div>${compact?'':tablePager(table)}`;
+}
 function renderCurve(table){
  return resultCurves.renderCurve(table,state.curveModes,state.curvePages);
 }
@@ -1691,7 +1743,30 @@ function renderSourceSummary(group,entry){
  const note=assessed?`<p class="help">${t('nativeFetalHelp')}</p>`:'';
  return `<details class="disclosure"><summary>${t(assessed?'nativeFetalSummary':'summary')}</summary><div class="details-body">${note}${resultRowDetails(entry.row,columns)}</div></details>`;
 }
-function renderModule(){const group=currentGroup();if(!group)return empty(t('noResults'));const entry=currentEntry();return `<div class="toolbar">${select(t('markers'),'result-marker',(state.overview.modules||[]).filter(g=>g.module===group.module).map(g=>[g.module+'|'+g.marker,g.marker]),state.module,'data-result="module"')}${group.entries.length?select(group.module==='contamination'||group.module==='fetal-sex'||group.module.endsWith('-call')?t('sample'):t('family'),'result-entry',group.entries.map((e,i)=>[String(i),entryLabel(e)]),String(state.entry),'data-result="entry"'):''}${entry?reportButton():''}</div>${group.warnings?.map(w=>notice(typeof w==='string'?w:w.message,'warning')).join('')||''}${entry?`${outcomePanel(entry)||metrics(entry.metrics||[])}${genotypeBars(entry)}${renderSourceSummary(group,entry)}${state.curves.map(renderCurve).join('')}${state.table?`<div class="section-title"><h3>${t('siteDetails')}</h3>${button(t('download'),'export-file',{id:state.table.file.id},'small','download')}</div><div class="toolbar"><input id="site-search" class="input stretch" aria-label="${t('search')}" placeholder="${t('siteSearch')}" data-search="table" value="${esc(state.tableSearch)}"><label class="check-row"><input type="checkbox" data-field="allColumns" ${state.allColumns?'checked':''}><span>${t('allColumns')}</span></label></div>${tableView(state.table)}`:''}${group.matrix_file_ids?.length?`<details class="disclosure"><summary>${t('compareGenotypes')}</summary><div class="details-body">${group.matrix_file_ids.map(id=>button([t('open'),group.matrix_labels?.[id]].filter(Boolean).join(' · '),'open-file',{id},'small','file')).join('')}</div></details>`:''}`:empty(t('noResults'))}<details class="disclosure"><summary>${t('originals')}</summary><div class="details-body">${renderFiles(group.files||[])}</div></details>${resultHelp()}`}
+function isPrenatalHom(file){
+ return file?.module==='cpi'&&file.name?.endsWith('_HOM_child_sites.txt');
+}
+function emptyHomTable(table){
+ return table.total===0&&isPrenatalHom(table.file);
+}
+function prenatalHetHelp(files,hom){
+ // The same family and panel can occur in more than one workflow step.
+ const matches=files.filter(f=>f.canonical!==false&&f.kind==='table'&&f.name.endsWith('_HET_child_sites.txt')&&
+  f.step_id===hom.step_id&&f.family_id===hom.family_id&&f.cutoff===hom.cutoff);
+ const open=matches.length===1?button(t('openHetSites'),'open-file',{id:matches[0].id},'small','file'):'';
+ return `<div class="actions"><p class="help">${t('hetOriginals').replace('{originals}',t('originals'))}</p>${open}</div>`;
+}
+function renderSiteDetails(group){
+ const table=state.table;
+ if(!table)return '';
+ const {file}=table,hom=isPrenatalHom(file);
+ const title=hom?esc(file.label)+' (HOM)':t('siteDetails');
+ const heading=`<div class="section-title"><h3>${title}</h3>${button(t('download'),'export-file',{id:file.id},'small','download')}</div>`;
+ const help=hom?prenatalHetHelp(group.files||[],file):'';
+ const filters=emptyHomTable(table)?'':`<div class="toolbar"><input id="site-search" class="input stretch" aria-label="${t('search')}" placeholder="${t('siteSearch')}" data-search="table" value="${esc(state.tableSearch)}"><label class="check-row"><input type="checkbox" data-field="allColumns" ${state.allColumns?'checked':''}><span>${t('allColumns')}</span></label></div>`;
+ return heading+help+filters+tableView(table);
+}
+function renderModule(){const group=currentGroup();if(!group)return empty(t('noResults'));const entry=currentEntry();return `<div class="toolbar">${select(t('markers'),'result-marker',(state.overview.modules||[]).filter(g=>g.module===group.module).map(g=>[g.module+'|'+g.marker,g.marker]),state.module,'data-result="module"')}${group.entries.length?select(group.module==='contamination'||group.module==='fetal-sex'||group.module.endsWith('-call')?t('sample'):t('family'),'result-entry',group.entries.map((e,i)=>[String(i),entryLabel(e)]),String(state.entry),'data-result="entry"'):''}${entry?reportButton():''}</div>${group.warnings?.map(w=>notice(typeof w==='string'?w:w.message,'warning')).join('')||''}${entry?`${outcomePanel(entry)||metrics(entry.metrics||[])}${genotypeBars(entry)}${renderSourceSummary(group,entry)}${state.curves.map(renderCurve).join('')}${renderSiteDetails(group)}${group.matrix_file_ids?.length?`<details class="disclosure"><summary>${t('compareGenotypes')}</summary><div class="details-body">${group.matrix_file_ids.map(id=>button([t('open'),group.matrix_labels?.[id]].filter(Boolean).join(' · '),'open-file',{id},'small','file')).join('')}</div></details>`:''}`:empty(t('noResults'))}<details class="disclosure"><summary>${t('originals')}</summary><div class="details-body">${renderFiles(group.files||[])}</div></details>${resultHelp()}`}
 function resultFieldLabel(key){
  if(key==='Marker_type')return t('markers');
  if(key==='Analysis')return t('phaseSelection');
@@ -2033,13 +2108,74 @@ function syncIgvNavigation(n){
  if(!v.locusDraft&&field.value!==v.locus)field.value=v.locus;
  $('igv-navigation-tools').innerHTML=renderIgvTools();
 }
+let pendingIgvRun=null;
+async function openRunIgv(locus){
+ const version=resultSession.version;
+ const current=()=>version===resultSession.version&&state.view==='archive';
+ if(!current()||pendingIgvRun===version)return;
+ pendingIgvRun=version;
+ let selection;
+ try{
+  selection=await rpc('run.igv',{...runParams(),...(locus?{locus}:{})});
+ }catch(error){
+  if(current())throw error;
+  return;
+ }finally{
+  if(pendingIgvRun===version)pendingIgvRun=null;
+ }
+ if(!current())return;
+ rememberPage();closeModal();
+ return loadIgvViewer({reference:selection.reference,tracks:selection.tracks,locus:selection.locus||'all',padResultLocus:!!locus});
+}
+async function loadIgvViewer(selection){
+ // Archive and Back must own the source controls before the reference list
+ // arrives. A later visit to the same view cannot resume an abandoned load.
+ if(selection)state.igv={...selection};
+ else if(state.view!=='igv'||state.igv.loading)return;
+ const v=state.igv,version=++igvLoadVersion;
+ const current=()=>state.view==='igv'&&state.igv===v&&version===igvLoadVersion;
+ ++referenceForm('igv').token;
+ igvNavigationUnsubscribe?.();igvNavigationUnsubscribe=null;
+ window.NewPatIGV?.dispose();
+ Object.assign(v,{loaded:false,loading:'preparing',locusDraft:null,navigation:null});
+ try{
+  if(selection){
+   await navigate('igv',{remember:false});
+   if(!current())return;
+  }else render();
+  const request=clone({reference:v.reference,tracks:v.tracks,locus:v.locus||'all'});
+  const prepared=await rpc('igv.prepare',request);
+  if(!current())return;
+  if(v.padResultLocus){
+   const match=/^([^:]+):(\d+)-(\d+)$/.exec(prepared.locus||'');
+   const chromosome=match&&(prepared.chromosomes||[]).find(c=>c.name===match[1]);
+   if(chromosome)prepared.locus=chromosome.name+':'+Math.max(1,Number(match[2])-50)+'-'+Math.min(chromosome.length,Number(match[3])+50);
+  }
+  v.loading='mounting';
+  window.NewPatIGV.setLanguage(L.language);
+  await window.NewPatIGV.mount($('igv-container'),prepared);
+  if(!current())return;
+  v.loading=null;v.loaded=true;v.padResultLocus=false;
+  v.loadedSources=clone(prepared.sources||request);
+  v.reference=clone(v.loadedSources.reference);v.tracks=clone(v.loadedSources.tracks);
+  v.chromosomes=prepared.chromosomes||[];
+  v.navigation=window.NewPatIGV.getNavigation?.()||{locus:prepared.locus||'all',chromosome:'all',chromosomes:v.chromosomes,wholeGenome:true};
+  v.locus=v.navigation.locus;
+  render();igvNavigationUnsubscribe=window.NewPatIGV.onNavigation?.(syncIgvNavigation);
+ }catch(error){
+  if(!current())return;
+  v.loading=null;v.loaded=false;
+  render();$('igv-container').innerHTML=notice(humanError(error),'error');
+  throw error;
+ }
+}
 function renderIGV(){
  const v=state.igv,loaded=v.loadedSources,dirty=v.loaded&&JSON.stringify({reference:v.reference,tracks:v.tracks})!==JSON.stringify({reference:loaded?.reference,tracks:loaded?.tracks});
- const ready=v.reference?.fasta&&v.tracks.every(track=>track.path);
+ const ready=!v.loading&&v.reference?.fasta&&v.tracks.every(track=>track.path);
  const openViewer=`<button type="button" class="button primary" data-action="igv-load"${ready?'':' disabled'}>${icon('igv')}${esc(t(v.loaded?'reloadGenome':'loadGenome'))}</button>`;
  const infoLabel=esc(t('igvAbout'));
  const header=`<div class="page-heading"><div><div class="igv-title"><h1>${esc(t('igv'))}</h1><button type="button" class="button igv-info" data-action="igv-about" title="${infoLabel}" aria-label="${infoLabel}">${icon('info')}</button></div><p>${esc(t('igvHelp'))}</p></div></div>`;
- return header+(v.reference?.historical_identity_incomplete?notice(t('historicalReferenceUnverified'),'warning'):'')+`<details class="panel igv-sources" ${v.loaded?'':'open'}><summary>${t('igvFiles')}${v.loaded?` · ${esc(basename(loaded?.reference?.fasta))} · ${loaded?.tracks?.length||0} ${t('tracks').toLowerCase()}`:''}</summary><div class="panel-body"><h2>${t('igvReferenceStep')}</h2><p class="help section-gap">${t('igvReferenceHelp')}</p>${renderReferencePicker('igv')}<div class="section-title"><h2>${t('igvTracksStep')}</h2>${button(t('addTrack'),'igv-add-track',{},'small','plus')}</div><p class="help">${t('igvTrackHelp')}</p>${v.tracks.map((track,i)=>`<div class="igv-track">${input(t('name'),'track-name-'+i,track.name,`data-track-name="${i}"`)}${fileField(t('alignment'),`igv-track.${i}.path`,track.path,'alignment')}${/\.(?:bam|cram)$/i.test(track.path||'')?'':fileField(t('annotationIndex'),`igv-track.${i}.index`,track.index,'tabix')}${button(t('removeTrack'),'igv-remove-track',{index:i},'quiet small','close')}</div>`).join('')}<div class="actions section-gap">${openViewer}<span class="help">${t('igvMissing')}</span></div></div></details>${dirty?notice(t('igvUnapplied'),'warning'):''}<section id="igv-navigation" class="panel igv-navigation section-gap" aria-label="${t('igvNavigation')}">${renderIgvNavigation()}</section><div id="igv-container" class="igv-container section-gap">${empty(t('igvNotLoaded'))}</div>`;
+ return header+(v.reference?.historical_identity_incomplete?notice(t('historicalReferenceUnverified'),'warning'):'')+`<details class="panel igv-sources" ${v.loaded?'':'open'}><summary>${t('igvFiles')}${v.loaded?` · ${esc(basename(loaded?.reference?.fasta))} · ${loaded?.tracks?.length||0} ${t('tracks').toLowerCase()}`:''}</summary><fieldset class="panel-body" style="border:0;margin:0;min-width:0"${v.loading?' disabled aria-busy="true"':''}><h2>${t('igvReferenceStep')}</h2><p class="help section-gap">${t('igvReferenceHelp')}</p>${renderReferencePicker('igv')}<div class="section-title"><h2>${t('igvTracksStep')}</h2>${button(t('addTrack'),'igv-add-track',{},'small','plus')}</div><p class="help">${t('igvTrackHelp')}</p>${v.tracks.map((track,i)=>`<div class="igv-track">${input(t('name'),'track-name-'+i,track.name,`data-track-name="${i}"`)}${fileField(t('alignment'),`igv-track.${i}.path`,track.path,'alignment')}${/\.(?:bam|cram)$/i.test(track.path||'')?'':fileField(t('annotationIndex'),`igv-track.${i}.index`,track.index,'tabix')}${button(t('removeTrack'),'igv-remove-track',{index:i},'quiet small','close')}</div>`).join('')}<div class="actions section-gap">${openViewer}<span class="help">${t('igvMissing')}</span></div></fieldset></details>${dirty?notice(t('igvUnapplied'),'warning'):''}<section id="igv-navigation" class="panel igv-navigation section-gap" aria-label="${t('igvNavigation')}">${renderIgvNavigation()}</section><div id="igv-container" class="igv-container section-gap">${empty(t(v.loading?'viewerLoading':'igvNotLoaded'))}</div>`;
 }
 function renderNavigation(){
  const navigation=$('navigation');
@@ -2060,7 +2196,7 @@ function renderNavigation(){
 function render(){
  if(!state.boot)return;
  resultCurves.reset();
- const existingIgv=state.view==='igv'&&state.igv.loaded?$('igv-container'):null;
+ const existingIgv=state.view==='igv'&&(state.igv.loaded||state.igv.loading==='mounting')?$('igv-container'):null;
  renderGeneration++;
  renderNavigation();
  const views={
@@ -2353,6 +2489,7 @@ async function navigate(view,{remember=true,keepRun=false}={}){
   igvNavigationUnsubscribe=null;
   window.NewPatIGV?.dispose();
   state.igv.locusDraft=null;
+  state.igv.loading=null;
   state.igv.loaded=false
  }
  state.error='';
@@ -2548,6 +2685,7 @@ async function openArchiveDraft(operation,{id,module,counts,token}){
  if(operation==='reuse-run')toast(t('rerunHelp'));
 }
 async function action(name,data,element){
+ if(state.igv.loading&&(data.key?.startsWith('igv-')||data.scope==='igv'&&name.startsWith('reference-')))return;
  if(['reference-register','reference-download','reference-cancel'].includes(name))return referenceAction(name,data);
  if(name==='page-back')return pageBack();
  if(name==='back-to-table'&&state.modalTable)return showTableDialog(state.modalTable);
@@ -2759,7 +2897,7 @@ async function action(name,data,element){
  if(name==='modal-table-page')return openFile(state.modalTable.file.id,Number(data.offset));
  if(name==='remove-run'){showConfirmation(t('removeFromList'),t('removeRunConfirm'),'confirm-remove-run',{id:data.id||state.runId,token:data.token??state.run?.run_token??''});return}
  if(name==='confirm-remove-run'){await rpc('runs.remove',runParams(data.id,data.token));await refreshJobs();closeModal();forgetRunPages(data.id);if(state.runId===data.id){state.run=null;state.runId=null;state.module=null}await loadRuns();render();toast(t('removedFromList'));return}
- if(name==='run-igv'){const version=resultSession.version;const selection=await rpc('run.igv',{...runParams(),...(data.locus?{locus:data.locus}:{})});if(version!==resultSession.version||state.view!=='archive')return;rememberPage();closeModal();state.igv={reference:selection.reference,tracks:selection.tracks,locus:selection.locus||'all',loaded:false,padResultLocus:!!data.locus};await navigate('igv',{remember:false});return action('igv-load',{})}
+ if(name==='run-igv')return openRunIgv(data.locus);
  if(name==='edit-defaults'){state.catalogDefaults=true;state.catalogType='parameters';state.catalogSearch='';return navigate('catalog')}
  if(name==='apply-profile'){
   const settings=profileSettings(state.profileChoice);
@@ -2836,21 +2974,13 @@ async function action(name,data,element){
   if(!result.opened)throw new Error(t('igvAboutFailed'));
   return;
  }
- if(name==='igv-add-track'){state.igv.tracks.push({name:'',path:'',index:''});render();return}
- if(name==='igv-remove-track'){state.igv.tracks.splice(Number(data.index),1);render();return}
- if(name==='igv-load'){
-  state.igv.locusDraft=null;
-  const version=++igvLoadVersion;igvNavigationUnsubscribe?.();igvNavigationUnsubscribe=null;window.NewPatIGV?.dispose();state.igv.loaded=false;state.igv.navigation=null;render();$('igv-container').innerHTML=empty(t('viewerLoading'));
-  const request=clone({reference:state.igv.reference,tracks:state.igv.tracks,locus:state.igv.locus||'all'});
-  try{
-   const prepared=await rpc('igv.prepare',request);if(state.view!=='igv'||version!==igvLoadVersion)return;
-   if(state.igv.padResultLocus){const match=/^([^:]+):(\d+)-(\d+)$/.exec(prepared.locus||'');const chromosome=match&&(prepared.chromosomes||[]).find(c=>c.name===match[1]);if(chromosome)prepared.locus=chromosome.name+':'+Math.max(1,Number(match[2])-50)+'-'+Math.min(chromosome.length,Number(match[3])+50);state.igv.padResultLocus=false;}
-   window.NewPatIGV.setLanguage(L.language);await window.NewPatIGV.mount($('igv-container'),prepared);if(state.view!=='igv'||version!==igvLoadVersion)return;
-   state.igv.loaded=true;state.igv.loadedSources=clone(prepared.sources||request);state.igv.reference=clone(state.igv.loadedSources.reference);state.igv.tracks=clone(state.igv.loadedSources.tracks);state.igv.chromosomes=prepared.chromosomes||[];
-   state.igv.navigation=window.NewPatIGV.getNavigation?.()||{locus:prepared.locus||'all',chromosome:'all',chromosomes:state.igv.chromosomes,wholeGenome:true};state.igv.locus=state.igv.navigation.locus;
-   render();igvNavigationUnsubscribe=window.NewPatIGV.onNavigation?.(syncIgvNavigation);
-  }catch(error){if(state.view==='igv'&&version===igvLoadVersion){state.igv.loaded=false;$('igv-container').innerHTML=notice(humanError(error),'error')}throw error}return;
+ if(name==='igv-add-track'||name==='igv-remove-track'){
+  if(state.igv.loading)return;
+  if(name==='igv-add-track')state.igv.tracks.push({name:'',path:'',index:''});
+  else state.igv.tracks.splice(Number(data.index),1);
+  render();return;
  }
+ if(name==='igv-load')return loadIgvViewer();
  if(name==='igv-search'){
   const draft=state.igv.locusDraft;
   await window.NewPatIGV.search(draft?.value??state.igv.locus);
@@ -3037,7 +3167,19 @@ async function changeLanguage(language){
 }
 function bind(){
  resultCurves.bind();
- document.addEventListener('click',async event=>{if(showCurvePoint(event.target,event))event.target.closest('[data-curve-point]').focus();const element=event.target.closest('[data-action]');if(!element||element.disabled)return;if(element.dataset.action==='modal-backdrop'){if(event.target===element)closeModal();return}event.preventDefault();const actionName=element.dataset.action;const longAction=['open-demo','confirm-open-demo','validate-plan','start-analysis','import-run','reuse-run','confirm-archive-draft','run-igv','confirm-remove-run','prepare-module','check-environment','check-updates','download-update','igv-load','export-diagnostics','reference-register','save-report'].includes(actionName);try{element.disabled=true;if(longAction){$('operation-indicator').textContent=t('loading');element.setAttribute?.('aria-busy','true');}await action(actionName,element.dataset,element)}catch(error){showError(error)}finally{element.disabled=false;if(longAction){$('operation-indicator').textContent='';element.removeAttribute?.('aria-busy');}}});
+ document.addEventListener('click',async event=>{if(showCurvePoint(event.target,event))event.target.closest('[data-curve-point]').focus();const element=event.target.closest('[data-action]');if(!element||element.disabled)return;if(element.dataset.action==='modal-backdrop'){if(event.target===element)closeModal();return}event.preventDefault();const actionName=element.dataset.action;const longAction=['open-demo','confirm-open-demo','validate-plan','start-analysis','import-run','reuse-run','confirm-archive-draft','run-igv','confirm-remove-run','prepare-module','check-environment','check-updates','download-update','igv-load','export-diagnostics','reference-register','save-report'].includes(actionName);
+  const restoreFocus=wizardFocusAfterAction(element);
+  try{
+   element.disabled=true;
+   if(longAction){$('operation-indicator').textContent=t('loading');element.setAttribute?.('aria-busy','true')}
+   await action(actionName,element.dataset,element);
+  }catch(error){showError(error)}
+  finally{
+   element.disabled=false;
+   if(longAction){$('operation-indicator').textContent='';element.removeAttribute?.('aria-busy')}
+   restoreFocus?.();
+  }
+ });
  document.addEventListener('change',event=>{if(event.target.name==='language'&&event.target.checked){changeLanguage(event.target.value).catch(showError);return}onValue(event.target)});
  document.addEventListener('input',event=>{const el=event.target;if(el.dataset.search){const kind=el.dataset.search;const value=el.value;if(kind==='archive'){state.archiveSearch=value;requestArchivePage(0,true)}else if(kind==='catalog'){state.catalogSearch=value;refreshPreservingInput('catalog-search')}else resultSession.searchTable(value,showError);return}if(el.tagName==='INPUT'&&!['checkbox','radio'].includes(el.type))onValue(el,true)});
  document.addEventListener('keydown',event=>{if(curveKey(event))return;const dialog=$('modal-root').querySelector('[role=dialog]');if(dialog){if(event.key==='Escape'){closeModal();return}if(event.key==='Tab'){const nodes=[...dialog.querySelectorAll('button,input,select,summary,[tabindex="0"]')].filter(n=>!n.disabled);const first=nodes[0],last=nodes[nodes.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}}else if(event.target.id==='igv-locus'){

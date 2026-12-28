@@ -88,9 +88,14 @@
     return {text, fontSize: 12.5, color: accent, bold: true, margin: [0, 16, 0, 5], headlineLevel: 1};
   }
   function keyValues(rows) {
-    return {layout: rules, table: {widths: ['39%', '*'], body: rows.map(row => [
-      cell(row.label, {color: muted}), cell(row.value),
-    ])}};
+    // Keep an ordinary setting with its value. Very long native strings must
+    // still be able to flow over a page without truncation.
+    return rows.map(({label, value}) => ({
+      layout: rules, table: {
+        widths: ['39%', '*'], dontBreakRows: plain(label).length <= 400 && plain(value).length <= 600,
+        body: [[cell(label, {color: muted}), cell(value)]],
+      },
+    }));
   }
   function resultSection(model, lang, short, explanation) {
     // Very long native decimal strings belong in the detailed table. Never abbreviate a number.

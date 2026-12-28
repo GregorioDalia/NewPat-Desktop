@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import zipfile
@@ -884,6 +885,29 @@ def test_validated_workflow_preserves_snp_branch_without_callers(archive, explic
     write_json(run / "run.json", metadata)
     assert store.get_run("example")["status"] == "unreadable"
     assert store.overview("example")["warnings"]
+
+
+@pytest.mark.parametrize("language", ["it", "en"])
+@pytest.mark.parametrize("month", [1, 7])
+def test_archive_matches_displayed_date_across_midnight_and_keeps_iso(archive, language, month):
+    wall = datetime(2026, month, 15, 0, 30).astimezone()
+    # Encode the previous calendar day independently of the test machine's zone.
+    offset = wall.utcoffset() - timedelta(hours=2)
+    started = wall.astimezone(timezone(offset)).isoformat()
+    run = make_run(archive)
+    metadata = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    write_json(run / "run.json", dict(metadata, started_at=started))
+    store = ResultsStore(archive, language=language)
+    date = f"15/{month:02}/"
+    for query in (date + "26", date + "2026", date + "26, 00:30", date + "2026 00:30",
+                  "00:30", started, started[:10]):
+        assert store.list_runs(query=query)["total"] == 1, query
+    for query in ("22:30", date + "20", f"14/{month:02}/26", date + "2026, 00:31"):
+        assert store.list_runs(query=query)["total"] == 0, query
+    assert store.list_runs(query=date + "26", marker="SNP")["total"] == 0
+    write_json(run / "run.json", dict(metadata, started_at="legacy-date"))
+    assert store.list_runs(query=date + "26")["total"] == 0
+    assert store.list_runs(query="legacy-date")["total"] == 1
 
 
 def test_archive_reads_only_selected_cards_and_searches_all_runs(archive, monkeypatch):

@@ -125,11 +125,18 @@
 #report-error{overflow-wrap:anywhere}
 #report-kind .form-row{grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr))}
 
+/* Below 721px the sidebar is already part of the scrolling document. */
+@media(min-width:721px){.sidebar{overflow-y:auto}}
+
 /* Keep wizard navigation in reach while working through long parameter lists. */
 .wizard-panel{overflow:visible}
 .wizard-toolbar{position:sticky;top:0;z-index:3;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 12px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--line);border-radius:var(--radius) var(--radius) 0 0}
 .wizard-toolbar .steps{padding:0;border:0}
 .wizard-actions{margin-left:auto;padding:8px 0}
+/* Leave room for both rows of the sticky toolbar when tabbing backwards. */
+@media(min-height:451px){
+ .wizard-panel .panel-body :is(input,select,textarea,button,summary,a,[tabindex]){scroll-margin-block-start:8rem}
+}
 .wizard-panel .panel-body>.notice[role="alert"]{margin:0 0 16px}
 .side-summary .wizard-outcomes{display:grid;justify-content:start;gap:4px}
 .wizard-outcomes dd{max-width:none;text-align:left}

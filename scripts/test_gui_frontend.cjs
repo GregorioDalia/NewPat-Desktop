@@ -890,11 +890,17 @@ async function checkResultReads(app) {
   try {
     env.setTimeout = (fn, delay) => { timers.set(fn, delay); return fn };
     env.clearTimeout = id => timers.delete(id);
+    const filterState = {runId:'one', tableFile:'one', tableOffset:100,
+      module:'dnp-call|DNP', entry:0, curves:[], table:{appliedQuery:''},
+      overview:{modules:[{module:'dnp-call',marker:'DNP',entries:[{file_id:'one'}]}]}};
     const filter = env.NewPatResultSession({
-      state: {runId:'one', tableFile:'one', tableOffset:100}, render() {}, dialogOpen:()=>false,
+      state: filterState, render() {}, dialogOpen:()=>false,
       rpc: async (method, params) => { queries.push([method, params.query, params.offset]); return {} },
     });
     for (const q of ['a','ab','abc']) filter.searchTable(q, assert.fail);
+    await filter.loadTable(100);
+    check(!queries.length && filter.selection().offset === 0,
+          'An old Next button cannot apply a new search to the second page');
     assert.deepEqual([...timers.values()], [150]);
     const [last] = timers.keys();
     timers.delete(last);
@@ -902,6 +908,13 @@ async function checkResultReads(app) {
     filter.searchTable('pending', assert.fail);
     await filter.searchTable('', assert.fail);
     assert.deepEqual(queries, [['runs.table','abc',0], ['runs.table','',0]]);
+    await filter.loadTable(100);
+    check(filter.selection().offset === 100, 'Paging resumes once the cleared filter is displayed');
+    filter.searchTable('153', assert.fail);
+    await filter.loadEntry(filter.selection(), true);
+    assert.deepEqual(queries.slice(2), [['runs.table','',100], ['runs.table','153',0]]);
+    check(!timers.size && filterState.table.appliedQuery === '153' && filter.selection().offset === 0,
+          'A translated refresh during a pending search loads its first page exactly once');
     filter.searchTable('other', assert.fail);
     filter.clearEntry();
     check(timers.size === 0, 'Search coalesces typing, clears immediately and never runs after leaving a table');

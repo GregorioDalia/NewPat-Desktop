@@ -115,8 +115,9 @@ window.NewPatResultSession = function createResultSession({
     return true;
   }
 
-  function readTable(file, offset, query) {
-    return rpc('runs.table', {...runParams(), file_id: file, offset, limit: 100, query});
+  async function readTable(file, offset, query) {
+    const table = await rpc('runs.table', {...runParams(), file_id: file, offset, limit: 100, query});
+    return {...table, appliedQuery: query};
   }
 
   function renderResults() {
@@ -186,6 +187,8 @@ window.NewPatResultSession = function createResultSession({
 
   async function loadTable(offset = 0) {
     if (!state.tableFile) return;
+    // A click on a previous result must not supersede the pending first page.
+    if (offset && state.table?.appliedQuery !== state.tableSearch) return;
     cancelTable();
     const version = tableVersion;
     const {tableFile, tableSearch} = state;
@@ -202,6 +205,9 @@ window.NewPatResultSession = function createResultSession({
   function searchTable(query, onError) {
     cancelTable();
     state.tableSearch = query;
+    // A language or job refresh can snapshot the selection before the timer fires.
+    state.tableOffset = 0;
+    for (const button of document.querySelectorAll('[data-action="table-page"]')) button.disabled = true;
     // Coalesce typing, but let clearing a filter restore the first page now.
     if (!query) return loadTable().catch(onError);
     searchTimer = setTimeout(() => loadTable().catch(onError), 150);

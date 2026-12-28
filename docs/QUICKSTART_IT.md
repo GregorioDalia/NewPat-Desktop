@@ -99,6 +99,8 @@ Per il **CPI prenatale** e il **CPI postnatale**, l’intervallo inconclusivo de
 
 ### Esplorare e condividere il grafico del CPI prenatale
 
+La tabella **HOM** mostra i siti in cui si presume che il feto sia omozigote. Può essere vuota anche quando il grafico usa siti **HET**. Scegli **Apri siti HET** per consultarli nella coppia e nel pannello selezionati. Se NewPat non identifica un unico file corrispondente, consulta **Grafici e file originali**.
+
 Nei risultati del **CPI prenatale**, scegli la coppia e il pannello. Quando sono disponibili entrambi i conteggi, NewPat apre la **Vista combinata** con tre curve sovrapposte. Il nero indica il log₁₀(CPI), il verde i siti concordanti e l’arancione quelli discordanti. La verticale rossa tratteggiata indica la mediana arrotondata delle letture fetali nei siti HET idonei. È un conteggio distinto dalla percentuale di frazione fetale. La linea compare se la soglia è registrata e corrisponde a una riga della curva verificata. Per raggiungerla nei grafici con più pagine, usa **Vai alla mediana**.
 
 Con **Esporta grafico HTML** salva fuori dall’archivio un file interattivo con tutte le pagine della curva. Aprilo anche senza connessione in un browser con JavaScript attivo. Condividilo solo con persone autorizzate a consultare i risultati.
@@ -149,6 +151,10 @@ Se il salvataggio fallisce, mantieni aperta la finestra del report. I risultati 
 - **Più esperimenti.** Puoi avviare altri esperimenti mentre il primo è in corso. In **Attività** ogni esperimento ha il proprio stato. Uno può rimanere **In attesa** finché si liberano CPU e memoria. Più esperimenti contemporanei possono impiegare più tempo sullo stesso computer.
 
 ### Conservare e recuperare un esperimento
+
+In **Esperimenti e risultati** puoi cercare un nome, un campione, la data e l’ora locali mostrate nella lista, la sola ora (`11:00`) oppure la data ISO registrata (`2026-11-15`). Nelle tabelle dei siti ogni nuova ricerca riparte dalla prima pagina. Attendi che compaiano i risultati prima di cambiare pagina.
+
+Se apri **Visualizzatore IGV**, i comandi per modificare le sorgenti restano disabilitati durante il caricamento. Puoi cambiare schermata anche mentre il visualizzatore si prepara.
 
 Dopo la verifica del piano controlla in **Riepilogo** la cartella dei risultati. Se la cartella dei dati o dei risultati cambia, anche da un’altra finestra, ripeti la verifica prima di avviare l’esperimento.
 

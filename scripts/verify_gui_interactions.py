@@ -634,6 +634,14 @@ def verify_grouped_reports(page, picker, directory, evidence, check):
                 other = {note for model in models for note in model["notes"] if note != warning}
                 check(other and all(note in text for note in other),
                       f"Distinct warnings remain in the {kind} PDF")
+                # The last word of a two-line setting used to land on the next page.
+                settings = [row for model in models for row in model["metrics"]
+                            if row["label"].startswith("Includi · Madre")]
+                normalized = [" ".join(p.split()) for p in pages]
+                check(len(settings) == 4 and all(
+                    any(row["label"] in p and row["value"] in p for p in normalized)
+                    for row in settings
+                ), f"Every postnatal inclusion label stays on a page with its value in the {kind} PDF")
             if kind == "summary":
                 check(len(pages) == 2 and all(modules[i] in pages[i] for i in range(2)),
                       "Each selected result gets its own single summary page in selection order")

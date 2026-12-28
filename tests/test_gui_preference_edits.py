@@ -1,4 +1,4 @@
-"""Preference replies arriving between keystrokes in the real desktop page."""
+"""Keyboard focus and replies arriving between keystrokes in the real desktop page."""
 from contextlib import contextmanager
 import json
 import shutil
@@ -121,6 +121,64 @@ def open_draft(editor, name):
     page.locator('[data-action="add-samples"]').click()
     page.locator(SAMPLE).wait_for()
     page.locator("#wizard-step-2").click()
+
+
+def test_short_window_can_scroll_to_last_navigation_button(editor):
+    page = editor.page
+    page.set_viewport_size({"width": 853, "height": 480})
+    page.locator('nav [data-view="new"]').click()
+    page.locator(".sidebar").hover()
+    page.mouse.wheel(0, 1000)
+    wait(page, "document.querySelector('nav > button:last-of-type').getBoundingClientRect().bottom <= innerHeight")
+    page.locator('nav [data-view="environment"]').click()
+    wait(page, "NewPatApp.state.view === 'environment'")
+
+
+def test_picker_and_plan_replies_restore_the_trigger_for_keyboard_users(editor):
+    page, files = editor.page, editor.files
+    page.locator('nav [data-view="new"]').click()
+    page.locator("#experiment-name").fill("Keyboard")
+    editor.app.host.pick_files.side_effect = [
+        [files.reference], [files.dnp_panel], [files.root / "Plasma with spaces.bam"]]
+    reference = '[data-action="choose-path"][data-key="reference"]'
+    panel = '[data-action="choose-path"][data-key="resource.DNP.panel"]'
+    add = '[data-action="add-samples"]'
+    verify = '[data-action="validate-plan"]'
+    for selector, ready in ((reference, "NewPatApp.state.draft.reference"),
+                            (panel, "NewPatApp.state.draft.resources.DNP.panel"),
+                            (add, "NewPatApp.state.draft.samples.length")):
+        page.locator(selector).press("Enter")
+        wait(page, ready)
+        assert page.locator(selector).evaluate("button => button === document.activeElement")
+    page.keyboard.press("Tab")
+    assert page.locator(SAMPLE).evaluate("input => input === document.activeElement")
+    page.locator("#wizard-step-3").press("Enter")
+    for _ in range(2):
+        page.locator(verify).press("Enter")
+        wait(page, "!!NewPatApp.state.preview")
+        assert page.locator(verify).evaluate("button => button === document.activeElement")
+
+
+def test_shift_tab_keeps_parameters_below_the_sticky_toolbar(editor):
+    page = editor.page
+    page.set_viewport_size({"width": 1024, "height": 650})
+    open_draft(editor, "Keyboard")
+    page.locator('#wizard-step-2').press("Enter")
+    for key, target in (("Tab", '[data-parameter="dnp-call|excluded_flags|draft"]'),
+                        ("Shift+Tab", "#wizard-step-2")):
+        for _ in range(50):
+            page.keyboard.press(key)
+            info = page.evaluate("""target => {
+                const el = document.activeElement, rect = el.getBoundingClientRect();
+                const bar = document.querySelector('.wizard-toolbar');
+                return {id: el.id || el.dataset.parameter || el.dataset.action, reached: el.matches(target),
+                        hidden: !bar.contains(el) && rect.top < bar.getBoundingClientRect().bottom - 1};
+            }""", target)
+            assert not info["hidden"], info
+            if info["reached"]:
+                break
+        else:
+            pytest.fail(f"{key} did not traverse the parameter controls")
 
 
 @pytest.mark.parametrize("fresh", [False, True], ids=["same", "next"])

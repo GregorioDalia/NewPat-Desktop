@@ -122,7 +122,9 @@ NewPat checks the reference sequence against every row of its FAI and, for BGZF 
 
 ## Find or reopen results
 
-In **Experiments and results**, search by experiment name, status or marker type. Open a result to see its summary, module tables, plots and original files. A paged table is a preview; export the original file to work with the complete rows and stored values. You can export a single file or a ZIP of the results.
+In **Experiments and results**, search by experiment name, sample or start date. You can paste the displayed local date and time, search by local time alone (`11:00`), or enter a recorded ISO date (`2026-11-15`). Use the status and marker filters to narrow the list.
+
+Open a result to see its summary, module tables, plots and original files. Changing a site filter takes you to the first page of matches. Wait for the table to refresh before changing pages. Export the original file to work with all rows and stored values. You can export a single file or a ZIP of the results.
 
 As new results arrive, NewPat keeps the selected sample or family in view, even if the list changes order. Changing language keeps the same selection. If the selection is missing or matches several results, NewPat shows a message and returns to the summary. Select the result again there. A search stays with its original table.
 
@@ -200,6 +202,8 @@ Archives created before receipts were introduced retain their existing verificat
 
 ## Inspect prenatal CPI curves
 
+The HOM table lists sites where the fetus is presumed homozygous. An empty HOM table can accompany a curve calculated using HET sites. Choose **Open HET sites** to inspect the corresponding table for the selected pair and panel. If NewPat cannot identify a unique HET file, check **Original plots and files**.
+
 Select the pair and panel. Each point represents a minimum fetal read count (`Iteration`). The index series gives `log_CPI` on a base-10 logarithmic scale. The site-count series gives the number of matching (`NotMismatch`) and mismatching (`Mismatch`) sites with a valid paternal index. The HET and HOM columns identify contributors in each group.
 
 When both site counts are present, NewPat opens the combined view with three overlaid series. Read log CPI in black on the left axis and site counts on the right. Green shows matching sites and dashed orange shows mismatches. Lines connect consecutive integer thresholds with recorded values. Across pages the plot keeps the same scale. Choose **Separate views** to inspect the index and site counts in separate panels.
@@ -221,6 +225,8 @@ The PDF summary shows the final log₁₀(CPI) and interpretation. If the origin
 Interactive charts and HTML export are available only for prenatal CPI. If a historical postnatal experiment contains threshold tables, open or download them from **Original files**.
 
 ## Inspect alignments in IGV
+
+While the viewer loads, NewPat temporarily disables the source controls. Wait for loading to finish before adding or removing tracks. You can leave the viewer during loading.
 
 The fastest way to see reads is to start with a covered site. In a result table with coordinates and available BAM and FASTA inputs, choose **View in IGV**. To open your own files, use **IGV viewer** and select the reference genome and its tracks. The information button beside the viewer title opens the official introduction in your system browser. Your local tracks stay in the NewPat window. [About IGV](https://igv.org/doc/webapp/)
 
