@@ -77,8 +77,13 @@ def fake_cli(argv):
         elif kind == "dnp-call":
             if aliases[0][1].read_bytes() != b"missing-phase":
                 write(step / "work/dnp-blocks.json", {"index_seconds": .2, "processing_seconds": .7})
-            write(step / "work/dnp-pileup.json", {"elapsed_seconds": 1.2, "parallel": {"workers": 2, "observed_max_processes": 2}})
+            write(step / "work/dnp-pileup.json", {
+                "elapsed_seconds": 1.2, "alignment_index_seconds": .8,
+                "samples": [{"alignment_index": {"action": "generated"}} for _ in aliases],
+                "parallel": {"workers": 2, "observed_max_processes": 2}})
         elif kind == "snp-call":
+            write(step / "work/snp-acquisition.json", {"alignment_index_seconds": .01 * ix,
+                                                       "alignment_index": {"action": "reused"}})
             phases.extend({"workflow": kind, "step": str(ix), "phase": name, "event": "end",
                            "outcome": "returned", "duration_seconds": value}
                           for name, value in (("r-execution", 1.75), ("pileup", .35)))
@@ -204,7 +209,14 @@ class FieldRunnerTests(unittest.TestCase):
             dual = report["waves"][-1]
             throughput = round(2*auto["wall_seconds"]/dual["wall_seconds"], 3)
             with (session/"confronto.csv").open(encoding="utf-8-sig") as stream:
-                batch_csv = list(csv.DictReader(stream))[-1]
+                rows = list(csv.DictReader(stream))
+                batch_csv = rows[-1]
+            single = next(row for row in rows if row["case"] == "synthetic" and row["mode"] == "auto")
+            self.assertEqual(single["dnp_alignment_index_seconds"], "0.8")
+            self.assertEqual(single["dnp_index_seconds"], "0.2")
+            self.assertEqual(single["snp_max_alignment_index_seconds"], "0.02")
+            self.assertEqual(batch_csv["dnp_alignment_index_seconds"], "")
+            self.assertEqual(batch_csv["snp_max_alignment_index_seconds"], "")
             self.assertEqual((dual["throughput_vs_isolated_auto"], batch_csv["throughput_vs_isolated_auto"]),
                              (throughput, str(throughput)))
             self.assertEqual(batch_csv["single_run_wall_seconds"], "")
@@ -215,12 +227,57 @@ class FieldRunnerTests(unittest.TestCase):
             snp = next(r for r in auto["metrics"]["steps"] if r["kind"] == "snp-call")
             self.assertEqual((snp["pileup_seconds"], snp["r_seconds"]), (.35, 1.75))
             self.assertEqual(snp["pileup_time_source"], "engine-pileup")
+            self.assertEqual(snp["alignment_index_seconds"], .01)
+            self.assertEqual(snp["alignment_index_actions"], {"reused": 1})
+            self.assertEqual(auto["metrics"]["steps"][0]["alignment_index_actions"], {"generated": 2})
             self.assertIsNone(snp["observed_samtools"])
             for row in report["runs"]:
                 self.assertEqual(row["parity"], "MATCH")
                 self.assertEqual(row["metrics"]["memory_kernel_peak_mib"], 10)
                 self.assertEqual(row["metrics"]["sampled_block_io_read_bytes"], 300)
                 self.assertEqual(row["metrics"]["mean_container_cpu_cores"], 1)
+
+    def test_missing_one_snp_time_leaves_the_maximum_blank(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, report, session = self.perform(Path(tmp), b"input")
+            run = next(r for r in report["runs"] if r["case"] == "synthetic" and r["mode"] == "auto")
+            steps = [s for s in run["metrics"]["steps"] if s["kind"] == "snp-call"]
+            steps[0]["alignment_index_seconds"] = None
+            self.assertGreater(steps[1]["alignment_index_seconds"], 0)
+            bench.summary(session, report)
+            with (session/"confronto.csv").open(encoding="utf-8-sig") as stream:
+                row = next(r for r in csv.DictReader(stream) if r["case"] == "synthetic" and r["mode"] == "auto")
+            self.assertEqual(row["snp_max_alignment_index_seconds"], "")
+
+    def test_index_time_is_not_inferred_from_pileup_or_an_unrelated_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "output/workflow"
+            step = dict(id="snp_1", workflow="snp-call", started_utc="2026-11-28T12:00:00Z",
+                        finished_utc="2026-11-28T12:00:03Z")
+            write(root / "workflow-state.json", {"steps": [step]})
+            write(root / "parallel/snp/sample-estimates.json", {"snp_1": {"index_seconds": 2.0}})
+            folder = root / "steps/snp_1"
+            (folder / "output/summary").mkdir(parents=True)
+            (folder / "output/summary/resources.tsv").write_text("seconds\n0.5\n")
+            path = folder / "work/snp-acquisition.json"
+            record = {"processes": [{"started_at_unix": 1, "finished_at_unix": 2}],
+                      "alignment_index": {"action": "restored", "source": "private.bam"}}
+            for invalid in (None, True, -1, "1.25", float("inf")):
+                with self.subTest(value=invalid):
+                    if invalid is not None:
+                        record["alignment_index_seconds"] = invalid
+                    write(path, record)
+                    observed = read_run_metrics(tmp)
+                    self.assertEqual(observed["phase_timing_status"], "partial")
+                    self.assertEqual(observed["steps"][0]["missing_phase_timings"], ["alignment_index_seconds"])
+            record["alignment_index_seconds"] = 0.0
+            write(path, record)
+            observed = read_run_metrics(tmp)
+            self.assertEqual(observed["phase_timing_status"], "complete")
+            self.assertEqual(observed["steps"][0]["alignment_index_actions"], {"restored": 1})
+            self.assertEqual(observed["snp_sample_estimates"][0]["index_seconds"], 2.0)
+            self.assertEqual(observed["steps"][0]["alignment_index_seconds"], 0.0)
+            self.assertNotIn("private.bam", json.dumps(observed))
 
     def test_complete_scientific_output_and_process_trace_cannot_hide_missing_phase_timers(self):
         with tempfile.TemporaryDirectory() as tmp:

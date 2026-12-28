@@ -933,6 +933,10 @@ class ManagedSelectionTests(unittest.TestCase):
                 builds = [item for item in details["processes"] if item["stage"] == "alignment-index"]
                 self.assertEqual([item["extra_threads"] for item in builds], [2, 2] if workers == 2 else [])
                 self.assertEqual(details["index_access"], "private-target-scan")
+                self.assertGreaterEqual(details["alignment_index_seconds"], 0)
+                self.assertLessEqual(details["alignment_index_seconds"], details["elapsed_seconds"])
+                for build in builds:
+                    self.assertLessEqual(build["elapsed_seconds"], details["alignment_index_seconds"])
                 self.assertEqual(details["selection_worker_limit"], workers)
                 self.assertEqual(details["parallel"]["workers"], workers)
                 for i, bam in enumerate(bams, 1):

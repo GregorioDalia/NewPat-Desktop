@@ -54,7 +54,7 @@ Risultati da inviare
 --------------------
 Attendi il messaggio finale. PASS indica che confronti e telemetria sono
 completi. TELEMETRIA_INCOMPLETA indica che i confronti sono riusciti ma
-mancano misure delle risorse. Il kit stampa la nuova cartella di sessione.
+mancano misure delle risorse o dei tempi delle fasi. Il kit stampa la nuova cartella di sessione.
 Le cartelle predefinite sono
   Windows    %LOCALAPPDATA%\NewPat-Desktop\collaudi
   Mac        ~/Downloads/Collaudi-NewPat
@@ -64,6 +64,16 @@ l'esito delle verifiche, tempi, risorse osservate e il tempo per completare i
 due esperimenti simultanei. Nel CSV la riga dual riporta il tempo complessivo
 della coppia, la sovrapposizione osservata e il rapporto di produttività
 rispetto a due esecuzioni automatiche consecutive.
+Il tempo di preparazione degli indici privati DNP è già incluso nel tempo
+del pileup. La colonna dnp_alignment_index_seconds misura questa fase per
+tutti i campioni insieme. La colonna dnp_index_seconds riguarda invece
+l’indicizzazione del pileup in R. Per SNP, snp_max_alignment_index_seconds
+indica il tempo individuale più lungo solo se ci sono misure per tutti
+i campioni. In report.json, snp_sample_estimates riporta separatamente
+il tempo degli indici preparati prima delle analisi SNP, quando disponibile.
+Nella riga dual le due nuove colonne restano vuote. Per i totali usa
+il tempo dell’intera esecuzione, perché alcune attività si sovrappongono.
+
 Se compare FAIL, conserva anche errore-locale.log quando presente per
 diagnosticare il problema. Questo log può contenere percorsi personali.
 Lascia sul computer BAM, FASTA e cartelle di lavoro con le tabelle di calling.

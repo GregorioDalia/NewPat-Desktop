@@ -102,8 +102,10 @@ class SnpPreparation:
                 except (OSError, ValueError, pileup_pool.PileupError) as exc:
                     raise ValidationError("Budget R non valido per l’indicizzazione SNP.") from exc
                 extra_threads = pileup_pool._index_extra_threads(limit, 1)
+        index_started = time.monotonic()
         index = prepare_alignment_index(self.bam, sequences, run_command, cancelled=cancelled,
                                         extra_threads=extra_threads)
+        index_seconds = time.monotonic() - index_started
         metadata = work_dir / "snp-acquisition.json"
         plan = {"strategy": "sequential-scan" if reason else "planning", "contigs": contigs,
                 "index_access": "sequential-scan" if reason else None, "external_indexes_used": False,
@@ -117,6 +119,7 @@ class SnpPreparation:
             if index["action"] == "generated" and index["format"] == "BAI":
                 index["extra_threads"] = extra_threads
             plan["alignment_index"] = index
+            plan["alignment_index_seconds"] = index_seconds
         pileup_pool._write_json(metadata, plan)
         if reason and not (sorted_header and pileup_pool.can_select_for_scan(self.bam, index)):
             return 0, self.preparation_command

@@ -468,7 +468,11 @@ def _validated_targets(bams, samples, bed, reference, staging, samtools, cancell
         if index:
             sample["alignment_index"] = index
 
+    # Time the whole batch once, even when individual builds overlap.
+    index_started = time.monotonic()
     _prepare_samples(prepare, bams, samples, workers)
+    if all("alignment_index" in sample for sample in samples):
+        document["alignment_index_seconds"] = time.monotonic() - index_started
     return windows, lengths, targets, dictionary, all_coordinate_sorted
 
 

@@ -56,6 +56,14 @@ di processi del motore, inclusa la cache, rilevato a fine piano. Se il
 sistema non espone il dato, il campo rimane vuoto e memory_peak_status
 vale incomplete. Un dato assente non equivale a zero.
 
+Nel campo phases di ogni prova, alignment_index_seconds misura il tempo
+di preparazione degli indici privati, incluse le attese. Per DNP copre
+l’intero gruppo di campioni. Per SNP riguarda il singolo passaggio ed
+esclude il lavoro delle stime preliminari. alignment_index_actions indica
+quanti indici sono stati creati (generated), riutilizzati (reused) o
+ripristinati dalla cache (restored). Questi tempi sono già inclusi nella
+durata della prova.
+
 overlap_seconds misura quanto tempo i due caller sono rimasti aperti
 insieme. worker_overlap_seconds considera solo gli intervalli registrati
 per i processi samtools e le attività R. Se worker_records_complete è

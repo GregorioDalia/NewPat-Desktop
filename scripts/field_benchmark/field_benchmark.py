@@ -297,7 +297,7 @@ def summary(session, report):
         "peak_overlapping_engines", "engine_overlap_seconds", "peak_cpu_active_interval_experiments",
         "cpu_active_interval_overlap_seconds", "dnp_pileup_seconds", "dnp_index_seconds", "dnp_r_seconds",
         "peak_dnp_samtools", "peak_dnp_r", "peak_snp_sample_steps", "mean_cpu_cores", "peak_kernel_memory_mib",
-        "peak_sampled_memory_mib",
+        "peak_sampled_memory_mib", "dnp_alignment_index_seconds", "snp_max_alignment_index_seconds",
     )
     rows = []
     for wave in report["waves"]:
@@ -321,7 +321,10 @@ def summary(session, report):
             elapsed = run["wall_seconds"]
             metrics = run["metrics"]
             dnp = next((step for step in metrics["steps"] if step["kind"] == "dnp-call"), {})
+            snp_indexes = [s.get("alignment_index_seconds") for s in metrics["steps"] if s["kind"] == "snp-call"]
             row.update(single_run_wall_seconds=elapsed, dnp_pileup_seconds=dnp.get("pileup_seconds"),
+                       dnp_alignment_index_seconds=dnp.get("alignment_index_seconds"),
+                       snp_max_alignment_index_seconds=max(snp_indexes) if snp_indexes and None not in snp_indexes else None,
                        dnp_index_seconds=dnp.get("index_seconds"), dnp_r_seconds=dnp.get("r_seconds"),
                        peak_dnp_samtools=dnp.get("observed_samtools"), peak_dnp_r=dnp.get("observed_r"),
                        peak_snp_sample_steps=metrics.get("peak_overlapping_snp_steps"),

@@ -114,12 +114,15 @@ class SnpIndexBudgetTests(unittest.TestCase):
                 doc = json.loads(self.metadata.read_text())
                 self.assertEqual(doc["parallel"]["workers"], 1)
                 self.assertEqual(doc["parallel"]["reason"], "single-chromosome")
+                self.assertGreaterEqual(doc["alignment_index_seconds"], 0)
                 built = doc["alignment_index"]
                 self.assertEqual((built["action"], built["extra_threads"]), ("generated", expected))
                 self.calls.clear()
                 self.assertEqual(self.plan()[0], 0)
                 self.assertEqual([argv[:2] for argv in self.calls], [["samtools", "view"]])
-                reused = json.loads(self.metadata.read_text())["alignment_index"]
+                repeat = json.loads(self.metadata.read_text())
+                self.assertGreaterEqual(repeat["alignment_index_seconds"], 0)
+                reused = repeat["alignment_index"]
                 self.assertEqual((reused["action"], reused["path"]), ("reused", built["path"]))
                 self.assertNotIn("extra_threads", reused)
 

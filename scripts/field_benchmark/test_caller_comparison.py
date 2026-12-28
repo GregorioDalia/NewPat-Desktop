@@ -50,7 +50,10 @@ def installed_command(argv):
         log.parent.mkdir(parents=True)
         log.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
         metric = "dnp-pileup.json" if kind == "dnp" else "snp-acquisition.json"
-        write(work / metric, {"parallel": {"workers": 1, "observed_max_processes": 1},
+        indexes = ({"samples": [{"alignment_index": {"action": "generated"}} for _ in samples]}
+                   if kind == "dnp" else {"alignment_index": {"action": "reused"}})
+        write(work / metric, {**indexes, "alignment_index_seconds": .2 if kind == "dnp" else .01,
+                              "parallel": {"workers": 1, "observed_max_processes": 1},
                               "processes": [{"started_at_unix": start, "finished_at_unix": start + .75}]})
     if len(samples) > 1:
         table = root / "merged.tsv"
@@ -168,6 +171,10 @@ def test_installed_comparison_validates_real_command_records_and_output_bytes(
         admitted = trial["decision"] == "admitted"
         complete = marker != b"incomplete-workers" and not (marker == b"partial-workers" and admitted)
         assert trial["worker_records_complete"] == complete
+        assert trial["phases"]["0"]["alignment_index_actions"] == {"generated": 2}
+        assert trial["phases"]["0"]["alignment_index_seconds"] == .2
+        assert trial["phases"]["1"]["alignment_index_actions"] == {"reused": 1}
+        assert trial["phases"]["1"]["alignment_index_seconds"] == .01
         assert trial["phases"]["0"]["r_tasks_observed_max"] == 1
         assert trial["phases"]["0"]["r_task_records_complete"] == (marker != b"incomplete-workers")
         assert trial["worker_overlap_seconds"] == (None if marker == b"incomplete-workers" else int(admitted))

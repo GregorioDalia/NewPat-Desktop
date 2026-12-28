@@ -271,6 +271,20 @@ def _caller_overlap(intervals):
     return _overlap(merged)[1]
 
 
+def _index_actions(acquisition, dnp):
+    """Only export counts, never identifiers or private index paths."""
+    counts = {}
+    samples = (acquisition.get("samples") or []) if dnp else [acquisition]
+    for sample in samples:
+        if not isinstance(sample, dict):
+            continue
+        index = sample.get("alignment_index")
+        action = index.get("action") if isinstance(index, dict) else None
+        if action in ("generated", "reused", "restored"):
+            counts[action] = counts.get(action, 0) + 1
+    return counts
+
+
 def _step_metrics(root, state, snp_phases):
     rows = []
     intervals = {"dnp-call": [], "snp-call": []}
@@ -319,6 +333,8 @@ def _step_metrics(root, state, snp_phases):
                 calc, r_source = phase, "engine-r-execution"
         rows.append(dict(kind=kind, ordinal=1 + sum(r["kind"] == kind for r in rows),
                          wall_seconds=duration, pileup_seconds=pileup, index_seconds=_num(blocks.get("index_seconds")),
+                         alignment_index_seconds=_num(acq.get("alignment_index_seconds")),
+                         alignment_index_actions=_index_actions(acq, dnp),
                          planned_samtools=_num(pool.get("planned_workers")), assigned_samtools=_num(pool.get("workers")),
                          observed_samtools=_num(pool.get("observed_max_processes")),
                          budget_workers=_num((pool.get("budget") or {}).get("workers")),
@@ -344,7 +360,7 @@ def read_run_metrics(run_dir: Path) -> dict:
     folder = run / "performance/engine"
     rows, overlap, snp_peak = _step_metrics(workflow, state, _snp_phase_durations(folder))
     for row in rows:
-        required = ["wall_seconds", "pileup_seconds", "r_seconds"]
+        required = ["wall_seconds", "pileup_seconds", "r_seconds", "alignment_index_seconds"]
         if row["kind"] == "dnp-call":
             required.append("index_seconds")
         row["missing_phase_timings"] = [field for field in required if row[field] is None]
@@ -375,8 +391,9 @@ def read_run_metrics(run_dir: Path) -> dict:
                                 ("workers", "reason", "memory_budget_mib", "sample_budget_mib")
                                 if k in snp_budget}
     out["snp_sample_estimates"] = [
-        {"step": step, **{k: estimate[k] for k in ("basis", "memory_mib", "charge_mib", "exclusive",
-                                                    "estimate_seconds", "probe_status") if k in estimate}}
+        {"step": step, "index_seconds": _num(estimate.get("index_seconds")),
+         **{k: estimate[k] for k in ("basis", "memory_mib", "charge_mib", "exclusive",
+                                     "estimate_seconds", "probe_status") if k in estimate}}
         for step, estimate in sorted(estimates.items()) if re.fullmatch(r"snp_[0-9]+", step) and isinstance(estimate, dict)
     ]
     _sample_metrics(folder, summary, out)
@@ -500,6 +517,8 @@ def caller_schedule_evidence(run, state, fixed, overlap, *, experimental):
             raise ValueError(f"{step['id']}: acquisition exceeds its assigned worker ceiling")
         phases[step["id"]] = {"r_workers_planned_max": planned, "r_tasks_observed_max": peak_tasks,
                               "r_task_records_complete": tasks_complete, "r_plan_reasons": reasons,
+                              "alignment_index_seconds": _num(record.get("alignment_index_seconds")),
+                              "alignment_index_actions": _index_actions(record, kind == "dnp-call"),
                               "acquisition_workers": acquisition["workers"], "acquisition_reason": acquisition.get("reason"),
                               "acquisition_observed_max": observed}
     decision = "ordinary" if not experimental else "admitted" if grants else "fallback"
