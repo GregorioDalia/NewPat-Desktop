@@ -149,8 +149,10 @@ def test_reload_locks_sources_through_prepare_and_mount(viewer):
     expect(remove).to_be_disabled()
     resources[0].continue_()
     expect(viewer.get_by_text("Select Tracks", exact=True)).to_be_visible()
-    summary.click()
+    # IGV can show its toolbar before NewPat finishes mounting and closes the sources panel.
     expect(load).to_be_enabled()
+    summary.click()
+    expect(remove).to_be_visible()
     remove.click()
     expect(viewer.locator(".igv-track")).to_have_count(0)
     assert calls.count("igv.prepare") == 1
