@@ -39,8 +39,10 @@ docker run --rm --network=none --mount "type=bind,source=$work,target=/build" \
     --workdir /tmp --entrypoint bash "$image" -euc '
         mkdir src && cd src
         tar -xjf /build/source.tar.bz2 --strip-components=1
-        ./configure --prefix=/usr/local
+        CPPFLAGS="-I/opt/newpat-libdeflate/include" LDFLAGS="-L/opt/newpat-libdeflate/lib" \
+            ./configure --prefix=/usr/local --with-libdeflate
         make -j"$(nproc)" samtools
+        nm --defined-only samtools | grep -w libdeflate_deflate_decompress
         install -m 0755 samtools /build/samtools
     '
 shared=(--env NEWPAT_SAMTOOLS_EVIDENCE=/evidence/fingerprints --env NEWPAT_SAMTOOLS_INPUTS=/fixed)

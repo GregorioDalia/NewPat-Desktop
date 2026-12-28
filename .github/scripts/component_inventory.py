@@ -35,6 +35,29 @@ def image_packages(image):
     return stored
 
 
+def check_codec(record):
+    if (not isinstance(record, dict) or set(record) != {"version", "source_sha256", "linkage"}
+            or record["linkage"] != "static"
+            or not isinstance(record["version"], str)
+            or not re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?", record["version"])
+            or not isinstance(record["source_sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", record["source_sha256"])):
+        raise ValueError("Invalid static libdeflate provenance")
+
+
+def image_codec(image):
+    # This dependency is compiled into samtools, outside the dpkg inventory.
+    record = json.loads(run(image, "cat", "/opt/newpat-libdeflate/source.json"))
+    check_codec(record)
+    build = Path(__file__).resolve().parents[2] / "docker/scientific-runtime/Dockerfile"
+    lines = build.read_text(encoding="utf-8").splitlines()
+    for arg, key in (("LIBDEFLATE_VERSION", "version"), ("LIBDEFLATE_SHA256", "source_sha256")):
+        pins = [line for line in lines if line.startswith(f"ARG {arg}=")]
+        if pins != [f"ARG {arg}={record[key]}"]:
+            raise ValueError(f"Image differs from the reviewed libdeflate pin: {arg}")
+    return record
+
+
 def verify(path, manifest):
     """Validate inventory identities before publishing; image contents are probed during build."""
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size < 4 * 1024 * 1024:
@@ -42,7 +65,7 @@ def verify(path, manifest):
     value = json.loads(path.read_text(encoding="utf-8"))
     expected_keys = {"schema_version", "source_commit", "scientific", "wsl", "scope"}
     if (not isinstance(value, dict) or set(value) != expected_keys
-            or type(value["schema_version"]) is not int or value["schema_version"] not in (1, 2)
+            or type(value["schema_version"]) is not int or value["schema_version"] not in (1, 2, 3)
             or value["source_commit"] != manifest["source_commit"]
             or not isinstance(value["scope"], str) or not value["scope"].strip()):
         raise ValueError("Component inventory source identity mismatch")
@@ -52,8 +75,10 @@ def verify(path, manifest):
     # the exact rootfs archive also creates a new image ID; record it separately.
     marker = {key: item for key, item in manifest["rootfs_provenance"].items()
               if key != "rootfs_image_id"}
-    if (not isinstance(science, dict) or set(science) != {
-            "image_id", "apt_packages_tsv", "r_packages_tsv", "samtools_version"}
+    fields = {"image_id", "apt_packages_tsv", "r_packages_tsv", "samtools_version"}
+    if value["schema_version"] == 3:
+        fields.add("libdeflate")
+    if (not isinstance(science, dict) or set(science) != fields
             or science["image_id"] != manifest["runtime_image"]
             or not isinstance(wsl, dict) or set(wsl) != {
                 "image_id", "apt_packages_tsv", "component_provenance"}
@@ -65,7 +90,11 @@ def verify(path, manifest):
                          (science, "samtools_version"), (wsl, "apt_packages_tsv")):
         if not isinstance(group[field], str) or not group[field].strip():
             raise ValueError("Component inventory is incomplete")
-    if value["schema_version"] == 2:
+    if value["schema_version"] == 3:
+        check_codec(science["libdeflate"])
+        if "libdeflate=yes" not in science["samtools_version"].split():
+            raise ValueError("The reported samtools build lacks libdeflate")
+    if value["schema_version"] >= 2:
         component.dpkg_inventory(science["apt_packages_tsv"])
         packages, other = component.dpkg_inventory(wsl["apt_packages_tsv"])
         if (type(marker.get("schema_version")) is not int or marker["schema_version"] != 3
@@ -98,12 +127,13 @@ def main():
     args = parser.parse_args()
     scientific, rootfs = image_id(args.scientific_image), image_id(args.rootfs_image)
     value = {
-        "schema_version": 2, "source_commit": args.source_commit,
+        "schema_version": 3, "source_commit": args.source_commit,
         "scientific": {"image_id": scientific,
             "apt_packages_tsv": image_packages(scientific),
             "r_packages_tsv": run(scientific, "Rscript", "-e",
                 'write.table(installed.packages()[,c("Package","Version","License")], row.names=FALSE, quote=FALSE, sep="\\t")'),
             "samtools_version": run(scientific, "samtools", "--version"),
+            "libdeflate": image_codec(scientific),
         },
         "wsl": {"image_id": rootfs,
             "apt_packages_tsv": image_packages(rootfs),

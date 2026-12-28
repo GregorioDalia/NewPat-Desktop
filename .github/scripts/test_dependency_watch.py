@@ -159,7 +159,11 @@ class ReportTests(unittest.TestCase):
         self.assertEqual({p.name[7:]: p.current for p in pins if p.policy == "cran"},
                          dict(line.split("\t") for line in packages))
         self.assertEqual({p.name[6:] for p in pins if p.policy == "deb"}, set(watch.DOCKER_ARGS))
-        self.assertEqual(len(pins), 19 + len(packages))
+        self.assertEqual(len(pins), 20 + len(packages))
+        codec = next(p for p in pins if p.name == "libdeflate")
+        filename = f"libdeflate-{codec.current}.tar.gz"
+        self.assertEqual(set(codec.identity["files"]), {filename})
+        self.assertRegex(codec.identity["files"][filename], r"^sha256:[a-f0-9]{64}$")
         workflow = (watch.ROOT / ".github/workflows/dependency-watch.yml").read_text(encoding="utf-8")
         for path in {p.path for p in pins}:
             self.assertIn(f"- '{path}'", workflow)

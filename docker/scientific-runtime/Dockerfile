@@ -1,10 +1,38 @@
 # Scientific base and CRAN snapshot are pinned inputs. Changes require the
 # scientific regression suite against the resulting image.
-FROM rocker/r-ver:4.4.2@sha256:df26749182af64d5263bf64149d51a427b476ed28c4e046997143be3f97fdd7c
+FROM rocker/r-ver:4.4.2@sha256:df26749182af64d5263bf64149d51a427b476ed28c4e046997143be3f97fdd7c AS base
 
 ARG SAMTOOLS_VERSION=1.25
 ARG SAMTOOLS_SHA256=8bbd2b3cb447953149a74ab0b00e3ec4e88a789a27b8373a31fa6b5b2dee02b1
+ARG LIBDEFLATE_VERSION=1.27
+ARG LIBDEFLATE_SHA256=fd87458fadf2cbac51d66762c81f41ed7c7a2bb42047f3c4e6cb74675bae9c72
+
+# Use the upstream decoder with runtime CPU dispatch. Keep CMake and the
+# test executables out of the scientific image and leave system codecs alone.
+FROM base AS deflate-build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl \
+    && curl -fsSL --retry 3 \
+        "https://github.com/ebiggers/libdeflate/releases/download/v${LIBDEFLATE_VERSION}/libdeflate-${LIBDEFLATE_VERSION}.tar.gz" \
+        -o /tmp/libdeflate.tar.gz \
+    && printf '%s  %s\n' "$LIBDEFLATE_SHA256" /tmp/libdeflate.tar.gz | sha256sum --check --strict - \
+    && mkdir /tmp/libdeflate \
+    && tar -xzf /tmp/libdeflate.tar.gz -C /tmp/libdeflate --strip-components=1 \
+    && cmake -S /tmp/libdeflate -B /tmp/build -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DLIBDEFLATE_BUILD_SHARED_LIB=OFF \
+        -DLIBDEFLATE_BUILD_TESTS=ON -DLIBDEFLATE_BUILD_GZIP=OFF \
+        -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_PREFIX=/opt/newpat-libdeflate \
+    && cmake --build /tmp/build --parallel "$(nproc)" \
+    && ctest --test-dir /tmp/build --no-tests=error --output-on-failure \
+    && cmake --install /tmp/build \
+    && test "$(awk '$2 == "LIBDEFLATE_VERSION_STRING" {print $3}' /opt/newpat-libdeflate/include/libdeflate.h)" = "\"$LIBDEFLATE_VERSION\"" \
+    && install -m 0644 /tmp/libdeflate/COPYING /opt/newpat-libdeflate/COPYING \
+    && printf '{"version":"%s","source_sha256":"%s","linkage":"static"}\n' \
+        "$LIBDEFLATE_VERSION" "$LIBDEFLATE_SHA256" > /opt/newpat-libdeflate/source.json
+
+FROM base
 ENV NEWPAT_CRAN_REPOSITORY=https://p3m.dev/cran/__linux__/noble/2025-02-27
+COPY --from=deflate-build /opt/newpat-libdeflate/ /opt/newpat-libdeflate/
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -14,7 +42,6 @@ RUN apt-get update \
         libbz2-dev \
         libcairo2-dev \
         libcurl4-openssl-dev \
-        libdeflate-dev \
         libfontconfig1-dev \
         libfreetype6-dev \
         libfribidi-dev \
@@ -36,9 +63,11 @@ RUN apt-get update \
     && mkdir -p /tmp/samtools-src \
     && tar -xjf /tmp/samtools.tar.bz2 -C /tmp/samtools-src --strip-components=1 \
     && cd /tmp/samtools-src \
-    && ./configure --prefix=/usr/local \
+    && CPPFLAGS="-I/opt/newpat-libdeflate/include" LDFLAGS="-L/opt/newpat-libdeflate/lib" \
+        ./configure --prefix=/usr/local --with-libdeflate \
     && make -j"$(nproc)" \
     && make install \
+    && nm --defined-only /usr/local/bin/samtools | grep -w libdeflate_deflate_decompress \
     && install -D -m 0644 LICENSE /usr/share/doc/newpat-samtools/samtools/LICENSE \
     && install -D -m 0644 "htslib-${SAMTOOLS_VERSION}/LICENSE" \
         /usr/share/doc/newpat-samtools/htslib/LICENSE \

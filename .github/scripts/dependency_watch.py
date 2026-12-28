@@ -66,7 +66,7 @@ def pins(root):
         return partial(upstream.github, repo=repo, patterns=names)
 
     science = read(SCIENCE)
-    r, digest = one(r"^FROM rocker/r-ver:([0-9.]+)@(sha256:[0-9a-f]{64})$", science)
+    r, digest = one(r"^FROM rocker/r-ver:([0-9.]+)@(sha256:[0-9a-f]{64}) AS base$", science)
     yield Pin("R (rocker/r-ver)", r, SCIENCE, partial(upstream.r_image, current=r), "minor")
     yield Pin("rocker/r-ver:" + r, digest, SCIENCE, partial(
         upstream.image_digest, repo="rocker/r-ver", tag=r, arches=("amd64", "arm64")), "digest")
@@ -74,6 +74,10 @@ def pins(root):
     sam_hash = one(r"^ARG SAMTOOLS_SHA256=([0-9a-f]{64})$", science)
     yield Pin("samtools + HTSlib", sam, SCIENCE, github("samtools/samtools", "samtools-{}.tar.bz2"),
               identity={"files": {f"samtools-{sam}.tar.bz2": "sha256:" + sam_hash}})
+    codec = one(r"^ARG LIBDEFLATE_VERSION=([0-9]+\.[0-9]+(?:\.[0-9]+)?)$", science)
+    codec_hash = one(r"^ARG LIBDEFLATE_SHA256=([0-9a-f]{64})$", science)
+    yield Pin("libdeflate", codec, SCIENCE, github("ebiggers/libdeflate", "libdeflate-{}.tar.gz"),
+              identity={"files": {f"libdeflate-{codec}.tar.gz": "sha256:" + codec_hash}})
 
     header, *packages = read(R_PACKAGES).splitlines()
     require(header == "Package\tVersion" and packages, "Missing direct R pins")

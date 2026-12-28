@@ -126,6 +126,10 @@ licenses. The NewPat license does not replace those licenses.
   `/usr/share/doc/newpat-samtools/htslib/LICENSE`,
   `/usr/share/doc/newpat-samtools/htscodecs/LICENSE.md` and
   `/usr/share/doc/newpat-samtools/lz4/LICENSE` before its build sources are removed.
+- **[libdeflate](https://github.com/ebiggers/libdeflate):** samtools links a
+  private static build. The scientific image retains the upstream copyright
+  and license text in `/opt/newpat-libdeflate/COPYING` and the version and
+  source archive digest in `/opt/newpat-libdeflate/source.json`.
 - **Debian packages and the dedicated Docker Engine:** the WSL filesystem is
   assembled by [installer/runtime/Dockerfile](installer/runtime/Dockerfile).
   Its package inventory is stored in `/usr/share/newpat/apt-versions.tsv`,

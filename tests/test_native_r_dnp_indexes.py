@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 from newpat_scientific import dnp_pileup
 from newpat_scientific.dnp_pileup import generate_pileup
-from newpat_scientific.scratch import shared_input_indexes
+from newpat_scientific.errors import ValidationError
+from newpat_scientific.scratch import existing_alignment_index, prepare_alignment_index, shared_input_indexes
 from newpat_scientific.settings import settings_context
 
 from native_engine_helpers import execute_workflow
@@ -103,6 +104,41 @@ class NativeDnpIndexes(unittest.TestCase):
                              f"{''.join(sequence)}\t{'I' * 80}\n")
         sam.write_text(header + "".join(reads))
         samtools("view", "--no-PG", "-b", "-o", bam, sam)
+
+    def test_private_bai_rejects_bad_interior_bgzf_crc_with_and_without_threads(self):
+        bam = self.inputs / "blocks.bam"
+        self.write_bam(bam, 0, self.contigs, depth=2048)
+        lengths = dict.fromkeys(self.contigs, len(self.sequence))
+        clean = bam.read_bytes()
+        # BSIZE in each BGZF header includes the footer and is stored minus one.
+        ends = []
+        start = 0
+        while start < len(clean):
+            self.assertEqual(clean[start+12:start+14], b"BC")
+            start += int.from_bytes(clean[start+16:start+18], "little") + 1
+            ends.append(start)
+        self.assertEqual(start, len(clean))
+        self.assertGreater(len(ends), 4)
+        damaged = bytearray(clean)
+        damaged[ends[len(ends) // 2] - 8] ^= 1  # Change only the CRC, leaving header and EOF intact.
+        samtools("index", bam)
+        expected = Path(str(bam) + ".bai").read_bytes()
+
+        def run(command):
+            return subprocess.run(command, capture_output=True, timeout=30).returncode
+
+        for threads in (0, 2):
+            with self.subTest(extra_threads=threads), shared_input_indexes(self.root):
+                bam.write_bytes(damaged)
+                samtools("quickcheck", bam)
+                with self.assertRaises(ValidationError):
+                    prepare_alignment_index(bam, lengths, run, extra_threads=threads)
+                with existing_alignment_index(bam) as partial:
+                    self.assertIsNone(partial)
+                bam.write_bytes(clean)
+                index = prepare_alignment_index(bam, lengths, run, extra_threads=threads)
+                self.assertEqual(index["action"], "generated")
+                self.assertEqual(Path(index["path"]).read_bytes(), expected)
 
     def set_indexes(self, states):
         for bam, state in zip(self.bams, states, strict=True):

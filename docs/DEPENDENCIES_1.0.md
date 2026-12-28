@@ -1,10 +1,11 @@
 # NewPat 1.0 dependency decisions
 
-Engineering checkpoint, 13 December 2026. The [dependency review](https://github.com/GregorioDalia/NewPat-Desktop/issues/108) lists candidate versions and the reviewed [0.9.100 baseline](https://github.com/GregorioDalia/NewPat-Desktop/releases/tag/v0.9.100). Retaining a version keeps the current integration baseline until the evidence in the final column is available. A reviewed security finding can change that priority. No row grants release acceptance.
+Engineering checkpoint, 28 December 2026. The [dependency review](https://github.com/GregorioDalia/NewPat-Desktop/issues/108) lists candidate versions and the reviewed [0.9.100 baseline](https://github.com/GregorioDalia/NewPat-Desktop/releases/tag/v0.9.100). Retaining a version keeps the current integration baseline until the evidence in the final column is available. A reviewed security finding can change that priority. No row grants release acceptance.
 
 | Surface and source | Integration choice | Evidence and remaining checks |
 | --- | --- | --- |
 | [Scientific image](../docker/scientific-runtime/Dockerfile) | Use samtools and bundled HTSlib 1.25 in the candidate. Keep 1.21 only for the paired regression. | Compare the six-module suite, input identities, pileups and tables on each native architecture. See the [CI comparison procedure](CI_CD.md#isolated-samtools-comparison). |
+| [libdeflate 1.27](https://github.com/ebiggers/libdeflate/releases/tag/v1.27) | Pin the upstream source archive and link the private static library into samtools. Keep the system libraries used by R unchanged. | Run the upstream tests, check the installed symbol, compare full BAM indexes and caller results, and reject damaged blocks on AMD64 and ARM64. Record the version and source SHA-256 separately from the system packages. |
 | R, [14 direct package pins](../docker/scientific-runtime/r-packages.tsv) and scientific system libraries | Keep the R 4.4.2 base digest and dated CRAN snapshot to isolate the acquisition change. Record the resolved APT inventory at build time. | The baseline inventories agree on 141 R package names and versions across architectures. A rebuild can resolve different system packages. Check installed states, full package deltas, numerical results and plots before changing R or the snapshot. |
 | [WSL filesystem](../installer/runtime/Dockerfile) | Keep Bookworm, Engine and CLI 29.9.2, containerd 2.4.2-3, Buildx 0.38.1 and Compose 5.6.1 for now. | The baseline filesystem has 141 installed Debian packages. New daemon or plugin versions require import, offline restart, mounts and Compose checks on the target WSL installation. |
 | Windows client and [WebView2](../src/newpat/desktop/native/windows/dependencies.json) | Retain embedded CPython 3.12.10 and SDK loader 1.0.4314.35. Separate the loader from the host Evergreen runtime. | Check embedded ZIP contents and loader hashes. A new Python minor affects the client contract, installer, launcher and recovery. Confirm runtime version, trust, bridge and update paths on the installed client. |
@@ -25,18 +26,18 @@ Engineering checkpoint, 13 December 2026. The [dependency review](https://github
 
 | Source | Evidence to compare |
 | --- | --- |
-| Docker base images, samtools source and the dated CRAN repository | Resolve both architectures. Record image IDs and digests, the tarball hash, bundled HTSlib version, the full R inventory and the direct pins. Compare identical inputs and selected results between versions. |
+| Docker base images, samtools and libdeflate sources, and the dated CRAN repository | Resolve both architectures. Record image IDs and digests, both tarball hashes, bundled HTSlib version, the full R inventory and the direct pins. Compare identical inputs and selected results between versions. |
 | Ubuntu and Debian packages including the WSL Docker tools | Compare binary package, version and dpkg state from each build. Separate installed packages from residual configuration. For older two-column inventories the state is unknown without an independent check. |
 | Vendored npm and NuGet assets, Python, Lima and the Windows installer compiler | Check the version and hashes at the sources linked above. Compare extracted files, third-party notices and architecture. Record applicable signature checks separately from the local UI tests. |
 | Syft and Grype | Keep the input archive digests and vulnerability database fixed. Compare component identities and multiplicity before comparing matches. Record each tool version separately. |
 
 ### Reading the upstream report
 
-The [workflow](../.github/workflows/dependency-watch.yml) runs a [source reader](../.github/scripts/dependency_watch.py) and [registry readers](../.github/scripts/upstream_sources.py). The current 33 checks cover the following inputs.
+The [workflow](../.github/workflows/dependency-watch.yml) runs a [source reader](../.github/scripts/dependency_watch.py) and [registry readers](../.github/scripts/upstream_sources.py). The current 34 checks cover the following inputs.
 
 | Checks | Selection rule |
 | --- | --- |
-| 17 scientific | Compare the 14 direct R pins with the CRAN source index, samtools and its bundled HTSlib with the published tarball, and the R image with stable numeric tags and the original tag's current digest. Require Linux AMD64 and ARM64 images. The dated CRAN snapshot stays fixed. |
+| 18 scientific | Compare the 14 direct R pins with the CRAN source index, samtools (including HTSlib) and libdeflate with their published tarballs, and the R image with stable numeric tags and the original tag's current digest. Require Linux AMD64 and ARM64 images. The dated CRAN snapshot stays fixed. |
 | 6 WSL | Compare the Bookworm slim index digest and the five Docker packages in the Debian Bookworm stable AMD64 repository. Use `dpkg` to order epochs, versions and revisions. Review Engine and CLI together. |
 | 5 native client and guest | Check the Windows x64 embedded Python ZIP, stable WebView2 SDK, matching Python and Lima files for both Macs, and both Ubuntu Noble guest image checksums for one release date. |
 | 2 offline web bundles | Compare the npm latest versions and integrity records for IGV.js and pdfmake. Review the bundled fonts, licenses and transitive components when replacing either bundle. |

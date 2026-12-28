@@ -2,6 +2,21 @@
 
 NewPat can record wall time, CPU, memory, I/O and process activity for a single analysis. To measure normal elapsed time, run without monitoring. To locate a bottleneck or investigate a failure, repeat with diagnostics enabled and keep the inputs, settings and resource allocation fixed.
 
+## BAM decompression
+
+The scientific image builds [libdeflate](https://github.com/ebiggers/libdeflate) from a pinned
+upstream archive and links it into samtools. HTSlib still reads and checks
+the BGZF blocks and indexes the records. The CPU policy, target selection
+and private index lifetime are unchanged. Each new experiment builds its
+own index when needed.
+
+When comparing builds, record the bundled codec from the component inventory
+along with the samtools version. Compare fresh processes with identical BAM
+bytes, panels and CPU grants. Measure both the full analysis and the index
+interval included in it. A faster decoder can lower CPU work without reducing
+elapsed time by the same proportion. Installed Windows and macOS results
+require separate measurements.
+
 ## Measure an analysis
 
 1. Record the application version and check the environment. In the terminal menu, use **8**.

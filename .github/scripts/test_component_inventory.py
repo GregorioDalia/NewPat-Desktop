@@ -16,6 +16,18 @@ SPEC.loader.exec_module(inventory)
 
 
 class ComponentInventoryTests(unittest.TestCase):
+    def setUp(self):
+        source = Path(__file__).resolve().parents[2] / "docker/scientific-runtime/Dockerfile"
+        pins = dict(re.findall(r"^ARG LIBDEFLATE_(\w+)=(\S+)$", source.read_text(), re.M))
+        self.codec = {"version": pins["VERSION"], "source_sha256": pins["SHA256"], "linkage": "static"}
+
+    def test_scientific_image_must_match_the_reviewed_static_decoder(self):
+        for change in ({"version": "0.0"}, {"source_sha256": "0" * 64}, {"linkage": "shared"},
+                       {"version": 127}, {"source_sha256": "short"}):
+            with self.subTest(change=change), patch.object(inventory, "run",
+                    return_value=json.dumps({**self.codec, **change})), self.assertRaisesRegex(ValueError, "libdeflate"):
+                inventory.image_codec("science")
+
     def test_current_inventory_generation_preserves_dpkg_states_and_rejects_mismatch(self):
         packages = "python3\t3.11\tinstalled\nlibx:amd64\t2\tinstalled\nlibx:i386\t1\tconfig-files\n"
         marker = {"schema_version": 3, "apt_packages": {"python3": "3.11", "libx:amd64": "2"},
@@ -26,12 +38,15 @@ class ComponentInventoryTests(unittest.TestCase):
             self.assertIn(image, ids.values())
             if command == "cat" and args == ("/etc/newpat-runtime.json",):
                 return json.dumps(marker)
+            if command == "cat" and args == ("/opt/newpat-libdeflate/source.json",):
+                self.assertEqual(image, ids["science"])
+                return json.dumps(self.codec)
             if command in {"cat", "dpkg-query"}:
                 return packages
             if command == "Rscript":
                 return "Package\tVersion\tLicense\nbase\t4.4.2\tPart of R\n"
             if command == "samtools":
-                return "samtools 1.25"
+                return "samtools 1.25\nFeatures: libdeflate=yes"
             raise AssertionError(command)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "inventory.json"
@@ -41,7 +56,8 @@ class ComponentInventoryTests(unittest.TestCase):
                     patch.object(inventory, "image_id", side_effect=ids.__getitem__):
                 inventory.main()
             value = json.loads(path.read_text())
-            self.assertEqual(value["schema_version"], 2)
+            self.assertEqual(value["schema_version"], 3)
+            self.assertEqual(value["scientific"]["libdeflate"], self.codec)
             self.assertEqual(value["scientific"]["apt_packages_tsv"], packages)
             self.assertEqual(inventory.verify(path, manifest)["file"], path.name)
             for component, tsv in (("scientific", "python3\t3.11"), ("scientific", packages + packages),
@@ -52,6 +68,19 @@ class ComponentInventoryTests(unittest.TestCase):
                 path.write_text(json.dumps(broken))
                 with self.subTest(component=component, tsv=tsv), self.assertRaises(ValueError):
                     inventory.verify(path, manifest)
+            for change in ({"samtools_version": "libdeflate=no"}, {"libdeflate": {}}, {"libdeflate": None}):
+                broken = copy.deepcopy(value)
+                broken["scientific"].update(change)
+                path.write_text(json.dumps(broken))
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    inventory.verify(path, manifest)
+            del value["scientific"]["libdeflate"]
+            path.write_text(json.dumps(value))
+            with self.assertRaisesRegex(ValueError, "identity mismatch"):
+                inventory.verify(path, manifest)
+            value["schema_version"] = 2
+            path.write_text(json.dumps(value))
+            self.assertEqual(inventory.verify(path, manifest)["file"], path.name)
             value["schema_version"] = 1
             value["scientific"]["apt_packages_tsv"] = value["wsl"]["apt_packages_tsv"] = "python3\t3.11"
             path.write_text(json.dumps(value))
