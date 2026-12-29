@@ -4,7 +4,7 @@ La demo guidata di NewPat esegue DNP e SNP su tre campioni simulati. Puoi provar
 
 Se devi ancora installare NewPat, scegli il file per il tuo sistema nella [tabella dei download](../README.md#installers-by-platform). Su Mac, apri **menu Apple → Informazioni su questo Mac** e scegli il pacchetto Apple Silicon se vedi un chip della serie M, oppure il pacchetto Intel se vedi un processore Intel.
 
-La demo e i conteggi qui sotto valgono sia per la [0.9.100 pubblicata](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/QUICKSTART_IT.md) sia per la [1.0 in sviluppo](RELEASE_1.0.0.md). Per le prove successive usa i file salvati dalla versione con cui stai lavorando. Due build di sviluppo possono mostrare lo stesso numero di versione. Per distinguerle puoi [verificare il commit installato](DISTRIBUTION.md#identify-an-installed-build).
+La demo e i conteggi qui sotto valgono sia per la [0.9.100 pubblicata](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/QUICKSTART_IT.md) sia per la [candidata 1.0.0](RELEASE_1.0.0.md). Per le prove successive usa i file salvati dalla versione con cui stai lavorando. Due build di sviluppo possono mostrare lo stesso numero di versione. Per distinguerle puoi [verificare il commit installato](DISTRIBUTION.md#identify-an-installed-build).
 
 ## Apri la demo
 
@@ -40,7 +40,7 @@ La 0.9.100 include `synthetic-trio-v1`. Nello [ZIP di esempio della 1.0](../exam
 
 ## Provare Contaminazione e CPI
 
-Per questa prova usa le tabelle di `synthetic-trio-v2` nella **1.0 in sviluppo**. Puoi controllare i risultati delle tre analisi senza ripetere il calling. Parti dai DNP.
+Per questa prova usa le tabelle di `synthetic-trio-v2` nella **candidata 1.0.0**. Puoi controllare i risultati delle tre analisi senza ripetere il calling. Parti dai DNP.
 
 1. In **Nuovo esperimento → File di input → Tabelle di calling**, scegli **Tabella DNP**. Carica i tre file in `counts/dnp` e verifica che gli identificativi siano `mother`, `father` e `child`.
 2. In **Analisi**, attiva **Contaminazione**, **CPI prenatale** e **CPI postnatale**. Per la coppia `pair1` assegna `mother` al cfDNA materno e `father` al padre. Per il trio `trio1` assegna `mother`, `father` e `child` rispettivamente a madre, padre e figlio.
@@ -57,7 +57,7 @@ Con le soglie iniziali, i tre valori di log₁₀(CPI) ricadono nell’intervall
 
 ## Per gli esperimenti successivi
 
-Le indicazioni da qui in avanti riguardano la **1.0 in sviluppo**. In **Nuovo esperimento** trovi **Indietro** e **Continua** in alto, accanto ai passaggi.
+Le indicazioni da qui in avanti riguardano la **candidata 1.0.0**. In **Nuovo esperimento** trovi **Indietro** e **Continua** in alto, accanto ai passaggi.
 
 ### Scegliere allineamenti e riferimento
 
@@ -83,7 +83,9 @@ Per entrambi i CPI, nella tabella delle frequenze puoi omettere le due colonne a
 
 Per il CPI, NewPat associa le frequenze al pannello selezionato. In **Analisi** o **Riepilogo** scegli **Verifica le frequenze DNP**. Il controllo funziona anche con le tue tabelle. Le righe rosse mostrano ogni somma diversa da 1, il motivo e lo scarto con segno (`REF + ALT − 1`). Usa **Somma superiore a 1** per verificare prima le eccedenze.
 
-Per i cutoff 0,3, 0,5 e 0,8 di ciascun assembly trovi rispettivamente 58, 54 e 46 somme diverse da 1, comprese le differenze minime dovute alla precisione decimale. Le somme superiori a 1 sono 14, 14 e 8. Il filtro **Scarto assoluto > 0,000001** mostra i 45, 41 e 38 siti indicati nell’avviso. **Le frequenze DNP predefinite sono in verifica.** In **Analisi** scegli una tabella alternativa o conferma di voler usare i valori originali senza correzioni. Ripeti la conferma se cambi tabella predefinita o apri una nuova bozza.
+Per i cutoff 0,3, 0,5 e 0,8 di ciascun assembly trovi rispettivamente 58, 54 e 46 somme diverse da 1, comprese le differenze minime dovute alla precisione decimale. Le somme superiori a 1 sono 14, 14 e 8. Il filtro **Scarto assoluto > 0,000001** restringe l’elenco rispettivamente a 45, 41 e 38 siti. In **Analisi** scegli una tabella alternativa o conferma di voler usare i valori originali senza correzioni. Ripeti la conferma se cambi tabella predefinita o apri una nuova bozza.
+
+Il conteggio iniziale riguarda l’intera tabella. Per ogni nuovo CPI DNP, il PDF sintetico segnala quanti siti con somma diversa da 1 hanno contribuito al calcolo. Nel PDF dettagliato trovi anche le coordinate e lo scarto con segno. Nel prenatale distingui i siti che contribuiscono alla mediana da quelli che entrano solo in altri punti della curva. Un sito escluso può avere effetto su un’altra famiglia che lo ha mantenuto. Gli esperimenti precedenti senza questo dettaglio conservano le informazioni originali.
 
 Il filtro sulle letture Other è indipendente dalla verifica delle frequenze. Nei due CPI, con le impostazioni iniziali, il 10% esatto è ammesso. Puoi cambiare il limite nei parametri.
 
@@ -96,6 +98,8 @@ Se riusi conteggi importati, verifica in **Riepilogo** quale pannello verrà app
 Per **Contaminazione**, scegli il pannello dei siti e controlla che ogni tabella riporti le coordinate, gli alleli `REF` e `ALT` e i conteggi `N_REF`, `N_ALT` e `N_Other`. Se manca una colonna, NewPat indica il file e la colonna da recuperare. Usa la tabella completa prodotta dal programma di calling. Il pannello serve a selezionare i siti. Nel **Riepilogo**, verifica il piano e controlla i campioni indicati sotto ciascun passaggio di Contaminazione. Da sola, l’analisi considera tutti i campioni selezionati per quel marcatore. Con il CPI prenatale considera i presunti padri, con il postnatale i membri dei trii. Un campione condiviso viene considerato una sola volta per marcatore.
 
 Per il **CPI prenatale** e il **CPI postnatale**, l’intervallo inconclusivo del log₁₀(CPI) comprende per impostazione predefinita entrambi gli estremi, −4 e +4. In **Parametri** puoi attivare separatamente **Esclusione sul limite inferiore** e **Attribuzione sul limite superiore**. La prima opzione vale se il valore coincide con un limite inferiore negativo, la seconda se coincide con un limite superiore positivo. Con la sola prima opzione e i limiti predefiniti, −4 dà esclusione e +4 resta inconclusivo. Il CPI calcolato rimane invariato. NewPat confronta il valore e i limiti prima dell’arrotondamento per la visualizzazione. Due numeri che sullo schermo sembrano uguali possono quindi trovarsi da parti diverse del limite. Nel piano verificato trovi anche la soglia superiore del log₁₀(CPI) per il passaggio prenatale.
+
+Nei nuovi calcoli postnatali, se il prodotto dei contributi è esattamente 10.000, si applica la regola per +4 anche se la somma dei logaritmi in R cade appena sopra o sotto +4. Lo stesso vale per 0,0001 e −4. Il programma verifica i contributi dei siti ammessi usando le frequenze decimali originali. Un numero vicino alla soglia conserva il proprio lato del limite anche quando appare uguale alla soglia sullo schermo. Per applicare la verifica a un risultato storico occorre ripetere il calcolo.
 
 ### Esplorare e condividere il grafico del CPI prenatale
 

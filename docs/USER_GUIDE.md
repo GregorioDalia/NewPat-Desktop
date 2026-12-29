@@ -1,6 +1,6 @@
 # Input files, commands and workflows
 
-This guide covers the six modules in the [1.0 development branch](RELEASE_1.0.0.md). For the published installers use the [0.9.100 command reference](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/USER_GUIDE.md). To run a first experiment from the desktop, use the [guided demo](GUI.md#try-the-shared-example) or the [guida rapida in italiano](QUICKSTART_IT.md).
+This guide covers the six modules in the [1.0.0 test candidate](RELEASE_1.0.0.md). For the published installers use the [0.9.100 command reference](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/USER_GUIDE.md). To run a first experiment from the desktop, use the [guided demo](GUI.md#try-the-shared-example) or the [guida rapida in italiano](QUICKSTART_IT.md).
 
 <a id="comandi-diretti"></a>
 
@@ -191,6 +191,10 @@ For prenatal (`cpi`) and postnatal (`cpin`) analyses, `log_cpi_lower` and `log_c
 | --- | --- |
 | `log_cpi_exclude_at_lower` | Exclusion at the exact lower limit when that limit is negative. |
 | `log_cpi_include_at_upper` | Attribution at the exact upper limit when that limit is positive. |
+
+During postnatal validation NewPat checks the threshold position using the original decimal inputs and the eligible contributions. If that check changes the position relative to a limit, `Summary_Postnatal_CPI.txt` carries the decision values and records the original R logarithm in `Log10_CPI_native` for the affected row. An existing summary without the extra column remains readable.
+
+For DNP analyses with contributing sites where REF + ALT differs from 1, each affected pair and panel or trio has a `*_DNP_frequency_usage.tsv` table. `Frequency_delta` is REF + ALT − 1. For a prenatal curve, `Used_at_median` separates sites contributing at the median from those contributing only at other thresholds.
 
 For example, preview prenatal settings with an inconclusive interval of (−3, +2]. A log₁₀(CPI) of −3 gives exclusion and +2 remains inconclusive.
 

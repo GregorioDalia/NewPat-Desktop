@@ -79,8 +79,8 @@ def requires_windows_bootstrap(version):
 
 def verify_windows_installer_fixture(evidence, manifest):
     """Compiled fixture results are not execution of the shipped setup or SAC."""
-    # Schema 3 also checks two updates starting from 1.0.0. Development still
-    # identifies as 0.9.100, whose earlier fixture reports remain readable.
+    # Schema 3 checks two updates starting from 1.0.0. Accept the earlier
+    # fixture schemas only when inspecting historical pre-1.0 builds.
     version = manifest["version"]
     schemas = (3,) if is_modern_release(version) else (1, 2, 3) if uses_newpat_layout(version) else (1,)
     require(isinstance(evidence, dict) and type(evidence.get("schema_version")) is int

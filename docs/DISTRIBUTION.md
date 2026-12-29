@@ -12,7 +12,7 @@ Choose your operating system and processor in the [installer download table](../
 
 The scientific image contains R, samtools, the analysis scripts and their dependencies. NewPat uses an image built for the target CPU architecture. Each analysis container runs offline, reads selected inputs through read-only mounts and writes to its own run directory.
 
-For an exact build, keep the full archive or installer and its checksum. On Windows choose the complete ZIP for a particular version. The online setup can download a newer stable payload when it runs. The [published guides](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/README.md) accompany 0.9.100. See the [1.0 draft notes](RELEASE_1.0.0.md) before using development features.
+For an exact build, keep the full archive or installer and its checksum. On Windows choose the complete ZIP for a particular version. The online setup can download a newer stable payload when it runs. The [published guides](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/README.md) accompany 0.9.100. See the [1.0.0 candidate notes](RELEASE_1.0.0.md) before testing this branch.
 
 ## Install
 

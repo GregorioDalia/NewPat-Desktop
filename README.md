@@ -12,7 +12,7 @@ Analyses run locally using the bundled R and samtools environment. After setup y
 | Version | Start here |
 | --- | --- |
 | **0.9.100 · stable** | [Download an installer](#installers-by-platform) · [Published guides](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/README.md) · [Guida rapida in italiano](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/QUICKSTART_IT.md) |
-| **1.0 · in development** | [What changes](docs/RELEASE_1.0.0.md) · [English desktop guide](docs/GUI.md) · [Guida rapida in italiano](docs/QUICKSTART_IT.md) · [Identify a review build](docs/DISTRIBUTION.md#identify-an-installed-build) |
+| **1.0.0 · test candidate** | [What changes](docs/RELEASE_1.0.0.md) · [English desktop guide](docs/GUI.md) · [Guida rapida in italiano](docs/QUICKSTART_IT.md) · [Identify a review build](docs/DISTRIBUTION.md#identify-an-installed-build) |
 
 The installers below deliver the stable application. The analysis options and examples on this branch describe 1.0, which still requires [installer testing and scientific review](docs/ROADMAP.md#follow-up-verification).
 
@@ -54,7 +54,7 @@ Start from [aligned reads or existing count tables](OVERVIEW.md). For BAM or CRA
 | **Postnatal CPI** | Mother, alleged father and child count tables, sample trios, and population allele frequencies | One CPI per trio, its base-10 logarithm and a table of included and excluded sites |
 | **Fetal sex** | Maternal cfDNA from one sample, with DNP or SNP markers on autosomes and X, and SNPs on Y | Regional counts, available ratios, three site tables and a classification status |
 
-- **Panels.** Use the [bundled GRCh37 or GRCh38 files](docs/GUI.md#choose-bundled-panels) or your own panels and matching frequencies. The bundled DNP frequencies are under review. Inspect the flagged sums before confirming use of the original values.
+- **Panels.** Use the [bundled GRCh37 or GRCh38 files](docs/GUI.md#choose-bundled-panels) or your own panels and matching frequencies. Check REF + ALT before confirming the bundled DNP frequencies. The CPI reports flag contributing sites whose frequencies do not sum to one.
 - **Families.** Assign the sample roles for each pair or trio. For CPI from alignments, use autosomal panels (chromosomes 1–22). For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), choose DNP/DNP/SNP or SNP/SNP/SNP for autosomes, X and Y in that order.
 - **Reusing counts.** DNPcall and SNPcall can share alignments. Choose **Review loci after calling** to pause before the downstream analyses. To start from completed calls, use **New analysis from calling tables**. [Review exclusions](docs/GUI.md#review-loci-after-calling) for each family or sample. NewPat keeps the original tables.
 

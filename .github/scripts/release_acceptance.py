@@ -347,7 +347,7 @@ def reviewable_path(path, *, reliability=False, multiplatform=False, revised_r=F
     if path in PINNED_REPORT_SHA256:
         if not (revised_r and version) or removed or after_sha256 != PINNED_REPORT_SHA256[path]:
             return False
-        # The 1.0 development branch still carries the 0.9.100 client version.
+        # Keep the earlier 0.9.100 provenance readable alongside numeric releases.
         if path == MAC_TIMING_BASELINE:
             return uses_newpat_layout(version)
         return version == "0.9.100" or is_modern_release(version)

@@ -5,7 +5,7 @@ Use the guides for the build you have installed. The demo checks the same DNP an
 | Version | Where to start |
 | --- | --- |
 | **0.9.100 · published** | [Release notes](RELEASE_0.9.100.md) · [Guides at the published tag](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/docs/README.md). Use the examples saved by your installation. |
-| **1.0 · development** | [What changes in 1.0](RELEASE_1.0.0.md) · [Verify the installed build](DISTRIBUTION.md#identify-an-installed-build) · [Try the v2 example tables](USER_GUIDE.md#plan-an-analysis-with-the-example-tables). The guides below describe this branch. |
+| **1.0.0 · test candidate** | [What changes in 1.0](RELEASE_1.0.0.md) · [Verify the installed build](DISTRIBUTION.md#identify-an-installed-build) · [Try the v2 example tables](USER_GUIDE.md#plan-an-analysis-with-the-example-tables). The guides below describe this branch. |
 
 <a id="installare"></a>
 

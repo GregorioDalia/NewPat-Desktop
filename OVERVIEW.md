@@ -1,6 +1,6 @@
 # NewPat at a glance
 
-Choose an analysis from your starting files. This table covers the [1.0 development branch](docs/RELEASE_1.0.0.md). For an installation from the published downloads, see the [0.9.100 overview](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/OVERVIEW.md).
+Choose an analysis from your starting files. This table covers the [1.0.0 test candidate](docs/RELEASE_1.0.0.md). For an installation from the published downloads, see the [0.9.100 overview](https://github.com/GregorioDalia/NewPat-Desktop/blob/v0.9.100/OVERVIEW.md).
 
 To try NewPat with the bundled samples, open **Environment and help → Open demo**. [Guida rapida in italiano](docs/QUICKSTART_IT.md) · [English demo instructions](docs/GUI.md#try-the-shared-example)
 
@@ -13,7 +13,7 @@ To try NewPat with the bundled samples, open **Environment and help → Open dem
 | Mother, alleged father and child counts | Assign a postnatal trio and supply population frequencies | Per-site and combined paternity indices |
 | Maternal cfDNA alignment or counts for autosomes, X and Y | Choose **Fetal sex** and select a marker set for that sample | Regional counts, available ratios, three site tables and the classification status |
 
-Both callers can share BAM or CRAM files and the exact local FASTA. Use the bundled GRCh37 or GRCh38 panels or supply your own. The bundled DNP frequencies require explicit confirmation pending review. To calculate a CPI, choose the analysis, assign the family roles and supply matching frequencies.
+Both callers can share BAM or CRAM files and the exact local FASTA. Use the bundled GRCh37 or GRCh38 panels or supply your own. Check the highlighted REF + ALT sums and confirm your choice before using the bundled DNP frequencies. To calculate a CPI, choose the analysis, assign the family roles and supply matching frequencies.
 
 For [fetal sex](docs/GUI.md#select-fetal-sex-inputs), choose DNP/DNP/SNP or SNP/SNP/SNP for autosomes, X and Y in that order. A combined autosomal/X DNP table plus a Y SNP table also works. The desktop checks the filtered site counts and median autosomal fetal fraction before interpreting the three ratios. [Compare the two worked cases](tests/fixtures/fetal_sex/README.md) with their original tables.
 

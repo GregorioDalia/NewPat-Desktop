@@ -1,6 +1,6 @@
 # NewPat 1.0.0
 
-**Draft for review.** [0.9.100](RELEASE_0.9.100.md) remains the published version. This branch can display the same version during development. [Identify a review build](DISTRIBUTION.md#identify-an-installed-build) by its source commit and package checksum.
+**Test candidate.** The client and package identify this version as 1.0.0. [0.9.100](RELEASE_0.9.100.md) remains the published version. [Identify the candidate](DISTRIBUTION.md#identify-an-installed-build) by source commit and package checksum.
 
 In 1.0 you can pause after DNPcall or SNPcall, review individual sites and use the same counts for different analyses. Each calculation records its own sample roles, exclusions and settings. The desktop supports both GRCh37 and GRCh38, shows how the resources were allocated and checks archived results again before preparing a report.
 
@@ -19,6 +19,8 @@ In 1.0 you can pause after DNPcall or SNPcall, review individual sites and use t
 
 - **Prenatal and postnatal CPI** use autosomes 1–22. For a new calculation from alignments, supply autosomal calling panels for the family members. When reusing counts, inspect the recorded non-autosomal exclusions. The prenatal summary adds `Log10_CPI_medianFF` before display rounding. The earlier `CPI_medianFF` field keeps three decimals.
 - **CPI interpretation** uses the verified settings saved with the run. By default, log₁₀(CPI) values exactly at −4 and +4 are inconclusive. For prenatal and postnatal CPI you can now choose exclusion at the negative lower limit and attribution at the positive upper limit independently. An older rounded summary can require a new run when the saved curve cannot resolve a boundary. [Reading results](GUI.md#read-the-result-summary)
+- **Postnatal thresholds** follow the selected rule for an exact product at a limit even if summing logarithms introduces a tiny numerical difference. Near values on either side retain their own classification. Existing archives keep their original interpretation.
+- **DNP frequency reporting** identifies deviations from REF + ALT = 1 among contributing sites for each CPI result. The short PDF reports the count and the detailed PDF lists the positions and signed deviations. Prenatal results distinguish sites used at the median from those used only at other thresholds.
 - **Contamination** uses the selected family roles in each marker branch. Check the sample and number of informative sites alongside its mean. A sample with no informative sites has no estimate.
 - **Fetal sex** in the desktop wizard uses DNP/DNP/SNP or SNP/SNP/SNP in autosomes/X/Y order. The default minimum counts after filtering are 30 informative autosomal sites, 10 informative X sites and 10 included Y sites. The median autosomal fetal fraction must reach 0.5% for DNP or 2% for SNP by default. Change these thresholds independently. They apply only to fetal sex. [Regional inputs](GUI.md#select-fetal-sex-inputs)
 - **Interactive HTML** combines three prenatal curves and marks median fetal reads with a red vertical line. Only prenatal CPI supports interactive HTML export. For postnatal CPI the report shows the final log₁₀(CPI) and its interpretation per trio. The detailed PDF includes individual locus contributions.
@@ -27,7 +29,7 @@ When checking fetal sex, compare the [native output and desktop assessment](../t
 
 ## Running and reviewing experiments
 
-**Panels and frequencies.** The desktop includes 30 panel and frequency files for GRCh37 and GRCh38. Replace individual files as needed. For custom lists, declare the assembly and use the matching FASTA. Bundled DNP population frequencies remain under review and require confirmation. [Check the highlighted rows](GUI.md#choose-bundled-panels) for signed differences from one. The application preserves the supplied values.
+**Panels and frequencies.** The desktop includes 30 panel and frequency files for GRCh37 and GRCh38. Replace individual files as needed. For custom lists, declare the assembly and use the matching FASTA. The six original DNP population frequency tables ship unchanged and require confirmation. [Check the highlighted rows](GUI.md#choose-bundled-panels) for signed differences from one. The application preserves the supplied values.
 
 **Review after calling.** Open the saved calling experiment and choose **Review loci and continue** to restore its planned analyses. Exclusions apply to one pair or trio for CPI and to the chosen sample and analysis otherwise. The detailed report includes optional reasons.
 
@@ -39,6 +41,6 @@ When checking fetal sex, compare the [native output and desktop assessment](../t
 
 ## Qualification still open
 
-The postnatal CPI summary and PDF compare the recorded log₁₀(CPI) with the saved limits. A mathematical equality can yield a logged value just above or below a limit. The interpretation of that case is [under review](https://github.com/GregorioDalia/NewPat-Desktop/issues/111).
+The current icon and the original frequency tables are retained. The fetal sex site minima remain configurable pending experimental assessment. Agree on the evaluation criteria for the [family WGS comparisons](VALIDATION.md#reproducible-comparisons-for-family-wgs-cases) before inspecting study results.
 
-Before selecting the build for testing, complete the [candidate checklist](ROADMAP.md#select-the-build-for-testing). The [acceptance record](INSTALLER_ACCEPTANCE.md#candidate-observations) separates 15 desktop scenarios and seven mandatory upgrade routes from the six module reviews. The final installer tests, performance comparisons on target machines and validation on representative data remain open.
+Before qualifying the complete installer set, complete the [candidate checklist](ROADMAP.md#select-the-build-for-testing). The [acceptance record](INSTALLER_ACCEPTANCE.md#candidate-observations) separates 15 desktop scenarios and seven mandatory upgrade routes from the six module reviews. The final installer tests, performance comparisons on target machines and validation on representative data remain open.
