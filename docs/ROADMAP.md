@@ -18,7 +18,7 @@ The Windows 11 and Apple M1 field measurements used build `864020e`. The release
 
 ## Follow-up verification
 
-The [1.0 draft notes](RELEASE_1.0.0.md) describe the behavior implemented on the integration branch. Use the [installed observation forms](INSTALLER_ACCEPTANCE.md#candidate-observations) to record checks against the final installer set. Historical timings and CI results keep their original scope.
+The [1.0.0 candidate notes](RELEASE_1.0.0.md) describe the behavior implemented on the integration branch. Use the [installed observation forms](INSTALLER_ACCEPTANCE.md#candidate-observations) to record checks against the final installer set. Historical timings and CI results keep their original scope.
 
 | Area | What to check next |
 | --- | --- |
@@ -32,13 +32,13 @@ Check the [CPI boundary rules](GUI.md#read-the-result-summary) in the archive an
 
 For Contamination, [check imported SNP and DNP counts](INPUT_VALIDATION.md#file-requirements) with `REF`, `ALT` or both missing. Even with a complete panel, NewPat must identify the file and missing columns before estimating contamination.
 
-### Decisions awaiting domain review
+### Candidate decisions and remaining study questions
 
-| Topic | What remains to decide |
+| Topic | Decision and verification |
 | --- | --- |
-| Postnatal CPI at a threshold | Agree on the interpretation when the exact product is on a threshold but the recorded sum of logarithms is just above or below it. A rounded display value alone cannot establish equality. Keep genuinely distinct values on their respective sides of the limit. [Boundary review](https://github.com/GregorioDalia/NewPat-Desktop/issues/111) |
-| DNP population frequencies | Verify the flagged REF and ALT sums before distribution, especially sums above one. Keep original frequencies and review the signed deviations separately from the Other read filter. |
-| Representative data | When the synthetic family datasets are ready, agree on expected results and acceptance criteria per condition. Include known mixtures, related and unrelated comparisons, low fetal fractions, controls and contamination. Record the observed coverage in the [validation worksheet](VALIDATION.md). |
+| Postnatal CPI at a threshold | Apply the selected endpoint rule to an exact product. Check values on either side separately even if their displayed values coincide. Compare the saved interpretation in the desktop and both PDFs. [Boundary cases](https://github.com/GregorioDalia/NewPat-Desktop/issues/111) |
+| DNP population frequencies | Keep the six original tables. Confirm the warning before use. Verify that only contributing loci appear in the report, with the correct signed difference and prenatal median membership. |
+| Representative data | Confirm evaluation criteria, replicates and controls for the [WGS comparisons](VALIDATION.md#reproducible-comparisons-for-family-wgs-cases). Assess the configurable 30/10/10 site minima for fetal sex separately in both marker modes. |
 
 Scientific reference implementations, analytical test cases and domain review serve different purposes. Record which comparison you performed and the evidence it supports. For an issue, include the software version, platform, expected behavior, observed behavior and the smallest input that reproduces it. The package acceptance process records which checks ran on an installer and which observations came from a physical device.
 
@@ -51,9 +51,9 @@ Before starting the full installer build, record the decisions and evidence for 
 | Item | Evidence to retain |
 | --- | --- |
 | Postnatal CPI interpretation | Record the agreed equality rule and compare the desktop and PDF at both limits, including custom limits and archived results. |
-| Panel and frequency review | Confirm the original DNP files or record the replacements. If an input changes, update the catalog hashes, recheck all three cutoffs in both assemblies and reconcile the [English](GUI.md#choose-bundled-panels) and [Italian](QUICKSTART_IT.md#scegliere-i-pannelli-predefiniti) counts. |
+| Panel and frequency review | Verify the six original frequency files against the catalogue and recheck all three cutoffs in both assemblies against the [English](GUI.md#choose-bundled-panels) and [Italian](QUICKSTART_IT.md#scegliere-i-pannelli-predefiniti) counts. |
 | Scientific comparisons | Agree on the expected results and acceptance criteria for each [representative condition](VALIDATION.md#reproducible-comparisons-for-family-wgs-cases). Record results only after the actual run. |
-| Application identity | Confirm the icon and the numeric version in both the client and package metadata. Match the versioned release notes and distribution inventory to the chosen source. Keep stable download links on the published release. |
+| Application identity | Keep the current icon. Verify 1.0.0 in the client, the package and the release notes. Keep download links on the published release until promotion. |
 | Examples and guides | [Check the six modules](VALIDATION.md#check-all-six-modules-with-the-examples) and run the [documentation and package checks](../.github/RELEASE.md#finalize-documentation-for-each-release). |
 | CI and source revision | Record the full commit and successful required check, including both macOS client architectures. Linux ARM64 scientific checks and the macOS ARM64 client cover different execution environments. |
 

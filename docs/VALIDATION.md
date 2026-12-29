@@ -141,7 +141,15 @@ Test cancellation through both the supported interface and CLI. A failed run mus
 
 ## Reproducible comparisons for family WGS cases
 
-The proposed [family study](https://github.com/GregorioDalia/NewPat-Desktop/issues/117) uses 1000 Genomes trios as a source of whole-genome sequencing (WGS) data. The proposed 30× depth describes the source genomes. Record the simulated cfDNA depth and fetal fraction independently. The cohort, simulation conditions, number of replicates, expected outcomes and acceptance criteria remain subject to scientific review.
+The [family study](https://github.com/GregorioDalia/NewPat-Desktop/issues/117) uses 1000 Genomes trios as a source of whole-genome sequencing (WGS) data. Keep the original trios for postnatal comparisons. Define biological and unrelated comparisons in advance. Verify pedigree and relatedness before assigning a negative comparison. A different family identifier alone does not establish that the participants are unrelated.
+
+For prenatal comparisons, record the target and observed mixture depth separately from the source WGS depth. Record the negative control (0% fetal fraction) separately from the low-fraction conditions. The study and its scientific assessment remain open.
+
+Before testing, agree on the following items and record the decisions with the study.
+
+- Specify the number of replicates, the unrelated comparisons, any additional low-fraction and known-contamination controls, and the expected outcome per condition.
+- Define acceptable differences, units and denominators before comparing estimates. Count missing, non-calculable, inconclusive, indeterminate and non-assessable outcomes separately where applicable. Record technical failures separately from scientific outcomes.
+- Assess the two fetal sex marker combinations separately. Report both the proportion assessable among all cases and agreement among classified cases. Keep 30/10/10 as the initial site minima. If tuning these minima, separate exploratory families from those used to evaluate the revised settings.
 
 Keep a local record for each case and replicate. Freeze the reference results and comparison plan before inspecting the candidate outputs.
 

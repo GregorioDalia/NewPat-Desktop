@@ -44,6 +44,21 @@ Confronta [PDF sintetico e dettagliato](QUICKSTART_IT.md#esportare-e-ripetere-un
 
 Chiudi e riapri l’app. Controlla i risultati salvati, i ruoli dei campioni, le preferenze e i file originali. Ripeti un’analisi e verifica che abbia una cartella distinta. Per catene di analisi, esclusioni e controlli negativi segui la [scheda di verifica](VALIDATION.md#composite-plans).
 
+### Controllare insieme soglie e frequenze DNP
+
+Usa una copia della tabella `frequencies/dnp.tsv` dell’esempio v2 in una cartella separata. Lascia inalterate le coordinate e sostituisci solo le due frequenze.
+
+| Posizioni su chr1 | Ref_f.pop | Alt_f.pop |
+| --- | ---: | ---: |
+| 50 e 51 | 0.96 | 0.05 |
+| 140 e 141 | 0.95 | 0.05 |
+| 230 e 231 | 0.995 | 0.005 |
+
+1. Seleziona la copia come tabella personalizzata. In **Verifica le frequenze DNP** controlla che solo il primo sito presenti lo scarto +0,01.
+2. Con i tre conteggi DNP del trio v2, avvia entrambi i CPI senza esclusioni. Nel postnatale i contributi 10, 10 e 100 danno 10.000. Confronta il log₁₀(CPI) pari a +4 e l’esito **Inconclusivo** con la regola iniziale. Ripeti attivando **Attribuzione sul limite superiore** e controlla che cambi l’esito a parità di CPI.
+3. Controlla l’avviso per un solo sito nel PDF sintetico e le coordinate e lo scarto nel dettagliato. Per la coppia prenatale il primo sito contribuisce anche alla mediana.
+4. Escludi il primo sito solo dal trio postnatale e ricalcola. Il CPI del trio scende a 1.000. Controlla che l’avviso sulle frequenze scompaia per il trio e rimanga per la coppia. Riapri i risultati dall’archivio e confronta i due PDF.
+
 ## Prova di aggiornamento e recupero
 
 Chi coordina prepara [un’unica coppia di build per tutti e sette i percorsi](INSTALLER_ACCEPTANCE.md#installed-upgrade-trials). Per la prima 1.0.0 si parte dalla candidata e si passa a una versione superiore, che può restare privata. Registra entrambi i commit, ID di build e pacchetti. Per la prova privata segui la [procedura di preparazione](INSTALLER_ACCEPTANCE.md#prepare-a-staged-trial) e usa il [comando di avvio per il sistema assegnato](INSTALLER_ACCEPTANCE.md#launch-the-installed-gui-for-a-staged-trial).
