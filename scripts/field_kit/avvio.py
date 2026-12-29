@@ -41,7 +41,7 @@ def select_file(title, directory, filter_spec):
     else:
         env.update(NEWPAT_KIT_DIALOG_TITLE=title, NEWPAT_KIT_DIALOG_DIRECTORY=str(directory),
                    NEWPAT_KIT_DIALOG_FILTER=filter_spec)
-        command = [str(Path(env["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
+        command = [str(Path(env["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
                    "-NoProfile", "-STA", "-Command", DIALOG_WINDOWS]
     result = subprocess.run(command, env=env, stdout=subprocess.PIPE, encoding="utf-8")
     if result.returncode or not result.stdout.strip():

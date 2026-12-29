@@ -43,7 +43,7 @@ class FieldKitTests(unittest.TestCase):
                                                      "architecture": "arm64"}))
             # Use only the files in the ZIP, as in the embedded interpreter.
             check = """
-import json, platform, sys
+import json, os, platform, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd()))
 import avvia_kit, avvio, field_benchmark, version_comparison
@@ -64,13 +64,23 @@ for system in ('win32', 'darwin'):
             raise AssertionError('Mismatched installed package accepted')
     path.write_text(json.dumps(original))
 sys.platform = 'win32'
-selected = iter([Path('legacy/current.json'), Path('sample.bam'), Path('ref.fa'), Path('dnp.txt'), Path('snp.txt')])
-avvio.select_file = lambda *_: next(selected)
+os.environ['SYSTEMROOT'] = str(Path('Windows root').resolve())
+files = [Path(name).resolve() for name in ('legacy/current.json', 'sample.bam', 'ref.fa', 'dnp.txt', 'snp.txt')]
+for file in files:
+    file.parent.mkdir(exist_ok=True)
+    file.touch()
+selected = iter(files)
+def choose_file(command, *, env, stdout, encoding):
+    assert Path(command[0]) == Path(os.environ['SYSTEMROOT']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    assert command[1:] == ['-NoProfile', '-STA', '-Command', avvio.DIALOG_WINDOWS]
+    assert env['NEWPAT_KIT_DIALOG_TITLE'] and env['NEWPAT_KIT_DIALOG_FILTER']
+    return subprocess.CompletedProcess(command, 0, str(next(selected)) + '\\r\\n')
+avvio.subprocess.run = choose_file
 version_comparison.baseline_app = lambda path: None
 def check_selected(opts, selected_app, output):
-    assert opts.baseline == Path('legacy/current.json') and selected_app == app.resolve()
-    assert opts.bam == [Path('sample.bam')] and opts.reference == Path('ref.fa')
-    assert opts.dnp_panel == Path('dnp.txt') and opts.snp_panel == Path('snp.txt')
+    assert opts.baseline == files[0] and selected_app == app.resolve()
+    assert opts.bam == [files[1]] and opts.reference == files[2]
+    assert opts.dnp_panel == files[3] and opts.snp_panel == files[4]
     assert opts.rounds == 4
     return 17
 version_comparison.run = check_selected
