@@ -33,7 +33,8 @@
     "cutoff": "0.3",
     "source": "PopFreq_DNPs_cutoff0.3.txt",
     "sha256": "0ec04067ba74e37e06580b731af123f68ec2d19becaa1b294bda280db5786935",
-    "frequency_warnings": 45
+    "frequency_warnings": 45,
+    "frequency_differences": 58
   },
   {
     "build": "grch37",
@@ -42,7 +43,8 @@
     "cutoff": "0.5",
     "source": "PopFreq_DNPs_cutoff0.5.txt",
     "sha256": "668521b6d1f53d942007599acc1dbc98763a1e036525208789b235613437cf90",
-    "frequency_warnings": 41
+    "frequency_warnings": 41,
+    "frequency_differences": 54
   },
   {
     "build": "grch37",
@@ -51,7 +53,8 @@
     "cutoff": "0.8",
     "source": "PopFreq_DNPs_cutoff0.8.txt",
     "sha256": "8f02ef8b45434d12881ba64d04a5c0cb84987cf6086859d7f6f943bf77a8d417",
-    "frequency_warnings": 38
+    "frequency_warnings": 38,
+    "frequency_differences": 46
   },
   {
     "build": "grch37",
@@ -168,7 +171,8 @@
     "cutoff": "0.3",
     "source": "PopFreq_DNPs_cutoff0.3.txt",
     "sha256": "cf0be6a8601426e0fe71b6bcc136354cb4882d7070535aaf864eaca71fde3127",
-    "frequency_warnings": 45
+    "frequency_warnings": 45,
+    "frequency_differences": 58
   },
   {
     "build": "grch38",
@@ -177,7 +181,8 @@
     "cutoff": "0.5",
     "source": "PopFreq_DNPs_cutoff0.5.txt",
     "sha256": "146c34e6ab8f8f58677b1a5db7eaf54ae5b443641bba2dc154df524b62a8dcc7",
-    "frequency_warnings": 41
+    "frequency_warnings": 41,
+    "frequency_differences": 54
   },
   {
     "build": "grch38",
@@ -186,7 +191,8 @@
     "cutoff": "0.8",
     "source": "PopFreq_DNPs_cutoff0.8.txt",
     "sha256": "85ef8061caf1d330381b3928bae213397ec45f259dd72cba03bfce648645d306",
-    "frequency_warnings": 38
+    "frequency_warnings": 38,
+    "frequency_differences": 46
   },
   {
     "build": "grch38",

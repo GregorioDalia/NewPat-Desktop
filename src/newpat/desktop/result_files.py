@@ -92,6 +92,9 @@ def case_digest(run_id, group, source, entry, subject=None, reviews=None):
         identity.append("unverified_cpi_guides")
     if reviews:
         identity.append(reviews)
+    if "dnp_frequency_usage" in entry:
+        # Bind both PDF formats to the same per-family, per-panel evidence.
+        identity.append(entry["dnp_frequency_usage"])
     return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -143,7 +146,7 @@ def index_artifacts(context, *, expected_outputs=None, families_only=False):
                 return prefix + sample
         return sample
 
-    def visit(value, prefix, inherited, depth=0):
+    def visit(value, prefix, inherited, depth=0, field=None):
         if depth > 30:
             return
         if isinstance(value, list):
@@ -209,10 +212,12 @@ def index_artifacts(context, *, expected_outputs=None, families_only=False):
                     if "sha256" in value:
                         # A malformed fingerprint is distinct from an old record without one.
                         record["recorded_sha256"] = value["sha256"] if isinstance(value["sha256"], str) else ""
+                    if field == "dnp_frequency_usage":
+                        record[field] = {k: value[k] for k in ("count", "count_at_median") if k in value}
                     index[relative] = {**index.get(relative, {}), **record}
         for key, item in value.items():
             if key not in {"source", "request", "command", "script_sha256"}:
-                visit(item, prefix, info, depth + 1)
+                visit(item, prefix, info, depth + 1, key)
 
     for document, prefix, standalone in context["documents"]:
         inherited = {} if standalone is None else {"module": standalone["module"], "marker": standalone["marker"], "step_id": standalone["id"]}

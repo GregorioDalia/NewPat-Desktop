@@ -18,22 +18,33 @@ _PREVIEW_ROWS = 8
 _MAX_CURVE_POINTS = 120
 _MAX_POSTNATAL_ROWS = 20_000
 _MAX_POSTNATAL_BYTES = 16 * 1024 * 1024
+_MAX_FREQUENCY_ROWS = 20_000
+_MAX_FREQUENCY_BYTES = 16 * 1024 * 1024
 
 
 @dataclass
-class PostnatalSiteBudget:
-    """Keep the complete postnatal tables bounded across one PDF, including batches."""
+class ReportTableBudget:
+    """Bound each type of complete table across one PDF, including batches."""
+    frequency_tables: bool = False
     rows: int = 0
     size: int = 0
 
     def read(self, store, run_id, descriptor, require_digest):
+        max_rows = _MAX_FREQUENCY_ROWS if self.frequency_tables else _MAX_POSTNATAL_ROWS
+        max_bytes = _MAX_FREQUENCY_BYTES if self.frequency_tables else _MAX_POSTNATAL_BYTES
         self.size += descriptor["size_bytes"]
-        if self.size <= _MAX_POSTNATAL_BYTES:
-            table = store.report_table(run_id, descriptor, limit=_MAX_POSTNATAL_ROWS - self.rows,
+        if self.size <= max_bytes:
+            table = store.report_table(run_id, descriptor, limit=max_rows - self.rows,
                                        require_digest=require_digest)
             self.rows += table["total"]
-            if self.rows <= _MAX_POSTNATAL_ROWS and len(table["rows"]) == table["total"]:
+            if self.rows <= max_rows and len(table["rows"]) == table["total"]:
                 return table
+        if self.frequency_tables:
+            raise ValidationError(_text(store.language,
+                "Il PDF dettagliato può includere fino a 20.000 righe e 16 MiB di scostamenti delle "
+                "frequenze DNP. Seleziona meno risultati o consulta le tabelle complete nell’archivio.",
+                "A detailed PDF can include up to 20,000 rows and 16 MiB of DNP frequency differences. "
+                "Select fewer results or consult the full tables in the archive."))
         # A partial site list cannot stand in for all contributions to a trio's CPI.
         raise ValidationError(_text(store.language,
             "Il PDF dettagliato può includere fino a 20.000 righe e 16 MiB di tabelle dei siti postnatali "
@@ -641,7 +652,41 @@ def _manual_exclusions(record, case, entry, family):
     return list(sites.values())
 
 
-def _build_selected_report(store, run_id, selected, record, *, detailed, postnatal_sites=None, table_digests=None):
+def _frequency_table(table, usage, lang):
+    """Keep the original signed decimal, including differences smaller than a float ULP."""
+    def t(it, en):
+        return _text(lang, it, en)
+
+    prenatal = "count_at_median" in usage
+    columns = [t("Cromosoma", "Chromosome"), t("Posizione 1", "Position 1"), t("Posizione 2", "Position 2"),
+               "REF", "ALT", t("Scarto da 1", "Difference from 1")]
+    if prenatal:
+        columns.append(t("Soglie", "Thresholds"))
+    rows = []
+    median = 0
+    try:
+        for site in table["rows"]:
+            row = [_public_label(site[k]) for k in ("chr", "pos1", "pos2")]
+            row.extend(_display(site[k].replace(",", "."), {}, lang)
+                       for k in ("Ref_f.pop", "Alt_f.pop", "Frequency_delta"))
+            if prenatal:
+                used = {"TRUE": True, "FALSE": False}[site["Used_at_median"]]
+                median += used
+                row.append(t("Alla mediana", "At median") if used else
+                           t("Solo ad altre soglie", "Only at other thresholds"))
+            rows.append(row)
+        if len(rows) != usage["count"] or median != usage.get("count_at_median", 0):
+            raise ValueError
+    except (KeyError, ValueError) as exc:
+        raise ValidationError(t("La tabella degli scostamenti DNP non corrisponde al riepilogo.",
+                                "The DNP frequency differences do not match the summary.")) from exc
+    return {"title": table["file"]["label"], "columns": columns, "rows": rows,
+            "note": t("Lo scarto è REF + ALT − 1. Il calcolo usa le frequenze di popolazione originali.",
+                      "The difference is REF + ALT − 1. The calculation uses the original population frequencies.")}
+
+
+def _build_selected_report(store, run_id, selected, record, *, detailed, postnatal_sites=None,
+                           frequency_tables=None, table_digests=None):
     lang = store.language
     def t(it, en):
         return _text(lang, it, en)
@@ -713,6 +758,14 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
         count = _pair(t("Loci esclusi manualmente", "Manually excluded loci"), len(exclusions))
         result["facts"].append(count)
         metrics["manual_exclusions"] = count
+    usage = entry.get("dnp_frequency_usage")
+    if usage:
+        warning = entry["summary"]["frequency_warning"]
+        result["facts"].append(warning)
+        metrics["dnp_frequency_usage"] = warning
+        if table_digests is not None:
+            descriptor = next(f for f in group["files"] if f["id"] == usage["file_id"])
+            table_digests[descriptor["relative_path"]] = usage["sha256"]
     if not detailed:
         return result
     result["result_basis"] = _result_basis(case, entry, lang)
@@ -732,7 +785,7 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
     def read_table(file_id, *, curve=False):
         descriptor = files[file_id]
         if case["module"] == "cpin":
-            budget = postnatal_sites or PostnatalSiteBudget()
+            budget = postnatal_sites or ReportTableBudget()
             table = budget.read(store, run_id, descriptor, record["integrity_required"])
         else:
             table = store.report_table(run_id, descriptor, limit=_PREVIEW_ROWS, curve=curve,
@@ -749,6 +802,11 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
         result["notes"].append(t("Il dettaglio per sito o per soglia non è disponibile nell’archivio.",
                                  "Site or threshold details are unavailable in the archive."))
     result["charts"] = ([result["chart"]] if result["chart"] else []) + result.get("charts", [])
+    if usage:
+        budget = frequency_tables or ReportTableBudget(frequency_tables=True)
+        table = budget.read(store, run_id, files[usage["file_id"]], require_digest=True)
+        result.setdefault("tables", [result["table"]] if result["table"] else []).append(
+            _frequency_table(table, usage, lang))
     if exclusions:
         has_reasons = any(reason for _, _, reason in exclusions)
         scope = t("Famiglia", "Family") if family else t("Campione", "Sample")

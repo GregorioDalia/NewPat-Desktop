@@ -86,6 +86,8 @@ def _file_label_it(name):
         return "Siti del cromosoma X esclusi dal CPI"
     if name.endswith("_numeric_exclusions.tsv"):
         return "Contributi al CPI esclusi per limite numerico"
+    if name.endswith("_DNP_frequency_usage.tsv"):
+        return "Loci DNP usati con frequenze REF + ALT ≠ 1"
     if name.endswith("_HET_child_sites.txt"):
         return "Siti con feto presunto eterozigote"
     if name.endswith("_HOM_child_sites.txt"):
@@ -125,6 +127,7 @@ def _file_label(name, language="it"):
         "Siti inclusi ed esclusi": "Included and excluded sites", "Valori della curva": "Curve values",
         "Frequenze sotto il limite numerico": "Frequencies below the numeric range",
         "Contributi al CPI esclusi per limite numerico": "CPI contributions excluded due to a numeric limit",
+        "Loci DNP usati con frequenze REF + ALT ≠ 1": "DNP loci used with REF + ALT frequencies ≠ 1",
         "Grafico di paternità": "Paternity plot",
     }
     return english.get(label, label) if language == "en" else label

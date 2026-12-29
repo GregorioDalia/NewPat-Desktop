@@ -122,6 +122,8 @@ FIELDS = {
     "Missing_total_at_zero_coverage": ("Conteggio totale mancante a copertura zero", "Missing total at zero coverage"),
     "Ref_f.pop": ("Frequenza REF nella popolazione", "Population REF frequency"),
     "Alt_f.pop": ("Frequenza ALT nella popolazione", "Population ALT frequency"),
+    "Frequency_delta": ("Scarto delle frequenze (REF + ALT − 1)", "Frequency difference (REF + ALT − 1)"),
+    "Used_at_median": ("Usato alla soglia mediana", "Used at the median threshold"),
     "Mother_homozygous": ("Madre omozigote", "Homozygous mother"),
     "Mother_child_incompatible": ("Incompatibilità madre–figlio", "Mother–child incompatibility"),
     "Required_paternal_allele": ("Allele paterno obbligato", "Obligatory paternal allele"),
@@ -177,6 +179,9 @@ def translation(pair, language="it"):
 def column_description(key: str, *, language="it", samples: dict | None = None, headers=()) -> dict:
     """Describe a native column without changing its identifier or values."""
     label = FIELDS.get(key)
+    if key == "Log10_CPI_native":
+        # Audit value only. FIELDS also drives the list of reported estimates.
+        label = ("log₁₀(CPI) nativo di R", "log₁₀(CPI) from R")
     if "N_sites_HET_child" in headers:
         if key == "NotMismatch":
             label = ("Siti concordanti con PI valido", "Matching sites with a valid PI")

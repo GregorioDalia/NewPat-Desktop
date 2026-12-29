@@ -70,12 +70,18 @@ def _cpi_guides(run, descriptor, workflow, language):
     ), language)
 
 
-def _finite_log(value):
+def _finite_log(value, *, verified_decimal=False):
     # R writes both limits and estimates as round-trip binary64 numbers.
     # Canonicalize both sides identically without merging adjacent doubles.
     try:
         number = float(value)
-        if not math.isfinite(number) or (number == 0 and Decimal(value) != 0):
+        if not math.isfinite(number):
+            return None
+        if verified_decimal:
+            # The engine resolved a boundary using original decimal factors.
+            # Converting back to a double could erase a sub-ulp difference.
+            return Decimal(value)
+        if number == 0 and Decimal(value) != 0:
             return None
         return Decimal(str(number).removesuffix(".0"))
     except (InvalidOperation, ValueError, TypeError, OverflowError):
@@ -99,7 +105,8 @@ def _cpi_result(row, workflow, marker, guides, guide_note, language, *, summary_
     prenatal = workflow == "cpi"
     support = prenatal_support_fields(row) if prenatal else ("N_sites",)
     log_key = ("Log10_CPI_medianFF" if "Log10_CPI_medianFF" in row else "CPI_medianFF") if prenatal else "Log10_CPI"
-    estimate = _finite_log(row.get(log_key))
+    refined = not prenatal and row.get("Log10_CPI_native", "NA") != "NA"
+    estimate = _finite_log(row.get(log_key), verified_decimal=refined)
     counts = [read_count(row.get(key)) for key in support]
     if row.get("Marker_type", marker) != marker:
         return result("nonassessable", unavailable, t("Il tipo di marcatore nel riepilogo è discordante.",
@@ -472,6 +479,36 @@ def _family_entry(entry, module, files, by_native, samples):
     return metric_keys, curves[0] if len(curves) == 1 else None
 
 
+def _dnp_frequency_usage(entry, files, language):
+    """Attach the verified subset, never the current preset or the entire input panel."""
+    family = entry["family_id"]
+    related = files.families.get(family, ()) if isinstance(family, str) else ()
+    matches = [f for f in related if "dnp_frequency_usage" in f
+               and f.get("native_family") == entry["native_family"]
+               and f.get("cutoff") == entry["cutoff"] and f.get("analysis") == entry["analysis"]]
+    if not matches:  # Older experiments and results without affected loci have no side table.
+        return
+    table = matches[0]
+    usage = table["dnp_frequency_usage"]
+    count = usage.get("count")
+    median = usage.get("count_at_median")
+    prenatal = table["module"] == "cpi"
+    if (len(matches) != 1 or table["kind"] != "table" or not table.get("recorded_sha256")
+            or type(count) is not int or count < 1
+            or prenatal and (type(median) is not int or not 0 <= median <= count)):
+        raise ValueError(translation(("Tracciamento delle frequenze DNP incoerente.",
+                                      "Inconsistent record of DNP frequency use."), language))
+    entry["dnp_frequency_usage"] = {**usage, "file_id": table["id"], "sha256": table["recorded_sha256"]}
+    value = str(count)
+    if prenatal:
+        value = translation((f"{median} alla mediana · {count - median} solo ad altre soglie",
+                             f"{median} at median · {count - median} only at other thresholds"), language)
+    entry["summary"]["frequency_warning"] = {
+        "label": translation(("Loci usati con REF + ALT ≠ 1", "Loci used with REF + ALT ≠ 1"), language),
+        "value": value,
+    }
+
+
 def _check_postnatal_scale(entry, language):
     """Keep the original cell, but never present binary64 underflow as an exact zero."""
     summary = entry["summary"]
@@ -591,6 +628,9 @@ def _add_table(group, summary, files, ctx):
                 continue
         if module == "cpin":
             _check_postnatal_scale(entry, language)
+        if (module in {"cpi", "cpin"} and files.status == "succeeded"
+                and group["marker"] == "DNP" and row.get("Marker_type") == "DNP"):
+            _dnp_frequency_usage(entry, files, language)
         group["entries"].append(entry)
 
 

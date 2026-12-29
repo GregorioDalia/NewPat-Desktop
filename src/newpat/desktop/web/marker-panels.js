@@ -320,7 +320,8 @@ window.NewPatMarkerPanels = ({state, referenceForm, assemblyLabel, activeMarkers
   const entry = bundled(path);
   if (!entry?.frequency_warnings) return inspect;
   const checked = !needsConfirmation();
-  const message = t('provisionalDnpFrequencies').replace('{count}', entry.frequency_warnings);
+  const message = t('dnpFrequencyWarning').replace('{total}', entry.frequency_differences)
+   .replace('{count}', entry.frequency_warnings);
   return notice(message, 'warning') + inspect + (review ? '' :
    '<label class="check-row"><input type="checkbox" data-panel-choice="acknowledge" ' +
    (checked ? 'checked' : '') + '><span>' + esc(t('confirmDnpFrequencies')) + '</span></label>');

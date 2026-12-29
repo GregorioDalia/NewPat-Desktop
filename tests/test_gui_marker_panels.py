@@ -59,6 +59,9 @@ def test_loci_and_unmodified_population_frequencies(build, marker, cutoff, count
         supplied = {(r["chr"], int(r["pos"]), r["REF"], r["ALT"]) for r in rows}
     assert supplied == keys and len(keys) == count
     differences = [abs(Decimal(r["Ref_f.pop"]) + Decimal(r["Alt_f.pop"]) - 1) for r in rows]
+    if marker == "DNP":
+        assert sum(d != 0 for d in differences) == frequencies["frequency_differences"] == {
+            "0.3": 58, "0.5": 54, "0.8": 46}[cutoff]
     assert sum(d > Decimal("0.000001") for d in differences) == frequencies.get("frequency_warnings", 0) == (
         flagged if marker == "DNP" else 0)
 

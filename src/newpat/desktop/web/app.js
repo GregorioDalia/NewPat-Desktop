@@ -1604,6 +1604,8 @@ function resultCell(value,column,expanded=false){
  const key=column.key;
  if((key==='GT'||key.startsWith('GT_'))&&Object.hasOwn(genotypeLabels,value))return genotypeCell(value,expanded);
  if(/^(chr|chrom|chromosome|pos|pos1|pos2|start|end)$/i.test(key))return esc(value);
+ // A rounded frequency can hide the entire signed difference from one.
+ if(['Frequency_delta','Ref_f.pop','Alt_f.pop'].includes(key))return esc(L.language==='it'?String(value).replace('.',','):String(value).replace(',','.'));
  if(column.values&&Object.hasOwn(column.values,value)&&column.values[value])return esc(column.values[value]);
  if(value==='TRUE'||value==='FALSE')return t(value==='TRUE'?'yes':'no');
  if(key==='Analysis')return esc(choiceLabel(value));
@@ -1652,6 +1654,9 @@ function outcomePanel(entry,compact=false){
  const headline=verdict&&summary.kind!=='fetal_sex'?`<strong class="outcome-verdict" data-cpi-verdict>${esc(verdict.title)}</strong>`:'';
  const note=verdict?.explanation||summary.guide_note;
  const verificationNote=note?`<small class="help">${esc(note)}</small>`:'';
+ const frequency=complete&&summary.frequency_warning;
+ const frequencyNote=frequency?`<div class="notice warning">${esc(frequency.label)} · ${esc(frequency.value)}
+  ${button(t('details'),'open-file',{id:entry.dnp_frequency_usage.file_id},'small','file')}</div>`:'';
  const outcome=`${headline}<span class="outcome-label"${metric.description?` title="${esc(metric.description)}"`: ''}>${esc(label)}</span><strong data-outcome-value>${value}${sites}</strong>`;
  if(compact)return `<div class="outcome-preview" data-outcome="${summary.kind}"><b>${esc(entryLabel(entry))}</b>${outcome}${verificationNote}</div>`;
  const interval=bandKey?`${band.exclude_at_lower?'(':'['}${esc(band.lower)}, ${esc(band.upper)}${band.include_at_upper?')':']'}`:'';
@@ -1663,7 +1668,7 @@ function outcomePanel(entry,compact=false){
   if(reads)secondary.push(reads);
  }
  return `<section class="outcome-panel" data-outcome="${summary.kind}" aria-label="${t('resultOverview')}">
-  <div class="outcome-main">${outcome}</div>${guideText}${verificationNote}
+  <div class="outcome-main">${outcome}</div>${guideText}${verificationNote}${frequencyNote}
   ${complete&&secondary.length?`<dl class="outcome-support">${secondary.map(item=>`<div><dt>${esc(item.label)}</dt><dd>${outcomeValue(summary,item)}</dd></div>`).join('')}</dl>`:''}
  </section>`;
 }
@@ -1692,7 +1697,7 @@ function renderResultsSummary(){
  const additional=missing.map(module=>`<div class="section-title"><h3>${esc(moduleName(module))}</h3>${button(t('prepareAnalysis'),'prepare-module',{module},'small','plus')}</div>`).join('');
  return review+`<div class="section-title"><h2>${t('results')}</h2><div class="actions">${hasCounts?button(t('fromPreviousCalls'),'choose-count-analysis',{},'small','plus'):''}${groups.some(group=>group.entries?.length)?reportButton():''}${button(t('downloadAll'),'export-run',{},'','download')}</div></div>${cards?`<div class="module-grid">${cards}</div>`:empty(t('noResults'))}${additional?`<details class="disclosure"><summary>${t('notRun')}</summary><div class="details-body">${additional}</div></details>`:''}${resultHelp()}`;
 }
-function shownColumns(table,all=false){if(all)return table.columns;const preferred=['chr','pos','pos1','pos2','REF','ALT','GT','N_REF','N_ALT','N_Other','contamination','Status','Paternity_Index','Mismatch','Child_support','GT_child','Genotype_combination','Paternity_status','CPI','Log10_CPI','log_CPI','Iteration','Min_child_reads','Through_min_child_reads','N_sites','Matching_sites','Mismatching_sites'];const selected=table.columns.filter(c=>preferred.includes(c.key));return selected.length?selected:table.columns.slice(0,8)}
+function shownColumns(table,all=false){if(all||table.columns.some(c=>c.key==='Frequency_delta'))return table.columns;const preferred=['chr','pos','pos1','pos2','REF','ALT','GT','N_REF','N_ALT','N_Other','contamination','Status','Paternity_Index','Mismatch','Child_support','GT_child','Genotype_combination','Paternity_status','CPI','Log10_CPI','log_CPI','Iteration','Min_child_reads','Through_min_child_reads','N_sites','Matching_sites','Mismatching_sites'];const selected=table.columns.filter(c=>preferred.includes(c.key));return selected.length?selected:table.columns.slice(0,8)}
 function rowLocus(row){
  const keys=Object.fromEntries(Object.keys(row||{}).map(key=>[key.toLowerCase(),key]));
  const chromosome=row?.[keys.chr||keys.chrom||keys.chromosome],position=row?.[keys.pos||keys.pos1];

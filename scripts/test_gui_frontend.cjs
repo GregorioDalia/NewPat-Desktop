@@ -283,13 +283,14 @@ async function checkBundledPanels(app) {
  app.onValue({dataset:{fetalMarker:'autosomes'},value:'SNP'});
  check(regional.x.marker==='SNP'&&regional.x.path&&x!==regional.x.path&&y===regional.y.path,'Changing marker type switches X and preserves the shared Y');
  app.onValue({type:'checkbox',dataset:{branch:'DNP|cpi'},checked:true});
- check(app.renderNew().includes('data-panel-choice="acknowledge"')&&app.renderNew().includes('41'),'DNP warning reflects the active frequency table');
+ check(app.renderNew().includes('data-panel-choice="acknowledge"')&&app.renderNew().includes('54')&&app.renderNew().includes('41'),
+       'DNP warning distinguishes all differences from those above tolerance in the active table');
  await app.action('step',{index:2});
  check(app.state.step===1&&app.state.error,'An unconfirmed DNP frequency table blocks the analysis');
  app.onValue({dataset:{panelChoice:'acknowledge'},type:'checkbox',checked:true});
  const submitted=app.submittedDraft();
  check(submitted.dnp_frequency_acknowledgement&&!app.normalizeDraft(submitted).dnp_frequency_acknowledgement,
-       'A new experiment cannot inherit acceptance of provisional DNP frequencies');
+       'A new experiment cannot inherit acceptance of bundled DNP frequencies');
  await file('fetal-panel.x.path','/my-X.tsv');
  check(app.renderNew().includes('id="custom-panel-assembly"')&&!app.submittedDraft().custom_panel_assembly,
        'A custom list has an explicit assembly control without guessing its build');
@@ -2576,6 +2577,18 @@ async function checkResultReads(app) {
         'Use and escape the supplied ratio labels without rounding to six decimal places '+lang);
   const precise=selectOutcome('cpi','prenatal_cpi',[describe('CPI_medianFF','4.0001')],{guide_band:{lower:'-4',upper:'4',position:'above'}});
   check(precise.includes(it?'>4,0001<':'>4.0001<')&&precise.includes('data-band="above"'),'Preserve additional precision in historical summaries '+lang);
+  const affected=app.state.overview.modules[0].entries[0];
+  affected.dnp_frequency_usage={file_id:'usage-1'};
+  affected.summary.frequency_warning={label:'REF + ALT ≠ 1',value:'1 · 2'};
+  const usage=app.renderRun();
+  check(!precise.includes('REF + ALT ≠ 1')&&usage.includes('REF + ALT ≠ 1 · 1 · 2')&&
+        usage.includes('data-action="open-file"')&&usage.includes('data-id="usage-1"'),
+        'Frequency warning opens the selected family audit '+lang);
+  const frequencyColumns=['chr','pos1','pos2','Ref_f.pop','Alt_f.pop','Frequency_delta','Used_at_median'].map(key=>({key}));
+  check(app.shownColumns({columns:frequencyColumns}).length===7&&
+        app.resultCell('+0.00000001',{key:'Frequency_delta'})===(it?'+0,00000001':'+0.00000001')&&
+        app.resultCell('0,99999999',{key:'Ref_f.pop'})===(it?'0,99999999':'0.99999999'),
+        'Frequency differences retain their sign and all original digits '+lang);
   const bounds={lower:'-2',upper:'7'};
   for(const [value,position] of [['-2.001','below'],['-2','at_lower'],['0','between'],['7','at_upper'],['7.001','above']]){
    const title=it?'INCONCLUSIVO':'INCONCLUSIVE';
