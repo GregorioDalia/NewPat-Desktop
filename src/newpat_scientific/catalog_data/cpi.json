@@ -993,7 +993,7 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/cpi.py",
-        "sha256": "88e376f0b9c87da0673d43565c340784942d1d4d3d216a71b03593a67e5a301e",
+        "sha256": "61804ea0daa296cd414b2112f21c3d220ee499e1ee1c12fce9718f102410daae",
         "source_lines": [
           1,
           228
@@ -1001,10 +1001,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "afb8673df6f528956adeade5002d2880514872072b18712e8b8344c5c6f16d67",
+            "sha256": "193ebc7dd35ea4e7d15d8ce6f5efb210cb95e62d83acb7f0b5705b0a653d4741",
             "source_lines": [
               1,
-              660
+              666
             ]
           },
           {
@@ -1145,15 +1145,15 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/outputs.py",
-        "sha256": "62cf33409413aa42695a55655db60ea3b0a96128d810dccd5d4ae64dd6c510aa",
+        "sha256": "8a40708424ed75b0f5d5d18e14faaf2fb40d7f8b415fef8e2fb189f4e0318f3d",
         "source_lines": [
           1,
-          872
+          905
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/cpi.py",
-            "sha256": "88e376f0b9c87da0673d43565c340784942d1d4d3d216a71b03593a67e5a301e",
+            "sha256": "61804ea0daa296cd414b2112f21c3d220ee499e1ee1c12fce9718f102410daae",
             "source_lines": [
               231,
               336
@@ -1188,6 +1188,47 @@
             "source_lines": [
               1,
               163
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "dnp_frequency_usage",
+      "origin": "NewPat engine",
+      "applies_to": "DNP",
+      "value": {
+        "original_values": true,
+        "difference": "REF + ALT - 1",
+        "contributing_sites_only": true,
+        "median_membership": true
+      },
+      "description": {
+        "it": "Per ogni coppia e pannello, registra gli scarti non nulli dei loci che contribuiscono alla curva e indica quali contribuiscono alla mediana.",
+        "en": "For each pair and panel, record nonzero deviations for sites on the curve and identify those contributing at the median."
+      },
+      "evidence": {
+        "path": "src/newpat_scientific/dnp_frequency_usage.py",
+        "sha256": "eb252559067618ae8bd7377491ebbbb8a4980e3f2f85675b52656161cf15f066",
+        "source_lines": [
+          1,
+          61
+        ],
+        "dependencies": [
+          {
+            "path": "src/newpat_scientific/cpi_frequencies.py",
+            "sha256": "f97719905759ed0148cf4d74c404c3ad6dcc70f3695de1e8d18a9b03d60e9a73",
+            "source_lines": [
+              1,
+              34
+            ]
+          },
+          {
+            "path": "src/newpat_scientific/outputs.py",
+            "sha256": "8a40708424ed75b0f5d5d18e14faaf2fb40d7f8b415fef8e2fb189f4e0318f3d",
+            "source_lines": [
+              1,
+              905
             ]
           }
         ]

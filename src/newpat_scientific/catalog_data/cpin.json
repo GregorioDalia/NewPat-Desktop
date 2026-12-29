@@ -620,7 +620,7 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/cpin.py",
-        "sha256": "d10a411449f7c0d9014f9d2b38bdefb75cc6b86d9dccaab95fb58bccb5e151aa",
+        "sha256": "c498406c8e1517c6089ecc438d4e350260f06c345fc7a6d8dc9768efa18b70de",
         "source_lines": [
           1,
           164
@@ -628,10 +628,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "afb8673df6f528956adeade5002d2880514872072b18712e8b8344c5c6f16d67",
+            "sha256": "193ebc7dd35ea4e7d15d8ce6f5efb210cb95e62d83acb7f0b5705b0a653d4741",
             "source_lines": [
               1,
-              660
+              666
             ]
           },
           {
@@ -937,6 +937,87 @@
               622
             ],
             "sha256": "c322837d9272dd2be1c841ba375530911ee30ff34794b045b823d8d93bfe4067"
+          }
+        ]
+      }
+    },
+    {
+      "id": "dnp_frequency_usage",
+      "origin": "NewPat engine",
+      "applies_to": "DNP",
+      "value": {
+        "original_values": true,
+        "difference": "REF + ALT - 1",
+        "contributing_sites_only": true,
+        "median_membership": false
+      },
+      "description": {
+        "it": "Per ogni trio, registra gli scarti non nulli delle frequenze originali dei soli loci che contribuiscono al CPI.",
+        "en": "For each trio, record nonzero deviations in the original frequencies of the sites contributing to the CPI."
+      },
+      "evidence": {
+        "path": "src/newpat_scientific/dnp_frequency_usage.py",
+        "sha256": "eb252559067618ae8bd7377491ebbbb8a4980e3f2f85675b52656161cf15f066",
+        "source_lines": [
+          1,
+          61
+        ],
+        "dependencies": [
+          {
+            "path": "src/newpat_scientific/cpi_frequencies.py",
+            "sha256": "f97719905759ed0148cf4d74c404c3ad6dcc70f3695de1e8d18a9b03d60e9a73",
+            "source_lines": [
+              1,
+              34
+            ]
+          },
+          {
+            "path": "src/newpat_scientific/outputs.py",
+            "sha256": "8a40708424ed75b0f5d5d18e14faaf2fb40d7f8b415fef8e2fb189f4e0318f3d",
+            "source_lines": [
+              1,
+              905
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "postnatal_decision_precision",
+      "origin": "NewPat engine",
+      "applies_to": "cpin",
+      "value": {
+        "source": "original decimal frequencies",
+        "native_log": "Log10_CPI_native",
+        "endpoints": "use saved settings"
+      },
+      "description": {
+        "it": "Verifica la posizione del prodotto rispetto alle soglie e allo zero. Se cambia, conserva il logaritmo originale di R accanto al valore verificato.",
+        "en": "Check the product against the limits and zero. If its position changes, retain the original R logarithm alongside the verified value."
+      },
+      "evidence": {
+        "path": "src/newpat_scientific/cpin_precision.py",
+        "sha256": "2a855e64017d86aab685af915971738dc9d396b4e69d033e251bf474e706f5d0",
+        "source_lines": [
+          1,
+          136
+        ],
+        "dependencies": [
+          {
+            "path": "src/newpat_scientific/cpi_frequencies.py",
+            "sha256": "f97719905759ed0148cf4d74c404c3ad6dcc70f3695de1e8d18a9b03d60e9a73",
+            "source_lines": [
+              1,
+              34
+            ]
+          },
+          {
+            "path": "src/newpat_scientific/outputs.py",
+            "sha256": "8a40708424ed75b0f5d5d18e14faaf2fb40d7f8b415fef8e2fb189f4e0318f3d",
+            "source_lines": [
+              1,
+              905
+            ]
           }
         ]
       }

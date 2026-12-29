@@ -24,6 +24,8 @@ ORACLE_MODULES = {
     "test_native_r_cpi_locus_scope",
     "test_native_r_locus_review",
     "test_native_r_postnatal_contract",
+    "test_native_r_cpin_precision",
+    "test_native_r_frequency_usage",
     "test_native_r_fetal_sex",
     "test_native_r_family_oracle",
     "test_native_r_reference_oracles",

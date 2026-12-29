@@ -46,7 +46,7 @@ _PREPARATION_FILES = frozenset({
     "__init__.py", "errors.py", "panels.py", "files.py", "contamination.py", "fetal_sex.py",
     "snp.py", "dnp.py", "cpi.py", "cpin.py", "settings.py", "settings.R", "settings_data.json",
     "outputs.py", "presentation.py", "presentation.R", "parallel.py", "parallel.R", "plots.R",
-    "snp_summary.py", "snp_parallel.py", "reference_index.py", "cpi_staging.py",
+    "snp_summary.py", "snp_parallel.py", "reference_index.py", "cpi_staging.py", "cpi_frequencies.py", "cpin_precision.py", "dnp_frequency_usage.py",
 })
 _OPTIONAL_FILES = (
     # Older images can still declare this module. Validate their inventory

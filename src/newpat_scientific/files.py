@@ -497,7 +497,8 @@ def require_population_frequencies(path: Path, marker_type: str | None = None, *
     return warnings
 
 
-def write_input_report(work_dir: Path, workflow: str, warnings: list[dict], *, normalized=None) -> None:
+def write_input_report(work_dir: Path, workflow: str, warnings: list[dict], *,
+                       normalized=None, population: Path | None = None) -> None:
     """Record warnings and normalization provenance without changing source data."""
     copies = []
     for original, prepared in normalized or []:
@@ -506,10 +507,15 @@ def write_input_report(work_dir: Path, workflow: str, warnings: list[dict], *, n
             with path.open("rb") as handle:
                 values[label] = hashlib.file_digest(handle, "sha256").hexdigest()
         copies.append(values)
+    report = {"schema_version": 1, "workflow": workflow, "status": "validated",
+              "warnings": warnings, "normalizations": copies}
+    if population is not None:
+        # CPI publication uses the original decimals after R has finished.
+        with population.open("rb") as handle:
+            report["population_sha256"] = hashlib.file_digest(handle, "sha256").hexdigest()
     destination = work_dir / "input-validation.json"
     with destination.open("x", encoding="utf-8") as handle:
-        json.dump({"schema_version": 1, "workflow": workflow, "status": "validated",
-                   "warnings": warnings, "normalizations": copies}, handle, indent=2, ensure_ascii=False)
+        json.dump(report, handle, indent=2, ensure_ascii=False)
         handle.write("\n")
     for warning in warnings:
         print(f"NewPat input warning [{warning['code']}]: {Path(warning['path']).name}, "

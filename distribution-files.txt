@@ -392,11 +392,14 @@ src/newpat_scientific/catalog_data/fetal-sex.json
 src/newpat_scientific/catalog_data/snp-call.json
 src/newpat_scientific/contamination.py
 src/newpat_scientific/cpi.py
+src/newpat_scientific/cpi_frequencies.py
 src/newpat_scientific/cpi_staging.py
 src/newpat_scientific/cpin.py
+src/newpat_scientific/cpin_precision.py
 src/newpat_scientific/desktop_scheduling.py
 src/newpat_scientific/dnp.py
 src/newpat_scientific/dnp_blocks.R
+src/newpat_scientific/dnp_frequency_usage.py
 src/newpat_scientific/dnp_pileup.py
 src/newpat_scientific/errors.py
 src/newpat_scientific/executor.py

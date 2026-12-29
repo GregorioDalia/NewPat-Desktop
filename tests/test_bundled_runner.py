@@ -69,6 +69,8 @@ def engine_metadata():
                 "lib/newpat_scientific/fetal_sex.py",
                 "lib/newpat_scientific/snp.py", "lib/newpat_scientific/dnp.py",
                 "lib/newpat_scientific/cpi.py", "lib/newpat_scientific/cpin.py",
+                "lib/newpat_scientific/cpi_frequencies.py", "lib/newpat_scientific/cpin_precision.py",
+                "lib/newpat_scientific/dnp_frequency_usage.py",
                 "lib/newpat_scientific/cpi_staging.py", "lib/newpat_scientific/reference_index.py",
                 "lib/newpat_scientific/settings.py", "lib/newpat_scientific/settings.R",
                 "lib/newpat_scientific/settings_data.json", "lib/newpat_scientific/outputs.py",

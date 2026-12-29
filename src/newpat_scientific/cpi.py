@@ -213,7 +213,7 @@ def prepare_cpi(request: object) -> list[str]:
         write_position_panel(records, destination, marker_type=marker)
         maps.append(f"{label}={destination}" if label else str(destination))
     normalized.extend((source, destination) for (_, source, _), destination in zip(panels, native_panels))
-    write_input_report(work_dir, "cpi", warnings, normalized=normalized)
+    write_input_report(work_dir, "cpi", warnings, normalized=normalized, population=Path(request["popfreq"]))
     arguments = [
         "--pileup_dir", str(staged_dir), "--out_dir", str(out_dir),
         f"--pairs={pairs}", f"--mother_prefix={request['mother_prefix']}",

@@ -13,6 +13,9 @@ from pathlib import Path
 import sys
 
 from newpat_scientific.chromosomes import chromosome_region, prefix_alias
+from newpat_scientific.cpi_frequencies import frequency_index
+from newpat_scientific.cpin_precision import PostnatalProduct, publish_cpin_precision
+from newpat_scientific.dnp_frequency_usage import DnpFrequencyUsage
 from newpat_scientific.errors import PlanExecutionError, ValidationError
 from newpat_scientific.files import (
     DNP_OUTPUT_COLUMNS, locus_key, nonnegative_integer, require_columns,
@@ -172,23 +175,34 @@ def _cpi_site_rows(path: Path, summary: dict, columns: set[str], context: str):
         if key in seen:
             raise PlanExecutionError("execution.output", f"{path.name}: duplicate locus at row {line}.")
         seen.add(key)
-        yield line, row
+        yield line, row, key
 
 
-def _verify_postnatal_sites(path: Path, summary: dict, counts: dict) -> None:
+def _frequency_audit(usage: DnpFrequencyUsage, root: Path, output_dir: Path, stem: str,
+                     support: dict | None = None) -> dict:
+    path = output_dir / f"{stem}_DNP_frequency_usage.tsv"
+    counts = usage.publish(path, support)
+    if counts is None:
+        return {}
+    return {"dnp_frequency_usage": {**_artifact(path, root, output_dir), **counts}}
+
+
+def _verify_postnatal_sites(path: Path, summary: dict, counts: dict, usage: DnpFrequencyUsage,
+                             product: PostnatalProduct) -> None:
     """Reconcile the one trio estimate against its selected, eligible site rows."""
     columns = {"Status", "Genotype_combination", "Paternity_status", "Paternity_Index", "Mismatch",
                "Required_paternal_allele", "Paternal_transmission", "Ref_f.pop", "Alt_f.pop"}
     observed = dict.fromkeys(counts, 0)
 
     def site_logs():
-        for line, site in _cpi_site_rows(path, summary, columns, "Postnatal CPI sites"):
+        for line, site, key in _cpi_site_rows(path, summary, columns, "Postnatal CPI sites"):
             if site["Status"] == "mother_child_incompatible":
                 observed["Maternal_incompatible_sites"] += 1
             if site["Status"] != "eligible":
                 if site["Paternity_Index"] != "NA" or site["Paternity_status"] != "NA":
                     raise PlanExecutionError("execution.output", f"{path.name}: excluded site with PI at row {line}.")
                 continue
+            usage.add(site, path, line, key)
             group, status = site["Genotype_combination"], site["Paternity_status"]
             if group not in GENOTYPE_COMBINATIONS or summary[f"Include_{group}"] != "TRUE":
                 raise PlanExecutionError("execution.output", f"{path.name}: unexpected genotype group at row {line}.")
@@ -198,6 +212,7 @@ def _verify_postnatal_sites(path: Path, summary: dict, counts: dict) -> None:
                 valid = (status, site["Mismatch"]) in {("match", "FALSE"), ("mismatch", "TRUE")}
             if not valid:
                 raise PlanExecutionError("execution.output", f"{path.name}: inconsistent paternal status at row {line}.")
+            product.add(site, path, line, key)
             observed["N_sites"] += 1
             observed["N_" + group] += 1
             observed[{"match": "Matching_sites", "mismatch": "Mismatching_sites",
@@ -276,14 +291,25 @@ def _collect_cpin_outputs(step: dict, request: dict, root: Path, output_dir: Pat
                                          allow_missing=counts["N_sites"] == 0))
     if rows.keys() != expected:
         raise PlanExecutionError("execution.output", "Postnatal CPI results do not match the requested trios.")
+    marker = request.get("marker_type", "DNP")
+    frequencies = frequency_index(request) if request.get("popfreq") else None
     trios = []
+    updates = {}
     for binding in bindings:
         name = binding["native_trio"]
         path = output_dir / f"{name}_sites.txt"
         artifact = _artifact(path, root, output_dir)
-        _verify_postnatal_sites(path, *rows[name])
-        trios.append({**binding, "sites": artifact})
+        usage = DnpFrequencyUsage(frequencies if marker == "DNP" else None)
+        product = PostnatalProduct(marker, settings, frequencies)
+        row, counts = rows[name]
+        _verify_postnatal_sites(path, row, counts, usage, product)
+        if correction := product.refinement(row, counts["N_sites"]):
+            updates[name] = correction
+        trios.append({**binding, "sites": artifact, **_frequency_audit(usage, root, output_dir, name)})
     artifacts = {"summary": summary_artifact, "cpin-trios": trios, "quality_warnings": warnings}
+    if updates:
+        publish_cpin_precision(request, summary, rows, updates)
+        artifacts["summary"] = _artifact(summary, root, output_dir)
     numeric_limits = output_dir / "CPI_frequency_numeric_limits.tsv"
     if numeric_limits.is_file():
         artifacts["frequency_numeric_limits"] = _artifact(numeric_limits, root, output_dir)
@@ -363,14 +389,15 @@ def _summary_agrees(reported: str, estimate: float | None) -> bool:
         return False
 
 
-def _prenatal_hom_sites(path: Path, summary: dict) -> tuple[int, int, float]:
+def _prenatal_hom_sites(path: Path, summary: dict, usage: DnpFrequencyUsage) -> tuple[int, int, float]:
     """Check the fixed HOM contribution independently of the number of HET iterations."""
     columns = {"Paternal_allele", "Father_genotype", "Mismatch", "Paternity_Index"}
     sites = mismatches = 0
 
     def site_logs():
         nonlocal sites, mismatches
-        for line, row in _cpi_site_rows(path, summary, columns, "Prenatal HOM sites"):
+        for line, row, key in _cpi_site_rows(path, summary, columns, "Prenatal HOM sites"):
+            usage.add(row, path, line, key)
             try:
                 pi = float(row["Paternity_Index"])
             except ValueError as exc:
@@ -409,19 +436,20 @@ def _prenatal_hom_sites(path: Path, summary: dict) -> tuple[int, int, float]:
 
 
 def _prenatal_curve_support(curve: Path, iterations: Path, hom_path: Path, het_path: Path,
-                            summary: dict, cutoff: str) -> dict:
+                            summary: dict, cutoff: str, usage: DnpFrequencyUsage) -> dict:
     """Reconcile the exported HET and HOM contributions with their dense curve and site table."""
-    hom, hom_mismatch, hom_log = _prenatal_hom_sites(hom_path, summary)
+    hom, hom_mismatch, hom_log = _prenatal_hom_sites(hom_path, summary, usage)
     reads = summary["Min_fetal_reads"]
     minimum = 1 if reads == "NA" else int(float(reads))
     # HET rows represent the sites at the first threshold. A site with k
     # fetal reads contributes through iteration k, including k itself.
     het_reads = Counter()
-    for line, site in _cpi_site_rows(het_path, summary, {"fetal_reads"}, "Prenatal HET sites"):
+    for line, site, key in _cpi_site_rows(het_path, summary, {"fetal_reads"}, "Prenatal HET sites"):
         count = nonnegative_integer(site["fetal_reads"], het_path, line, "fetal_reads", positive=True)
         if count < minimum:
             raise PlanExecutionError("execution.output", f"{het_path.name}: HET site below threshold at row {line}.")
         het_reads[count] += 1
+        usage.add(site, het_path, line, key, count)
     active_het = het_reads.total()
     maternal = nonnegative_integer(summary["N_sites_mother"], curve, 1, "N_sites_mother")
     candidates = nonnegative_integer(summary["N_sites_father"], curve, 1, "N_sites_father")
@@ -554,6 +582,8 @@ def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path
     curves = output_dir / "curves"
     expected_curves = set()
     expected_audits = set()
+    frequencies = (frequency_index(request)
+                   if request.get("popfreq") and request.get("marker_type", "DNP") == "DNP" else None)
     pairs = []
     for pair in bindings:
         curves_for_pair = []
@@ -574,7 +604,10 @@ def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path
             numeric_sites = output_dir / f"{stem}_numeric_exclusions.tsv"
             if numeric_sites.is_file():
                 audits["numeric_exclusions"] = _artifact(numeric_sites, root, output_dir)
-            support = _prenatal_curve_support(curve, iterations, hom_sites, het_sites, row, cutoff if cutoff is not None else "ALL")
+            usage = DnpFrequencyUsage(frequencies)
+            support = _prenatal_curve_support(curve, iterations, hom_sites, het_sites, row,
+                                               cutoff if cutoff is not None else "ALL", usage)
+            audits.update(_frequency_audit(usage, root, output_dir, stem, support))
             curves_for_pair.append({"cutoff": cutoff, "prenatal_support": support, **curve_artifact, **audits})
             context = {"Pair": pair["native_pair"], "Cutoff": cutoff or "ALL"}
             for field, reason in (("missing_frequency", "no population frequency"),

@@ -461,10 +461,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "afb8673df6f528956adeade5002d2880514872072b18712e8b8344c5c6f16d67",
+            "sha256": "193ebc7dd35ea4e7d15d8ce6f5efb210cb95e62d83acb7f0b5705b0a653d4741",
             "source_lines": [
               1,
-              660
+              666
             ]
           },
           {
@@ -619,10 +619,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/outputs.py",
-        "sha256": "62cf33409413aa42695a55655db60ea3b0a96128d810dccd5d4ae64dd6c510aa",
+        "sha256": "8a40708424ed75b0f5d5d18e14faaf2fb40d7f8b415fef8e2fb189f4e0318f3d",
         "source_lines": [
           1,
-          872
+          905
         ]
       }
     },

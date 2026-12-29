@@ -996,7 +996,7 @@
               28,
               65
             ],
-            "sha256": "afb8673df6f528956adeade5002d2880514872072b18712e8b8344c5c6f16d67"
+            "sha256": "193ebc7dd35ea4e7d15d8ce6f5efb210cb95e62d83acb7f0b5705b0a653d4741"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1122,7 +1122,7 @@
               5,
               8
             ],
-            "sha256": "c9e6cb0e139c188cbdc7542ee36564a96b21d5689746382fdd0fe18b214a6db4"
+            "sha256": "4f139b4ea0608da64279a27c25991d90b95ef087f71a19775e0593ca46877c78"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1173,9 +1173,9 @@
         "path": "src/newpat_scientific/files.py",
         "source_lines": [
           500,
-          516
+          522
         ],
-        "sha256": "afb8673df6f528956adeade5002d2880514872072b18712e8b8344c5c6f16d67"
+        "sha256": "193ebc7dd35ea4e7d15d8ce6f5efb210cb95e62d83acb7f0b5705b0a653d4741"
       }
     },
     {
@@ -1196,9 +1196,9 @@
         "path": "src/newpat_scientific/outputs.py",
         "source_lines": [
           1,
-          872
+          905
         ],
-        "sha256": "62cf33409413aa42695a55655db60ea3b0a96128d810dccd5d4ae64dd6c510aa"
+        "sha256": "8a40708424ed75b0f5d5d18e14faaf2fb40d7f8b415fef8e2fb189f4e0318f3d"
       }
     },
     {
@@ -1801,7 +1801,7 @@
               516,
               523
             ],
-            "sha256": "50d226ba5eecc38fe0cc5af931470a8c3a067bd9f6ae16aa8dca9d20fa2716bc"
+            "sha256": "7aee833d6b60febdff4af8e9e1c8f6d6ef7785a2c07842c08265c745c879d10e"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",

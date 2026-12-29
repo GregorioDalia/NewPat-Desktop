@@ -147,7 +147,7 @@ def prepare_cpin(request: object) -> list[str]:
     if panel:
         write_position_panel(records, native_panel, marker_type)
         normalized.append((panel, native_panel))
-    write_input_report(work, "cpin", warnings, normalized=normalized)
+    write_input_report(work, "cpin", warnings, normalized=normalized, population=Path(request["popfreq"]))
     arguments = ["--pileup_dir", str(staged), "--out_dir", str(output),
                  f"--trios={trios}", f"--mother_prefix={request['mother_prefix']}",
                  f"--father_prefix={request['father_prefix']}", f"--child_prefix={request['child_prefix']}",
