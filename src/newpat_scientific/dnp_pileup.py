@@ -1,15 +1,15 @@
 """Acquire DNP pileup within the shared scientific process budget.
 
 Each input in a multi-sample call produces one independent BAM/CRAM pileup.
-A single input can instead be divided into chromosome tasks that query only
-private target BAM and index pairs. Scientific filters apply in mpileup.
+Chromosome tasks query the current BAM with its experiment-owned index.
+Scientific filters apply in mpileup.
 """
 
 from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 import json
 import math
 import os
@@ -287,7 +287,7 @@ def _sample_depth_evidence(bam, index, bed, windows, limit, samtools, deadline, 
     if len(windows) > 2048:
         # For a large panel, traverse the indexed regions once. Even if all
         # selected reads overlap, their total bounds the pileup depth.
-        rows = _probe_rows([samtools, "view", "-c", "-M", "-L", str(bed), str(bam)],
+        rows = _probe_rows([samtools, "view", "-c", "-M", "-L", str(bed), "-X", str(bam), str(index)],
                            deadline, cancellation)
         if len(rows) == 1 and len(rows[0]) == 1 and rows[0][0].isdecimal():
             return "indexed-panel-count", int(rows[0][0])
@@ -332,14 +332,16 @@ def _guard_depth_pool(parallel, task_count):
     return False
 
 
-def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancellation, parallel):
+def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancellation, parallel, *, indexes=None):
     limit = parallel["budget"].get("verify_depth_limit")
     if limit is None or parallel["workers"] < 2 or len(targets) < 2 or _guard_depth_pool(parallel, len(targets)):
         return
     deadline = time.monotonic() + 5
-    for bam, sample in zip(bams, samples):
+    if indexes is None:
+        indexes = [str(bam) + ".csi" for bam in bams]  # Staged inputs only.
+    for bam, sample, index in zip(bams, samples, indexes, strict=True):
         try:
-            basis, depth = _sample_depth_evidence(bam, Path(str(bam) + ".csi"), bed, windows,
+            basis, depth = _sample_depth_evidence(bam, index, bed, windows,
                                                   limit, samtools, deadline, cancellation)
         except OSError:
             basis, depth = "index-counts-unavailable", None
@@ -495,6 +497,11 @@ def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation,
         return [], "single-chromosome", {}, windows
     if parallel["workers"] == 1:
         return [], "single-worker", {}, windows
+    return selected, "indexed-chromosomes", bounded_regions(windows, lengths), windows
+
+
+def bounded_regions(windows, lengths):
+    """Bound regional reads to the outermost validated windows on each long contig."""
     regions = {}
     # One bounding interval retains every BED window for this contig without
     # splitting depth/overlap handling across tasks or staging new BAMs.
@@ -507,7 +514,7 @@ def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation,
         # Keep the existing scan for dispersed panels and small contigs.
         if width * 2 <= lengths[name] and lengths[name] - width >= 1_000_000:
             regions[name] = f"{{{name}}}:{first}-{last}"
-    return selected, "indexed-chromosomes", regions, windows
+    return regions
 
 
 def _run_pileup_tasks(tasks, cancellation, document, metadata, *, monitor=None):
@@ -699,7 +706,21 @@ def _stage_target_bam(bam, bed, target, samtools, cancellation, document, record
     return size, index_bytes
 
 
-def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, document, sample_id):
+@contextmanager
+def direct_alignment_indexes(bams, indexes):
+    """Keep the original BAMs bound to the exact indexes built in this experiment."""
+    with ExitStack() as stack:
+        paths = []
+        for bam, index in zip(bams, indexes, strict=True):
+            private = stack.enter_context(existing_alignment_index(bam))
+            if private is None or str(private) != index["path"]:
+                raise ValidationError(f"{bam.name}: indice privato non più valido.")
+            paths.append(str(private))
+        yield paths
+
+
+def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, document, sample_id, *,
+                              index=None, bed=None, scratch=None):
     """Check whether HTSlib's template overlap state must span chromosome boundaries."""
     if "-x" in mpileup_options:
         return None
@@ -718,12 +739,17 @@ def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, docu
     command = [samtools, "view", "-c", "-f", str(paired), "-e", overlap_filter, "-F", str(excluded | 0x4)]
     if "-q" in mpileup_options:
         command.extend(["-q", mpileup_options[mpileup_options.index("-q") + 1]])
+    # -M visits a record spanning multiple BED windows only once. Inspect
+    # the same records as the old target selection without writing to the
+    # input directory or discovering adjacent indexes.
+    if index is not None:
+        command.extend(["-M", "-L", str(bed), "-X", str(bam), str(index)])
+    else:
+        command.append(str(bam))
     record = {"stage": "overlap-check", "sample_id": sample_id}
     try:
-        # Count on the already selected private BAM. The output has constant
-        # size regardless of depth, number of sites or repeated template names.
-        with tempfile.TemporaryFile(dir=bam.parent) as count:
-            _tracked_execute([*command, str(bam)], count, cancellation, document, record)
+        with tempfile.TemporaryFile(dir=scratch or bam.parent) as count:
+            _tracked_execute(command, count, cancellation, document, record)
             count.seek(0)
             raw = count.read(65)
         if len(raw) > 64 or not raw.strip().isdigit():
@@ -760,7 +786,11 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
     access = "sequential-scan"
     if not contigs and reason in {"single-worker", "single-chromosome"}:
         inputs, access = _scan_inputs(bams, samples, bed, staging, samtools, cancellation, document)
-    if contigs:
+    managed = [sample.get("alignment_index") for sample in samples]
+    direct = contigs and all(managed) and all(bam.suffix.lower() == ".bam" for bam in bams)
+    if contigs and not direct:
+        # Standalone helpers and CRAM retain the compatibility path. Never
+        # project a managed BAM in response to a failed direct read.
         private = staging / "targets"
         try:
             private.mkdir()
@@ -775,50 +805,60 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
             contigs = []
             reason = "target-index-unavailable"
             document["preparation_error"] = str(exc)
-        else:
-            _verify_depth_budget(inputs, samples, bed, windows, contigs, samtools, cancellation, parallel)
-            if parallel["workers"] == 1:
-                contigs = []
-                reason = "depth-budget"
-                access = "private-target-scan"
-            else:
-                access = "private-target-index"
-                for bam, sample in zip(inputs, samples, strict=True):
-                    overlap_reason = chromosome_overlap_reason(bam, document["mpileup_options"], samtools,
-                                                               cancellation, document, sample["sample_id"])
-                    if overlap_reason:
-                        contigs = []
-                        reason = overlap_reason
-                        access = "private-target-scan"
-                        break
-
-    document["index_access"] = access
-    for sample in samples:
-        sample["strategy"] = access
-    document["strategy"] = ("indexed-chromosomes" if contigs else
-                            "sequential-budgeted" if parallel is not None else "sequential")
-    if parallel is not None:
-        parallel.update(tasks=len(contigs) or 1, workers=min(parallel["workers"], len(contigs)) if contigs else 1,
-                        reason=reason)
-    _write_json(metadata, document)
-    selected_list = staging / "bamlist.txt"
-    selected_list.write_text("".join(str(path) + "\n" for path in inputs), encoding="utf-8")
-    command = [samtools, "mpileup", "-l", str(bed), "-f", str(reference),
-               *document["mpileup_options"], "-b", str(selected_list)]
-    sample_ids = [sample["sample_id"] for sample in samples]
-    with progress.phase("dnp-indexed-pileup" if contigs else "dnp-pileup", workflow="dnp-call", sample_ids=sample_ids):
+    validation = direct_alignment_indexes(bams, managed) if direct else nullcontext()
+    with validation as indexes:
         if contigs:
-            _parallel_chromosomes(contigs, command, staging, output, cancellation, document, metadata, regions=regions)
+            _verify_depth_budget(inputs, samples, bed, windows, contigs, samtools, cancellation, parallel, indexes=indexes)
+            if parallel["workers"] == 1:
+                contigs, reason = [], "depth-budget"
+            else:
+                for number, (bam, sample) in enumerate(zip(inputs, samples, strict=True)):
+                    overlap_reason = chromosome_overlap_reason(
+                        bam, document["mpileup_options"], samtools, cancellation, document, sample["sample_id"],
+                        index=indexes[number] if indexes else None, bed=bed, scratch=staging)
+                    if overlap_reason:
+                        contigs, reason = [], overlap_reason
+                        break
+            if indexes is None:
+                access = "private-target-index" if contigs else "private-target-scan"
+            elif contigs:
+                access = "private-alignment-index"
+
+        document["index_access"] = access
+        for sample in samples:
+            sample["strategy"] = access
+        document["strategy"] = ("indexed-chromosomes" if contigs else
+                                "sequential-budgeted" if parallel is not None else "sequential")
+        if parallel is not None:
+            parallel.update(tasks=len(contigs) or 1, workers=min(parallel["workers"], len(contigs)) if contigs else 1,
+                            reason=reason)
+        _write_json(metadata, document)
+        command = [samtools, "mpileup", "-l", str(bed), "-f", str(reference), *document["mpileup_options"]]
+        regional_inputs = []
+        if contigs and indexes:
+            # mpileup -X requires all BAMs followed by all indexes in sample order.
+            # It is incompatible with -b. Only regional reads need an index.
+            command.append("-X")
+            regional_inputs = [*map(str, inputs), *indexes]
         else:
-            # BED position filtering alone does not request indexed I/O. In
-            # particular, there is no regional prefilter on a mixed BAM list.
-            try:
-                _tracked_execute(command, output, cancellation, document, {"stage": "mpileup"})
-            except (PileupError, OSError) as exc:
-                if "preparation_error" in document:
-                    raise PileupError(f"Private target preparation failed ({document['preparation_error']}); "
-                                      f"sequential acquisition failed: {exc}") from exc
-                raise
+            selected_list = staging / "bamlist.txt"
+            selected_list.write_text("".join(str(path) + "\n" for path in inputs), encoding="utf-8")
+            command.extend(["-b", str(selected_list)])
+        sample_ids = [sample["sample_id"] for sample in samples]
+        with progress.phase("dnp-indexed-pileup" if contigs else "dnp-pileup", workflow="dnp-call", sample_ids=sample_ids):
+            if contigs:
+                _parallel_chromosomes(contigs, command, staging, output, cancellation, document, metadata,
+                                      inputs=regional_inputs, regions=regions)
+            else:
+                # BED position filtering alone does not request indexed I/O. In
+                # particular, there is no regional prefilter on a mixed BAM list.
+                try:
+                    _tracked_execute(command, output, cancellation, document, {"stage": "mpileup"})
+                except (PileupError, OSError) as exc:
+                    if "preparation_error" in document:
+                        raise PileupError(f"Private target preparation failed ({document['preparation_error']}); "
+                                          f"sequential acquisition failed: {exc}") from exc
+                    raise
 
 
 def _acquire_per_sample(bams, samples, bed, reference, staging, directory, cancellation, document, metadata, samtools):
@@ -900,8 +940,8 @@ def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, s
         "mpileup_options": mpileup_options, "scientific_settings": scientific,
         "processes": [], "output_bytes": None,
         "elapsed_seconds": None,
-        "timing_scope": "all acquisition work, including target selection and private target indexing",
-        "byte_scope": "input file sizes and sizes of successfully prepared target BAMs and optional CSI files",
+        "timing_scope": "all acquisition work, including any private indexes built here and any panel selection",
+        "byte_scope": "input_bytes counts original file sizes. staged_bytes counts only completed panel BAMs and their optional CSI files.",
     }
     if parallel is not None:
         document["parallel"] = parallel

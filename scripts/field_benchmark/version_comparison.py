@@ -60,6 +60,10 @@ def private_indexes(root, sample_count):
         work = root / "steps" / step["id"] / "work"
         doc = bench.read(work / ("dnp-pileup.json" if dnp else "snp-acquisition.json"))
         require(doc.get("external_indexes_used") is False, "Accesso agli indici esterni non escluso.")
+        if doc.get("strategy") == "indexed-chromosomes" or doc.get("index_access") == "private-alignment-index":
+            require(doc.get("index_access") == "private-alignment-index" and doc.get("staged_bytes") == 0
+                    and not any(p.get("stage") == "scan-targets" for p in doc["processes"]),
+                    "Il pileup per cromosoma deve leggere il BAM originale senza copie indicizzate.")
         samples = doc["samples"] if dnp else [doc]
         require(len(samples) == (sample_count if dnp else 1), "Registrazione degli indici incompleta.")
         for sample in samples:

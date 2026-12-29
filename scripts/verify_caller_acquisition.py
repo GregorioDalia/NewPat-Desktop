@@ -106,9 +106,14 @@ def qualify_acquisitions(identifier: str, root: Path, *, run_container, write_re
                 pileups[mode][path.name] = hashlib.sha256(raw).hexdigest()
             name = "dnp-pileup.json" if workflow == "dnp-call" else "snp-acquisition.json"
             evidence = json.loads((run / "work" / name).read_text(encoding="utf-8"))
-            access = "sequential-scan" if mode == "serial" or workflow == "dnp-call" else "private-target-index"
+            access = "sequential-scan" if mode == "serial" or workflow == "dnp-call" else "private-alignment-index"
             if evidence.get("index_access") != access or evidence.get("external_indexes_used") is not False:
                 raise ValueError(f"{workflow} {mode} did not qualify the expected BAM access: {evidence}")
+            if access == "private-alignment-index" and (
+                    evidence.get("staged_bytes") != 0
+                    or evidence.get("alignment_index", {}).get("action") != "generated"
+                    or any(item["stage"] == "scan-targets" for item in evidence["processes"])):
+                raise ValueError(f"{workflow} {mode} must read the BAM directly with a fresh index: {evidence}")
             index_access[mode] = access
         if not tables["serial"] or tables["serial"] != tables["auto"] or pileups["serial"] != pileups["auto"]:
             raise ValueError(f"Chromosome scheduling changed the {workflow} pileup or scientific tables.")

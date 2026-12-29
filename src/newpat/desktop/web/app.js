@@ -1419,6 +1419,8 @@ const workerReasons={
   'acquisition-capacity-task-budget':['Il conteggio è limitato dalle risorse concesse alla fase e dai cromosomi del pannello.','The allocation is bounded by the phase resources and the panel chromosomes.'],
   'workload-not-observed':['Il motore non disponeva di una stima del carico per assegnare altri processi.','The engine had no workload estimate to allocate additional workers.'],
   'single-worker':['È previsto un solo processo per il pileup.','One worker was allocated to pileup.'],
+  'single-worker-budget':['Le risorse assegnate consentono un solo processo per il pileup.','The resource allocation allows one pileup worker.'],
+  'shared-worker-limit':['Il campione ha ricevuto un solo processo di calcolo.','The sample was assigned one compute worker.'],
   'single-chromosome':['Il pannello interessa un solo cromosoma.','The panel covers one chromosome.'],
   'indexed-chromosomes':['Il pannello e le risorse consentono di elaborare più cromosomi insieme.','The panel and available resources allow chromosomes to run in parallel.'],
   'depth-budget':['La memoria disponibile non consente di elaborare più cromosomi insieme.','The available memory does not support processing multiple chromosomes together.'],
@@ -1426,8 +1428,17 @@ const workerReasons={
   'ambiguous-contig':['Alcuni nomi dei cromosomi non consentono la lettura per regione.','Some chromosome names cannot be used in a regional query.'],
   'paired-read-overlap':['Per correggere le sovrapposizioni di queste letture appaiate, samtools deve elaborare i cromosomi insieme.','To correct overlaps between these paired reads, samtools needs to process the chromosomes together.'],
   'overlap-check-unavailable':['Per preservare la correzione delle sovrapposizioni tra letture appaiate, il motore le elabora insieme quando non può verificare che sia possibile suddividerle per cromosoma.','The engine processes paired reads together to preserve overlap correction when it cannot verify that splitting them by chromosome is safe.'],
+  'regional-read-failed':['La lettura per cromosoma non è riuscita.','Chromosome access failed.'],
+  'target-selection-failed':['La selezione delle letture del pannello non è riuscita.','Panel read selection failed.'],
+  'private-target-read-failed':['La lettura della copia delle regioni selezionate non è riuscita.','Reading the selected panel copy failed.'],
   'target-index-unavailable':['Non è stato possibile preparare gli indici temporanei delle regioni del pannello.','The temporary indices for the panel regions could not be prepared.']
  };
+const acquisitionMethods={
+ 'sequential-scan':['Lettura sequenziale dei file originali','Sequential scan of the original alignments'],
+ 'private-alignment-index':['Lettura diretta del BAM originale per cromosoma con l’indice privato dell’esperimento','Direct chromosome access to the original BAM using this experiment’s private index'],
+ 'private-target-index':['Lettura per cromosoma della copia indicizzata delle letture selezionate','Chromosome access to an indexed copy of the selected reads'],
+ 'private-target-scan':['Lettura sequenziale delle regioni selezionate per il pannello','Sequential scan of reads selected for the panel']
+};
 const phaseNames={
  'Analisi':['Analisi','Analysis'],'Campioni SNP':['Campioni SNP','SNP samples'],
  'DNPcall e SNPcall':['DNPcall e SNPcall','DNPcall and SNPcall'],
@@ -1451,23 +1462,19 @@ function phaseResourceMarkup(data){
   const task=p.kind==='tasks';
   const step=label(p.step),phase=task?label(p.phase):p.phase+' · samtools';
   const reason=Object.hasOwn(workerReasons,p.reason)?workerReasons[p.reason][lang]:null;
+  const access=Object.hasOwn(acquisitionMethods,p.access)?acquisitionMethods[p.access][lang]:null;
   const limits=[p.cpu!=null?cpu(p.cpu):null,p.memory_mib!=null?memory(p.memory_mib):null,
    p.ceiling!=null?t('phaseCeiling')+' '+count(p.ceiling):null,
    p.planned!=null?t('phasePlanned')+' '+count(p.planned):null].filter(Boolean).join(' · ');
   const measured=(p.lower_bound?t('atLeast')+' ':'')+count(p.observed);
   const title=[step,phase].filter((item,i,all)=>item&&all.indexOf(item)===i).join(' · ');
-  return `<tr><td><b>${esc(title)}</b>${[limits,reason].filter(Boolean).map(s=>'<p class="help">'+esc(s)+'</p>').join('')}</td><td>${esc(count(p.workers))}</td><td>${esc(measured)}<p class="help">${t(task?'phaseTasks':'phaseProcesses')}</p></td></tr>`;
+  return `<tr><td><b>${esc(title)}</b>${[access,limits,reason].filter(Boolean).map(s=>'<p class="help">'+esc(s)+'</p>').join('')}</td><td>${esc(count(p.workers))}</td><td>${esc(measured)}<p class="help">${t(task?'phaseTasks':'phaseProcesses')}</p></td></tr>`;
  }).join('');
  const table=rows?`<div class="table-scroll"><table class="table phase-resources"><thead><tr><th>${t('phaseName')}</th><th>${t('phaseAssigned')}</th><th>${t('phasePeak')}</th></tr></thead><tbody>${rows}</tbody></table></div>`:notice(t('noPhaseDetails'));
  return summary+'<p class="help">'+t('phaseObservedHelp')+'</p>'+(data.incomplete?notice(t('partialPhaseDetails'),'warning'):'')+table;
 }
 function dnpAcquisitionMarkup(decisions,showAll=false,reductions=[]){
  const english=L.language==='en';
- const methods={
-  'sequential-scan':['Lettura sequenziale dei BAM','Sequential BAM scan'],
-  'private-target-index':['Lettura per cromosoma con indici temporanei creati dai BAM di questo esperimento','Chromosome-by-chromosome access using temporary indices built from this experiment’s BAMs'],
-  'private-target-scan':['Lettura sequenziale delle regioni selezionate per il pannello','Sequential scan of reads selected for the panel']
- };
  const reasons=workerReasons;
  const warnings=reductions.map(d=>{
   const phase=(d.phase==='pileup'?(english?'DNP pileup':'Pileup DNP'):(english?'DNP R calculation':'Calcolo R DNP'))+(d.step_id?' ('+d.step_id+')':'');
@@ -1477,8 +1484,8 @@ function dnpAcquisitionMarkup(decisions,showAll=false,reductions=[]){
   return `<div class="notice warning">${icon('info')} ${esc(phase+' · '+counts+plan+' '+reason)}</div>`;
  }).join('');
  return warnings+(decisions||[]).map(d=>{
-  if(!Object.hasOwn(methods,d.method))return '';
-  const route=methods[d.method][english?1:0];
+  if(!Object.hasOwn(acquisitionMethods,d.method))return '';
+  const route=acquisitionMethods[d.method][english?1:0];
   const reason=Object.hasOwn(reasons,d.reason)?reasons[d.reason][english?1:0]:'';
   const phase=(english?'DNP pileup':'Pileup DNP')+(decisions.length>1&&d.step_id?' ('+d.step_id+')':'');
   if(d.workers<d.planned_workers&&!reductions.some(item=>item.phase==='pileup'&&item.step_id===d.step_id)){

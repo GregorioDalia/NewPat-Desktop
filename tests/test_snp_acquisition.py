@@ -1,4 +1,5 @@
 """Scientific parity and resource fallbacks for whole-chromosome SNP mpileup."""
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -27,8 +28,12 @@ record = log_dir / f"{time.monotonic_ns():020d}-{os.getpid()}.json"
 pending = record.with_suffix(".tmp")
 pending.write_text(json.dumps({"args": args, "pid": os.getpid()}), encoding="utf-8")
 pending.replace(record)
+if "-X" in args:
+    assert pathlib.Path(args[-1]).parent == pathlib.Path(os.environ["NEWPAT_INPUT_INDEX_DIR"])
+    assert pathlib.Path(args[-1]).read_bytes() == b"private:" + pathlib.Path(args[-2]).read_bytes()
 if args[0] == "view" and "-c" in args:
-    assert pathlib.Path(args[-1] + ".csi").is_file()
+    if "-X" not in args:
+        assert pathlib.Path(args[-1] + ".csi").is_file()
     print(os.environ.get("SNP_PAIRED_COUNT", "0"))
 elif args[0] == "view":
     if "--write-index" not in args or "-M" in args or "-L" not in args:
@@ -41,7 +46,8 @@ elif args[0] == "view":
         raise SystemExit(13)
     pathlib.Path(str(target) + ".csi").write_bytes(b"private:" + target.read_bytes())
 elif args[0] == "mpileup" and "-r" in args:
-    assert pathlib.Path(args[-1] + ".csi").read_bytes() == b"private:" + pathlib.Path(args[-1]).read_bytes()
+    if "-X" not in args:
+        assert pathlib.Path(args[-1] + ".csi").read_bytes() == b"private:" + pathlib.Path(args[-1]).read_bytes()
     if os.environ.get("SNP_REGION_SLEEP"):
         time.sleep(30)
     if os.environ.get("SNP_REGION_FAIL"):
@@ -220,14 +226,18 @@ class SnpAcquisitionTests(unittest.TestCase):
         with patch.object(subprocess, "Popen", new=spawn_fixture):
             snp._run_acquisition(Path(command[2]), command[3:])
 
-    def planned(self, order="coordinate"):
+    def planned(self, order="coordinate", background_length=200):
         lengths = {c: 200 for c in reversed(self.contigs)}
         prep = snp.SnpPreparation(self.command, [], self.output, self.bam, lengths, lengths)
-        def header(argv):
-            Path(argv[-2]).write_text(f"@HD\tVN:1.6\tSO:{order}\n" +
-                                      "".join(f"@SQ\tSN:{c}\tLN:200\n" for c in self.contigs))
+        def prepare(argv):
+            if argv[1] == "index":
+                Path(argv[argv.index("-o") + 1]).write_bytes(b"private:" + self.bam.read_bytes())
+            else:
+                Path(argv[-2]).write_text(f"@HD\tVN:1.6\tSO:{order}\n" +
+                                          "".join(f"@SQ\tSN:{c}\tLN:200\n" for c in self.contigs) +
+                                          f"@SQ\tSN:background\tLN:{background_length}\n")
             return 0
-        code, command = prep.plan_acquisition(header, self.root)
+        code, command = prep.plan_acquisition(prepare, self.root)
         self.assertEqual(code, 0)
         return command
 
@@ -340,6 +350,102 @@ class SnpAcquisitionTests(unittest.TestCase):
         self.assertEqual(result["parallel"]["reason"], "memory-budget")
         self.assertEqual(result["fallback_detail"], "RSS test")
 
+    def test_managed_bam_shares_only_the_original_index_with_overlap_and_regional_reads(self):
+        self.executable("samtools", FAKE_SAMTOOLS)
+        self.index.write_bytes(b"untrusted")
+        for length, suffix in ((200, ".bai"), (2**29 + 1, ".csi")):
+            with self.subTest(suffix=suffix), shared_input_indexes(self.root):
+                self.run_with_fixtures(self.planned(background_length=length))
+                report = json.loads(self.metadata.read_text())
+                self.assertEqual(report["index_access"], "private-alignment-index")
+                self.assertEqual(report["staged_bytes"], 0)
+                self.assertEqual(report["parallel"]["workers"], 2)
+                self.assertEqual(self.output.read_text().splitlines(), list(self.contigs))
+                index = Path(report["alignment_index"]["path"])
+                self.assertEqual(index.suffix, suffix)
+                self.assertNotEqual(index, self.index)
+                self.assertEqual(self.index.read_bytes(), b"untrusted")
+                count, *regions = [c["args"] for c in self.commands()]
+                self.assertEqual(count[0], "view")
+                self.assertIn("-c", count)
+                self.assertIn("-M", count)
+                self.assertEqual(count[count.index("-L") + 1], str(self.bed))
+                self.assertEqual(len(regions), len(self.contigs))
+                for argv in [count, *regions]:
+                    self.assertIn("-X", argv)
+                    self.assertEqual(argv[-2:], [str(self.bam), str(index)])
+                    self.assertNotIn("--write-index", argv)
+                    self.assertNotIn("-o", argv)
+                for argv in regions:
+                    self.assertEqual(argv[0], "mpileup")
+                    self.assertEqual(argv[argv.index("-d") + 1], "0")
+                    self.assertEqual(argv[argv.index("-l") + 1], str(self.bed))
+            self.assertFalse(index.exists())
+            self.output.unlink()
+            shutil.rmtree(self.command_log)
+
+    def test_managed_retry_reads_the_original_without_an_index_or_partial_results(self):
+        self.executable("samtools", FAKE_SAMTOOLS)
+        cases = (({"SNP_PAIRED_COUNT": "2"}, "paired-read-overlap"),
+                 ({"SNP_PAIRED_COUNT": "?"}, "overlap-check-unavailable"),
+                 ({"SNP_REGION_FAIL": "1"}, "regional-read-failed"),
+                 ({}, "memory-budget"))
+        for env, reason in cases:
+            rss_limit = snp._PoolMemoryLimit("RSS test") if reason == "memory-budget" else None
+            with self.subTest(reason=reason), shared_input_indexes(self.root), patch.dict(os.environ, env), \
+                    patch.object(snp, "_check_pool_rss", side_effect=rss_limit):
+                self.run_with_fixtures(self.planned())
+                result = json.loads(self.metadata.read_text())
+                self.assertEqual(result["index_access"], "sequential-scan")
+                self.assertEqual(result["staged_bytes"], 0)
+                self.assertEqual(result["parallel"]["reason"], reason)
+                self.assertEqual((result["parallel"]["workers"], result["parallel"]["planned_workers"]), (1, 2))
+                commands = [c["args"] for c in self.commands()]
+                self.assertFalse(any("--write-index" in c for c in commands))
+                if "SNP_PAIRED_COUNT" in env:
+                    self.assertFalse(any("-r" in c for c in commands))
+                self.assertEqual(commands[-1], [*self.command[1:-3], str(self.bam)])
+                self.assertEqual(self.output.read_bytes(), b"complete\n")
+                self.assertFalse(list(self.root.glob(".snp-acquisition-*")))
+                self.output.unlink()
+                shutil.rmtree(self.command_log)
+
+    def test_managed_shard_directory_failure_retries_without_reporting_an_index_build(self):
+        self.executable("samtools", FAKE_SAMTOOLS)
+        with shared_input_indexes(self.root):
+            command = self.planned()
+            staging = tempfile.TemporaryDirectory(dir=self.root)
+            with patch.object(snp, "TemporaryDirectory", side_effect=[staging, OSError("no shard space")]):
+                self.run_with_fixtures(command)
+        result = json.loads(self.metadata.read_text())
+        self.assertEqual(result["parallel"]["reason"], "regional-read-failed")
+        self.assertEqual(result["fallback_detail"], "no shard space")
+        self.assertEqual(result["staged_bytes"], 0)
+        self.assertEqual([c["args"] for c in self.commands()], [[*self.command[1:-3], str(self.bam)]])
+        self.assertEqual(self.output.read_bytes(), b"complete\n")
+
+    def test_managed_index_mismatch_or_input_change_never_publishes_a_pileup(self):
+        self.executable("samtools", FAKE_SAMTOOLS)
+        with shared_input_indexes(self.root):
+            command = self.planned()
+            report = json.loads(self.metadata.read_text())
+            report["alignment_index"]["path"] = str(self.index)
+            self.metadata.write_text(json.dumps(report))
+            with self.assertRaises(ValidationError):
+                self.run_with_fixtures(command)
+            self.assertFalse(self.commands())
+            self.assertFalse(self.output.exists())
+
+            def mutate(*args, **kwargs):
+                self.bam.write_bytes(b"modified input")
+                args[3].write(b"unpublishable")
+
+            with patch.object(dnp_pileup, "_parallel_chromosomes", side_effect=mutate), self.assertRaises(ValidationError):
+                self.run_with_fixtures(self.planned())
+            self.assertEqual(json.loads(self.metadata.read_text())["status"], "failed")
+            self.assertFalse(self.output.exists())
+            self.assertFalse(list(self.root.glob(".snp-acquisition-*")))
+
     def test_external_sidecars_never_select_snp_reads_or_change_workers(self):
         self.executable("samtools", FAKE_SAMTOOLS)
         self.index.unlink()
@@ -388,8 +494,11 @@ class SnpAcquisitionTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "Linux engine cancellation")
     def test_signal_cleans_workers_and_staged_output(self):
         self.executable("samtools", FAKE_SAMTOOLS)
-        for stage, wait_switch in (("--write-index", "SNP_SCAN_SLEEP"), ("-r", "SNP_REGION_SLEEP")):
-            with self.subTest(stage=stage), patch.dict(os.environ, {wait_switch: "1"}):
+        for stage, wait_switch, managed in (("--write-index", "SNP_SCAN_SLEEP", False),
+                                            ("-r", "SNP_REGION_SLEEP", False),
+                                            ("-r", "SNP_REGION_SLEEP", True)):
+            indexes = shared_input_indexes(self.root) if managed else nullcontext()
+            with self.subTest(stage=stage, managed=managed), patch.dict(os.environ, {wait_switch: "1"}), indexes:
                 process = subprocess.Popen(self.planned(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 try:
                     deadline = time.monotonic() + 10
@@ -435,16 +544,16 @@ class SnpAcquisitionTests(unittest.TestCase):
                 self.output.unlink()
                 shutil.rmtree(self.command_log)
 
-    def real_inputs(self):
+    def real_inputs(self, length=200):
         # Non-lexicographic BAM, reversed panel, overlapping target windows,
         # an uncovered chromosome, a discordant overlapping pair and depth cap.
         def samtools(*args):
             return subprocess.run(["samtools", *map(str, args)], check=True, capture_output=True)
 
         fa = self.root / "ref.fa"
-        fa.write_text("".join(f">{c}\n{'A' * 200}\n" for c in self.contigs))
+        fa.write_text("".join(f">{c}\n{'A' * length}\n" for c in self.contigs))
         samtools("faidx", fa)
-        lines = ["@HD\tVN:1.6\tSO:coordinate", *[f"@SQ\tSN:{c}\tLN:200" for c in self.contigs]]
+        lines = ["@HD\tVN:1.6\tSO:coordinate", *[f"@SQ\tSN:{c}\tLN:{length}" for c in self.contigs]]
         for c in self.contigs[:2]:
             for i in range(12):
                 lines.append(f"read{i}\t0\t{c}\t1\t60\t40M\t*\t0\t0\t{'A'*19}C{'A'*20}\t{'I'*40}")
@@ -461,7 +570,7 @@ class SnpAcquisitionTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("samtools"), "real samtools and POSIX required")
     def test_multi_chromosome_scan_reuses_the_early_budget_and_preserves_real_pileup(self):
-        fa, panel = self.real_inputs()
+        fa, panel = self.real_inputs(length=1_000_200)
         work = self.root / "early-budget"
         prep = snp.prepare_snp(dict(schema_version=1, workflow="snp-call", mode="bam",
             bam=str(self.bam), reference=str(fa), pileup=None, panel=str(panel),
@@ -493,6 +602,10 @@ class SnpAcquisitionTests(unittest.TestCase):
         self.assertEqual(report["parallel"]["budget"], budget)
         self.assertEqual(report["parallel"]["workers"], 2)
         self.assertEqual(report["strategy"], "indexed-chromosomes")
+        self.assertEqual(report["index_access"], "private-alignment-index")
+        self.assertEqual(report["staged_bytes"], 0)
+        regions = [p["region"] for p in report["processes"] if p["stage"] == "mpileup-chromosome"]
+        self.assertEqual(regions, [f"{{{c}}}:19-111" for c in self.contigs])
         self.assertEqual(prep.generated_pileup.read_bytes(), expected)
 
     @unittest.skipUnless(sys.platform == "linux" and shutil.which("samtools") and shutil.which("prlimit"),

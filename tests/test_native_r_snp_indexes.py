@@ -122,7 +122,11 @@ class NativeSnpIndexes(unittest.TestCase):
                 self.assertEqual((folder / output).read_bytes(), expected_table)
                 plan = json.loads((folder / "work/snp-acquisition.json").read_bytes())
                 self.assertFalse(plan["external_indexes_used"])
-                self.assertEqual(plan["index_access"], "private-target-index")
+                self.assertEqual(plan["index_access"], "private-alignment-index")
+                self.assertEqual(plan["staged_bytes"], 0)
+                self.assertEqual(plan["alignment_index"]["action"], "generated")
+                self.assertFalse(Path(plan["alignment_index"]["path"]).exists())
+                self.assertNotIn("scan-targets", [r["stage"] for r in plan["processes"]])
                 self.assertEqual(plan["parallel"]["workers"], 2)
                 observed.append(plan["parallel"]["observed_max_processes"])
         # Very small shards can finish before the supervisor polls both processes.
@@ -154,7 +158,8 @@ class NativeSnpIndexes(unittest.TestCase):
                     self.assertFalse((folder / "output/SNPcall_output.txt").exists())
                     if mode == "auto":
                         plan = json.loads((folder / "work/snp-acquisition.json").read_bytes())
-                        self.assertEqual(plan["index_access"], "private-target-scan")
+                        self.assertEqual(plan["index_access"], "sequential-scan")
+                        self.assertEqual(plan["staged_bytes"], 0)
                         self.assertEqual(plan["parallel"]["reason"], "paired-read-overlap")
                         self.assertEqual(plan["parallel"]["planned_workers"], 2)
                         self.assertEqual(plan["parallel"]["workers"], 1)
@@ -195,6 +200,8 @@ class NativeSnpIndexes(unittest.TestCase):
                 if mode == "auto":
                     self.assertEqual((folder / output).read_bytes(), (root / "serial" / output).read_bytes())
                     plan = json.loads((folder / "work/snp-acquisition.json").read_bytes())
+                    self.assertEqual(plan["index_access"], "sequential-scan")
+                    self.assertEqual(plan["staged_bytes"], 0)
                     self.assertEqual(plan["parallel"]["planned_workers"], 2)
                     self.assertEqual(plan["parallel"]["reason"], "paired-read-overlap")
                     self.assertEqual(plan["parallel"]["workers"], 1)

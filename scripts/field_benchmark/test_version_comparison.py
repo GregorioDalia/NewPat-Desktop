@@ -77,6 +77,24 @@ def test_version_pairs(tmp_path, monkeypatch, caller, marker, status):
         assert len(list((session / arm / "runs").iterdir())) == 3
 
 
+@pytest.mark.parametrize("workflow", ["dnp-call", "snp-call"])
+def test_regional_bam_comparison_rejects_projection_even_if_timings_improve(tmp_path, workflow):
+    write(tmp_path / "workflow-state.json", {"steps": [{"id": "a", "workflow": workflow}]})
+    dnp = workflow == "dnp-call"
+    path = tmp_path / "steps/a/work" / ("dnp-pileup.json" if dnp else "snp-acquisition.json")
+    index = {"alignment_index": {"action": "generated", "path": "/private/index.bai", "bytes": 80}}
+    doc = {"strategy": "indexed-chromosomes", "external_indexes_used": False,
+           "index_access": "private-alignment-index", "staged_bytes": 0,
+           "processes": [{"stage": "mpileup-chromosome"}], **({"samples": [index]} if dnp else index)}
+    write(path, doc)
+    versions.private_indexes(tmp_path, 1)
+    for regression in ({"index_access": "private-target-index"}, {"staged_bytes": 100},
+                       {"processes": [{"stage": "scan-targets"}]}):
+        write(path, {**doc, **regression})
+        with pytest.raises(ValueError, match="BAM originale"):
+            versions.private_indexes(tmp_path, 1)
+
+
 def test_paired_differences_and_budget_eligibility():
     rows = [{"stage": "paired", "arm": arm, "pair": index, "wall_seconds": value,
              "budget": dict(zip(versions.BUDGET, [4, 4, 6144, 4915, .2], strict=True)),

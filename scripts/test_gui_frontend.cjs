@@ -1599,7 +1599,7 @@ async function checkResultReads(app) {
  check(requests.slice(beforeStart).map(r=>r.method).filter(m=>m==='plan.preview'||m==='analysis.start').join(',')==='plan.preview,analysis.start','Repeated clicks share one validated launch');
  check(app.state.view==='activity'&&requests.some(r=>r.method==='analysis.start'&&r.params.preview_id==='preview-1'),'Execution requires reviewed preview token');check(app.jobProgress(jobs[0])===50,'Observed phase progress, no fabricated overall completion');
  check(app.renderNew().includes('condividono CPU, memoria e disco')&&app.renderNew().includes('Il calcolo attende'),'Additional launches explain shared resources and waiting');
- const assigned={method:'private-target-index',planned_workers:3,workers:3,reason:'indexed-chromosomes'};
+ const assigned={method:'private-alignment-index',planned_workers:3,workers:3,reason:'indexed-chromosomes'};
  const reduced={method:'sequential-scan',planned_workers:3,workers:1,reason:'target-index-unavailable'};
  jobs[0].dnp_acquisitions=[assigned];
  check(!app.renderActivity().includes('processi ridotti'),'Full DNP allocation shows no warning');
@@ -1703,10 +1703,13 @@ async function checkResultReads(app) {
  check(element('main').innerHTML.includes('Genotipo paterno non assegnato'),'Site exclusion reasons human-readable');
  app.state.tableSearch='father_unassigned';await app.loadTable(0);check(app.state.table.matched===1&&app.state.table.row_numbers[0]===1,'Search pagination preserves original row identity');await app.action('row-details',{file:'sites',row:'1'});check(element('modal-root').innerHTML.includes('Genotipo paterno non assegnato'),'Row details use original row offset');await app.action('open-file',{id:'plot'});check(element('modal-root').innerHTML.includes('<iframe class="pdf-preview"'),'PDF stays inside app dialog');await app.action('export-file',{id:'plot'});check(requests.at(-1).method==='files.export','Export handled by native scoped service');await app.action('export-run',{});check(requests.at(-1).method==='runs.export','Complete original output export available');
  app.state.run.dnp_acquisitions=[assigned];
- check(app.renderRun().includes('indici temporanei creati dai BAM')&&!app.renderRun().includes('processi ridotti'),
+ check(app.renderRun().includes('Lettura diretta del BAM originale')&&!app.renderRun().includes('processi ridotti'),
        'Archive explains verified input access without warning when the full allocation ran');
+ app.state.run.dnp_acquisitions=[{...assigned,method:'private-target-index'}];
+ check(app.renderRun().includes('copia indicizzata')&&!app.renderRun().includes('Lettura diretta del BAM originale'),
+       'The archive distinguishes an indexed selection from direct BAM access');
  app.state.run.dnp_acquisitions=[reduced];
- check(app.renderRun().includes('processi ridotti da 3 a 1')&&app.renderRun().includes('Lettura sequenziale dei BAM'),
+ check(app.renderRun().includes('processi ridotti da 3 a 1')&&app.renderRun().includes('Lettura sequenziale dei file originali'),
        'A saved DNP reduction names both the worker counts and the chosen access path');
  app.state.run.dnp_worker_reductions=[{phase:'pileup',requested:4,planned:3,assigned:1,reason:'target-index-unavailable'},
      {phase:'r',requested:4,assigned:2,reason:'task-count'}];
@@ -1722,7 +1725,9 @@ async function checkResultReads(app) {
  delete app.state.run.dnp_worker_reductions;
  delete app.state.run.dnp_acquisitions;
  handlers['runs.resources']=()=>({budget:{cpu_limit:2.5,worker_ceiling:2},incomplete:true,
-  phases:[{step:'<step>',phase:'dnp-blocks',reason:'workload-memory-budget',kind:'tasks',workers:2,observed:1,lower_bound:true}]});
+  phases:[{step:'<step>',phase:'dnp-blocks',reason:'workload-memory-budget',kind:'tasks',workers:2,observed:1,lower_bound:true},
+          {step:'snp',phase:'SNPcall',kind:'samtools',workers:2,observed:2,access:'private-alignment-index'},
+          {step:'snp_02',phase:'SNPcall',kind:'samtools',workers:1,observed:2,access:'sequential-scan',reason:'regional-read-failed'}]});
  await app.action('run-tab',{tab:'parameters'});
  check(app.renderRun().includes('data-action="phase-resources"')&&!requests.some(r=>r.method==='runs.resources'),
        'Archive does not open worker logs before resource details are requested');
@@ -1730,6 +1735,10 @@ async function checkResultReads(app) {
   env.NewPatI18n.setLanguage(lang);
   await app.action('phase-resources',{});
   const body=element('modal-root').innerHTML;
+  check(body.includes(lang==='it'?'Lettura diretta del BAM originale':'Direct chromosome access to the original BAM'),
+        'The SNP phase identifies direct indexed access in '+lang);
+  check(body.includes(lang==='it'?'La lettura per cromosoma non è riuscita.':'Chromosome access failed.'),
+        'The SNP phase explains a sequential retry after direct access failed in '+lang);
   check(body.includes(heading)&&body.includes(lower)&&body.includes('&lt;step&gt;')&&!body.includes('<step>'),
         'Phase dialog localizes lower bounds and escapes untrusted labels '+lang);
   await app.action('close-modal',{});

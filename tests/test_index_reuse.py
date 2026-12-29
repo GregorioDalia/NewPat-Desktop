@@ -157,6 +157,20 @@ def test_dnp_rejects_replaced_bam_between_private_build_and_selection(bam):
             execute.assert_not_called()
 
 
+def test_direct_read_rejects_replaced_bam_before_or_during_use(bam):
+    with shared_input_indexes(bam.parent):
+        index = prepare_alignment_index(bam, LENGTHS, build)
+        with pytest.raises(ValidationError, match="file modificato"):
+            with dnp_pileup.direct_alignment_indexes([bam], [index]) as paths:
+                assert paths == [index["path"]]
+                replacement = bam.with_suffix(".replacement")
+                replacement.write_bytes(b"second")
+                replacement.replace(bam)
+        with pytest.raises(ValidationError, match="indice privato"):
+            with dnp_pileup.direct_alignment_indexes([bam], [index]):
+                pytest.fail("stale index admitted")
+
+
 def test_standalone_preparation_cannot_read_the_previous_directory(tmp_path, monkeypatch):
     # FASTA validation runs before the standalone request has its own work directory.
     engine = runpy.run_path(str(Path(__file__).resolve().parents[1] / "engine/main.py"))

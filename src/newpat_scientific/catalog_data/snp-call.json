@@ -538,10 +538,10 @@
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          295,
-          400
+          329,
+          435
         ],
-        "sha256": "7f163e3c4ccc74a3f3f54cb6f878f42f505c7abe3756f1898324babd14779fc4"
+        "sha256": "7d2844f53cb9d70b542d2787775c5c957b2dc1d4fae6343e94ab42e77b31f62a"
       }
     },
     {
@@ -640,10 +640,10 @@
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          295,
-          400
+          329,
+          435
         ],
-        "sha256": "7f163e3c4ccc74a3f3f54cb6f878f42f505c7abe3756f1898324babd14779fc4",
+        "sha256": "7d2844f53cb9d70b542d2787775c5c957b2dc1d4fae6343e94ab42e77b31f62a",
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
@@ -664,10 +664,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              618,
-              699
+              625,
+              719
             ],
-            "sha256": "bf4c4c0937a2a07b642a8f100fbdc1e853d4cf7b3f941dd90d08cf71b82dac66"
+            "sha256": "8ea31bc810fec679369fed5b7736f0884ac86c70d1974fbcf9a7481a28efdf72"
           },
           {
             "path": "src/newpat/desktop/igv.py",
@@ -775,31 +775,31 @@
       "applies_to": "bam",
       "origin": "newpat_engine",
       "description": {
-        "it": "Il comando usa FASTA e regioni BED, include QNAME e normalizza indel e fine lettura. -d 0 disattiva il limite di profondità per file e posizione, come SNPcall 2.0; le qualità sono conservate per le likelihood. Con più cromosomi idonei e risorse sufficienti, NewPat usa l’indice privato del campione per selezionare gli allineamenti sovrapposti al BED e li prepara con un indice CSI privato. I processi cromosomici usano questi target e ricompongono il risultato nell’ordine del dizionario. Con un solo processo, sui BAM ordinati di almeno 16 MiB il motore Linux può selezionare le letture tramite lo stesso indice privato, senza creare un altro CSI. Con prlimit la copia deve restare sotto 64 MiB e sotto un ottavo del BAM. Il motore legge il file originale se la selezione non è disponibile, raggiunge il limite, fallisce o se i processi superano il budget di memoria. Una scansione unica dei target conserva la gestione delle sovrapposizioni quando samtools deve seguire lo stesso template tra cromosomi.",
-        "en": "The command uses the FASTA and BED regions, includes QNAME and normalizes indels and read ends. -d 0 disables the depth cap per file and position, matching SNPcall 2.0; qualities are retained for likelihoods. With multiple eligible chromosomes and sufficient resources, NewPat uses the private full-file index to select BED-overlapping alignments and writes a CSI index for the selected reads. Chromosome tasks use these private targets and join results in dictionary order. With one worker, the Linux engine can use the same private index to select reads from coordinate-sorted BAMs of at least 16 MiB without building another CSI. With prlimit the selection must stay below both 64 MiB and one eighth of the BAM size. The engine scans the original file if selection is unavailable, reaches its limit, fails or the pool exceeds its memory allowance. A single scan of the private targets preserves overlap handling when samtools needs to follow the same template across chromosomes."
+        "it": "Il comando usa FASTA e regioni BED, include QNAME e normalizza indel e fine lettura. -d 0 disattiva il limite di profondità per file e posizione, come SNPcall 2.0; le qualità sono conservate per le likelihood. Con più cromosomi idonei e risorse sufficienti, samtools mpileup -X -r legge direttamente il BAM originale con l’indice privato dell’esperimento. NewPat conserva il BED e ricompone il risultato nell’ordine del dizionario, senza scrivere un secondo BAM e il relativo CSI. Per i CRAM o per le chiamate dirette al modulo prive di indice dell’esperimento, i processi per cromosoma usano una copia indicizzata delle letture selezionate. Con un solo processo, sui BAM ordinati di almeno 16 MiB il motore Linux può selezionare le letture tramite lo stesso indice privato, senza creare un altro CSI. Con prlimit la copia deve restare sotto 64 MiB e sotto un ottavo del BAM. Il motore legge il file originale se la selezione non è disponibile, raggiunge il limite, fallisce o se i processi superano il budget di memoria. Se la correzione delle sovrapposizioni può richiedere di seguire lo stesso frammento tra cromosomi o il controllo resta inconcludente, un solo processo legge in ordine il BAM originale o la copia già selezionata.",
+        "en": "The command uses the FASTA and BED regions, includes QNAME and normalizes indels and read ends. -d 0 disables the depth cap per file and position, matching SNPcall 2.0; qualities are retained for likelihoods. With multiple eligible chromosomes and sufficient resources, samtools mpileup -X -r reads the original BAM directly with the experiment’s private index. NewPat retains the BED mask and joins results in dictionary order without writing a second BAM and CSI. For CRAM or low-level calls without an experiment index, chromosome tasks use an indexed copy of the selected reads. With one worker, the Linux engine can use the same private index to select reads from coordinate-sorted BAMs of at least 16 MiB without building another CSI. With prlimit the selection must stay below both 64 MiB and one eighth of the BAM size. The engine scans the original file if selection is unavailable, reaches its limit, fails or the pool exceeds its memory allowance. If overlap correction may need to follow the same template across chromosomes or the check is inconclusive, one process scans the original BAM or the prepared selection in order."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          295,
-          400
+          329,
+          435
         ],
-        "sha256": "7f163e3c4ccc74a3f3f54cb6f878f42f505c7abe3756f1898324babd14779fc4",
+        "sha256": "7d2844f53cb9d70b542d2787775c5c957b2dc1d4fae6343e94ab42e77b31f62a",
         "dependencies": [
           {
             "path": "src/newpat_scientific/snp.py",
             "source_lines": [
-              52,
-              281
+              54,
+              315
             ],
-            "sha256": "7f163e3c4ccc74a3f3f54cb6f878f42f505c7abe3756f1898324babd14779fc4"
+            "sha256": "7d2844f53cb9d70b542d2787775c5c957b2dc1d4fae6343e94ab42e77b31f62a"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "bf4c4c0937a2a07b642a8f100fbdc1e853d4cf7b3f941dd90d08cf71b82dac66",
+            "sha256": "8ea31bc810fec679369fed5b7736f0884ac86c70d1974fbcf9a7481a28efdf72",
             "source_lines": [
-              618,
-              735
+              625,
+              761
             ]
           },
           {
@@ -808,7 +808,7 @@
               42,
               43
             ],
-            "sha256": "bf4c4c0937a2a07b642a8f100fbdc1e853d4cf7b3f941dd90d08cf71b82dac66"
+            "sha256": "8ea31bc810fec679369fed5b7736f0884ac86c70d1974fbcf9a7481a28efdf72"
           }
         ]
       }
@@ -840,11 +840,11 @@
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          295,
-          400
+          329,
+          435
         ],
         "url": "https://www.htslib.org/doc/1.25/samtools-mpileup.html",
-        "sha256": "7f163e3c4ccc74a3f3f54cb6f878f42f505c7abe3756f1898324babd14779fc4",
+        "sha256": "7d2844f53cb9d70b542d2787775c5c957b2dc1d4fae6343e94ab42e77b31f62a",
         "dependencies": [
           {
             "path": "docker/scientific-runtime/Dockerfile",
@@ -912,10 +912,10 @@
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          295,
-          400
+          329,
+          435
         ],
-        "sha256": "7f163e3c4ccc74a3f3f54cb6f878f42f505c7abe3756f1898324babd14779fc4"
+        "sha256": "7d2844f53cb9d70b542d2787775c5c957b2dc1d4fae6343e94ab42e77b31f62a"
       }
     },
     {
@@ -1192,18 +1192,18 @@
           {
             "path": "src/newpat_scientific/snp.py",
             "source_lines": [
-              70,
-              158
+              72,
+              162
             ],
-            "sha256": "7f163e3c4ccc74a3f3f54cb6f878f42f505c7abe3756f1898324babd14779fc4"
+            "sha256": "7d2844f53cb9d70b542d2787775c5c957b2dc1d4fae6343e94ab42e77b31f62a"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              365,
-              387
+              367,
+              389
             ],
-            "sha256": "bf4c4c0937a2a07b642a8f100fbdc1e853d4cf7b3f941dd90d08cf71b82dac66"
+            "sha256": "8ea31bc810fec679369fed5b7736f0884ac86c70d1974fbcf9a7481a28efdf72"
           },
           {
             "path": "src/newpat_scientific/scratch.py",
@@ -1274,10 +1274,10 @@
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "bf4c4c0937a2a07b642a8f100fbdc1e853d4cf7b3f941dd90d08cf71b82dac66",
+            "sha256": "8ea31bc810fec679369fed5b7736f0884ac86c70d1974fbcf9a7481a28efdf72",
             "source_lines": [
-              618,
-              624
+              625,
+              631
             ]
           },
           {
@@ -1294,7 +1294,7 @@
               42,
               43
             ],
-            "sha256": "bf4c4c0937a2a07b642a8f100fbdc1e853d4cf7b3f941dd90d08cf71b82dac66"
+            "sha256": "8ea31bc810fec679369fed5b7736f0884ac86c70d1974fbcf9a7481a28efdf72"
           }
         ]
       }

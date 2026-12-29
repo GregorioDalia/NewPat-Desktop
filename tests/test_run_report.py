@@ -111,6 +111,31 @@ class RunReportTests(unittest.TestCase):
         self.assertIn("SNPcall</pre></td><td><pre>sequential-scan</pre></td><td><pre>1</pre></td><td><pre>Non registrato", page)
         self.assertIn("requested-serial</pre></td><td><pre>sequential-scan</pre></td><td><pre>Non registrato", page)
 
+    def test_chromosome_access_distinguishes_original_bams_from_selected_reads(self):
+        for step, filename, method in (
+            ("dnp", "dnp-pileup.json", "private-alignment-index"),
+            ("snp_01", "snp-acquisition.json", "private-alignment-index"),
+            ("snp_02", "snp-acquisition.json", "private-target-index"),
+            ("snp_03", "snp-acquisition.json", "unrecognised-method"),
+        ):
+            work = self.root / "output/workflow/steps" / step / "work"
+            work.mkdir(parents=True)
+            (work / filename).write_text(json.dumps({
+                "strategy": "indexed-chromosomes", "index_access": method,
+                "alignment_index": {"path": "private-file.bai"},
+                "parallel": {"workers": 2, "planned_workers": 2, "reason": "indexed-chromosomes"}}))
+        self.save()
+        phases = phase_resource_summary(self.root, self.metadata)["phases"]
+        self.assertEqual([p["access"] for p in phases], [
+            "private-alignment-index", "private-alignment-index", "private-target-index", None])
+        write_run_report(self.root)
+        page = (self.root / "run-report.html").read_text(encoding="utf-8")
+        self.assertEqual(page.count("private-alignment-index"), 2)
+        self.assertEqual(page.count("private-target-index"), 1)
+        for value in ("unrecognised-method", "private-file.bai"):
+            self.assertNotIn(value, page)
+            self.assertNotIn(value, json.dumps(phases))
+
     def test_unreadable_acquisitions_are_named_without_discarding_other_measured_steps(self):
         for step, filename, data in (
             ("broken&SNP", "snp-acquisition.json", b'{"parallel":'),

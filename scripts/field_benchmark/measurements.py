@@ -255,20 +255,42 @@ def _snp_phase_durations(folder):
     return durations
 
 
+def _union(spans):
+    """Merge concurrent process intervals without counting shared wall time twice."""
+    union = []
+    for start, end in sorted(spans):
+        if union and start <= union[-1][1]:
+            union[-1] = (union[-1][0], max(end, union[-1][1]))
+        else:
+            union.append((start, end))
+    return union
+
+
 def _caller_overlap(intervals):
     """Intersect the two unions so parallel tasks of the same caller count only once."""
     if not all(intervals.values()):
         return None
-    merged = []
-    for group in intervals.values():
-        union = []
-        for start, end in sorted(group):
-            if union and start <= union[-1][1]:
-                union[-1] = (union[-1][0], max(end, union[-1][1]))
-            else:
-                union.append((start, end))
-        merged.extend(union)
-    return _overlap(merged)[1]
+    return _overlap([span for group in intervals.values() for span in _union(group)])[1]
+
+
+def _acquisition_costs(acq):
+    """Export aggregate evidence only. Older engines may lack process or size records."""
+    access = acq.get("index_access")
+    allowed = ("private-alignment-index", "private-target-index", "private-target-scan", "sequential-scan")
+    result = {"index_access": access if access in allowed else None,
+              "staged_bytes": _num(acq.get("staged_bytes"))}
+    processes = acq.get("processes") or []
+    for key, stages in (
+        ("target_selection", ("scan-targets",)),
+        ("overlap_check", ("overlap-check",)),
+        ("mpileup", ("mpileup", "mpileup-chromosome", "mpileup-sample", "mpileup-sequential")),
+    ):
+        spans = [(_num(p.get("started_at_unix")), _num(p.get("finished_at_unix")))
+                 for p in processes if p.get("stage") in stages]
+        result[key + "_processes"] = len(spans) if processes else None
+        measured = spans and all(a is not None and b is not None and b >= a for a, b in spans)
+        result[key + "_seconds"] = round(sum(b - a for a, b in _union(spans)), 6) if measured else None
+    return result
 
 
 def _restored_probe(estimates):
@@ -335,7 +357,7 @@ def _step_metrics(root, state, snp_phases):
             phase = snp_phases.get((step_id, "r-execution"))
             if phase is not None:
                 calc, r_source = phase, "engine-r-execution"
-        rows.append(dict(kind=kind, ordinal=1 + sum(r["kind"] == kind for r in rows),
+        rows.append(dict(**_acquisition_costs(acq), kind=kind, ordinal=1 + sum(r["kind"] == kind for r in rows),
                          wall_seconds=duration, pileup_seconds=pileup, index_seconds=_num(blocks.get("index_seconds")),
                          alignment_index_seconds=_num(acq.get("alignment_index_seconds")),
                          alignment_index_actions=_index_actions(acq, dnp),

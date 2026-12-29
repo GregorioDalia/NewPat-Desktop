@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import field_benchmark as bench
-from measurements import read_run_metrics
+from measurements import _acquisition_costs, read_run_metrics
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/acceptance")]
@@ -202,6 +202,28 @@ class FieldRunnerTests(unittest.TestCase):
             self.assertEqual(oracle.call_count, 5 * 2 * 2)
         self.assertEqual((inputs/"ID16_11.bam").read_bytes(), bam_bytes)
         return code, report, session
+
+    def test_acquisition_costs_count_parallel_work_once_and_preserve_missing_evidence(self):
+        def process(stage, start, end):
+            return dict(stage=stage, started_at_unix=start, finished_at_unix=end, sample_id="private-name")
+
+        costs = _acquisition_costs(dict(index_access="private-alignment-index", staged_bytes=0, processes=[
+            process("overlap-check", 1, 3), process("mpileup-chromosome", 5, 10),
+            process("mpileup-chromosome", 3, 7), process("mpileup-chromosome", 12, 13)]))
+        self.assertEqual(costs["mpileup_seconds"], 8)
+        self.assertEqual(costs["mpileup_processes"], 3)
+        self.assertEqual(costs["overlap_check_seconds"], 2)
+        self.assertEqual(costs["target_selection_processes"], 0)
+        self.assertEqual(costs["staged_bytes"], 0)
+        self.assertEqual(costs["index_access"], "private-alignment-index")
+        self.assertNotIn("private-name", str(costs))
+        self.assertTrue(all(v is None for v in _acquisition_costs({}).values()))
+        partial = _acquisition_costs(dict(index_access="private-name", staged_bytes=800, processes=[
+            process("scan-targets", 1, 5), process("scan-targets", 6, None)]))
+        self.assertIsNone(partial["index_access"])
+        self.assertEqual(partial["target_selection_processes"], 2)
+        self.assertIsNone(partial["target_selection_seconds"])
+        self.assertEqual(partial["staged_bytes"], 800)
 
     def test_full_plan_isolated_inputs_dual_throughput_and_exact_tables(self):
         with tempfile.TemporaryDirectory() as tmp:

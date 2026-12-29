@@ -20,7 +20,7 @@ require separate measurements.
 ## Measure an analysis
 
 1. Record the application version and check the environment. In the terminal menu, use **8**.
-2. Choose the analysis and a new run name. For DNPcall, select a BAM, its matching indexed reference FASTA, and a DNP panel. For parallel runs, include the time and temporary disk space needed to scan the BAM and index the selected reads.
+2. Choose the analysis and a new run name. For DNPcall, select a BAM, its matching indexed reference FASTA, and a DNP panel. Include the cost of building the private alignment index and measure any temporary data written during acquisition.
 3. Confirm the input, output, settings and execution mode. Run the analysis normally.
 4. Start a second run with a new name. Choose the launch option with performance diagnostics, or pass the global `--performance-diagnostics` option before the analysis command.
 5. Open `run-report.html` in the second run. Inspect performance diagnostics and compare the scientific tables from both runs.
@@ -304,6 +304,21 @@ Switch to samtools and HTSlib **1.25** for the timed runs. Compare clean checkou
 Install the review ZIP in a separate location and keep both installations ready. Use [the version comparison](https://github.com/GregorioDalia/NewPat-Desktop/blob/dev/1.0-integration/scripts/field_kit/Confronto-versioni.txt) from the matching benchmark kit. Its Windows launcher runs a joint DNPcall and SNPcall plan on one BAM. The command line also supports individual callers, multiple samples and optional CPU and memory limits. The published baseline is bound to the exact v0.9.100 commit. The candidate must match its own kit.
 
 The kit times each installed CLI process through exit, with ordinary automatic scheduling. Each version has a separate data and results directory. First access and warmup stay outside the balanced timed pairs. Each trial checks the image, source, settings, counts and genotypes. The candidate must account for its own private indexes, including SNP estimates. Read phase times as parts of the total. Resource differences and incomplete admission evidence suppress timing conclusions. A successful comparison can report a slowdown. The desktop, VM setup, extended process diagnostics and PDF export require separate checks.
+
+### Reviewing acquisition changes
+
+The previous chromosome path selected reads into a new BAM and indexed it for each caller. This made a small panel appear cheap when few reads overlapped it. On a targeted sequencing dataset, even a short panel can include most reads. Recompressing those reads twice can cost more than the downstream calculation saves.
+
+For a managed BAM with chromosome workers, DNPcall and SNPcall now query the original file with the same experiment-owned alignment index. Building this index checks the full input, including records outside the panel. A successful regional query against a stale adjacent index can silently omit an entire chromosome. A sequential scan needs no index for seeking, but skipping the full-file validation would change the comparison. The index is removed at the end of the experiment. See [resource policy](RESOURCES.md#run-budget-and-workers) for single-worker, multi-sample and CRAM behavior.
+
+Use the following checks before accepting a change to this path.
+
+1. State which operation the change removes, which checks must remain, and when the engine must revert to one ordered scan. Verify identical pileups, counts and genotypes against an independent scan. Include stale and broken sidecars, overlapping templates, zero coverage, depth limits and cancellation.
+2. Vary both the input size and the fraction of reads that overlap the panel. Include sparse and dense panels on identical input bytes. A small synthetic fixture checks correctness. Qualify runtime on representative multi-gigabyte inputs on the target operating system.
+3. Start every run with a fresh workspace and index directory. Alternate the order of the installed versions and compare paired wall times under equal grants. Record CPU, memory, temporary bytes and the number of full input passes. Explain any regression by measuring the cost of the specific check that warrants it.
+4. Inspect the work actually performed. A regional BAM run must report `private-alignment-index`, zero `staged_bytes` and no `scan-targets` process. The version comparison rejects an indexed projection on this path even if the output matches or a timing happens to improve.
+
+The kit includes `index_access`, `staged_bytes` and process counts and elapsed seconds for `target_selection`, `overlap_check` and `mpileup` in each step of `report.json`. Durations cover the union of recorded process intervals within each stage. Simultaneous chromosome workers count once. Missing timings remain null. These intervals are already part of the end-to-end time. Staged bytes describe successfully prepared selections, excluding the private original index, output fragments and any partial writes discarded after failure.
 
 ### Container checks for caller comparisons
 

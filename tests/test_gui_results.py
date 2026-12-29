@@ -88,10 +88,11 @@ def test_archive_dnp_access_requires_an_actual_dispatch(archive):
     write_json(diagnostic, {"schema_version": 1, "strategy": "indexed-chromosomes",
                             "parallel": {"workers": 1, "reason": "stale-index"}})
     assert store.get_run("example")["dnp_acquisitions"] == []
-    write_json(diagnostic, {"schema_version": 1, "index_access": "private-target-index",
-        "parallel": {"workers": 2, "planned_workers": 2, "reason": "indexed-chromosomes"}})
-    assert store.get_run("example")["dnp_acquisitions"] == [
-        {"method": "private-target-index", "workers": 2, "planned_workers": 2, "reason": "indexed-chromosomes"}]
+    for method in ("private-alignment-index", "private-target-index", ["unknown"]):
+        parallel = {"workers": 2, "planned_workers": 2, "reason": "indexed-chromosomes"}
+        write_json(diagnostic, {"schema_version": 1, "index_access": method, "parallel": parallel})
+        expected = [{"method": method, **parallel}] if isinstance(method, str) else []
+        assert store.get_run("example")["dnp_acquisitions"] == expected
 
 
 def test_archived_dnp_phase_override_uses_assigned_workers_and_recorded_limit(archive):

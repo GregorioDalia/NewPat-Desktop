@@ -269,6 +269,30 @@ class NativeDnpIndexes(unittest.TestCase):
                         regions = [p.get("region") for p in result["processes"] if p["stage"] == "mpileup-chromosome"]
                         self.assertEqual(regions, ["{chr2}:40-63", "{chr1}:40-63"])
 
+    def test_direct_joint_acquisition_binds_each_bam_and_depth_probe_to_its_own_index(self):
+        expected = self.sequential_oracle("-d", "0")
+        self.set_indexes(("stale-newer", "corrupt"))
+        for bam in self.bams:
+            Path(str(bam) + ".csi").write_bytes(b"invalid index")
+        before = self.input_snapshot()
+        with shared_input_indexes(self.root), patch.object(
+                dnp_pileup, "_stage_target_bam", side_effect=AssertionError("unexpected projection")):
+            for limit, reason in ((8000, "indexed-chromosomes"), (1, "depth-budget")):
+                budget = dict(mode="auto", workers=2, verify_depth_limit=limit)
+                actual, result = self.acquire(f"managed-{limit}", budget, {})
+                self.assertEqual(actual, expected)
+                self.assertEqual(result["index_access"],
+                                 "private-alignment-index" if limit == 8000 else "sequential-scan")
+                self.assertEqual(result["parallel"]["reason"], reason)
+                self.assertFalse(result["external_indexes_used"])
+                self.assertEqual(result["staged_bytes"], 0)
+                self.assertNotIn("scan-targets", [r["stage"] for r in result["processes"]])
+                for sample in result["samples"]:
+                    self.assertEqual(sample["alignment_index"]["action"], "generated" if limit == 8000 else "reused")
+                    if limit == 8000:
+                        self.assertEqual(sample["depth_evidence"]["upper_bound"], 20)
+        self.assertEqual(before, self.input_snapshot())
+
     def test_target_projection_preserves_gapped_reads_overlap_handling_and_depth_caps(self):
         # The input contains a pair overlapping both loci, a deletion at a
         # target, and a spliced read skipping a target. BED filtering may drop
@@ -302,9 +326,15 @@ class NativeDnpIndexes(unittest.TestCase):
                     self.assertIn(b"deletion", expected)
                     self.assertIn(b"splice", expected)
                     self.assertNotIn(b"off-target", expected)
-                actual, result = self.acquire(label, {"mode": "auto", "workers": 2}, settings)
+                budget = {"mode": "auto", "workers": 2}
+                actual, result = self.acquire(label, budget, settings)
                 self.assertEqual(result["index_access"], "private-target-index")
                 self.assertEqual(actual, expected)
+                with shared_input_indexes(self.root):
+                    direct, report = self.acquire(label + "-direct", budget, settings)
+                self.assertEqual(report["index_access"], "private-alignment-index")
+                self.assertEqual(report["staged_bytes"], 0)
+                self.assertEqual(direct, expected)
 
     def test_chimeric_template_preserves_sequential_overlap_counts_and_caller_result(self):
         inputs = self.root / "chimeric"
@@ -329,6 +359,12 @@ class NativeDnpIndexes(unittest.TestCase):
             with self.subTest(profile=label):
                 actual, result = self.acquire(label, {"mode": "auto", "workers": 2}, settings)
                 self.assertEqual(actual, self.sequential_oracle(*flags))
+                with shared_input_indexes(self.root):
+                    direct, report = self.acquire(label + "-direct", {"mode": "auto", "workers": 2}, settings)
+                self.assertEqual(direct, actual)
+                self.assertEqual(report["parallel"]["reason"], result["parallel"]["reason"])
+                self.assertEqual(report["index_access"], "private-alignment-index" if workers == 2 else "sequential-scan")
+                self.assertEqual(report["staged_bytes"], 0)
                 self.assertEqual(result["parallel"]["workers"], workers)
                 if workers == 1:
                     self.assertEqual(result["index_access"], "private-target-scan")
@@ -411,7 +447,9 @@ class NativeDnpIndexes(unittest.TestCase):
             decision = json.loads((folder / "work/dnp-pileup.json").read_text())
             self.assertEqual(decision["parallel"]["workers"], workers)
             if mode == "auto":
-                self.assertEqual(decision["index_access"], "private-target-index")
+                self.assertEqual(decision["index_access"], "private-alignment-index")
+                self.assertEqual(decision["staged_bytes"], 0)
+                self.assertNotIn("scan-targets", [r["stage"] for r in decision["processes"]])
                 operated = [p for p in decision["processes"] if p["stage"] == "mpileup-chromosome"]
                 self.assertEqual([p["contig"] for p in operated], list(self.contigs))
                 self.assertTrue(all(p["returncode"] == 0 for p in operated))

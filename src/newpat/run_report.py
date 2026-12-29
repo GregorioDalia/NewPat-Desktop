@@ -20,6 +20,7 @@ _MAX_JSON = 32 * 1024 * 1024
 _MAX_PARALLEL_BYTES = 8 * 1024 * 1024
 _MAX_PARALLEL_FILES = 1024
 _MAX_PARALLEL_STEPS = 128
+_ACQUISITION_METHODS = ("sequential-scan", "private-alignment-index", "private-target-index", "private-target-scan")
 _STATUS = {"succeeded": "Completata", "failed": "Non riuscita", "interrupted": "Interrotta",
            "cancelled": "Interrotta", "planned": "Pianificata: analisi non eseguita",
            "running": "In esecuzione", "preparing": "Preparazione", "pending": "In attesa",
@@ -179,7 +180,7 @@ def _positive_integer(value: object) -> bool:
 
 def _dnp_access(acquisition: dict) -> dict | None:
     method = acquisition.get("index_access")
-    if method not in ("sequential-scan", "private-target-index", "private-target-scan"):
+    if method not in _ACQUISITION_METHODS:
         return None
     parallel = acquisition.get("parallel")
     if not isinstance(parallel, dict):
@@ -330,7 +331,7 @@ def _parallel_records(run_dir: Path) -> tuple:
                 "reason": parallel.get("reason"), "ceiling": budget.get("worker_ceiling"),
                 "cpu": budget.get("cpu_limit"), "memory_mib": budget.get("memory_budget_mib"),
                 "status": acquisition.get("status"), "strategy": acquisition.get("strategy"),
-                "access": method if method in ("sequential-scan", "private-target-index", "private-target-scan") else None})
+                "access": method if method in _ACQUISITION_METHODS else None})
         try:
             directory = _performance_file(run_dir, parallel_directory)
             if not directory.is_dir():
@@ -404,7 +405,7 @@ def _parallel_records(run_dir: Path) -> tuple:
 def phase_resource_summary(run_dir: Path, metadata: dict) -> dict:
     """Return bounded measurements on request, without loading inputs or full traces into the UI."""
     rows, acquisitions, unreadable, incomplete = _parallel_records(run_dir)
-    fields = ("step", "phase", "workers", "observed", "planned", "reason", "kind", "ceiling", "cpu", "memory_mib")
+    fields = ("step", "phase", "workers", "observed", "planned", "reason", "kind", "ceiling", "cpu", "memory_mib", "access")
     phases = [{key: row[key] for key in fields} for row in acquisitions]
     phases.extend(rows)
     if len(phases) > _MAX_PARALLEL_FILES:

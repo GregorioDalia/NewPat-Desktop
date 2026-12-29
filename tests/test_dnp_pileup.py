@@ -248,7 +248,8 @@ class DnpPileupTests(unittest.TestCase):
         with patch.object(dnp_pileup, "_probe_rows", return_value=[["8500"]]) as probe:
             self.assertEqual(dnp_pileup._sample_depth_evidence(bam, index, self.bed, windows,
                              8000, "samtools", time.monotonic() + 5, cancel), ("indexed-panel-count", 8500))
-            self.assertEqual(probe.call_args.args[0][1:5], ["view", "-c", "-M", "-L"])
+            self.assertEqual(probe.call_args.args[0][1:], ["view", "-c", "-M", "-L", str(self.bed),
+                                                           "-X", str(bam), str(index)])
         with patch.object(dnp_pileup.subprocess, "run") as run:
             self.assertEqual(dnp_pileup._probe_rows(["samtools"], time.monotonic() - 1, cancel), [])
             run.assert_not_called()

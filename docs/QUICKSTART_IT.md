@@ -65,7 +65,7 @@ Per tornare a un esperimento che hai già modificato, scegli **Panoramica → Ri
 
 Se cambiando la sorgente in **File di input** rischi di perdere campioni o impostazioni, NewPat chiede conferma. Scegli **Annulla** per conservare la bozza. Per usare insieme allineamenti e tabelle scegli la modalità mista. Se selezioni il tipo di file pileup, il piano cambia solo quando aggiungi effettivamente un nuovo file.
 
-Puoi combinare BAM e CRAM nello stesso esperimento. Per i CRAM scegli il FASTA locale usato per la codifica. NewPat genera indici privati per gli allineamenti e lascia intatti quelli già presenti. Nel desktop puoi scegliere anche un FASTA compresso con gzip o uno ZIP con un solo FASTA. Per i dati della demo usa sempre il riferimento incluso.
+Puoi combinare BAM e CRAM nello stesso esperimento. Per i CRAM scegli il FASTA locale usato per la codifica. NewPat genera gli indici degli allineamenti per il singolo esperimento e lascia intatti quelli già presenti. Quando distribuisce un BAM idoneo su più cromosomi, legge direttamente il file originale con lo stesso indice privato, senza preparare un altro BAM e il relativo indice. Nel desktop puoi scegliere anche un FASTA compresso con gzip o uno ZIP con un solo FASTA. Per i dati della demo usa sempre il riferimento incluso.
 
 Le liste DNP e SNP in GRCh37 (hg19) richiedono un FASTA GRCh37, quelle in GRCh38 (hg38) un FASTA GRCh38. Per entrambi puoi registrare il file locale o scegliere **Scarica da UCSC**. Per BAM o CRAM verifica anche che sia la stessa versione usata per l’allineamento.
 
