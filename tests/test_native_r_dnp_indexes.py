@@ -342,6 +342,96 @@ class NativeDnpIndexes(unittest.TestCase):
         self.assertFalse(Path(index["path"]).parent.exists())
         self.assertEqual(before, self.input_snapshot())
 
+    def test_private_overlap_evidence_crosses_processes_but_not_filters_or_experiments(self):
+        from newpat_scientific.snp import prepare_snp
+
+        bam, self.reference, _ = write_chimeric_fixture(self.inputs)
+        self.bams = [bam]
+        self.panel.write_text("chr\tpos\tref\talt\nchr2\t61\tC\tA\nchr1\t41\tT\tA\n")
+        # DNP masks the supplementary alignment on chr2. With the default mask
+        # the same template changes overlap handling on chr1, even in a subset.
+        masked = {"excluded_flags": 3844}
+        expected = self.sequential_oracle("-d", "0", "--ff", "3844")
+        before = self.input_snapshot()
+
+        def acquire_snp(name, settings, flags):
+            work = self.root / name
+            prep = prepare_snp(dict(schema_version=1, workflow="snp-call", mode="bam", bam=str(bam),
+                                    reference=str(self.reference), panel=str(self.panel), pileup=None,
+                                    work_dir=str(work), out_dir=str(self.root / (name + "-out")),
+                                    scientific_settings=settings))
+            code, command = prep.plan_acquisition(
+                lambda argv: subprocess.run(argv, capture_output=True, timeout=30).returncode, work)
+            self.assertEqual(code, 0)
+            metadata = work / "snp-acquisition.json"
+            plan = json.loads(metadata.read_bytes())
+            self.assertEqual(plan["alignment_index"]["action"], "reused")
+            # Fix the grant independently of host limits. Let the real SNP
+            # supervisor in a fresh interpreter resolve the DNP evidence.
+            plan["parallel"]["budget"] = dict(mode="auto", workers=2, memory_budget_mib=2048)
+            metadata.write_text(json.dumps(plan))
+            run = subprocess.run(command, cwd=work, capture_output=True, timeout=30,
+                                 env=dict(os.environ, PYTHONPATH=str(HELPERS.parent)))
+            self.assertEqual(run.returncode, 0, run.stderr)
+            actual = prep.generated_pileup.read_bytes()
+            self.assertEqual(actual, samtools("mpileup", "-f", self.reference, "-l", work / "snp_regions.bed",
+                                              "--output-QNAME", "--no-output-ins", "--no-output-del",
+                                              "--no-output-ends", "-d", "0", *flags, bam))
+            completed = json.loads(metadata.read_bytes())
+            self.assertEqual(completed["staged_bytes"], 0)
+            self.assertFalse(completed["external_indexes_used"])
+            return actual, completed
+
+        proofs = set()
+        with patch.dict(os.environ, NEWPAT_EXECUTION_MODE="auto", NEWPAT_MAX_WORKERS="2", NEWPAT_PARALLEL_CHILD="0"):
+            for attempt in ("first", "second"):
+                with shared_input_indexes(self.root), patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0):
+                    actual, dnp = self.acquire(attempt, {"mode": "auto", "workers": 2}, masked)
+                    self.assertEqual(actual, expected)
+                    index = dnp["samples"][0]["alignment_index"]
+                    self.assertEqual(index["action"], "generated")
+                    counts = [p for p in dnp["processes"] if p["stage"] == "overlap-check"]
+                    self.assertEqual([p["potential_overlap_records"] for p in counts], [0, 0])
+                    filtered, covered = acquire_snp(attempt + "-masked", masked, ["--ff", "3844"])
+                    self.assertIn(b"chr1\t41\tT\t1\t", filtered)
+                    self.assertEqual(covered["strategy"], "indexed-chromosomes")
+                    self.assertEqual({p["overlap_proof"] for p in counts}, {covered["overlap_proof"]})
+                    self.assertNotIn("overlap-check", [p["stage"] for p in covered["processes"]])
+                    proofs.add(covered["overlap_proof"])
+                    default, unsafe = acquire_snp(attempt + "-default", {}, [])
+                    self.assertIn(b"chr1\t41\tT\t2\t", default)
+                    self.assertNotIn("overlap_proof", unsafe)
+                    self.assertEqual(unsafe["parallel"]["reason"], "paired-read-overlap")
+                    self.assertEqual(unsafe["index_access"], "sequential-scan")
+                    self.assertEqual([p["stage"] for p in unsafe["processes"]],
+                                     ["overlap-check", "mpileup-sequential"])
+                self.assertFalse(Path(index["path"]).parent.exists())
+        self.assertEqual(len(proofs), 2)
+        self.assertEqual(before, self.input_snapshot())
+
+    def test_late_positive_partition_keeps_multisample_pileup_in_one_ordered_scan(self):
+        risky, self.reference, _ = write_chimeric_fixture(self.inputs)
+        safe = self.bams[1]
+        samtools("view", "--no-PG", "-b", "-F", "2048", "-o", safe, risky)
+        self.bams = [safe, risky]
+        # Inspect the risky contig last, in the second sample only. The output
+        # must still follow BAM dictionary order (chr2, chr1), not BED order.
+        self.bed.write_text("chr1\t39\t43\nchr2\t59\t63\n")
+        expected = self.sequential_oracle("-d", "0")
+        with shared_input_indexes(self.root), patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0):
+            actual, result = self.acquire("mixed", {"mode": "auto", "workers": 2}, {})
+            self.assertEqual(actual, expected)
+            self.assertEqual(result["parallel"]["reason"], "paired-read-overlap")
+            self.assertEqual(result["index_access"], "sequential-scan")
+            self.assertEqual([p["stage"] for p in result["processes"] if p["stage"].startswith("mpileup")],
+                             ["mpileup"])
+            scans = [p for p in result["processes"] if p["stage"] == "overlap-check"]
+            self.assertEqual([p["potential_overlap_records"] for p in scans if p["sample_id"] == safe.stem], [0, 0])
+            unsafe = [p for p in scans if p["sample_id"] == risky.stem]
+            self.assertEqual([p["potential_overlap_records"] for p in unsafe], [0, 1])
+            self.assertFalse(any("overlap_proof" in p for p in unsafe))
+            self.assertFalse(Path(result["samples"][1]["alignment_index"]["path"]).with_suffix(".overlap").exists())
+
     def test_target_projection_preserves_gapped_reads_overlap_handling_and_depth_caps(self):
         # The input contains a pair overlapping both loci, a deletion at a
         # target, and a spliced read skipping a target. BED filtering may drop

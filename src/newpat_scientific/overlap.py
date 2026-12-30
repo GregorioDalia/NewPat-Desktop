@@ -98,15 +98,17 @@ class OverlapCheck:
         identity = (str(self.files[1]), self.stamps[:-1], self.predicate)
         return hashlib.sha256(repr(identity).encode() + b"\0" + data).hexdigest()
 
-    def publish_zero(self):
+    def publish_zero(self, cancellation):
         """Atomically publish only a completed DNP check. Storage is optional."""
         digest = self._digest(self.data)
         try:
             with tempfile.TemporaryDirectory(dir=self._path.parent) as tmp:
                 source = Path(tmp) / "checked"
                 source.write_bytes(digest.encode("ascii") + b"\n" + self.data)
+                cancellation.check()
                 source.replace(self._path)
         except OSError:
+            cancellation.check()
             return None
         return digest
 

@@ -1,6 +1,7 @@
 """One private experiment may share only a complete, matching negative scan."""
 
 from collections import Counter
+from itertools import combinations, product
 import os
 from pathlib import Path
 import sys
@@ -8,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from newpat_scientific import dnp_pileup as pool
+from newpat_scientific import dnp_pileup as pool, overlap
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.overlap import OverlapCheck, _covers, _regions
 from newpat_scientific.scratch import shared_input_indexes
@@ -53,6 +54,107 @@ def test_exact_contig_coordinates_and_boundaries():
         assert not _covers(checked, _regions(data))
 
 
+def test_every_pair_of_windows_against_independent_containment_oracle():
+    # Include both coordinate limits. Orders, duplicates, gaps, touching and
+    # overlapping windows all occur in this small exhaustive domain.
+    windows = list(combinations((0, 1, 2, 2**31 - 2, 2**31 - 1), 2))
+    pairs = list(product(windows, repeat=2))
+    for checked, requested in product(pairs, repeat=2):
+        expected = all(any(a <= left and right <= b for a, b in checked)
+                       for left, right in requested)
+        # A full match on another contig must never rescue an uncovered interval.
+        actual = _covers({b"1": checked, b"chr1": [(0, 2**31 - 1)]}, {b"1": requested})
+        assert actual == expected, (checked, requested)
+
+
+def test_bed_limit_is_inclusive_and_never_treats_a_prefix_as_complete(inputs, monkeypatch):
+    _, index, bed = inputs
+    monkeypatch.setattr(overlap, "_MAX_BED", len(REGIONS))
+    proof = prepare(inputs).publish_zero(pool.Cancellation())
+    assert proof
+    assert prepare(inputs).covered_by_dnp() == proof
+    bed.write_bytes(REGIONS + b"chr3\t0\t1\n")
+    assert prepare(inputs) is None
+    bed.write_bytes(SUBSET)
+    with index.with_suffix(".overlap").open("ab") as stream:
+        stream.write(b"x")
+    assert prepare(inputs).covered_by_dnp() is None
+
+
+@pytest.mark.parametrize("change", ["removed", "grew", "truncated"])
+def test_bed_change_between_stat_and_read_disables_sharing(inputs, monkeypatch, change):
+    bed = inputs[2]
+    original = overlap.file_identity
+
+    def replace_after_stat(path):
+        stamp = original(path)
+        if path == bed:
+            if change == "removed":
+                bed.unlink()
+            else:
+                bed.write_bytes(REGIONS + SUBSET if change == "grew" else SUBSET)
+        return stamp
+
+    monkeypatch.setattr(overlap, "file_identity", replace_after_stat)
+    assert prepare(inputs) is None
+
+
+@pytest.mark.parametrize("change", ["tool", "tool-missing", "predicate", "contig", "gap"])
+def test_matching_paths_alone_cannot_authorize_snp(inputs, monkeypatch, change):
+    bam, index, bed = inputs
+    tool = bam.parent / "samtools"
+    tool.write_bytes(b"first")
+    monkeypatch.setattr(overlap.shutil, "which", lambda _: str(tool))
+    command = ["samtools", "view", "-c", "-f", "3"]
+    proof = OverlapCheck.prepare(bam, index, bed, command).publish_zero(pool.Cancellation())
+    assert proof
+    bed.write_bytes(SUBSET)
+    if change == "tool":
+        replacement = tool.with_suffix(".next")
+        replacement.write_bytes(b"other")
+        stamp = tool.stat()
+        os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        replacement.replace(tool)
+    elif change == "tool-missing":
+        monkeypatch.setattr(overlap.shutil, "which", lambda _: None)
+    elif change == "predicate":
+        command[-1] = "1"
+    elif change == "contig":
+        bed.write_bytes(SUBSET.replace(b"chr2", b"2"))
+    else:
+        bed.write_bytes(b"chr2\t10\t20\n")
+    current = OverlapCheck.prepare(bam, index, bed, command)
+    assert current is None or current.covered_by_dnp() is None
+
+
+def test_failed_publication_leaves_no_evidence_and_snp_does_its_own_check(inputs, monkeypatch):
+    bam, index, bed = inputs
+    scans = []
+
+    def scan(command, handle, cancellation, document, record):
+        scans.append(bed.read_bytes())
+        document["processes"].append(record)
+        handle.write(b"0\n" if len(scans) == 1 else b"1\n")
+
+    def check(snp):
+        document = {"processes": []}
+        reason = pool.chromosome_overlap_reason(
+            bam, [], sys.executable, pool.Cancellation(), document, "sample",
+            index=index, bed=bed, scratch=bam.parent, snp=snp)
+        assert "overlap_proof" not in document
+        assert all("overlap_proof" not in record for record in document["processes"])
+        return reason
+
+    monkeypatch.setattr(pool, "_tracked_execute", scan)
+    with patch.object(Path, "replace", side_effect=OSError("cannot publish")) as replace:
+        assert check(False) is None
+        replace.assert_called_once()
+    assert list(index.parent.iterdir()) == [index]
+    bed.write_bytes(SUBSET)
+    assert check(True) == "paired-read-overlap"
+    assert scans == [REGIONS, SUBSET]
+
+
 def test_disjoint_partition_preserves_every_window(inputs):
     rows = [f"ctg{i}\t{j}\t{j+3}\n".encode() for i in range(22) for j in range(i+1)]
     inputs[2].write_bytes(b"".join(rows))
@@ -68,7 +170,7 @@ def test_disjoint_partition_preserves_every_window(inputs):
 def test_derivation_requires_the_same_private_files(inputs, case):
     bam, index, bed = inputs
     check = prepare(inputs)
-    digest = check.publish_zero()
+    digest = check.publish_zero(pool.Cancellation())
     assert digest
     bed.write_bytes(SUBSET)
     assert prepare(inputs).covered_by_dnp() == digest

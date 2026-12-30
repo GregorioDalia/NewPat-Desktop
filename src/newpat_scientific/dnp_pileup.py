@@ -774,13 +774,13 @@ def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, docu
     except (PileupError, OSError):
         cancellation.check()
         return "overlap-check-unavailable"
-    cancellation.check()
     if check:
         check.verify()
+    cancellation.check()
     if any(item["potential_overlap_records"] for item in records):
         return "paired-read-overlap"
     if check and not snp:
-        proof = check.publish_zero()
+        proof = check.publish_zero(cancellation)
         if proof:
             for item in records:
                 item.update(overlap_proof=proof, overlap_index_path=str(index), overlap_parts=len(records))
