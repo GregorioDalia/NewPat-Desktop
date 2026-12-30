@@ -104,6 +104,30 @@ class GuiFixture(unittest.TestCase):
 
 
 class GuiPlanTests(GuiFixture):
+    def test_two_callers_require_distinct_panels_and_accept_corrected_preview(self):
+        for language, explanation in (("it", "due file diversi"), ("en", "two different files")):
+            service = self.service()
+            service.ui_save({"language": language, "reduce_motion": False})
+            draft = self.draft("both")
+            draft["samples"] = draft["samples"][:1]
+            for panel in (self.dnp_panel, self.snp_panel):
+                with self.subTest(language=language, assigned_twice=panel.name):
+                    for marker in ("DNP", "SNP"):
+                        draft["resources"][marker]["panel"] = str(panel)
+                    with self.assertRaisesRegex(ValidationError, explanation) as failure:
+                        service.plan_preview(draft)
+                    self.assertIn("DNP", str(failure.exception))
+                    self.assertIn("SNP", str(failure.exception))
+                    self.assertEqual(service.jobs.list(), [])
+                    # A hidden field left over from a previous selection cannot
+                    # prevent a valid single-caller experiment.
+                    active = "dnp" if panel == self.dnp_panel else "snp"
+                    one = service.plan_preview(dict(draft, caller=active))
+                    self.assertEqual([s["workflow"] for s in one["steps"]], [active + "-call"])
+            draft["resources"]["DNP"]["panel"] = str(self.dnp_panel)
+            both = service.plan_preview(draft)
+            self.assertEqual([s["workflow"] for s in both["steps"]], ["dnp-call", "snp-call"])
+
     def test_empty_sam_mask_is_not_the_default_or_zero(self):
         for marker in ("dnp", "snp"):
             draft = self.draft(marker)

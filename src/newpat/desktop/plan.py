@@ -339,6 +339,10 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
                                       "Selezionare il file di ogni pannello CPI.")
             cutoffs.append((form.text(row.get("label"), ("Nome del pannello CPI", "CPI panel name"), maximum=100), path))
         inputs[marker.lower() + "_cpi_cutoffs"] = cutoffs or None
+    if caller == "both" and inputs["dnp_panel"] is not None and inputs["dnp_panel"] == inputs["snp_panel"]:
+        raise form.error(("Pannelli DNP e SNP", "DNP and SNP panels"),
+                         "seleziona due file diversi. Hai assegnato lo stesso file a entrambi i pannelli.",
+                         "select two different files. The same file is assigned to both panels.")
     family_labels = {"id": ("Nome famiglia", "Family name"), "mother": ("Madre", "Mother"),
                      "father": ("Padre", "Father"), "child": ("Figlio", "Child")}
     families = form.object(draft.get("families", {}), ("Famiglie", "Families"), {"cpi", "cpin"})

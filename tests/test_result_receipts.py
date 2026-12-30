@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 import shutil
 from types import SimpleNamespace
@@ -8,8 +10,8 @@ import pytest
 from newpat.desktop.analysis_report import report_case_options
 from newpat.desktop.report_bundle import build_bundle
 from newpat.desktop.results import ResultsStore
-from newpat.errors import ValidationError
-from newpat.experiments.result_receipts import receipt_database, record_receipt
+from newpat.errors import RuntimeExecutionError, ValidationError
+from newpat.experiments.result_receipts import check_receipt, receipt_database, record_receipt
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
 from test_gui_results import artifact, make_run, table, validation, write_json
@@ -76,6 +78,67 @@ def test_copied_archive_uses_original_receipt_and_reports_missing_receipt_elsewh
     assert report_case_options(local, target.name)["cases"]
     foreign = ResultsStore(target.parent, data_dir=tmp_path / "other-installation")
     assert not report_case_options(foreign, target.name)["cases"]
+
+
+@pytest.mark.parametrize("event", ["removed", "replaced"])
+def test_inventory_change_inside_receipt_transaction_rolls_back(tmp_path, monkeypatch, event):
+    run, store, _, _ = sealed_run(tmp_path)
+    original = json.loads((run / "run.json").read_bytes())
+    second = tmp_path / "second"
+    shutil.copytree(run, second)
+    metadata = dict(original, run_id="different-experiment")
+    write_json(second / "run.json", metadata)
+    inventory = second / "work/scientific-validation.json"
+    saved = inventory.read_bytes()
+    connect = sqlite3.connect
+
+    class ConcurrentChange(sqlite3.Connection):
+        def execute(self, sql, *args):
+            cursor = super().execute(sql, *args)
+            if self.in_transaction and cursor.rowcount == 1:
+                # Inject the exact interleaving, without relying on process timing.
+                if event == "removed":
+                    inventory.unlink()
+                else:
+                    replacement = inventory.with_suffix(".new")
+                    replacement.write_bytes(saved + b"\n")
+                    replacement.replace(inventory)
+            return cursor
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", lambda path: connect(path, factory=ConcurrentChange))
+        with pytest.raises(RuntimeExecutionError) as error:
+            record_receipt(store.receipts, second, metadata)
+        assert error.value.code == "unverified"
+    with closing(connect(store.receipts)) as db:
+        assert db.execute("SELECT id FROM receipts").fetchall() == [(original["run_id"],)]
+    assert check_receipt(store.receipts, run, original) == (True, None)
+    assert check_receipt(store.receipts, second, metadata) == (True, "receipt")
+    inventory.write_bytes(saved)
+    record_receipt(store.receipts, second, metadata)
+    assert check_receipt(store.receipts, second, metadata) == (True, None)
+
+
+@pytest.mark.parametrize("change", ["mount", "status", "input_error", "corrupt_db"])
+def test_gui_rechecks_integrity_when_exporting_an_already_selected_report(tmp_path, change):
+    run, store, _, _ = sealed_run(tmp_path)
+    case, = report_case_options(store, "example")["cases"]
+    selection = [case["id"]]
+    assert build_bundle(store, "example", selection, "summary")["results"]
+    if change == "corrupt_db":
+        store.receipts.write_bytes(b"damaged")
+    else:
+        metadata = json.loads((run / "run.json").read_bytes())
+        if change == "mount":
+            metadata["input_mounts"] = {"/workspace/inputs/sample.bam": "/unrelated.bam"}
+        elif change == "status":
+            metadata["status"] = "failed"
+        else:
+            metadata["input_verification_error"] = {"code": "input_changed"}
+        write_json(run / "run.json", metadata)
+    assert not report_case_options(store, "example")["cases"]
+    with pytest.raises(ValidationError):
+        build_bundle(store, "example", selection, "summary")
 
 
 def test_overview_rechecks_receipt_even_if_summary_and_inventory_were_replaced_together(tmp_path):
@@ -152,9 +215,6 @@ def test_caller_counts_respect_existing_archive_digest_on_every_view(tmp_path):
                                     "empty", "no_table", "missing_output", "changed_output", "linked_path",
                                     "bad_digest", "nested", "control", "no_database"])
 def test_standalone_inventory_checked_before_success_and_sealed_from_one_read(tmp_path, damage, monkeypatch):
-    from newpat.errors import RuntimeExecutionError
-    from newpat.experiments.result_receipts import check_receipt
-
     run = make_run(tmp_path / "runs", "snp-call", marker="SNP")
     source = "output/SNPcall_output.txt"
     table(run / source, ["chr", "pos", "GT", "total_count"], [["chr1", "10", "0/0", "7"]])
@@ -225,7 +285,6 @@ def test_standalone_inventory_checked_before_success_and_sealed_from_one_read(tm
                                     "missing_pair", "missing_summary", "missing_sites", "missing_het",
                                     "missing_index", "changed_during_verification"])
 def test_workflow_receipt_requires_planned_pairs_panels_and_nested_files(tmp_path, damage, monkeypatch):
-    from newpat.errors import RuntimeExecutionError
     from newpat.experiments.tracking import read_run_status
     from test_workflow_five_modules import plan_for
 
