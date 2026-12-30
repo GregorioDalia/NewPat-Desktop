@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 from contextlib import closing
@@ -139,6 +140,66 @@ def test_gui_rechecks_integrity_when_exporting_an_already_selected_report(tmp_pa
     assert not report_case_options(store, "example")["cases"]
     with pytest.raises(ValidationError):
         build_bundle(store, "example", selection, "summary")
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_legacy_receipts_accept_original_bytes_but_never_a_contradictory_outcome(tmp_path, version):
+    run, store, _, _ = sealed_run(tmp_path)
+    metadata = json.loads((run / "run.json").read_bytes())
+    # Construct the historical record independently of the current identity helper.
+    fields = ["run_id", "workflow", "started_at", "parameters", "source", "inputs"]
+    if version == 2:
+        fields.extend(["status", "error"])
+    raw = json.dumps({k: metadata.get(k) for k in fields}, ensure_ascii=False,
+                     sort_keys=True, separators=(",", ":")).encode()
+    identity = ("" if version == 1 else "v2:") + hashlib.sha256(raw).hexdigest()
+    with closing(sqlite3.connect(store.receipts)) as db, db:
+        db.execute("UPDATE receipts SET identity=? WHERE id=?", (identity, metadata["run_id"]))
+    inventory = "work/scientific-validation.json"
+    verified = {}
+    assert check_receipt(store.receipts, run, metadata, verified=verified) == (True, None)
+    assert verified == {inventory: hashlib.sha256((run / inventory).read_bytes()).hexdigest()}
+    inconsistent = dict(metadata, error={"code": "interrupted"})
+    assert check_receipt(store.receipts, run, inconsistent) == (True, "run.json")
+    with pytest.raises(RuntimeExecutionError) as error:
+        record_receipt(store.receipts, run, inconsistent)
+    assert error.value.code == "unverified"
+    assert report_case_options(store, "example")["cases"]
+
+
+def test_record_of_partial_output_does_not_authorize_a_promoted_success(tmp_path):
+    run, store, _, _ = sealed_run(tmp_path)
+    metadata = json.loads((run / "run.json").read_bytes())
+    partial = dict(metadata, run_id="partial", status="failed", error={"code": "interrupted"})
+    record_receipt(store.receipts, run, partial)
+    assert check_receipt(store.receipts, run, partial) == (True, None)
+    promoted = dict(partial, status="succeeded", error=None)
+    assert check_receipt(store.receipts, run, promoted) == (True, "run.json")
+    write_json(run / "run.json", promoted)
+    assert not report_case_options(store, "example")["cases"]
+
+
+def test_removing_an_input_warning_cannot_revalidate_a_partial_archive(tmp_path):
+    run, store, _, _ = sealed_run(tmp_path)
+    original = json.loads((run / "run.json").read_bytes())
+    partial = dict(original, run_id="interrupted", status="failed", error={"code": "interrupted"},
+                   input_verification_error={"code": "input_unavailable"})
+    record_receipt(store.receipts, run, partial)
+    assert check_receipt(store.receipts, run, partial) == (True, "inputs")
+    del partial["input_verification_error"]
+    assert check_receipt(store.receipts, run, partial) == (True, "run.json")
+    assert check_receipt(store.receipts, run, original) == (True, None)
+
+
+def test_corrupt_receipt_identity_never_supplies_an_export_digest(tmp_path):
+    run, store, _, _ = sealed_run(tmp_path)
+    metadata = json.loads((run / "run.json").read_bytes())
+    with closing(sqlite3.connect(store.receipts)) as db, db:
+        db.execute("UPDATE receipts SET identity=CAST(identity AS BLOB)")
+    verified = {}
+    assert check_receipt(store.receipts, run, metadata, verified=verified) == (True, "run.json")
+    assert not verified
+    assert not report_case_options(store, "example")["cases"]
 
 
 def test_overview_rechecks_receipt_even_if_summary_and_inventory_were_replaced_together(tmp_path):

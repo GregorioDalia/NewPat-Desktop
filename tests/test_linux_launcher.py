@@ -444,9 +444,26 @@ class LinuxSetupCheckTests(unittest.TestCase):
                   "subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)']); "
                   "print('parent done',flush=True)")
         log = io.StringIO()
-        started = time.monotonic()
-        with self.assertRaisesRegex(launcher.SetupError, "scaduto"):
-            self.check(script, log, timeout=.2)
+        spawn = subprocess.Popen
+
+        def after_parent_exit(*args, **kwargs):
+            # Start the short deadline in the state under test. On a busy
+            # host, importing subprocess alone can take longer than 200 ms.
+            nonlocal started
+            process = spawn(*args, **kwargs)
+            try:
+                self.assertEqual(process.wait(timeout=10), 0)
+            except BaseException:
+                launcher._stop_setup_group(process)
+                process.stdout.close()
+                raise
+            started = time.monotonic()
+            return process
+
+        started = None
+        with patch.object(launcher.subprocess, "Popen", after_parent_exit):
+            with self.assertRaisesRegex(launcher.SetupError, "scaduto"):
+                self.check(script, log, timeout=.2)
         self.assertLess(time.monotonic() - started, 6)
         self.assertIn("parent done", log.getvalue())
 

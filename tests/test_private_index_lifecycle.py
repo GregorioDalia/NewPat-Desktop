@@ -8,7 +8,9 @@ import threading
 import pytest
 
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.scratch import existing_alignment_index, prepare_alignment_index, shared_input_indexes
+from newpat_scientific.scratch import (
+    existing_alignment_index, prepare_alignment_index, shared_input_indexes, verify_reference_md5,
+)
 
 
 @pytest.fixture
@@ -58,6 +60,45 @@ def test_incomplete_index_cannot_be_borrowed_or_survive_retry(bam, failure):
         assert retried["action"] == "generated"
         assert Path(retried["path"]).read_bytes() == b"complete"
     assert not private.exists()
+
+
+def test_input_replaced_as_index_becomes_visible_must_be_indexed_again(bam, monkeypatch):
+    replace = Path.replace
+
+    def switch_source(path, target):
+        published = replace(path, target)
+        if published.suffix == ".bai":
+            bam.write_bytes(b"new source")
+        return published
+
+    with shared_input_indexes(bam.parent):
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "replace", switch_source)
+            with pytest.raises(ValidationError, match="modificato"):
+                prepare_alignment_index(bam, {"chr1": 100}, build_index)
+        with existing_alignment_index(bam) as borrowed:
+            assert borrowed is None
+        assert prepare_alignment_index(bam, {"chr1": 100}, build_index)["action"] == "generated"
+
+
+def test_failed_reference_dictionary_is_never_used_even_when_output_looks_valid(tmp_path):
+    reference = tmp_path / "genome.fa"
+    reference.write_bytes(b">chr1\nAAAA\n")
+    expected = {"chr1": "098890dde069e9abad63f19a0d9e1f32"}
+    calls = []
+
+    def dictionary(command):
+        output = Path(command[command.index("-o") + 1])
+        output.write_text(f"@SQ\tSN:chr1\tLN:4\tM5:{expected['chr1']}\n")
+        calls.append(output)
+        return 1 if len(calls) == 1 else 0
+
+    with shared_input_indexes(tmp_path):
+        with pytest.raises(ValidationError, match="MD5"):
+            verify_reference_md5(tmp_path / "one.bam", expected, reference, tmp_path, dictionary)
+        assert not calls[0].exists()
+        verify_reference_md5(tmp_path / "two.bam", expected, reference, tmp_path, dictionary)
+        assert len(calls) == 2
 
 
 @pytest.mark.skipif(os.name != "posix", reason="The scientific runtime uses POSIX file locks")
