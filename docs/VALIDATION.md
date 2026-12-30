@@ -191,6 +191,27 @@ For resource configuration, record physical RAM, saved and effective VM settings
 
 Use sample filenames with spaces and identical basenames in different folders. Verify sample maps and labels in tables and PDFs against canonical outputs. For failures distinguish an observed cause, unavailable diagnostics and an inference based on an exit code.
 
+### Regression checks for direct BAM access and version comparisons
+
+From a development checkout with Python 3.12 and the development dependencies installed, run the focused checks below. The native tests also require R, its scientific dependencies and samtools. Use the scientific image check above for qualification, since a host without these dependencies can skip tests.
+
+```sh
+python -m pytest tests/test_overlap_checks.py tests/test_overlap_failures.py tests/test_private_index_lifecycle.py
+python -m pytest tests/test_native_r_dnp_indexes.py tests/test_native_r_snp_indexes.py
+python -m pytest tests/test_gui_service.py tests/test_result_receipts.py
+python -m pytest tests/test_field_kit.py scripts/field_benchmark
+```
+
+| Risk | What the tests must establish |
+| --- | --- |
+| SNP reads an unchecked interval | Compare all ordered pairs of windows over five coordinates against an independent containment calculation. Exercise a different contig, an uncovered gap, changed filters and a replaced executable. |
+| A split alters scientific output | Compare the actual pileup bytes with a separate ordered samtools scan. A single unsafe part in a later sample must keep the joint scan in order. |
+| Another caller observes partial evidence | Interrupt a writer before publication, cancel a waiting caller and retry after a failed index build. Repeat the same inputs in a fresh experiment and check that all private paths have changed and the previous ones are gone. |
+| A stale report is exported | Change the inventory during the receipt transaction or alter provenance after the user has selected a report. A failed transaction must leave other experiments intact. |
+| An invalid pair affects the timing conclusion | Reject duplicate arms, failed trials, invalid durations and incomplete index evidence. Exclude first access and warmup. Keep valid outliers and require matching resource grants. |
+
+These regressions test the work performed and its outputs without setting wall-time limits for performance. Measure speed separately with the [installed benchmark](PERFORMANCE.md) on the target machine.
+
 ## Evidence and reporting
 
 Retain the run, including `run.json`, `execution.log`, `work`, outputs and the inputs needed to repeat the case. The default `auto` provenance policy records size and modification time for files larger than 16 MiB. Use `--input-hashes full` when the protocol requires full checksums and account for the additional I/O.

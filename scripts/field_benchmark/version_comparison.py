@@ -61,7 +61,7 @@ def _dnp_overlap_proofs(doc):
         count = len(checks)
         seen = set()
         for check in checks:
-            parts = check.get("overlap_parts", 1)
+            parts = check.get("overlap_parts")
             task = check.get("task_index", 1 if count == 1 else None)
             if (type(parts) is not int or parts != count or type(task) is not int or not 1 <= task <= count
                     or task in seen or check.get("outcome") != "succeeded"
@@ -77,7 +77,8 @@ def private_indexes(root, sample_count):
     """Prove a fresh build for each sample, including indexes prepared by SNP estimation."""
     estimates = root / "parallel/snp/sample-estimates.json"
     probes = bench.read(estimates) if estimates.exists() else {}
-    generated = set()
+    generated = {}
+    snp_indexes = set()
     proofs = set()
     for step in bench.read(root / "workflow-state.json")["steps"]:
         dnp = step["workflow"] == "dnp-call"
@@ -85,26 +86,28 @@ def private_indexes(root, sample_count):
         doc = bench.read(work / ("dnp-pileup.json" if dnp else "snp-acquisition.json"))
         require(doc.get("external_indexes_used") is False, "Accesso agli indici esterni non escluso.")
         if doc.get("strategy") == "indexed-chromosomes" or doc.get("index_access") == "private-alignment-index":
-            require(doc.get("index_access") == "private-alignment-index" and doc.get("staged_bytes") == 0
+            require(doc.get("index_access") == "private-alignment-index"
+                    and type(doc.get("staged_bytes")) is int and doc["staged_bytes"] == 0
                     and not any(p.get("stage") == "scan-targets" for p in doc["processes"]),
                     "Il pileup per cromosoma deve leggere il BAM originale senza copie indicizzate.")
         samples = doc["samples"] if dnp else [doc]
         require(len(samples) == (sample_count if dnp else 1), "Registrazione degli indici incompleta.")
         if dnp:
             paths = {sample["alignment_index"]["path"] for sample in samples}
+            require(len(paths) == sample_count, "Indice DNP attribuito a più campioni.")
             proofs.update((path, proof) for path, proof in _dnp_overlap_proofs(doc) if path in paths)
         for sample in samples:
             index = sample["alignment_index"]
             # The BAM stem used internally by DNP can differ from the SNP sample alias.
             # The private index path identifies the same input within one invocation.
             key = index["path"]
-            require(isinstance(key, str) and key and index["bytes"] > 0, "Indice privato non verificato.")
-            probe = probes.get(step["id"], {}).get("index_action")
+            require(isinstance(key, str) and key and type(index.get("bytes")) is int and index["bytes"] > 0,
+                    "Indice privato non verificato.")
+            probe = None if dnp else probes.get(step["id"], {}).get("index_action")
             require(probe in (None, "generated", "reused"), "Origine dell’indice SNP non verificata.")
-            if probe == "generated":
-                generated.add(key)
-            require(index["action"] == "generated" or (index["action"] == "reused" and key in generated),
-                    "Indice non generato da questo esperimento.")
+            if not dnp:
+                require(key not in snp_indexes, "Indice SNP attribuito a più campioni.")
+                snp_indexes.add(key)
             if not dnp and "overlap_proof" in doc:
                 proof = doc["overlap_proof"]
                 require(index["action"] == "reused" and probe != "generated"
@@ -112,7 +115,14 @@ def private_indexes(root, sample_count):
                         and isinstance(doc.get("processes"), list)
                         and not any(p.get("stage") == "overlap-check" for p in doc["processes"]),
                         "Controllo SNP non giustificato dalla verifica DNP dello stesso esperimento.")
-            generated.add(key)
+            # The estimate can build the index before SNPcall. Every later use
+            # of that path must be a reuse, including within the same step.
+            actions = (index["action"],) if probe is None else (probe, index["action"])
+            for action in actions:
+                require(action == ("reused" if key in generated else "generated"),
+                        "Indice privato mancante o generato più volte nello stesso esperimento.")
+                require(generated.setdefault(key, index["bytes"]) == index["bytes"],
+                        "Indice privato di dimensioni diverse tra passaggi dello stesso esperimento.")
     require(len(generated) == sample_count, "Indici privati mancanti.")
 
 
@@ -126,6 +136,7 @@ def observe(run, candidate, samples):
     if candidate:
         private_indexes(run / "output/workflow", len(samples))
     metrics = read_run_metrics(run)
+    bench.require_no_oom(metrics)
     queue = metrics["admission"]
     alone = (type(queue["participants_at_admission"]) is int and queue["participants_at_admission"] == 1
              and queue["waited"] is False)
@@ -133,14 +144,23 @@ def observe(run, candidate, samples):
             "isolated": alone, "steps": metrics["steps"], "snp_estimates": metrics["snp_sample_estimates"]}
 
 
+def _positive_number(value):
+    return type(value) in (float, int) and math.isfinite(value) and value > 0
+
+
 def summarize(trials, rounds, cpus, memory):
     pairs = [row for row in trials if row["stage"] == "paired"]
-    require(len(pairs) == rounds * 2, "Coppie incomplete.")
-    if not all(row["isolated"] for row in pairs):
+    expected = {(i, arm) for i in range(1, rounds + 1) for arm in ("stable", "candidate")}
+    require(pairs and len(pairs) == rounds * 2 and all(type(r.get("pair")) is int for r in pairs)
+            and {(r["pair"], r["arm"]) for r in pairs} == expected,
+            "Coppie incomplete o duplicate.")
+    require(all(row.get("status") == "PASS" and _positive_number(row.get("wall_seconds")) for row in pairs),
+            "Esecuzione o durata non valida.")
+    if not all(row.get("isolated") is True for row in pairs):
         return "CONFRONTO_INCOMPLETO", None
     budget, vm = pairs[0]["budget"], pairs[0]["vm"]
-    if (not all(type(n) in (float, int) and math.isfinite(n) and n > 0
-                for row in pairs for n in [*row["budget"].values(), *row["vm"].values()])
+    if (not set(BUDGET) <= budget.keys() or not {"cpus", "memory_mib"} <= vm.keys()
+            or not all(_positive_number(n) for row in pairs for n in [*row["budget"].values(), *row["vm"].values()])
             or (cpus and cpus != budget["cpu_limit"]) or (memory and memory != budget["memory_capacity_mib"])
             or any(row["budget"] != budget or row["vm"] != vm for row in pairs)):
         return "BUDGET_DIFFERENTI", None
@@ -164,9 +184,7 @@ def run(options, app, output):
             limits.extend([flag, str(value)])
     samples = callers.sample_paths(options.bam)
     reference = options.reference.expanduser().resolve(strict=True)
-    dnp = options.dnp_panel.expanduser().resolve(strict=True) if options.dnp_panel else None
-    snp = options.snp_panel.expanduser().resolve(strict=True) if options.snp_panel else None
-    require(dnp or snp, "Indica almeno un pannello.")
+    dnp, snp = callers.resolve_panels(options)
 
     def files():
         return callers.input_files(samples, reference, dnp, snp)
@@ -198,8 +216,9 @@ def run(options, app, output):
             folder = session / arm
             code, seconds = callers.time_job(install, folder, name, False, samples, reference, dnp, snp,
                                              limits=limits, ordinary_cli=True)
+            require(_positive_number(seconds), f"Durata non valida per {name}.")
             row["wall_seconds"] = seconds
-            require(code == 0 and seconds > 0, f"Analisi {name} fallita. Consulta il log locale.")
+            require(code == 0, f"Analisi {name} fallita. Consulta il log locale.")
             job = folder / "runs" / name
             signature = callers.signatures(job, install, helpers, samples, reference, dnp, snp)
             require(signature == report.setdefault("signatures", signature),

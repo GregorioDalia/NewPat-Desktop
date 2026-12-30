@@ -8,6 +8,7 @@ import pytest
 
 import field_benchmark as bench
 import version_comparison as versions
+from test_caller_comparison import installed_command
 from test_field_benchmark import check_plan, verify_run, write
 
 
@@ -19,6 +20,19 @@ def install(path, version, commit, image):
     cli = [sys.executable, str(Path(__file__).with_name("test_caller_comparison.py")),
            "--versions", "--fake-app", str(path), "--fake-backend", "wsl"]
     return bench.Installation(path, cli, "wsl", commit, image, [], version)
+
+
+@pytest.mark.parametrize("run", [versions.run, versions.callers.run])
+def test_same_panel_is_rejected_before_launch_or_session_creation(tmp_path, run):
+    bam, reference, panel = (tmp_path / name for name in ("sample.bam", "ref.fa", "DNP list.tsv"))
+    for path in (bam, reference, panel):
+        path.write_bytes(b"fixture")
+    options = argparse.Namespace(rounds=2, cpus=None, memory_mb=None, bam=[bam], reference=reference,
+                                 dnp_panel=panel, snp_panel=panel)
+    output = tmp_path / "out"
+    with pytest.raises(ValueError, match="due file diversi.*DNP e SNP"):
+        run(options, tmp_path, output)
+    assert not output.exists()
 
 
 def test_reference_must_be_the_published_build(tmp_path):
@@ -88,7 +102,7 @@ def test_regional_bam_comparison_rejects_projection_even_if_timings_improve(tmp_
            "processes": [{"stage": "mpileup-chromosome"}], **({"samples": [index]} if dnp else index)}
     write(path, doc)
     versions.private_indexes(tmp_path, 1)
-    for regression in ({"index_access": "private-target-index"}, {"staged_bytes": 100},
+    for regression in ({"index_access": "private-target-index"}, {"staged_bytes": 100}, {"staged_bytes": False},
                        {"processes": [{"stage": "scan-targets"}]}):
         write(path, {**doc, **regression})
         with pytest.raises(ValueError, match="BAM originale"):
@@ -108,7 +122,7 @@ def test_snp_coverage_requires_a_complete_dnp_scan_in_the_same_experiment(tmp_pa
     common = dict(strategy="indexed-chromosomes", external_indexes_used=False,
                   index_access="private-alignment-index", staged_bytes=0)
     check = dict(stage="overlap-check", potential_overlap_records=0, returncode=0, outcome="succeeded",
-                 overlap_index_path=index["path"], overlap_proof=proof)
+                 overlap_index_path=index["path"], overlap_proof=proof, overlap_parts=parts)
     checks = ([check] if parts == 1 else
               [dict(check, overlap_parts=parts, task_index=i) for i in range(parts, 0, -1)])
     producer = dict(common, samples=[{"alignment_index": item} for item in (index, other)], processes=checks)
@@ -119,7 +133,9 @@ def test_snp_coverage_requires_a_complete_dnp_scan_in_the_same_experiment(tmp_pa
     versions.private_indexes(tmp_path, 2)
 
     # A previous invocation must never satisfy a subsequent claim, even with identical paths.
-    for bad in [checks[:-1], checks + [checks[0]]]:
+    # One surviving part with its total removed must not look like a scalar check.
+    incomplete = {key: value for key, value in checks[-1].items() if key != "overlap_parts"}
+    for bad in [checks[:-1], checks + [checks[0]], [incomplete]]:
         write(dnp, dict(producer, processes=bad))
         with pytest.raises(ValueError, match="Controllo SNP"):
             versions.private_indexes(tmp_path, 2)
@@ -147,7 +163,7 @@ def test_snp_coverage_requires_a_complete_dnp_scan_in_the_same_experiment(tmp_pa
 
 
 def test_paired_differences_and_budget_eligibility():
-    rows = [{"stage": "paired", "arm": arm, "pair": index, "wall_seconds": value,
+    rows = [{"stage": "paired", "arm": arm, "pair": index, "wall_seconds": value, "status": "PASS",
              "budget": dict(zip(versions.BUDGET, [4, 4, 6144, 4915, .2], strict=True)),
              "vm": {"cpus": 6, "memory_mib": 7200}, "isolated": True}
             for index, (a, b) in enumerate([(10, 9), (20, 17)], 1)
@@ -163,3 +179,187 @@ def test_paired_differences_and_budget_eligibility():
         rows[-1][field] = before
     rows[-1]["isolated"] = False
     assert versions.summarize(rows, 2, None, None) == ("CONFRONTO_INCOMPLETO", None)
+
+
+def test_balanced_pairs_keep_outliers_but_exclude_first_access_and_warmup():
+    # Median of the per-pair differences is not the difference of the two medians.
+    durations = {"stable": [2000, 338, 327, 336, 603], "candidate": [1, 514, 471, 425, 489]}
+    rows = [{"stage": stage, "arm": arm, "pair": i, "wall_seconds": durations[arm][i],
+             "budget": dict(zip(versions.BUDGET, [32, 32, 15858, 12686, .2], strict=True)),
+             "vm": {"cpus": 32, "memory_mib": 15858}, "isolated": True, "status": "PASS"}
+            for stage, i, arm in versions.callers.schedule(4, "stable", other="candidate")]
+    status, summary = versions.summarize(rows, 4, None, None)
+    assert status == "PASS"
+    assert summary["candidate_faster"] == 1
+    assert [pair["delta_seconds"] for pair in summary["pairs"]] == [176, 144, 89, -114]
+    assert summary["median_delta_seconds"] == 116.5
+    assert summary["median_delta_percent"] == pytest.approx(50 * (144 / 327 + 89 / 336))
+    for bad in ({"wall_seconds": float("inf")}, {"wall_seconds": -1}, {"wall_seconds": True}, {"status": "FAIL"},
+                {"pair": 3}, {"arm": "candidate"}):
+        with pytest.raises(ValueError):
+            versions.summarize([*rows[:-1], {**rows[-1], **bad}], 4, None, None)
+    with pytest.raises(ValueError):
+        versions.summarize([{**row, "pair": True} if row["pair"] == 1 else row for row in rows], 4, None, None)
+    with pytest.raises(ValueError):
+        versions.summarize([{k: v for k, v in row.items() if k != "status"} for row in rows], 4, None, None)
+    for field in ("budget", "vm"):
+        assert versions.summarize([{**row, field: {}} for row in rows], 4, None, None) == (
+            "BUDGET_DIFFERENTI", None)
+
+
+@pytest.fixture
+def version_run(tmp_path, monkeypatch):
+    """Keep the installed-output validators and on-disk files, without paying for a whole timing session."""
+    tmp_path = tmp_path.resolve()
+    app = install(tmp_path / "development", "1.0.0", "a" * 40, "sha256:" + "b" * 64)
+    samples = {"Sample0001": tmp_path / "privato.bam", "Sample0002": tmp_path / "secondo.bam"}
+    ref, dnp, snp = (tmp_path / name for name in ("ref.fa", "dnp.tsv", "snp.tsv"))
+    for path in (*samples.values(), ref, dnp, snp):
+        path.write_bytes(b"example")
+    for key in ("NEWPAT_EXPERIMENTAL_CALLER_OVERLAP", "NEWPAT_CALLER_BENCHMARK"):
+        monkeypatch.delenv(key, raising=False)
+    command = bench.command(app, tmp_path, "trial", "auto", samples, ref, dnp, snp, "synthetic")
+    command.remove("--performance-diagnostics")
+    installed_command(command)
+    run = tmp_path / "runs/trial"
+    return run, app, (verify_run, check_plan), samples, ref, dnp, snp
+
+
+@pytest.mark.parametrize("kind", ["dnp-tables", "dnp-summary", "snp-tables", "snp-summary"])
+def test_only_signatures_of_verified_files_can_enter_the_report(version_run, kind):
+    run = version_run[0]
+    assert len(versions.callers.signatures(*version_run)["tables"]) == 8
+    state_file = run / "output/workflow/workflow-state.json"
+    state = bench.read(state_file)
+    artifacts = state["steps"][int(kind.startswith("snp"))]["artifacts"][kind]
+    item = artifacts[0] if kind.endswith("tables") else artifacts["genotypes"]
+    # check_plan verifies objects with *both* path and sha256. A digest alone has no proof.
+    del item["path"]
+    write(state_file, state)
+    with pytest.raises(ValueError, match="artefatto"):
+        versions.callers.signatures(*version_run)
+
+
+@pytest.mark.parametrize("diagnostic", [
+    {"owned": True, "state": {"oom_killed": True}},
+    {"cgroup_oom_kill": {"source": "engine", "before": 1, "after": 2}},
+    {"cgroup_oom_kill": {"source": "engine_samples", "before": 2, "after": 3}},
+])
+def test_successful_command_does_not_hide_an_oom_in_the_engine(version_run, diagnostic):
+    run, _, _, samples, *_ = version_run
+    record = bench.read(run / "run.json")
+    record["commands"][0]["container_diagnostics"] = diagnostic
+    write(run / "run.json", record)
+    assert versions.callers.signatures(*version_run)
+    with pytest.raises(ValueError, match="memoria"):
+        versions.observe(run, True, samples)
+    compose = run / "work/engine-compose.json"
+    services = bench.read(compose)
+    services["services"]["scientific"]["environment"]["NEWPAT_CALLER_BENCHMARK"] = "1"
+    write(compose, services)
+    with pytest.raises(ValueError, match="memoria"):
+        versions.callers.observe(run, False)
+
+
+def test_index_count_cannot_hide_a_duplicate_or_a_second_build(version_run):
+    root = version_run[0] / "output/workflow"
+    versions.private_indexes(root, 2)
+    path = root / "steps/2/work/snp-acquisition.json"
+    doc = bench.read(path)
+    first = bench.read(root / "steps/1/work/snp-acquisition.json")["alignment_index"]
+    index = doc["alignment_index"]
+    for bad in (first, dict(index, action="generated"), dict(index, bytes=True), dict(index, bytes=999)):
+        write(path, dict(doc, alignment_index=bad))
+        with pytest.raises(ValueError, match="Indice"):
+            versions.private_indexes(root, 2)
+    # A second SNP build must not disguise a duplicated DNP index.
+    write(path, dict(doc, alignment_index=dict(index, action="generated")))
+    dnp = root / "steps/0/work/dnp-pileup.json"
+    producer = bench.read(dnp)
+    producer["samples"][1]["alignment_index"] = dict(first, action="reused")
+    write(dnp, producer)
+    with pytest.raises(ValueError, match="Indice DNP"):
+        versions.private_indexes(root, 2)
+
+
+def test_snp_only_estimator_builds_before_acquisition_or_defers_to_it(tmp_path):
+    write(tmp_path / "workflow-state.json", {"steps": [{"id": f"snp_{i}", "workflow": "snp-call"}
+                                                       for i in (1, 2)]})
+    estimates = tmp_path / "parallel/snp/sample-estimates.json"
+    write(estimates, {"snp_1": {"index_action": "generated"}, "snp_2": {"basis": "configured-bam-depth"}})
+    for i, action in enumerate(("reused", "generated"), 1):
+        write(tmp_path / f"steps/snp_{i}/work/snp-acquisition.json",
+              {"external_indexes_used": False, "alignment_index": {
+                  "action": action, "path": f"/private/index-{i}.bai", "bytes": 100}})
+    versions.private_indexes(tmp_path, 2)
+    for invalid in ({}, {"snp_1": {"index_action": "restored"}}, {"snp_1": {"index_action": "reused"}},
+                    {f"snp_{i}": {"index_action": "generated"} for i in (1, 2)}):
+        write(estimates, invalid)
+        with pytest.raises(ValueError, match="[Ii]ndice"):
+            versions.private_indexes(tmp_path, 2)
+
+
+def test_mixed_coverage_reports_actual_work_without_exporting_private_evidence(version_run):
+    run, _, _, samples, *_ = version_run
+    root = run / "output/workflow"
+    dnp = root / "steps/0/work/dnp-pileup.json"
+    first = root / "steps/1/work/snp-acquisition.json"
+    second = root / "steps/2/work/snp-acquisition.json"
+    proof = "1" * 64
+    index = bench.read(first)["alignment_index"]["path"]
+    check = dict(stage="overlap-check", potential_overlap_records=0, returncode=0, outcome="succeeded")
+    checks = [dict(check, overlap_index_path=index, overlap_proof=proof, overlap_parts=2, task_index=i,
+                   started_at_unix=i, finished_at_unix=i + 2) for i in (1, 2)]
+    write(dnp, dict(bench.read(dnp), processes=checks))
+    pileup = dict(stage="mpileup", started_at_unix=5, finished_at_unix=6)
+    write(first, dict(bench.read(first), overlap_proof=proof, processes=[pileup]))
+    write(second, dict(bench.read(second), processes=[dict(check, started_at_unix=4, finished_at_unix=5), pileup]))
+    observed = versions.observe(run, True, samples)
+    assert observed["vm"] == {"cpus": 4, "memory_mib": 6144}
+    assert [(s["overlap_check_processes"], s["overlap_check_seconds"], s["overlap_covered_by_dnp"])
+            for s in observed["steps"]] == [(2, 3, False), (0, None, True), (1, 1, False)]
+    assert all(value not in json.dumps(observed) for value in (proof, index, "private-run", "privato.bam"))
+
+
+@pytest.mark.parametrize("event", ["interrupted", "changed-index", "new-sidecar", "invalid-time"])
+def test_interrupted_or_mutated_session_is_retained_without_a_comparison(tmp_path, monkeypatch, event):
+    old = install(tmp_path / "stable", "0.9.100", versions.STABLE, "sha256:" + "f" * 64)
+    candidate = install(tmp_path / "dev", "1.0.0", "a" * 40, "sha256:" + "b" * 64)
+    monkeypatch.setattr(versions, "prepare", lambda *_: ({"stable": old, "candidate": candidate}, ()))
+    bam = tmp_path / "privato.bam"
+    reference = tmp_path / "genoma.fa.bgz"
+    gzi, csi = Path(str(reference) + ".gzi"), Path(str(bam) + ".csi")
+    for path in (bam, bam.with_suffix(".bai"), reference, Path(str(reference) + ".fai"), tmp_path / "DNP.tsv"):
+        path.write_bytes(b"original")
+    options = argparse.Namespace(rounds=2, cpus=None, memory_mb=None, bam=[bam], reference=reference,
+                                 dnp_panel=tmp_path / "DNP.tsv", snp_panel=None, baseline=old.app)
+
+    def job(*args, **kwargs):
+        if event == "interrupted":
+            raise KeyboardInterrupt
+        if event == "invalid-time":
+            return 0, float("inf")
+        if event == "changed-index":
+            gzi.write_bytes(b"new")
+        else:
+            csi.write_bytes(b"new")
+        return 0, 1
+
+    monkeypatch.setattr(versions.callers, "time_job", job)
+    monkeypatch.setattr(versions.callers, "signatures", lambda *_: {})
+    monkeypatch.setattr(versions, "observe", lambda *_: {})
+    output = tmp_path / "results"
+    for _ in range(2):
+        gzi.write_bytes(b"original")
+        csi.unlink(missing_ok=True)
+        assert versions.run(options, candidate.app, output) == 1
+    sessions = list(output.iterdir())
+    assert len(sessions) == 2
+    for session in sessions:
+        report = bench.read(session / "report.json")
+        expected = "INTERROTTO" if event == "interrupted" else "FAIL"
+        assert report["status"] == expected
+        assert [row["status"] for row in report["trials"]] == [expected]
+        assert "comparison" not in report and not report.get("inputs_unchanged")
+        json.dumps(report, allow_nan=False)
+        assert str(tmp_path) not in json.dumps(report) and "privato" not in json.dumps(report)

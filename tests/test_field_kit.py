@@ -85,6 +85,25 @@ def check_selected(opts, selected_app, output):
     return 17
 version_comparison.run = check_selected
 assert avvia_kit.main(['--app',str(app),'--choose-versions','--output','reports']) == 17
+# Explicit PowerShell call used in the field. The dialog iterator is exhausted.
+def check_explicit(opts, selected_app, output):
+    assert not opts.choose_versions and opts.baseline == files[0]
+    assert opts.bam == [files[1]] and opts.reference == files[2]
+    assert opts.dnp_panel == files[3] and opts.snp_panel == files[4]
+    assert (opts.rounds, opts.cpus, opts.memory_mb) == (4, None, None)
+    assert selected_app == app.resolve() and output == Path('prove separate').resolve()
+    return 19
+version_comparison.run = check_explicit
+args = ['--app', str(app), '--baseline', str(files[0]), '--bam', str(files[1]),
+        '--reference', str(files[2]), '--dnp-panel', str(files[3]), '--snp-panel', str(files[4]),
+        '--rounds', '4', '--output', 'prove separate']
+assert avvia_kit.main(args) == 19
+try:
+    avvia_kit.main(['--app', str(app), '--choose-versions', '--bam', str(files[1])])
+except ValueError as exc:
+    assert 'finestre' in str(exc)
+else:
+    raise AssertionError('Mixed interactive and explicit input selection accepted')
 for name in ('source-version.txt', 'source-commit.txt'):
     stamp = Path(name)
     data = stamp.read_bytes()

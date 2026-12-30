@@ -120,9 +120,8 @@ def signatures(run, install, helpers, samples, reference, dnp, snp):
         for item in items:
             key = kind + "/" + item["sample"]
             bench.require(key not in tables, "Tabella di calling duplicata.")
-            tables[key] = item["sha256"]
-        # The installed check_plan verifies each declared step artifact against the bytes on disk.
-        tables["genotypes/" + identity] = artifacts[kind + "-summary"]["genotypes"]["sha256"]
+            tables[key] = bench.artifact_digest(item)
+        tables["genotypes/" + identity] = bench.artifact_digest(artifacts[kind + "-summary"]["genotypes"])
         settings[identity] = bench.read(root / "steps" / identity / "output/scientific-settings.json")["parameters"]
     kinds = [kind for kind, panel in (("dnp", dnp), ("snp", snp)) if panel]
     bench.require(all(kind + "/" + alias in tables for alias in samples for kind in kinds), "Tabelle mancanti.")
@@ -153,6 +152,7 @@ def observe(run, experimental):
                   "Il budget registrato non corrisponde a quello del motore.")
     root = run / "output/workflow"
     metrics = read_run_metrics(run)
+    bench.require_no_oom(metrics)
     overlap = metrics["dnp_snp_step_overlap_seconds"]
     evidence = caller_schedule_evidence(root, bench.read(root / "workflow-state.json"), fixed, overlap,
                                         experimental=experimental)
@@ -251,12 +251,21 @@ def sample_paths(paths):
     return samples
 
 
+def resolve_panels(options):
+    dnp = options.dnp_panel.expanduser().resolve(strict=True) if options.dnp_panel else None
+    snp = options.snp_panel.expanduser().resolve(strict=True) if options.snp_panel else None
+    bench.require(dnp or snp, "Indica almeno un pannello.")
+    bench.require(not (dnp and snp and dnp.samefile(snp)),
+                  "Seleziona due file diversi per i pannelli DNP e SNP.")
+    return dnp, snp
+
+
 def run(options, app, output):
     bench.require(options.rounds >= 2, "Servono almeno due coppie per alternare l’ordine delle modalità.")
     bench.require(options.reference and options.dnp_panel and options.snp_panel,
                   "Con --bam indica --reference, --dnp-panel e --snp-panel.")
-    reference, dnp, snp = (path.expanduser().resolve(strict=True)
-                           for path in (options.reference, options.dnp_panel, options.snp_panel))
+    reference = options.reference.expanduser().resolve(strict=True)
+    dnp, snp = resolve_panels(options)
     samples = sample_paths(options.bam)
 
     def inputs():

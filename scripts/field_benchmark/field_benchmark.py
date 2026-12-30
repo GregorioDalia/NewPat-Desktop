@@ -40,6 +40,20 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def artifact_digest(item):
+    # The installed check_plan validates bytes only for entries containing both fields.
+    # Never export a bare, unverified value as an output signature.
+    path, checksum = item.get("path"), item.get("sha256")
+    require(isinstance(path, str) and path and isinstance(checksum, str)
+            and re.fullmatch(r"[a-f0-9]{64}", checksum), "Impronta di un artefatto non verificabile.")
+    return checksum
+
+
+def require_no_oom(metrics):
+    require(not metrics.get("oom_kill_confirmed") and not metrics.get("oom_kill_delta")
+            and not metrics.get("engine_oom_kill_delta"), "Il motore ha rilevato una terminazione per memoria.")
+
+
 @dataclass
 class Installation:
     app: Path
@@ -210,9 +224,9 @@ def scientific_signatures(run, samples, case, install, mode, helpers, *, referen
             # check_plan verified the retained bytes. Artificial reads also give a known numerical oracle.
             if case == "synthetic":
                 check_synthetic_calls(item["sample"], kind, root / item["path"])
-            tables[key] = item["sha256"]
+            tables[key] = artifact_digest(item)
         if kind == "contamination":
-            tables["contamination-summary"] = artifacts["summary"]["sha256"]
+            tables["contamination-summary"] = artifact_digest(artifacts["summary"])
     kinds = ("dnp", "contamination") if case == "id16" else ("dnp", "snp")
     expected = {kind + "/" + alias for kind in kinds for alias in samples}
     if case == "id16":
@@ -430,8 +444,7 @@ def run(args, session, report):
                             "Il collaudo ha usato un indice di un altro esperimento.")
                     row["signatures"] = scientific_signatures(folder, selected, case, install, mode, (verify_run, check_plan),
                                                               reference=ref, dnp_panel=dnp_panel, snp_panel=snp_panel)
-                    require(not measured.get("oom_kill_confirmed") and not measured.get("oom_kill_delta")
-                            and not measured.get("engine_oom_kill_delta"), "Il motore ha rilevato una terminazione per memoria.")
+                    require_no_oom(measured)
                     row["execution"] = "PASS"
                 except (ValueError, AssertionError, OSError, KeyError) as exc:
                     errors.append(f"{name}: {exc}")

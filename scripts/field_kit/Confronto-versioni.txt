@@ -7,6 +7,7 @@ separata. Completa il primo avvio di entrambe le versioni. Usa il kit
 NewPat-Field-Benchmark della stessa build della 1.0. Estrai l'intero kit.
 Chiudi gli altri esperimenti e collega il portatile all'alimentazione.
 Prepara BAM, FASTA indicizzato e pannelli coerenti con lo stesso assembly.
+Per eseguire sia DNPcall sia SNPcall seleziona due file di pannello diversi.
 Mantieni gli indici originali accanto al BAM se fanno parte della prova.
 
 Con un doppio clic
@@ -56,7 +57,10 @@ Un delta positivo indica che la 1.0 ha richiesto più tempo. La mediana è
 calcolata sugli scarti delle singole coppie. BUDGET_DIFFERENTI indica
 risorse diverse o non verificabili. CONFRONTO_INCOMPLETO indica coda,
 concorrenza o assenza delle prove di ammissione. FAIL segnala che un
-controllo è fallito. In questi ultimi casi non si calcola una mediana.
+controllo è fallito. Il kit scarta anche coppie duplicate, durate non
+valide e prove in cui il motore segnala una terminazione per memoria
+insufficiente, anche se il comando termina con codice zero. In questi
+casi non si calcola una mediana.
 
 Conserva localmente gli input, i risultati e i log, che possono contenere
 percorsi personali. Per il confronto tecnico è sufficiente report.json,
