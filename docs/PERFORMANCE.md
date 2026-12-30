@@ -301,9 +301,15 @@ Switch to samtools and HTSlib **1.25** for the timed runs. Compare clean checkou
 
 ### Windows comparison with 0.9.100
 
-Install the review ZIP in a separate location and keep both installations ready. Use [the version comparison](https://github.com/GregorioDalia/NewPat-Desktop/blob/dev/1.0-integration/scripts/field_kit/Confronto-versioni.txt) from the matching benchmark kit. Its Windows launcher runs a joint DNPcall and SNPcall plan on one BAM. The command line also supports individual callers, multiple samples and optional CPU and memory limits. The published baseline is bound to the exact v0.9.100 commit. The candidate must match its own kit.
+Install the review ZIP in a separate location and keep both installations ready. Use [the version comparison](https://github.com/GregorioDalia/NewPat-Desktop/blob/dev/1.0-integration/scripts/field_kit/Confronto-versioni.txt) from the matching benchmark kit. The interactive `Confronta-Versioni-Windows.cmd` launcher runs a joint DNPcall and SNPcall plan on one BAM. The command line also supports individual callers, multiple samples and optional CPU and memory limits. The published baseline is bound to the exact v0.9.100 commit. The candidate must match its own kit.
 
 The kit times each installed CLI process through exit, with ordinary automatic scheduling. Each version has a separate data and results directory. First access and warmup stay outside the balanced timed pairs. Each trial checks the image, source, settings, counts and genotypes. The candidate must account for its own private indexes, including SNP estimates. Read phase times as parts of the total. Resource differences and incomplete admission evidence suppress timing conclusions. A successful comparison can report a slowdown. The desktop, VM setup, extended process diagnostics and PDF export require separate checks.
+
+For the unattended two-BAM Windows field study, extract the inner kit ZIP and open `Benchmark-Sapienza-Windows.cmd`. The suite preserves the original four timed pairs on the first sample. It adds two pairs apiece for the second sample, a joint plan, each caller alone on each sample, a wider SNP panel and a four-CPU limit on the first sample. Each scenario warms both installations separately. This gives 40 timed trials and 18 initial runs. A separate synthetic family checks the candidate's four downstream modules against known outputs.
+
+Compare deltas within each scenario. The summary includes the median absolute deviation and results by execution order. With only two pairs in each additional scenario, use those observations to select follow-up runs. Check how often SNP actually used DNP evidence. The wider panel and the SNP-only cases must never claim that coverage. A serial fallback may avoid the regional check entirely. If ordinary CLI telemetry is absent, CPU and memory consumption remain unknown.
+
+Share only `NewPat-Benchmark.zip` from the session. It contains filtered technical measurements and the scenario summary. The kit updates the archive after each completed launch. Full local reports, logs, file identities and result hashes stay on the test PC. A new invocation always starts independent experiments.
 
 ### Reviewing acquisition changes
 

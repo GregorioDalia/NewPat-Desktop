@@ -10,6 +10,9 @@ import avvio
 
 
 def main(argv):
+    if any(arg == "--suite" or arg.startswith("--suite=") for arg in argv):
+        from windows_suite import main as run_suite
+        return run_suite(argv)
     if any(arg in {"--baseline", "--choose-versions"} or arg.startswith("--baseline=") for arg in argv):
         from version_comparison import main as compare_versions
         return compare_versions(argv)

@@ -1,6 +1,86 @@
 NewPat per Windows 11 | Confrontare 0.9.100 e 1.0
 
-Prima di iniziare
+Suite automatica Sapienza per Windows 11
+
+Installa la nuova 1.0 in una cartella separata anche se hai già una
+build 1.0 precedente. Conserva la versione 0.9.100. Completa il primo
+avvio di entrambe. Estrai il kit abbinato al commit della nuova 1.0.
+Chiudi gli altri esperimenti, collega l'alimentazione e disattiva la
+sospensione per la durata della prova. Prevedi diverse ore e spazio
+libero sia sul disco dei risultati sia su quello di WSL.
+
+Apri Benchmark-Sapienza-Windows.cmd con un doppio clic. Il kit cerca
+una sola installazione pronta della build corretta e usa questi percorsi
+sotto %USERPROFILE%\Downloads senza aprire finestre di selezione.
+
+  NewPat-0.9.100-Windows-complete\NewPat\current.json
+  FileSapienzaTest\ID16_11.bam e un solo altro BAM nella stessa cartella
+  FileSapienzaTest\Homo_sapiens.GRCh37.dna.primary_assembly.fa
+
+Lascia gli indici .bai o .csi accanto ai BAM e il .fai accanto al FASTA.
+Il kit verifica i pannelli autosomici GRCh37 della 1.0 con il catalogo.
+Entrambe le versioni ricevono gli stessi file. La lista DNP personalizzata
+nella cartella dei dati resta inutilizzata.
+
+Scenari in ordine di esecuzione
+
+  primary-both       Primo BAM, DNP e SNP 0,5, quattro coppie
+  secondary-both     Secondo BAM, DNP e SNP 0,5
+  joint              Entrambi i BAM nello stesso esperimento, DNP e SNP
+  primary-wider      Primo BAM, DNP 0,5 e SNP 0,3 con siti fuori copertura
+  primary-dnp        Primo BAM, solo DNP
+  primary-snp        Primo BAM, solo SNP
+  secondary-dnp      Secondo BAM, solo DNP
+  secondary-snp      Secondo BAM, solo SNP
+  primary-limited    Primo BAM, DNP e SNP 0,5, limite di 4 CPU
+
+Ogni scenario successivo al primo contiene due coppie. Il piano comprende
+20 coppie in ordine alternato e 18 avvii iniziali esclusi dalle statistiche,
+per un totale di 58 avvii. Il limite CPU dell'ultimo scenario vale solo per
+i singoli comandi. I tempi delle fasi possono sovrapporsi. L'ordine degli
+scenari è fisso e la cache del sistema resta attiva. Le due coppie dei casi
+aggiuntivi servono a individuare effetti da approfondire. Non ricavare una
+stima globale di velocità sommando i risultati dei diversi scenari.
+
+Il kit confronta le tabelle dei moduli singoli con quelle dello stesso
+campione nel piano combinato, verifica che il limite CPU preservi i
+risultati e controlla la verifica SNP indipendente quando la copertura
+DNP è insufficiente. Lo scenario joint verifica anche i genotipi congiunti
+tra versioni. Il controllo finale su una famiglia sintetica della sola
+1.0 verifica contaminazione, CPI prenatale, CPI postnatale e sesso fetale
+con risultati attesi. Il suo tempo resta separato.
+
+Al termine condividi soltanto NewPat-Benchmark.zip nella cartella indicata
+dal kit sotto %LOCALAPPDATA%\NewPat-Desktop\collaudi. Lo ZIP contiene il
+riepilogo, le misure tecniche e un LEGGIMI. I file grezzi, i percorsi
+personali, le tabelle e le impronte dei dati restano sul PC. Lo ZIP viene
+aggiornato dopo ogni avvio completato. La suite si ferma al primo errore
+o confronto non valido. Se interrompi con Ctrl+C, conserva lo ZIP parziale
+e consulta gli eventuali log locali. In caso di interruzione brusca può
+restare l'ultimo salvataggio con stato IN_CORSO.
+
+In summary.json, per ciascuno scenario valido, analysis.paired riporta
+gli scarti per coppia in secondi e percentuale, estremi, mediana e
+deviazione assoluta mediana (mad). by_order separa i due ordini. steps
+distingue tempi e processi per fase. n conta le misure disponibili.
+Le risorse concesse sono distinte dai consumi osservati. Un dato assente
+rimane sconosciuto. La suite usa il comando ordinario installato, senza
+abilitare la diagnostica estesa durante i confronti. PASS attesta soltanto
+i controlli eseguiti. Per sapere quale versione è più veloce guarda gli
+scarti e la loro variabilità. La suite non misura la GUI o i PDF.
+
+Per ripetere da solo lo scenario storico, apri PowerShell nella cartella
+del kit estratto ed esegui
+
+.\Avvia-Collaudo-Windows.cmd --suite primary-both
+
+Puoi sostituire primary-both con uno dei nomi sopra. Una prova singola
+crea una nuova sessione, senza i controlli incrociati tra scenari né
+il caso sintetico. Per il piano completo usa --suite full. Se hai spostato
+i file, aggiungi --data-dir "D:\Dati" e --baseline "D:\NewPat\current.json".
+Per spostare i risultati aggiungi --output "D:\Collaudi".
+
+Confronto manuale di un singolo scenario
 
 Conserva la 0.9.100 ufficiale e installa lo ZIP della 1.0 in una cartella
 separata. Completa il primo avvio di entrambe le versioni. Usa il kit

@@ -1,0 +1,165 @@
+"""Publish only the suite's safe aggregates and allowlisted, typed trial measurements."""
+import json
+import math
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+
+_SCENARIOS = {"primary-both", "secondary-both", "joint", "primary-dnp", "secondary-dnp",
+              "primary-snp", "secondary-snp", "primary-limited", "primary-wider"}
+_STATUS = {"IN_CORSO", "PASS", "FAIL", "INTERROTTO", "CONFRONTO_INCOMPLETO", "BUDGET_DIFFERENTI"}
+_BUILD = {"version": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"), "commit": re.compile("[0-9a-f]{40}"),
+          "image": re.compile("sha256:[0-9a-f]{64}")}
+
+
+def _numbers(names):
+    return dict.fromkeys(names.split(), float)
+
+
+_SETTINGS = {
+    **_numbers("other_fraction_max min_base_quality min_mapping_quality max_depth "
+               "mapping_quality_adjustment excluded_flags"),
+    "baq": bool, "redo_baq": bool, "count_overlaps": bool, "include_orphans": bool,
+}
+_STEP = {
+    **_numbers("ordinal wall_seconds index_seconds alignment_index_seconds pileup_seconds r_seconds "
+               "planned_samtools assigned_samtools observed_samtools budget_workers "
+               "worker_address_limit_bytes planned_r observed_r staged_bytes "
+               "target_selection_processes target_selection_seconds overlap_check_processes "
+               "overlap_check_seconds mpileup_processes mpileup_seconds"),
+    "kind": {"dnp-call", "snp-call"},
+    "serial_retry": bool, "overlap_covered_by_dnp": bool,
+    "alignment_index_actions": _numbers("generated reused restored"),
+    "depth_budget": {"limited-address-space", "single-worker", "verified-for-parallel-acquisition"},
+    "strategy": {"indexed-chromosomes", "sequential-budgeted", "sequential-scan", "sequential",
+                 "per-sample", "planning"},
+    "index_access": {"private-alignment-index", "private-target-index", "private-target-scan",
+                     "sequential-scan"},
+    "pileup_time_source": {"dnp-acquisition", "samtools-process-intervals", "engine-pileup"},
+    "r_time_source": {"dnp-block-processing", "snp-resources-summary", "engine-r-execution"},
+    "missing_phase_timings": [{"wall_seconds", "index_seconds", "alignment_index_seconds",
+                               "pileup_seconds", "r_seconds"}],
+    "depth_checks": [{"indexed-panel-count", "target-counts-unavailable",
+                      "target-depth-outside-budget", "indexed-target-counts", "index-counts-unavailable"}],
+}
+_ESTIMATE = {
+    **_numbers("index_seconds memory_mib charge_mib estimate_seconds"),
+    "step": re.compile("snp_[0-9]{4}"), "exclusive": bool,
+    "basis": {"pileup-bytes", "small-bam-uncompressed-record-bound", "configured-bam-depth",
+              "indexed-window-coverage", "bam-coverage-unavailable", "sample-size-unavailable",
+              "fixed-capacity-serial"},
+    "probe_status": {"panel-exceeds-probe-limit", "probe-budget-exhausted", "header-timeout",
+                     "header-command-failed", "unsorted-bam", "selection-timeout", "selection-failed",
+                     "selection-incomplete", "coverage-timeout", "coverage-command-failed",
+                     "invalid-coverage-rows", "coverage-outside-qualified-range", "measured"},
+}
+_USAGE = {
+    **_numbers("mean_container_cpu_cores peak_container_cpu_cores memory_kernel_peak_mib "
+               "memory_sampled_mib"),
+    "telemetry_status": {"complete", "partial", "unavailable"},
+}
+_TRIAL = {
+    **_numbers("pair wall_seconds"),
+    "stage": {"first-access", "warmup", "paired"}, "arm": {"candidate", "stable"}, "status": _STATUS,
+    "budget": _numbers("worker_ceiling cpu_limit memory_capacity_mib memory_budget_mib memory_reserve_fraction"),
+    "vm": _numbers("cpus memory_mib"),
+    "admission": {**_numbers("participants_at_admission assigned_cpus assigned_memory_mib"), "waited": bool},
+    "isolated": bool, "steps": [_STEP], "snp_estimates": [_ESTIMATE], "usage": _USAGE,
+}
+_REPORT = {
+    **_numbers("schema_version rounds requested_cpus requested_memory_mib preparation_seconds"),
+    "profile": {"windows-version-pairs"}, "status": _STATUS, "inputs_unchanged": bool,
+    "builds": {"stable": _BUILD, "candidate": _BUILD},
+    "timing_scope": {"Installed CLI through exit. First access and warmup excluded. OS cache uncontrolled."},
+    "trials": [_TRIAL],
+    "comparison": {
+        **_numbers("median_delta_seconds median_delta_percent candidate_faster"),
+        "pairs": [_numbers("pair stable_seconds candidate_seconds delta_seconds delta_percent")],
+    },
+}
+
+
+def _project(value, schema):
+    """Retain only known fields. Missing observations stay missing, invalid values become null."""
+    if isinstance(schema, dict) and isinstance(value, dict):
+        return {key: _project(value[key], rule) for key, rule in schema.items() if key in value}
+    if isinstance(schema, list) and isinstance(value, list):
+        return [_project(item, schema[0]) for item in value]
+    if schema is float and (type(value) is int or (type(value) is float and math.isfinite(value))):
+        return value
+    if schema is bool and type(value) is bool:
+        return value
+    if isinstance(value, str):
+        if isinstance(schema, set) and value in schema:
+            return value
+        if isinstance(schema, re.Pattern) and schema.fullmatch(value):
+            return value
+    return None
+
+
+def _public_report(report):
+    result = _project(report, _REPORT) or {}
+    # Only generated step positions can be exported, never table names or result digests.
+    signatures = report.get("signatures") if isinstance(report, dict) else None
+    settings = signatures.get("settings") if isinstance(signatures, dict) else None
+    if isinstance(settings, dict):
+        result["signatures"] = {"settings": {
+            key: _project(value, _SETTINGS) for key, value in settings.items()
+            if isinstance(key, str) and re.fullmatch("dnp|snp_[0-9]{4}", key)
+        }}
+    if result.get("status") != "PASS":
+        result.pop("comparison", None)
+    return result
+
+
+def _readme(summary, reports):
+    status = _project(summary.get("status"), _STATUS)
+    lines = ["NewPat | Confronto delle versioni installate", "",
+             "Stato della suite  " + (status or "non disponibile")]
+    smoke = summary.get("smoke")
+    if isinstance(smoke, dict) and "status" in smoke:
+        status = _project(smoke["status"], _STATUS | {"NON_PREVISTO", "NON_ESEGUITO"})
+        lines.append("Controllo sintetico  " + (status or "non disponibile"))
+    lines += ["", "summary.json contiene il riepilogo della sessione.",
+             "La cartella reports contiene le misure disponibili per scenario, anche parziali.",
+             "Solo gli scenari PASS consentono il confronto delle durate.",
+             "La differenza mediana è calcolata per coppie, candidata meno 0.9.100.",
+             "Un valore negativo indica una candidata più veloce.",
+             "Primo accesso e riscaldamento sono esclusi. La cache del sistema non è controllata.",
+             "Gli intervalli delle fasi possono sovrapporsi e non vanno sommati.", ""]
+    for name, report in reports.items():
+        line = name + "  " + (report.get("status") or "stato non disponibile")
+        delta = (report.get("comparison") or {}).get("median_delta_seconds")
+        if delta is not None:
+            line += f"  {delta:+.2f} s".replace(".", ",")
+        lines.append(line)
+    if not reports:
+        lines.append("Nessuna misura ancora disponibile.")
+    return "\r\n".join(lines) + "\r\n"
+
+
+def _json(data):
+    return json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
+
+
+def write_archive(session: Path, summary: dict, reports: dict[str, dict]) -> Path:
+    """Atomically replace a checkpoint. Only summary is trusted, pre-aggregated by the suite."""
+    if not reports.keys() <= _SCENARIOS:
+        raise ValueError("Nome di scenario non riconosciuto.")
+    public = {key: _public_report(report) for key, report in reports.items()}
+    destination = session / "NewPat-Benchmark.zip"
+    with TemporaryDirectory(dir=session) as staging:
+        path = Path(staging) / destination.name
+        with ZipFile(path, "x") as archive:
+            # ZipInfo avoids copying any filesystem metadata or local timestamps.
+            archive.writestr(ZipInfo("summary.json"), _json(summary), compress_type=ZIP_DEFLATED)
+            archive.writestr(ZipInfo("LEGGIMI.txt"), _readme(summary, public), compress_type=ZIP_DEFLATED)
+            for name, report in public.items():
+                archive.writestr(ZipInfo(f"reports/{name}.json"), _json(report), compress_type=ZIP_DEFLATED)
+        with ZipFile(path) as archive:
+            if archive.testzip() is not None:
+                raise ValueError("Verifica dello ZIP non riuscita.")
+        path.replace(destination)
+    return destination

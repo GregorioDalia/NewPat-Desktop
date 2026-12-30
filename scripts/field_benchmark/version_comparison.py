@@ -40,7 +40,9 @@ def baseline_app(pointer):
 def prepare(app, pointer, session):
     stable, manifest = baseline_app(pointer)
     require(not app.samefile(stable), "Scegli due installazioni distinte.")
-    sys.path[:0] = [str(app / "src"), str(app / "scripts/acceptance")]
+    for directory in (app / "scripts/acceptance", app / "src"):
+        if str(directory) not in sys.path:
+            sys.path.insert(0, str(directory))
     for arm in ("candidate", "stable"):
         (session / arm).mkdir()
     candidate, verify, check_plan = bench.installation(app, session / "candidate")
@@ -140,7 +142,9 @@ def observe(run, candidate, samples):
     queue = metrics["admission"]
     alone = (type(queue["participants_at_admission"]) is int and queue["participants_at_admission"] == 1
              and queue["waited"] is False)
-    return {"budget": {k: fixed.get(k) for k in BUDGET}, "vm": metrics["vm"], "admission": queue,
+    usage = {k: metrics.get(k) for k in ("telemetry_status", "mean_container_cpu_cores", "peak_container_cpu_cores",
+                                         "memory_kernel_peak_mib", "memory_sampled_mib")}
+    return {"usage": usage, "budget": {k: fixed.get(k) for k in BUDGET}, "vm": metrics["vm"], "admission": queue,
             "isolated": alone, "steps": metrics["steps"], "snp_estimates": metrics["snp_sample_estimates"]}
 
 
@@ -175,7 +179,7 @@ def summarize(trials, rounds, cpus, memory):
                     "candidate_faster": sum(c["delta_seconds"] < 0 for c in changes)}
 
 
-def run(options, app, output):
+def run_session(options, app, session, *, on_trial=None):
     require(options.rounds >= 2 and options.rounds % 2 == 0, "Scegli un numero pari di coppie, almeno due.")
     limits = []
     for flag, value in (("--cpus", options.cpus), ("--memory-mb", options.memory_mb)):
@@ -189,7 +193,6 @@ def run(options, app, output):
     def files():
         return callers.input_files(samples, reference, dnp, snp)
 
-    session = output / ("NewPat-versioni-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8])
     session.mkdir(parents=True)
     print(f"Sessione locale: {session}", flush=True)
     report = {"schema_version": 1, "profile": "windows-version-pairs", "status": "IN_CORSO",
@@ -229,6 +232,8 @@ def run(options, app, output):
                 report["inputs"] = bench.snapshot(files())
             row["status"] = "PASS"
             bench.save(session, report)
+            if on_trial:
+                on_trial(report)
         require(bench.snapshot(files()) == report["inputs"] and callers.input_stamps(files()) == initial,
                 "Impronte finali degli input diverse.")
         for install in installs.values():
@@ -251,8 +256,12 @@ def run(options, app, output):
     if report["status"] == "PASS":
         delta = report["comparison"]["median_delta_seconds"]
         print(f"Differenza mediana 1.0 meno 0.9.100 · {delta:+.2f} s")
-        return 0
-    return 1
+    return report
+
+
+def run(options, app, output):
+    session = output / ("NewPat-versioni-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8])
+    return 0 if run_session(options, app, session)["status"] == "PASS" else 1
 
 
 def choose_inputs(options):

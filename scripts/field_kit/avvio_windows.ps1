@@ -9,12 +9,22 @@ function Test-Candidate([string]$App) {
         -not (Test-Path -LiteralPath $python -PathType Leaf)) { return $false }
     try {
         $record = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
-        return ($record.version -is [string] -and $record.version -ceq $kitVersion -and
-                $record.source_commit -is [string] -and $record.source_commit -ceq $kitCommit)
+        if ($record.version -isnot [string] -or $record.version -cne $kitVersion -or
+            $record.source_commit -isnot [string] -or $record.source_commit -cne $kitCommit) { return $false }
+        # Bootstrap records the layout before activation. Ignore incomplete or stale entries.
+        $state = Get-Content -LiteralPath (Join-Path $App '.runtime\installer\state.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $binding = Get-Content -LiteralPath (Join-Path $App '.runtime\backend.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        return ($state.phase -is [string] -and $state.phase -ceq 'ready' -and
+                $state.source_commit -is [string] -and $state.source_commit -ceq $kitCommit -and
+                $binding.source_commit -is [string] -and $binding.source_commit -ceq $kitCommit -and
+                $binding.backend -is [string] -and $binding.backend -ceq 'wsl' -and
+                $state.wsl_distro -is [string] -and $state.wsl_distro -and $state.wsl_distro -ceq $binding.wsl_distro -and
+                $binding.runtime_image -is [string] -and $binding.runtime_image -cmatch '^sha256:[a-f0-9]{64}$' -and
+                $binding.runtime_image -ceq $state.resolved_runtime_image)
     } catch { return $false }
 }
 
-function Find-Installation {
+function Find-Installation([bool]$Unattended) {
     $found = @()
     $standard = Join-Path $env:LOCALAPPDATA 'Programs\NewPat-Desktop'
     if (Test-Candidate $standard) { $found += $standard }
@@ -30,6 +40,9 @@ function Find-Installation {
     $unique = @($found | Sort-Object -Unique)
     if ($unique.Count -eq 1) { return $unique[0] }
 
+    if ($Unattended) {
+        throw "Trovate $($unique.Count) installazioni compatibili. Serve una sola installazione pronta di NewPat $kitVersion della stessa build del kit ($kitCommit)."
+    }
     Add-Type -AssemblyName System.Windows.Forms
     $dialog = New-Object System.Windows.Forms.OpenFileDialog
     try {
@@ -53,7 +66,8 @@ try {
     if ($kitVersion -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $kitCommit -cnotmatch '^[a-f0-9]{40}$') {
         throw 'Identita del kit non valida. Estrai nuovamente lo ZIP della build.'
     }
-    $app = Find-Installation
+    $unattended = @($args -match '^--suite(=|$)').Count -gt 0
+    $app = Find-Installation $unattended
     $python = Join-Path $app '.runtime\python\python.exe'
     & $python -I -B -X utf8 -u (Join-Path $PSScriptRoot 'avvia_kit.py') --app $app @args
     exit $LASTEXITCODE

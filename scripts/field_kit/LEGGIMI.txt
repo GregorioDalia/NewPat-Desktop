@@ -1,8 +1,10 @@
 Collaudo compatto NewPat con ID16_11
 Windows 11 e macOS Apple Silicon
 
-Per confrontare la 0.9.100 con la candidata Windows in due installazioni
-distinte, leggi Confronto-versioni.txt e usa Confronta-Versioni-Windows.cmd.
+Per il benchmark automatico Sapienza tra la 0.9.100 e la candidata Windows
+leggi Confronto-versioni.txt e apri Benchmark-Sapienza-Windows.cmd.
+Per scegliere manualmente i file usa Confronta-Versioni-Windows.cmd.
+Le istruzioni che seguono riguardano il collaudo compatto della sola 1.0.
 
 Avvio
 -----

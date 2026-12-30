@@ -199,7 +199,7 @@ From a development checkout with Python 3.12 and the development dependencies in
 python -m pytest tests/test_overlap_checks.py tests/test_overlap_failures.py tests/test_private_index_lifecycle.py
 python -m pytest tests/test_native_r_dnp_indexes.py tests/test_native_r_snp_indexes.py
 python -m pytest tests/test_gui_service.py tests/test_result_receipts.py
-python -m pytest tests/test_field_kit.py scripts/field_benchmark
+python -m pytest tests/test_field_kit.py tests/test_windows_benchmark_launcher.py scripts/field_benchmark
 ```
 
 | Risk | What the tests must establish |
