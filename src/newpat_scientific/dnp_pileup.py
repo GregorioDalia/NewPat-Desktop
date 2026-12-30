@@ -29,6 +29,7 @@ import time
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from newpat_scientific import progress
+from newpat_scientific.overlap import OverlapCheck
 from newpat_scientific.parallel import wait_for_pool_change
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.scratch import bam_uses_bai, existing_alignment_index, prepare_alignment_index, verify_reference_md5
@@ -517,7 +518,7 @@ def bounded_regions(windows, lengths):
     return regions
 
 
-def _run_pileup_tasks(tasks, cancellation, document, metadata, *, monitor=None):
+def _run_pileup_tasks(tasks, cancellation, document, metadata, *, monitor=None, retry_limited=True):
     """Run bounded samtools tasks, retaining successful outputs through guarded retries."""
     parallel = document["parallel"]
     workers = parallel["workers"]
@@ -570,6 +571,9 @@ def _run_pileup_tasks(tasks, cancellation, document, metadata, *, monitor=None):
                 completed.append(index)
                 if address_limit is not None and (code or "retry_reason" in record):
                     cancellation.check()
+                    if not retry_limited:
+                        # An incomplete safety check already forces an ordered scan.
+                        raise PileupError("Incomplete guarded overlap check")
                     record.setdefault("retry_reason", "limited-worker-failed")
                     retries.append(index)
                 elif code and failed is None:
@@ -720,7 +724,7 @@ def direct_alignment_indexes(bams, indexes):
 
 
 def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, document, sample_id, *,
-                              index=None, bed=None, scratch=None):
+                              index=None, bed=None, scratch=None, metadata=None, snp=False, monitor=None):
     """Check whether HTSlib's template overlap state must span chromosome boundaries."""
     if "-x" in mpileup_options:
         return None
@@ -739,26 +743,75 @@ def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, docu
     command = [samtools, "view", "-c", "-f", str(paired), "-e", overlap_filter, "-F", str(excluded | 0x4)]
     if "-q" in mpileup_options:
         command.extend(["-q", mpileup_options[mpileup_options.index("-q") + 1]])
-    # -M visits a record spanning multiple BED windows only once. Inspect
-    # the same records as the old target selection without writing to the
-    # input directory or discovering adjacent indexes.
-    if index is not None:
-        command.extend(["-M", "-L", str(bed), "-X", str(bam), str(index)])
-    else:
-        command.append(str(bam))
+    cancellation.check()
+    check = OverlapCheck.prepare(bam, index, bed, command) if index is not None else None
+    if check and snp:
+        proof = check.covered_by_dnp()
+        if proof:
+            cancellation.check()
+            document["overlap_proof"] = proof
+            return None
+
     record = {"stage": "overlap-check", "sample_id": sample_id}
     try:
-        with tempfile.TemporaryFile(dir=scratch or bam.parent) as count:
-            _tracked_execute(command, count, cancellation, document, record)
-            count.seek(0)
-            raw = count.read(65)
-        if len(raw) > 64 or not raw.strip().isdigit():
-            return "overlap-check-unavailable"
+        # -M visits a record spanning multiple BED windows only once. Partition
+        # whole contigs, never individual windows, under the existing caller grant.
+        plan = document.get("parallel")
+        if (check and plan and plan["workers"] > 1 and len(check.regions) > 1
+                and bam.stat().st_size >= _SCAN_MIN_BYTES and metadata is not None):
+            records = _partitioned_overlap(check, command, bam, index, scratch, record, cancellation,
+                                           document, metadata, monitor)
+        else:
+            if index is not None:
+                command.extend(["-M", "-L", str(bed), "-X", str(bam), str(index)])
+            else:
+                command.append(str(bam))
+            with tempfile.TemporaryFile(dir=scratch or bam.parent) as count:
+                _tracked_execute(command, count, cancellation, document, record)
+                count.seek(0)
+                record["potential_overlap_records"] = _overlap_count(count)
+            records = [record]
     except (PileupError, OSError):
         cancellation.check()
         return "overlap-check-unavailable"
-    record["potential_overlap_records"] = int(raw)
-    return "paired-read-overlap" if record["potential_overlap_records"] else None
+    cancellation.check()
+    if check:
+        check.verify()
+    if any(item["potential_overlap_records"] for item in records):
+        return "paired-read-overlap"
+    if check and not snp:
+        proof = check.publish_zero()
+        if proof:
+            for item in records:
+                item.update(overlap_proof=proof, overlap_index_path=str(index), overlap_parts=len(records))
+    return None
+
+
+def _overlap_count(handle):
+    raw = handle.read(65)
+    if len(raw) > 64 or not raw.strip().isdigit():
+        raise PileupError("Invalid count from samtools view")
+    return int(raw)
+
+
+def _partitioned_overlap(check, command, bam, index, scratch, record, cancellation, document, metadata, monitor):
+    """Only numeric counts are collected. A missing or failed part cannot certify the panel."""
+    with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+        tasks = []
+        groups = check.partitions(min(4, document["parallel"]["workers"]))
+        for number, data in enumerate(groups):
+            cancellation.check()
+            part = Path(tmp) / f"{number}.bed"
+            part.write_bytes(data)
+            args = [*command, "-M", "-L", str(part), "-X", str(bam), str(index)]
+            tasks.append((args, part.with_suffix(".count"), record))
+        first = len(document["processes"])
+        _run_pileup_tasks(tasks, cancellation, document, metadata, monitor=monitor, retry_limited=False)
+        records = document["processes"][first:]
+        for item, (_, path, _) in zip(records, tasks, strict=True):
+            with path.open("rb") as handle:
+                item["potential_overlap_records"] = _overlap_count(handle)
+        return records
 
 
 def _stage_target_bams(bams, samples, bed, directory, samtools, cancellation, document, metadata, reference):
@@ -815,7 +868,7 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
                 for number, (bam, sample) in enumerate(zip(inputs, samples, strict=True)):
                     overlap_reason = chromosome_overlap_reason(
                         bam, document["mpileup_options"], samtools, cancellation, document, sample["sample_id"],
-                        index=indexes[number] if indexes else None, bed=bed, scratch=staging)
+                        index=indexes[number] if indexes else None, bed=bed, scratch=staging, metadata=metadata)
                     if overlap_reason:
                         contigs, reason = [], overlap_reason
                         break

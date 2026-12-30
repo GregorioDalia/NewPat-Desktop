@@ -71,7 +71,7 @@ def shared_input_indexes(parent=None):
                 os.environ[key] = previous
 
 
-def _identity(path):
+def file_identity(path):
     stat = path.stat()
     key = (stat.st_dev, stat.st_ino) if stat.st_ino else str(path.resolve())
     return (key, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
@@ -89,12 +89,12 @@ def existing_alignment_index(source):
     if not directory:
         yield None
         return
-    stamp = _identity(source)
+    stamp = file_identity(source)
     for suffix in alignment_index_suffixes(source):
         index = _cache_path(Path(directory), stamp, suffix)
         if index.is_file():
             yield index
-            if _identity(source) != stamp:
+            if file_identity(source) != stamp:
                 raise ValidationError(f"{source.name}: file modificato durante la misura della copertura.")
             return
     yield None
@@ -103,8 +103,8 @@ def existing_alignment_index(source):
 def _cached_index(source, directory, suffix, build, cancelled, *, sidecars=()):
     def identity():
         if sidecars:
-            return tuple(_identity(item) for item in (source, *sidecars))
-        return _identity(source)
+            return tuple(file_identity(item) for item in (source, *sidecars))
+        return file_identity(source)
 
     stamp = identity()
     cached = _cache_path(directory, stamp, suffix)

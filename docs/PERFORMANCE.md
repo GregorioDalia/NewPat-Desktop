@@ -320,6 +320,14 @@ Use the following checks before accepting a change to this path.
 
 The kit includes `index_access`, `staged_bytes` and process counts and elapsed seconds for `target_selection`, `overlap_check` and `mpileup` in each step of `report.json`. Durations cover the union of recorded process intervals within each stage. Simultaneous chromosome workers count once. Missing timings remain null. These intervals are already part of the end-to-end time. Staged bytes describe successfully prepared selections, excluding the private original index, output fragments and any partial writes discarded after failure.
 
+### Checking paired reads on the direct BAM path (PERF-18)
+
+Compare the same input and filters with a nested SNP panel and with a panel extending beyond the DNP windows. In the first case, a complete zero count for DNP can establish safety for SNP. A positive DNP count cannot establish whether the offending read falls in the smaller panel. The engine must check SNP independently in that case. Change the mapping-quality threshold or flag policy to exercise the independent path even for identical windows. Repeat in a fresh experiment and verify a new index and check.
+
+When `overlap_covered_by_dnp` is true in the SNP step, the version comparison requires a matching DNP record for the same private index, with all parts present, successful and zero. Expect zero SNP `overlap_check_processes` in this case. For a partitioned check, compare elapsed time across the union of the worker intervals. Do not sum their individual durations or subtract the saved check again from total run time.
+
+The private index is still built from the original alignment in each experiment. In samtools 1.25, the index command uses `sam_index_build3`, which provides no per-record callback for a panel check. The `view --write-index` option builds an index for a newly written output. Combining these operations would require another alignment file or a separate indexing implementation with its own BAI and CSI validation. The engine keeps the standard index builder and limits the additional checks to the target regions.
+
 ### Container checks for caller comparisons
 
 The scientific CI job runs `scripts/verify_performance.py` against the built image. It uses three separate containers with the bundled synthetic timing BAM. The ordinary and experimental plans request two CPUs and 6,144 MiB each. The third requests overlap with two CPUs and 3,072 MiB. The checks use the effective grants. When the lower grant cannot fit both callers, admission should skip optional SNP coverage probes and index creation. The analysis can still build its required index later.

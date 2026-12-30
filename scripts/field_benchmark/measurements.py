@@ -273,6 +273,10 @@ def _caller_overlap(intervals):
     return _overlap([span for group in intervals.values() for span in _union(group)])[1]
 
 
+def is_overlap_proof(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+
+
 def _acquisition_costs(acq):
     """Export aggregate evidence only. Older engines may lack process or size records."""
     access = acq.get("index_access")
@@ -280,6 +284,7 @@ def _acquisition_costs(acq):
     result = {"index_access": access if access in allowed else None,
               "staged_bytes": _num(acq.get("staged_bytes"))}
     processes = acq.get("processes") or []
+    result["overlap_covered_by_dnp"] = is_overlap_proof(acq.get("overlap_proof"))
     for key, stages in (
         ("target_selection", ("scan-targets",)),
         ("overlap_check", ("overlap-check",)),

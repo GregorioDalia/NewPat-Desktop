@@ -271,7 +271,8 @@ def _acquire_pileup(command, staged_output, cancellation, document, metadata):
                     staging = Path(directory)
                     if direct:
                         source = bam
-                        check_options = dict(index=paths[0], bed=bed, scratch=staging)
+                        check_options = dict(index=paths[0], bed=bed, scratch=staging, metadata=metadata,
+                                             snp=True, monitor=lambda live: _check_pool_rss(live, plan["pool_rss_limit_mib"]))
                     else:
                         source = _select_target_bam(bam, bed, index, staging, command,
                                                     cancellation, document, metadata)

@@ -14,7 +14,7 @@ from uuid import uuid4
 import caller_comparison as callers
 import field_benchmark as bench
 from field_benchmark import require
-from measurements import read_run_metrics
+from measurements import is_overlap_proof, read_run_metrics
 
 
 STABLE = "9bdfcc6fa65c890a4d2673d312012220412230a2"
@@ -50,11 +50,35 @@ def prepare(app, pointer, session):
     return {"stable": reference, "candidate": candidate}, (verify, check_plan)
 
 
+def _dnp_overlap_proofs(doc):
+    """Every part of a scan must have completed successfully with zero unsafe records."""
+    groups = {}
+    for process in doc.get("processes", []):
+        path, proof = process.get("overlap_index_path"), process.get("overlap_proof")
+        if process.get("stage") == "overlap-check" and isinstance(path, str) and is_overlap_proof(proof):
+            groups.setdefault((path, proof), []).append(process)
+    for key, checks in groups.items():
+        count = len(checks)
+        seen = set()
+        for check in checks:
+            parts = check.get("overlap_parts", 1)
+            task = check.get("task_index", 1 if count == 1 else None)
+            if (type(parts) is not int or parts != count or type(task) is not int or not 1 <= task <= count
+                    or task in seen or check.get("outcome") != "succeeded"
+                    or any(type(check.get(k)) is not int or check[k] != 0
+                           for k in ("returncode", "potential_overlap_records"))):
+                break
+            seen.add(task)
+        else:
+            yield key
+
+
 def private_indexes(root, sample_count):
     """Prove a fresh build for each sample, including indexes prepared by SNP estimation."""
     estimates = root / "parallel/snp/sample-estimates.json"
     probes = bench.read(estimates) if estimates.exists() else {}
     generated = set()
+    proofs = set()
     for step in bench.read(root / "workflow-state.json")["steps"]:
         dnp = step["workflow"] == "dnp-call"
         work = root / "steps" / step["id"] / "work"
@@ -66,6 +90,9 @@ def private_indexes(root, sample_count):
                     "Il pileup per cromosoma deve leggere il BAM originale senza copie indicizzate.")
         samples = doc["samples"] if dnp else [doc]
         require(len(samples) == (sample_count if dnp else 1), "Registrazione degli indici incompleta.")
+        if dnp:
+            paths = {sample["alignment_index"]["path"] for sample in samples}
+            proofs.update((path, proof) for path, proof in _dnp_overlap_proofs(doc) if path in paths)
         for sample in samples:
             index = sample["alignment_index"]
             # The BAM stem used internally by DNP can differ from the SNP sample alias.
@@ -78,6 +105,13 @@ def private_indexes(root, sample_count):
                 generated.add(key)
             require(index["action"] == "generated" or (index["action"] == "reused" and key in generated),
                     "Indice non generato da questo esperimento.")
+            if not dnp and "overlap_proof" in doc:
+                proof = doc["overlap_proof"]
+                require(index["action"] == "reused" and probe != "generated"
+                        and is_overlap_proof(proof) and (key, proof) in proofs
+                        and isinstance(doc.get("processes"), list)
+                        and not any(p.get("stage") == "overlap-check" for p in doc["processes"]),
+                        "Controllo SNP non giustificato dalla verifica DNP dello stesso esperimento.")
             generated.add(key)
     require(len(generated) == sample_count, "Indici privati mancanti.")
 

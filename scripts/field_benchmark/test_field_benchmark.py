@@ -217,13 +217,31 @@ class FieldRunnerTests(unittest.TestCase):
         self.assertEqual(costs["staged_bytes"], 0)
         self.assertEqual(costs["index_access"], "private-alignment-index")
         self.assertNotIn("private-name", str(costs))
-        self.assertTrue(all(v is None for v in _acquisition_costs({}).values()))
+        missing = _acquisition_costs({})
+        self.assertIs(missing.pop("overlap_covered_by_dnp"), False)
+        self.assertTrue(all(v is None for v in missing.values()))
         partial = _acquisition_costs(dict(index_access="private-name", staged_bytes=800, processes=[
             process("scan-targets", 1, 5), process("scan-targets", 6, None)]))
         self.assertIsNone(partial["index_access"])
         self.assertEqual(partial["target_selection_processes"], 2)
         self.assertIsNone(partial["target_selection_seconds"])
         self.assertEqual(partial["staged_bytes"], 800)
+
+    def test_overlap_costs_separate_parallel_checks_from_coverage_without_exporting_proofs(self):
+        proof = "bc" * 32
+        path = "/private/sample.bai"
+        checks = [dict(stage="overlap-check", overlap_proof=proof, overlap_index_path=path,
+                       started_at_unix=start, finished_at_unix=end) for start, end in [(1, 4), (2, 6)]]
+        dnp = _acquisition_costs({"processes": checks})
+        self.assertEqual(dnp["overlap_check_processes"], 2)
+        self.assertEqual(dnp["overlap_check_seconds"], 5)
+        self.assertIs(dnp["overlap_covered_by_dnp"], False)
+        snp = _acquisition_costs({"overlap_proof": proof, "processes": [{"stage": "mpileup-chromosome"}]})
+        self.assertIs(snp["overlap_covered_by_dnp"], True)
+        self.assertEqual(snp["overlap_check_processes"], 0)
+        self.assertIsNone(snp["overlap_check_seconds"])
+        self.assertNotIn(proof, str([dnp, snp]))
+        self.assertNotIn(path, str([dnp, snp]))
 
     def test_full_plan_isolated_inputs_dual_throughput_and_exact_tables(self):
         with tempfile.TemporaryDirectory() as tmp:

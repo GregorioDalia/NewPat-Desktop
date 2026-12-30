@@ -293,6 +293,55 @@ class NativeDnpIndexes(unittest.TestCase):
                         self.assertEqual(sample["depth_evidence"]["upper_bound"], 20)
         self.assertEqual(before, self.input_snapshot())
 
+    def test_partitioned_dnp_check_covers_only_matching_snp_windows_in_one_run(self):
+        from newpat_scientific.snp import _acquire_pileup
+
+        expected = self.sequential_oracle("-d", "0")
+        sub = self.root / "subset.bed"
+        sub.write_text("chr1\t39\t42\nchr2\t39\t42\n")
+        bam = self.bams[0]
+        self.set_indexes(("stale-newer", "corrupt"))
+        before = self.input_snapshot()
+
+        def run_snp(label, index, panel, extra=()):
+            folder = self.root / label
+            folder.mkdir()
+            output = folder / "result"
+            options = ["-f", str(self.reference), "-l", str(panel), "--output-QNAME", "-d", "0", *extra, str(bam)]
+            plan = {"workers": 2, "reason": "planning", "observed_max_processes": 0, "pool_rss_limit_mib": 512}
+            doc = {"alignment_index": index, "processes": [], "parallel": plan, "contigs": self.contigs}
+            _acquire_pileup(["samtools", "mpileup", *options], output, dnp_pileup.Cancellation(),
+                            doc, folder / "evidence.json")
+            self.assertEqual(output.read_bytes(), samtools("mpileup", *options))
+            self.assertEqual(doc["staged_bytes"], 0)
+            self.assertEqual(doc["index_access"], "private-alignment-index")
+            return doc
+
+        def scans(doc):
+            return [p for p in doc["processes"] if p["stage"] == "overlap-check"]
+
+        with patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0), shared_input_indexes(self.root):
+            actual, result = self.acquire("paired", {"mode": "auto", "workers": 2}, {})
+            self.assertEqual(actual, expected)
+            self.assertEqual(len(scans(result)), 4)
+            self.assertEqual(result["staged_bytes"], 0)
+            index = result["samples"][0]["alignment_index"]
+            proofs = {p["overlap_proof"] for p in scans(result) if p["overlap_index_path"] == index["path"]}
+            self.assertEqual(len(proofs), 1)
+            covered = run_snp("covered", index, sub)
+            self.assertIn(covered["overlap_proof"], proofs)
+            self.assertEqual(scans(covered), [])
+            for label, flags in (("mapq", ["-q", "1"]), ("include", ["-A"]), ("flags", ["--ff", "3844"])):
+                doc = run_snp(label, index, sub, flags)
+                self.assertNotIn("overlap_proof", doc)
+                self.assertEqual(len(scans(doc)), 2)
+            sub.write_text("chr1\t39\t42\nchr2\t39\t44\n")
+            outside = run_snp("outside", index, sub)
+            self.assertNotIn("overlap_proof", outside)
+            self.assertEqual(len(scans(outside)), 2)
+        self.assertFalse(Path(index["path"]).parent.exists())
+        self.assertEqual(before, self.input_snapshot())
+
     def test_target_projection_preserves_gapped_reads_overlap_handling_and_depth_caps(self):
         # The input contains a pair overlapping both loci, a deletion at a
         # target, and a spliced read skipping a target. BED filtering may drop
@@ -359,7 +408,7 @@ class NativeDnpIndexes(unittest.TestCase):
             with self.subTest(profile=label):
                 actual, result = self.acquire(label, {"mode": "auto", "workers": 2}, settings)
                 self.assertEqual(actual, self.sequential_oracle(*flags))
-                with shared_input_indexes(self.root):
+                with shared_input_indexes(self.root), patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0):
                     direct, report = self.acquire(label + "-direct", {"mode": "auto", "workers": 2}, settings)
                 self.assertEqual(direct, actual)
                 self.assertEqual(report["parallel"]["reason"], result["parallel"]["reason"])

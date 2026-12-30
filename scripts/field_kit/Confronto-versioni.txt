@@ -39,6 +39,13 @@ dalle quattro coppie, due per ciascun ordine. La cache del sistema operativo
 resta attiva. Ogni avvio usa una cartella nuova. La 1.0 genera i propri
 indici e può condividerli tra i moduli del medesimo piano.
 
+Nel passo SNP, overlap_covered_by_dnp vale true se il controllo DNP ha
+già escluso rischi su tutte le regioni SNP con gli stessi filtri e lo
+stesso indice privato. In questo caso overlap_check_processes vale zero
+per SNP. Il kit verifica che tutti i gruppi DNP abbiano concluso il
+controllo con conteggio zero. I tempi delle verifiche sono già inclusi
+nella durata dell'esperimento.
+
 Il file report.json è nella nuova cartella NewPat-versioni sotto
 %LOCALAPPDATA%\NewPat-Desktop\collaudi oppure nella cartella --output.
 I tempi comprendono l'avvio del comando fino alla sua uscita. Le durate

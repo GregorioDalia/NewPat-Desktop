@@ -126,7 +126,7 @@ def check_bundled_run(run_dir: Path, layout: ProjectLayout, *, workflow: str = "
         "__init__", "errors", "panels", "files", "contamination", "snp", "snp_summary", "snp_parallel", "dnp", "cpi",
         "catalog", "plan", "executor", "outputs", "presentation", "performance", "cpi_staging", "reference_index",
         "cpi_frequencies", "cpin_precision", "dnp_frequency_usage",
-        "scratch", "dnp_pileup", "progress", "parallel", "cpin", "fetal_sex", "settings",
+        "scratch", "overlap", "dnp_pileup", "progress", "parallel", "cpin", "fetal_sex", "settings",
     )), "lib/newpat_scientific/presentation.R", "lib/newpat_scientific/progress.R",
         "lib/newpat_scientific/dnp_blocks.R", "lib/newpat_scientific/parallel.R", "lib/newpat_scientific/plots.R",
         "lib/newpat_scientific/settings.R", "lib/newpat_scientific/settings_data.json",
