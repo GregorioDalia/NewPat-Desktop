@@ -52,7 +52,7 @@ def input_files(samples, reference, dnp, snp):
 
 
 def time_job(install, session, name, experimental, samples, reference, dnp, snp, *,
-             limits=(), ordinary_cli=False, diagnostics=False):
+             limits=(), ordinary_cli=False, diagnostics=False, deadline=None):
     # Extended diagnostics suppress concurrent callers. Never enable them on a timed pair.
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NEWPAT_", "NIPAT_", "PYTHON"))}
     cli = list(install.cli)
@@ -78,13 +78,14 @@ def time_job(install, session, name, experimental, samples, reference, dnp, snp,
     for alias, path in samples.items():
         command.extend(["--sample", alias, str(path)])
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    bench.bounded_wait(deadline, 0)
     with (session / (name + ".log")).open("xb") as log:
         started = time.perf_counter()
         proc = subprocess.Popen(command, cwd=session, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **group)
         try:
             while True:
                 try:
-                    return proc.wait(timeout=30), time.perf_counter() - started
+                    return proc.wait(timeout=bench.bounded_wait(deadline, 30)), time.perf_counter() - started
                 except subprocess.TimeoutExpired:
                     print(f"  {name} · {time.perf_counter() - started:.0f} s", flush=True)
         except BaseException:

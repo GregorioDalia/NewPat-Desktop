@@ -35,6 +35,19 @@ def require(condition, message):
         raise ValueError(message)
 
 
+class TimeBudgetExpired(TimeoutError):
+    """The short suite has reached its shared, monotonic compute limit."""
+
+
+def bounded_wait(deadline, seconds):
+    if deadline is None:
+        return seconds
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeBudgetExpired("Tempo di calcolo esaurito. Conservo le misure parziali.")
+    return min(seconds, remaining)
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -263,7 +276,7 @@ def cancel_wave(install, session, handles):
             proc.wait()
 
 
-def execute_wave(install, session, jobs):
+def execute_wave(install, session, jobs, *, deadline=None):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NEWPAT_", "NIPAT_", "PYTHON"))}
     handles, starts, done = {}, {}, {}
     groups = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
@@ -271,6 +284,7 @@ def execute_wave(install, session, jobs):
     heartbeat = start + 30
     try:
         for name, cmd in jobs:
+            bounded_wait(deadline, 0)
             with (session / (name + ".log")).open("xb") as log:
                 starts[name] = time.perf_counter()
                 handles[name] = subprocess.Popen(cmd, cwd=session, env=env, stdin=subprocess.DEVNULL,
@@ -284,7 +298,7 @@ def execute_wave(install, session, jobs):
                 print(f"  {now-start:.0f} s · attivi: {', '.join(k for k in handles if k not in done)}", flush=True)
                 heartbeat = now + 30
             if len(done) != len(handles):
-                time.sleep(0.2)
+                time.sleep(bounded_wait(deadline, 0.2))
     except BaseException:
         cancel_wave(install, session, handles)
         raise

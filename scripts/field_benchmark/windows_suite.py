@@ -5,6 +5,7 @@ from datetime import datetime
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import time
 import traceback
@@ -42,6 +43,9 @@ CASES = (
 )
 PRIMARY = "ID16_11.bam"
 REFERENCE = "Homo_sapiens.GRCh37.dna.primary_assembly.fa"
+FOCUSED = "joint-60"
+# Leave time to request a scoped stop, check the last input hashes and finish the ZIP.
+COMPUTE_SECONDS = 58 * 60 + 30
 
 
 def _panel(directory, catalog, marker, cutoff):
@@ -56,7 +60,8 @@ def _panel(directory, catalog, marker, cutoff):
 def prepare(options, app):
     stable, _ = versions.baseline_app(options.baseline)
     require(not stable.samefile(app), "Servono installazioni separate.")
-    cases = [case for case in CASES if options.suite in ("full", case.name)]
+    selected = "joint" if options.suite == FOCUSED else options.suite
+    cases = [case for case in CASES if selected in ("full", case.name)]
     require(cases, "Scenario sconosciuto.")
     directory = app / "src/newpat/desktop/panel_data"
     catalog = bench.read(directory / "catalog.json")
@@ -66,6 +71,8 @@ def prepare(options, app):
         others = [p for p in options.data_dir.iterdir() if p.is_file() and p.suffix.lower() == ".bam"
                   and p.name.casefold() != PRIMARY.casefold()]
         require(len(others) == 1, f"Accanto a {PRIMARY} serve esattamente un secondo BAM.")
+        if options.suite == FOCUSED:
+            require(others[0].name.casefold() == "id22_11.bam", "Il secondo BAM atteso è ID22_11.bam.")
         inputs.extend(others)
         callers.sample_paths(inputs)
     plan = {}
@@ -132,20 +139,55 @@ def _description(name, request):
             "status": "NON_ESEGUITO"}
 
 
+def _regional_evidence(trials):
+    """Keep a valid fallback distinct from exercising the new regional path."""
+    schedule = list(callers.schedule(2, "stable", other="candidate"))
+    require([(r["stage"], r["pair"], r["arm"]) for r in trials] == schedule,
+            "La sequenza delle due coppie non è completa e bilanciata.")
+    for row in trials:
+        initial = row["stage"] != "paired"
+        expected = ["dnp-call"] if initial else ["dnp-call", "snp-call", "snp-call"]
+        require(row.get("status") == "PASS" and row.get("performance_diagnostics") is initial
+                and row.get("caller") == ("dnp" if initial else "both")
+                and [s["kind"] for s in row["steps"]] == expected,
+                "Piano effettivo diverso dal protocollo breve.")
+    measured = [row for row in trials if row["stage"] == "paired" and row["arm"] == "candidate"]
+    steps = [row["steps"][0] for row in measured]
+    direct = sum(step.get("strategy") == "indexed-chromosomes"
+                 and step.get("index_access") == "private-alignment-index"
+                 and step.get("staged_bytes") == 0 and step.get("target_selection_processes") == 0
+                 and step.get("alignment_index_actions") == {"generated": 2}
+                 for step in steps)
+    selections = [row["steps"][0] for row in trials if row["arm"] == "candidate"]
+    errors = [0 if s.get("target_selection_processes") == 0 else s.get("selection_sigxfsz") for s in selections]
+    return {"timed_candidate_runs": len(measured), "direct_regional_runs": direct,
+            "both_direct": direct == len(measured),
+            "selection_sigxfsz_including_diagnostics": sum(errors) if None not in errors else None}
+
+
 def run(options, app, output):
+    started = time.monotonic()
+    focused = options.suite == FOCUSED
+    deadline = started + COMPUTE_SECONDS if focused else None
     plan = prepare(options, app)
     initial = _stamps(plan)
     session = output / ("NP-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:6])
     session.mkdir(parents=True)
     launches = sum(2 + 2 * r.rounds for r in plan.values())
-    smoke = options.suite == "full"
+    smoke = options.suite == "full" or focused
     summary = {"schema_version": 1, "profile": "windows-field-suite", "status": "IN_CORSO",
                "planned_comparison_runs": launches, "completed_scenarios": 0,
                "smoke": {"status": "NON_ESEGUITO" if smoke else "NON_PREVISTO"},
                "scenarios": {k: _description(k, v) for k, v in plan.items()}}
+    if focused:
+        summary.update(protocol=FOCUSED, compute_budget_seconds=COMPUTE_SECONDS,
+                       warmup_scope="joint-dnp-only",
+                       planned_timed_order=["stable", "candidate", "candidate", "stable"])
+        print("Due BAM interi · diagnostica DNP · due coppie DNP + SNP a ordine invertito.\n"
+              "Limite di calcolo 58 min 30 s. La verifica finale e la chiusura possono richiedere altro tempo.",
+              flush=True)
     reports = {}
-    print(f"{len(plan)} scenari · {launches} avvii di confronto · {session}", flush=True)
-    started = time.monotonic()
+    print(f"Scenari previsti {len(plan)} · {launches} avvii di confronto · {session}", flush=True)
 
     def checkpoint(partial=None):
         summary["elapsed_seconds"] = round(time.monotonic() - started, 2)
@@ -155,10 +197,24 @@ def run(options, app, output):
     def on_trial(partial):
         current["completed_runs"] = len(partial["trials"])
         checkpoint(partial)
-        print(f"  {name} · {current['completed_runs']}/{2 + 2 * request.rounds} avvii completati", flush=True)
+        remaining = "" if deadline is None else f" · restano {max(0, deadline - time.monotonic()) / 60:.1f} min"
+        print(f"  {name} · {current['completed_runs']}/{2 + 2 * request.rounds} avvii completati{remaining}", flush=True)
+
+    def check_family():
+        nonlocal current
+        current = summary["smoke"]
+        current["status"] = "IN_CORSO"
+        checkpoint()
+        print("\nControllo della 1.0 su famiglia sintetica", flush=True)
+        kwargs = {"deadline": deadline} if focused else {}
+        result = suite_smoke.run(app, session / "smoke", **kwargs)
+        require(result["status"] == "PASS", "Controllo sintetico fallito.")
+        current.update(result)
 
     current = None
     try:
+        if focused:
+            check_family()
         for i, (name, request) in enumerate(plan.items(), 1):
             current = summary["scenarios"][name]
             current["status"] = "IN_CORSO"
@@ -167,7 +223,8 @@ def run(options, app, output):
                   f"{current['output_free_mib']} MiB liberi sul disco dei risultati", flush=True)
             checkpoint()
             require(_stamps(plan) == initial, "Input cambiati tra due scenari.")
-            report = versions.run_session(request, app, session / name, on_trial=on_trial)
+            extra = {"deadline": deadline, "dnp_warmups": True} if focused else {}
+            report = versions.run_session(request, app, session / name, on_trial=on_trial, **extra)
             if report["status"] != "PASS":
                 reports[name] = report
                 current["status"] = summary["status"] = report["status"]
@@ -175,6 +232,13 @@ def run(options, app, output):
             try:
                 require(_stamps(plan) == initial, "Input cambiati durante la sessione.")
                 _validate(name, report, reports)
+                if focused:
+                    evidence = _regional_evidence(report["trials"])
+                    current["regional_evidence"] = evidence
+                    print(f"Acquisizione regionale diretta in {evidence['direct_regional_runs']}/2 "
+                          "prove cronometrate della 1.0.", flush=True)
+                    if not evidence["both_direct"]:
+                        print("Attenzione. Il percorso PERF-19 non è confermato in entrambe le prove.", flush=True)
                 current["analysis"] = analyze(report["trials"])
             except Exception:
                 reports[name] = {**report, "status": "FAIL", "comparison": None}
@@ -183,15 +247,12 @@ def run(options, app, output):
             current["status"] = "PASS"
             summary["completed_scenarios"] += 1
         else:
-            if smoke:
-                current = summary["smoke"]
-                current["status"] = "IN_CORSO"
-                checkpoint()
-                print("\nControllo della 1.0 su famiglia sintetica", flush=True)
-                result = suite_smoke.run(app, session / "smoke")
-                require(result["status"] == "PASS", "Controllo sintetico fallito.")
-                current.update(result)
+            if smoke and not focused:
+                check_family()
             summary["status"] = "PASS"
+    except bench.TimeBudgetExpired as exc:
+        summary["status"] = "TEMPO_ESAURITO"
+        print(str(exc), flush=True)
     except KeyboardInterrupt:
         summary["status"] = "INTERROTTO"
     except Exception as exc:
@@ -204,6 +265,11 @@ def run(options, app, output):
         archive = checkpoint()
         print(f"\n{summary['status']} · {summary['completed_scenarios']}/{len(plan)} scenari validi"
               f"\nZIP da condividere: {archive}", flush=True)
+    if focused and getattr(options, "show_archive", False):
+        try:
+            subprocess.Popen([str(Path(os.environ["SystemRoot"]) / "explorer.exe"), "/select,", str(archive)])
+        except (KeyError, OSError):
+            print("Apri la cartella indicata sopra per recuperare lo ZIP.", flush=True)
     return 0 if summary["status"] == "PASS" else 1
 
 
@@ -213,11 +279,12 @@ def main(argv):
     downloads = Path.home() / "Downloads"
     parser = argparse.ArgumentParser(description="Benchmark Windows con pannelli integrati GRCh37.")
     parser.add_argument("--app", type=Path, required=True)
-    parser.add_argument("--suite", choices=["full", *(case.name for case in CASES)], required=True)
+    parser.add_argument("--suite", choices=["full", FOCUSED, *(case.name for case in CASES)], required=True)
     parser.add_argument("--baseline", type=Path, default=downloads / "NewPat-0.9.100-Windows-complete/NewPat/current.json")
     parser.add_argument("--data-dir", type=Path, default=downloads / "FileSapienzaTest")
     parser.add_argument("--output", type=Path)
     options = parser.parse_args(argv)
+    options.show_archive = options.suite == FOCUSED
     require(sys.platform == "win32", "La suite richiede le due installazioni Windows.")
     app = options.app.expanduser().resolve(strict=True)
     read_identity(app)

@@ -9,7 +9,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 _SCENARIOS = {"primary-both", "secondary-both", "joint", "primary-dnp", "secondary-dnp",
               "primary-snp", "secondary-snp", "primary-limited", "primary-wider"}
-_STATUS = {"IN_CORSO", "PASS", "FAIL", "INTERROTTO", "CONFRONTO_INCOMPLETO", "BUDGET_DIFFERENTI"}
+_STATUS = {"IN_CORSO", "PASS", "FAIL", "INTERROTTO", "CONFRONTO_INCOMPLETO", "BUDGET_DIFFERENTI", "TEMPO_ESAURITO"}
 _BUILD = {"version": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"), "commit": re.compile("[0-9a-f]{40}"),
           "image": re.compile("sha256:[0-9a-f]{64}")}
 
@@ -67,6 +67,7 @@ _USAGE = {
 }
 _TRIAL = {
     **_numbers("pair wall_seconds caller_active_seconds outside_callers_seconds"), "performance_diagnostics": bool,
+    "caller": {"dnp", "both"},
     "stage": {"first-access", "warmup", "paired"}, "arm": {"candidate", "stable"}, "status": _STATUS,
     "budget": _numbers("worker_ceiling cpu_limit memory_capacity_mib memory_budget_mib memory_reserve_fraction"),
     "vm": _numbers("cpus memory_mib"),
@@ -74,6 +75,7 @@ _TRIAL = {
     "isolated": bool, "steps": [_STEP], "snp_estimates": [_ESTIMATE], "usage": _USAGE,
 }
 _REPORT = {
+    "warmup_scope": {"joint-dnp-only"},
     **_numbers("schema_version rounds requested_cpus requested_memory_mib preparation_seconds"),
     "profile": {"windows-version-pairs"}, "status": _STATUS, "inputs_unchanged": bool,
     "builds": {"stable": _BUILD, "candidate": _BUILD},
@@ -123,6 +125,22 @@ def _readme(summary, reports):
     status = _project(summary.get("status"), _STATUS)
     lines = ["NewPat | Confronto delle versioni installate", "",
              "Stato della suite  " + (status or "non disponibile")]
+    if summary.get("protocol") == "joint-60":
+        lines += ["Profilo mirato su due BAM. Il piano esteso comprende anche altri otto scenari.",
+                  "Diagnostica iniziale solo DNP. Le due coppie DNP + SNP invertono l’ordine.",
+                  "Le prove SNP non hanno un riscaldamento dedicato.",
+                  "PASS riguarda la correttezza e la comparabilità, senza soglia di velocità."]
+        if status != "PASS":
+            lines.append("Sessione incompleta. Non ricavare una stima dalle sole prove finite.")
+        evidence = summary.get("scenarios", {}).get("joint", {}).get("regional_evidence", {})
+        count = evidence.get("direct_regional_runs")
+        if type(count) is int and 0 <= count <= 2:
+            lines.append(f"Percorso regionale diretto della candidata in {count}/2 prove cronometrate.")
+            if count != 2:
+                lines.append("La verifica del percorso PERF-19 è incompleta. Controllare i ripieghi.")
+            errors = evidence.get("selection_sigxfsz_including_diagnostics")
+            lines.append("Uscite -25 della 1.0 in fase di selezione DNP, diagnostica inclusa    "
+                         + (str(errors) if type(errors) is int else "dato incompleto"))
     smoke = summary.get("smoke")
     if isinstance(smoke, dict) and "status" in smoke:
         status = _project(smoke["status"], _STATUS | {"NON_PREVISTO", "NON_ESEGUITO"})
@@ -142,6 +160,12 @@ def _readme(summary, reports):
         if delta is not None:
             line += f"  {delta:+.2f} s".replace(".", ",")
         lines.append(line)
+        if summary.get("protocol") == "joint-60" and report.get("status") == "PASS":
+            for pair in (report.get("comparison") or {}).get("pairs", []):
+                keys = ("pair", "stable_seconds", "candidate_seconds", "delta_seconds", "delta_percent")
+                if isinstance(pair, dict) and all(pair.get(k) is not None for k in keys):
+                    lines.append(("  Coppia {pair}    0.9.100 {stable_seconds:.2f} s    1.0 {candidate_seconds:.2f} s"
+                                  "    differenza {delta_seconds:+.2f} s ({delta_percent:+.2f}%)").format(**pair))
     if not reports:
         lines.append("Nessuna misura ancora disponibile.")
     return "\r\n".join(lines) + "\r\n"

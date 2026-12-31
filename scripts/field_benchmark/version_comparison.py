@@ -224,7 +224,20 @@ def summarize(trials, rounds, cpus, memory):
                     "candidate_faster": sum(c["delta_seconds"] < 0 for c in changes)}
 
 
-def run_session(options, app, session, *, on_trial=None):
+def _check_signatures(report, signature, *, dnp_only_warmup):
+    # Diagnostics can omit SNP. Match all DNP artifacts (including the joint
+    # genotype table) and settings again on every ordinary two-caller launch.
+    key = "diagnostic_signatures" if dnp_only_warmup else "signatures"
+    require(signature == report.setdefault(key, signature),
+            "Le tabelle, i genotipi o i parametri non coincidono.")
+    if not dnp_only_warmup and "diagnostic_signatures" in report:
+        for group in ("tables", "settings"):
+            diagnostic = report["diagnostic_signatures"][group]
+            require(diagnostic and diagnostic.items() <= signature[group].items(),
+                    "Risultati o parametri DNP diversi tra diagnostica e piano DNP + SNP.")
+
+
+def run_session(options, app, session, *, on_trial=None, deadline=None, dnp_warmups=False):
     require(options.rounds >= 2 and options.rounds % 2 == 0, "Scegli un numero pari di coppie, almeno due.")
     limits = []
     for flag, value in (("--cpus", options.cpus), ("--memory-mb", options.memory_mb)):
@@ -234,6 +247,9 @@ def run_session(options, app, session, *, on_trial=None):
     samples = callers.sample_paths(options.bam)
     reference = options.reference.expanduser().resolve(strict=True)
     dnp, snp = callers.resolve_panels(options)
+    if dnp_warmups:
+        require(dnp and snp and len(samples) == 2 and getattr(options, "diagnostic_warmups", False),
+                "La diagnostica DNP ridotta richiede due BAM e il piano DNP + SNP.")
 
     def files():
         return callers.input_files(samples, reference, dnp, snp)
@@ -244,46 +260,68 @@ def run_session(options, app, session, *, on_trial=None):
               "started_utc": datetime.now(timezone.utc).isoformat(), "trials": [], "rounds": options.rounds,
               "requested_cpus": options.cpus, "requested_memory_mib": options.memory_mb,
               "timing_scope": "Installed CLI through exit. First access and warmup excluded. OS cache uncontrolled."}
+    if dnp_warmups:
+        report["warmup_scope"] = "joint-dnp-only"
     bench.save(session, report)
     try:
+        bench.bounded_wait(deadline, 0)
         started = time.perf_counter()
         installs, helpers = prepare(app, options.baseline, session)
         report["preparation_seconds"] = time.perf_counter() - started
         report["builds"] = {key: {"version": v.version, "commit": v.commit, "image": v.image}
                             for key, v in installs.items()}
         initial = callers.input_stamps(files())
+        if dnp_warmups:
+            report["inputs"] = bench.snapshot(files())
         for stage, pair, arm in callers.schedule(options.rounds, "stable", other="candidate"):
+            bench.bounded_wait(deadline, 0)
             install = installs[arm]
             name = f"{stage}-{pair}-{arm}"
             diagnostics = stage in ("first-access", "warmup") and getattr(options, "diagnostic_warmups", False)
+            trial_snp = None if dnp_warmups and diagnostics else snp
             row = {"stage": stage, "pair": pair, "arm": arm, "status": "IN_CORSO",
                    "performance_diagnostics": diagnostics}
+            if dnp_warmups:
+                row["caller"] = "dnp" if diagnostics else "both"
             report["trials"].append(row)
             bench.save(session, report)
             require(callers.input_stamps(files()) == initial, "Input cambiati tra due prove.")
             bench.verify_installation(install)
-            print(f"{stage} {pair} · {install.version}", flush=True)
+            label = f"{stage} {pair} · {install.version}"
+            if dnp_warmups:
+                label += " · DNP con diagnostica" if diagnostics else " · DNP + SNP cronometrati"
+            print(label, flush=True)
             folder = session / arm
-            code, seconds = callers.time_job(install, folder, name, False, samples, reference, dnp, snp,
-                                             limits=limits, ordinary_cli=True, diagnostics=diagnostics)
+            code, seconds = callers.time_job(install, folder, name, False, samples, reference, dnp, trial_snp,
+                                             limits=limits, ordinary_cli=True, diagnostics=diagnostics, deadline=deadline)
             require(_positive_number(seconds), f"Durata non valida per {name}.")
             row["wall_seconds"] = seconds
             require(code == 0, f"Analisi {name} fallita. Consulta il log locale.")
             job = folder / "runs" / name
-            signature = callers.signatures(job, install, helpers, samples, reference, dnp, snp,
+            signature = callers.signatures(job, install, helpers, samples, reference, dnp, trial_snp,
                                            diagnostics=diagnostics)
-            require(signature == report.setdefault("signatures", signature),
-                    "Le tabelle, i genotipi o i parametri non coincidono.")
+            _check_signatures(report, signature, dnp_only_warmup=dnp_warmups and diagnostics)
             row.update(observe(job, arm == "candidate", samples))
             active = row.get("caller_active_seconds")
             row["outside_callers_seconds"] = round(seconds - active, 6) if active is not None and active <= seconds else None
             require(callers.input_stamps(files()) == initial, "Input cambiati durante la prova.")
-            if stage == "first-access":
+            if stage == "first-access" and not dnp_warmups:
                 report["inputs"] = bench.snapshot(files())
             row["status"] = "PASS"
             bench.save(session, report)
             if on_trial:
                 on_trial(report)
+            if dnp_warmups:
+                # Do not spend the remaining window collecting an invalid comparison.
+                if not row["isolated"]:
+                    report["status"] = "CONFRONTO_INCOMPLETO"
+                    break
+                first = report["trials"][0]
+                if row["budget"] != first["budget"] or row["vm"] != first["vm"]:
+                    report["status"] = "BUDGET_DIFFERENTI"
+                    break
+        if report["status"] != "IN_CORSO":
+            return report
         require(bench.snapshot(files()) == report["inputs"] and callers.input_stamps(files()) == initial,
                 "Impronte finali degli input diverse.")
         for install in installs.values():
@@ -292,6 +330,9 @@ def run_session(options, app, session, *, on_trial=None):
         report["inputs_unchanged"] = True
         report["status"], report["comparison"] = summarize(report["trials"], options.rounds,
                                                            options.cpus, options.memory_mb)
+    except bench.TimeBudgetExpired as exc:
+        report["status"] = "TEMPO_ESAURITO"
+        print(str(exc), flush=True)
     except KeyboardInterrupt:
         report["status"] = "INTERROTTO"
     except Exception as exc:

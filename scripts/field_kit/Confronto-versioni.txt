@@ -1,5 +1,32 @@
 NewPat per Windows 11 | Confrontare 0.9.100 e 1.0
 
+Verifica mirata in circa un'ora
+
+Per verificare PERF-19 apri Benchmark-Sapienza-60.cmd. Il profilo
+--suite joint-60 usa i due BAM completi ID16_11 e ID22_11. Il kit esegue
+il controllo sintetico della 1.0, due avvii diagnostici con il solo DNP
+su entrambi i BAM e due coppie DNP + SNP a ordine invertito. Il primo
+confronto inizia con la 0.9.100 e il secondo con la candidata.
+
+Le sei esecuzioni devono produrre le stesse tabelle, gli stessi genotipi
+e gli stessi parametri DNP. I quattro avvii completi confrontano anche gli
+SNP, incluso il riepilogo congiunto. Solo questi quattro avvii contribuiscono
+agli scarti di durata. La diagnostica isolata DNP e il primo utilizzo di SNP
+nelle coppie rendono il protocollo diverso dal riscaldamento completo.
+Il profilo esteso continua a coprire altri otto scenari.
+
+Il tempo di calcolo è limitato a 58 minuti e 30 secondi dall'avvio della
+suite. Alla scadenza il kit richiede l'arresto della sola prova attiva e
+salva lo ZIP parziale con stato TEMPO_ESAURITO, senza confronto finale.
+Controlli sui file, chiusura del motore e scrittura dello ZIP possono
+richiedere tempo ulteriore. Un arresto non rappresenta una misura di durata.
+
+In summary.json, scenarios.joint.regional_evidence riporta quante prove
+cronometrate della candidata hanno seguito il percorso regionale diretto.
+Il conteggio delle uscite -25 include anche la diagnostica della candidata.
+Un ripiego sicuro può conservare risultati identici. Verifica sia lo stato
+della suite sia il numero di prove sul percorso da valutare.
+
 Suite automatica Sapienza per Windows 11
 
 Installa la nuova 1.0 in una cartella separata anche se hai già una

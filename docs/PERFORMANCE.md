@@ -311,6 +311,27 @@ Compare deltas within each scenario. The summary includes the median absolute de
 
 Share only `NewPat-Benchmark.zip` from the session. It contains filtered technical measurements and the scenario summary. The kit updates the archive after each completed launch. Full local reports, logs, file identities and result hashes stay on the test PC. A new invocation always starts independent experiments.
 
+### Time-limited two-BAM check
+
+Use `Benchmark-Sapienza-60.cmd` or `--suite joint-60` for the two named GRCh37
+field samples. Run the synthetic family first. Read both full BAMs with DNP
+diagnostics once per installation, then time two ordinary joint DNP + SNP
+pairs, stable first and candidate first. Compare all DNP results and settings
+across both modes and the complete scientific signatures across all timed
+trials. Each invocation has a fresh run directory and builds its own indexes.
+The reduced warmup leaves first use of SNP inside each arm's first timed trial.
+Consider both paired differences separately. Earlier full-suite times inform
+planning only. They are never substituted for current trials.
+
+The shared monotonic compute budget is 3,510 seconds, reserving 90 seconds of
+the hour for stopping a running job and writing the result. Setup, filesystem
+operations and cleanup can delay return. Expiry preserves the filtered ZIP
+without a paired verdict. A timeout is a censored session. Include it when
+reporting the number of attempted sessions. Inspect `regional_evidence`
+separately from correctness and speed. A safe fallback can produce matching
+outputs without exercising the change. Use `--suite full` for the broader
+matrix of single-sample, panel, caller and CPU-limit regressions.
+
 ### Reviewing acquisition changes
 
 The previous chromosome path selected reads into a new BAM and indexed it for each caller. This made a small panel appear cheap when few reads overlapped it. On a targeted sequencing dataset, even a short panel can include most reads. Recompressing those reads twice can cost more than the downstream calculation saves.
