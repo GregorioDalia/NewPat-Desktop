@@ -25,7 +25,7 @@ def write(path, obj):
 
 
 def sample(i):
-    timestamp = f"2026-11-28T12:00:0{i}+00:00"
+    timestamp = f"2026-11-28T12:00:{i:02d}+00:00"
     proc = {"pid": 2, "start_time_ticks": 1, "name": "samtools", "user_cpu_ticks": i, "system_cpu_ticks": 0}
     cgroup = {"cpu": {"usage_usec": 1000000*i}, "memory_events": {"oom_kill": 0},
               "io_devices": [{"device": "8:0", "rbytes": 100*i, "wbytes": 10*i}]}
@@ -137,6 +137,37 @@ class FieldRunnerTests(unittest.TestCase):
         self.assertIsNone(out["oom_kill_delta"])
         self.assertIsNone(out["sampled_block_io_read_bytes"])
         self.assertEqual(out["telemetry_status"], "unavailable")
+
+    def test_caller_intervals_and_nested_diagnostic_phases_remain_separate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "output/workflow"
+            phases = Path(tmp) / "performance/engine/phases.jsonl"
+            phases.parent.mkdir(parents=True)
+            steps = [dict(id=str(n), workflow=kind, started_utc=sample(start)["observed_utc"],
+                          finished_utc=sample(end)["observed_utc"])
+                     for n, (kind, start, end) in enumerate([("dnp-call", 0, 8), ("snp-call", 6, 9),
+                                                           ("snp-call", 12, 14)])]
+            write(root / "workflow-state.json", dict(steps=steps))
+            pileup = root / "steps/0/work/dnp-pileup.json"
+            write(pileup, dict(elapsed_seconds=5))
+            events = [dict(workflow="dnp-call", step="0", phase=phase, event="end", outcome="returned",
+                           duration_seconds=seconds) for phase, seconds in (("preparation", 1), ("output-validation", .2))]
+            phases.write_text("".join(json.dumps(event) + "\n" for event in events))
+            result = read_run_metrics(tmp)
+            self.assertEqual(result["caller_active_seconds"], 11)
+            dnp = result["steps"][0]
+            self.assertEqual(dnp["outside_dnp_acquisition_seconds"], 3)
+            self.assertEqual(dnp["preparation_seconds"], 1)
+            self.assertEqual(dnp["output_validation_seconds"], .2)
+            self.assertIsNone(result["steps"][1]["outside_dnp_acquisition_seconds"])
+            steps[-1].pop("started_utc")
+            write(root / "workflow-state.json", dict(steps=steps))
+            write(pileup, dict(elapsed_seconds=9))
+            phases.write_text(phases.read_text() * 2)
+            partial = read_run_metrics(tmp)
+            self.assertIsNone(partial["caller_active_seconds"])
+            self.assertIsNone(partial["steps"][0]["outside_dnp_acquisition_seconds"])
+            self.assertIsNone(partial["steps"][0]["preparation_seconds"])
 
     def test_partial_samples_are_identified_even_if_summary_declares_success(self):
         for declared, samples, last, reason in (

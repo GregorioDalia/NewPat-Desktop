@@ -126,3 +126,20 @@ def test_incomplete_pairs_and_ambiguous_measurements_are_never_silently_discarde
             analyze(bad)
     assert analyze([a, b])["by_order"]["candidate_first"]["delta_seconds"] == {
         "n": 0, "median": None, "min": None, "max": None, "mad": None}
+
+
+def test_diagnostics_cannot_enter_the_timed_comparison():
+    from version_comparison import summarize
+
+    rows = [_trial(1, "stable", 100, status="PASS"), _trial(1, "candidate", 90, status="PASS")]
+    initial = dict(stage="warmup", arm="candidate", performance_diagnostics=True, wall_seconds=3000,
+                   usage=dict(memory_kernel_peak_mib=999, telemetry_status="partial"))
+    result = analyze([initial, *rows])
+    assert result["diagnostics"]["candidate"]["usage"]["memory_kernel_peak_mib"]["median"] == 999
+    assert result["candidate"]["usage"]["memory_kernel_peak_mib"]["n"] == 0
+    assert result["candidate"]["wall_seconds"]["median"] == 90
+    rows[1]["performance_diagnostics"] = True
+    with pytest.raises(ValueError, match="Diagnostica"):
+        analyze(rows)
+    with pytest.raises(ValueError, match="Diagnostica"):
+        summarize(rows, 1, None, None)

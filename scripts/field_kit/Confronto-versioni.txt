@@ -64,8 +64,23 @@ gli scarti per coppia in secondi e percentuale, estremi, mediana e
 deviazione assoluta mediana (mad). by_order separa i due ordini. steps
 distingue tempi e processi per fase. n conta le misure disponibili.
 Le risorse concesse sono distinte dai consumi osservati. Un dato assente
-rimane sconosciuto. La suite usa il comando ordinario installato, senza
-abilitare la diagnostica estesa durante i confronti. PASS attesta soltanto
+rimane sconosciuto. La suite abilita la diagnostica estesa solo nei due
+avvii iniziali di ogni scenario. analysis.diagnostics separa CPU, memoria
+e I/O per versione. Questi avvii hanno un ordine fisso e servono a capire
+dove si spendono le risorse. Le 20 coppie cronometrate usano il comando
+ordinario con diagnostica disattivata. Il kit verifica la modalità effettiva
+e i risultati di ogni avvio.
+
+Nel caso joint, se la 1.0 procede per cromosoma, il kit controlla che
+ogni campione abbia un pileup distinto e che tutte le attività siano
+terminate correttamente, compresi gli eventuali nuovi tentativi.
+selection_sigxfsz conta le selezioni fermate dal limite del file
+(codice Linux -25). I limiti osservati sono espressi in byte.
+outside_dnp_acquisition_seconds comprende il calcolo R e le altre
+attività DNP esterne all’acquisizione. outside_callers_seconds è il
+tempo del comando esterno agli intervalli dei moduli DNP e SNP.
+
+PASS attesta soltanto
 i controlli eseguiti. Per sapere quale versione è più veloce guarda gli
 scarti e la loro variabilità. La suite non misura la GUI o i PDF.
 

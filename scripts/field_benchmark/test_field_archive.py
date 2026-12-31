@@ -135,3 +135,29 @@ def test_readme_uses_known_suite_and_optional_smoke_statuses_only(tmp_path):
         assert "unknown" not in readme
         assert "Stato della suite  non disponibile" in readme
         assert "Controllo sintetico  non disponibile" in readme
+
+
+def test_linux_selection_failure_and_index_cost_survive_the_filtered_archive(tmp_path):
+    from measurements import _acquisition_costs
+
+    private = r"C:\Users\secret\input.bam"
+    selection = dict(stage="scan-targets", returncode=-25, selection_limit_bytes=64 * 2**20, sample_id=private)
+    builder = dict(stage="alignment-index", extra_threads=4, started_at_unix=2, finished_at_unix=7)
+    acq = dict(selection_fallback=private, regional_fallback=private, index_access="sequential-scan",
+               processes=[builder, dict(builder, started_at_unix=5, finished_at_unix=9),
+                          dict(selection, started_at_unix=10, finished_at_unix=13),
+                          dict(selection, started_at_unix=11, finished_at_unix=14)])
+    step = _acquisition_costs(acq)
+    raw = {"trials": [{"steps": [dict(step, private_error=private, regional_fallback=private)]}]}
+    with ZipFile(write_archive(tmp_path, {}, {"joint": raw})) as archive:
+        assert all(b"secret" not in archive.read(name) for name in archive.namelist())
+        public = json.loads(archive.read("reports/joint.json"))["trials"][0]["steps"][0]
+    assert public["selection_failures"] == public["selection_sigxfsz"] == 2
+    assert public["selection_min_limit_bytes"] == public["selection_max_limit_bytes"] == 64 * 2**20
+    assert public["selection_fallback"] is True and public["regional_fallback"] is None
+    assert public["target_selection_seconds"] == 4 and public["index_build_seconds"] == 7
+    assert public["index_max_extra_threads"] == 4 and public["index_build_processes"] == 2
+    for code in (1, 0, None, "-25", False):
+        item = _acquisition_costs(dict(processes=[dict(selection, returncode=code)]))
+        assert item.get("selection_sigxfsz") == (0 if type(code) is int else None)
+    assert "selection_failures" not in _acquisition_costs({})

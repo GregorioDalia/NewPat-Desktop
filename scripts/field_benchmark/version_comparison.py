@@ -75,6 +75,44 @@ def _dnp_overlap_proofs(doc):
             yield key
 
 
+def _check_regional_outputs(doc):
+    """Check that the last attempt produced every expected sample/contig fragment."""
+    samples = doc["samples"]
+    tasks = doc.get("parallel", {}).get("tasks")
+    message = "Pileup regionali dei campioni incompleti o duplicati."
+    require(type(tasks) is int and tasks >= 2 * len(samples), message)
+    by_sample = {}
+    for number, item in enumerate(samples, 1):
+        key = item.get("sample_id")
+        require(isinstance(key, str) and key and key not in by_sample
+                and item.get("pileup") == f"sample-{number:04d}.pileup"
+                and type(item.get("pileup_bytes")) is int and item["pileup_bytes"] >= 0, message)
+        by_sample[key] = set()
+    final = {}
+    for proc in doc["processes"]:
+        if proc.get("stage") != "mpileup-chromosome":
+            continue
+        task = proc.get("task_index")
+        require(type(task) is int and 1 <= task <= tasks, message)
+        if task in final:
+            first = final[task]
+            require(first.get("retry_reason") and proc.get("attempt") == "serial-retry"
+                    and all(first.get(k) == proc.get(k) for k in ("sample_id", "contig")), message)
+        else:
+            require("attempt" not in proc, message)
+        final[task] = proc
+    require(len(final) == tasks, message)
+    for proc in final.values():
+        key, contig = proc.get("sample_id"), proc.get("contig")
+        require(proc.get("outcome") == "succeeded" and type(proc.get("returncode")) is int
+                and proc["returncode"] == 0 and not proc.get("retry_reason")
+                and isinstance(key, str) and key in by_sample and isinstance(contig, str) and contig
+                and contig not in by_sample[key], message)
+        by_sample[key].add(contig)
+    reference = next(iter(by_sample.values()))
+    require(all(group == reference for group in by_sample.values()), message)
+
+
 def private_indexes(root, sample_count):
     """Prove a fresh build for each sample, including indexes prepared by SNP estimation."""
     estimates = root / "parallel/snp/sample-estimates.json"
@@ -95,6 +133,8 @@ def private_indexes(root, sample_count):
         samples = doc["samples"] if dnp else [doc]
         require(len(samples) == (sample_count if dnp else 1), "Registrazione degli indici incompleta.")
         if dnp:
+            if sample_count > 1 and doc.get("strategy") == "indexed-chromosomes":
+                _check_regional_outputs(doc)
             paths = {sample["alignment_index"]["path"] for sample in samples}
             require(len(paths) == sample_count, "Indice DNP attribuito a più campioni.")
             proofs.update((path, proof) for path, proof in _dnp_overlap_proofs(doc) if path in paths)
@@ -143,9 +183,12 @@ def observe(run, candidate, samples):
     alone = (type(queue["participants_at_admission"]) is int and queue["participants_at_admission"] == 1
              and queue["waited"] is False)
     usage = {k: metrics.get(k) for k in ("telemetry_status", "mean_container_cpu_cores", "peak_container_cpu_cores",
-                                         "memory_kernel_peak_mib", "memory_sampled_mib")}
+                                         "memory_kernel_peak_mib", "memory_sampled_mib", "samples",
+                                         "cpu_interval_seconds", "sampled_block_io_read_bytes",
+                                         "sampled_block_io_write_bytes", "oom_kill_delta")}
     return {"usage": usage, "budget": {k: fixed.get(k) for k in BUDGET}, "vm": metrics["vm"], "admission": queue,
-            "isolated": alone, "steps": metrics["steps"], "snp_estimates": metrics["snp_sample_estimates"]}
+            "isolated": alone, "caller_active_seconds": metrics["caller_active_seconds"],
+            "steps": metrics["steps"], "snp_estimates": metrics["snp_sample_estimates"]}
 
 
 def _positive_number(value):
@@ -160,6 +203,8 @@ def summarize(trials, rounds, cpus, memory):
             "Coppie incomplete o duplicate.")
     require(all(row.get("status") == "PASS" and _positive_number(row.get("wall_seconds")) for row in pairs),
             "Esecuzione o durata non valida.")
+    require(all(row.get("performance_diagnostics", False) is False for row in pairs),
+            "Diagnostica estesa attiva in una coppia cronometrata.")
     if not all(row.get("isolated") is True for row in pairs):
         return "CONFRONTO_INCOMPLETO", None
     budget, vm = pairs[0]["budget"], pairs[0]["vm"]
@@ -210,7 +255,9 @@ def run_session(options, app, session, *, on_trial=None):
         for stage, pair, arm in callers.schedule(options.rounds, "stable", other="candidate"):
             install = installs[arm]
             name = f"{stage}-{pair}-{arm}"
-            row = {"stage": stage, "pair": pair, "arm": arm, "status": "IN_CORSO"}
+            diagnostics = stage in ("first-access", "warmup") and getattr(options, "diagnostic_warmups", False)
+            row = {"stage": stage, "pair": pair, "arm": arm, "status": "IN_CORSO",
+                   "performance_diagnostics": diagnostics}
             report["trials"].append(row)
             bench.save(session, report)
             require(callers.input_stamps(files()) == initial, "Input cambiati tra due prove.")
@@ -218,15 +265,18 @@ def run_session(options, app, session, *, on_trial=None):
             print(f"{stage} {pair} · {install.version}", flush=True)
             folder = session / arm
             code, seconds = callers.time_job(install, folder, name, False, samples, reference, dnp, snp,
-                                             limits=limits, ordinary_cli=True)
+                                             limits=limits, ordinary_cli=True, diagnostics=diagnostics)
             require(_positive_number(seconds), f"Durata non valida per {name}.")
             row["wall_seconds"] = seconds
             require(code == 0, f"Analisi {name} fallita. Consulta il log locale.")
             job = folder / "runs" / name
-            signature = callers.signatures(job, install, helpers, samples, reference, dnp, snp)
+            signature = callers.signatures(job, install, helpers, samples, reference, dnp, snp,
+                                           diagnostics=diagnostics)
             require(signature == report.setdefault("signatures", signature),
                     "Le tabelle, i genotipi o i parametri non coincidono.")
             row.update(observe(job, arm == "candidate", samples))
+            active = row.get("caller_active_seconds")
+            row["outside_callers_seconds"] = round(seconds - active, 6) if active is not None and active <= seconds else None
             require(callers.input_stamps(files()) == initial, "Input cambiati durante la prova.")
             if stage == "first-access":
                 report["inputs"] = bench.snapshot(files())

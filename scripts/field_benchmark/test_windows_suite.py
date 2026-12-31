@@ -72,6 +72,10 @@ def test_complete_field_session(field, monkeypatch):
     summary, reports = archive(output)
     assert summary["status"] == "PASS" and summary["completed_scenarios"] == 9
     assert len(launches) == summary["planned_comparison_runs"] == 58
+    assert sum("--performance-diagnostics" in cmd for cmd in launches) == 18
+    for cmd in launches:
+        name = cmd[cmd.index("--run-name") + 1]
+        assert ("--performance-diagnostics" in cmd) == name.startswith(("first-access-", "warmup-"))
     assert checks == [(app, "smoke", 58)] and summary["smoke"]["wall_seconds"] == 50000
     assert len({(cmd[cmd.index("--runs-dir")+1], cmd[cmd.index("--run-name")+1]) for cmd in launches}) == 58
     assert [cmd[cmd.index("--sample")+2] for cmd in launches[:10]] == [str(options.data_dir / BAMS[0])] * 10
@@ -84,6 +88,12 @@ def test_complete_field_session(field, monkeypatch):
         pairs = 4 if name == "primary-both" else 2
         assert reports[name]["status"] == case["status"] == "PASS"
         assert len(reports[name]["trials"]) == case["completed_runs"] == 2 + 2 * pairs
+        for trial in reports[name]["trials"]:
+            assert trial["performance_diagnostics"] == (trial["stage"] != "paired")
+        for arm in ("stable", "candidate"):
+            diagnostic = case["analysis"]["diagnostics"][arm]
+            assert diagnostic["usage"]["memory_kernel_peak_mib"] == {"n": 1, "median": 10}
+            assert diagnostic["usage"]["samples"] == {"n": 1, "median": 4}
         assert case["analysis"]["paired"]["n"] == pairs
         assert all(v["n"] == pairs // 2 for v in case["analysis"]["by_order"].values())
 

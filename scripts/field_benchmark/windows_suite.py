@@ -75,7 +75,8 @@ def prepare(options, app):
         snp = _panel(directory, catalog, "SNP", case.snp_cutoff) if case.caller != "dnp" else None
         require(not (dnp and snp and bench.digest(dnp) == bench.digest(snp)), "Contenuti DNP e SNP identici.")
         plan[case.name] = argparse.Namespace(bam=bams, reference=reference, dnp_panel=dnp, snp_panel=snp,
-                                             cpus=case.cpus, memory_mb=None, baseline=options.baseline, rounds=case.rounds)
+                                             cpus=case.cpus, memory_mb=None, baseline=options.baseline,
+                                             rounds=case.rounds, diagnostic_warmups=True)
     return plan
 
 

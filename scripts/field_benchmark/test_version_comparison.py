@@ -109,6 +109,37 @@ def test_regional_bam_comparison_rejects_projection_even_if_timings_improve(tmp_
             versions.private_indexes(tmp_path, 1)
 
 
+def regional_doc(indexes):
+    samples = [dict(sample_id=str(number), pileup=f"sample-{number:04d}.pileup", pileup_bytes=0,
+                    alignment_index=item) for number, item in enumerate(indexes, 1)]
+    tasks = [dict(stage="mpileup-chromosome", sample_id=s["sample_id"], contig=c,
+                  outcome="succeeded", returncode=0) for c in ("chr2", "chr1") for s in samples]
+    return dict(strategy="indexed-chromosomes", index_access="private-alignment-index", staged_bytes=0,
+                external_indexes_used=False, parallel=dict(tasks=len(tasks)), samples=samples,
+                processes=[dict(t, task_index=i) for i, t in enumerate(tasks, 1)])
+
+
+def test_separate_regional_outputs_require_a_complete_successful_grid(tmp_path):
+    write(tmp_path / "workflow-state.json", {"steps": [{"id": "dnp", "workflow": "dnp-call"}]})
+    path = tmp_path / "steps/dnp/work/dnp-pileup.json"
+    doc = regional_doc([dict(action="generated", path=f"{i}.bai", bytes=800) for i in range(2)])
+    tasks = doc["processes"]
+    failed = dict(tasks[0], retry_reason="limited-worker-failed", outcome="failed", returncode=1)
+    retry = dict(tasks[0], attempt="serial-retry")
+    write(path, dict(doc, processes=[failed, *tasks[1:], retry]))
+    versions.private_indexes(tmp_path, 2)
+    for records in [tasks[:-1], [*tasks, tasks[-1]], [failed, *tasks[1:]], [retry, *tasks[1:]],
+                    [failed, *tasks[1:], dict(retry, sample_id="2")],
+                    [dict(tasks[0], contig="chr1"), *tasks[1:]], [dict(tasks[0], returncode=False), *tasks[1:]]]:
+        write(path, dict(doc, processes=records))
+        with pytest.raises(ValueError, match="Pileup regionali"):
+            versions.private_indexes(tmp_path, 2)
+    doc["samples"][1]["pileup"] = doc["samples"][0]["pileup"]
+    write(path, doc)
+    with pytest.raises(ValueError, match="Pileup regionali"):
+        versions.private_indexes(tmp_path, 2)
+
+
 @pytest.mark.parametrize("parts", [1, 3])
 def test_snp_coverage_requires_a_complete_dnp_scan_in_the_same_experiment(tmp_path, parts):
     root = tmp_path / "steps"
@@ -125,7 +156,9 @@ def test_snp_coverage_requires_a_complete_dnp_scan_in_the_same_experiment(tmp_pa
                  overlap_index_path=index["path"], overlap_proof=proof, overlap_parts=parts)
     checks = ([check] if parts == 1 else
               [dict(check, overlap_parts=parts, task_index=i) for i in range(parts, 0, -1)])
-    producer = dict(common, samples=[{"alignment_index": item} for item in (index, other)], processes=checks)
+    producer = regional_doc([index, other])
+    tasks = producer["processes"]
+    producer["processes"] = [*tasks, *checks]
     consumer = dict(common, alignment_index=dict(index, action="reused"), overlap_proof=proof,
                     processes=[{"stage": "mpileup-chromosome"}])
     write(dnp, producer)
@@ -136,17 +169,17 @@ def test_snp_coverage_requires_a_complete_dnp_scan_in_the_same_experiment(tmp_pa
     # One surviving part with its total removed must not look like a scalar check.
     incomplete = {key: value for key, value in checks[-1].items() if key != "overlap_parts"}
     for bad in [checks[:-1], checks + [checks[0]], [incomplete]]:
-        write(dnp, dict(producer, processes=bad))
+        write(dnp, dict(producer, processes=[*tasks, *bad]))
         with pytest.raises(ValueError, match="Controllo SNP"):
             versions.private_indexes(tmp_path, 2)
     for mismatch in (dict(outcome="cancelled"), dict(returncode=1), dict(potential_overlap_records=1),
                      dict(potential_overlap_records=False), dict(overlap_parts=parts + 1), dict(task_index=0),
                      dict(task_index=parts + 1), dict(overlap_index_path=other["path"]), dict(overlap_proof="b" * 64)):
-        write(dnp, dict(producer, processes=[*checks[:-1], dict(checks[-1], **mismatch)]))
+        write(dnp, dict(producer, processes=[*tasks, *checks[:-1], dict(checks[-1], **mismatch)]))
         with pytest.raises(ValueError, match="Controllo SNP"):
             versions.private_indexes(tmp_path, 2)
     if parts > 1:
-        write(dnp, dict(producer, processes=[*checks[:-1], checks[0]]))
+        write(dnp, dict(producer, processes=[*tasks, *checks[:-1], checks[0]]))
         with pytest.raises(ValueError, match="Controllo SNP"):
             versions.private_indexes(tmp_path, 2)
 
@@ -223,6 +256,18 @@ def version_run(tmp_path, monkeypatch):
     installed_command(command)
     run = tmp_path / "runs/trial"
     return run, app, (verify_run, check_plan), samples, ref, dnp, snp
+
+
+def test_actual_diagnostic_mode_must_match_the_planned_stage(version_run):
+    with pytest.raises(ValueError, match="Profilo effettivo"):
+        versions.callers.signatures(*version_run, diagnostics=True)
+    path = version_run[0] / "run.json"
+    record = bench.read(path)
+    record["execution_options"]["performance_diagnostics"] = True
+    write(path, record)
+    with pytest.raises(ValueError, match="Profilo effettivo"):
+        versions.callers.signatures(*version_run)
+    assert versions.callers.signatures(*version_run, diagnostics=True)["tables"]
 
 
 @pytest.mark.parametrize("kind", ["dnp-tables", "dnp-summary", "snp-tables", "snp-summary"])
@@ -346,7 +391,7 @@ def test_interrupted_or_mutated_session_is_retained_without_a_comparison(tmp_pat
         return 0, 1
 
     monkeypatch.setattr(versions.callers, "time_job", job)
-    monkeypatch.setattr(versions.callers, "signatures", lambda *_: {})
+    monkeypatch.setattr(versions.callers, "signatures", lambda *_, **kw: {})
     monkeypatch.setattr(versions, "observe", lambda *_: {})
     output = tmp_path / "results"
     for _ in range(2):

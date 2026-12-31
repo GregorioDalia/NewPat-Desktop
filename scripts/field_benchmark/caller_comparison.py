@@ -51,8 +51,9 @@ def input_files(samples, reference, dnp, snp):
     return files
 
 
-def time_job(install, session, name, experimental, samples, reference, dnp, snp, *, limits=(), ordinary_cli=False):
-    # Extended diagnostics suppress concurrent callers. Both arms use the ordinary CLI instrumentation.
+def time_job(install, session, name, experimental, samples, reference, dnp, snp, *,
+             limits=(), ordinary_cli=False, diagnostics=False):
+    # Extended diagnostics suppress concurrent callers. Never enable them on a timed pair.
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NEWPAT_", "NIPAT_", "PYTHON"))}
     cli = list(install.cli)
     if install.backend == "lima":
@@ -62,6 +63,9 @@ def time_job(install, session, name, experimental, samples, reference, dnp, snp,
         env["NEWPAT_CALLER_BENCHMARK"] = "1"
         if experimental:
             env["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
+    if diagnostics:
+        bench.require(ordinary_cli and not experimental, "Diagnostica incompatibile con il confronto dei caller.")
+        cli.append("--performance-diagnostics")
     caller = "both" if dnp and snp else "dnp" if dnp else "snp"
     command = [*cli, "--data-dir", str(session / "data"), "--runs-dir", str(session / "runs"),
                "--execution-mode", "auto", *limits, "workflow", "analyze", "--caller", caller,
@@ -88,13 +92,13 @@ def time_job(install, session, name, experimental, samples, reference, dnp, snp,
             raise
 
 
-def signatures(run, install, helpers, samples, reference, dnp, snp):
+def signatures(run, install, helpers, samples, reference, dnp, snp, *, diagnostics=False):
     verify, check_plan = helpers
     verify(run, install.image)
     record = bench.read(run / "run.json")
     bench.check_client_identity(record, install)
     opts = record["execution_options"]
-    bench.require(opts.get("execution_mode") == "auto" and opts.get("performance_diagnostics") is False
+    bench.require(opts.get("execution_mode") == "auto" and opts.get("performance_diagnostics") is diagnostics
                   and opts.get("max_workers") is None, "Profilo effettivo diverso da quello richiesto.")
     workflows = (["dnp-call"] if dnp else []) + (["snp-call"] * len(samples) if snp else [])
     root, plan, state = check_plan(run, workflows)

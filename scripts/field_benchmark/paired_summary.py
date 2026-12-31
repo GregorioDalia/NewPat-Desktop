@@ -13,8 +13,11 @@ from statistics import median
 _ARMS = ("stable", "candidate")
 _KINDS = ("dnp-call", "snp-call")
 _TIMES = ("wall_seconds", "alignment_index_seconds", "index_seconds", "pileup_seconds",
+          "outside_dnp_acquisition_seconds", "index_build_seconds",
           "target_selection_seconds", "overlap_check_seconds", "mpileup_seconds", "r_seconds")
 _COUNTERS = ("staged_bytes", "target_selection_processes", "overlap_check_processes",
+             "index_build_processes", "index_max_extra_threads", "selection_sigxfsz", "selection_failures",
+             "selection_min_limit_bytes", "selection_max_limit_bytes",
              "mpileup_processes", "budget_workers", "planned_samtools", "assigned_samtools",
              "observed_samtools", "planned_r", "observed_r", "worker_address_limit_bytes")
 _USAGE = ("mean_container_cpu_cores", "peak_container_cpu_cores", "memory_kernel_peak_mib",
@@ -49,10 +52,18 @@ def _comparison(pairs):
 def _arm(rows):
     # Configured / assigned limits are distinct from measured consumption.
     result = {"wall_seconds": _stats((r["wall_seconds"] for r in rows), spread=True)}
+    for key in ("caller_active_seconds", "outside_callers_seconds"):
+        result[key] = _stats(_number(r.get(key)) for r in rows)
     for group, fields in (("vm", ("cpus", "memory_mib")),
                           ("budget", ("cpu_limit", "worker_ceiling", "memory_capacity_mib", "memory_budget_mib")),
                           ("admission", ("assigned_cpus", "assigned_memory_mib"))):
         result[group] = {k: _stats(_number((r.get(group) or {}).get(k)) for r in rows) for k in fields}
+    result.update(_consumption(rows))
+    return result
+
+
+def _consumption(rows):
+    result = {}
     usage = [r.get("usage") or {} for r in rows]
     result["usage"] = {k: _stats(_number(u.get(k)) for u in usage) for k in _USAGE}
     result["telemetry_status"] = {status: sum(u.get("telemetry_status") == status for u in usage)
@@ -138,6 +149,8 @@ def analyze(trials):
     for row in trials:
         if row.get("stage") != "paired":
             continue
+        if row.get("performance_diagnostics", False) is not False:
+            raise ValueError("Diagnostica estesa presente in una coppia.")
         number, arm = row.get("pair"), row.get("arm")
         if type(number) is not int or number < 1 or arm not in _ARMS or not _number(row.get("wall_seconds")):
             raise ValueError("Numero, versione o durata della coppia non validi.")
@@ -152,6 +165,9 @@ def analyze(trials):
         "stable": _arm([p["stable"] for p in pairs]),
         "candidate": _arm([p["candidate"] for p in pairs]),
         "paired": _comparison(pairs),
+        "diagnostics": {arm: _consumption([r for r in trials if r.get("stage") in ("first-access", "warmup")
+                                           and r.get("performance_diagnostics") is True and r.get("arm") == arm])
+                        for arm in _ARMS},
         "by_order": {arm + "_first": _comparison([p for p in pairs if next(iter(p)) == arm]) for arm in _ARMS},
         "steps": list(_step_summaries(pairs)),
     }

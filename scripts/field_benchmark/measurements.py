@@ -232,7 +232,7 @@ def _sample_metrics(folder, summary, out):
         out[dest] = round(value / 2**20, 2) if value is not None else None
 
 
-def _snp_phase_durations(folder):
+def _caller_phase_durations(folder):
     """Use only the engine's recorded end of a successfully returned step phase."""
     durations = {}
     try:
@@ -242,12 +242,12 @@ def _snp_phase_durations(folder):
                     event = json.loads(line)
                 except (ValueError, RecursionError):
                     continue
-                if not isinstance(event, dict) or event.get("workflow") != "snp-call":
+                if not isinstance(event, dict) or event.get("workflow") not in ("snp-call", "dnp-call"):
                     continue
                 step, phase = event.get("step"), event.get("phase")
-                if (isinstance(step, str) and phase in ("pileup", "r-execution")
+                if (isinstance(step, str) and phase in ("preparation", "pileup", "r-execution", "output-validation")
                         and event.get("event") == "end" and event.get("outcome") == "returned"):
-                    key = (step, phase)
+                    key = (event["workflow"], step, phase)
                     # Multiple invocations cannot be attributed to one unambiguous interval.
                     durations[key] = None if key in durations else _num(event.get("duration_seconds"))
     except (OSError, UnicodeError):
@@ -284,15 +284,37 @@ def _acquisition_costs(acq):
     result = {"index_access": access if access in allowed else None,
               "staged_bytes": _num(acq.get("staged_bytes"))}
     processes = acq.get("processes") or []
+    # All desktop engines run on Linux. Interpret the engine's negative
+    # subprocess return code here, including when this reader runs on Windows.
+    selections = [p for p in processes if p.get("stage") == "scan-targets"]
+    codes = [p.get("returncode") for p in selections]
+    limits = [_num(p.get("selection_limit_bytes")) for p in selections]
+    if codes and all(type(c) is int for c in codes):
+        result["selection_failures"] = sum(c != 0 for c in codes)
+        result["selection_sigxfsz"] = codes.count(-25)
+    if limits and all(v is not None for v in limits):
+        result.update(selection_min_limit_bytes=min(limits), selection_max_limit_bytes=max(limits))
+    if selections:
+        result["selection_fallback"] = bool(acq.get("selection_fallback"))
+    reason = acq.get("regional_fallback") or (acq.get("parallel") or {}).get("reason")
+    if reason in ("paired-read-overlap", "overlap-check-unavailable", "depth-budget"):
+        result["regional_fallback"] = reason
+    threads = [_num(p.get("extra_threads")) for p in processes if p.get("stage") == "alignment-index"]
+    if not threads and isinstance(acq.get("alignment_index"), dict):
+        threads = [_num(acq["alignment_index"].get("extra_threads"))]
+    if threads and all(n is not None for n in threads):
+        result["index_max_extra_threads"] = max(threads)
     result["overlap_covered_by_dnp"] = is_overlap_proof(acq.get("overlap_proof"))
     for key, stages in (
+        ("index_build", ("alignment-index",)),
         ("target_selection", ("scan-targets",)),
         ("overlap_check", ("overlap-check",)),
         ("mpileup", ("mpileup", "mpileup-chromosome", "mpileup-sample", "mpileup-sequential")),
     ):
         spans = [(_num(p.get("started_at_unix")), _num(p.get("finished_at_unix")))
                  for p in processes if p.get("stage") in stages]
-        result[key + "_processes"] = len(spans) if processes else None
+        # A standalone SNP index may be built outside the process ledger.
+        result[key + "_processes"] = len(spans) if processes and (key != "index_build" or spans) else None
         measured = spans and all(a is not None and b is not None and b >= a for a, b in spans)
         result[key + "_seconds"] = round(sum(b - a for a, b in _union(spans)), 6) if measured else None
     return result
@@ -316,7 +338,7 @@ def _index_actions(acquisition, dnp):
     return counts
 
 
-def _step_metrics(root, state, snp_phases):
+def _step_metrics(root, state, phases):
     rows = []
     intervals = {"dnp-call": [], "snp-call": []}
     complete_times = True
@@ -356,13 +378,19 @@ def _step_metrics(root, state, snp_phases):
         pileup_source = "dnp-acquisition" if dnp else "samtools-process-intervals"
         r_source = "dnp-block-processing" if dnp else "snp-resources-summary"
         if not dnp:
-            phase = snp_phases.get((step_id, "pileup"))
+            phase = phases.get((kind, step_id, "pileup"))
             if phase is not None:
                 pileup, pileup_source = phase, "engine-pileup"
-            phase = snp_phases.get((step_id, "r-execution"))
+            phase = phases.get((kind, step_id, "r-execution"))
             if phase is not None:
                 calc, r_source = phase, "engine-r-execution"
+        outside = None
+        if dnp and duration is not None and pileup is not None and pileup <= duration:
+            outside = round(duration - pileup, 6)
         rows.append(dict(**_acquisition_costs(acq), kind=kind, ordinal=1 + sum(r["kind"] == kind for r in rows),
+                         outside_dnp_acquisition_seconds=outside,
+                         preparation_seconds=phases.get((kind, step_id, "preparation")),
+                         output_validation_seconds=phases.get((kind, step_id, "output-validation")),
                          wall_seconds=duration, pileup_seconds=pileup, index_seconds=_num(blocks.get("index_seconds")),
                          alignment_index_seconds=_num(acq.get("alignment_index_seconds")),
                          alignment_index_actions=_index_actions(acq, dnp),
@@ -378,7 +406,9 @@ def _step_metrics(root, state, snp_phases):
                          r_seconds=calc, planned_r=_num(blocks.get("workers")), observed_r=_num(blocks.get("observed_workers"))))
     overlap = _caller_overlap(intervals) if complete_times else None
     snp_peak = _overlap(intervals["snp-call"])[0] if complete_times and intervals["snp-call"] else None
-    return rows, overlap, snp_peak
+    spans = [span for group in intervals.values() for span in group]
+    active = round(sum(b - a for a, b in _union(spans)), 6) if spans and complete_times else None
+    return rows, overlap, snp_peak, active
 
 
 def read_run_metrics(run_dir: Path) -> dict:
@@ -389,7 +419,7 @@ def read_run_metrics(run_dir: Path) -> dict:
     workflow = run / "output/workflow"
     state = _json(workflow / "workflow-state.json")
     folder = run / "performance/engine"
-    rows, overlap, snp_peak = _step_metrics(workflow, state, _snp_phase_durations(folder))
+    rows, overlap, snp_peak, active = _step_metrics(workflow, state, _caller_phase_durations(folder))
     for row in rows:
         required = ["wall_seconds", "pileup_seconds", "r_seconds", "alignment_index_seconds"]
         if row["kind"] == "dnp-call":
@@ -412,7 +442,7 @@ def read_run_metrics(run_dir: Path) -> dict:
     out["admission"] = {k: admission.get(k) for k in
                         ("participants_at_admission", "assigned_cpus", "assigned_memory_mib", "waited")}
     out.update(cpu_limit=_num(capacity.get("cpu_limit")), memory_capacity_mib=_num(capacity.get("memory_capacity_mib")),
-               steps=rows, dnp_snp_step_overlap_seconds=overlap, peak_overlapping_snp_steps=snp_peak)
+               steps=rows, caller_active_seconds=active, dnp_snp_step_overlap_seconds=overlap, peak_overlapping_snp_steps=snp_peak)
     for name in ("started_utc", "finished_utc"):
         val = summary.get(name)
         out["engine_"+name] = val if _epoch(val) is not None else None
@@ -424,6 +454,7 @@ def read_run_metrics(run_dir: Path) -> dict:
     out["restored_snp_probe"] = _restored_probe(estimates)
     out["snp_sample_estimates"] = [
         {"step": step, "index_seconds": _num(estimate.get("index_seconds")),
+         "index_extra_threads": _num(estimate.get("index_extra_threads")),
          **{k: estimate[k] for k in ("basis", "memory_mib", "charge_mib", "exclusive",
                                      "estimate_seconds", "probe_status") if k in estimate}}
         for step, estimate in sorted(estimates.items()) if re.fullmatch(r"snp_[0-9]+", step) and isinstance(estimate, dict)

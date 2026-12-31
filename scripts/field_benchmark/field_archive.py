@@ -27,10 +27,14 @@ _STEP = {
     **_numbers("ordinal wall_seconds index_seconds alignment_index_seconds pileup_seconds r_seconds "
                "planned_samtools assigned_samtools observed_samtools budget_workers "
                "worker_address_limit_bytes planned_r observed_r staged_bytes "
+               "selection_failures selection_sigxfsz selection_min_limit_bytes selection_max_limit_bytes "
+               "index_build_processes index_build_seconds index_max_extra_threads "
+               "preparation_seconds output_validation_seconds outside_dnp_acquisition_seconds "
                "target_selection_processes target_selection_seconds overlap_check_processes "
                "overlap_check_seconds mpileup_processes mpileup_seconds"),
     "kind": {"dnp-call", "snp-call"},
-    "serial_retry": bool, "overlap_covered_by_dnp": bool,
+    "serial_retry": bool, "overlap_covered_by_dnp": bool, "selection_fallback": bool,
+    "regional_fallback": {"paired-read-overlap", "overlap-check-unavailable", "depth-budget"},
     "alignment_index_actions": _numbers("generated reused restored"),
     "depth_budget": {"limited-address-space", "single-worker", "verified-for-parallel-acquisition"},
     "strategy": {"indexed-chromosomes", "sequential-budgeted", "sequential-scan", "sequential",
@@ -45,7 +49,7 @@ _STEP = {
                       "target-depth-outside-budget", "indexed-target-counts", "index-counts-unavailable"}],
 }
 _ESTIMATE = {
-    **_numbers("index_seconds memory_mib charge_mib estimate_seconds"),
+    **_numbers("index_seconds index_extra_threads memory_mib charge_mib estimate_seconds"),
     "step": re.compile("snp_[0-9]{4}"), "exclusive": bool,
     "basis": {"pileup-bytes", "small-bam-uncompressed-record-bound", "configured-bam-depth",
               "indexed-window-coverage", "bam-coverage-unavailable", "sample-size-unavailable",
@@ -57,11 +61,12 @@ _ESTIMATE = {
 }
 _USAGE = {
     **_numbers("mean_container_cpu_cores peak_container_cpu_cores memory_kernel_peak_mib "
-               "memory_sampled_mib"),
+               "memory_sampled_mib samples cpu_interval_seconds sampled_block_io_read_bytes "
+               "sampled_block_io_write_bytes oom_kill_delta"),
     "telemetry_status": {"complete", "partial", "unavailable"},
 }
 _TRIAL = {
-    **_numbers("pair wall_seconds"),
+    **_numbers("pair wall_seconds caller_active_seconds outside_callers_seconds"), "performance_diagnostics": bool,
     "stage": {"first-access", "warmup", "paired"}, "arm": {"candidate", "stable"}, "status": _STATUS,
     "budget": _numbers("worker_ceiling cpu_limit memory_capacity_mib memory_budget_mib memory_reserve_fraction"),
     "vm": _numbers("cpus memory_mib"),
@@ -128,6 +133,8 @@ def _readme(summary, reports):
              "La differenza mediana è calcolata per coppie, candidata meno 0.9.100.",
              "Un valore negativo indica una candidata più veloce.",
              "Primo accesso e riscaldamento sono esclusi. La cache del sistema non è controllata.",
+             "La diagnostica estesa è separata dai tempi delle coppie. I dati mancanti restano ignoti.",
+             "selection_sigxfsz conta le selezioni fermate dal limite del file in Linux (codice -25).",
              "Gli intervalli delle fasi possono sovrapporsi e non vanno sommati.", ""]
     for name, report in reports.items():
         line = name + "  " + (report.get("status") or "stato non disponibile")
