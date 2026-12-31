@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import threading
+from unittest.mock import patch
 
 import pytest
 
@@ -171,16 +172,31 @@ def test_index_screen_and_index_must_commit_together(bam, monkeypatch, failure):
             assert borrowed is None
 
 
-def test_fresh_experiment_rechecks_reference_and_builds_new_index_with_its_own_screen(tmp_path, monkeypatch):
-    from newpat_scientific import scratch
+def test_reference_verification_is_fresh_per_experiment_and_shared_only_on_posix(tmp_path, monkeypatch):
+    from newpat_scientific import reference_index, scratch
 
     monkeypatch.delenv("NEWPAT_SCRATCH_ROOT", raising=False)
-    bam = tmp_path / "input.bam"
-    bam.write_bytes(b"source")
     reference = tmp_path / "reference.fa"
     reference.write_bytes(b">chr1\nAAAA\n")
     fai = tmp_path / "reference.fa.fai"
     fai.write_bytes(b"chr1\t4\t6\t4\t5\n")
+    for _ in range(2):
+        with shared_input_indexes(tmp_path), patch.object(
+            reference_index, "verify_layout", wraps=reference_index.verify_layout
+        ) as verify:
+            first = scratch.verify_reference_indexes(reference, fai)
+            assert first["reused"] is False
+            assert verify.call_count == 1
+            second = scratch.verify_reference_indexes(reference, fai)
+            assert second["reused"] is (os.name == "posix")
+            assert verify.call_count == (1 if os.name == "posix" else 2)
+            for result in (first, second):
+                assert result["elapsed_seconds"] >= 0 and result["cpu_seconds"] >= 0
+
+
+def test_fresh_experiment_builds_new_index_with_its_own_screen(bam, monkeypatch):
+    from newpat_scientific import scratch
+
     monkeypatch.setattr(scratch, "_matching_tool", lambda _: scratch.file_identity(bam))
     calls = []
 
@@ -192,10 +208,8 @@ def test_fresh_experiment_rechecks_reference_and_builds_new_index_with_its_own_s
 
     bindings = set()
     for _ in range(2):
-        with shared_input_indexes(tmp_path):
+        with shared_input_indexes(bam.parent):
             for expected in [False, True]:
-                ref = scratch.verify_reference_indexes(reference, fai)
-                assert ref["reused"] is expected and ref["elapsed_seconds"] >= 0 and ref["cpu_seconds"] >= 0
                 index = prepare_alignment_index(bam, {"chr1": 4}, builder, screen_pairs=True, extra_threads=3)
                 assert (index["action"] == "reused") is expected
                 if expected:
