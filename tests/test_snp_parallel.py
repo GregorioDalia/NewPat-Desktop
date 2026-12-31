@@ -58,7 +58,17 @@ if mode != "normal":
         raise SystemExit(17)
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     time.sleep(120)
-time.sleep(.25)
+# Keep the first parallel jobs alive until the scheduler has actually admitted
+# their peers. Interpreter startup can easily exceed a fixed sleep on a busy host.
+# An exclusive job retains its own inner budget and must finish before this group.
+peers = int(os.environ.get("SNP_FIXTURE_MIN_PARALLEL", "0"))
+if peers and os.environ.get("NEWPAT_PARALLEL_CHILD") == "1":
+    (work / "parallel-ready").touch()
+    deadline = time.monotonic() + 10
+    while len(list(work.parents[1].glob("*/work/parallel-ready"))) < peers:
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Expected {peers} concurrent SNP workers")
+        time.sleep(.01)
 out = pathlib.Path(args[args.index("--out")+1])
 (out.parent / "scientific-settings.json").write_bytes(pathlib.Path(os.environ["NEWPAT_SCIENTIFIC_SETTINGS"]).read_bytes())
 out.write_text("chr\tpos\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\tratio\tGL0\tGL1\tGL2\tGT\treads_discarded_for_indels\tratio_reads_discarded_for_indels\tcombined_bases\tcombined_counts\n"
@@ -118,7 +128,7 @@ class SnpParallelTests(unittest.TestCase):
         self.assertFalse((serial_dir / "parallel/snp").exists())
         for mode, cap, expected_workers in (("auto", "", 3), ("manual", "2", 2)):
             run = self.root / mode
-            state = self.execute(run, NEWPAT_MAX_WORKERS=cap)
+            state = self.execute(run, NEWPAT_MAX_WORKERS=cap, SNP_FIXTURE_MIN_PARALLEL=str(expected_workers))
             self.assertEqual(state["status"], "succeeded", state)
             self.assertEqual(expected, self.table_values(state, run))
             self.assertEqual(state, json.loads((run / "workflow-state.json").read_text()))
@@ -150,7 +160,7 @@ class SnpParallelTests(unittest.TestCase):
             for position in range(11, 8211):
                 read_name = f"read{position:06d}" + "x" * 230
                 stream.write(f"chr1\t{position}\tA\t1\t.\tI\t{read_name}\n")
-        state = self.execute(run, NEWPAT_MAX_WORKERS="3", SNP_FIXTURE_MEMORY_MIB="3200")
+        state = self.execute(run, NEWPAT_MAX_WORKERS="3", SNP_FIXTURE_MEMORY_MIB="3200", SNP_FIXTURE_MIN_PARALLEL="2")
         self.assertEqual(state["status"], "succeeded", state)
         self.assertEqual(state["snp_parallel"]["workers"], 2)
         directory = run / "parallel/snp"
@@ -187,7 +197,7 @@ class SnpParallelTests(unittest.TestCase):
             return sizes[int(step["id"][-1])] * 1024**2, {"basis": "fixture"}
         run = self.root / "weighted"
         with patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=estimate):
-            state = self.execute(run, NEWPAT_MAX_WORKERS="4", SNP_FIXTURE_MEMORY_MIB="1900")
+            state = self.execute(run, NEWPAT_MAX_WORKERS="4", SNP_FIXTURE_MEMORY_MIB="1900", SNP_FIXTURE_MIN_PARALLEL="2")
         self.assertEqual(state["status"], "succeeded", state)
         self.assertEqual(state["snp_parallel"]["workers"], 3)
         observed = self.active_sets(run / "parallel/snp")
@@ -201,7 +211,7 @@ class SnpParallelTests(unittest.TestCase):
             size = None if step["id"] == "snp0" else 800 * 1024**2
             return size, {"basis": "fixture"}
         with patch("newpat_scientific.snp_parallel._sample_estimate", side_effect=estimate):
-            state = self.execute(run, NEWPAT_MAX_WORKERS="3", SNP_FIXTURE_MEMORY_MIB="2200")
+            state = self.execute(run, NEWPAT_MAX_WORKERS="3", SNP_FIXTURE_MEMORY_MIB="2200", SNP_FIXTURE_MIN_PARALLEL="2")
         self.assertEqual(state["status"], "succeeded", state)
         self.assertEqual(state["snp_parallel"]["workers"], 2)
         directory = run / "parallel/snp"
