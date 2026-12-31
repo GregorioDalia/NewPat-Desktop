@@ -18,7 +18,7 @@ DRIVERS = ("field_benchmark.py", "measurements.py", "synthetic.py", "downstream.
 LAUNCHERS = ("LEGGIMI.txt", "Avvia-Collaudo-Mac.command", "Avvia-Collaudo-Windows.cmd",
              "avvio.py", "avvia_kit.py", "avvio_windows.ps1", "Confronto-caller.txt",
              "Confronta-Versioni-Windows.cmd", "Confronto-versioni.txt", "Benchmark-Sapienza-Windows.cmd",
-             "Benchmark-Sapienza-60.cmd")
+             "Benchmark-Sapienza-60.cmd", "Benchmark-Sapienza-PERF20.cmd")
 
 
 def member(name):

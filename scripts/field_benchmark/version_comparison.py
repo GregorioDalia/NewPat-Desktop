@@ -52,8 +52,39 @@ def prepare(app, pointer, session):
     return {"stable": reference, "candidate": candidate}, (verify, check_plan)
 
 
+def _check_index_screen(doc, dnp):
+    """The integrated check must be attributable to this one private build."""
+    samples = doc["samples"] if dnp else [doc]
+    message = "Verifica delle letture durante la creazione del BAI non documentata o incoerente."
+    require(len(samples) == 1 and doc.get("overlap_checked_at_index") is True
+            and "overlap_proof" not in doc and isinstance(doc.get("processes"), list)
+            and not any(p.get("stage") == "overlap-check" for p in doc["processes"]), message)
+    index = samples[0]["alignment_index"]
+    screen = index.get("pair_screen")
+    require(index.get("action") == "generated" and index.get("format") == "BAI"
+            and isinstance(screen, dict) and screen.get("result") == "clear"
+            and is_overlap_proof(screen.get("binding"))
+            and all(type(screen.get(k)) in (int, float) and math.isfinite(screen[k]) and screen[k] >= 0
+                    for k in ("elapsed_seconds", "cpu_seconds")), message)
+    if dnp:
+        builds = [p for p in doc["processes"] if p.get("stage") == "alignment-index"]
+        require(len(builds) == 1 and builds[0].get("outcome") == "succeeded"
+                and type(builds[0].get("returncode")) is int and builds[0]["returncode"] == 0
+                and samples[0].get("sample_id") and builds[0].get("sample_id") == samples[0]["sample_id"], message)
+        threads = builds[0].get("extra_threads")
+    else:
+        threads = index.get("extra_threads")
+    require(type(threads) is int and 2 <= threads <= 4, message)
+
+
 def _dnp_overlap_proofs(doc):
     """Every part of a scan must have completed successfully with zero unsafe records."""
+    if "overlap_checked_at_index" in doc:
+        _check_index_screen(doc, True)
+        index = doc["samples"][0]["alignment_index"]
+        if is_overlap_proof(index.get("panel_proof")):
+            yield index["path"], index["panel_proof"]
+        return
     groups = {}
     for process in doc.get("processes", []):
         path, proof = process.get("overlap_index_path"), process.get("overlap_proof")
@@ -132,6 +163,8 @@ def private_indexes(root, sample_count):
                     "Il pileup per cromosoma deve leggere il BAM originale senza copie indicizzate.")
         samples = doc["samples"] if dnp else [doc]
         require(len(samples) == (sample_count if dnp else 1), "Registrazione degli indici incompleta.")
+        if not dnp and "overlap_checked_at_index" in doc:
+            _check_index_screen(doc, False)
         if dnp:
             if sample_count > 1 and doc.get("strategy") == "indexed-chromosomes":
                 _check_regional_outputs(doc)
@@ -271,7 +304,8 @@ def run_session(options, app, session, *, on_trial=None, deadline=None, dnp_warm
         report["builds"] = {key: {"version": v.version, "commit": v.commit, "image": v.image}
                             for key, v in installs.items()}
         initial = callers.input_stamps(files())
-        if dnp_warmups:
+        bounded = dnp_warmups or deadline is not None
+        if bounded:
             report["inputs"] = bench.snapshot(files())
         for stage, pair, arm in callers.schedule(options.rounds, "stable", other="candidate"):
             bench.bounded_wait(deadline, 0)
@@ -305,13 +339,13 @@ def run_session(options, app, session, *, on_trial=None, deadline=None, dnp_warm
             active = row.get("caller_active_seconds")
             row["outside_callers_seconds"] = round(seconds - active, 6) if active is not None and active <= seconds else None
             require(callers.input_stamps(files()) == initial, "Input cambiati durante la prova.")
-            if stage == "first-access" and not dnp_warmups:
+            if stage == "first-access" and not bounded:
                 report["inputs"] = bench.snapshot(files())
             row["status"] = "PASS"
             bench.save(session, report)
             if on_trial:
                 on_trial(report)
-            if dnp_warmups:
+            if bounded:
                 # Do not spend the remaining window collecting an invalid comparison.
                 if not row["isolated"]:
                     report["status"] = "CONFRONTO_INCOMPLETO"

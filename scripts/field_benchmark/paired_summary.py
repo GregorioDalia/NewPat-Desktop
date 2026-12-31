@@ -14,6 +14,7 @@ _ARMS = ("stable", "candidate")
 _KINDS = ("dnp-call", "snp-call")
 _TIMES = ("wall_seconds", "alignment_index_seconds", "index_seconds", "pileup_seconds",
           "outside_dnp_acquisition_seconds", "index_build_seconds",
+          "index_scan_seconds", "index_cpu_seconds", "reference_check_seconds", "reference_cpu_seconds",
           "target_selection_seconds", "overlap_check_seconds", "mpileup_seconds", "r_seconds")
 _COUNTERS = ("staged_bytes", "target_selection_processes", "overlap_check_processes",
              "index_build_processes", "index_max_extra_threads", "selection_sigxfsz", "selection_failures",
@@ -99,7 +100,8 @@ def _coverage(step):
 def _time(step, key):
     if key == "overlap_check_seconds" and step.get("overlap_check_processes") == 0:
         # Older releases can also report zero processes, without proving DNP coverage.
-        return 0 if _coverage(step) else None
+        integrated = step.get("overlap_checked_at_index") is True and step.get("index_screen") == "clear"
+        return 0 if _coverage(step) or integrated else None
     return _number(step.get(key))
 
 

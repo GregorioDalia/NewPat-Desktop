@@ -44,6 +44,7 @@ CASES = (
 PRIMARY = "ID16_11.bam"
 REFERENCE = "Homo_sapiens.GRCh37.dna.primary_assembly.fa"
 FOCUSED = "joint-60"
+SINGLE = "single-60"
 # Leave time to request a scoped stop, check the last input hashes and finish the ZIP.
 COMPUTE_SECONDS = 58 * 60 + 30
 
@@ -61,7 +62,8 @@ def prepare(options, app):
     stable, _ = versions.baseline_app(options.baseline)
     require(not stable.samefile(app), "Servono installazioni separate.")
     selected = "joint" if options.suite == FOCUSED else options.suite
-    cases = [case for case in CASES if selected in ("full", case.name)]
+    names = ("primary-dnp", "primary-snp") if selected == SINGLE else (selected,)
+    cases = [case for case in CASES if selected == "full" or case.name in names]
     require(cases, "Scenario sconosciuto.")
     directory = app / "src/newpat/desktop/panel_data"
     catalog = bench.read(directory / "catalog.json")
@@ -119,9 +121,15 @@ def _validate(name, report, reports):
         for step in row["steps"]:
             require(step.get("index_access") != "private-target-index",
                     "È stato indicizzato un BAM intermedio.")
+            covered = step.get("overlap_covered_by_dnp") is True
+            if step.get("overlap_checked_at_index") is True:
+                require(step.get("index_screen") == "clear" and not covered
+                        and step.get("overlap_check_processes") == 0
+                        and step.get("alignment_index_actions") == {"generated": 1},
+                        "Verifica integrata incoerente con l’indice privato.")
+                continue
             if step["kind"] != "snp-call":
                 continue
-            covered = step.get("overlap_covered_by_dnp") is True
             if covered:
                 require(step.get("overlap_check_processes") == 0,
                         "Verifica SNP duplicata o non documentata.")
@@ -165,9 +173,46 @@ def _regional_evidence(trials):
             "selection_sigxfsz_including_diagnostics": sum(errors) if None not in errors else None}
 
 
+def _single_evidence(name, trials):
+    """An ordinary panel check is valid but must never count as an integrated check."""
+    kind = name.removeprefix("primary-") + "-call"
+    require([(r["stage"], r["pair"], r["arm"]) for r in trials]
+            == list(callers.schedule(2, "stable", other="candidate")),
+            "Ordine o numero di avvii diverso dal piano su singolo BAM.")
+    measured = []
+    for row in trials:
+        initial = row["stage"] != "paired"
+        require(row.get("status") == "PASS" and row.get("performance_diagnostics") is initial
+                and [s["kind"] for s in row["steps"]] == [kind], "Scenario a singolo BAM incompleto.")
+        if row["arm"] != "candidate":
+            continue
+        step = row["steps"][0]
+        require(step.get("alignment_index_actions") == {"generated": 1}
+                and step.get("reference_check_reused") is False
+                and all(step.get(k) is not None for k in ("reference_check_seconds", "reference_cpu_seconds",
+                                                          "alignment_index_seconds")),
+                "Indice privato o verifica completa del riferimento assenti.")
+        if step.get("index_screen") is not None:
+            require(step.get("index_scan_seconds") is not None and step.get("index_cpu_seconds") is not None,
+                    "Durata o tempo CPU della creazione del BAI assenti.")
+        require(step.get("strategy") in ("indexed-chromosomes", "sequential-budgeted", "sequential-scan", "sequential"),
+                "Strategia di acquisizione non documentata.")
+        if step.get("strategy") == "indexed-chromosomes":
+            require(step.get("index_access") == "private-alignment-index" and step.get("staged_bytes") == 0
+                    and (step.get("overlap_checked_at_index") is True or (step.get("overlap_check_processes") or 0) > 0),
+                    "Acquisizione regionale priva di una verifica delle letture appaiate.")
+        if not initial:
+            measured.append(step)
+    return {"timed_candidate_runs": len(measured),
+            "screened_runs": sum(s.get("index_screen") in ("clear", "review") for s in measured),
+            "integrated_runs": sum(s.get("overlap_checked_at_index") is True for s in measured),
+            "panel_check_runs": sum((s.get("overlap_check_processes") or 0) > 0 for s in measured)}
+
+
 def run(options, app, output):
     started = time.monotonic()
-    focused = options.suite == FOCUSED
+    joint = options.suite == FOCUSED
+    focused = joint or options.suite == SINGLE
     deadline = started + COMPUTE_SECONDS if focused else None
     plan = prepare(options, app)
     initial = _stamps(plan)
@@ -180,11 +225,12 @@ def run(options, app, output):
                "smoke": {"status": "NON_ESEGUITO" if smoke else "NON_PREVISTO"},
                "scenarios": {k: _description(k, v) for k, v in plan.items()}}
     if focused:
-        summary.update(protocol=FOCUSED, compute_budget_seconds=COMPUTE_SECONDS,
-                       warmup_scope="joint-dnp-only",
+        summary.update(protocol=options.suite, compute_budget_seconds=COMPUTE_SECONDS,
+                       warmup_scope="joint-dnp-only" if joint else "per-scenario",
                        planned_timed_order=["stable", "candidate", "candidate", "stable"])
-        print("Due BAM interi · diagnostica DNP · due coppie DNP + SNP a ordine invertito.\n"
-              "Limite di calcolo 58 min 30 s. La verifica finale e la chiusura possono richiedere altro tempo.",
+        print("Due BAM interi · diagnostica DNP · due coppie DNP + SNP a ordine invertito." if joint else
+              "Un BAM intero · DNP e SNP separati · diagnostica e due coppie a ordine invertito per scenario.")
+        print("Limite di calcolo 58 min 30 s. La verifica finale e la chiusura possono richiedere altro tempo.",
               flush=True)
     reports = {}
     print(f"Scenari previsti {len(plan)} · {launches} avvii di confronto · {session}", flush=True)
@@ -223,7 +269,7 @@ def run(options, app, output):
                   f"{current['output_free_mib']} MiB liberi sul disco dei risultati", flush=True)
             checkpoint()
             require(_stamps(plan) == initial, "Input cambiati tra due scenari.")
-            extra = {"deadline": deadline, "dnp_warmups": True} if focused else {}
+            extra = {"deadline": deadline, "dnp_warmups": joint} if focused else {}
             report = versions.run_session(request, app, session / name, on_trial=on_trial, **extra)
             if report["status"] != "PASS":
                 reports[name] = report
@@ -232,13 +278,18 @@ def run(options, app, output):
             try:
                 require(_stamps(plan) == initial, "Input cambiati durante la sessione.")
                 _validate(name, report, reports)
-                if focused:
+                if joint:
                     evidence = _regional_evidence(report["trials"])
                     current["regional_evidence"] = evidence
                     print(f"Acquisizione regionale diretta in {evidence['direct_regional_runs']}/2 "
                           "prove cronometrate della 1.0.", flush=True)
                     if not evidence["both_direct"]:
                         print("Attenzione. Il percorso PERF-19 non è confermato in entrambe le prove.", flush=True)
+                elif focused:
+                    evidence = _single_evidence(name, report["trials"])
+                    current["screen_evidence"] = evidence
+                    print(f"Verifica integrata nell’indice in {evidence['integrated_runs']}/2 prove della 1.0.",
+                          flush=True)
                 current["analysis"] = analyze(report["trials"])
             except Exception:
                 reports[name] = {**report, "status": "FAIL", "comparison": None}
@@ -279,12 +330,12 @@ def main(argv):
     downloads = Path.home() / "Downloads"
     parser = argparse.ArgumentParser(description="Benchmark Windows con pannelli integrati GRCh37.")
     parser.add_argument("--app", type=Path, required=True)
-    parser.add_argument("--suite", choices=["full", FOCUSED, *(case.name for case in CASES)], required=True)
+    parser.add_argument("--suite", choices=["full", FOCUSED, SINGLE, *(case.name for case in CASES)], required=True)
     parser.add_argument("--baseline", type=Path, default=downloads / "NewPat-0.9.100-Windows-complete/NewPat/current.json")
     parser.add_argument("--data-dir", type=Path, default=downloads / "FileSapienzaTest")
     parser.add_argument("--output", type=Path)
     options = parser.parse_args(argv)
-    options.show_archive = options.suite == FOCUSED
+    options.show_archive = options.suite in (FOCUSED, SINGLE)
     require(sys.platform == "win32", "La suite richiede le due installazioni Windows.")
     app = options.app.expanduser().resolve(strict=True)
     read_identity(app)

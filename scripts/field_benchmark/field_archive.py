@@ -29,10 +29,12 @@ _STEP = {
                "worker_address_limit_bytes planned_r observed_r staged_bytes "
                "selection_failures selection_sigxfsz selection_min_limit_bytes selection_max_limit_bytes "
                "index_build_processes index_build_seconds index_max_extra_threads "
+               "index_scan_seconds index_cpu_seconds reference_check_seconds reference_cpu_seconds "
                "preparation_seconds output_validation_seconds outside_dnp_acquisition_seconds "
                "target_selection_processes target_selection_seconds overlap_check_processes "
                "overlap_check_seconds mpileup_processes mpileup_seconds"),
     "kind": {"dnp-call", "snp-call"},
+    "index_screen": {"clear", "review"}, "overlap_checked_at_index": bool, "reference_check_reused": bool,
     "serial_retry": bool, "overlap_covered_by_dnp": bool, "selection_fallback": bool,
     "regional_fallback": {"paired-read-overlap", "overlap-check-unavailable", "depth-budget"},
     "alignment_index_actions": _numbers("generated reused restored"),
@@ -125,6 +127,18 @@ def _readme(summary, reports):
     status = _project(summary.get("status"), _STATUS)
     lines = ["NewPat | Confronto delle versioni installate", "",
              "Stato della suite  " + (status or "non disponibile")]
+    if summary.get("protocol") == "single-60":
+        lines += ["Un BAM intero, prove DNP e SNP separate con due coppie a ordine invertito per scenario.",
+                  "PASS riguarda correttezza e comparabilità. Verificare anche la copertura di PERF-20.",
+                  "I tempi CPU sono secondi di calcolo. L’indice può impiegare più core insieme.",
+                  "Il tempo della verifica integrata è compreso in quello dell’indice."]
+        for name in ("primary-dnp", "primary-snp"):
+            evidence = summary.get("scenarios", {}).get(name, {}).get("screen_evidence", {})
+            count = evidence.get("integrated_runs")
+            if type(count) is int and 0 <= count <= 2:
+                lines.append(f"{name}    Verifica integrata in {count}/2 prove cronometrate della 1.0.")
+                if count < 2:
+                    lines.append("Esaminare il controllo separato o il percorso sequenziale.")
     if summary.get("protocol") == "joint-60":
         lines += ["Profilo mirato su due BAM. Il piano esteso comprende anche altri otto scenari.",
                   "Diagnostica iniziale solo DNP. Le due coppie DNP + SNP invertono l’ordine.",
@@ -160,7 +174,7 @@ def _readme(summary, reports):
         if delta is not None:
             line += f"  {delta:+.2f} s".replace(".", ",")
         lines.append(line)
-        if summary.get("protocol") == "joint-60" and report.get("status") == "PASS":
+        if summary.get("protocol") in ("joint-60", "single-60") and report.get("status") == "PASS":
             for pair in (report.get("comparison") or {}).get("pairs", []):
                 keys = ("pair", "stable_seconds", "candidate_seconds", "delta_seconds", "delta_percent")
                 if isinstance(pair, dict) and all(pair.get(k) is not None for k in keys):

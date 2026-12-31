@@ -351,9 +351,9 @@ The kit includes `index_access`, `staged_bytes` and process counts and elapsed s
 
 Compare the same input and filters with a nested SNP panel and with a panel extending beyond the DNP windows. In the first case, a complete zero count for DNP can establish safety for SNP. A positive DNP count cannot establish whether the offending read falls in the smaller panel. The engine must check SNP independently in that case. Change the mapping-quality threshold or flag policy to exercise the independent path even for identical windows. Repeat in a fresh experiment and verify a new index and check.
 
-When `overlap_covered_by_dnp` is true in the SNP step, the version comparison requires a matching DNP record for the same private index, with all parts present, successful and zero. Expect zero SNP `overlap_check_processes` in this case. For a partitioned check, compare elapsed time across the union of the worker intervals. Do not sum their individual durations or subtract the saved check again from total run time.
+When `overlap_covered_by_dnp` is true in the SNP step, the version comparison requires a matching DNP record for the same private index. Either all panel checks must be present, successful and zero, or a completed negative whole-file check must have produced the matching panel proof. Expect zero SNP `overlap_check_processes` in this case. For a partitioned check, compare elapsed time across the union of the worker intervals. Do not sum their individual durations or subtract the saved check again from total run time.
 
-The private index is still built from the original alignment in each experiment. In samtools 1.25, the index command uses `sam_index_build3`, which provides no per-record callback for a panel check. The `view --write-index` option builds an index for a newly written output. Combining these operations would require another alignment file or a separate indexing implementation with its own BAI and CSI validation. The engine keeps the standard index builder and limits the additional checks to the target regions.
+The samtools 1.25 index command uses `sam_index_build3`, which provides no per-record callback. The `view --write-index` option indexes a newly written alignment. PERF-20 uses the underlying public HTSlib APIs for the eligible single-BAM case. Other cases retain the standard index command.
 
 ### Independent sample pileups in a shared pool (PERF-19)
 
@@ -372,6 +372,72 @@ In the dense case, both previous selections hit the size guard in every pair. A 
 The Windows archive reports `selection_failures`, `selection_sigxfsz` (Linux return code −25), and the smallest and largest file limits in bytes when observed. It excludes free-text error details. `index_build_seconds` is the union of recorded private index process intervals. `alignment_index_seconds` also covers coordination and lookup. `index_seconds` for DNP refers to indexing the text pileup in R. These durations can overlap.
 
 For each trial, `caller_active_seconds` is the union of DNP and SNP step intervals. `outside_callers_seconds` measures the remainder of CLI wall time. Within a DNP step, `outside_dnp_acquisition_seconds` includes R processing and all other work outside acquisition. The extended diagnostic runs can also expose preparation and output validation times. SNP preparation includes its pileup. Missing or inconsistent bounds leave derived intervals unknown. `analysis.diagnostics` summarizes resources separately by version. First access and warmup occur in a fixed order and cannot establish a speed comparison.
+
+### Screening pairs while building the private BAI (PERF-20)
+
+On one managed BAM, the engine can check each decoded record while HTSlib
+builds the required full-file index. The screen uses the default pair flags,
+exclusions and mapping-quality policy. If no eligible record anywhere in the
+BAM can trigger the panel check, running the same predicate on a subset
+would also give zero. A possible hit anywhere, even outside the panel,
+requires the existing exact check. A positive or unavailable panel check
+keeps the original ordered acquisition. Depth limits and chromosome planning
+are unchanged. See [resource controls](RESOURCES.md) for eligibility.
+
+The helper uses the same pinned HTSlib as samtools. It reads through the last
+record, passes coordinates and BGZF offsets to HTSlib, and checks finalization,
+serialization and close before producing a report. A failed build never
+publishes a usable index. A missing BGZF EOF marker retains the separate
+panel check, even when HTSlib can still index every remaining record.
+Native tests compare BAI bytes, regional queries and
+whole-file pileups with independent samtools invocations. They also exercise
+incomplete blocks, corrupt checksums, unsorted tails, stale adjacent indexes
+and on-panel and off-panel supplementary reads.
+The flag test covers all 4,096 SAM flag combinations with an ordinary
+template, a missing name and a missing mate reference. Each record selected
+by the samtools predicate must independently request a panel check.
+
+A local Linux acquisition experiment compared `fc4fdea` with PERF-20 using
+samtools 1.25, eight slots and four decoder threads. Each case used one pilot
+pair and four measured pairs alternating the order. The clock covered
+acquisition planning, fresh private index creation, checks and pileup.
+Reference preparation, R analysis and the desktop were outside the timer.
+The eight-contig fixtures used a dense paired BAM (94,467,279 bytes, 400 BED
+windows), a sparse BAM (145,256,027 bytes, 16 windows) and a large BAM
+(563,574,335 bytes, 16 windows). All 30 pairs including pilots produced
+identical BAI and pileup bytes. The screen replaced four checking processes
+in every candidate acquisition.
+
+| Fixture | Caller | Previous median (s) | PERF-20 median (s) | Median within-pair delta (s) |
+| --- | --- | ---: | ---: | ---: |
+| Dense | DNP | 3.469 | 2.937 | −0.481 |
+| Dense | SNP | 3.539 | 3.022 | −0.417 |
+| Sparse | DNP | 0.396 | 0.328 | −0.050 |
+| Sparse | SNP | 0.492 | 0.358 | −0.140 |
+| Large | DNP | 0.541 | 0.567 | −0.026 |
+| Large | SNP | 0.554 | 0.467 | −0.020 |
+
+Median paired differences and differences between medians can have opposite
+signs. In the large DNP case two pairs favored each version. These short
+measurements provide no reliable estimate of a Windows speedup.
+
+Run `Benchmark-Sapienza-PERF20.cmd` or `--suite single-60` to compare the
+installed candidate with 0.9.100 on the complete primary field BAM. After
+the synthetic check, DNP and SNP each receive one diagnostic run per arm
+and two timed pairs in opposite orders. Both scenarios share 3,510 seconds.
+The final checks and shutdown may take additional time. Interpret only
+complete scenarios with matching inputs, results, settings and budgets.
+
+Inspect `screen_evidence` even after PASS. The `index_screen` field reports
+the whole-file result. Only `overlap_checked_at_index` confirms it supplied
+the decision. `index_scan_seconds` and `index_cpu_seconds` measure elapsed
+time and process CPU during the private build. `reference_check_seconds`
+and `reference_cpu_seconds` measure elapsed time and thread CPU around FASTA
+layout verification. A fresh standalone trial requires
+`reference_check_reused` to be false. Several decoder threads can contribute
+CPU seconds concurrently. These timers are nested in the run and must not
+be added to its total. Wall and CPU alone cannot identify disk, scheduling
+or page-cache effects.
 
 ### Container checks for caller comparisons
 

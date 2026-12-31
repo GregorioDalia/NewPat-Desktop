@@ -1,6 +1,24 @@
 NewPat per Windows 11 | Confrontare 0.9.100 e 1.0
 
-Verifica mirata in circa un'ora
+Verifica di PERF-20 su un BAM
+
+Apri Benchmark-Sapienza-PERF20.cmd. Il profilo --suite single-60 usa
+ID16_11.bam intero e il riferimento GRCh37. Applica i pannelli DNP e SNP
+integrati con soglia 0.5. Il secondo BAM non serve. Il kit esegue il test
+sintetico e poi due scenari separati, prima DNP e poi SNP. Ogni scenario
+comprende due avvii diagnostici e due coppie cronometrate a ordine
+invertito. Le sei esecuzioni per scenario devono concordare sui risultati
+e sulle impostazioni. Ogni esecuzione della 1.0 verifica il riferimento e
+costruisce il proprio indice. Nessun risultato passa da una prova all'altra.
+
+Il riepilogo distingue la verifica durante l'indicizzazione dal controllo
+separato sul pannello. Un ripiego corretto resta valido. Se la verifica
+integrata non è stata usata, i tempi non ne dimostrano l'efficacia.
+Il limite di 58 minuti e 30 secondi vale una sola volta per l'intera
+sessione. Il controllo finale degli input e la chiusura possono richiedere
+altro tempo. Se la suite si ferma, conserva lo ZIP parziale.
+
+Verifica di PERF-19 su due BAM
 
 Per verificare PERF-19 apri Benchmark-Sapienza-60.cmd. Il profilo
 --suite joint-60 usa i due BAM completi ID16_11 e ID22_11. Il kit esegue
@@ -27,27 +45,34 @@ Il conteggio delle uscite -25 include anche la diagnostica della candidata.
 Un ripiego sicuro può conservare risultati identici. Verifica sia lo stato
 della suite sia il numero di prove sul percorso da valutare.
 
-Suite automatica Sapienza per Windows 11
+Preparazione comune per Windows 11
 
 Installa la nuova 1.0 in una cartella separata anche se hai già una
 build 1.0 precedente. Conserva la versione 0.9.100. Completa il primo
 avvio di entrambe. Estrai il kit abbinato al commit della nuova 1.0.
 Chiudi gli altri esperimenti, collega l'alimentazione e disattiva la
-sospensione per la durata della prova. Prevedi diverse ore e spazio
-libero sia sul disco dei risultati sia su quello di WSL.
+sospensione per la durata della prova. Verifica lo spazio libero sia sul
+disco dei risultati sia su quello di WSL.
 
-Apri Benchmark-Sapienza-Windows.cmd con un doppio clic. Il kit cerca
+Apri il comando del profilo scelto con un doppio clic. Il kit cerca
 una sola installazione pronta della build corretta e usa questi percorsi
 sotto %USERPROFILE%\Downloads senza aprire finestre di selezione.
 
   NewPat-0.9.100-Windows-complete\NewPat\current.json
-  FileSapienzaTest\ID16_11.bam e un solo altro BAM nella stessa cartella
+  FileSapienzaTest\ID16_11.bam
   FileSapienzaTest\Homo_sapiens.GRCh37.dna.primary_assembly.fa
 
+Per PERF-19 e per la suite completa affianca ID22_11.bam a ID16_11.bam
+senza altri BAM nella cartella. Per PERF-20 basta ID16_11.bam.
 Lascia gli indici .bai o .csi accanto ai BAM e il .fai accanto al FASTA.
 Il kit verifica i pannelli autosomici GRCh37 della 1.0 con il catalogo.
 Entrambe le versioni ricevono gli stessi file. La lista DNP personalizzata
 nella cartella dei dati resta inutilizzata.
+
+Suite completa su due BAM
+
+Apri Benchmark-Sapienza-Windows.cmd per eseguire tutti i nove scenari.
+Il piano completo richiede diverse ore e non ha il limite dei profili brevi.
 
 Scenari in ordine di esecuzione
 
@@ -76,6 +101,8 @@ DNP è insufficiente. Lo scenario joint verifica anche i genotipi congiunti
 tra versioni. Il controllo finale su una famiglia sintetica della sola
 1.0 verifica contaminazione, CPI prenatale, CPI postnatale e sesso fetale
 con risultati attesi. Il suo tempo resta separato.
+
+Risultati di tutti i profili
 
 Al termine condividi soltanto NewPat-Benchmark.zip nella cartella indicata
 dal kit sotto %LOCALAPPDATA%\NewPat-Desktop\collaudi. Lo ZIP contiene il

@@ -305,6 +305,14 @@ def _acquisition_costs(acq):
     if threads and all(n is not None for n in threads):
         result["index_max_extra_threads"] = max(threads)
     result["overlap_covered_by_dnp"] = is_overlap_proof(acq.get("overlap_proof"))
+    samples = acq.get("samples", [acq])
+    if isinstance(samples, list) and len(samples) == 1 and isinstance(samples[0], dict):
+        index = samples[0].get("alignment_index")
+        screen = index.get("pair_screen") if isinstance(index, dict) else None
+        if isinstance(screen, dict) and screen.get("result") in ("clear", "review"):
+            result.update(index_screen=screen["result"], index_scan_seconds=_num(screen.get("elapsed_seconds")),
+                          index_cpu_seconds=_num(screen.get("cpu_seconds")),
+                          overlap_checked_at_index=acq.get("overlap_checked_at_index") is True)
     for key, stages in (
         ("index_build", ("alignment-index",)),
         ("target_selection", ("scan-targets",)),
@@ -387,7 +395,12 @@ def _step_metrics(root, state, phases):
         outside = None
         if dnp and duration is not None and pileup is not None and pileup <= duration:
             outside = round(duration - pileup, 6)
+        ref = _json(work / "input-validation.json").get("reference_check")
+        ref = ref if isinstance(ref, dict) else {}
         rows.append(dict(**_acquisition_costs(acq), kind=kind, ordinal=1 + sum(r["kind"] == kind for r in rows),
+                         reference_check_seconds=_num(ref.get("elapsed_seconds")),
+                         reference_cpu_seconds=_num(ref.get("cpu_seconds")),
+                         reference_check_reused=ref.get("reused") if type(ref.get("reused")) is bool else None,
                          outside_dnp_acquisition_seconds=outside,
                          preparation_seconds=phases.get((kind, step_id, "preparation")),
                          output_validation_seconds=phases.get((kind, step_id, "output-validation")),

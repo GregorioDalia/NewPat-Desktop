@@ -58,8 +58,8 @@ sys.platform = "win32"
 
 def run(options, app, output):
     assert sys.flags.isolated and sys.flags.utf8_mode and sys.flags.dont_write_bytecode
-    assert options.suite in ("full", "joint-60") and output.name == "Risultati privati"
-    assert options.show_archive is (options.suite == "joint-60")
+    assert options.suite in ("full", "joint-60", "single-60") and output.name == "Risultati privati"
+    assert options.show_archive is (options.suite in ("joint-60", "single-60"))
     Path("launched.json").write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
     return 17
 """)
@@ -109,7 +109,7 @@ def test_powershell_selects_exactly_one_ready_installation_without_dialogs(tmp_p
     assert not result_file.exists()
 
     _write(app / ".runtime/backend.json", BINDING)
-    for flag in (["--suite=full"], ["--suite", "full"], ["--suite", "joint-60"]):
+    for flag in (["--suite=full"], ["--suite", "full"], ["--suite", "joint-60"], ["--suite", "single-60"]):
         args = [*flag, "--output", str(tmp_path / "Risultati privati")]
         result = _run(tmp_path, [*command, *args])
         assert result.returncode == 17, result.stdout

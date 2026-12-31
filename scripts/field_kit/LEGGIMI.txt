@@ -2,7 +2,8 @@ Collaudo compatto NewPat con ID16_11
 Windows 11 e macOS Apple Silicon
 
 Per il confronto Sapienza tra la 0.9.100 e la candidata Windows leggi
-Confronto-versioni.txt. Apri Benchmark-Sapienza-60.cmd per lo scenario
+Confronto-versioni.txt. Apri Benchmark-Sapienza-PERF20.cmd per DNP e SNP
+separati sul BAM principale, Benchmark-Sapienza-60.cmd per lo scenario
 congiunto mirato o Benchmark-Sapienza-Windows.cmd per tutti i nove scenari.
 Per scegliere manualmente i file usa Confronta-Versioni-Windows.cmd.
 Le istruzioni che seguono riguardano il collaudo compatto della sola 1.0.
