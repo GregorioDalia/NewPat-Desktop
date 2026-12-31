@@ -335,7 +335,8 @@ def _guard_depth_pool(parallel, task_count):
 
 def _verify_depth_budget(bams, samples, bed, windows, targets, samtools, cancellation, parallel, *, indexes=None):
     limit = parallel["budget"].get("verify_depth_limit")
-    if limit is None or parallel["workers"] < 2 or len(targets) < 2 or _guard_depth_pool(parallel, len(targets)):
+    planned = parallel.get("planned_workers", len(targets))
+    if limit is None or parallel["workers"] < 2 or len(targets) < 2 or _guard_depth_pool(parallel, planned):
         return
     deadline = time.monotonic() + 5
     if indexes is None:
@@ -479,12 +480,10 @@ def _validated_targets(bams, samples, bed, reference, staging, samtools, cancell
     return windows, lengths, targets, dictionary, all_coordinate_sorted
 
 
-def _chromosomes(bams, samples, bed, reference, staging, samtools, cancellation, document):
-    windows, lengths, targets, dictionary, all_coordinate_sorted = _validated_targets(
-        bams, samples, bed, reference, staging, samtools, cancellation, document)
-    parallel = document.get("parallel")
+def _chromosome_plan(validated, parallel, *, outputs=1):
+    windows, lengths, targets, dictionary, all_coordinate_sorted = validated
     if parallel is not None:
-        parallel["planned_workers"] = min(parallel["workers"], len(targets))
+        parallel["planned_workers"] = min(parallel["workers"], max(len(targets), outputs))
     if not all_coordinate_sorted:
         return [], "non-coordinate-header", {}, windows
     if parallel is None:
@@ -609,14 +608,25 @@ def _run_pileup_tasks(tasks, cancellation, document, metadata, *, monitor=None, 
 def _parallel_chromosomes(contigs, command, staging, output, cancellation, document, metadata, *,
                           monitor=None, inputs=(), regions=None):
     """Assemble independently acquired chromosome fragments in dictionary order."""
+    tasks = _chromosome_tasks(contigs, regions, command, inputs, staging)
+    _run_pileup_tasks(tasks, cancellation, document, metadata, monitor=monitor)
+    _assemble_fragments(tasks, output, cancellation)
+
+
+def _chromosome_tasks(contigs, regions, command, inputs, staging, *, sample_id=None):
     tasks = []
     for index, contig in enumerate(contigs):
         region = (regions or {}).get(contig, contig)
         details = {"stage": "mpileup-chromosome", "contig": contig}
+        if sample_id is not None:
+            details["sample_id"] = sample_id
         if region != contig:
             details["region"] = region
         tasks.append(([*command, "-r", region, *inputs], staging / f"chromosome-{index:06d}.pileup", details))
-    _run_pileup_tasks(tasks, cancellation, document, metadata, monitor=monitor)
+    return tasks
+
+
+def _assemble_fragments(tasks, output, cancellation):
     for _, path, _ in tasks:
         cancellation.check()
         with path.open("rb") as source:
@@ -831,10 +841,26 @@ def _stage_target_bams(bams, samples, bed, directory, samtools, cancellation, do
     return selected
 
 
+def _region_blocker(inputs, samples, bed, windows, contigs, samtools, cancellation,
+                    document, indexes, staging, metadata):
+    """Both joint and independent outputs need the same depth and mate safeguards."""
+    parallel = document["parallel"]
+    _verify_depth_budget(inputs, samples, bed, windows, contigs, samtools, cancellation, parallel, indexes=indexes)
+    if parallel["workers"] == 1:
+        return "depth-budget"
+    for number, (bam, sample) in enumerate(zip(inputs, samples, strict=True)):
+        reason = chromosome_overlap_reason(
+            bam, document["mpileup_options"], samtools, cancellation, document, sample["sample_id"],
+            index=indexes[number] if indexes else None, bed=bed, scratch=staging, metadata=metadata)
+        if reason:
+            return reason
+    return None
+
+
 def _acquire(bams, samples, bed, reference, staging, output, cancellation, document, metadata, samtools):
-    contigs, reason, regions, windows = _chromosomes(bams, samples, bed, reference, staging,
-                                                     samtools, cancellation, document)
+    validated = _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document)
     parallel = document.get("parallel")
+    contigs, reason, regions, windows = _chromosome_plan(validated, parallel)
     inputs = bams
     access = "sequential-scan"
     if not contigs and reason in {"single-worker", "single-chromosome"}:
@@ -861,17 +887,10 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
     validation = direct_alignment_indexes(bams, managed) if direct else nullcontext()
     with validation as indexes:
         if contigs:
-            _verify_depth_budget(inputs, samples, bed, windows, contigs, samtools, cancellation, parallel, indexes=indexes)
-            if parallel["workers"] == 1:
-                contigs, reason = [], "depth-budget"
-            else:
-                for number, (bam, sample) in enumerate(zip(inputs, samples, strict=True)):
-                    overlap_reason = chromosome_overlap_reason(
-                        bam, document["mpileup_options"], samtools, cancellation, document, sample["sample_id"],
-                        index=indexes[number] if indexes else None, bed=bed, scratch=staging, metadata=metadata)
-                    if overlap_reason:
-                        contigs, reason = [], overlap_reason
-                        break
+            blocker = _region_blocker(inputs, samples, bed, windows, contigs, samtools, cancellation,
+                                      document, indexes, staging, metadata)
+            if blocker:
+                contigs, reason = [], blocker
             if indexes is None:
                 access = "private-target-index" if contigs else "private-target-scan"
             elif contigs:
@@ -914,12 +933,56 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
                     raise
 
 
+def _regional_samples(bams, samples, indexes, contigs, regions, bed, reference, staging, directory,
+                      cancellation, document, metadata, samtools):
+    """One bounded pool for the whole cohort. Never join sample columns or budget per BAM."""
+    parallel = document["parallel"]
+    document.update(index_access="private-alignment-index", strategy="indexed-chromosomes")
+    command = [samtools, "mpileup", "-l", str(bed), "-f", str(reference), *document["mpileup_options"], "-X"]
+    groups = []
+    for number, (bam, index, sample) in enumerate(zip(bams, indexes, samples, strict=True), 1):
+        parts = staging / f"sample-{number:04d}"
+        parts.mkdir()
+        sample.update(strategy=document["index_access"], pileup=f"sample-{number:04d}.pileup")
+        groups.append(_chromosome_tasks(contigs, regions, command, (str(bam), index), parts,
+                                        sample_id=sample["sample_id"]))
+    # Interleave samples, but concatenate each output in BAM dictionary order.
+    tasks = [task for column in zip(*groups, strict=True) for task in column]
+    parallel.update(tasks=len(tasks), workers=min(parallel["workers"], parallel["planned_workers"]),
+                    reason="indexed-chromosomes")
+    _write_json(metadata, document)
+    with progress.phase("dnp-indexed-pileup", workflow="dnp-call", sample_ids=[s["sample_id"] for s in samples]):
+        _run_pileup_tasks(tasks, cancellation, document, metadata)
+        for sample, fragments in zip(samples, groups, strict=True):
+            with (directory / sample["pileup"]).open("xb") as handle:
+                _assemble_fragments(fragments, handle, cancellation)
+                sample["pileup_bytes"] = handle.tell()
+
+
 def _acquire_per_sample(bams, samples, bed, reference, staging, directory, cancellation, document, metadata, samtools):
-    # Apply the same target, reference and alignment checks before launching any pileup.
-    *_, sorted_inputs = _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document)
+    validated = _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document)
+    parallel = document.get("parallel")
+    *_, sorted_inputs = validated
+    contigs, _, regions, windows = _chromosome_plan(validated, parallel, outputs=len(samples))
+    managed = [s.get("alignment_index") for s in samples]
+    if (contigs and all(managed) and all(b.suffix.lower() == ".bam" for b in bams)
+            and all(s["input_bytes"] >= _SCAN_MIN_BYTES for s in samples)):
+        with direct_alignment_indexes(bams, managed) as indexes:
+            blocker = _region_blocker(bams, samples, bed, windows, contigs, samtools, cancellation,
+                                      document, indexes, staging, metadata)
+            if blocker is None:
+                return _regional_samples(bams, samples, indexes, contigs, regions, bed, reference, staging,
+                                         directory, cancellation, document, metadata, samtools)
+            document["regional_fallback"] = blocker
+            return _sample_scans(bams, samples, "sequential-scan", bed, reference, directory, cancellation,
+                                 document, metadata, samtools)
     inputs, access = bams, "sequential-scan"
     if sorted_inputs:
         inputs, access = _scan_inputs(bams, samples, bed, staging, samtools, cancellation, document)
+    _sample_scans(inputs, samples, access, bed, reference, directory, cancellation, document, metadata, samtools)
+
+
+def _sample_scans(inputs, samples, access, bed, reference, directory, cancellation, document, metadata, samtools):
     tasks = []
     options = [samtools, "mpileup", "-l", str(bed), "-f", str(reference), *document["mpileup_options"]]
     for index, (bam, sample) in enumerate(zip(inputs, samples, strict=True), 1):
@@ -932,7 +995,7 @@ def _acquire_per_sample(bams, samples, bed, reference, staging, directory, cance
     if parallel is not None:
         parallel.update(tasks=len(tasks), planned_workers=min(len(tasks), parallel["workers"]))
         parallel["workers"] = parallel["planned_workers"]
-        parallel["reason"] = "sample-budget"
+        parallel["reason"] = document.get("regional_fallback", "sample-budget")
         if (parallel["budget"].get("verify_depth_limit") and parallel["workers"] > 1
                 and not _guard_depth_pool(parallel, len(tasks))):
             # Per-sample pileups do not rely on a depth probe.

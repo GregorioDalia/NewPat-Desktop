@@ -1095,10 +1095,10 @@
       "evidence": {
         "path": "src/newpat_scientific/dnp_pileup.py",
         "source_lines": [
-          629,
-          914
+          639,
+          933
         ],
-        "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0",
+        "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1106,15 +1106,15 @@
               40,
               40
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              521,
-              626
+              520,
+              636
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "docker/scientific-runtime/Dockerfile",
@@ -1151,10 +1151,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              917,
-              949
+              936,
+              1012
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           }
         ],
         "url": "https://www.htslib.org/doc/1.25/samtools-mpileup.html"
@@ -1237,18 +1237,18 @@
     {
       "id": "indexed_bam_acquisition",
       "value": {
-        "budgeted_strategy": "indexed-chromosomes for one eligible alignment, per-sample for two or more alignments",
-        "partition": "one task per sample for multiple inputs; otherwise one task per eligible target chromosome",
-        "partition_requirements": "two or more admitted workers and target chromosomes, coordinate-sorted and matching alignment dictionaries, unambiguous region names",
+        "budgeted_strategy": "indexed-chromosomes for eligible inputs, independent per-sample scans otherwise for batches",
+        "partition": "one task per sample and target chromosome in a single pool, or one ordered scan per sample",
+        "partition_requirements": "two or more admitted workers and target chromosomes, coordinate-sorted and matching alignment dictionaries, unambiguous region names and passing depth and overlap checks. Multiple independent outputs require managed BAMs of at least 16 MiB each.",
         "selection": "Managed BAM chromosome tasks use samtools mpileup -X -r with the original BAM and its private index. CRAM tasks use an indexed selection prepared with samtools view -M -X -L -T. All tasks retain the original BED.",
         "indexed_access_scope": "whole target chromosome or one inclusive bounding interval for compact targets",
         "processes_per_task": 1,
         "sample_order": "original alignment-list order",
         "result_order": "sample order follows the original list; rows within each sample follow its alignment dictionary order",
-        "fallback": "A depth or overlap guard switches direct BAM processing to one sequential scan of the original file. With an indexed selection the caller can scan that selection instead.",
+        "fallback": "On a failed safety check every sample is read in order from its original file. A single input with an indexed selection can scan that selection instead.",
         "failed_indexed_read": "After supervised workers finish, failed sample or chromosome outputs retry alone with unchanged scientific parameters.",
         "dictionary_requirements": "identical ordered alignment @SQ dictionaries; panel targets present; shared contigs have equal reference lengths and every CRAM contig exists in the local FASTA",
-        "concurrency_estimate": "With supported filters each task costs 2 × max(288, 48 + ceil(largest target length / 2^20)) MiB. Single-BAM chromosome tasks share 25% of the remaining budget after coordinator RSS, up to 40% for two workers when their estimates fit. Independent sample scans share 50%.",
+        "concurrency_estimate": "With supported filters each task costs 2 × max(288, 48 + ceil(largest target length / 2^20)) MiB. Single-BAM chromosome tasks share 25% of the remaining budget after coordinator RSS, up to 40% for two workers when their estimates fit. Multi-input workers share 50%.",
         "compact_region": {
           "maximum_fraction_of_contig": 0.5,
           "minimum_bases_skipped": 1000000,
@@ -1259,8 +1259,8 @@
         "private_index": "Chromosome workers read the original BAM through its experiment-specific BAI or CSI. Only CRAM and low-level invocations without a managed index need a CSI on the selected reads.",
         "external_indexes_used": false,
         "overlap_guard": "If overlap removal is active and the engine detects possible cross-chromosome template handling or cannot complete the check, one process reads all chromosomes in order.",
-        "concurrent_samtools_limit": "minimum of available sample or chromosome tasks, assigned worker ceiling, and the number fitting the phase memory budget",
-        "bounded_selection": "For coordinate-sorted BAMs of at least 16 MiB on Linux with prlimit. Each selection must stay below 64 MiB and one eighth of the input size. A failed or oversized selection reverts the entire batch to the original files.",
+        "concurrent_samtools_limit": "minimum of the larger of sample and target chromosome counts, assigned worker ceiling, and the number fitting the phase memory budget. Whole sample scans are also capped by sample count.",
+        "bounded_selection": "Only for ordered scans of coordinate-sorted BAMs of at least 16 MiB on Linux with prlimit. Each selection must stay below 64 MiB and one eighth of the input size. A failed or oversized selection reverts the entire batch to the original files.",
         "index_workers": "At most two concurrent private index builds on POSIX for a BAM batch with at least two inputs of 16 MiB or more and at least two admitted workers.",
         "selection_workers": "After indexing, eligible panel selections use up to two admitted sample workers, including after successive threaded index builds. A failed pair finishes before cleanup and full-batch fallback.",
         "index_threads": "In automatic mode the R budget reserves a separate indexing phase. For BAM-only batches using BAI, a file of at least 16 MiB can request 2–4 HTSlib decompression threads after allowing for the main and I/O threads. Five to seven available slots favor one threaded index at a time when all files qualify. A final unpaired sample can use the full allowance."
@@ -1268,32 +1268,32 @@
       "applies_to": "dnp-call",
       "origin": "NewPat scientific engine",
       "description": {
-        "it": "Il primo caller genera BAI o CSI per ciascun BAM e CRAI per ciascun CRAM nello spazio privato dell’esperimento. Quando le risorse e i BAM lo consentono, DNPcall prepara fino a due indici alla volta. In automatico, per i BAM di almeno 16 MiB con indice BAI, può assegnare da due a quattro thread alla decompressione di ciascun file nel rispetto dei limiti di CPU e memoria. Terminata questa fase, può selezionare le letture di due campioni insieme. Solo i passaggi dello stesso esperimento condividono questi indici. Per i BAM idonei anche una scansione singola può limitarsi alle letture che intersecano il pannello. Se la selezione temporanea non riesce o raggiunge il limite di spazio, il gruppo viene letto dai file originali. I digest M5 dichiarati dagli allineamenti vengono verificati rispetto al FASTA selezionato. Gli ingressi vengono verificati rispetto al riferimento e al dizionario comune delle sequenze. Con più campioni una scansione produce un file per campione, con concorrenza limitata da CPU e memoria. Con un solo BAM idoneo, i processi leggono direttamente il file originale per cromosoma, anche su intervalli ristretti. Usano l’indice dell’esperimento senza scrivere un secondo BAM e il relativo CSI. Se i controlli sulla profondità o sulle sovrapposizioni lo richiedono, un solo processo legge il BAM originale in ordine con gli stessi filtri e la stessa profondità. Per i CRAM e le chiamate dirette al modulo prive di indice dell’esperimento, i processi per cromosoma usano una copia indicizzata delle letture selezionate. Oltre 8000 letture di profondità i processi idonei sono sorvegliati in memoria e gli output incompleti vengono ritentati singolarmente. Senza supervisione, i task cromosomici richiedono evidenza di profondità da un indice privato e le scansioni per campione vengono eseguite una alla volta.",
-        "en": "The first caller builds a private BAI or CSI for each BAM and a CRAI for each CRAM. DNPcall can prepare up to two indexes at a time when the budget and BAM inputs permit. In automatic mode, DNPcall can assign two to four decompression threads per BAM of at least 16 MiB when building BAI indexes within the CPU and memory limits. Once indexing finishes, it can select reads for two eligible samples at a time. Only steps in the same experiment share these indexes. For eligible BAMs, even a single scan can read just the alignments overlapping the panel. If the temporary selection fails or reaches its size limit, the entire batch is read from the original files. Declared alignment M5 digests are checked against the selected FASTA. Every input is checked against the reference and the common sequence dictionary. Multiple inputs use one sequential scan and one output per sample, with a CPU- and memory-bounded pool. With one eligible BAM, workers read the original file directly by chromosome, including eligible bounded regions. They use the experiment’s index without writing a second BAM and CSI. If depth or overlap checks require a sequential scan, one worker reads the original BAM in order at the same depth and with the same filters. For CRAM and low-level calls without an experiment index, chromosome workers use an indexed copy of the selected reads. Above depth 8000, eligible workers are memory-supervised and incomplete outputs retry individually. Without supervision, chromosome tasks require indexed depth evidence and separate sample scans run one at a time."
+        "it": "Il primo caller genera BAI o CSI per ciascun BAM e CRAI per ciascun CRAM nello spazio privato dell’esperimento. Quando le risorse e i BAM lo consentono, DNPcall prepara fino a due indici alla volta. In automatico, per i BAM di almeno 16 MiB con indice BAI, può assegnare da due a quattro thread alla decompressione di ciascun file nel rispetto dei limiti di CPU e memoria. Per le scansioni ordinate può poi selezionare le letture di due campioni insieme. Solo i passaggi dello stesso esperimento condividono questi indici. Per i BAM idonei anche una scansione singola può limitarsi alle letture che intersecano il pannello. Se la selezione temporanea non riesce o raggiunge il limite di spazio, il gruppo viene letto dai file originali. I digest M5 dichiarati dagli allineamenti vengono verificati rispetto al FASTA selezionato. Gli ingressi vengono verificati rispetto al riferimento e al dizionario comune delle sequenze. Ogni campione ha il proprio pileup. Con più BAM idonei di almeno 16 MiB ciascuno, un unico gruppo di processi entro i limiti di CPU e memoria distribuisce le letture per campione e cromosoma. Come per un solo BAM idoneo, i processi leggono il file originale con il suo indice privato, anche su intervalli ristretti. I frammenti di ciascun campione vengono riuniti nell’ordine del dizionario, senza BAM o indici intermedi. Se i controlli sulla profondità o sulle sovrapposizioni impediscono la suddivisione, ciascun BAM viene letto in ordine con gli stessi filtri e la stessa profondità. Per i CRAM e le chiamate dirette al modulo prive di indice dell’esperimento, i processi per cromosoma usano una copia indicizzata delle letture selezionate. Oltre 8000 letture di profondità i processi idonei sono sorvegliati in memoria e gli output incompleti vengono ritentati singolarmente. Senza supervisione, i task cromosomici richiedono evidenza di profondità da un indice privato e le scansioni per campione vengono eseguite una alla volta.",
+        "en": "The first caller builds a private BAI or CSI for each BAM and a CRAI for each CRAM. DNPcall can prepare up to two indexes at a time when the budget and BAM inputs permit. In automatic mode, DNPcall can assign two to four decompression threads per BAM of at least 16 MiB when building BAI indexes within the CPU and memory limits. For ordered scans, it can then select reads for two eligible samples at a time. Only steps in the same experiment share these indexes. For eligible BAMs, even a single scan can read just the alignments overlapping the panel. If the temporary selection fails or reaches its size limit, the entire batch is read from the original files. Declared alignment M5 digests are checked against the selected FASTA. Every input is checked against the reference and the common sequence dictionary. Each sample has its own pileup. For eligible batches of BAMs of at least 16 MiB each, one CPU- and memory-bounded pool schedules work by sample and chromosome. As for one eligible BAM, workers read the original file directly through its private index, including eligible bounded regions. They assemble each sample in dictionary order without intermediate BAMs or indexes. If depth or overlap checks block partitioning, each original BAM is scanned in order at the same depth and with the same filters. For CRAM and low-level calls without an experiment index, chromosome workers use an indexed copy of the selected reads. Above depth 8000, eligible workers are memory-supervised and incomplete outputs retry individually. Without supervision, chromosome tasks require indexed depth evidence and separate sample scans run one at a time."
       },
       "evidence": {
         "path": "src/newpat_scientific/dnp_pileup.py",
         "source_lines": [
-          356,
-          518
+          357,
+          517
         ],
-        "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0",
+        "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              629,
-              914
+              639,
+              933
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              521,
-              626
+              520,
+              636
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1301,7 +1301,7 @@
               206,
               235
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1309,7 +1309,7 @@
               125,
               141
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1323,9 +1323,9 @@
             "path": "src/newpat_scientific/dnp_blocks.R",
             "source_lines": [
               575,
-              633
+              635
             ],
-            "sha256": "563ba1a72ca19847064c3ccb4695ed9163db121ed78a76f71baa80e4adb66d3f"
+            "sha256": "b962f3150da4500d2236abbc99a94b9a19197ce4a74e9c7a8de36c142d2cb531"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1339,9 +1339,9 @@
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
               272,
-              353
+              354
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1349,7 +1349,7 @@
               51,
               90
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/panels.py",
@@ -1362,10 +1362,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              917,
-              949
+              936,
+              1012
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/scratch.py",
@@ -1381,7 +1381,7 @@
               43,
               44
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1440,7 +1440,7 @@
           1,
           570
         ],
-        "sha256": "563ba1a72ca19847064c3ccb4695ed9163db121ed78a76f71baa80e4adb66d3f",
+        "sha256": "b962f3150da4500d2236abbc99a94b9a19197ce4a74e9c7a8de36c142d2cb531",
         "dependencies": [
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1571,18 +1571,18 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              629,
-              914
+              639,
+              933
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              521,
-              626
+              520,
+              636
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1590,15 +1590,15 @@
               246,
               269
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              917,
-              1049
+              936,
+              1112
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
@@ -1606,7 +1606,7 @@
               319,
               550
             ],
-            "sha256": "563ba1a72ca19847064c3ccb4695ed9163db121ed78a76f71baa80e4adb66d3f"
+            "sha256": "b962f3150da4500d2236abbc99a94b9a19197ce4a74e9c7a8de36c142d2cb531"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1622,15 +1622,15 @@
               51,
               90
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              441,
-              479
+              442,
+              480
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           }
         ]
       }
@@ -1712,7 +1712,7 @@
         "nested_worker_pools": false,
         "result_order": "input task order",
         "memory_estimate": "max(2 * loaded coordinator RSS, module estimate); serial if workload is not observed",
-        "acquisition_phase": "one task per eligible chromosome, within the CPU, phase worker and memory ceilings. A compact panel can use one bounding interval per chromosome.",
+        "acquisition_phase": "one shared pool of sample and chromosome tasks within the CPU, phase worker and memory ceilings. A compact panel can use one bounding interval per chromosome.",
         "stage_overlap": false,
         "accounting": "one samtools process per acquisition task; waiting coordinators excluded",
         "internal_library_threads": 1,
@@ -1728,8 +1728,8 @@
       "applies_to": "dnp-call",
       "origin": "NewPat scientific engine and client",
       "description": {
-        "it": "Il tetto dei processi è fissato all’avvio dalle capacità assegnate a hardware, ambiente e container e dal massimo richiesto; non segue la memoria libera istantanea. Ogni fase fissa il proprio pool entro quel tetto, con riserva proporzionale del 20%, memoria residente del coordinatore conteggiata separatamente e stima del carico. Non esiste un minimo universale di 2 GiB per worker: la stima usa il maggiore fra il doppio della RSS del coordinatore caricato e il modello del modulo, quando disponibile. La stima non è una prenotazione di memoria né una garanzia contro OOM. Capacità o carico non misurabili mantengono la fase seriale. I pool annidati restano seriali, i thread interni sono limitati e i risultati mantengono l’ordine delle attività. Con un solo input idoneo, un indice privato, filtri supportati e profondità verificata o memoria supervisionata, il numero di processi samtools dipende dai cromosomi del pannello, dai limiti di processi e CPU e dalla memoria disponibile per la fase. Ogni attività elabora un cromosoma. Con più input, ogni attività elabora un campione. Il modello attribuisce a ciascun BAM l’intera stima di memoria per un input, inclusa la quota per la sequenza di riferimento. Con un solo BAM, il pool usa di norma un quarto del budget residuo dopo la memoria del coordinatore. Due processi cromosomici possono usare fino al 40% se vi rientra la somma dei costi stimati. Si usa la stima calcolata sul riferimento in esame. Con più BAM il pool può usare metà del budget residuo. Il calcolo dei blocchi DNP usa la dimensione effettiva dei blocchi nel proprio modello; non sovrappone acquisizione e calcolo. Il numero di processi R dipende dal numero di attività e dalle risorse assegnate. Un limite esplicito dell’utente prevale entro il budget dell’esecuzione. Un gruppo condivide un blocco già letto mentre i campioni vengono calcolati in sequenza. Su Linux il motore legge i cgroup del processo e le radici dei mount, inclusi i controller v1 combinati, e applica i limiti visibili più restrittivi del processo e dei suoi antenati. Se non riesce ad associare un controller montato al processo, usa un solo worker. Se mancano i dati dei mount, controlla i percorsi standard dei controller. Le sessioni grafiche e da riga di comando dello stesso utente condividono CPU e memoria disponibili sullo stesso runtime. Il budget assegnato all’ammissione rimane fisso fino al termine dell’esperimento. Ogni fase pianifica il proprio lavoro entro questi limiti. Se le risorse sono insufficienti, l’esperimento attende. Quando c’è spazio per tutte le richieste, NewPat tiene conto anche dei limiti espliciti degli esperimenti ancora in coda nell’applicazione. Al rilascio delle risorse, gli esperimenti in attesa nello stesso processo ricontrollano la disponibilità e l’ordine della coda. Se la capacità è sconosciuta viene eseguito un calcolo alla volta. Limiti facoltativi distinti per il pileup e il calcolo R dei DNP possono ridurre il massimo globale in ciascuna fase.",
-        "en": "The run-wide process ceiling is fixed at startup from assigned hardware, environment and container capacities and the requested maximum; it does not track transient free memory. Each phase fixes its pool within that ceiling, reserving 20% proportionally, accounting separately for coordinator RSS and estimating its workload. There is no universal 2GiB floor per worker: the estimate is the larger of twice the loaded coordinator RSS and a module workload estimate when available. This is neither a memory reservation nor an OOM guarantee. Unknown capacity or workload keeps the phase serial. Nested pools stay serial, internal threads are limited and results retain task order. With one eligible input, a private index, supported filters and bounded depth or supervised worker memory, the samtools worker count depends on the panel chromosomes, worker and CPU ceilings, and the phase memory budget. Each task handles one chromosome. With multiple inputs each task handles one sample. The model charges the full single-input memory estimate, including the reference allowance, for each BAM. For a single BAM the pool normally gets a quarter of the work budget remaining after coordinator memory. Two chromosome processes can share up to 40% if their combined estimated cost fits. The estimate uses the target reference lengths. For multiple BAMs the pool can use half the remaining budget. DNP block processing uses actual block sizes in its workload model; acquisition and processing do not overlap. The R worker pool depends on the number of tasks and the assigned resources. An explicit worker limit overrides this default within the run budget. Group processing shares one parsed block while each sample is computed in sequence. On Linux the engine reads the process’s cgroup memberships and mount roots, including combined v1 controllers, and applies the strictest visible quotas from the process and its ancestors. An unmappable mounted controller restricts the pool to one worker. If mount metadata is unavailable, the engine checks the standard controller paths. Desktop and command-line sessions of the same user share the CPU and memory available on one runtime. The allocation is fixed at admission until the experiment finishes. Each phase plans its work within these limits. An experiment waits if capacity is insufficient. When all requests fit, NewPat also accounts for explicit limits on experiments still queued in the desktop app. On release, waiters in the same process recheck capacity and queue order. With unknown capacity, one calculation runs at a time. Separate optional ceilings for DNP pileup and DNP R computation can reduce the global limit in each phase."
+        "it": "Il tetto dei processi è fissato all’avvio dalle capacità assegnate a hardware, ambiente e container e dal massimo richiesto; non segue la memoria libera istantanea. Ogni fase fissa il proprio pool entro quel tetto, con riserva proporzionale del 20%, memoria residente del coordinatore conteggiata separatamente e stima del carico. Non esiste un minimo universale di 2 GiB per worker: la stima usa il maggiore fra il doppio della RSS del coordinatore caricato e il modello del modulo, quando disponibile. La stima non è una prenotazione di memoria né una garanzia contro OOM. Capacità o carico non misurabili mantengono la fase seriale. I pool annidati restano seriali, i thread interni sono limitati e i risultati mantengono l’ordine delle attività. Con input idonei, indici privati, filtri supportati e profondità verificata o memoria supervisionata, il numero di processi samtools dipende dai cromosomi del pannello, dai limiti di processi e CPU e dalla memoria disponibile per la fase. Ogni attività elabora un cromosoma di un campione oppure una scansione ordinata di un campione. Il modello attribuisce a ciascun processo l’intera stima di memoria per un input, inclusa la quota per la sequenza di riferimento. Con un solo BAM, il pool usa di norma un quarto del budget residuo dopo la memoria del coordinatore. Due processi cromosomici possono usare fino al 40% se vi rientra la somma dei costi stimati. Si usa la stima calcolata sul riferimento in esame. Con più BAM il pool può usare metà del budget residuo. Il calcolo dei blocchi DNP usa la dimensione effettiva dei blocchi nel proprio modello; non sovrappone acquisizione e calcolo. Il numero di processi R dipende dal numero di attività e dalle risorse assegnate. Un limite esplicito dell’utente prevale entro il budget dell’esecuzione. Un gruppo condivide un blocco già letto mentre i campioni vengono calcolati in sequenza. Su Linux il motore legge i cgroup del processo e le radici dei mount, inclusi i controller v1 combinati, e applica i limiti visibili più restrittivi del processo e dei suoi antenati. Se non riesce ad associare un controller montato al processo, usa un solo worker. Se mancano i dati dei mount, controlla i percorsi standard dei controller. Le sessioni grafiche e da riga di comando dello stesso utente condividono CPU e memoria disponibili sullo stesso runtime. Il budget assegnato all’ammissione rimane fisso fino al termine dell’esperimento. Ogni fase pianifica il proprio lavoro entro questi limiti. Se le risorse sono insufficienti, l’esperimento attende. Quando c’è spazio per tutte le richieste, NewPat tiene conto anche dei limiti espliciti degli esperimenti ancora in coda nell’applicazione. Al rilascio delle risorse, gli esperimenti in attesa nello stesso processo ricontrollano la disponibilità e l’ordine della coda. Se la capacità è sconosciuta viene eseguito un calcolo alla volta. Limiti facoltativi distinti per il pileup e il calcolo R dei DNP possono ridurre il massimo globale in ciascuna fase.",
+        "en": "The run-wide process ceiling is fixed at startup from assigned hardware, environment and container capacities and the requested maximum; it does not track transient free memory. Each phase fixes its pool within that ceiling, reserving 20% proportionally, accounting separately for coordinator RSS and estimating its workload. There is no universal 2GiB floor per worker: the estimate is the larger of twice the loaded coordinator RSS and a module workload estimate when available. This is neither a memory reservation nor an OOM guarantee. Unknown capacity or workload keeps the phase serial. Nested pools stay serial, internal threads are limited and results retain task order. With eligible inputs, private indexes, supported filters and bounded depth or supervised worker memory, the samtools worker count depends on the panel chromosomes, worker and CPU ceilings, and the phase memory budget. Each task handles one chromosome of one sample or one ordered sample scan. The model charges the full single-input memory estimate, including the reference allowance, for each worker. For a single BAM the pool normally gets a quarter of the work budget remaining after coordinator memory. Two chromosome processes can share up to 40% if their combined estimated cost fits. The estimate uses the target reference lengths. For multiple BAMs the pool can use half the remaining budget. DNP block processing uses actual block sizes in its workload model; acquisition and processing do not overlap. The R worker pool depends on the number of tasks and the assigned resources. An explicit worker limit overrides this default within the run budget. Group processing shares one parsed block while each sample is computed in sequence. On Linux the engine reads the process’s cgroup memberships and mount roots, including combined v1 controllers, and applies the strictest visible quotas from the process and its ancestors. An unmappable mounted controller restricts the pool to one worker. If mount metadata is unavailable, the engine checks the standard controller paths. Desktop and command-line sessions of the same user share the CPU and memory available on one runtime. The allocation is fixed at admission until the experiment finishes. Each phase plans its work within these limits. An experiment waits if capacity is insufficient. When all requests fit, NewPat also accounts for explicit limits on experiments still queued in the desktop app. On release, waiters in the same process recheck capacity and queue order. With unknown capacity, one calculation runs at a time. Separate optional ceilings for DNP pileup and DNP R computation can reduce the global limit in each phase."
       },
       "evidence": {
         "path": "src/newpat_scientific/parallel.R",
@@ -1777,15 +1777,15 @@
               206,
               235
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              521,
-              626
+              520,
+              636
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1809,7 +1809,7 @@
               383,
               549
             ],
-            "sha256": "563ba1a72ca19847064c3ccb4695ed9163db121ed78a76f71baa80e4adb66d3f"
+            "sha256": "b962f3150da4500d2236abbc99a94b9a19197ce4a74e9c7a8de36c142d2cb531"
           },
           {
             "path": "src/newpat/resources.py",
@@ -1839,13 +1839,13 @@
             "path": "src/newpat_scientific/dnp_blocks.R",
             "source_lines": [
               575,
-              633
+              635
             ],
-            "sha256": "563ba1a72ca19847064c3ccb4695ed9163db121ed78a76f71baa80e4adb66d3f"
+            "sha256": "b962f3150da4500d2236abbc99a94b9a19197ce4a74e9c7a8de36c142d2cb531"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
-            "sha256": "563ba1a72ca19847064c3ccb4695ed9163db121ed78a76f71baa80e4adb66d3f",
+            "sha256": "b962f3150da4500d2236abbc99a94b9a19197ce4a74e9c7a8de36c142d2cb531",
             "source_lines": [
               76,
               79
@@ -1886,10 +1886,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              917,
-              949
+              936,
+              1012
             ],
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0"
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e"
           }
         ]
       }
@@ -2171,18 +2171,18 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0",
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e",
             "source_lines": [
-              726,
-              814
+              736,
+              824
             ]
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0",
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e",
             "source_lines": [
-              521,
-              604
+              520,
+              603
             ]
           },
           {
@@ -2195,10 +2195,10 @@
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "b38b3b87c68db901c6e0e7113f099e0af0f18290c74d5f7da75705b9d4f8b6b0",
+            "sha256": "fe40b1abd5e4d18abdcd384d668fc364a9307dc54602c7a164250818d582842e",
             "source_lines": [
-              834,
-              883
+              844,
+              902
             ]
           }
         ]

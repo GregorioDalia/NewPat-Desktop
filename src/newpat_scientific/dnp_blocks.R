@@ -575,7 +575,9 @@ newpat_dnp_write_metrics <- function(path, value) {
 newpat_dnp_acquisition_budget <- function(chromosomes, samples, settings, reference) {
   chromosomes <- unique(chromosomes)
   requested <- newpat_parallel_positive(Sys.getenv("NEWPAT_DNP_PILEUP_WORKERS"), "NEWPAT_DNP_PILEUP_WORKERS")
-  tasks <- if (samples > 1L) samples else length(chromosomes)
+  # A single pool serves either sample scans or regional reads. Bound the
+  # latter by the number of contigs, never a separate grant for every BAM.
+  tasks <- max(samples, length(chromosomes))
   plan <- newpat_parallel_budget(tasks, workers = requested, workload_observed = FALSE)
   # Full-file indexing finishes before pileup. A single target chromosome
   # limits pileup tasks, not the number of compressed blocks in the BAM.

@@ -172,10 +172,82 @@ class NativeDnpIndexes(unittest.TestCase):
                                      folder, folder / "evidence.json", budget=budget)
         return (folder / "result").read_bytes(), result
 
+    def _separate_pileups(self, folder, *, workers=8, **budget):
+        folder.mkdir()
+        bamlist = folder / "samples.list"
+        bamlist.write_text("".join(f"{bam}\n" for bam in self.bams))
+        with settings_context("dnp-call", {"max_depth": 3}, folder):
+            report = generate_pileup(bamlist, self.bed, self.reference, folder / "pileups", folder,
+                                     folder / "evidence.json", budget={"mode": "auto", "workers": workers, **budget},
+                                     per_sample=True)
+        for sample, bam in zip(report["samples"], self.bams, strict=True):
+            expected = samtools("mpileup", "-l", self.bed, "-f", self.reference, *dnp_pileup.MPILEUP_OPTIONS,
+                                "-d", "3", bam)
+            self.assertEqual((folder / "pileups" / sample["pileup"]).read_bytes(), expected)
+        return report
+
+    def test_independent_regional_pileups_use_one_pool_and_new_private_indexes_each_run(self):
+        # A late empty fragment and the opposite BED/dictionary orders must not
+        # shift rows or transfer columns between samples.
+        self.write_bam(self.bams[1], 1, self.contigs[:1])
+        self.bed.write_text("chr1\t39\t43\nchr2\t39\t43\nchr2\t59\t63\n")
+        self.set_indexes(("stale-newer", "corrupt"))
+        empty = self.inputs / "empty.bam"
+        self.write_bam(empty, 2, ())
+        self.bams.append(empty)
+        before = self.input_snapshot()
+        for iteration in range(2):
+            folder = self.root / str(iteration)
+            with shared_input_indexes(self.root), patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0), \
+                    patch.object(dnp_pileup, "select_for_scan", side_effect=AssertionError("unexpected projection")):
+                report = self._separate_pileups(folder)
+            self.assertEqual(self.input_snapshot(), before)
+            self.assertEqual(report["strategy"], "indexed-chromosomes")
+            self.assertEqual(report["index_access"], "private-alignment-index")
+            self.assertEqual(report["staged_bytes"], 0)
+            self.assertFalse(report["external_indexes_used"])
+            self.assertEqual([s["alignment_index"]["action"] for s in report["samples"]], ["generated"] * 3)
+            self.assertEqual(report["parallel"]["workers"], 3)
+            self.assertEqual(report["parallel"]["tasks"], 6)
+            self.assertLessEqual(report["parallel"]["observed_max_processes"], 3)
+            tasks = [p for p in report["processes"] if p["stage"] == "mpileup-chromosome"]
+            self.assertEqual([(t["sample_id"], t["contig"]) for t in tasks],
+                             [(bam.stem, c) for c in self.contigs for bam in self.bams])
+            self.assertTrue(all(t["region"].startswith("{" + t["contig"] + "}:") for t in tasks))
+            self.assertFalse(list(folder.glob("indexed-*")))
+
+    def test_regional_batch_assembly_is_atomic_even_after_one_complete_output(self):
+        original = dnp_pileup._assemble_fragments
+
+        def fail_second(tasks, output, cancellation):
+            if output.name.endswith("0002.pileup"):
+                raise OSError("second sample failed")
+            original(tasks, output, cancellation)
+
+        folder = self.root / "failed"
+        with shared_input_indexes(self.root), patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0), \
+                patch.object(dnp_pileup, "_assemble_fragments", side_effect=fail_second), \
+                self.assertRaisesRegex(OSError, "second sample failed"):
+            self._separate_pileups(folder)
+        self.assertEqual(json.loads((folder / "evidence.json").read_text())["status"], "failed")
+        self.assertFalse((folder / "pileups").exists())
+        self.assertFalse(list(folder.glob(".pileups-*")))
+        self.assertFalse(list(folder.glob("indexed-*")))
+
+    def test_inconclusive_depth_disables_regional_pool_for_every_sample(self):
+        with shared_input_indexes(self.root), patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0), \
+                patch.object(dnp_pileup, "_sample_depth_evidence", return_value=("index-counts-unavailable", None)):
+            report = self._separate_pileups(self.root / "unsafe-depth", verify_depth_limit=8000)
+        self.assertEqual(report["regional_fallback"], "depth-budget")
+        self.assertEqual(report["index_access"], "sequential-scan")
+        self.assertEqual(report["parallel"]["workers"], 1)
+        self.assertFalse(any(p["stage"] in ("mpileup-chromosome", "scan-targets") for p in report["processes"]))
+
     @unittest.skipUnless(sys.platform == "linux" and shutil.which("prlimit"), "Linux file limit required")
     def test_bounded_sample_scans_reuse_only_private_indexes_and_retry_the_full_batch(self):
-        # Both BED windows intersect each read. Selection must neither duplicate
-        # records nor silently omit the second contig absent from the newer BAI.
+        # A single target contig still needs the bounded scan path. Both BED
+        # windows intersect each read on the contig absent from the newer BAI.
+        self.bed.write_text("chr1\t39\t43\nchr1\t59\t63\n")
         expected = [samtools("mpileup", "-l", self.bed, "-f", self.reference, *dnp_pileup.MPILEUP_OPTIONS,
                              "-d", "3", bam) for bam in self.bams]
         self.set_indexes(("stale-newer", "corrupt"))
@@ -432,6 +504,12 @@ class NativeDnpIndexes(unittest.TestCase):
             self.assertFalse(any("overlap_proof" in p for p in unsafe))
             self.assertFalse(Path(result["samples"][1]["alignment_index"]["path"]).with_suffix(".overlap").exists())
 
+            separate = self._separate_pileups(self.root / "mixed-independent")
+            self.assertEqual(separate["regional_fallback"], "paired-read-overlap")
+            self.assertEqual(separate["index_access"], "sequential-scan")
+            self.assertEqual([p["stage"] for p in separate["processes"] if p["stage"].startswith("mpileup")],
+                             ["mpileup-sample"] * 2)
+
     def test_target_projection_preserves_gapped_reads_overlap_handling_and_depth_caps(self):
         # The input contains a pair overlapping both loci, a deletion at a
         # target, and a spliced read skipping a target. BED filtering may drop
@@ -549,6 +627,61 @@ class NativeDnpIndexes(unittest.TestCase):
                 self.assertEqual(result["index_access"], "private-target-scan")
                 self.assertEqual(result["parallel"]["reason"], "paired-read-overlap")
 
+    def _fixed_capacity_helper(self):
+        helper = self.root / "capacity.R"
+        helper.write_text(
+            'source(Sys.getenv("NEWPAT_TEST_PARALLEL_SOURCE"))\n'
+            'capacity <- newpat_parallel_capacity()\n'
+            'capacity$cpu_limit <- capacity$worker_ceiling <- 12L\n'
+            'capacity$memory_capacity_mib <- 65536L\n'
+            'capacity$memory_budget_mib <- floor(0.8 * capacity$memory_capacity_mib)\n'
+            '.newpat_parallel_capacity_cache$value <- capacity\n')
+        return helper
+
+    def test_managed_multisample_chromosomes_match_serial_tables_pileups_and_genotypes(self):
+        # Uncompressed off-panel reads reach the real size threshold without
+        # turning this native integration check into a large pileup benchmark.
+        padding = "A" * 4096
+        sam = self.root / "with-padding.sam"
+        for bam in self.bams:
+            sam.write_bytes(samtools("view", "-h", "--no-PG", bam))
+            with sam.open("a") as out:
+                for i in range(4096):
+                    out.write(f"off{i}\t0\tchr1\t700\t60\t4M\t*\t0\t0\tTACG\tIIII\tZZ:Z:{padding}\n")
+            samtools("view", "-u", "-o", bam, sam)
+            self.assertGreaterEqual(bam.stat().st_size, dnp_pileup._SCAN_MIN_BYTES)
+        self.set_indexes(("stale-newer", "corrupt"))
+        before = self.input_snapshot()
+        helper = self._fixed_capacity_helper()
+        outputs = []
+        for mode in ("serial", "auto"):
+            folder = self.root / mode
+            run = execute_workflow(
+                "dnp-call", folder, panel=str(self.panel), reference=str(self.reference),
+                samples=[{"sample_id": b.stem, "path": str(b)} for b in self.bams],
+                parallel=True, execution_mode=mode, parallel_helper=helper,
+                env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_DNP_R_WORKERS="1",
+                         NEWPAT_MAX_WORKERS="", NEWPAT_DNP_PILEUP_WORKERS="", NEWPAT_PARALLEL_CHILD="",
+                         NEWPAT_TEST_PARALLEL_SOURCE=str(HELPERS / "parallel.R")))
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:] + run.stdout[-2000:])
+            decision = json.loads((folder / "work/dnp-pileup.json").read_text())
+            self.assertEqual([s["alignment_index"]["action"] for s in decision["samples"]], ["generated"] * 2)
+            if mode == "auto":
+                self.assertEqual(decision["index_access"], "private-alignment-index")
+                self.assertEqual(decision["staged_bytes"], 0)
+                self.assertEqual(decision["parallel"]["tasks"], 4)
+                self.assertNotIn("scan-targets", [p["stage"] for p in decision["processes"]])
+            else:
+                self.assertEqual(decision["parallel"]["workers"], 1)
+            exports = [folder / "output/summary/output_AllGenotypes.txt"]
+            for bam in self.bams:
+                exports.append(folder / f"pileups/{bam.stem}.pileup")
+                exports.append(folder / f"output/individual_outputs/full_output_{bam.stem}.txt")
+            outputs.append([path.read_bytes() for path in exports])
+            self.assertTrue(all(outputs[-1]))
+            self.assertEqual(self.input_snapshot(), before)
+        self.assertEqual(*outputs)
+
     def test_eight_chromosome_pileup_matches_serial_counts_and_genotypes(self):
         # Only the host capacity is synthetic. The native caller, scheduling,
         # private indexing, individual samtools processes and tables are real.
@@ -564,14 +697,7 @@ class NativeDnpIndexes(unittest.TestCase):
         bam = self.bams[0]
         self.write_bam(bam, 0, self.contigs, depth=1200)
         expected = self.sequential_oracle("-d", "80")
-        helper = self.root / "capacity.R"
-        helper.write_text(
-            'source(Sys.getenv("NEWPAT_TEST_PARALLEL_SOURCE"))\n'
-            'capacity <- newpat_parallel_capacity()\n'
-            'capacity$cpu_limit <- capacity$worker_ceiling <- 12L\n'
-            'capacity$memory_capacity_mib <- 65536L\n'
-            'capacity$memory_budget_mib <- floor(0.8 * capacity$memory_capacity_mib)\n'
-            '.newpat_parallel_capacity_cache$value <- capacity\n')
+        helper = self._fixed_capacity_helper()
         tables = []
         for mode, workers in (("serial", 1), ("auto", len(self.contigs))):
             folder = self.root / mode

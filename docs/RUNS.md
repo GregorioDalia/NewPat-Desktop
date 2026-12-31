@@ -71,6 +71,8 @@ SNP processing from BAM or CRAM keeps `work/snp_regions.bed`, `work/pileup.txt` 
 
 For a run with `strategy: indexed-chromosomes`, check `index_access` to distinguish the two indexed methods. On the direct path, `staged_bytes` is zero. This field measures temporary alignment selections and their indexes. It excludes the private index of the original file and the pileup itself.
 
+With multiple DNP inputs, `indexed-chromosomes` schedules a separate task for every sample and target chromosome. The process records identify the sample, chromosome and task number. A supervised retry keeps the original task number. Each sample record identifies its own pileup and byte count. When a safety check prevents partitioning, `regional_fallback` identifies the reason. A failed bounded selection instead records `selection_fallback`. In that case discarded partial files can leave `staged_bytes` at zero even after work was done.
+
 In a budgeted run, `parallel.planned_workers` records the count before the acquisition checks, `parallel.workers` the count assigned at dispatch and `parallel.reason` the reason.
 
 In DNPcall, `parallel.budget.index_thread_limit` gives the allocation for private index creation before pileup. The optional `index_worker_limit` and `selection_worker_limit` describe how many sample files the engine can process together in each phase. For each `alignment-index` process, `extra_threads` records the number of decoders requested from samtools. Zero means the ordinary index command. For a threaded build, allow for the main and I/O threads as well. Use process timestamps to check actual overlap. Reusing an index within the same experiment does not start another index process.

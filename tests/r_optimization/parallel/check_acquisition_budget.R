@@ -177,9 +177,9 @@ main <- function() {
         expected <- switch(configuration$name, "capable" = 5L, "maximum-two" = 2L,
                            "eight-contigs" = 8L, "six-cpus" = 6L, "manual-phase" = 3L,
                            "limited" = 2L, "pair-at-budget" = 2L, "pair-only" = 2L, "larger-pair-at-budget" = 2L,
-                           "larger-worker" = 2L, "multi-bam" = 2L, "multi-capped" = 2L, "multi-limited" = 2L,
-                           "three-bams" = 3L, "eight-bams" = 8L,
-                           "unlimited-depth" = 5L, "high-depth" = 5L, "multi-high-depth" = 2L, 1L)
+                           "larger-worker" = 2L, "multi-bam" = 8L, "multi-capped" = 2L, "multi-limited" = 2L,
+                           "three-bams" = 8L, "eight-bams" = 8L,
+                           "unlimited-depth" = 5L, "high-depth" = 5L, "multi-high-depth" = 8L, 1L)
         stopifnot(evidence$budget$workers == expected)
         # Indexing can use all of its own grant even with just one chromosome.
         index_limit <- switch(configuration$name, "serial" = 1L, "multi-serial" = 1L, "nested" = 1L,
@@ -191,7 +191,7 @@ main <- function() {
         if (configuration$name %in% c("multi-bam", "multi-limited", "three-bams", "eight-bams")) {
           stopifnot(evidence$budget$input_bams == samples,
                     evidence$budget$memory_per_worker_mib == 576,
-                    evidence$budget$tasks == samples,
+                    evidence$budget$tasks == max(samples, length(chromosomes)),
                     evidence$budget$acquisition_pool_budget_mib ==
                       (evidence$budget$memory_budget_mib - evidence$budget$coordinator_rss_mib) / 2)
         }
