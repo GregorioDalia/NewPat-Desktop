@@ -33,6 +33,7 @@ RUN apt-get update \
 FROM base
 ENV NEWPAT_CRAN_REPOSITORY=https://p3m.dev/cran/__linux__/noble/2025-02-27
 COPY --from=deflate-build /opt/newpat-libdeflate/ /opt/newpat-libdeflate/
+COPY src/newpat_scientific/checked_bai.c /opt/newpat/lib/newpat_scientific/
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -67,6 +68,13 @@ RUN apt-get update \
         ./configure --prefix=/usr/local --with-libdeflate \
     && make -j"$(nproc)" \
     && make install \
+    && hts="htslib-${SAMTOOLS_VERSION}" \
+    && install -d /usr/local/lib/newpat \
+    && cc -std=c11 -O2 -Wall -Wextra -I"$hts" /opt/newpat/lib/newpat_scientific/checked_bai.c "$hts/libhts.a" \
+        -L/opt/newpat-libdeflate/lib $(sed -n 's/^HTSLIB_static_[A-Z]* = //p' "$hts/htslib_static.mk") \
+        -o /usr/local/lib/newpat/checked-bai \
+    && nm --defined-only /usr/local/lib/newpat/checked-bai | grep -w libdeflate_deflate_decompress \
+    && sha256sum /usr/local/bin/samtools | cut -d' ' -f1 > /usr/local/lib/newpat/samtools.sha256 \
     && nm --defined-only /usr/local/bin/samtools | grep -w libdeflate_deflate_decompress \
     && install -D -m 0644 LICENSE /usr/share/doc/newpat-samtools/samtools/LICENSE \
     && install -D -m 0644 "htslib-${SAMTOOLS_VERSION}/LICENSE" \

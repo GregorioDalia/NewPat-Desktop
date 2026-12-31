@@ -31,7 +31,7 @@ class EngineInventoryTests(unittest.TestCase):
     def test_scientific_modules_ship_in_the_installer_and_the_runtime(self):
         source = PROJECT_ROOT / "src" / "newpat_scientific"
         required = {path.relative_to(PROJECT_ROOT).as_posix()
-                    for pattern in ("*.py", "*.R", "*.json", "catalog_data/*.json")
+                    for pattern in ("*.py", "*.c", "*.R", "*.json", "catalog_data/*.json")
                     for path in source.glob(pattern)}
         shipped = set((PROJECT_ROOT / "distribution-files.txt").read_text(encoding="utf-8").splitlines())
         dockerfile = PROJECT_ROOT / "docker/scientific-runtime/Dockerfile"

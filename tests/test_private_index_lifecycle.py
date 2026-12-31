@@ -138,3 +138,90 @@ def test_waiter_can_cancel_without_interrupting_a_private_index_writer(bam):
         fresh = prepare_alignment_index(bam, lengths, build_index)
         assert fresh["action"] == "generated"
         assert fresh["path"] != first["path"]
+
+
+@pytest.mark.parametrize("failure", ["cancel", "failed", "empty", "no-report", "version", "partial", "suffix",
+                                     "result", "changed"])
+def test_index_screen_and_index_must_commit_together(bam, monkeypatch, failure):
+    from newpat_scientific import scratch
+
+    monkeypatch.setattr(scratch, "_matching_tool", lambda _: scratch.file_identity(bam))
+    stopped = False
+
+    def interrupt(command):
+        nonlocal stopped
+        assert command[1:3] == ["index", "2"]
+        Path(command[3]).write_bytes(b"" if failure == "empty" else b"incomplete")
+        if failure != "no-report":
+            report = {"version": b"checked-bai-v2 clear 4 5\n", "partial": b"checked-bai-v1 clear 4",
+                      "suffix": b"checked-bai-v1 clear 4 5\njunk", "result": b"checked-bai-v1 unknown 4 5\n"}
+            Path(command[4]).write_bytes(report.get(failure, b"checked-bai-v1 clear 4 5\n"))
+        if failure == "changed":
+            bam.write_bytes(b"changed")
+        stopped = failure == "cancel"
+        return int(failure == "failed")
+
+    with shared_input_indexes(bam.parent):
+        private = Path(os.environ["NEWPAT_INPUT_INDEX_DIR"])
+        with pytest.raises(KeyboardInterrupt if failure == "cancel" else ValidationError):
+            prepare_alignment_index(bam, {"1": 10}, interrupt, cancelled=lambda: stopped,
+                                    screen_pairs=True, extra_threads=2)
+        assert all(item.suffix == ".lock" for item in private.iterdir())
+        with existing_alignment_index(bam) as borrowed:
+            assert borrowed is None
+
+
+def test_fresh_experiment_rechecks_reference_and_builds_new_index_with_its_own_screen(tmp_path, monkeypatch):
+    from newpat_scientific import scratch
+
+    monkeypatch.delenv("NEWPAT_SCRATCH_ROOT", raising=False)
+    bam = tmp_path / "input.bam"
+    bam.write_bytes(b"source")
+    reference = tmp_path / "reference.fa"
+    reference.write_bytes(b">chr1\nAAAA\n")
+    fai = tmp_path / "reference.fa.fai"
+    fai.write_bytes(b"chr1\t4\t6\t4\t5\n")
+    monkeypatch.setattr(scratch, "_matching_tool", lambda _: scratch.file_identity(bam))
+    calls = []
+
+    def builder(command):
+        calls.append(command[3])
+        Path(command[3]).write_bytes(b"complete")
+        Path(command[4]).write_bytes(b"checked-bai-v1 clear 400 850\n")
+        return 0
+
+    bindings = set()
+    for _ in range(2):
+        with shared_input_indexes(tmp_path):
+            for expected in [False, True]:
+                ref = scratch.verify_reference_indexes(reference, fai)
+                assert ref["reused"] is expected and ref["elapsed_seconds"] >= 0 and ref["cpu_seconds"] >= 0
+                index = prepare_alignment_index(bam, {"chr1": 4}, builder, screen_pairs=True, extra_threads=3)
+                assert (index["action"] == "reused") is expected
+                if expected:
+                    assert "pair_screen" not in index
+                else:
+                    bindings.add(index["pair_screen"]["binding"])
+                    assert index["pair_screen"]["elapsed_seconds"] == .0004
+                    assert index["pair_screen"]["cpu_seconds"] == .00085
+        assert not Path(index["path"]).exists()
+    assert len(calls) == len(bindings) == 2
+
+
+def test_wrong_samtools_digest_uses_the_original_index_command(bam, monkeypatch):
+    from newpat_scientific import scratch
+
+    with shared_input_indexes(bam.parent):
+        directory = Path(os.environ["NEWPAT_INPUT_INDEX_DIR"])
+        helper = directory / "checked-bai"
+        helper.write_bytes(b"companion")
+        monkeypatch.setattr(scratch, "_CHECKED_BAI", helper)
+        monkeypatch.setattr(scratch.shutil, "which", lambda _: str(bam))
+        helper.with_name("samtools.sha256").write_text("0" * 64)
+
+        def regular(command):
+            assert command[:6] == ["samtools", "index", "-b", "-@", "4", "-o"]
+            return build_index(command)
+
+        index = prepare_alignment_index(bam, {"1": 10}, regular, screen_pairs=True, extra_threads=4)
+        assert "pair_screen" not in index

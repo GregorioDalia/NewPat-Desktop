@@ -106,7 +106,7 @@ class SnpPreparation:
                 extra_threads = pileup_pool._index_extra_threads(limit, 1)
         index_started = time.monotonic()
         index = prepare_alignment_index(self.bam, sequences, run_command, cancelled=cancelled,
-                                        extra_threads=extra_threads)
+                                        extra_threads=extra_threads, screen_pairs=reason is None)
         index_seconds = time.monotonic() - index_started
         metadata = work_dir / "snp-acquisition.json"
         plan = {"strategy": "sequential-scan" if reason else "planning", "contigs": contigs,
@@ -272,7 +272,8 @@ def _acquire_pileup(command, staged_output, cancellation, document, metadata):
                     if direct:
                         source = bam
                         check_options = dict(index=paths[0], bed=bed, scratch=staging, metadata=metadata,
-                                             snp=True, monitor=lambda live: _check_pool_rss(live, plan["pool_rss_limit_mib"]))
+                                             snp=True, alignment=index,
+                                             monitor=lambda live: _check_pool_rss(live, plan["pool_rss_limit_mib"]))
                     else:
                         source = _select_target_bam(bam, bed, index, staging, command,
                                                     cancellation, document, metadata)
@@ -369,7 +370,7 @@ def prepare_snp(request: object) -> SnpPreparation:
         if reference.suffix.lower() in {".gz", ".bgz", ".bgzf"}:
             gzi = require_sidecar(reference, ".gzi", "Indice FASTA BGZF").resolve()
             sources.append(gzi)
-        verify_reference_indexes(reference, fasta_index, gzi)
+        reference_check = verify_reference_indexes(reference, fasta_index, gzi)
         lengths = reference_lengths(fasta_index)
         contigs = lengths.keys()
         for suffix in alignment_index_suffixes(bam):
@@ -419,7 +420,8 @@ def prepare_snp(request: object) -> SnpPreparation:
             warnings.append({"code": "input.existing_pileup_acquisition_settings", "path": str(pileup),
                              "row": None, "message": "Pileup esistente: i parametri di acquisizione "
                              "non possono modificarlo: " + ", ".join(acquisition_changes)})
-    write_input_report(work_dir, "snp-call", warnings, normalized=[(panel, normalized_panel)])
+    write_input_report(work_dir, "snp-call", warnings, normalized=[(panel, normalized_panel)],
+                       reference_check=reference_check if mode == "bam" else None)
     command = None
     if mode == "bam":
         write_snp_bed(positions, bed_file)

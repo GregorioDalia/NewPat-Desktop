@@ -68,10 +68,11 @@ SCIENTIFIC_FILES = {
 
 
 SAMTOOLS_COMPARISON_FILES = {
-    "docker/scientific-runtime/Dockerfile", ".github/scripts/qualify_native.sh",
+    "docker/scientific-runtime/Dockerfile", "src/newpat_scientific/checked_bai.c",
+    ".github/scripts/qualify_native.sh",
     ".github/scripts/compare_samtools.py", ".github/scripts/test_compare_samtools.py",
     ".github/scripts/compare_native_oracles.py", ".github/workflows/native-scientific-parity.yml",
-    "tests/native_r_helpers.py", "tests/test_native_r_caller_inputs.py",
+    "tests/native_r_helpers.py", "tests/test_native_r_caller_inputs.py", "tests/test_native_r_checked_bai.py",
     "tests/test_native_r_cram.py", "tests/test_native_r_fetal_sex.py",
 }
 

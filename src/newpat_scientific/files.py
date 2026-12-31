@@ -498,7 +498,7 @@ def require_population_frequencies(path: Path, marker_type: str | None = None, *
 
 
 def write_input_report(work_dir: Path, workflow: str, warnings: list[dict], *,
-                       normalized=None, population: Path | None = None) -> None:
+                       normalized=None, population: Path | None = None, reference_check=None) -> None:
     """Record warnings and normalization provenance without changing source data."""
     copies = []
     for original, prepared in normalized or []:
@@ -509,6 +509,8 @@ def write_input_report(work_dir: Path, workflow: str, warnings: list[dict], *,
         copies.append(values)
     report = {"schema_version": 1, "workflow": workflow, "status": "validated",
               "warnings": warnings, "normalizations": copies}
+    if reference_check is not None:
+        report["reference_check"] = reference_check
     if population is not None:
         # CPI publication uses the original decimals after R has finished.
         with population.open("rb") as handle:

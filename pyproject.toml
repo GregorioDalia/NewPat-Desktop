@@ -33,7 +33,7 @@ namespaces = false
 
 [tool.setuptools.package-data]
 "newpat.desktop" = ["web/*", "web/vendor/*", "web/vendor/licenses/*", "web/vendor/pdfmake/*", "native/windows/*", "native/windows/x64/*", "panel_data/catalog.json", "panel_data/*/*.txt"]
-newpat_scientific = ["catalog_data/*.json", "*.R", "settings_data.json"]
+newpat_scientific = ["*.c", "catalog_data/*.json", "*.R", "settings_data.json"]
 
 [tool.pytest.ini_options]
 addopts = "-q"

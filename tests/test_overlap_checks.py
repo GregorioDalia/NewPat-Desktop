@@ -256,3 +256,71 @@ def test_guarded_check_failure_does_not_retry_without_memory_limit(inputs, monke
         retry.assert_not_called()
         assert "serial_retry" not in plan
         assert not index.with_suffix(".overlap").exists()
+
+
+def integrated(inputs):
+    check = prepare(inputs)
+    return dict(action="generated", format="BAI", path=str(inputs[1]),
+                pair_screen=dict(result="clear", binding=overlap.screen_identity(inputs[1], check.stamps[:3])))
+
+
+@pytest.mark.parametrize("change", ["bam", "index", "tool", "action", "path", "proof", "result", "type",
+                                     "mapq", "orphans", "excluded"])
+def test_changed_identity_or_policy_forces_exact_panel_check(inputs, monkeypatch, change):
+    bam, index, bed = inputs
+    alignment = integrated(inputs)
+    options = []
+    if change == "bam":
+        bam.write_bytes(b"new bam")
+    elif change == "index":
+        index.write_bytes(b"new index")
+    elif change == "tool":
+        monkeypatch.setattr(overlap.shutil, "which", lambda _: str(bed))
+    elif change == "action":
+        alignment["action"] = "reused"
+    elif change == "path":
+        alignment["path"] = str(index.parent / "other.bai")
+    elif change == "proof":
+        alignment["pair_screen"].pop("binding")
+    elif change == "result":
+        alignment["pair_screen"]["result"] = "review"
+    elif change == "type":
+        alignment["format"] = "CSI"
+    else:
+        options = {"mapq": ["-q", "2"], "orphans": ["-A"], "excluded": ["--ff", "0x604"]}[change]
+    doc = {"processes": []}
+
+    def scan(command, handle, cancellation, document, record):
+        assert command[1:3] == ["view", "-c"]
+        document["processes"].append(record)
+        handle.write(b"1\n")
+
+    monkeypatch.setattr(pool, "_tracked_execute", scan)
+    reason = pool.chromosome_overlap_reason(bam, options, sys.executable, pool.Cancellation(), doc, "sample",
+                                            index=index, bed=bed, scratch=bam.parent, alignment=alignment)
+    assert reason == "paired-read-overlap" and "overlap_checked_at_index" not in doc
+    assert len(doc["processes"]) == 1 and not index.with_suffix(".overlap").exists()
+
+
+def test_index_screen_publishes_only_scoped_panel_evidence_to_the_next_caller(inputs, monkeypatch):
+    bam, index, bed = inputs
+    alignment = integrated(inputs)
+    evidence = {"processes": []}
+    assert pool.chromosome_overlap_reason(bam, [], sys.executable, pool.Cancellation(), evidence, "sample",
+                                          index=index, bed=bed, alignment=alignment) is None
+    assert evidence == {"processes": [], "overlap_checked_at_index": True}
+    for target, covered in ((SUBSET, True), (b"chr2\t8\t12\n", False)):
+        bed.write_bytes(target)
+        second = {"processes": []}
+
+        def scan(command, handle, cancellation, document, record):
+            document["processes"].append(record)
+            handle.write(b"0\n")
+
+        monkeypatch.setattr(pool, "_tracked_execute", scan)
+        assert pool.chromosome_overlap_reason(bam, [], sys.executable, pool.Cancellation(), second, "sample",
+                                              index=index, bed=bed, snp=True, scratch=bam.parent,
+                                              alignment=dict(alignment, action="reused")) is None
+        assert (second.get("overlap_proof") == alignment["panel_proof"]) is covered
+        assert len(second["processes"]) == int(not covered)
+        assert "overlap_checked_at_index" not in second

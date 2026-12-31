@@ -10,6 +10,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 import os
+import re
+import shutil
 from pathlib import Path
 import tempfile
 import time
@@ -145,16 +147,20 @@ def verify_reference_indexes(reference, fai, gzi=None):
     def check():
         return verify_layout(reference, fai, gzi is not None, "it", gzi)
 
+    start = time.monotonic()
+    cpu = time.thread_time()
     directory = os.getenv("NEWPAT_INPUT_INDEX_DIR")
     if os.name != "posix" or not directory:
         check()
-        return
+        reused = False
+    else:
+        def build(destination):
+            destination.write_text(check(), encoding="ascii")
 
-    def build(destination):
-        destination.write_text(check(), encoding="ascii")
-
-    indexes = (fai, gzi) if gzi else (fai,)
-    _cached_index(reference, Path(directory), ".verified-fasta", build, None, sidecars=indexes)
+        indexes = (fai, gzi) if gzi else (fai,)
+        _, reused = _cached_index(reference, Path(directory), ".verified-fasta", build, None, sidecars=indexes)
+    return {"reused": reused, "elapsed_seconds": time.monotonic() - start,
+            "cpu_seconds": time.thread_time() - cpu}
 
 
 def verify_reference_md5(bam, expected, reference, staging, run_command, *, samtools="samtools", cancelled=None):
@@ -180,8 +186,50 @@ def bam_uses_bai(lengths):
     return all(length <= 2**29 for length in lengths.values())
 
 
+# Only the image-built companion and its matching samtools are eligible.
+# Standalone installations and the older samtools parity job retain their own indexer.
+_CHECKED_BAI = Path("/usr/local/lib/newpat/checked-bai")
+
+
+def _matching_tool(samtools):
+    if not _CHECKED_BAI.is_file():
+        return None
+    tool = shutil.which(samtools)
+    if not tool:
+        return None
+    path = Path(tool)
+    try:
+        stamp = file_identity(path)
+        expected = _CHECKED_BAI.with_name("samtools.sha256").read_text(encoding="ascii").strip()
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() == expected:
+                return stamp
+    except (OSError, UnicodeError):
+        pass
+    return None
+
+
+def screen_identity(path, stamps):
+    # The result travels in the step metadata to the SNP child. A different
+    # run, alignment, private index or samtools cannot consume the result.
+    return hashlib.sha256(repr(("checked-bai-v1", str(path), stamps)).encode()).hexdigest()
+
+
+def _screen_report(path):
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(96)
+    except OSError as exc:
+        raise ValidationError("Resoconto BAI non disponibile.") from exc
+    match = re.fullmatch(rb"checked-bai-v1 (clear|review) ([0-9]{1,19}) ([0-9]{1,19})\n", data)
+    if not match:
+        raise ValidationError("Resoconto incompleto durante la creazione dell’indice BAI.")
+    return {"result": match[1].decode("ascii"), "elapsed_seconds": int(match[2]) / 1e6,
+            "cpu_seconds": int(match[3]) / 1e6}
+
+
 def prepare_alignment_index(bam, lengths, run_command, *, samtools="samtools", cancelled=None,
-                            extra_threads=0):
+                            extra_threads=0, screen_pairs=False):
     """Bind the full-file index to current input bytes in a fresh managed experiment."""
     directory = os.getenv("NEWPAT_INPUT_INDEX_DIR")
     if not directory:
@@ -196,11 +244,33 @@ def prepare_alignment_index(bam, lengths, run_command, *, samtools="samtools", c
         if extra_threads:
             options.extend(["-@", str(extra_threads)])
 
+    screen = None
+    tool = (_matching_tool(samtools) if screen_pairs and suffix == ".bai"
+            and bam.suffix.lower() == ".bam" and extra_threads in (2, 3, 4) else None)
+
     def build(destination):
-        if run_command([samtools, "index", *options, "-o", str(destination), str(bam)]):
+        nonlocal screen
+        if tool is not None:
+            report = destination.with_name("screen.txt")
+            command = [str(_CHECKED_BAI), "index", str(extra_threads), str(destination), str(report), str(bam)]
+        else:
+            command = [samtools, "index", *options, "-o", str(destination), str(bam)]
+        if run_command(command):
             raise ValidationError(f"{bam.name}: impossibile creare l'indice {suffix}. "
                                   "Verificare integrità e ordinamento per coordinate.")
 
+        if tool is not None:
+            screen = _screen_report(report)
+
     path, reused = _cached_index(bam, Path(directory), suffix, build, cancelled)
-    return {"format": suffix[1:].upper(), "action": "reused" if reused else "generated",
+    info = {"format": suffix[1:].upper(), "action": "reused" if reused else "generated",
             "source": str(bam), "path": str(path), "bytes": path.stat().st_size}
+    if screen is not None:
+        if screen["result"] == "clear":
+            source = file_identity(bam)
+            if path != _cache_path(Path(directory), source, suffix):
+                raise ValidationError(f"{bam.name}: file modificato durante la creazione del BAI.")
+            stamps = (source, file_identity(path), tool)
+            screen["binding"] = screen_identity(path, stamps)
+        info["pair_screen"] = screen
+    return info

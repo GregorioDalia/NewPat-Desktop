@@ -16,7 +16,7 @@ import shutil
 import tempfile
 
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.scratch import file_identity
+from newpat_scientific.scratch import file_identity, screen_identity
 
 
 # Accept only the unambiguous three-column BED produced by the two callers.
@@ -111,6 +111,16 @@ class OverlapCheck:
             cancellation.check()
             return None
         return digest
+
+    def cleared_at_index(self, alignment):
+        # Only the builder can supply a whole-file zero. A reused index never
+        # inherits it. DNP-to-SNP sharing still requires the ordinary BED proof.
+        if (not alignment or alignment.get("action") != "generated"
+                or alignment.get("format") != "BAI" or alignment.get("path") != str(self.files[1])):
+            return False
+        screen = alignment.get("pair_screen")
+        return (isinstance(screen, dict) and screen.get("result") == "clear"
+                and screen.get("binding") == screen_identity(self.files[1], self.stamps[:3]))
 
     def covered_by_dnp(self):
         try:

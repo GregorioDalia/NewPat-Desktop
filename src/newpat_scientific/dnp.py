@@ -94,7 +94,7 @@ def prepare_dnp(request: object) -> DnpPreparation:
     if reference.suffix.lower() in {".gz", ".bgz", ".bgzf"}:
         gzi = require_sidecar(reference, ".gzi", "Indice FASTA BGZF").resolve()
         sources.append(gzi)
-    verify_reference_indexes(reference, fasta_index, gzi)
+    reference_check = verify_reference_indexes(reference, fasta_index, gzi)
 
     bams: list[str] = []
     seen: set[tuple[int, int]] = set()
@@ -146,7 +146,8 @@ def prepare_dnp(request: object) -> DnpPreparation:
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     write_dnp_list(records, native_panel)
-    write_input_report(work_dir, "dnp-call", warnings, normalized=[(panel, native_panel)])
+    write_input_report(work_dir, "dnp-call", warnings, normalized=[(panel, native_panel)],
+                       reference_check=reference_check)
     with bamlist.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write("".join(path + "\n" for path in bams))
     arguments = [

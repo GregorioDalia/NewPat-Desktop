@@ -465,7 +465,9 @@ def _validated_targets(bams, samples, bed, reference, staging, samtools, cancell
             index = prepare_alignment_index(bam, alignment_lengths, lambda command: _tracked_execute(
                 command, subprocess.DEVNULL, cancellation, document,
                 {"stage": "alignment-index", "sample_id": sample["sample_id"], "extra_threads": extra}),
-                samtools=samtools, cancelled=lambda: cancellation.signum is not None, extra_threads=extra)
+                samtools=samtools, cancelled=lambda: cancellation.signum is not None, extra_threads=extra,
+                screen_pairs=(len(bams) == 1 and all_coordinate_sorted and len(targets) > 1
+                              and parallel is not None and parallel["workers"] > 1))
         except PileupError as exc:
             raise PileupError(f"{bam.name}: impossibile indicizzare il campione. "
                               f"Verificare integrità e ordinamento per coordinate. {exc}") from exc
@@ -734,7 +736,8 @@ def direct_alignment_indexes(bams, indexes):
 
 
 def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, document, sample_id, *,
-                              index=None, bed=None, scratch=None, metadata=None, snp=False, monitor=None):
+                              index=None, bed=None, scratch=None, metadata=None, snp=False, monitor=None,
+                              alignment=None):
     """Check whether HTSlib's template overlap state must span chromosome boundaries."""
     if "-x" in mpileup_options:
         return None
@@ -761,6 +764,19 @@ def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, docu
             cancellation.check()
             document["overlap_proof"] = proof
             return None
+
+    # The full-BAM screen is stronger than the default panel predicate. A
+    # possible hit (even off-panel) or a policy change needs the exact check.
+    if (check and paired == 3 and excluded == 0x704 and "-q" not in mpileup_options
+            and check.cleared_at_index(alignment)):
+        check.verify()
+        cancellation.check()
+        document["overlap_checked_at_index"] = True
+        if not snp:
+            proof = check.publish_zero(cancellation)
+            if proof:
+                alignment["panel_proof"] = proof
+        return None
 
     record = {"stage": "overlap-check", "sample_id": sample_id}
     try:
@@ -851,7 +867,8 @@ def _region_blocker(inputs, samples, bed, windows, contigs, samtools, cancellati
     for number, (bam, sample) in enumerate(zip(inputs, samples, strict=True)):
         reason = chromosome_overlap_reason(
             bam, document["mpileup_options"], samtools, cancellation, document, sample["sample_id"],
-            index=indexes[number] if indexes else None, bed=bed, scratch=staging, metadata=metadata)
+            index=indexes[number] if indexes else None, bed=bed, scratch=staging, metadata=metadata,
+            alignment=sample.get("alignment_index"))
         if reason:
             return reason
     return None
