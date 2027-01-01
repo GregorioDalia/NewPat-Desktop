@@ -1136,7 +1136,7 @@ def verify_fetal_sex_from_bam(page, probe, app, picker, check, directory, report
         flag.locator("xpath=ancestor::details[1]/summary").click()
         flag.click()
         check(mask.input_value() == "268", f"{caller} preserves existing bits when editing a corrected SAM mask")
-        mask.fill("1796")
+        mask.fill("3844")
     viewport = page.viewport_size
     for width in (1280, 800):
         page.set_viewport_size({"width": width, "height": 720})

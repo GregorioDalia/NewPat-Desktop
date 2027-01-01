@@ -158,7 +158,7 @@ class NativeSnpIndexes(unittest.TestCase):
         # Exercise real overlap across the matrix without depending on every launch racing the same way.
         self.assertEqual(max(observed, default=0), 2)
 
-    def test_ambiguous_template_names_preserve_sequential_snp_rejection(self):
+    def test_ambiguous_template_names_preserve_sequential_marker_exclusion(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="newpat-snp-chimeric-")))
         bam, reference, sequence = write_chimeric_fixture(root)
         panel, bed = _write_pair_targets(root, sequence)
@@ -168,7 +168,7 @@ class NativeSnpIndexes(unittest.TestCase):
             expected = _samtools("mpileup", "-d", "0", "-f", reference, "-l", bed, "--output-QNAME",
                                  "--no-output-ins", "--no-output-del", "--no-output-ends", bam)
             # A global scan retains two records at this site. Starting independent
-            # regional pileups would discard one and turn a rejection into a genotype.
+            # regional pileups would discard one and turn an ambiguity into a genotype.
             site = next(line.split(b"\t") for line in expected.splitlines() if line.startswith(b"chr1\t41\t"))
             self.assertEqual((site[3], site[6]), (b"2", names))
             for mode in ("serial", "auto"):
@@ -176,11 +176,17 @@ class NativeSnpIndexes(unittest.TestCase):
                     folder = root / f"{template}-{mode}"
                     result = execute_workflow("snp-call", folder, execution_mode=mode,
                                               env=dict(os.environ, NEWPAT_MAX_WORKERS="2"), mode="bam",
-                                              panel=str(panel), reference=str(reference), bam=str(bam), pileup=None)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("SNP pileup repeats a QNAME at one coordinate", result.stdout + result.stderr)
+                                              panel=str(panel), reference=str(reference), bam=str(bam), pileup=None,
+                                              scientific_settings={"excluded_flags": 1796})
+                    self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual((folder / "work/pileup.txt").read_bytes(), expected)
-                    self.assertFalse((folder / "output/SNPcall_output.txt").exists())
+                    calls = table(folder / "output/SNPcall_output.txt")
+                    site_call, = [r for r in calls if r["chr"] == "chr1"]
+                    self.assertEqual((site_call["GT"], site_call["total_count"]), ("NA", "0"))
+                    reason = "missing_qname" if template == "unavailable-qname" else "repeated_qname"
+                    events = table(folder / "output/read_identity.tsv")
+                    self.assertIn(("chr1", "41", reason, "exclude_marker"),
+                                  [(e["chr"], e["position"], e["reason"], e["action"]) for e in events])
                     if mode == "auto":
                         plan = json.loads((folder / "work/snp-acquisition.json").read_bytes())
                         self.assertEqual(plan["index_access"], "sequential-scan")

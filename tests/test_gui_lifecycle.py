@@ -332,6 +332,24 @@ def test_service_removal_checks_fresh_activity_and_rejects_frontend_path(recorde
     assert service.call("runs.list")["total"] == 0
 
 
+def test_repeat_preserves_recorded_masks_when_a_legacy_draft_is_sparse(recorded, tmp_path):
+    run, metadata, layout = recorded
+    settings = {"dnp-call": {"excluded_flags": 1796}, "snp-call": {"excluded_flags": 1796}}
+    metadata["parameters"]["scientific_settings_effective"] = settings
+    draft = {"name": "historical", "scientific_settings": {"dnp-call": {"min_base_quality": 20}}}
+    write(run / "run.json", metadata)
+    write(run / "gui.json", {"schema_version": 1, "name": "historical", "draft": draft})
+    service = GuiService(layout, preferences_store=PreferencesStore(tmp_path / "prefs.json"), run_observer=observer(recorded))
+    repeat = service.call("run.reuse", {"run_id": run.name})
+    assert repeat["scientific_settings"] == {
+        "dnp-call": {"min_base_quality": 20, "excluded_flags": 1796},
+        "snp-call": {"excluded_flags": 1796},
+    }
+    repeat["scientific_settings"]["snp-call"]["excluded_flags"] = 3844
+    assert json.loads((run / "gui.json").read_text())["draft"] == draft
+    assert json.loads((run / "run.json").read_text()) == metadata
+
+
 def test_result_igv_uses_recorded_sources_and_rerun_returns_independent_draft(recorded, tmp_path):
     run, _, layout = recorded
     reference, bam = tmp_path / "reference.fa", tmp_path / "sample.bam"

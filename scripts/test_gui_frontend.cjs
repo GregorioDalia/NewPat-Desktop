@@ -1714,8 +1714,11 @@ async function checkResultReads(app) {
  app.state.run.dnp_worker_reductions=[{phase:'pileup',requested:4,planned:3,assigned:1,reason:'target-index-unavailable'},
      {phase:'r',requested:4,assigned:2,reason:'task-count'}];
  const priorWarnings=app.state.run.warnings;
- app.state.run.warnings=[{code:'output.repeated_qname',sample:'A<1>',rows:7,message:'duplicate warning'}];
+ app.state.run.warnings=[{code:'output.repeated_qname',sample:'A<1>',rows:7,message:'duplicate warning'},
+  {code:'output.read_identity',marker:'SNP',sample:'B<2>',excluded_markers:3,partial_markers:1,missing_names:2}];
  const itLimits=app.renderRun();
+ check(itLimits.includes('SNP · B&lt;2&gt;')&&itLimits.includes('ambigua · 3 (di cui 2 con nome mancante)')&&
+       itLimits.includes('gruppi incompleti esclusi · 1'),'IT scoped marker decisions are separate from archived warnings');
  check(itLimits.includes('A&lt;1&gt;')&&itLimits.includes('Righe del pileup coinvolte · 7')&&
        !itLimits.includes('duplicate warning'),'IT ambiguity warning is prominent, scoped and escaped');
  check(itLimits.includes('Pileup DNP · Processi richiesti: 4. Assegnati: 1. Piano intermedio: 3.')&&
@@ -1723,6 +1726,8 @@ async function checkResultReads(app) {
    itLimits.includes('class="notice warning"'),'Archived IT warnings name the phase, requested and assigned counts without a duplicate fallback');
  env.NewPatI18n.setLanguage('en');
  const enLimits=app.renderRun();
+ check(enLimits.includes('ambiguous read identity · 3 (including 2 with missing names)')&&
+       enLimits.includes('incomplete groups omitted · 1'),'EN marker decisions report both outcomes');
  check(enLimits.includes('Affected pileup rows · 7')&&!enLimits.includes('duplicate warning'),
        'EN ambiguity warning remains visible for the same sample');
  app.state.run.warnings=priorWarnings;

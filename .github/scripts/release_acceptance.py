@@ -98,6 +98,10 @@ R_AUDIT_CASES = {
                     "dnp-multi-blocks-6"), "dnp-call"),
     **dict.fromkeys(("cpi-single-intervals", "cpi-single-cutoffs"), "cpi"),
 }
+# Older qualifications exercised a single-block fallback. Current callers
+# must partition a verified incomplete group and reproduce the reference.
+CURRENT_R_AUDIT_CASES = dict(R_AUDIT_CASES)
+CURRENT_R_AUDIT_CASES["dnp-repeated-qname-gap"] = CURRENT_R_AUDIT_CASES.pop("dnp-repeated-qname-compatibility")
 R_AUDIT_HELPERS = {
     "tests/r_optimization/dnp/check_parallel_samples.R", "tests/r_optimization/dnp/check_parallel_blocks.R",
     "tests/r_optimization/dnp/check_reader.R", "tests/r_optimization/dnp/check_reader_ranges.R",
@@ -1293,7 +1297,7 @@ def verify_scientific_equivalence(record, evidence_directory, manifest, read_sou
     if five_modules:
         helpers = [source_path(name, record["version"]) for name in CALLER_SUPPORTING_SOURCES]
         if is_modern_release(record["version"]):
-            helpers.append("src/newpat_scientific/dnp_index.c")
+            helpers.extend(("src/newpat_scientific/dnp_index.c", "src/newpat_scientific/read_identity.R"))
         require(report.get("supporting_source_sha256") == {
             path: hashlib.sha256(source(commit, path)).hexdigest() for path in helpers},
             "Caller qualification used different installed scientific helpers")
@@ -1320,7 +1324,8 @@ def verify_scientific_equivalence(record, evidence_directory, manifest, read_sou
     require(isinstance(cases, list) and all(isinstance(case, dict) for case in cases),
             "Scientific differential cases are missing")
     names = [case.get("case") for case in cases]
-    required_cases = {**R_CASES, **(R_AUDIT_CASES if audited else {}), **(SNP2_CASES if snp2 else {})}
+    audit_cases = CURRENT_R_AUDIT_CASES if is_modern_release(record["version"]) else R_AUDIT_CASES
+    required_cases = {**R_CASES, **(audit_cases if audited else {}), **(SNP2_CASES if snp2 else {})}
     if five_modules:
         required_cases = {name: workflow for name, workflow in required_cases.items()
                           if workflow in {"dnp-call", "snp-call"}}

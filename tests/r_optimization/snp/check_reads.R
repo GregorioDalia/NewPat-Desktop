@@ -94,7 +94,17 @@ for (locale in unique(c(original_locale, "C", "C.UTF-8"))) {
     for (configuration in configurations) {
       Sys.setenv(NEWPAT_EXECUTION_MODE = configuration[[1L]], NEWPAT_MAX_WORKERS = configuration[[2L]])
       actual <- evaluate(candidate, pileup, snplist)
-      if (expected$ok != actual$ok || (expected$ok && !identical(expected$result, actual$result))) {
+      if (name == "duplicate_read_observations") {
+        # The old caller cannot resolve a repeated name. The new one must
+        # return exactly one unavailable marker and all three reasons.
+        events <- attr(actual$result, "identity")
+        stopifnot(actual$ok, nrow(actual$result) == 1L, is.na(actual$result$GT),
+                  actual$result$total_count == 0L, nrow(events) == 3L,
+                  identical(sort(events$position), 49:51),
+                  all(events$reason == "repeated_qname"), all(events$action == "exclude_marker"))
+      } else if (name %in% c("empty_qname", "whitespace_qname", "invalid_quality_length")) {
+        stopifnot(!actual$ok, grepl("Invalid SNP pileup", actual$message))
+      } else if (expected$ok != actual$ok || (expected$ok && !identical(expected$result, actual$result))) {
         print(list(reference = expected, candidate = actual))
         stop("SNP 2.0 mismatch: ", name, " / ", locale, " / ", paste(configuration, collapse = ":"))
       }
@@ -105,6 +115,16 @@ for (locale in unique(c(original_locale, "C", "C.UTF-8"))) {
     results[[name]] <- expected$result
   }
 }
+# Start + mapping quality and end marks are not observations. Exercise marks
+# on the panel, including punctuation that also has a meaning in the bases field.
+snplist <- file.path(root, "ends.tsv")
+pileup <- file.path(root, "ends.pileup")
+write.table(panel(), snplist, quote = FALSE, sep = "\t", row.names = FALSE)
+writeLines(c(row(49L, "^$.^,.", "a,b"), row(50L, ".G", "a,b"), row(51L, ".$.$", "a,b")), pileup)
+marked <- candidate$call_sample(pileup, snplist)
+writeLines(window(50L, ".G", "a,b"), pileup)
+stopifnot(identical(marked, candidate$call_sample(pileup, snplist)),
+          marked$N_REF == 1L, marked$N_ALT == 1L, is.null(attr(marked, "identity")))
 # Force adjacent loci into separate blocks; read windows can overlap and arrive
 # out of panel order. The uncovered site must retain the same zeros and NAs.
 shuffled <- panel(c(120L, 51L, 700L, 50L))
@@ -118,6 +138,23 @@ for (configuration in configurations) {
   Sys.setenv(NEWPAT_EXECUTION_MODE = configuration[[1L]], NEWPAT_MAX_WORKERS = configuration[[2L]])
   small_blocks <- candidate$call_sample(pileup, snplist, block_observations = 10)
   stopifnot(identical(small_blocks, expected$result))
+}
+# One coordinate belongs to two windows. The same collision is incomplete
+# on the left and unresolved on the right, independent of order and block size.
+for (order in list(50:51, 51:50)) {
+  write.table(panel(order), snplist, quote=FALSE, sep="\t", row.names=FALSE)
+  pile <- c(row(49L, ".", "ref"), row(50L, ".GG", "ref,q,q"),
+            row(51L, ".G", "ref,q"), row(52L, ".G", "ref,q"))
+  for (lines in list(pile, rev(pile))) {
+    writeLines(lines, pileup)
+    for (limit in c(1L, 131072L)) {
+      result <- candidate$call_sample(pileup, snplist, block_observations = limit)
+      events <- arrange(attr(result, "identity"), pos1)
+      stopifnot(identical(result$GT, c("0/0", NA_character_)), all(result$N_ALT == 0L),
+                identical(events$pos1, 50:51), all(events$position == 50L),
+                identical(events$action, c("exclude_group", "exclude_marker")))
+    }
+  }
 }
 Sys.setlocale("LC_COLLATE", original_locale)
 # Incomplete read windows and repeated pileup rows must retain the exact

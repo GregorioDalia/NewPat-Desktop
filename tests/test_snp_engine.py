@@ -80,7 +80,7 @@ class SnpEngineTests(unittest.TestCase):
     def test_import_checks_read_identifiers_on_every_covered_row_before_preparation(self):
         first = "chr1\t100\tA\t1\t.\tI\tread1"
         for depth, names in ((1, ""), (1, "*"), (0, "read"), (2, "one"), (2, "one,two,three"),
-                             (2, "one,"), (2, ",two"), (3, "one,,three"), (2, "one,one"),
+                             (2, "one,"), (2, ",two"), (3, "one,,three"),
                              (1, "read name"), (1, "read@1"), (1, "é"), (1, "x" * 255)):
             with self.subTest(depth=depth, names=names):
                 self.pileup.write_text(f"{first}\n\nchrX\t77\tA\t{depth}\t.\tI\t{names}\n", encoding="utf-8")
@@ -95,6 +95,14 @@ class SnpEngineTests(unittest.TestCase):
                                f"chr1\t101\tA\t5\t.....\tIIIII\t{names}\n", encoding="utf-8")
         self.assertIsNone(prepare_snp(self.request).preparation_command)
 
+    def test_import_accepts_named_collisions_and_compact_indels_without_rewriting(self):
+        for ending in ("\n", "\r\n", ""):
+            with self.subTest(ending=ending):
+                contents = ("chr1\t100\tA\t2\t^].+2*$\tII\ta,a" + ending).encode()
+                self.pileup.write_bytes(contents)
+                require_snp_pileup(self.pileup)
+                self.assertEqual(self.pileup.read_bytes(), contents)
+
     def test_import_requires_a_quality_for_each_named_observation(self):
         self.pileup.write_text("chr1\t100\tA\t2\t..\tI\tone,two\n")
         with self.assertRaisesRegex(ValidationError, r"riga 1, attese 2 qualità"):
@@ -102,11 +110,14 @@ class SnpEngineTests(unittest.TestCase):
         self.assert_no_preparation()
 
     def test_import_distinguishes_last_flank_collision_from_invalid_evidence(self):
-        # Current policy rejects a duplicate, even if it is only on a flank.
-        # Changing that policy must never silence the separate structural errors.
+        # Multiple observations can have the same valid name. The caller
+        # needs the whole window to decide which markers are affected.
         prefix = ["chr1\t99\tA\t1\t.\tI\tread", "chr1\t100\tA\t1\t.\tI\tread"]
         tails = (
-            ("101\tA\t4\t.GGC\tIIII\ta,b,a,b", "QNAME ripetuto"),
+            ("101\tA\t4\t.GGC\tIII\ta,b,a,b", "attese 4 qualità"),
+            ("101\tA\t2\t.\tII\tread,read", "basi non coerenti"),
+            ("101\tA\t2\t.G\tI \tread,read", "qualità non valide"),
+            ("101\tA\t0\t.\tI\t*", "basi o qualità presenti"),
             ("101\tA\t2\t.G\tII\tread,*", "QNAME mancante"),
             ("101\tA\t1\t.\tI\t", "QNAME mancante"),
             ("101\tA\t2\t..\tII\tread", "attesi 2 QNAME"),
@@ -132,7 +143,7 @@ class SnpEngineTests(unittest.TestCase):
         self.assertEqual((self.work / "snp_regions.bed").read_text(), "chr1\t98\t101\n")
         self.assertEqual(prepared.preparation_command, [
             "samtools", "mpileup", "-f", str(self.reference), "-l", str(self.work / "snp_regions.bed"),
-            "--output-QNAME", "-d", "0", "--no-output-ins", "--no-output-del", "--no-output-ends",
+            "--output-QNAME", "-d", "0", "--ff", "3844", "--no-output-ins", "--no-output-del", "--no-output-ends",
             "-o", str(self.work / "pileup.txt"), str(self.bam),
         ])
         self.assertEqual(prepared.generated_pileup, self.work / "pileup.txt")

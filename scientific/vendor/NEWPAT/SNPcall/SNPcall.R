@@ -11,6 +11,7 @@ suppressPackageStartupMessages({
 source(Sys.getenv("NEWPAT_PARALLEL_HELPER", unset = "/opt/newpat/lib/newpat_scientific/parallel.R"))
 source(Sys.getenv("NEWPAT_SETTINGS_HELPER", unset = file.path(dirname(Sys.getenv(
   "NEWPAT_PARALLEL_HELPER", unset = "/opt/newpat/lib/newpat_scientific/parallel.R")), "settings.R")))
+source(file.path(dirname(.newpat_settings_helper), "read_identity.R"))
 newpat_cfg <- newpat_settings("snp-call")
 
 newpat_snp_empty <- function(panel) {
@@ -60,7 +61,7 @@ newpat_snp_group_reads <- function(observations) {
                     df.V5 = collapse_window(observations$df.V5),
                     df.qual = collapse_window(observations$df.qual)))
     }
-    # Preserve the original parser's treatment of missing or repeated entries.
+    # Preserve the general grouping path for empty input and direct callers.
     rows <- if (length(groups)) seq.int(starts[1L], max(starts + widths[groups] - 1L)) else integer()
     observations[rows, , drop = FALSE] %>% group_by(SNP_id, df.V7) %>%
       summarise(df.V5 = paste(df.V5, collapse = "|"),
@@ -218,12 +219,16 @@ result <- bind_rows(parts)
 # The original full-panel merge sorts the composite keys using the active locale.
 result <- result[order(paste(result$chr, result$pos, sep = ":")), , drop = FALSE]
 rownames(result) <- NULL
+events <- bind_rows(lapply(parts, attr, which = "identity"))
+if (nrow(events)) attr(result, "identity") <- events
 result
 }
 
 newpat_snp_call_block <- function(df, snp_input, fake_DNP, phase = NULL) {
 if (!is.null(phase)) phase("parse")
-# In mpileup, a dot or comma is a match to the reference on either strand.
+# Imported rows may retain start (including mapping quality) and end marks.
+# Remove these before translating dot/comma matches on either strand.
+if (any(grepl("[\\^$]", df$V5))) df$V5 <- gsub("\\^.|\\$", "", df$V5)
 df$V5 <- mapply(
   function(reference, bases) {
     gsub("[.,]", toupper(reference), bases)
@@ -249,16 +254,11 @@ marked_bases <- gsub('\\*', '@', df2$df.V5)
 marked_bases <- gsub('[.,actgACTG]([+-]\\d+)+', '@', marked_bases)
 base_parts <- strsplit(marked_bases, "", fixed = TRUE)
 name_parts <- strsplit(as.character(df2$df.V7), ",", fixed = TRUE)
-# One QNAME cannot distinguish overlapping mates at the same coordinate.
-duplicate_row <- match(TRUE, vapply(name_parts, anyDuplicated, integer(1)) > 0L)
-if (!is.na(duplicate_row))
-  stop("SNP pileup repeats a QNAME at one coordinate (", df2$df.chr[duplicate_row],
-       "). SNPcall cannot distinguish these observations. For overlapping mates, check both ",
-       "overlap removal and the minimum base quality; a threshold of zero can retain a suppressed mate.")
+repeated <- newpat_repeated_names(name_parts)
 quality_parts <- strsplit(as.character(df2$df.qual), "", fixed = TRUE)
 sizes <- lengths(base_parts)
 direct <- all(!is.na(marked_bases) & !is.na(df2$df.V7) & !is.na(df2$df.qual)) &&
-  all(sizes > 0L & sizes == lengths(name_parts) & sizes == lengths(quality_parts)) &&
+  all(sizes > 0L & sizes == df$V4 & sizes == lengths(name_parts) & sizes == lengths(quality_parts)) &&
   !any(grepl("[[:space:]]", marked_bases) | grepl("[[:space:]]", df2$df.V7) |
          grepl("[[:space:]]", df2$df.qual)) &&
   !any(grepl("(^,|,$|,,)", df2$df.V7)) &&
@@ -274,32 +274,7 @@ if (!nrow(df2)) {
     df.qual = unlist(lapply(df2$df.qual, function(x) as.integer(charToRaw(x)) - 33L),
                      use.names = FALSE), stringsAsFactors = FALSE)
 } else {
-# add commas at both ends of read names to enable the next step
-df2$df.V7 <- paste0(",", df2$df.V7, ",")
-# replace indels with a special character
-df2$df.V5 <- gsub('\\*', '@', df2$df.V5)
-df2$df.V5 <- gsub('[.,actgACTG]([+-]\\d+)+', '@', df2$df.V5)
-# replace delimiters in bases and read names with a single space
-df2$df.V5 <- gsub('', ' ', df2$df.V5)
-df2$df.V7 <- gsub(',', ' ', df2$df.V7)
-df2$df.qual <- gsub('', ' ', df2$df.qual)
-# split values pairing base with the corresponding read
-df3 <- df2 %>%
-  separate_rows(df.V5, df.V7, df.qual, sep = " ") %>%
-  mutate(
-    df.qual = vapply(
-      df.qual,
-      function(x) {
-        if (is.na(x) || !nzchar(x)) return(NA_integer_)
-        values <- as.integer(charToRaw(x))
-        if (length(values) != 1L) {
-          stop("Invalid quality character")
-        }
-        as.integer(values - 33L)
-      },
-      integer(1)
-    )
-  )
+  stop("Invalid SNP pileup depth, bases, QNAMEs or qualities")
 }
 rm(df, df2, base_parts, name_parts, quality_parts, marked_bases, sizes)
 # Assign each SNP an identifier and its three expected positions.
@@ -336,8 +311,14 @@ df3_marked <- df3 %>%
     position_map,
     by = "df.chr",
     relationship = "many-to-many"
-  ) %>%
+  )
+labels <- rename(position_map, uniq = SNP_id)
+resolved <- newpat_resolve_identity(rename(df3_marked, uniq = SNP_id), labels, 3L, repeated)
+identity_events <- resolved$events
+df3_marked <- resolved$rows %>%
+  rename(SNP_id = uniq) %>%
   arrange(SNP_id, df.V7, position_order)
+rm(resolved)
 # One aggregation replaces three independent groupings and joins. Parallel
 # tasks always contain the complete (SNP_id, QNAME) group, including overlapping
 # windows; canonical group order is restored before all scientific calculations.
@@ -519,6 +500,7 @@ allele_idx <- match(paste(dataframe_final$chr,dataframe_final$pos,sep=":"),
 dataframe_final$combined_bases <- allele_counts$combined_bases[allele_idx]
 dataframe_final$combined_counts <- allele_counts$combined_counts[allele_idx]
 
+attr(dataframe_final, "identity") <- identity_events
 return(dataframe_final)
 
 }
@@ -583,6 +565,9 @@ newpat_snp_main <- function() {
   source(Sys.getenv("NEWPAT_PLOTS_HELPER", unset = "/opt/newpat/lib/newpat_scientific/plots.R"))
   directory <- dirname(arguments$out)
   sample <- "sample_0001"
+  events <- attr(final, "identity")
+  if (!is.null(events))
+    newpat_write_identity(mutate(events, sample = sample, .before = 1L), directory)
   newpat_sample_plots(final, file.path(directory, "plots", sample), sample, "SNP")
   if (!is.null(phase)) phase("write")
   summary_directory <- file.path(directory, "summary")

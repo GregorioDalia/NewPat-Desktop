@@ -56,7 +56,7 @@ SCRIPTS = dict(zip(("dnp-call", "snp-call"), (
 )))
 SUPPORTING_SOURCES = tuple(f"src/newpat_scientific/{name}" for name in (
     "dnp_blocks.R", "dnp_index.c", "dnp_pileup.py", "scratch.py", "progress.py", "progress.R", "parallel.R", "parallel.py", "plots.R",
-    "settings.py", "settings.R", "settings_data.json",
+    "settings.py", "settings.R", "read_identity.R", "settings_data.json",
 ))
 PARALLEL_CASES = {"dnp-blocks-1", "dnp-multi-blocks-2", "dnp-multi-blocks-3", "dnp-multi-blocks-6",
                   "snp-edge"}
@@ -172,11 +172,18 @@ def verify_supporting_sources(image: str, root: Path) -> dict[str, str]:
     return actual
 
 
-def compare_tables(reference: Path, candidate: Path, *, individual: dict[str, Path] | None = None) -> dict[str, str]:
+def compare_tables(reference: Path, candidate: Path, *, individual: dict[str, Path] | None = None,
+                   expect_flank_gap: bool = False) -> dict[str, str]:
     def files(root: Path) -> dict[str, Path]:
         return {p.relative_to(root).as_posix(): p for p in root.rglob("*")
                 if p.is_file() and p.suffix.lower() in (".txt", ".tsv", ".csv")}
     original, optimized = files(reference), files(candidate)
+    if expect_flank_gap:
+        events = optimized.pop("read_identity.tsv", None)
+        if events is None or events.read_bytes() != (
+                b"sample\tchr\tpos1\tpos2\tposition\treason\taction\n"
+                b"Duplicate\t1\t60\t61\t59\trepeated_qname\texclude_group\n"):
+            raise ValueError("Missing or unexpected local read identity decision")
     if not original or set(original) != set(optimized):
         raise ValueError("Scientific table files are missing or differ")
     if individual:
@@ -430,10 +437,11 @@ def make_dnp_block_inputs(inputs: Path, image: str) -> None:
                             f"/inputs/Boundary{sample}.sam"], inputs=directory, results=directory)
                 run(image, ["samtools", "index", f"/results/Boundary{sample}.bam"],
                     inputs=directory, results=directory)
-            # Duplicate names at one position retain a legacy cross-window
-            # grouping dependency and explicitly exercise its compatibility path.
-            duplicate = ["shared\t" + record.split("\t", 1)[1] if record.startswith("shared2\t") else record
-                         for record in records]
+            # Keep the frozen comparison in its valid domain. Two copies at the
+            # left flank cannot span this DNP. Full collisions have a deliberately
+            # different oracle in test_native_r_qname_windows.py.
+            flank = f"flank\t0\t1\t20\t60\t40M\t*\t0\t0\t{sequence[19:59]}\t{'I' * 40}"
+            duplicate = [*records, flank, flank]
             (directory / "Duplicate.sam").write_text("\n".join(duplicate) + "\n", encoding="utf-8")
             run(image, ["samtools", "sort", "-O", "BAM", "-o", "/results/Duplicate.bam", "/inputs/Duplicate.sam"],
                 inputs=directory, results=directory)
@@ -590,9 +598,8 @@ def cases() -> list[Case]:
                    ("--bamlist=bamlist.txt", "--DNPs=/inputs/dnp-numeric/panel.txt",
                     "--reference=/inputs/dnp-numeric/reference.fa", "--out=output"),
                    ("/inputs/dnp-numeric/Boundary.bam",), (("NEWPAT_DNP_BLOCK_LOCI", "1"),), True)
-    duplicate = Case("dnp-repeated-qname-compatibility", "dnp-call", blocks[0].arguments,
-                     ("/inputs/dnp-blocks/Duplicate.bam",), (("NEWPAT_DNP_BLOCK_LOCI", "1"),), True,
-                     "legacy-repeated-qname-within-position")
+    duplicate = Case("dnp-repeated-qname-gap", "dnp-call", blocks[0].arguments,
+                     ("/inputs/dnp-blocks/Duplicate.bam",), (("NEWPAT_DNP_BLOCK_LOCI", "1"),), True)
     multi_blocks = [Case(f"dnp-multi-blocks-{count}", "dnp-call", blocks[0].arguments,
                          ("/inputs/dnp-blocks/Boundary.bam", *(
                              f"/inputs/dnp-blocks/Boundary{number}.bam" for number in range(2, count + 1))),
@@ -647,7 +654,8 @@ def verify_case(root: Path, image: str, inputs: Path, case: Case) -> dict:
         timings[variant] = round(time.monotonic() - started, 6)
         if variant == "reference":
             continue
-        table_hashes = compare_tables(case_dir / "reference/output", destination / "output", individual=individual)
+        table_hashes = compare_tables(case_dir / "reference/output", destination / "output", individual=individual,
+                                      expect_flank_gap=case.name == "dnp-repeated-qname-gap")
         run(image, ["Rscript", "/repo/tests/r_optimization/compare.R",
                     "/inputs/reference/scientific-values.rds", f"/inputs/{variant}/scientific-values.rds",
                     *(f"/inputs/{folder.name}/scientific-values.rds" for folder in individual.values())],

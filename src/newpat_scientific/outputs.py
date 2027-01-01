@@ -668,28 +668,53 @@ def _numeric_warnings(row: dict, columns: set[str], path: Path, number: int, *, 
     return warnings
 
 
-def _dnp_read_warnings(work: Path, identifiers: list[str], native_names: list[str]) -> list[dict]:
-    """Report ambiguous rows without changing the historical scientific policy."""
-    path = work / "dnp-blocks.json"
-    try:
-        if path.is_symlink() or not path.is_file():
-            return []
-        data = json.loads(path.read_bytes())
-    except (OSError, ValueError):
-        return []  # Optional metrics. Absence is never evidence of zero collisions.
-    if not isinstance(data, dict) or data.get("schema_version") != 1 or data.get("status") != "succeeded":
-        return []
-    counts = data.get("qname_rows_by_sample")
-    if not isinstance(counts, dict):
-        return []
+def _read_identity(output: Path, root: Path, marker: str, samples: dict, loci: dict) -> tuple[dict, list, set]:
+    """Bind the caller's decisions to native samples and exact panel windows."""
+    path = output / "read_identity.tsv"
+    if not path.exists() and not path.is_symlink():
+        return {}, [], set()
+    artifact = _artifact(path, root, output)
+    columns = {"sample", "chr", "pos1", "pos2", "position", "reason", "action"}
+    seen, unavailable, partial, missing = set(), set(), set(), set()
+    if set(tabular_header(path)) != columns:
+        raise PlanExecutionError("execution.output", "Unexpected read identity columns.")
+    for number, row in table_rows(path, columns, "Read identity"):
+        first, last, position = (nonnegative_integer(row[k], path, number, k)
+                                 for k in ("pos1", "pos2", "position"))
+        native, reason, action = row["sample"], row["reason"], row["action"]
+        locus = (row["chr"], first, last) if marker == "DNP" else (row["chr"], first)
+        key = native, locus
+        event = key, position, reason, action
+        if (native not in samples or locus not in loci or last != first + (marker == "DNP")
+                or not first - 1 <= position <= last + 1 or event in seen
+                or reason not in {"missing_qname", "repeated_qname"}
+                or action not in {"exclude_marker", "exclude_group"}
+                or (reason == "missing_qname" and action != "exclude_marker")):
+            raise PlanExecutionError("execution.output", f"Invalid read identity decision at row {number}.")
+        seen.add(event)
+        if reason == "missing_qname":
+            missing.add(key)
+        (unavailable if action == "exclude_marker" else partial).add(key)
+    if not seen:
+        raise PlanExecutionError("execution.output", "Empty read identity report.")
     warnings = []
-    for identifier, name in zip(identifiers, native_names, strict=True):
-        count = counts.get(name)
-        if type(count) is int and count > 0:
-            warnings.append({"code": "output.repeated_qname", "sample": identifier, "rows": count,
-                             "message": f"DNP · {identifier} · {count} pileup row(s) repeat a read name at "
-                                        "one position. Nearby panel sites may affect counts and genotypes."})
-    return warnings
+    excluded = Counter(sample for sample, _ in unavailable)
+    incomplete = Counter(sample for sample, _ in partial - unavailable)
+    anonymous = Counter(sample for sample, _ in missing)
+    for name, identifier in samples.items():
+        if excluded[name] or incomplete[name]:
+            warnings.append({"code": "output.read_identity", "sample": identifier, "marker": marker,
+                             "excluded_markers": excluded[name], "partial_markers": incomplete[name],
+                             "missing_names": anonymous[name],
+                             "message": f"{marker} · {identifier} · {excluded[name]} marker(s) unavailable "
+                                        f"due to ambiguous read identity, including {anonymous[name]} with missing "
+                                        f"names. Incomplete groups omitted at {incomplete[name]} other marker(s)."})
+    return {"read-identity": artifact}, warnings, unavailable
+
+
+def _check_unavailable(row: dict) -> None:
+    if row["GT"] != "NA" or any(row[k] != "0" for k in ("N_REF", "N_ALT", "N_Other")):
+        raise PlanExecutionError("execution.output", "An ambiguous marker retained a genotype or counts.")
 
 
 def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir: Path) -> dict:
@@ -715,6 +740,8 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
             contigs = {row.chromosome for row in read_snp_list(normalized)}
         expected = {(record.chromosome, record.position): record for record in
                     read_snp_list(Path(request["panel"]), contigs=contigs)}
+        identity, warnings, unavailable = _read_identity(
+            output_dir, root, "SNP", {"sample_0001": step["inputs"]["sample"]}, expected)
         with path.open(encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle, delimiter="\t", strict=True)
             columns = reader.fieldnames or []
@@ -722,7 +749,6 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
                 raise PlanExecutionError("execution.output", "SNPcall result columns are missing or duplicated.")
             found = set()
             genotypes = {}
-            warnings = []
             for number, row in enumerate(reader, 2):
                 if None in row or any(value is None for value in row.values()):
                     raise PlanExecutionError("execution.output", "Malformed SNPcall result row.")
@@ -733,6 +759,8 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
                 if key in found:
                     raise PlanExecutionError("execution.output", "SNPcall result contains duplicate loci.")
                 found.add(key)
+                if ("sample_0001", key) in unavailable:
+                    _check_unavailable(row)
                 genotypes[key] = (row["REF"], row["ALT"], row["GT"])
                 panel_record = expected.get(key)
                 if panel_record is None or (row["REF"], row["ALT"]) != (
@@ -773,7 +801,7 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
             work = Path(request["work_dir"])
             preparation = [{"kind": kind, **_artifact(work / name, root, work)}
                            for kind, name in (("regions-bed", "snp_regions.bed"), ("pileup", "pileup.txt"))]
-        return {"snp-tables": [{"sample": step["inputs"]["sample"], **artifact}],
+        return {**identity, "snp-tables": [{"sample": step["inputs"]["sample"], **artifact}],
                 "snp-summary": _collect_snp_auxiliary(output_dir, root, genotypes),
                 "preparation": preparation, "quality_warnings": warnings}
     if step["workflow"] == "dnp-call":
@@ -784,10 +812,11 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
         if expected != actual:
             raise PlanExecutionError("execution.output", f"{step['id']}: DNP tables do not match the declared sample identities.")
         tables = []
-        all_warnings = _dnp_read_warnings(Path(request["work_dir"]), step["inputs"]["samples"], sample_names)
         contigs = reference_lengths(Path(str(request["reference"]) + ".fai")) if request.get("reference") else None
         expected_loci = {(row.chromosome, row.pos1, row.pos2): (row.reference, row.alternative)
                          for row in read_dnp_list(Path(request["panel"]), contigs=contigs)}
+        identity, all_warnings, unavailable = _read_identity(
+            output_dir, root, "DNP", dict(zip(sample_names, step["inputs"]["samples"], strict=True)), expected_loci)
         summary, genotypes = _dnp_genotypes(output_dir, root, sample_names, expected_loci)
         columns = DNP_OUTPUT_COLUMNS | {"GT"}
         for index, (identifier, name) in enumerate(zip(step["inputs"]["samples"], sample_names, strict=True)):
@@ -799,6 +828,8 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
                 key = locus_key(row, path, line, "DNP")
                 if expected_loci.get(key) != (row["REF"], row["ALT"]):
                     raise PlanExecutionError("execution.output", "DNPcall result loci or alleles do not match the selected panel.")
+                if (name, key) in unavailable:
+                    _check_unavailable(row)
                 if row["GT"] != genotypes[key][index]:
                     raise PlanExecutionError("execution.output", f"DNP genotype summary differs from sample {name}.")
                 seen.add(key)
@@ -808,7 +839,7 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
                                 for warning in warnings)
             tables.append({"sample": identifier, "native_name": name, **artifact})
         native_plots = sorted((output_dir / "plots").glob("*/*.pdf")) + sorted((output_dir / "summary").glob("*.pdf"))
-        return {"dnp-tables": tables, "dnp-summary": {"genotypes": summary},
+        return {**identity, "dnp-tables": tables, "dnp-summary": {"genotypes": summary},
                 "plots": [_pdf_artifact(path, root, output_dir) for path in native_plots],
                 "quality_warnings": all_warnings}
 

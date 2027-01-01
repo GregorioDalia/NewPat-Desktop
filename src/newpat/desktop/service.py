@@ -42,6 +42,14 @@ from newpat_scientific.fetal_sex import CLASSIFICATION_THRESHOLDS
 from newpat_scientific.settings import describe_settings
 
 
+def _archived_settings(draft: dict, parameters: dict) -> dict:
+    """Fill gaps in older GUI drafts from the settings actually recorded at run time."""
+    recorded = normalize_config(parameters.get("scientific_settings_effective", {}))
+    for module, values in normalize_config(draft.get("scientific_settings", {})).items():
+        recorded.setdefault(module, {}).update(values)
+    return recorded
+
+
 @dataclass
 class _InstallAttempt:
     """Only the last admitted attempt can supply a lost reply to the desktop."""
@@ -475,8 +483,9 @@ class GuiService:
             draft.pop("detected_panel_assembly", None)
             if assembly := run.get("recorded_parameters", {}).get("custom_panel_assembly"):
                 draft["custom_panel_assembly"] = assembly
-            if "scientific_settings" in draft:
-                draft["scientific_settings"] = normalize_config(draft["scientific_settings"])
+            parameters = run.get("recorded_parameters", {})
+            if "scientific_settings" in draft or "scientific_settings_effective" in parameters:
+                draft["scientific_settings"] = _archived_settings(draft, parameters)
             draft["name"] = self._derived_name(draft.get("name", run_id))
             return draft
         if metadata.get("workflow") == "fetal-sex":
@@ -650,10 +659,10 @@ class GuiService:
                 store, metadata, source.get("samples", []),
                 fetal if module == "fetal-sex" else None, store.language)
         if module == "fetal-sex" and fetal:
-            settings = source.get("scientific_settings", parameters.get("scientific_settings_effective", {}))
+            settings = _archived_settings(source, parameters)
             draft = {"name": self._derived_name(run.get("name") or run_id, module),
                      "caller": "tables", "samples": [], "fetal_sex": fetal,
-                     "scientific_settings": effective_config(normalize_config(settings)),
+                     "scientific_settings": effective_config(settings),
                      "execution": source.get("execution", self._requested_execution(metadata))}
             if from_calling_tables and fetal.get("source") == "bam":
                 plan = parameters.get("plan", {})
@@ -751,11 +760,11 @@ class GuiService:
                 store.verify_count_table(path, recorded.get("sha256"), recorded.get("size_bytes"))
             samples[key] = {"id": identifier, "path": str(path), "kind": row["kind"]}
         if module == "fetal-sex":
-            settings = source.get("scientific_settings", parameters.get("scientific_settings_effective", {}))
+            settings = _archived_settings(source, parameters)
             return {"name": self._derived_name(run.get("name") or run_id, module),
                     "caller": "tables", "samples": list(samples.values()),
                     "fetal_sex": {"source": "sample-tables", "id": "", "dnp": "", "y": ""},
-                    "scientific_settings": effective_config(normalize_config(settings)),
+                    "scientific_settings": effective_config(settings),
                     "execution": source.get("execution", self._requested_execution(metadata))}
         if not samples:
             raise ValidationError(
@@ -800,12 +809,12 @@ class GuiService:
                     row = {"id": family["id"], **{role: family[role] for role in roles}}
                     if row not in families[module]:
                         families[module].append(row)
-        settings = source.get("scientific_settings", parameters.get("scientific_settings_effective", {}))
+        settings = _archived_settings(source, parameters)
         return {"name": self._derived_name(run.get("name") or run_id, module),
                 "caller": "tables", "samples": list(samples.values()), "reference": None,
                 "branches": {marker: [module] if marker in markers else [] for marker in ("DNP", "SNP")},
                 "resources": resources, "families": families,
-                "scientific_settings": effective_config(normalize_config(settings)),
+                "scientific_settings": effective_config(settings),
                 "execution": source.get("execution", self._requested_execution(metadata))}
 
     def _draft_from_run_parameters(self, metadata: dict) -> dict:

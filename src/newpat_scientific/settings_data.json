@@ -69,9 +69,9 @@
           "unit": null
         },
         "excluded_flags": {
-          "default": 1796,
+          "default": 3844,
           "type": "integer",
-          "description": "Maschera SAM dei flag da escludere; default UNMAP, SECONDARY, QCFAIL e DUP. Applicato solo nella produzione del pileup da BAM.",
+          "description": "Maschera SAM per il pileup da BAM o CRAM. Il valore predefinito 3844 esclude UNMAP, SECONDARY, QCFAIL, DUP e SUPPLEMENTARY. Il precedente valore 1796 include gli allineamenti supplementari.",
           "unit": "bitmask SAM",
           "minimum": 0,
           "maximum": 65535
@@ -211,9 +211,9 @@
           "unit": null
         },
         "excluded_flags": {
-          "default": 1796,
+          "default": 3844,
           "type": "integer",
-          "description": "Maschera SAM dei flag da escludere; default UNMAP, SECONDARY, QCFAIL e DUP. Applicato solo nella produzione del pileup da BAM.",
+          "description": "Maschera SAM per il pileup da BAM o CRAM. Il valore predefinito 3844 esclude UNMAP, SECONDARY, QCFAIL, DUP e SUPPLEMENTARY. Il precedente valore 1796 include gli allineamenti supplementari.",
           "unit": "bitmask SAM",
           "minimum": 0,
           "maximum": 65535

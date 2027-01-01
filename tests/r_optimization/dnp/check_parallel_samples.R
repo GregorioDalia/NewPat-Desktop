@@ -102,11 +102,11 @@ main <- function() {
     list(samples = 9L, blocks = 3L, workers = 2L, tasks = 9L),
     list(samples = 2L, blocks = 4L, workers = 2L, low_memory = TRUE),
     list(samples = 2L, blocks = 4L, workers = 2L, oversize = TRUE),
-    list(samples = 3L, blocks = 1L, workers = 2L, compatibility = TRUE),
+    list(samples = 3L, blocks = 4L, workers = 2L, repeated = TRUE, tasks = 4L),
     list(samples = 3L, blocks = 4L, workers = 2L, tasks = 4L, reverse_callbacks = TRUE),
     list(samples = 5L, blocks = 2L, workers = 4L, tasks = 6L),
     list(samples = 5L, blocks = 1L, workers = 4L, manual = TRUE),
-    list(samples = 3L, blocks = 1L, workers = 4L, compatibility = TRUE),
+    list(samples = 3L, blocks = 4L, workers = 4L, repeated = TRUE, tasks = 4L),
     list(samples = 3L, blocks = 4L, workers = 1L, tasks = 4L),
     list(samples = 3L, blocks = 4L, workers = 4L, serial = TRUE, tasks = 4L)
   )
@@ -123,20 +123,20 @@ main <- function() {
     if (isTRUE(case$manual)) Sys.setenv(NEWPAT_DNP_R_WORKERS = case$workers) else Sys.unsetenv("NEWPAT_DNP_R_WORKERS")
     controlled_workers <- case$workers
     expected_workers <- if (isTRUE(case$serial)) 1L else min(case$workers, case$samples * case$blocks)
-    loci <- if (isTRUE(case$compatibility)) 4L else case$blocks
+    loci <- case$blocks
     path <- file.path(case_dir, "samples.pileup")
     writeLines(make_lines(case$samples, loci), path)
     index <- environment$newpat_dnp_index(path)
-    if (isTRUE(case$compatibility)) index$repeated_qname_rows <- 1L
+    if (isTRUE(case$repeated)) index$repeated_qname_rows <- 1L
     labels <- data.frame(df.chr = paste0("chr1:", seq_len(2L * loci)),
                          uniq = rep(seq_len(loci), each = 2L))
     refs <- data.frame(POS = paste0("locus-", seq_len(loci)), stringsAsFactors = FALSE)
     plan <- environment$newpat_dnp_plan(index, labels, refs, max_loci = 1L, max_bytes = 1024L)
     if (isTRUE(case$oversize)) plan$max_bytes <- 1L
     check(length(plan$blocks) == case$blocks)
-    if (isTRUE(case$compatibility)) {
-      check(identical(plan$compatibility_reasons, "legacy-repeated-qname-within-position"))
-      check(identical(plan$blocks[[1L]]$row_ids, seq_len(2L * loci)))
+    if (isTRUE(case$repeated)) {
+      check(!length(plan$compatibility_reasons))
+      check(identical(unlist(lapply(plan$blocks, "[[", "row_ids")), seq_len(2L * loci)))
     }
     selections <- lapply(seq_len(case$samples), selected_columns)
     computations <- lapply(seq_len(case$samples), function(sample_number) {
@@ -269,6 +269,6 @@ main <- function() {
   check(identical(lapply(run()$samples, "[[", "results"), lapply(all_done$samples, "[[", "results")))
   cat("DNP multi-sample dispatcher:", checks,
       "checks passed (2/3/5/9 samples, one global pool, resource caps, actual overlap,",
-      "serial execution, ordered identities, compatibility, selective types, progress and errors).\n")
+      "serial execution, ordered identities, repeated names, selective types, progress and errors).\n")
 }
 main()

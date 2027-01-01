@@ -421,6 +421,7 @@ src/newpat_scientific/presentation.R
 src/newpat_scientific/presentation.py
 src/newpat_scientific/progress.R
 src/newpat_scientific/progress.py
+src/newpat_scientific/read_identity.R
 src/newpat_scientific/reference_index.py
 src/newpat_scientific/scratch.py
 src/newpat_scientific/settings.R

@@ -172,11 +172,11 @@ class NativeDnpIndexes(unittest.TestCase):
                                      folder, folder / "evidence.json", budget=budget)
         return (folder / "result").read_bytes(), result
 
-    def _separate_pileups(self, folder, *, workers=8, **budget):
+    def _separate_pileups(self, folder, *, workers=8, excluded_flags=3844, **budget):
         folder.mkdir()
         bamlist = folder / "samples.list"
         bamlist.write_text("".join(f"{bam}\n" for bam in self.bams))
-        with settings_context("dnp-call", {"max_depth": 3}, folder):
+        with settings_context("dnp-call", {"max_depth": 3, "excluded_flags": excluded_flags}, folder):
             report = generate_pileup(bamlist, self.bed, self.reference, folder / "pileups", folder,
                                      folder / "evidence.json", budget={"mode": "auto", "workers": workers, **budget},
                                      per_sample=True)
@@ -381,7 +381,8 @@ class NativeDnpIndexes(unittest.TestCase):
             folder = self.root / label
             folder.mkdir()
             output = folder / "result"
-            options = ["-f", str(self.reference), "-l", str(panel), "--output-QNAME", "-d", "0", *extra, str(bam)]
+            options = ["-f", str(self.reference), "-l", str(panel), "--output-QNAME", "-d", "0",
+                       *([] if "--ff" in extra else ["--ff", "3844"]), *extra, str(bam)]
             plan = {"workers": 2, "reason": "planning", "observed_max_processes": 0, "pool_rss_limit_mib": 512}
             doc = {"alignment_index": index, "processes": [], "parallel": plan, "contigs": self.contigs}
             _acquire_pileup(["samtools", "mpileup", *options], output, dnp_pileup.Cancellation(),
@@ -405,7 +406,7 @@ class NativeDnpIndexes(unittest.TestCase):
             covered = run_snp("covered", index, sub)
             self.assertIn(covered["overlap_proof"], proofs)
             self.assertEqual(scans(covered), [])
-            for label, flags in (("mapq", ["-q", "1"]), ("include", ["-A"]), ("flags", ["--ff", "3844"])):
+            for label, flags in (("mapq", ["-q", "1"]), ("include", ["-A"]), ("flags", ["--ff", "1796"])):
                 doc = run_snp(label, index, sub, flags)
                 self.assertNotIn("overlap_proof", doc)
                 self.assertEqual(len(scans(doc)), 2)
@@ -422,7 +423,7 @@ class NativeDnpIndexes(unittest.TestCase):
         bam, self.reference, _ = write_chimeric_fixture(self.inputs)
         self.bams = [bam]
         self.panel.write_text("chr\tpos\tref\talt\nchr2\t61\tC\tA\nchr1\t41\tT\tA\n")
-        # DNP masks the supplementary alignment on chr2. With the default mask
+        # DNP masks the supplementary alignment on chr2. With the old mask
         # the same template changes overlap handling on chr1, even in a subset.
         masked = {"excluded_flags": 3844}
         expected = self.sequential_oracle("-d", "0", "--ff", "3844")
@@ -472,8 +473,8 @@ class NativeDnpIndexes(unittest.TestCase):
                     self.assertEqual({p["overlap_proof"] for p in counts}, {covered["overlap_proof"]})
                     self.assertNotIn("overlap-check", [p["stage"] for p in covered["processes"]])
                     proofs.add(covered["overlap_proof"])
-                    default, unsafe = acquire_snp(attempt + "-default", {}, [])
-                    self.assertIn(b"chr1\t41\tT\t2\t", default)
+                    old, unsafe = acquire_snp(attempt + "-old", {"excluded_flags": 1796}, [])
+                    self.assertIn(b"chr1\t41\tT\t2\t", old)
                     self.assertNotIn("overlap_proof", unsafe)
                     self.assertEqual(unsafe["parallel"]["reason"], "paired-read-overlap")
                     self.assertEqual(unsafe["index_access"], "sequential-scan")
@@ -493,7 +494,7 @@ class NativeDnpIndexes(unittest.TestCase):
         self.bed.write_text("chr1\t39\t43\nchr2\t59\t63\n")
         expected = self.sequential_oracle("-d", "0")
         with shared_input_indexes(self.root), patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0):
-            actual, result = self.acquire("mixed", {"mode": "auto", "workers": 2}, {})
+            actual, result = self.acquire("mixed", {"mode": "auto", "workers": 2}, {"excluded_flags": 1796})
             self.assertEqual(actual, expected)
             self.assertEqual(result["parallel"]["reason"], "paired-read-overlap")
             self.assertEqual(result["index_access"], "sequential-scan")
@@ -506,7 +507,7 @@ class NativeDnpIndexes(unittest.TestCase):
             self.assertFalse(any("overlap_proof" in p for p in unsafe))
             self.assertFalse(Path(result["samples"][1]["alignment_index"]["path"]).with_suffix(".overlap").exists())
 
-            separate = self._separate_pileups(self.root / "mixed-independent")
+            separate = self._separate_pileups(self.root / "mixed-independent", excluded_flags=1796)
             self.assertEqual(separate["regional_fallback"], "paired-read-overlap")
             self.assertEqual(separate["index_access"], "sequential-scan")
             self.assertEqual([p["stage"] for p in separate["processes"] if p["stage"].startswith("mpileup")],
@@ -572,9 +573,9 @@ class NativeDnpIndexes(unittest.TestCase):
                           (line.split("\t") for line in expected.decode().splitlines())}
         self.assertEqual(expected_depth[("chr1", 41)], 2)
         for label, flags, settings, workers in (
-                ("suppress-overlaps", ["-d", "0"], {}, 1),
-                ("count-overlaps", ["-d", "0", "-x"], {"count_overlaps": True}, 2),
-                ("exclude-nonprimary", ["-d", "0", "--ff", "3844"], {"excluded_flags": 3844}, 2)):
+                ("suppress-overlaps", ["-d", "0"], {"excluded_flags": 1796}, 1),
+                ("count-overlaps", ["-d", "0", "-x"], {"count_overlaps": True, "excluded_flags": 1796}, 2),
+                ("exclude-nonprimary", ["-d", "0", "--ff", "3844"], {}, 2)):
             with self.subTest(profile=label):
                 actual, result = self.acquire(label, {"mode": "auto", "workers": 2}, settings)
                 self.assertEqual(actual, self.sequential_oracle(*flags))
@@ -589,18 +590,22 @@ class NativeDnpIndexes(unittest.TestCase):
                     self.assertEqual(result["index_access"], "private-target-scan")
                     self.assertEqual(result["parallel"]["reason"], "paired-read-overlap")
 
-        # Compare actual tables and validation, including a non-zero native
-        # validation result on repeated QNAMEs for affected model versions.
+        # The historical mask retains the ambiguity. Both execution modes
+        # must exclude that marker and retain all other results identically.
         outcomes = []
         for mode in ("serial", "auto"):
             folder = self.root / f"caller-{mode}"
             run = execute_workflow(
                 "dnp-call", folder, panel=str(self.panel), reference=str(self.reference),
+                scientific_settings={"excluded_flags": 1796},
                 samples=[{"sample_id": bam.stem, "path": str(bam)}], parallel=mode == "auto", execution_mode=mode,
                 env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_MAX_WORKERS="2"))
             self.assertEqual((folder / "mpileup.txt").read_bytes(), expected, mode)
             output = folder / "output" / "individual_outputs" / f"full_output_{bam.stem}.txt"
-            outcomes.append((run.returncode, output.read_bytes()))
+            self.assertEqual(run.returncode, 0, run.stderr)
+            events = (folder / "output/read_identity.tsv").read_bytes()
+            self.assertIn(b"repeated_qname\texclude_marker", events)
+            outcomes.append((events, output.read_bytes()))
         self.assertEqual(outcomes[0], outcomes[1])
 
     def test_multisegment_primary_templates_keep_sequential_overlap_counts(self):

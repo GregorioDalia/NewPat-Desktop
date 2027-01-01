@@ -213,7 +213,7 @@ class DnpPileupTests(unittest.TestCase):
         commands = {x['stage']: x['args'] for x in self.commands()}
         self.assertEqual(commands['view'], ['view', '--no-PG', '-H', str(bams[0])])
         self.assertEqual(commands['mpileup'][:-1], ['mpileup', '-l', str(self.bed), '-f', str(self.reference),
-                                                   *dnp_pileup.MPILEUP_OPTIONS, '-d', '0', '-b'])
+                                                   *dnp_pileup.MPILEUP_OPTIONS, '-d', '0', '--ff', '3844', '-b'])
         self.assertEqual(self.commands()[-1]['inputs'], [str(bams[0])])
         self.assertEqual([x['returncode'] for x in result['processes']], [0, 0])
         self.assertIsNone(result['samples'][0]['selected_bytes'])

@@ -73,6 +73,7 @@ def engine_metadata():
                 "lib/newpat_scientific/dnp_frequency_usage.py",
                 "lib/newpat_scientific/cpi_staging.py", "lib/newpat_scientific/reference_index.py", "lib/newpat_scientific/overlap.py",
                 "lib/newpat_scientific/settings.py", "lib/newpat_scientific/settings.R",
+                "lib/newpat_scientific/read_identity.R",
                 "lib/newpat_scientific/settings_data.json", "lib/newpat_scientific/outputs.py",
                 "lib/newpat_scientific/presentation.py", "lib/newpat_scientific/presentation.R",
                 "lib/newpat_scientific/parallel.py", "lib/newpat_scientific/parallel.R",
@@ -164,6 +165,13 @@ class BundledRunnerTests(unittest.TestCase):
             validate(description)
         description["preparation"]["file_sha256"]["lib/newpat_scientific/caller_budget.py"] = "f" * 64
         validate(description)
+
+    def test_caller_payload_requires_the_shared_identity_policy(self):
+        description = engine_metadata()
+        del description["preparation"]["file_sha256"]["lib/newpat_scientific/read_identity.R"]
+        for caller in ("snp-call", "dnp-call"):
+            with self.subTest(caller=caller), self.assertRaises(RuntimeExecutionError):
+                DockerComposeRunner._validate_engine_description(description, caller)
 
     def test_chromosome_dependent_interfaces_require_hashed_classifier(self):
         description = engine_metadata()

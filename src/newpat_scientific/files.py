@@ -581,6 +581,41 @@ def require_contamination_input(path: Path) -> list[dict]:
 _SAM_QNAME = re.compile(r"[!-?A-~]{1,254}")
 
 
+# Common rows are checked in one pass. In compact mpileup a signed length,
+# start mark with mapping quality or end mark is part of the same observation.
+_PILEUP_BASES = re.compile(r"[.,ACGTNacgtn*<>]+")
+_PILEUP_TOKEN = re.compile(r"(?:\^[!-~])?(?:[.,ACGTacgt](?:[+-][0-9]+)*|[Nn*<>])\$?")
+_PHRED = re.compile(r"[!-~]+")
+
+
+def _pileup_depth(bases: str) -> int:
+    if _PILEUP_BASES.fullmatch(bases):
+        return len(bases)
+    offset = count = 0
+    while offset < len(bases):
+        token = _PILEUP_TOKEN.match(bases, offset)
+        if token is None:
+            return -1
+        offset = token.end()
+        count += 1
+    return count
+
+
+def _require_pileup_observations(path: Path, number: int, bases: str, qualities: str, depth: int) -> None:
+    if depth == 0:
+        if bases in {"", "*"} and qualities in {"", "*"}:
+            return
+        raise ValidationError(f"{path.name}: riga {number}, basi o qualità presenti con profondità zero.")
+    if len(qualities) != depth:
+        raise ValidationError(f"{path.name}: riga {number}, attese {depth} qualità per le basi "
+                              f"ma trovate {len(qualities)}. Verificare il formato del pileup.")
+    if not _PHRED.fullmatch(qualities):
+        raise ValidationError(f"{path.name}: riga {number}, qualità non valide.")
+    if _pileup_depth(bases) != depth:
+        raise ValidationError(f"{path.name}: riga {number}, basi non coerenti con la profondità. "
+                              "Verificare il formato del pileup e le opzioni per gli indel.")
+
+
 def _require_pileup_qnames(path: Path, number: int, field: str, depth: int) -> None:
     if depth == 0:
         if field in {"", "*"}:
@@ -592,8 +627,6 @@ def _require_pileup_qnames(path: Path, number: int, field: str, depth: int) -> N
             reason = f"attesi {depth} QNAME, trovati {len(names)}"
         elif any(name == "*" or not _SAM_QNAME.fullmatch(name) for name in names):
             reason = "QNAME mancante o non valido"
-        elif len(set(names)) != depth:
-            reason = "QNAME ripetuto alla stessa coordinata"
         else:
             return
     raise ValidationError(
@@ -659,10 +692,6 @@ def require_snp_pileup(path: Path, *, allow_empty: bool = False, generated: bool
                     )
                 positions[chrom].add(position)
                 _require_pileup_qnames(path, number, fields[6], depth)
-                if depth and len(fields[5]) != depth:
-                    raise ValidationError(
-                        f"{path.name}: riga {number}, attese {depth} qualità per le basi "
-                        f"ma trovate {len(fields[5])}. Verificare il formato del pileup."
-                    )
+                _require_pileup_observations(path, number, fields[4], fields[5], depth)
     if expected_width is None and not (allow_empty or generated):
         raise ValidationError(f"Pileup SNP vuoto: {path}")

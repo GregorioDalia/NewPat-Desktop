@@ -129,7 +129,7 @@ def check_bundled_run(run_dir: Path, layout: ProjectLayout, *, workflow: str = "
         "scratch", "overlap", "dnp_pileup", "progress", "parallel", "cpin", "fetal_sex", "settings",
     )), "lib/newpat_scientific/presentation.R", "lib/newpat_scientific/progress.R",
         "lib/newpat_scientific/dnp_blocks.R", "lib/newpat_scientific/parallel.R", "lib/newpat_scientific/plots.R",
-        "lib/newpat_scientific/settings.R", "lib/newpat_scientific/settings_data.json",
+        "lib/newpat_scientific/settings.R", "lib/newpat_scientific/read_identity.R", "lib/newpat_scientific/settings_data.json",
         *(f"lib/newpat_scientific/catalog_data/{name}.json" for name in (
         "dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex",
     ))}

@@ -69,7 +69,7 @@ Standalone analyses and plans verify expected files, schemas, sample corresponde
 | Contamination | Per-site fractions must be finite and in [0, 1]. The count, arithmetic mean and sample standard deviation must agree with the site table for each sample. Require `NA` when the mean or standard deviation is undefined. |
 | Prenatal and postnatal CPI | Require unique, valid autosomal coordinates within each site table. Prenatal HET read counts must reproduce the number of contributing sites at each curve threshold. |
 | Prenatal CPI at an Other fraction limit of 1 | If a shared paternal site has only Other reads, R can report a missing candidate count. NewPat reconciles that count from the filtered shared coordinates only when the maternal count agrees and the zero denominator is confirmed. The site remains unassigned. The native summary is preserved in the step’s work directory when corrected. |
-| DNP read name repeated at a single pileup position | `output.repeated_qname` identifies the sample and number of affected rows. Check the warning before interpreting counts, genotypes or dependent results. |
+| DNP or SNP read identity | `output.read_identity` reports unavailable markers per sample, the subset with missing names and the other markers where incomplete groups were omitted. Historical runs may have only a DNP row count (`output.repeated_qname`). |
 | Unexpected missing estimate in other modules | `output.missing_estimate` warning. |
 | Nonfinite estimates in other modules, including with zero sites | `output.nonfinite` warning. |
 | Blank or nonnumeric text in a required numeric field | Output validation error. |
@@ -82,27 +82,54 @@ Each module must write `output/scientific-settings.json` with the requested valu
 
 [Scientific catalog](SCIENTIFIC_CATALOG.md) · [Runs and results](RUNS.md) · [Domain validation worksheet](VALIDATION.md)
 
-### DNP read identity under review (CON-16)
+### Read identity in DNPcall and SNPcall
 
-A read normally spans multiple positions. The warning concerns a name
-appearing more than once **at the same position in one sample**. The DNP
-compatibility path keeps that sample together. Independent samples can
-still be partitioned. The warning neither filters observations nor changes
-the calling threshold. No read names are included in the warning.
+For new BAM or CRAM analyses both callers explicitly request `--ff 3844`.
+This excludes unmapped, secondary, quality-failed, duplicate and supplementary
+alignments. Saved explicit masks such as `1796` retain their value. Both
+callers require overlap correction and a positive base-quality threshold
+(default 13) when generating the pileup. These settings cannot reconstruct
+observations that were removed before a pileup was imported.
 
-The synthetic regression in `tests/test_native_r_qname.py` holds the BAM
-and the original site's pileup rows fixed. Adding a neighboring site can
-change the number of counted observations. At the default threshold the
-fixture moves from one Other observation in ten (`NA`) to one in eleven
-(`0/0`). With distinct names the original site's result is unchanged.
-This test records the historical discrepancy.
+The same name at successive positions is normal. A collision requires a name
+to occur more than once at a **single position in a sample**. Each affected
+marker is evaluated independently, including its flanking bases. If that
+name misses a required position, omit the incomplete group only in this
+window. If it covers the window, the marker is unavailable for that sample.
+A missing name (`*` in column seven) at positive depth in generated data
+also makes the marker unavailable. A zero-depth row has no observations.
+
+For imported SNP pileups, repeated valid names receive the same local
+treatment. A missing identifier, incorrect number of observations, qualities
+or names, duplicate position or truncated row is an input error. Supply
+compact indel annotations (signed lengths, without the inserted or deleted
+sequence, using `--no-output-ins --no-output-del`). Read start and end marks
+are accepted. A deletion placeholder in the bases column at positive depth
+is a real observation.
+
+When there are decisions, `output/read_identity.tsv` records the sample
+alias, chromosome, marker endpoints (identical for SNP), affected position,
+reason (`repeated_qname` or `missing_qname`) and action (`exclude_group` or
+`exclude_marker`). Repeated identical decisions at a position are recorded
+once. The file contains no read names. The output validator checks each
+decision against the sample and panel, records the file digest and requires
+`GT=NA` and zero allele counts for unavailable markers. Use the explicit
+reason to distinguish these rows from ordinary missing genotypes. The
+caller check alone does not establish how a downstream calculation treats
+an unavailable marker.
+
+The [adjacent DNP regression](../tests/test_native_r_qname.py) keeps the
+original site's pileup fixed. Historically adding a neighbor changed one
+Other observation in ten (`NA`) to one in eleven (`0/0`). With independent
+windows the original site has eight REF and one Other (`NA`) in both cases.
+A repeated name alone no longer forces an entire sample into one DNP block.
 
 #### Experiment on selective exclusion
 
 `tests/test_native_r_qname_evidence.py` uses synthetic BAMs and the native
 callers. It requests flag mask `3844`, overlap removal and minimum base
-quality 13 for both workflows. These are experimental settings. The test
-does not change the application defaults or introduce a read filter.
+quality 13 for both workflows. The explicit test settings match the new
+acquisition defaults.
 
 For one repeated name, a complete record plus a partial record can produce
 exactly the same seven-column pileup as two complementary partial records.
@@ -123,14 +150,8 @@ and 8 ALT (`0/1`) to 92 REF and 7 ALT (`0/0`). In another, the genotype stays
 `0/1` while the counts change. A control on adjacent targets shows why any
 exclusion must be local to a sample and a marker window.
 
-The agreed policy for implementation is to mark an unresolved marker
-`NA`, report the reason and exclude its evidence from dependent analyses
-for that sample. Other markers remain eligible. Changing only the GT field
-leaves counts available to those analyses. A separate reason must distinguish
-this case from existing missing genotypes. A repeated name with at least one
-required position absent is a candidate for local exclusion under the
-complete-window rule. The experiment covers simple aligned bases, without
-insertions or deletions. It cannot validate general removal by read name.
+The experiment covers simple aligned bases, without insertions or deletions.
+It cannot validate general removal by read name.
 
 #### Limits of local exclusion (CON-16 A)
 
@@ -153,8 +174,9 @@ at which each repeated name occurs after acquisition filters.
   not by itself establish a collision. A pileup cannot certify the original
   record identities when they were lost upstream.
 
-This is the decision boundary for CON-16 B. CON-16 A changes tests and
-documentation only. It does not enable selective filtering in NewPat.
+For example, even full coverage with one observation per position cannot
+distinguish a continuous record from disjoint fragments carrying the same
+valid name. The rule detects observable ambiguity in the supplied pileup.
 
 ##### Evidence from synthetic controls
 
@@ -165,7 +187,10 @@ BAQ is disabled to keep the scores exact. A separate control uses Q14.
 The earlier experiment retains BAQ. Both use mask 3844 and overlap
 removal. The native callers receive the distinct-name BAM. Renaming only
 the identifiers in their pileup must reproduce every row from a second
-BAM with collapsed names.
+BAM with collapsed names. The production callers also run directly on
+that second BAM. The test derives decisions from raw positions and names
+independently of R, and compares the resulting calls and reported events.
+For SNP it replays the named rows in import mode with a reversed panel.
 
 | Ordered support patterns | SNP | DNP |
 |---|---:|---:|
@@ -174,8 +199,17 @@ BAM with collapsed names.
 | Of those, at least one required coordinate missing | 18 | 110 |
 | Of those, all coordinates present | 19 | 65 |
 
+Of the 108 patterns without a same-position collision, 6 SNP and 14 DNP
+patterns assign complementary fragments to the same valid name with exactly
+one observation at every position. They yield the same visible evidence as a
+spanning record. The production check compares them with that control. This
+is a limit of the seven-column input, not a way to verify the identity of
+the original records. An unavailable name (`*`) is distinguishable and is
+never combined this way.
+
 In all 128 collisions with a gap, every output field except site identifiers
-matched the control without the two records. Among fully covered collisions,
+matched the control without the two records. All 84 fully covered collisions
+made the corresponding marker unavailable. Among fully covered collisions,
 3 SNP and 10 DNP **distinct pileup patterns** each admitted both zero and one
 complete ALT, giving different genotypes. The 13 classes describe
 indistinguishable inputs. For example, SNP supports `111` and `010` give
@@ -193,7 +227,7 @@ counts and GT agree. A deletion anchored on the left flank can reach a central
 base. Treat a deletion placeholder in the bases column at positive depth as an
 observation when deciding whether the window has a gap.
 
-##### Two separate hazards to handle in CON-16 B
+##### Regression controls for missing names and zero depth
 
 Local Linux checks on the caller code at `aac359a` with samtools 1.25 and
 R 4.5.0 reproduced the following issues with BAQ enabled under both 1796
@@ -221,8 +255,7 @@ two issues below.
 
 The [SNP import checks](../tests/test_snp_engine.py) distinguish a final-flank
 collision from missing names, inconsistent cardinalities, duplicated rows and
-truncation under LF, CRLF and no final newline. The current import rejects
-a collision. Any future local treatment must preserve structural errors.
+truncation under LF, CRLF and no final newline. Valid collisions reach the caller. Structural errors stop preparation.
 Reimporting the intact distinct-name SNP rows without a final newline and
 with a higher acquisition threshold reproduced the full table. The
 [DNP reader checks](../tests/test_native_r_dnp_reader.py) verify that a last

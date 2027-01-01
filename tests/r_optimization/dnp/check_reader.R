@@ -58,14 +58,9 @@ stopifnot(length(plan$blocks) == 2L,
           identical(plan$blocks[[2L]]$row_ids, 3:6),
           plan$blocks[[1L]]$raw_bytes == 400)
 checks <- checks + 1L
-# Compatibility guards retain every raw row and global ID when the legacy
-# grouping has cross-window dependencies. Ordinary planning above still split.
+# Repeated names no longer change the number or contents of blocks.
 index$repeated_qname_rows <- 1L
-compat <- newpat_dnp_plan(index, labels, refs, max_loci = 1, max_bytes = 1)
-stopifnot(length(compat$blocks) == 1L,
-          identical(compat$blocks[[1L]]$row_ids, 1:6),
-          identical(compat$blocks[[1L]]$locus_ids, 1:3),
-          "legacy-repeated-qname-within-position" %in% compat$compatibility_reasons)
+stopifnot(identical(newpat_dnp_plan(index, labels, refs, max_loci = 1, max_bytes = 1), plan))
 index$repeated_qname_rows <- 0L
 index$positions[[1L]] <- 1000L
 compat <- newpat_dnp_plan(index, labels, refs, max_loci = 1, max_bytes = 1)

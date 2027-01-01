@@ -256,14 +256,16 @@ class ScientificSettingsTests(unittest.TestCase):
             self.assertEqual(normalize_settings(caller, {})["max_depth"], 2147483647)
             for depth, flag in ((2147483647, "0"), (0, "0"), (8000, "8000"), (1, "1")):
                 with self.subTest(caller=caller, depth=depth):
-                    self.assertEqual(samtools_options(caller, {"max_depth": depth}), ["-d", flag])
-            self.assertEqual(samtools_options(caller), ["-d", "0"])
+                    self.assertEqual(samtools_options(caller, {"max_depth": depth}), ["-d", flag, "--ff", "3844"])
+            self.assertEqual(samtools_options(caller), ["-d", "0", "--ff", "3844"])
+            self.assertFalse(defaults(caller)["count_overlaps"])
+            self.assertEqual(samtools_options(caller, {"excluded_flags": 1796}), ["-d", "0"])
         values = {"max_depth": 12000, "min_base_quality": 20, "min_mapping_quality": 10,
                   "mapping_quality_adjustment": 50, "excluded_flags": 4, "baq": False,
                   "count_overlaps": True, "include_orphans": True}
         self.assertEqual(samtools_options("dnp-call", values),
                          ["-d", "12000", "-Q", "20", "-q", "10", "-C", "50", "--ff", "4", "-B", "-x", "-A"])
-        self.assertEqual(samtools_options("snp-call", {"redo_baq": True}), ["-d", "0", "-E"])
+        self.assertEqual(samtools_options("snp-call", {"redo_baq": True}), ["-d", "0", "--ff", "3844", "-E"])
 
     def test_reused_context_preserves_prior_provenance_and_rejects_changes(self):
         with tempfile.TemporaryDirectory() as directory:

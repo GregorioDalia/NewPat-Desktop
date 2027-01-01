@@ -56,9 +56,8 @@ main <- function() {
     invisible(actual$reference)
   }
 
-  # Compare the whole cleaning/tokenization boundary, including fallback
-  # inputs: equal scientific values alone would miss changed row attributes
-  # or accidental pairing of a quality with a different read.
+  # Compare every valid observation with the immutable tokenization oracle.
+  # Malformed rows must fail before recycling can produce an apparent call.
   preprocessing_case <- function(bases, reads, qualities) {
     data.frame(df.chr=rep("chr1:50", length(bases)), df.V5=bases,
                df.V7=reads, df.qual=qualities, stringsAsFactors=FALSE)
@@ -70,14 +69,24 @@ main <- function() {
                              c("a,b", "c,d", "e,f"), c("5I", "II", "I5")),
     special_names=preprocessing_case(c("AC", "TG"),
                                     c("r@skip,r|pipe", "\u00e9,z"), c("I5", "5I")),
+    ordinary_names=preprocessing_case("A*", "a,read*1", "5I")
+  )
+  invalid <- list(
     empty_name=preprocessing_case("ACG", "a,,b", "III"),
     missing_name=preprocessing_case("A", NA_character_, "I"),
     whitespace_name=preprocessing_case("AC", "read name,b", "II"),
     missing_bases=preprocessing_case(NA_character_, "a", "I"),
     missing_quality=preprocessing_case("A", "a", NA_character_),
     mismatched_lengths=preprocessing_case("AC", "a,b,c", "II"),
-    empty=preprocessing_case(character(), character(), character())
+    recycled_name=preprocessing_case("AC", "a", "II")
   )
+  for (input in invalid) {
+    env <- list2env(list(df2=input, update_peak_ind=function() invisible(NULL)), parent=globalenv())
+    error <- tryCatch(eval(block(sources$candidate, "# substitution of characters to modify the df",
+                                "# get unique label for each DNP"), env), error=identity)
+    stopifnot(inherits(error, "error"), grepl("DNP pileup", conditionMessage(error)))
+    checks <- checks + 1L
+  }
   for (name in names(preprocessing)) {
     compare_block(
       paste("paired base/name/quality tokenization", name),

@@ -501,7 +501,7 @@
           },
           {
             "path": "src/newpat_scientific/settings_data.json",
-            "sha256": "0532d3868c87eca80db1cb301e0b0a91db5a11504b538812b4a8874f6c425047",
+            "sha256": "6f4986732e5027efa9c541fc913e98e2207e6ae37217e32989394bdf71ea3e7b",
             "source_lines": [
               1,
               828

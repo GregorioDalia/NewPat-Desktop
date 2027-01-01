@@ -316,7 +316,7 @@ class NativeCallerInputs(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertFalse(output.exists())
 
-    def test_snp_preserves_names_and_rejects_wrong_ref_or_repeated_names(self):
+    def test_snp_preserves_names_and_distinguishes_wrong_ref_from_repeated_names(self):
         snp = self.root / "panel.tsv"
         pileup = self.root / "pileup.tsv"
         output = self.root / "snp.tsv"
@@ -325,7 +325,8 @@ class NativeCallerInputs(unittest.TestCase):
         for label, reference, obs, qnames, error in (
             ("distinct", "A", ".", ("001", "01", "1"), None),
             ("reference", "G", ".", ("read", "read", "read"), "panel REF differs"),
-            ("duplicate", "A", "..", ("read,read",) * 3, "repeats a QNAME"),
+            ("duplicate", "A", "..", ("read,read",) * 3, None),
+            ("bad-cardinality", "A", ".", ("read,read",) * 3, "Invalid SNP pileup depth"),
         ):
             with self.subTest(label=label):
                 pileup.write_text("".join(
@@ -358,6 +359,7 @@ class NativeCallerInputs(unittest.TestCase):
         subprocess.run(["samtools", "faidx", str(reference)], check=True, capture_output=True)
         for case, allele, record in (
             ("covered", "AA", "read\t0\t01\t47\t60\t10M\t*\t0\t0\tAAAAAAAAAA\tIIIIIIIIII\n"),
+            ("all-ambiguous", "AA", "read\t0\t01\t47\t60\t10M\t*\t0\t0\tAAAAAAAAAA\tIIIIIIIIII\n" * 2),
             ("wrong-ref", "GG", "read\t0\t01\t47\t60\t10M\t*\t0\t0\tAAAAAAAAAA\tIIIIIIIIII\n"),
             ("uncovered", "AA", ""),
             ("distinct-numeric-reads", "AA", "".join(
@@ -388,6 +390,13 @@ class NativeCallerInputs(unittest.TestCase):
                     self.assertIn("no retained reference/alternative likelihoods", result.stderr)
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
+                    report = directory / "output/read_identity.tsv"
+                    if case == "all-ambiguous":
+                        events = table(report)
+                        self.assertEqual([(e["chr"], e["position"], e["action"]) for e in events],
+                                         [("01", str(pos), "exclude_marker") for pos in range(49, 53)])
+                    else:
+                        self.assertFalse(report.exists())
                     row, = table(directory / "output/individual_outputs/full_output_sample_0001.txt")
                     self.assertEqual((row["chr"], row["N_REF"], row["GT"]),
                                      ("01", "1", "0/0") if case == "covered" else ("01", "0", "NA"),

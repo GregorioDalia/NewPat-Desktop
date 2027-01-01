@@ -98,9 +98,8 @@ newpat_dnp_index_lines <- function(path, empty_samples = NULL) {
       classes <- c("character", "integer", "character",
                    rep(c("integer", "character", "character", "character"), (length(fields) - 3L) / 4L))
     }
-    # Duplicate QNAMEs at one position can make legacy grouping infer a
-    # middle pair belonging to another window. Preserve its global behavior;
-    # ordinary reuse across different loci does not trigger this condition.
+    # Count raw rows once. Each block resolves duplicates within its own
+    # complete windows, including positions shared with the next block.
     if (any(vapply(seq.int(7L, length(fields), by = 4L), function(column) {
       anyDuplicated(strsplit(fields[[column]], ",", fixed = TRUE)[[1L]]) > 0L
     }, logical(1)))) repeated_qname_rows <- repeated_qname_rows + 1L
@@ -172,9 +171,6 @@ newpat_dnp_plan <- function(index, labels, ref_alt,
   unmatched <- sum(!keys %in% labels$df.chr)
   reasons <- character()
   if (unmatched) reasons <- c(reasons, "legacy-unmatched-coordinate-groups")
-  if (!is.null(index$repeated_qname_rows) && index$repeated_qname_rows > 0L) {
-    reasons <- c(reasons, "legacy-repeated-qname-within-position")
-  }
   share_samples <- if (length(reasons)) 1L else samples
   max_bytes <- newpat_dnp_target_bytes(requested_max_bytes, coarse_blocks * samples, share_samples)
   if (length(reasons)) {

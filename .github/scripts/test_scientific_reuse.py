@@ -33,7 +33,7 @@ class ScientificReuseTests(unittest.TestCase):
         self.consumer_temp.mkdir()
         self.output = self.root / "receipt"
         self.source = {"commit": HEAD, "tree": TREE}
-        caller_cases = {name for name, workflow in {**reuse.acceptance.R_CASES, **reuse.acceptance.R_AUDIT_CASES,
+        caller_cases = {name for name, workflow in {**reuse.acceptance.R_CASES, **reuse.acceptance.CURRENT_R_AUDIT_CASES,
             **reuse.acceptance.SNP2_CASES}.items() if workflow in {"dnp-call", "snp-call"}}
         helper_paths = {path for path in reuse.acceptance.R_HELPERS | reuse.acceptance.R_AUDIT_HELPERS | {reuse.acceptance.PRESENTATION_HELPER}
             if not path.startswith(("tests/r_optimization/cpi/", "tests/r_optimization/contamination/"))}

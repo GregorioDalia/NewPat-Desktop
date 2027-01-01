@@ -946,7 +946,7 @@ class EnginePackageTests(unittest.TestCase):
         self.assertEqual(commands[1][-1], request["bam"])
         self.assertEqual(commands[2][1:], [
             "mpileup", "-f", request["reference"], "-l", request["work_dir"] + "/snp_regions.bed",
-            "--output-QNAME", "-d", "0", "--no-output-ins", "--no-output-del", "--no-output-ends",
+            "--output-QNAME", "-d", "0", "--ff", "3844", "--no-output-ins", "--no-output-del", "--no-output-ends",
             "-o", request["work_dir"] + "/pileup.txt", request["bam"],
         ])
         self.assertEqual(commands[3][1:], [

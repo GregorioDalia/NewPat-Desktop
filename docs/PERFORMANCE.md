@@ -643,7 +643,7 @@ matching full input hashes, sidecar inventory, image identities, fixed
 grants and isolated execution. An incomplete timed block cannot supply
 a delta. A failed integrity check invalidates the session. A provisional
 `IN_CORSO` ZIP is diagnostic evidence only. For the DNP naming ambiguity
-see [CON-16](INPUT_VALIDATION.md#dnp-read-identity-under-review-con-16).
+see [CON-16](INPUT_VALIDATION.md#read-identity-in-dnpcall-and-snpcall).
 An affected DNP scenario remains inconclusive even with historical parity.
 
 #### Measurement boundaries

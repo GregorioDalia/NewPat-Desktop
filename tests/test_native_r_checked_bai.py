@@ -99,6 +99,10 @@ class NativeCheckedBai(unittest.TestCase):
                 hits = samtools("view", "-f", "3", "-F", "1796", "-e", predicate, self.bam).splitlines()
                 unsafe = {int(line.split()[1]) for line in hits}
                 self.assertEqual(len(unsafe), 48 if label == "named" else 64)
+                strict = samtools("view", "-f", "3", "-F", "3844", "-e", predicate, self.bam).splitlines()
+                strict_flags = {int(line.split()[1]) for line in strict}
+                self.assertEqual(strict_flags, {flag for flag in unsafe if not flag & 2048})
+                self.assertEqual(len(strict_flags), 16 if label == "named" else 32)
                 self.write("".join(read for flag, read in enumerate(reads) if flag not in unsafe))
                 self.assertEqual(self.build().returncode, 0)
                 self.assertEqual(scratch._screen_report(self.report)["result"], "clear")
@@ -161,17 +165,21 @@ class NativeCheckedBai(unittest.TestCase):
         bed.write_text("".join(f"{name}\t40\t47\n" for name in self.contigs))
         inputs.write_text(str(self.bam) + "\n")
         budget = dict(mode="auto", workers=2, cpu_limit=6, worker_ceiling=6, index_thread_limit=6)
-        for label, extra in (("normal", ""), ("control", ""), ("outside", record(2147, pos=101)), ("inside", record(2147))):
+        for label, extra in (("normal", ""), ("control", ""), ("outside", record(2147, pos=101)),
+                             ("supplementary", record(2147)), ("historical", record(2147)),
+                             ("inside", record(3)), ("anonymous", record(name="*"))):
             with self.subTest(case=label):
                 self.write(record() + extra + record(0, chrom="chr1"))
                 foreign = Path(str(self.bam) + ".bai")
                 foreign.write_bytes(b"invalid")
-                oracle = samtools("mpileup", "-l", bed, "-f", ref, *pool.MPILEUP_OPTIONS, "-d", "0", self.bam)
+                mask = 1796 if label == "historical" else 3844
+                oracle = samtools("mpileup", "-l", bed, "-f", ref, *pool.MPILEUP_OPTIONS,
+                                  "-d", "0", "--ff", str(mask), self.bam)
                 work = self.root / label
                 work.mkdir()
                 flag = {"NEWPAT_BENCHMARK_PANEL_CHECK": "1" if label == "control" else "0"}
                 with patch.dict(os.environ, flag), scratch.shared_input_indexes(work), patch.object(pool, "_SCAN_MIN_BYTES", 0), \
-                        settings_context("dnp-call", {}, work):
+                        settings_context("dnp-call", {"excluded_flags": mask}, work):
                     doc = pool.generate_pileup(inputs, bed, ref, work / "out", work, work / "doc", budget=budget)
                     index = doc["samples"][0]["alignment_index"]
                     self.assertEqual(index["action"], "generated")
@@ -179,7 +187,7 @@ class NativeCheckedBai(unittest.TestCase):
                     used = enabled and label == "normal"
                     self.assertEqual(bool(doc.get("overlap_checked_at_index")), used)
                     self.assertEqual(any(r["stage"] == "overlap-check" for r in doc["processes"]), not used)
-                    self.assertEqual(doc["strategy"] == "indexed-chromosomes", label != "inside")
+                    self.assertEqual(doc["strategy"] == "indexed-chromosomes", label not in {"inside", "historical", "anonymous"})
                     self.assertEqual((work / "out").read_bytes(), oracle)
                     self.assertEqual(foreign.read_bytes(), b"invalid")
                 self.assertFalse(Path(index["path"]).exists())
@@ -223,6 +231,6 @@ class NativeCheckedBai(unittest.TestCase):
                 self.assertEqual(bool(doc.get("overlap_checked_at_index")), integrated)
                 self.assertEqual(any(p["stage"] == "overlap-check" for p in doc["processes"]), not integrated)
                 oracle = samtools("mpileup", "-l", work / "snp_regions.bed", "-f", ref,
-                                  *pool.MPILEUP_OPTIONS, "-d", "0", self.bam)
+                                  *pool.MPILEUP_OPTIONS, "-d", "0", "--ff", "3844", self.bam)
                 self.assertTrue(oracle)
                 self.assertEqual(preparation.generated_pileup.read_bytes(), oracle)

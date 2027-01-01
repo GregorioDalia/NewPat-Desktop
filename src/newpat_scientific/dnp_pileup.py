@@ -747,8 +747,8 @@ def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, docu
     """Check whether HTSlib's template overlap state must span chromosome boundaries."""
     if "-x" in mpileup_options:
         return None
-    # Match the caller's flag and MAPQ policy. With its default exclusion mask
-    # (UNMAP, SECONDARY, QCFAIL, DUP), supplementary alignments are still eligible.
+    # No --ff means samtools' own mask (1796). New calls explicitly request
+    # 3844, which additionally excludes supplementary alignments.
     excluded = (int(mpileup_options[mpileup_options.index("--ff") + 1], 0)
                 if "--ff" in mpileup_options else 0x704)
     paired = 0x1 if "-A" in mpileup_options else 0x3  # also require PROPER_PAIR without -A
@@ -771,9 +771,10 @@ def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, docu
             document["overlap_proof"] = proof
             return None
 
-    # The full-BAM screen is stronger than the default panel predicate. A
-    # possible hit (even off-panel) or a policy change needs the exact check.
-    if (check and paired == 3 and excluded == 0x704 and "-q" not in mpileup_options
+    # The whole-file screen includes supplementary records. A clear screen
+    # also proves zero hits for the stricter 3844 mask. Any possible hit,
+    # including a supplementary record, still requires the exact panel check.
+    if (check and paired == 3 and excluded in (0x704, 0xF04) and "-q" not in mpileup_options
             # The field control still builds and screens the same private BAI.
             # Only the control repeats the ordinary panel check after a clear screen.
             and os.getenv("NEWPAT_BENCHMARK_PANEL_CHECK") != "1" and check.cleared_at_index(alignment)):

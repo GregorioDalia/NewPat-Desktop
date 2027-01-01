@@ -1,9 +1,10 @@
-"""CON-16 A. Bound selective exclusion using known identities, not legacy calls.
+"""CON-16. Check selective exclusion against known record identities.
 
 An independent fixture declares the positions each record contributes before
 writing the BAM. Compare two views of the same records: unique names for the
-native controls and collapsed names for what can actually be inferred. No filter
-is installed in the application. Coordinates are one-based, offsets zero-based.
+native controls and collapsed names for what can actually be inferred.
+Exercise the same cases with the production filter in both callers. Coordinates
+are one-based, offsets zero-based.
 """
 
 from collections import Counter, defaultdict
@@ -162,7 +163,7 @@ class WindowEvidence(unittest.TestCase):
         workflow = "snp-call" if width == 1 else "dnp-call"
         sites, targets, ref, panel, bed, control, masked = fixture(root, width)
         self.pos = {key: pos for key, (pos, _) in sites.items()}
-        # One native run per caller, on distinct names only.
+        # First run a control with known, distinct identities.
         run = root / "run"
         if width == 1:
             fields = dict(bam=str(control), mode="bam", pileup=None)
@@ -199,8 +200,79 @@ class WindowEvidence(unittest.TestCase):
         self.check_multiple_names_and_neighbors()
         self.check_indels()
         self.check_placeholders()
+        self.assertFalse((run / "output/read_identity.tsv").exists())
+        self.check_production(root, workflow, panel, ref, masked, targets, output)
         if width == 1:
             self.check_import(root, panel, path, calls)
+
+    def check_production(self, root, workflow, panel, ref, masked, targets, output):
+        # Derive the oracle directly from raw fields, independently of R's join
+        # and grouping. Distinct names on separate coordinates are unremarkable.
+        snp = workflow == "snp-call"
+        run = root / "collapsed"
+        (root / "hidden").mkdir()
+        bam = masked.rename(root / "hidden/sample_0001.bam")
+        fields = (dict(bam=str(bam), mode="bam", pileup=None) if snp else
+                  dict(samples=[{"sample_id": "sample_0001", "path": str(bam)}], parallel=True))
+        proc = execute_workflow(workflow, run, scientific_settings={"baq": False}, panel=str(panel),
+                                env=dict(os.environ, NEWPAT_DNP_BLOCK_LOCI="19", NEWPAT_MAX_WORKERS="2"),
+                                execution_mode="auto", reference=str(ref), timeout=240, **fields)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-1500:])
+        result = {int(r["pos" if snp else "pos1"]): normalized(r) for r in table(run / "output" / output)}
+        self.assertEqual(sorted(result), targets)
+        expected = set()
+        for target in targets:
+            support = defaultdict(Counter)
+            for position in range(target - 1, target + self.size - 1):
+                row = self.rows.get(position)
+                if row and int(row[3]):
+                    for name in row[6].split(","):
+                        support[name][position] += 1
+            ambiguous = False
+            for name, positions in support.items():
+                for position, copies in positions.items():
+                    if name != "*" and copies == 1:
+                        continue
+                    missing = name == "*"
+                    exclude = missing or len(positions) == self.size
+                    expected.add(("sample_0001", "chr1", target, target + self.size - 3, position,
+                                  "missing_qname" if missing else "repeated_qname",
+                                  "exclude_marker" if exclude else "exclude_group"))
+                    ambiguous |= exclude
+            with self.subTest(target=target):
+                if ambiguous:
+                    self.assertEqual(result[target], self.call("uncovered"))
+                elif all(support[f"p{target}_q"].get(pos, 0) == 1
+                         for pos in range(target - 1, target + self.size - 1)):
+                    # One valid name seen once per position is indistinguishable
+                    # from a single spanning record, even for disjoint fragments.
+                    self.assertEqual(result[target], self.call(("1" * self.size, "0" * self.size)))
+                else:
+                    # Includes the collision-free controls and every omitted
+                    # group. The corresponding records have known identities.
+                    self.assertEqual(result[target], self.calls[target])
+        events = table(run / "output/read_identity.tsv")
+        self.assertCountEqual([(e["sample"], e["chr"], int(e["pos1"]), int(e["pos2"]),
+                                int(e["position"]), e["reason"], e["action"]) for e in events], expected)
+        self.assertEqual(result[self.pos["adjacent"]], self.call("omitted"))
+        self.assertEqual(result[self.pos["adjacent"] + 1], self.call("uncovered"))
+        if snp:
+            # Import the exact same named observations, with the panel in
+            # reverse order and no final LF. Missing names are invalid on import.
+            skip = {i for k in ("anonymous-full", "anonymous-split")
+                    for i in range(self.pos[k] - 1, self.pos[k] + 2)}
+            imported = root / "named.pileup"
+            imported.write_text("\n".join("\t".join(r) for p, r in self.rows.items() if p not in skip))
+            reverse = root / "reverse.tsv"
+            header, *data = panel.read_text().splitlines()
+            reverse.write_text("\n".join([header, *reversed(data)]) + "\n")
+            replay = root / "imported"
+            proc = execute_workflow(workflow, replay, mode="pileup", pileup=str(imported),
+                                    bam=None, reference=None, panel=str(reverse), timeout=180)
+            self.assertEqual(proc.returncode, 0, proc.stderr[-1500:])
+            self.assertEqual({int(r["pos"]): normalized(r) for r in table(replay / "output" / output)}, result)
+            self.assertEqual(table(replay / "output/read_identity.tsv"),
+                             [e for e in events if e["reason"] != "missing_qname"])
 
     def call(self, key):
         return self.calls[self.pos[key]]
@@ -299,14 +371,7 @@ class WindowEvidence(unittest.TestCase):
             row = self.call(key)
             self.assertEqual((row["N_REF"], row["N_ALT"], row["N_Other"], row["GT"]),
                              ("0", "0", "0", "NA"))
-        # DNP currently counts the depth-zero placeholder as an indel. Keep the
-        # independent no-coverage control and bound the discrepancy until CON-16 B.
-        uncovered, filtered = self.call("uncovered"), self.call("filtered")
-        if self.size == 4 and filtered != uncovered:
-            self.assertEqual(filtered, {**uncovered, "reads_discarded_for_indels": "1",
-                                        "ratio_reads_discarded_for_indels": "1"})
-        else:
-            self.assertEqual(filtered, uncovered)
+        self.assertEqual(self.call("filtered"), self.call("uncovered"))
 
     def check_import(self, root, panel, path, calls):
         # An absent identity remains invalid even when it occurs only once per row.
@@ -316,8 +381,7 @@ class WindowEvidence(unittest.TestCase):
             require_snp_pileup(imported)
         # The final flank in the masked view has a collision even without LF.
         imported.write_text("\n".join("\t".join(r) for r in self.window("last")))
-        with self.assertRaisesRegex(ValidationError, "riga 3, QNAME ripetuto"):
-            require_snp_pileup(imported)
+        require_snp_pileup(imported)
         # Importing known identities cannot reapply the Q40 acquisition threshold.
         content = path.read_bytes().removesuffix(b"\n")
         imported.write_bytes(content)

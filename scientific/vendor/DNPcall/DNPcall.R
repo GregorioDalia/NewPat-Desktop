@@ -84,6 +84,7 @@ format_df_decimals <- function(df, digits = 3) {
 source(Sys.getenv("NEWPAT_PARALLEL_HELPER", unset = "/opt/newpat/lib/newpat_scientific/parallel.R"))
 source(Sys.getenv("NEWPAT_SETTINGS_HELPER", unset = file.path(dirname(Sys.getenv(
   "NEWPAT_PARALLEL_HELPER", unset = "/opt/newpat/lib/newpat_scientific/parallel.R")), "settings.R")))
+source(file.path(dirname(.newpat_settings_helper), "read_identity.R"))
 newpat_cfg <- newpat_settings("dnp-call")
 newpat_write_settings("dnp-call", newpat_cfg, output)
 source(Sys.getenv("NEWPAT_PLOTS_HELPER", unset = "/opt/newpat/lib/newpat_scientific/plots.R"))
@@ -232,7 +233,7 @@ plans <- lapply(indexes, newpat_dnp_plan, labels=ForUniqReads, ref_alt=RefAltDNP
 qname_rows <- setNames(vapply(indexes, `[[`, numeric(1), "repeated_qname_rows"), samplelist)
 for (name in names(qname_rows)[qname_rows > 0]) {
   message("DNP warning [output.repeated_qname] ", name, ": ", qname_rows[[name]],
-          " pileup row(s) repeat a read name at one position. Counts and genotypes may depend on nearby sites.")
+          " pileup row(s) repeat a read name at one position. Evaluating each window independently.")
 }
 index_metrics <- list(
   index_seconds = sum(vapply(indexes, `[[`, numeric(1), "elapsed_seconds")),
@@ -320,8 +321,10 @@ prepare_individual <- function(i) {
 
 
   compute_block <- function(indiv_df, ForUniqReads, RefAltDNP) {
-  covered <- any(indiv_df$V4 > 0L, na.rm=TRUE)
-  if (!nrow(indiv_df)) {
+  # A zero-depth row has three placeholders, not an anonymous deletion.
+  if (anyNA(indiv_df$V4) || any(indiv_df$V4 < 0L)) stop("Invalid DNP pileup depth")
+  if (any(indiv_df$V4 == 0L)) indiv_df <- indiv_df[indiv_df$V4 > 0L, , drop = FALSE]
+  empty_block <- function(events = NULL) {
     # An uncovered block still occurs in the whole-sample final merge. Supply
     # its missing counts/likelihoods to the unchanged final formatter.
     missing <- data.frame(
@@ -335,8 +338,10 @@ prepare_individual <- function(i) {
     result <- final_df_elab(missing, grouped, indels)
     result$has_likelihoods <- FALSE
     result$covered <- FALSE
+    result$identity <- events
     return(result)
   }
+  if (!nrow(indiv_df)) return(empty_block())
   update_peak_ind()
 
   # substitute . and , with reference base
@@ -345,6 +350,7 @@ prepare_individual <- function(i) {
   indiv_df$chr <- paste(indiv_df$V1, indiv_df$V2, sep = ":")
 
   df2 <- data.frame(df.chr = indiv_df$chr, df.V5 = indiv_df$V5, df.V7 = indiv_df$V7, df.qual = indiv_df$V6)
+  depth <- indiv_df$V4
   rm(indiv_df)
 
   # substitution of characters to modify the df
@@ -358,58 +364,43 @@ prepare_individual <- function(i) {
 
   update_peak_ind()
 
-  # Tokenize valid pileup observations directly. The original separator-based
-  # path remains the fallback for missing fields, embedded whitespace or unequal
-  # lengths, retaining its recycling and validation semantics for those inputs.
-  split_and_filter_df <- function(df2) {
-    fields <- df2[, c("df.V5", "df.V7", "df.qual")]
-    direct <- nrow(df2) > 0L && !anyNA(fields) &&
-      !any(vapply(fields, function(x) any(grepl("[[:space:]]", x)), logical(1)))
-    if (direct) {
-      bases <- strsplit(as.character(df2$df.V5), "", fixed = TRUE)
-      reads <- strsplit(as.character(df2$df.V7), ",", fixed = TRUE)
-      qualities <- strsplit(as.character(df2$df.qual), "", fixed = TRUE)
-      counts <- lengths(bases)
-      direct <- all(counts > 0L & counts == lengths(reads) &
-                    counts == lengths(qualities)) &&
-        !any(vapply(reads, function(x) any(!nzchar(x)), logical(1))) &&
-        !any(endsWith(as.character(df2$df.V7), ","))
-      if (direct) {
-        return(tibble(
-          df.V7 = unlist(reads, use.names = FALSE),
-          df.chr = rep(df2$df.chr, counts),
-          df.V5 = unlist(bases, use.names = FALSE),
-          df.qual = unlist(qualities, use.names = FALSE)
-        ))
-      }
-      rm(bases, reads, qualities, counts)
-    }
-    df2$df.V7 <- paste0(",", df2$df.V7, ",")
-    df2$df.V5 <- gsub("", " ", df2$df.V5)
-    df2$df.V7 <- gsub(",", " ", df2$df.V7)
-    df2$df.qual <- gsub("", " ", df2$df.qual)
-    df3 <- df2 %>%
-      separate_rows(df.V5, df.V7, df.qual, sep = " ")
-    df4 <- df3[, c(3, 1, 2, 4)]
-    df4.1 <- df4[df4$df.V7 != "", ]
-    return(df4.1)
-  }
-
-  df4.1 <- split_and_filter_df(df2)
-  rm(df2)
-
+  # Fail closed on a malformed row. Recycling a single value would create
+  # observations or attach bases to the wrong read before the identity check.
+  fields <- df2[, c("df.V5", "df.V7", "df.qual")]
+  if (anyNA(fields) ||
+      any(vapply(fields, function(x) any(grepl("[[:space:]]", x)), logical(1))) ||
+      any(grepl("(^,|,$|,,)", df2$df.V7)))
+    stop("Invalid DNP pileup bases, QNAMEs or qualities")
+  bases <- strsplit(as.character(df2$df.V5), "", fixed = TRUE)
+  reads <- strsplit(as.character(df2$df.V7), ",", fixed = TRUE)
+  qualities <- strsplit(as.character(df2$df.qual), "", fixed = TRUE)
+  counts <- lengths(bases)
+  if (any(counts < 1L | counts != lengths(reads) | counts != lengths(qualities)))
+    stop("DNP pileup counts differ across observation fields")
+  df4.1 <- tibble(
+    df.V7 = unlist(reads, use.names = FALSE),
+    df.chr = rep(df2$df.chr, counts),
+    df.V5 = unlist(bases, use.names = FALSE),
+    df.qual = unlist(qualities, use.names = FALSE)
+  )
+  rm(df2, fields, bases, qualities)
   update_peak_ind()
 
   # get unique label for each DNP
-  unique_labels <- function(df4.1, ForUniqReads) {
-    df5 <- dplyr::left_join(df4.1, ForUniqReads, by = "df.chr")
-    df5$readUniq <- paste(df5$df.V7, df5$uniq, sep = "_")
-    df6 <- df5[, c(6, 2, 3, 4)]
-    return(df6)
-  }
-
-  df6 <- unique_labels(df4.1, ForUniqReads)
+  # The index has already tested within-row uniqueness for this sample.
+  # A missing name is checked separately, including on rows with depth one.
+  if (any(counts != depth)) stop("DNP pileup depth differs from observations")
+  repeated <- if (qname_rows[[i]] > 0L) newpat_repeated_names(reads) else character()
+  rm(reads, counts, depth)
+  df5 <- inner_join(df4.1, ForUniqReads, by = "df.chr", relationship = "many-to-many")
   rm(df4.1)
+  resolved <- newpat_resolve_identity(df5, ForUniqReads, 4L, repeated)
+  identity_events <- resolved$events
+  df5 <- resolved$rows
+  rm(resolved)
+  if (!nrow(df5)) return(empty_block(identity_events))
+  df6 <- transmute(df5, readUniq = paste(df.V7, uniq, sep = "_"), df.chr, df.V5, df.qual)
+  rm(df5)
 
   # convert ASCII pred score to number
   # A single lookup replaces one R callback per observation for SAM quality
@@ -736,7 +727,8 @@ prepare_individual <- function(i) {
 
   result <- final_df_elab(dataframe_final2, df_grouped, dfIND_summary)
   result$has_likelihoods <- !is.null(res) && nrow(res) > 0L
-  result$covered <- covered
+  result$covered <- TRUE
+  result$identity <- identity_events
   result
   }
 
@@ -755,6 +747,8 @@ prepare_individual <- function(i) {
       !any(vapply(block_results, function(value) value$has_likelihoods, logical(1)))) {
     stop("DNP sample has no retained reference/alternative likelihoods")
   }
+  events <- bind_rows(lapply(block_results, function(block) block$identity))
+  if (nrow(events)) events <- mutate(events, sample = i, .before = 1L)
   final <- newpat_dnp_combine(block_results)
   indiv_final <- final[, c("chr", "pos1", "pos2", "REF", "ALT", "GT")]
   rm(block_results)
@@ -784,7 +778,7 @@ prepare_individual <- function(i) {
   cat(paste0("Maximum observed R-process RSS (MiB): ", peak_ind_mem, "\n"))
   newpat_progress("end", "plots", sample_ids = i, outcome = "succeeded")
   return(list(indiv_final = indiv_final, final = final, peak_mem = peak_ind_mem,
-              block_metrics = block_metrics, block_workers = block_workers,
+              identity = events, block_metrics = block_metrics, block_workers = block_workers,
               observed_block_workers = observed_block_workers,
               processing_seconds = processing_seconds))
   }
@@ -817,6 +811,7 @@ for (number in seq_along(samplelist)) {
   processed_samples$samples[number] <- list(NULL)
 }
 rm(processed_samples, processors)
+newpat_write_identity(bind_rows(lapply(results, function(result) result$identity)), output)
 
 
 # combine GT columns from all individuals into a single dataframe

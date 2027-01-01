@@ -3,13 +3,14 @@ from __future__ import annotations
 import copy
 import csv
 import math
+import hashlib
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
 from newpat_scientific.errors import PlanExecutionError
-from newpat_scientific.outputs import _dnp_read_warnings, validate_standalone_outputs
+from newpat_scientific.outputs import _read_identity, validate_standalone_outputs
 from snp_output_helpers import write_snp_auxiliary
 
 
@@ -279,18 +280,43 @@ class ScientificOutputTests(unittest.TestCase):
         with self.assertRaisesRegex(PlanExecutionError, "scientific-settings.json"):
             validate_standalone_outputs(request)
 
-    def test_dnp_ambiguity_follows_workflow_bindings_and_never_uses_an_incomplete_count(self):
-        names = ["sample_0001", "sample_0002"]
-        path = self.root / "dnp-blocks.json"
-        data = {"schema_version": 1, "status": "succeeded",
-                "qname_rows_by_sample": {names[1]: 3, names[0]: 0}}
-        path.write_text(json.dumps(data))
-        alerts = _dnp_read_warnings(self.root, ["case-A", "case-B"], names)
-        self.assertEqual([(a["sample"], a["rows"]) for a in alerts], [("case-B", 3)])
-        for bad in [dict(data, status="running"), dict(data, schema_version=2),
-                    dict(data, qname_rows_by_sample={names[0]: True, names[1]: -5}), {}, []]:
-            path.write_text(json.dumps(bad))
-            self.assertEqual(_dnp_read_warnings(self.root, ["case-A", "case-B"], names), [])
+    def test_dnp_identity_binds_aliases_and_counts_distinct_markers_not_raw_rows(self):
+        path = self.output / "read_identity.tsv"
+        names = {"sample_0001": "case-A", "sample_0002": "case-B"}
+        loci = {("01", 10, 11): None, ("01", 20, 21): None}
+        # Partial groups at already unavailable loci do not inflate the second count.
+        path.write_text("sample\tchr\tpos1\tpos2\tposition\treason\taction\n"
+                        "sample_0002\t01\t10\t11\t9\trepeated_qname\texclude_group\n"
+                        "sample_0002\t01\t10\t11\t12\tmissing_qname\texclude_marker\n"
+                        "sample_0002\t01\t10\t11\t10\trepeated_qname\texclude_marker\n"
+                        "sample_0002\t01\t20\t21\t22\trepeated_qname\texclude_group\n"
+                        "sample_0002\t01\t20\t21\t21\trepeated_qname\texclude_group\n")
+        artifacts, alerts, excluded = _read_identity(self.output, self.root, "DNP", names, loci)
+        self.assertEqual(artifacts["read-identity"]["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(excluded, {("sample_0002", ("01", 10, 11))})
+        self.assertEqual([(a["sample"], a["excluded_markers"], a["missing_names"], a["partial_markers"])
+                          for a in alerts], [("case-B", 1, 1, 1)])
+
+    def test_snp_identity_rejects_malformed_decisions_and_retained_evidence(self):
+        path = self.output / "read_identity.tsv"
+        self.snp("NA", 0)
+        header = "sample\tchr\tpos1\tpos2\tposition\treason\taction\n"
+        row = "sample_0001\tchr1\t10\t10\t11\tmissing_qname\texclude_marker\n"
+        for invalid in ("", row * 2, row.replace("0001", "0002"), row.replace("chr1", "1"),
+                        row.replace("10\t10", "10\t11"), row.replace("11\t", "12\t"),
+                        row.replace("missing_qname", "unknown"), row.replace("marker", "group"),
+                        row.replace("exclude_marker", "keep")):
+            path.write_text(header + invalid)
+            with self.subTest(row=invalid), self.assertRaises(PlanExecutionError):
+                validate_standalone_outputs(self.request)
+        path.write_text(header + row)
+        alert, = validate_standalone_outputs(self.request)["quality_warnings"]
+        self.assertEqual((alert["code"], alert["excluded_markers"]), ("output.read_identity", 1))
+        table = self.snp("1")
+        for genotype in ("0/0", "NA"):
+            table.write_text(table.read_text().replace("0/0", genotype))
+            with self.subTest(gt=genotype), self.assertRaisesRegex(PlanExecutionError, "ambiguous marker"):
+                validate_standalone_outputs(self.request)
 
     def test_dnp_preserves_uncovered_panel_locus_but_rejects_truncation(self):
         self.settings("dnp-call")

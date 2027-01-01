@@ -1,4 +1,4 @@
-"""CON-16. Characterize the ambiguity independently of any future calling policy."""
+"""CON-16. Verify DNP identity and scheduling independence with overlapping windows."""
 
 import hashlib
 import json
@@ -11,7 +11,7 @@ import unittest
 
 from native_engine_helpers import execute_workflow
 from native_r_helpers import NATIVE_R_AVAILABLE, NATIVE_R_REASON
-from test_native_r_edge_cases import table
+from test_native_r_edge_cases import HELPERS, table
 
 
 def write_bam(root, ref, number):
@@ -49,25 +49,38 @@ class RepeatedReadNames(unittest.TestCase):
             samples = [write_bam(root, ref, i) for i in (1, 2)]
             original = [hashlib.sha256(Path(s["path"]).read_bytes()).digest() for s in samples]
             results, common = {}, {}
+            helper = root / "capacity.R"
+            helper.write_text(
+                'source(Sys.getenv("NEWPAT_TEST_PARALLEL_SOURCE"))\n'
+                'capacity <- newpat_parallel_capacity()\n'
+                'capacity$cpu_limit <- capacity$worker_ceiling <- 2L\n'
+                'capacity$memory_capacity_mib <- 8192L\n'
+                'capacity$memory_budget_mib <- 6144L\n'
+                '.newpat_parallel_capacity_cache$value <- capacity\n')
             for case, loci, limit in (("far", (99, 200), 1), ("near", (99, 100, 200), 1),
                                        ("reverse", (200, 100, 99), 1), ("wide", (99, 100, 200), 64)):
                 panel = root / f"{case}.tsv"
                 panel.write_text("".join(f"chr1\t{k}\t{k + 1}\tAA\tGG\n" for k in loci))
                 run = root / case
-                env = dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_DNP_BLOCK_LOCI=str(limit))
+                env = dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_DNP_BLOCK_LOCI=str(limit),
+                           NEWPAT_TEST_PARALLEL_SOURCE=str(HELPERS / "parallel.R"), NEWPAT_DNP_R_WORKERS="2",
+                           NEWPAT_MAX_WORKERS="2", NEWPAT_PARALLEL_CHILD="")
                 result = execute_workflow("dnp-call", run, env=env, panel=str(panel),
-                                          reference=str(fasta), samples=samples, parallel=False, timeout=100)
+                                          reference=str(fasta), samples=samples, parallel=True, timeout=180, parallel_helper=helper,
+                                          execution_mode="auto" if case == "reverse" else "serial")
                 self.assertEqual(result.returncode, 0, (result.stderr, result.stdout))
                 metrics = json.loads((run / "work/dnp-blocks.json").read_text())
                 self.assertEqual(metrics["qname_rows_by_sample"], {"sample_0001": 1, "sample_0002": 0})
                 self.assertEqual(metrics["repeated_qname_rows"], 1)
-                self.assertIn("legacy-repeated-qname-within-position", metrics["compatibility_reasons"])
-                self.assertEqual(metrics["sample_block_count"], 2 if limit == 64 else 1 + len(loci))
-                self.assertEqual(len(metrics["samples"]["sample_0001"]["blocks"]), 1)
+                self.assertEqual(metrics["workers"], 2 if case == "reverse" else 1)
+                self.assertEqual(metrics["compatibility_reasons"], [])
+                self.assertEqual(metrics["sample_block_count"], 2 if limit == 64 else 2 * len(loci))
+                self.assertEqual(len(metrics["samples"]["sample_0001"]["blocks"]), 1 if limit == 64 else len(loci))
                 self.assertEqual(len(metrics["samples"]["sample_0002"]["blocks"]), 1 if limit == 64 else len(loci))
                 validation = json.loads((run / "work/scientific-validation.json").read_text())
-                warnings = [w for w in validation["quality_warnings"] if w["code"] == "output.repeated_qname"]
-                self.assertEqual([(w["sample"], w["rows"]) for w in warnings], [("sample_0001", 1)])
+                warnings = [w for w in validation["quality_warnings"] if w["code"] == "output.read_identity"]
+                self.assertEqual([(w["sample"], w["excluded_markers"], w["partial_markers"]) for w in warnings],
+                                 [("sample_0001", 0, 1 if case == "far" else 2)])
                 self.assertNotIn("extra", json.dumps(warnings))
                 for i, sample in enumerate(samples):
                     name = sample["sample_id"]
@@ -86,10 +99,18 @@ class RepeatedReadNames(unittest.TestCase):
                 self.assertEqual(results["near", i]["200"], results["far", i]["200"])
             self.assertEqual(results["near", 1]["99"], results["far", 1]["99"])
 
-            # Historical behavior only. This is not an oracle for biological correctness.
+            self.assertEqual(results["near", 0]["99"], results["far", 0]["99"])
+            for case in ("far", "near", "reverse", "wide"):
+                events = table(root / case / "output/read_identity.tsv")
+                self.assertEqual([(e["sample"], e["pos1"], e["position"], e["reason"], e["action"])
+                                  for e in events],
+                                 [("sample_0001", p, "99", "repeated_qname", "exclude_group")
+                                  for p in (["99"] if case == "far" else ["99", "100"])])
+
+            # Neither incomplete observation can span the four required positions.
             def counts(case, i):
                 row = results[case, i]["99"]
                 return tuple(row[k] for k in ("N_REF", "N_ALT", "N_Other", "GT"))
             self.assertEqual(counts("far", 1), ("8", "0", "1", "NA"))
-            self.assertEqual(counts("far", 0), ("9", "0", "1", "NA"))
-            self.assertEqual(counts("near", 0), ("10", "0", "1", "0/0"))
+            self.assertEqual(counts("far", 0), ("8", "0", "1", "NA"))
+            self.assertEqual(counts("near", 0), ("8", "0", "1", "NA"))

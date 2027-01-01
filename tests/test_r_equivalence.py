@@ -90,6 +90,27 @@ class REquivalenceTests(unittest.TestCase):
         result = verification.compare_tables(self.root / "reference", self.root / "candidate")
         self.assertEqual(set(result), {"result.tsv"})
 
+    def test_gap_requires_its_exact_local_decision_without_relaxing_table_parity(self):
+        for folder in ("reference", "candidate"):
+            self.file(f"{folder}/result.tsv", "N_ALT\tGT\n0\t0/0\n")
+        inputs = self.root / "reference", self.root / "candidate"
+        with self.assertRaisesRegex(ValueError, "identity decision"):
+            verification.compare_tables(*inputs, expect_flank_gap=True)
+        report = self.root / "candidate/read_identity.tsv"
+        correct = (b"sample\tchr\tpos1\tpos2\tposition\treason\taction\n"
+                   b"Duplicate\t1\t60\t61\t59\trepeated_qname\texclude_group\n")
+        for changed in (correct * 2, correct.replace(b"59", b"60"), correct.replace(b"group", b"marker")):
+            report.write_bytes(changed)
+            with self.assertRaisesRegex(ValueError, "identity decision"):
+                verification.compare_tables(*inputs, expect_flank_gap=True)
+        report.write_bytes(correct)
+        self.assertEqual(set(verification.compare_tables(*inputs, expect_flank_gap=True)), {"result.tsv"})
+        with self.assertRaisesRegex(ValueError, "files are missing or differ"):
+            verification.compare_tables(*inputs)
+        self.file("candidate/result.tsv", "N_ALT\tGT\n1\t0/1\n")
+        with self.assertRaisesRegex(ValueError, "Scientific table differs"):
+            verification.compare_tables(*inputs, expect_flank_gap=True)
+
     def test_scientific_value_schema_order_and_missing_values_all_fail(self):
         baseline = "site\tcount\tGL\n2\t10\t-0.123456789012345\n1\t0\tNA\n"
         self.file("reference/result.tsv", baseline)
@@ -463,7 +484,7 @@ class REquivalenceTests(unittest.TestCase):
             verification.verify_block_execution(path, 1)
 
     def test_compatibility_fallback_cannot_stand_in_for_partition_coverage(self):
-        reason = "legacy-repeated-qname-within-position"
+        reason = "legacy-unmatched-coordinate-groups"
         metadata = {"status": "succeeded", "block_loci_limit": 1,
                     "compatibility_reasons": [reason],
                     "samples": {"Boundary": {"blocks": [{"loci": 12, "raw_rows": 34}]}}}

@@ -183,7 +183,7 @@ def verify_required(evidence, image, commit):
                     and isinstance(report.get("cases"), list) and bool(report["cases"])
                     and isinstance(report.get("candidate_r_sha256"), dict) and bool(report["candidate_r_sha256"]),
                     "Caller report identity or internals are invalid")
-            required_cases = {name for name, workflow in {**acceptance.R_CASES, **acceptance.R_AUDIT_CASES,
+            required_cases = {name for name, workflow in {**acceptance.R_CASES, **acceptance.CURRENT_R_AUDIT_CASES,
                 **acceptance.SNP2_CASES}.items() if workflow in {"dnp-call", "snp-call"}}
             cases = report["cases"]
             require(all(isinstance(case, dict) for case in cases)
