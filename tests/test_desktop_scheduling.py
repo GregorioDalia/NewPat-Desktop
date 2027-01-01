@@ -9,8 +9,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from newpat.experiments.options import ExecutionOptions
-from newpat.desktop.admission import DesktopAdmission, DesktopStepScheduler
 from newpat.resources import fixed_execution_budget
 from newpat_scientific.desktop_scheduling import DesktopStepBudget, INTERFACE
 from newpat_scientific.errors import PlanExecutionError
@@ -60,31 +58,6 @@ class DesktopStepBudgetTests(unittest.TestCase):
         self.assertEqual(os.environ["NEWPAT_MAX_WORKERS"], "2")
         self.scheduler.restore()
         self.assertTrue(all(os.environ[key] == value for key, value in self.initial_env.items()))
-
-    def test_desktop_ledger_and_engine_exchange_a_staggered_lease(self):
-        options = ExecutionOptions()
-        runtime = {"backend": "native"}
-        host = {"runtime": {"effective": {"cpus": 4, "memory_mib": 4096}}}
-        first = DesktopAdmission(runtime, "first", home=self.root)
-        second = DesktopAdmission(runtime, "second", home=self.root)
-        self.enterContext(first.registration())
-        def admit(job):
-            return job.try_admit(4, 4096, options, lambda _: False)
-        self.assertEqual(admit(first).memory_mib, 4096)
-        host_scheduler = DesktopStepScheduler(first, self.control, host, options)
-        with second.registration():
-            self.assertIsNone(admit(second))
-            host_scheduler.poll()
-            self.assertTrue((self.control / "request.json").exists())
-            self.assertIsNone(admit(second))
-            def publish(path, document):
-                _atomic_json(path, document)
-                host_scheduler.poll()
-            with patch.object(self.scheduler, "atomic_json", side_effect=publish):
-                actual = self.scheduler.boundary(self.cancellation)
-            self.assertEqual((actual["cpu_limit"], actual["memory_capacity_mib"]), (2, 2048))
-            self.assertEqual((admit(second).cpus, admit(second).memory_mib), (2, 2048))
-        self.scheduler.restore()
 
     def test_temporary_ack_sharing_failure_retries_the_same_token(self):
         self.request_and_grant(self.first, budget(2, 2000))

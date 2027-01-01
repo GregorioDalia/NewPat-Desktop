@@ -143,6 +143,34 @@ class MacInstallerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ARM64"):
             builder.validate_scientific_manifest(manifest, "arm64")
 
+    def test_intel_package_accepts_scientific_inputs_without_windows_rootfs(self):
+        config = b'{"os":"linux","architecture":"amd64"}'
+        config_name = hashlib.sha256(config).hexdigest() + ".json"
+        image = archive(self.root / "science.tar.gz", [
+            (config_name, config, None),
+            ("manifest.json", json.dumps([{"Config": config_name, "RepoTags": []}]).encode(), None),
+        ])
+        version = builder.assets.checked_version(PROJECT)
+        tag = "v" + version
+        rootfs = archive(self.root / "rootfs.tar.gz", [])
+        manifest = {
+            "schema_version": 1, "version": version, "release_tag": tag, "source_commit": "a" * 40,
+            "runtime_image": "sha256:" + hashlib.sha256(config).hexdigest(),
+            "installation_profile": builder.assets.installation_profile(PROJECT),
+            "source_sha256": {p.relative_to(PROJECT).as_posix(): builder.bundle.sha256_file(p)
+                              for p in builder.bundle.source_files(PROJECT)},
+            "assets": {"rootfs": builder.assets.asset_metadata(rootfs, tag),
+                       "scientific_image": builder.assets.asset_metadata(image, tag)},
+        }
+        manifest_path = self.root / "installer-manifest.json"
+        manifest_path.write_text(json.dumps(manifest))
+        description_path = self.root / "engine-description.json"
+        description_path.write_text('{"workflows": {}}')
+        rootfs.unlink()
+        verified = builder.verified_inputs(PROJECT, manifest_path, description_path, "x86_64", require_clean=False)
+        self.assertEqual(verified[2], image)
+        self.assertEqual(verified[3], {"workflows": {}})
+
     def test_changed_scientific_archive_cannot_pass_package_verification(self):
         payload, app, common, record = self.fixture()
         scientific = app / "Contents/Resources/app/.distribution/assets/newpat-scientific.tar.gz"

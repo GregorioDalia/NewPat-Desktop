@@ -1,10 +1,25 @@
-Collaudo compatto NewPat 0.9.100 con ID16_11
+Collaudo compatto NewPat con ID16_11
 Windows 11 e macOS Apple Silicon
+
+Per il confronto Sapienza tra la 0.9.100 e la candidata Windows leggi
+Confronto-versioni.txt. Per la sessione da due ore su un BAM apri
+Benchmark-Sapienza-PERF23.cmd. Include il controllo sintetico, i confronti
+DNP e SNP e una prova di simultaneità sulla sola 1.0.
+Apri Benchmark-Sapienza-PERF22.cmd per quattro
+coppie DNP, due SNP e la prova finale su BAM e FASTA nel tempo residuo.
+Il profilo Benchmark-Sapienza-PERF21.cmd confronta DNP e SNP
+sul BAM principale con le misure di lettura e il confronto tra i due
+percorsi della 1.0. Usa Benchmark-Sapienza-PERF20.cmd per il confronto
+a 12 avvii senza le prove aggiuntive, Benchmark-Sapienza-60.cmd per lo scenario
+congiunto mirato o Benchmark-Sapienza-Windows.cmd per tutti i nove scenari.
+Per scegliere manualmente i file usa Confronta-Versioni-Windows.cmd.
+Le istruzioni che seguono riguardano il collaudo compatto della sola 1.0.
 
 Avvio
 -----
-1. Usa la candidata già installata abbinata allo ZIP. Il kit controlla il
-   commit esatto. Se è il primo avvio di NewPat, apri l'app e completa la
+1. Usa la candidata già installata abbinata allo ZIP. Il kit controlla
+   versione e commit (source-version.txt e source-commit.txt).
+   Se è il primo avvio di NewPat, apri l'app e completa la
    preparazione del runtime.
 2. Estrai l'intero ZIP in una nuova cartella locale. Collega il computer
    all'alimentazione e chiudi eventuali esperimenti NewPat in esecuzione.
@@ -53,7 +68,7 @@ Risultati da inviare
 --------------------
 Attendi il messaggio finale. PASS indica che confronti e telemetria sono
 completi. TELEMETRIA_INCOMPLETA indica che i confronti sono riusciti ma
-mancano misure delle risorse. Il kit stampa la nuova cartella di sessione.
+mancano misure delle risorse o dei tempi delle fasi. Il kit stampa la nuova cartella di sessione.
 Le cartelle predefinite sono
   Windows    %LOCALAPPDATA%\NewPat-Desktop\collaudi
   Mac        ~/Downloads/Collaudi-NewPat
@@ -63,6 +78,16 @@ l'esito delle verifiche, tempi, risorse osservate e il tempo per completare i
 due esperimenti simultanei. Nel CSV la riga dual riporta il tempo complessivo
 della coppia, la sovrapposizione osservata e il rapporto di produttività
 rispetto a due esecuzioni automatiche consecutive.
+Il tempo di preparazione degli indici privati DNP è già incluso nel tempo
+del pileup. La colonna dnp_alignment_index_seconds misura questa fase per
+tutti i campioni insieme. La colonna dnp_index_seconds riguarda invece
+l’indicizzazione del pileup in R. Per SNP, snp_max_alignment_index_seconds
+indica il tempo individuale più lungo solo se ci sono misure per tutti
+i campioni. In report.json, snp_sample_estimates riporta separatamente
+il tempo degli indici preparati prima delle analisi SNP, quando disponibile.
+Nella riga dual le due nuove colonne restano vuote. Per i totali usa
+il tempo dell’intera esecuzione, perché alcune attività si sovrappongono.
+
 Se compare FAIL, conserva anche errore-locale.log quando presente per
 diagnosticare il problema. Questo log può contenere percorsi personali.
 Lascia sul computer BAM, FASTA e cartelle di lavoro con le tabelle di calling.

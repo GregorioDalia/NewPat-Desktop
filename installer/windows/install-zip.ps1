@@ -49,11 +49,24 @@ try {
         if (Test-Path -LiteralPath $project) {
             Assert-NewPatZipApplication $project -Installed | Out-Null
         } else {
-            $staging = Join-Path (Join-Path $root 'versions') ('.staging-' + [Guid]::NewGuid().ToString('N'))
-            [IO.Directory]::CreateDirectory($staging) | Out-Null
-            Get-ChildItem -LiteralPath $source -Force | Copy-Item -Destination $staging -Recurse
-            Assert-NewPatZipApplication $staging | Out-Null
-            [IO.Directory]::Move($staging, $project)
+            $versions = Split-Path -Parent $project
+            [IO.Directory]::CreateDirectory($versions) | Out-Null
+            $staging = Join-Path $versions ('.staging-' + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $staging -ErrorAction Stop | Out-Null
+            try {
+                Get-ChildItem -LiteralPath $source -Force | Copy-Item -Destination $staging -Recurse -ErrorAction Stop
+                Assert-NewPatZipApplication $staging | Out-Null
+                [IO.Directory]::Move($staging, $project)
+            } finally {
+                if ([IO.Directory]::Exists($staging)) {
+                    try {
+                        Assert-NewPatInstallPathWithoutLinks $staging -Tree
+                        Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction Stop
+                    } catch {
+                        Write-Warning "Impossibile rimuovere la cartella temporanea $staging. $($_.Exception.Message)"
+                    }
+                }
+            }
         }
         Write-NewPatZipOwnership $project 'application'
         foreach ($role in @('runtime', 'cache')) { Write-NewPatZipOwnership $layout.($role + '_dir') $role }

@@ -509,6 +509,7 @@ class WorkflowClientTests(unittest.TestCase):
         self.assertEqual([step["inputs"]["sample"] for step in plan["steps"][3:]],
                          ["sample_0001", "sample_0002", "sample_0003"])
         self.assertTrue(all(pair["father"]["step"] == "dnp" for pair in plan["steps"][2]["inputs"]["pairs"]))
+        self.assertEqual([ref["sample"] for ref in plan["steps"][1]["inputs"]["samples"]], ["sample_0002"])
         self.assertEqual(self.runner.records[0][1]["bundled_workflow"], "workflow-plan-with-snp")
 
     def test_invalid_snp_panel_is_rejected_before_any_dnp_run(self):

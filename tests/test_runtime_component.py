@@ -56,6 +56,34 @@ class RuntimeComponentTests(unittest.TestCase):
         marker["rootfs_image_id"] = "sha256:" + "c" * 64
         self.assertEqual(assets.component.component_identity(marker), marker["component_sha256"])
 
+    def test_package_state_changes_bind_new_components_and_preserve_legacy_reuse(self):
+        old = self.marker()
+        current = dict(old, schema_version=3, dpkg_other_states={"retired": {"version": "1", "status": "config-files"}})
+        current["component_sha256"] = assets.component.component_identity(current)
+        with self.assertRaisesRegex(ValueError, "component identity"):
+            assets.component.component_identity(dict(current, schema_version=3.0))
+        self.assertNotEqual(old["component_sha256"], current["component_sha256"])
+        assets.validate_rootfs_provenance(PROJECT, current)
+        changed = copy.deepcopy(current)
+        changed["dpkg_other_states"]["retired"]["status"] = "half-installed"
+        self.assertNotEqual(assets.component.component_identity(changed), current["component_sha256"])
+        for invalid in ({"retired": {"version": "1", "status": "installed"}},
+                        {"libc6": {"version": "1", "status": "config-files"}},
+                        {"retired": {"version": "1", "status": "misspelled"}}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "package states"):
+                assets.component.component_identity(dict(current, dpkg_other_states=invalid))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            archive, _ = self.previous(path, old)
+            target = path / "reuse.tar.gz"
+            self.assertIsNone(assets.reuse_rootfs(path, current, target))
+            self.assertEqual(assets.reuse_rootfs(path, old, target), old)
+            self.assertEqual(target.read_bytes(), archive.read_bytes())
+            target.unlink()
+            archive, _ = self.previous(path, current)
+            self.assertEqual(assets.reuse_rootfs(path, current, target), current)
+            self.assertEqual(target.read_bytes(), archive.read_bytes())
+
     def test_actual_dependency_change_requires_new_component(self):
         old = self.marker()
         changed = copy.deepcopy(old)

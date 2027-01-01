@@ -1,9 +1,39 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
+from typing import BinaryIO
 
 from newpat.errors import ValidationError
+
+
+_READ_AHEAD_MINIMUM = 32 * 1024**2
+_BLOCK_SIZE = 2 * 1024**2
+
+
+def reference_sha256(stream: BinaryIO) -> str:
+    """Hash a freshly opened reference file in order, reading at most one block ahead."""
+    if os.fstat(stream.fileno()).st_size < _READ_AHEAD_MINIMUM:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    digest = hashlib.sha256()
+    with ThreadPoolExecutor(max_workers=1) as reader:
+        block = stream.read(_BLOCK_SIZE)
+        while block:
+            try:
+                following = reader.submit(stream.read, _BLOCK_SIZE)
+            except RuntimeError:
+                # If the host cannot start a thread, finish in the caller.
+                digest.update(block)
+                for tail in iter(lambda: stream.read(_BLOCK_SIZE), b""):
+                    digest.update(tail)
+                break
+            digest.update(block)
+            block = following.result()
+    return digest.hexdigest()
 
 
 def verify_sha256_manifest(manifest: Path) -> None:

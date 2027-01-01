@@ -7,12 +7,11 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT / "src"))
 from newpat.repository import REPOSITORY_ID, REPOSITORY_INFO_URL
-from newpat.updates import UpdateClient
+from newpat.updates import PLATFORMS, UpdateClient
 
 SPEC = importlib.util.spec_from_file_location("update_publisher", Path(__file__).with_name("publish_windows_release.py"))
 publisher = importlib.util.module_from_spec(SPEC)
@@ -35,7 +34,14 @@ class PublishedUpdateContract(unittest.TestCase):
             with self.subTest(channel=channel):
                 self.check_published_pair(channel)
 
-    def check_published_pair(self, channel, version="0.9.100", canonical=None):
+    def test_numeric_feeds_preserve_routes_and_channels_across_patch_minor_and_major_updates(self):
+        for current, version in (("0.9.100", "1.0.0"), ("1.0.0", "1.0.1"), ("1.0.0", "1.1.0"),
+                                 ("1.0.10", "1.10.0"), ("1.1.0", "2.0.0")):
+            for channel in ("testing", "stable"):
+                with self.subTest(current=current, version=version, channel=channel):
+                    self.check_published_pair(channel, version, current=current)
+
+    def check_published_pair(self, channel, version="0.9.100", canonical=None, *, current="0.9.99"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             commit = "c" * 40
@@ -94,21 +100,28 @@ class PublishedUpdateContract(unittest.TestCase):
                 return Response(request.full_url, payloads[request.full_url])
 
             client = UpdateClient(opener=open_fixture)
+            self.assertEqual({platform for platform, _ in platforms}, PLATFORMS)
             for platform, system in platforms:
-                check = client.check("0.9.99", "testing", platform)
+                check = client.check(current, "testing", platform)
                 self.assertEqual(check.status, "available", check.message)
+                self.assertEqual((check.offer.version, check.offer.channel), (version, channel))
+                self.assertEqual((check.offer.asset.platform, check.offer.asset.name), (platform, pair[system]["file"]))
                 self.assertEqual(check.offer.source_commit, commit)
                 self.assertEqual(check.offer.asset.sha256, pair[system]["sha256"])
                 package = client.download(check.offer, root / "cache" / platform / version)
                 self.assertEqual(package.read_bytes(), (root / pair[system]["file"]).read_bytes())
                 self.assertEqual(check.offer.release_notes_url, release_url)
-            stable = client.check("0.9.99", "stable", "windows-x86_64")
-            if channel == "stable":
-                self.assertEqual(stable.status, "available", stable.message)
-                self.assertEqual(stable.offer.channel, "stable")
-            else:
-                self.assertIsNone(stable.offer)
-            self.assertIsNone(client.check(version, "testing", "windows-x86_64").offer)
+                stable = client.check(current, "stable", platform)
+                if channel == "stable":
+                    self.assertEqual(stable.status, "available", stable.message)
+                    self.assertEqual(stable.offer, check.offer)
+                else:
+                    self.assertEqual(stable.status, "no_eligible_release", stable.message)
+                    self.assertIsNone(stable.offer)
+                for installed in (version, "3.0.0"):
+                    unchanged = client.check(installed, "testing", platform)
+                    self.assertEqual(unchanged.status, "up_to_date", unchanged.message)
+                    self.assertIsNone(unchanged.offer)
             self.assertTrue(all(url == REPOSITORY_INFO_URL or url.startswith((api + "/", web + "/releases/")) for url in requests))
 
 

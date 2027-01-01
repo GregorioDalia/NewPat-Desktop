@@ -1,0 +1,324 @@
+NewPat per Windows 11 | Confrontare 0.9.100 e 1.0
+
+PERF-23 | Un BAM, massimo due ore
+
+Dopo aver installato la 1.0 della stessa build del kit chiudi le analisi
+in corso. Apri Benchmark-Sapienza-PERF23.cmd oppure usa --suite perf23-120.
+La modalità sperimentale è limitata a questo collaudo e non modifica
+le preferenze della GUI. La sessione usa i seguenti file in Download.
+
+- NewPat-0.9.100-Windows-complete\NewPat\current.json
+- FileSapienzaTest\ID16_11.bam e il relativo indice per la 0.9.100
+- FileSapienzaTest\Homo_sapiens.GRCh37.dna.primary_assembly.fa e il suo .fai
+
+I due pannelli autosomici DNP e SNP sono distinti e provengono dal catalogo
+GRCh37 della build, entrambi con soglia 0.5. Il kit controlla le impronte.
+Nessun riferimento sostitutivo. La 1.0 genera un nuovo indice privato
+del BAM originale a ogni avvio. Log e risultati restano sul PC.
+
+Dopo il controllo su famiglia sintetica per Contaminazione, CPI prenatale,
+CPI postnatale e Sesso fetale, il piano principale prevede 22 avvii.
+
+1. DNP, 0.9.100 e 1.0. Due preliminari e quattro coppie alternate.
+2. SNP, 0.9.100 e 1.0. Due preliminari e due coppie alternate.
+3. DNP + SNP, solo 1.0. Due preliminari e due coppie tra modalità
+   ordinaria e simultanea. L'avvio simultaneo è soggetto alla memoria
+   e alle CPU disponibili. Il kit verifica la sovrapposizione effettiva.
+
+I primi due avvii di ogni scenario sono esclusi dai confronti. Si misura
+l'intera esecuzione del client. Restano separati i tempi interni delle fasi.
+Il kit ammette la prova separata su FASTA e BAM solo se restano quattro
+minuti di calcolo. Se il margine è sufficiente seguono altre due coppie SNP
+senza ripetere i preliminari. Il massimo è 26 avvii di confronto.
+
+Al minuto 115 il kit ferma le prove e riserva cinque minuti alle verifiche
+e alla chiusura. Il tempo include preparazione e ZIP. Download e installazione
+precedono il collaudo. Non chiudere la console durante l'arresto. Ctrl+C
+chiede di interrompere il collaudo. Nessun riavvio automatico.
+
+Condividi solo NewPat-Benchmark.zip nella cartella NP-... indicata nella
+console. Il kit lo aggiorna dopo ogni avvio. Se rimane IN_CORSO è una copia
+parziale. Il file LEGGIMI.txt nello ZIP indica quali confronti sono validi.
+PASS riguarda la comparabilità, senza garanzia di un miglioramento.
+QNAME_AMBIGUO indica identificativi ripetuti alla stessa posizione.
+SIMULTANEITA_NON_DIMOSTRATA indica che il vantaggio della sovrapposizione
+non è valutabile. Non dedurre differenze di velocità dai confronti incompleti.
+I file report.json delle singole prove sono riservati alla verifica locale.
+
+Verifica di PERF-22 su un BAM
+
+Apri Benchmark-Sapienza-PERF22.cmd oppure usa --suite perf22-60.
+Servono ID16_11.bam intero, il riferimento GRCh37 e i relativi indici
+nella cartella FileSapienzaTest in Download. Il kit seleziona i pannelli
+DNP e SNP integrati con soglia 0.5. Il secondo BAM non serve.
+
+Dopo il controllo sintetico partono 16 esecuzioni indipendenti.
+Per DNP ci sono due avvii diagnostici e quattro coppie cronometrate.
+Per SNP ci sono due avvii diagnostici e due coppie cronometrate.
+In ogni scenario l'ordine della 0.9.100 e della 1.0 si inverte a ogni
+coppia. Ogni esecuzione della 1.0 ricontrolla il riferimento e costruisce
+il proprio indice del BAM originale. Il riepilogo indica quante volte
+il nuovo lettore ha indicizzato il pileup. Il lettore R precedente
+rimane disponibile per i formati non gestiti dal nuovo lettore.
+
+La sessione ha un unico limite di calcolo di 58 minuti e 30 secondi.
+Entro questo limite, se restano tempo e risorse, il kit riserva al massimo
+4 minuti a una prova separata. Il motore ricostruisce l'indice del BAM
+e verifica il FASTA intero prima in serie, poi due volte in parallelo e
+infine di nuovo in serie. L'indice della prova viene letto in memoria
+e scartato. I risultati di questa prova non entrano nelle analisi.
+
+Due differenze negative indicano che la preparazione in parallelo è stata
+più rapida in entrambe le coppie. La prova riguarda solo queste due fasi.
+Una discordanza invalida il confronto. Se manca tempo o la prova non
+è disponibile, il kit conserva le misure valide delle due versioni.
+Le verifiche finali e la chiusura dello ZIP possono richiedere altro tempo.
+
+Verifica di PERF-21 su un BAM
+
+Apri Benchmark-Sapienza-PERF21.cmd per misurare la nuova gestione delle
+letture. Usa ID16_11.bam intero e il riferimento GRCh37. Non occorre
+installare altre build della 1.0. La modalità equivalente da riga di comando
+è --suite single-60 --probe-io --compare-screen.
+
+Il kit esegue il controllo sintetico e poi 16 avvii indipendenti, prima
+8 per DNP e poi 8 per SNP. Ogni scenario inizia con un avvio diagnostico
+della 0.9.100 e uno della candidata. Seguono due gruppi in ordine inverso.
+
+  Gruppo 1    0.9.100     1.0 ordinaria     1.0 con controllo separato
+  Gruppo 2    1.0 con controllo separato     1.0 ordinaria     0.9.100
+
+La prova aggiuntiva ricostruisce lo stesso tipo di indice privato e
+ripete sul pannello la verifica delle letture appaiate. Il confronto
+con la 0.9.100 usa solo la 1.0 ordinaria. Un secondo confronto misura
+l'effetto della verifica integrata sulla stessa build. Un valore negativo
+indica che la 1.0 ordinaria è più veloce. NON_CONCLUSIVO indica che
+i due percorsi previsti non sono stati osservati in entrambe le coppie.
+
+A confronto terminato, se resta tempo, il kit misura la lettura dei
+primi 32 MiB del BAM e del FASTA da Windows, WSL e container. Verifica
+localmente la corrispondenza dei byte. Lo ZIP contiene solo i tempi
+della prova e la dimensione del campione. Se i dati differiscono, il
+confronto viene invalidato. Se la misura aggiuntiva non è disponibile
+o il tempo è esaurito, il kit lo segnala e conserva i confronti validi.
+
+Il limite di calcolo è sempre 58 minuti e 30 secondi per la sessione
+intera. Il controllo finale degli input e la chiusura possono richiedere
+altro tempo. Se la suite si ferma, conserva lo ZIP parziale.
+Per 12 avvii senza le prove aggiuntive usa il profilo seguente.
+
+Verifica di PERF-20 su un BAM
+
+Apri Benchmark-Sapienza-PERF20.cmd. Il profilo --suite single-60 usa
+ID16_11.bam intero e il riferimento GRCh37. Applica i pannelli DNP e SNP
+integrati con soglia 0.5. Il secondo BAM non serve. Il kit esegue il test
+sintetico e poi due scenari separati, prima DNP e poi SNP. Ogni scenario
+comprende due avvii diagnostici e due coppie cronometrate a ordine
+invertito. Le sei esecuzioni per scenario devono concordare sui risultati
+e sulle impostazioni. Ogni esecuzione della 1.0 verifica il riferimento e
+costruisce il proprio indice. Nessun risultato passa da una prova all'altra.
+
+Il riepilogo distingue la verifica durante l'indicizzazione dal controllo
+separato sul pannello. Un ripiego corretto resta valido. Se la verifica
+integrata non è stata usata, i tempi non ne dimostrano l'efficacia.
+Il limite di 58 minuti e 30 secondi vale una sola volta per l'intera
+sessione. Il controllo finale degli input e la chiusura possono richiedere
+altro tempo. Se la suite si ferma, conserva lo ZIP parziale.
+
+Verifica di PERF-19 su due BAM
+
+Per verificare PERF-19 apri Benchmark-Sapienza-60.cmd. Il profilo
+--suite joint-60 usa i due BAM completi ID16_11 e ID22_11. Il kit esegue
+il controllo sintetico della 1.0, due avvii diagnostici con il solo DNP
+su entrambi i BAM e due coppie DNP + SNP a ordine invertito. Il primo
+confronto inizia con la 0.9.100 e il secondo con la candidata.
+
+Le sei esecuzioni devono produrre le stesse tabelle, gli stessi genotipi
+e gli stessi parametri DNP. I quattro avvii completi confrontano anche gli
+SNP, incluso il riepilogo congiunto. Solo questi quattro avvii contribuiscono
+agli scarti di durata. La diagnostica isolata DNP e il primo utilizzo di SNP
+nelle coppie rendono il protocollo diverso dal riscaldamento completo.
+Il profilo esteso continua a coprire altri otto scenari.
+
+Il tempo di calcolo è limitato a 58 minuti e 30 secondi dall'avvio della
+suite. Alla scadenza il kit richiede l'arresto della sola prova attiva e
+salva lo ZIP parziale con stato TEMPO_ESAURITO, senza confronto finale.
+Controlli sui file, chiusura del motore e scrittura dello ZIP possono
+richiedere tempo ulteriore. Un arresto non rappresenta una misura di durata.
+
+In summary.json, scenarios.joint.regional_evidence riporta quante prove
+cronometrate della candidata hanno seguito il percorso regionale diretto.
+Il conteggio delle uscite -25 include anche la diagnostica della candidata.
+Un ripiego sicuro può conservare risultati identici. Verifica sia lo stato
+della suite sia il numero di prove sul percorso da valutare.
+
+Preparazione comune per Windows 11
+
+Installa la nuova 1.0 in una cartella separata anche se hai già una
+build 1.0 precedente. Conserva la versione 0.9.100. Completa il primo
+avvio di entrambe. Estrai il kit abbinato al commit della nuova 1.0.
+Chiudi gli altri esperimenti, collega l'alimentazione e disattiva la
+sospensione per la durata della prova. Verifica lo spazio libero sia sul
+disco dei risultati sia su quello di WSL.
+
+Apri il comando del profilo scelto con un doppio clic. Il kit cerca
+una sola installazione pronta della build corretta e usa questi percorsi
+sotto %USERPROFILE%\Downloads senza aprire finestre di selezione.
+
+  NewPat-0.9.100-Windows-complete\NewPat\current.json
+  FileSapienzaTest\ID16_11.bam
+  FileSapienzaTest\Homo_sapiens.GRCh37.dna.primary_assembly.fa
+
+Per PERF-19 e per la suite completa affianca ID22_11.bam a ID16_11.bam
+senza altri BAM nella cartella. Per PERF-20 e PERF-21 basta ID16_11.bam.
+Lascia gli indici .bai o .csi accanto ai BAM e il .fai accanto al FASTA.
+Il kit verifica i pannelli autosomici GRCh37 della 1.0 con il catalogo.
+Entrambe le versioni ricevono gli stessi file. La lista DNP personalizzata
+nella cartella dei dati resta inutilizzata.
+
+Suite completa su due BAM
+
+Apri Benchmark-Sapienza-Windows.cmd per eseguire tutti i nove scenari.
+Il piano completo richiede diverse ore e non ha il limite dei profili brevi.
+
+Scenari in ordine di esecuzione
+
+  primary-both       Primo BAM, DNP e SNP 0,5, quattro coppie
+  secondary-both     Secondo BAM, DNP e SNP 0,5
+  joint              Entrambi i BAM nello stesso esperimento, DNP e SNP
+  primary-wider      Primo BAM, DNP 0,5 e SNP 0,3 con siti fuori copertura
+  primary-dnp        Primo BAM, solo DNP
+  primary-snp        Primo BAM, solo SNP
+  secondary-dnp      Secondo BAM, solo DNP
+  secondary-snp      Secondo BAM, solo SNP
+  primary-limited    Primo BAM, DNP e SNP 0,5, limite di 4 CPU
+
+Ogni scenario successivo al primo contiene due coppie. Il piano comprende
+20 coppie in ordine alternato e 18 avvii iniziali esclusi dalle statistiche,
+per un totale di 58 avvii. Il limite CPU dell'ultimo scenario vale solo per
+i singoli comandi. I tempi delle fasi possono sovrapporsi. L'ordine degli
+scenari è fisso e la cache del sistema resta attiva. Le due coppie dei casi
+aggiuntivi servono a individuare effetti da approfondire. Non ricavare una
+stima globale di velocità sommando i risultati dei diversi scenari.
+
+Il kit confronta le tabelle dei moduli singoli con quelle dello stesso
+campione nel piano combinato, verifica che il limite CPU preservi i
+risultati e controlla la verifica SNP indipendente quando la copertura
+DNP è insufficiente. Lo scenario joint verifica anche i genotipi congiunti
+tra versioni. Il controllo finale su una famiglia sintetica della sola
+1.0 verifica contaminazione, CPI prenatale, CPI postnatale e sesso fetale
+con risultati attesi. Il suo tempo resta separato.
+
+Risultati di tutti i profili
+
+Al termine condividi soltanto NewPat-Benchmark.zip nella cartella indicata
+dal kit sotto %LOCALAPPDATA%\NewPat-Desktop\collaudi. Lo ZIP contiene il
+riepilogo, le misure tecniche e un LEGGIMI. I file grezzi, i percorsi
+personali, le tabelle e le impronte dei dati restano sul PC. Lo ZIP viene
+aggiornato dopo ogni avvio completato. La suite si ferma al primo errore
+o confronto non valido. Se interrompi con Ctrl+C, conserva lo ZIP parziale
+e consulta gli eventuali log locali. In caso di interruzione brusca può
+restare l'ultimo salvataggio con stato IN_CORSO.
+
+In summary.json, per ciascuno scenario valido, analysis.paired riporta
+gli scarti per coppia in secondi e percentuale, estremi, mediana e
+deviazione assoluta mediana (mad). by_order separa i due ordini. steps
+distingue tempi e processi per fase. n conta le misure disponibili.
+Le risorse concesse sono distinte dai consumi osservati. Un dato assente
+rimane sconosciuto. La suite abilita la diagnostica estesa solo nei due
+avvii iniziali di ogni scenario. analysis.diagnostics separa CPU, memoria
+e I/O per versione. Questi avvii hanno un ordine fisso e servono a capire
+dove si spendono le risorse. Le 20 coppie cronometrate usano il comando
+ordinario con diagnostica disattivata. Il kit verifica la modalità effettiva
+e i risultati di ogni avvio.
+
+Nel caso joint, se la 1.0 procede per cromosoma, il kit controlla che
+ogni campione abbia un pileup distinto e che tutte le attività siano
+terminate correttamente, compresi gli eventuali nuovi tentativi.
+selection_sigxfsz conta le selezioni fermate dal limite del file
+(codice Linux -25). I limiti osservati sono espressi in byte.
+outside_dnp_acquisition_seconds comprende il calcolo R e le altre
+attività DNP esterne all’acquisizione. outside_callers_seconds è il
+tempo del comando esterno agli intervalli dei moduli DNP e SNP.
+
+PASS attesta soltanto
+i controlli eseguiti. Per sapere quale versione è più veloce guarda gli
+scarti e la loro variabilità. La suite non misura la GUI o i PDF.
+
+Per ripetere da solo lo scenario storico, apri PowerShell nella cartella
+del kit estratto ed esegui
+
+.\Avvia-Collaudo-Windows.cmd --suite primary-both
+
+Puoi sostituire primary-both con uno dei nomi sopra. Una prova singola
+crea una nuova sessione, senza i controlli incrociati tra scenari né
+il caso sintetico. Per il piano completo usa --suite full. Se hai spostato
+i file, aggiungi --data-dir "D:\Dati" e --baseline "D:\NewPat\current.json".
+Per spostare i risultati aggiungi --output "D:\Collaudi".
+
+Confronto manuale di un singolo scenario
+
+Conserva la 0.9.100 ufficiale e installa lo ZIP della 1.0 in una cartella
+separata. Completa il primo avvio di entrambe le versioni. Usa il kit
+NewPat-Field-Benchmark della stessa build della 1.0. Estrai l'intero kit.
+Chiudi gli altri esperimenti e collega il portatile all'alimentazione.
+Prepara BAM, FASTA indicizzato e pannelli coerenti con lo stesso assembly.
+Per eseguire sia DNPcall sia SNPcall seleziona due file di pannello diversi.
+Mantieni gli indici originali accanto al BAM se fanno parte della prova.
+
+Con un doppio clic
+
+Apri Confronta-Versioni-Windows.cmd. Se il kit chiede la posizione della
+candidata, seleziona il suo current.json o NewPat.exe. Nella finestra per
+la 0.9.100 scegli il file della versione ufficiale. Seleziona un BAM, il
+FASTA, il pannello DNP e il pannello SNP. Viene eseguito un piano con
+entrambi i moduli. Sono previsti dieci avvii del motore. La preparazione
+delle due installazioni e la verifica dei file richiedono tempo aggiuntivo.
+
+Prove mirate, da PowerShell nella cartella estratta
+
+Per misurare soltanto SNPcall, ad esempio con 4 CPU e 6144 MiB, adatta
+i percorsi e lancia il comando seguente su una sola riga.
+
+.\Avvia-Collaudo-Windows.cmd --baseline "D:\NewPat-stabile\current.json" --bam "D:\Dati\A.bam" --reference "D:\Dati\ref.fa" --snp-panel "D:\Dati\snp.tsv" --cpus 4 --memory-mb 6144
+
+Per DNPcall sostituisci --snp-panel con --dnp-panel e seleziona il file
+DNP. Per entrambi indica i due pannelli. Ripeti --bam per aggiungere
+campioni. Se usi il setup indica NewPat.exe in --baseline. I limiti
+facoltativi valgono per la prova e non riconfigurano WSL. Omettili per
+misurare il profilo automatico. --rounds accetta un numero pari da 2 in su.
+Il valore predefinito è 4.
+
+Come leggere il risultato
+
+Il primo accesso della 0.9.100 e il riscaldamento della 1.0 sono separati
+dalle quattro coppie, due per ciascun ordine. La cache del sistema operativo
+resta attiva. Ogni avvio usa una cartella nuova. La 1.0 genera i propri
+indici e può condividerli tra i moduli del medesimo piano.
+
+Nel passo SNP, overlap_covered_by_dnp vale true se il controllo DNP ha
+già escluso rischi su tutte le regioni SNP con gli stessi filtri e lo
+stesso indice privato. In questo caso overlap_check_processes vale zero
+per SNP. Il kit verifica che tutti i gruppi DNP abbiano concluso il
+controllo con conteggio zero. I tempi delle verifiche sono già inclusi
+nella durata dell'esperimento.
+
+Il file report.json è nella nuova cartella NewPat-versioni sotto
+%LOCALAPPDATA%\NewPat-Desktop\collaudi oppure nella cartella --output.
+I tempi comprendono l'avvio del comando fino alla sua uscita. Le durate
+delle fasi sono già incluse. Non sommare tempi di fasi sovrapposte.
+
+PASS indica risultati e parametri coincidenti e misure confrontabili.
+Un delta positivo indica che la 1.0 ha richiesto più tempo. La mediana è
+calcolata sugli scarti delle singole coppie. BUDGET_DIFFERENTI indica
+risorse diverse o non verificabili. CONFRONTO_INCOMPLETO indica coda,
+concorrenza o assenza delle prove di ammissione. FAIL segnala che un
+controllo è fallito. Il kit scarta anche coppie duplicate, durate non
+valide e prove in cui il motore segnala una terminazione per memoria
+insufficiente, anche se il comando termina con codice zero. In questi
+casi non si calcola una mediana.
+
+Conserva localmente gli input, i risultati e i log, che possono contenere
+percorsi personali. Per il confronto tecnico è sufficiente report.json,
+che contiene anche le impronte dei file. Il test non misura l'interfaccia
+grafica o il PDF e non attesta la correttezza scientifica su casi reali.

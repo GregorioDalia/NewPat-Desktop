@@ -9,17 +9,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import re
 import subprocess
 import time
 from typing import Any
 
 from newpat.errors import RuntimeExecutionError, ValidationError
+from newpat.experiments.recovery import CONTAINER_ID, CONTAINER_STATES, reports_missing_container
 from newpat.experiments.tracking import MAX_RUN_METADATA_BYTES, run_owned_path, utc_now
 from newpat.experiments.transport import DockerTransport, LimaDockerTransport, cleanup_process_options
 
 
-_ID = re.compile(r"[0-9a-f]{64}\Z")
 _INSPECT_FORMAT = (
     '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},'
     '"labels":{{json .Config.Labels}},'
@@ -49,8 +48,7 @@ def inspect_container(runner, name: str, expected_labels: dict[str, str], *,
             stdin=subprocess.DEVNULL, **cleanup_process_options(),
         )
         if result.returncode:
-            missing = any(text in result.stderr.lower()
-                          for text in ("no such container", "no such object"))
+            missing = reports_missing_container(result.stderr, name)
             observation["availability"] = "absent" if missing else "unavailable"
             observation["reason"] = "container_not_found" if missing else "inspect_failed"
             return observation
@@ -65,7 +63,7 @@ def inspect_container(runner, name: str, expected_labels: dict[str, str], *,
         labels = value.get("labels")
         expected_image = runner._image_id
         owned = (
-            isinstance(identifier, str) and _ID.fullmatch(identifier) is not None
+            isinstance(identifier, str) and CONTAINER_ID.fullmatch(identifier) is not None
             and value.get("name") == "/" + name
             and isinstance(labels, dict) and bool(expected_labels)
             and all(labels.get(key) == expected for key, expected in expected_labels.items())
@@ -76,7 +74,7 @@ def inspect_container(runner, name: str, expected_labels: dict[str, str], *,
             return observation
         state, limits = value.get("state"), value.get("limits")
         if (not isinstance(state, dict) or not isinstance(limits, dict)
-                or state.get("status") not in {"created", "running", "paused", "restarting", "removing", "exited", "dead"}
+                or not isinstance(state.get("status"), str) or state["status"] not in CONTAINER_STATES
                 or type(state.get("oom_killed")) is not bool
                 or type(state.get("exit_code")) is not int
                 or any(not isinstance(state.get(key), str) or len(state[key]) > 128
@@ -112,7 +110,7 @@ def settle_oom_observation(runner, name: str, expected_labels: dict[str, str],
             or observation.get("availability") != "available"
             or state.get("status") not in {"exited", "dead"}
             or state.get("oom_killed") is not False
-            or not isinstance(identifier, str) or not _ID.fullmatch(identifier)):
+            or not isinstance(identifier, str) or not CONTAINER_ID.fullmatch(identifier)):
         return observation
     deadline = time.monotonic() + 2.0
     for _ in range(5):

@@ -40,7 +40,7 @@ class InstalledModelsTests(unittest.TestCase):
 
     def settings(self, workflow, **overrides):
         # These are observed payload metadata, not expected numerical answers.
-        registry = json.loads((ROOT / "src/newpat_scientific/settings_data.json").read_text())
+        registry = json.loads((ROOT / "src/newpat_scientific/settings_data.json").read_bytes())
         module = registry["workflows"][workflow]
         parameters = {name: entry["default"] for name, entry in module["parameters"].items()}
         parameters.update(overrides)

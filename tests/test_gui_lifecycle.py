@@ -10,7 +10,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from newpat.errors import ValidationError
+from newpat.errors import DesktopMessageError, ValidationError
+from newpat.desktop.app import DesktopApplication
 from newpat.desktop.lifecycle import RunObserver
 from newpat.desktop.results import ResultsStore
 from newpat.desktop.service import GuiService
@@ -56,6 +57,67 @@ def test_confirmed_abandonment_never_rewrites_run_or_promotes_step_success(recor
     assert observation == {"status": "interrupted", "recorded_status": "running",
                            "status_reason": "abandoned", "can_remove": True}
     assert (run / "run.json").read_bytes() == original
+
+
+def test_missing_record_during_background_refresh_stays_unverified(recorded):
+    run, metadata, _ = recorded
+    (run / "run.json").unlink()
+    check = observer(recorded)
+    observation = check.observe(run, metadata)
+    assert observation["status"] == "unknown" and not observation["can_remove"]
+    check.reconcile.assert_not_called()
+
+
+def test_observation_worker_can_retry_after_thread_start_failure(recorded, monkeypatch):
+    run, metadata, _ = recorded
+    check = observer(recorded)
+    start = Mock(side_effect=RuntimeError("cannot create worker"))
+    monkeypatch.setattr(threading.Thread, "start", start)
+    for _ in range(2):
+        observation = check.observe(run, metadata)
+        assert observation["status_reason"] == "unavailable" and not observation["can_remove"]
+        assert not check._pending
+    assert start.call_count == 2
+
+
+def test_unusable_container_identity_is_not_an_abandoned_run(recorded):
+    from newpat.experiments.runner import DockerComposeRunner
+    from newpat.experiments.transport import DockerTransport
+
+    run, metadata, layout = recorded
+    metadata.update(transport={"backend": "native"}, commands=[{"container_name": "truncated"}])
+    write(run / "run.json", metadata)
+    jobs = SimpleNamespace(active=lambda: {"jobs": []})
+    check = RunObserver(lambda: layout, jobs, guard=nullcontext,
+                        runner_factory=lambda current: DockerComposeRunner(current, transport=DockerTransport()))
+    assert check.inspect(run, metadata) == {
+        "status": "unknown", "recorded_status": "running", "status_reason": "unavailable", "can_remove": False,
+    }
+
+
+def test_saved_outcome_changed_before_inspection_is_not_reported_as_abandoned(recorded):
+    run, metadata, _ = recorded
+    check = observer(recorded, {"backend_matches": True, "recorded_status": "succeeded", "containers": []})
+    result = check.inspect(run, metadata)
+    assert result["status"] == "unknown" and not result["can_remove"]
+    current = {**metadata, "status": "succeeded"}
+    write(run / "run.json", current)
+    assert check.observe(run, current)["status"] == "succeeded"
+
+
+def test_save_during_slow_runtime_inspection_invalidates_observation(recorded):
+    run, metadata, _ = recorded
+    check = observer(recorded)
+    current = {**metadata, "status": "succeeded"}
+
+    def finish(*args, **kwargs):
+        write(run / "run.json", current)
+        return {"backend_matches": True, "recorded_status": "running", "containers": []}
+
+    check.reconcile.side_effect = finish
+    observation = check.inspect(run, metadata)
+    assert observation["status_reason"] == "checking" and not observation["can_remove"]
+    assert check.observe(run, current)["status"] == "succeeded"
 
 
 @pytest.mark.parametrize("report,expected", [
@@ -187,6 +249,61 @@ def test_hidden_runs_preserve_every_input_output_and_can_be_reimported(recorded,
     assert all(path.read_bytes() == content for path, content in originals.items())
 
 
+@pytest.mark.parametrize("external", [False, True])
+def test_hidden_result_survives_restart_without_hiding_a_reused_name(recorded, tmp_path, external):
+    run, metadata, layout = recorded
+    store = ResultsStore(layout.runs_dir)
+    if external:
+        run = run.rename(tmp_path / "elsewhere")
+    write(run / "run.json", {**metadata, "run_id": "A"})
+    identifier, = store.register_run(run)["imported"]
+    store.remove_run(identifier)
+    reopened = ResultsStore(layout.runs_dir)
+    assert reopened.list_runs()["total"] == 0
+    write(run / "run.json", {**metadata, "run_id": "B"})
+    assert reopened.list_runs()["archive_total"] == 1
+    reopened.remove_run(identifier)
+    assert store.list_runs()["total"] == 0
+    # Explicit registration restores B alone, including after another restart.
+    reopened.register_run(run)
+    assert store.list_runs()["total"] == 1
+    write(run / "run.json", {**metadata, "run_id": "A"})
+    assert ResultsStore(layout.runs_dir).list_runs()["total"] == 0
+    store.register_run(run)
+    assert reopened.list_runs()["total"] == 1
+
+
+def test_legacy_path_only_dismissal_does_not_claim_a_new_uuid(recorded):
+    run, metadata, layout = recorded
+    store = ResultsStore(layout.runs_dir)
+    write(store.registry_path, {"schema_version": 1, "imports": {}, "hidden": [str(run)]})
+    assert store.list_runs()["total"] == 0
+    write(run / "run.json", {**metadata, "run_id": "replacement"})
+    assert store.list_runs()["total"] == 1
+    store.remove_run(run.name)
+    assert store.list_runs()["total"] == 0
+
+
+def test_removal_rechecks_identity_after_activity_inspection(recorded, tmp_path):
+    run, metadata, layout = recorded
+    write(run / "run.json", {**metadata, "run_id": "A", "status": "succeeded"})
+
+    def replace_before_removal(path, checked):
+        assert checked["run_id"] == "A"
+        write(path / "run.json", {**checked, "run_id": "B"})
+        return {"can_remove": True}
+
+    check = observer(recorded)
+    check.inspect = replace_before_removal
+    service = GuiService(layout, preferences_store=PreferencesStore(tmp_path / "prefs.json"), run_observer=check)
+    card, = service.call("runs.list")["runs"]
+    with pytest.raises(DesktopMessageError) as changed:
+        service.run_remove(run.name, run_token=card["run_token"])
+    assert changed.value.code == "archive_changed"
+    replacement, = service.call("runs.list")["runs"]
+    assert replacement["run_token"] != card["run_token"]
+
+
 def test_hidden_imported_run_is_not_reintroduced_by_listing(recorded, tmp_path):
     _, metadata, layout = recorded
     external = tmp_path / "external/example"
@@ -225,7 +342,7 @@ def test_result_igv_uses_recorded_sources_and_rerun_returns_independent_draft(re
     service = GuiService(layout, preferences_store=PreferencesStore(tmp_path / "prefs.json"), run_observer=observer(recorded))
     result = service.call("run.igv", {"run_id": run.name, "locus": "1:100-200"})
     assert result == {"reference": {"fasta": str(reference), "index": "", "historical_identity_incomplete": True}, "tracks": [
-        {"name": "SampleA", "path": str(bam)}], "locus": "1:100-200"}
+        {"name": "SampleA", "path": str(bam), "archive_input": {}}], "locus": "1:100-200"}
     assert service.call("runs.get", {"run_id": run.name})["has_igv_inputs"]
     repeat = service.call("run.reuse", {"run_id": run.name})
     assert repeat["samples"] == draft["samples"]
@@ -280,6 +397,96 @@ def test_fresh_startup_record_is_not_probed_or_declared_abandoned(recorded):
     check.reconcile.assert_not_called()
 
 
+def test_archive_window_pins_every_operation_to_the_selected_experiment(recorded, tmp_path):
+    run, metadata, layout = recorded
+    metadata.update(status="succeeded", run_id="first")
+    write(run / "run.json", metadata)
+    other = tmp_path / "other" / run.name
+    write(other / "run.json", metadata)
+    preferences = PreferencesStore(tmp_path / "prefs.json")
+    first = GuiService(layout, preferences_store=preferences)
+    second = GuiService(layout, preferences_store=preferences)
+    card, = first.call("runs.list")["runs"]
+    chosen = {"run_id": card["id"], "run_token": card["run_token"]}
+    assert first.call("runs.get", chosen)["name"] == metadata["run_name"]
+    file_id = first.call("runs.files", chosen)[0]["id"]
+    host = Mock()
+    app = DesktopApplication(service=first, host=host)
+    try:
+        # Even the same run UUID and relative directory in an archive copy
+        # must not silently replace the folder currently on screen.
+        before = second.preferences_get()
+        second.preferences_save({**before, "runs_dir": str(other.parent)}, baseline=before)
+        file = {"file_id": file_id}
+        for method, extra in [
+            ("runs.get", {}), ("runs.overview", {}), ("runs.files", {}), ("runs.resources", {}),
+            ("runs.table", file), ("runs.curve", file), ("run.reuse", {}), ("run.review_calling", {}),
+            ("run.prepare", {"module": "cpi"}), ("run.igv", {}), ("runs.remove", {}),
+            ("files.url", file), ("files.export", file), ("curves.export", file), ("runs.export", {}),
+            ("reports.cases", {}), ("reports.prepare", {"kind": "combined"}), ("reports.igv", {}),
+            ("reports.save", {"kind": "summary", "case_ids": ["a" * 64], "data_base64": "QQ=="}),
+            ("runs.open_directory", {}), ("diagnostics.export", {}),
+        ]:
+            with pytest.raises(DesktopMessageError) as error:
+                app.call(method, {**chosen, **extra})
+            assert error.value.code == "archive_changed", method
+        host.save_file.assert_not_called()
+        fresh, = first.call("runs.list")["runs"]
+        assert fresh["run_token"] != card["run_token"]
+        reopened = first.call("runs.get", {**chosen, "run_token": fresh["run_token"]})
+        assert reopened["run_token"] == fresh["run_token"]
+
+        # Replacing a record in place also invalidates the old selection.
+        write(other / "run.json", {**metadata, "run_id": "replacement"})
+        with pytest.raises(DesktopMessageError, match="archivio"):
+            first.call("runs.get", {**chosen, "run_token": fresh["run_token"]})
+    finally:
+        app.server.close()
+
+
+def test_archive_selection_survives_status_changes_but_not_switch_during_save(recorded, tmp_path):
+    run, metadata, layout = recorded
+    prefs = PreferencesStore(tmp_path / "prefs.json")
+    first = GuiService(layout, preferences_store=prefs, run_observer=observer(recorded))
+    second = GuiService(layout, preferences_store=prefs)
+    current = first.call("runs.get", {"run_id": run.name})
+    chosen = {"run_id": run.name, "run_token": current["run_token"]}
+    write(run / "run.json", {**metadata, "status": "succeeded"})
+    assert first.call("runs.get", chosen)["status"] == "succeeded"
+    other = tmp_path / "other" / run.name
+    write(other / "run.json", metadata)
+    destination = tmp_path / "study.zip"
+    destination.write_bytes(b"already saved")
+
+    def change_root(*_):
+        before = second.preferences_get()
+        second.preferences_save({**before, "runs_dir": str(other.parent)}, baseline=before)
+        return destination
+
+    app = DesktopApplication(service=first, host=SimpleNamespace(save_file=change_root))
+    try:
+        with pytest.raises(DesktopMessageError) as error:
+            app.call("runs.export", chosen)
+        assert error.value.code == "archive_changed"
+        assert destination.read_bytes() == b"already saved"
+    finally:
+        app.server.close()
+
+
+def test_external_import_selection_stays_on_its_own_folder_after_switch(recorded, tmp_path):
+    _, metadata, layout = recorded
+    external = tmp_path / "import" / "example"
+    write(external / "run.json", {**metadata, "run_name": "external", "status": "succeeded"})
+    service = GuiService(layout, preferences_store=PreferencesStore(tmp_path / "prefs.json"))
+    added = service.call("runs.import", {"path": str(external)})
+    chosen = {"run_id": added["imported"][0], "run_token": added["first_run_token"]}
+    before = service.preferences_get()
+    another = tmp_path / "other"
+    write(another / "example" / "run.json", metadata)
+    service.preferences_save({**before, "runs_dir": str(another)}, baseline=before)
+    assert service.call("runs.get", chosen)["name"] == "external"
+
+
 def test_missing_import_can_be_dismissed_without_touching_moved_data(recorded, tmp_path):
     _, metadata, layout = recorded
     original = tmp_path / "external" / "run"
@@ -293,6 +500,35 @@ def test_missing_import_can_be_dismissed_without_touching_moved_data(recorded, t
     assert service.call("runs.remove", {"run_id": identifier})["outputs_preserved"]
     assert identifier not in {row["id"] for row in service.call("runs.list")["runs"]}
     assert json.loads((moved / "run.json").read_bytes()) == metadata
+
+
+@pytest.mark.parametrize("restored_id", ["initial", "replacement"])
+def test_missing_import_dismissal_must_not_hide_a_returned_record(recorded, tmp_path, restored_id):
+    _, metadata, layout = recorded
+    external = tmp_path / "external"
+    original = {**metadata, "status": "succeeded", "run_id": "initial"}
+    write(external / "run.json", original)
+    preferences = PreferencesStore(tmp_path / "prefs.json")
+    service = GuiService(layout, preferences_store=preferences)
+    added = service.call("runs.import", {"path": str(external)})
+    identifier, = added["imported"]
+    moved = tmp_path / "moved"
+    external.rename(moved)
+    row, = service.call("runs.list", {"run_id": identifier})["runs"]
+    assert row["can_remove"] and not row.get("run_token")
+
+    if restored_id == "initial":
+        moved.rename(external)
+    else:
+        write(external / "run.json", {**original, "run_id": restored_id})
+    with pytest.raises(DesktopMessageError) as error:
+        service.call("runs.remove", {"run_id": identifier})
+    assert error.value.code == "archive_changed"
+    reopened = GuiService(layout, preferences_store=preferences)
+    current, = reopened.call("runs.list", {"run_id": identifier})["runs"]
+    assert current["status"] == "succeeded" and current["run_token"]
+    assert reopened.call("runs.remove", {"run_id": identifier, "run_token": current["run_token"]})["removed"]
+    assert json.loads((external / "run.json").read_bytes())["run_id"] == restored_id
 
 
 def test_two_desktop_windows_keep_both_dismissed_cards(recorded, tmp_path, monkeypatch):

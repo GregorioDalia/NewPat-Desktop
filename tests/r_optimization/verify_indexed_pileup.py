@@ -218,13 +218,14 @@ def audit(project: Path, root: Path, samtools: str) -> dict:
     helper_sha256 = hashlib.sha256(helper.read_bytes()).hexdigest()
     mpileup = [samtools, "mpileup", "-l", str(paths["bed"]), "-f", str(paths["reference"]),
                "--output-QNAME", "--no-output-ins", "--no-output-del", "--no-output-ends", "-d", "2147483647"]
-    # Compare the alignment stream as well as the pileup; -M must deduplicate
-    # reads crossing several BED intervals while preserving coordinate order.
+    # Verify the exact selected alignment stream independently of all sidecars.
     selection = [samtools, "view", "-h", "--no-PG", "-L", str(paths["bed"])]
     sequential = execute([*selection, str(paths["dense"])])
-    indexed = execute([*selection, "-M", str(paths["dense"])])
-    if sequential != indexed:
-        raise AssertionError("The indexed alignment stream differs")
+    selected = root / "selected.bam"
+    execute([samtools, "view", "--no-PG", "-b", "-L", str(paths["bed"]), "--write-index",
+             "-o", str(selected), str(paths["dense"])])
+    if execute([samtools, "view", "-h", "--no-PG", str(selected)]) != sequential:
+        raise AssertionError("Private target selection changed the alignment stream")
     scenarios = []
 
     def arguments(name, bams, *, budget=None, panel=None, reference=None):
@@ -242,37 +243,41 @@ def audit(project: Path, root: Path, samtools: str) -> dict:
             command.extend(("--budget", str(allocation)))
         return work, bamlist, output, metadata, command
 
-    def compare(name, bams, strategy, depth=None):
+    def saved_settings(work, depth):
+        registry = json.loads((project / "src/newpat_scientific/settings_data.json").read_text())
+        caller = registry["workflows"]["dnp-call"]
+        parameters = {key: entry["default"] for key, entry in caller["parameters"].items()}
+        parameters["max_depth"] = depth
+        saved = work / "effective-settings.json"
+        saved.write_text(json.dumps({"schema_version": 1, "workflow": "dnp-call",
+                                     "parameters": parameters, "constants": caller["constants"]}))
+        return {"NEWPAT_SCIENTIFIC_SETTINGS": str(saved)}
+
+    def compare(name, bams, depth=None):
         work, bamlist, output, metadata, command = arguments(name, bams)
         oracle = mpileup.copy()
-        if depth is None:
-            execute(command, output=work / "helper.stdout")
-        else:
-            registry = json.loads((project / "src/newpat_scientific/settings_data.json").read_text())
-            caller = registry["workflows"]["dnp-call"]
-            parameters = {key: entry["default"] for key, entry in caller["parameters"].items()}
-            parameters["max_depth"] = depth
-            saved = work / "effective-settings.json"
-            saved.write_text(json.dumps({"schema_version": 1, "workflow": "dnp-call",
-                                         "parameters": parameters, "constants": caller["constants"]}))
-            with patch.dict(os.environ, NEWPAT_SCIENTIFIC_SETTINGS=str(saved)):
-                execute(command, output=work / "helper.stdout")
+        if depth is not None:
             oracle[oracle.index("-d") + 1] = str(depth)
+        environment = saved_settings(work, depth) if depth is not None else {}
+        with patch.dict(os.environ, environment):
+            execute(command, output=work / "helper.stdout")
         expected = execute([*oracle, "-b", str(bamlist)], output=work / "sequential.pileup")
         actual = output.read_bytes()
         details = json.loads(metadata.read_text())
         if not expected or expected != actual:
             raise AssertionError(f"Exact pileup comparison failed: {name}")
-        if details["status"] != "succeeded" or details["strategy"] != strategy:
+        if (details["status"] != "succeeded" or details["strategy"] != "sequential"
+                or details.get("index_access") != "sequential-scan" or details.get("external_indexes_used") is not False):
             raise AssertionError(f"Unexpected helper path: {name}: {details}")
         depths = [int(line.split(b"\t")[3]) for line in actual.splitlines()]
-        scenarios.append({"case": name, "status": "passed", "strategy": strategy,
-                          "pileup_sha256": hashlib.sha256(actual).hexdigest(),
+        scenarios.append({"case": name, "status": "passed", "strategy": details["strategy"],
+                          "index_access": details["index_access"], "pileup_sha256": hashlib.sha256(actual).hexdigest(),
                           "size_bytes": len(actual), "rows": len(depths), "maximum_first_sample_depth": max(depths)})
 
     def compare_budget(name, bams, workers, *, mode="auto", panel=None, reference=None,
                        strategy="indexed-chromosomes", reason=None, expected_contigs=None,
-                       require_overlap=False, verify_depth=False, guarded_pool=False):
+                       require_overlap=False, verify_depth=False, guarded_pool=False, depth=None,
+                       access=None):
         budget = process_budget(workers, mode)
         if verify_depth:
             budget["verify_depth_limit"] = 8000
@@ -283,13 +288,20 @@ def audit(project: Path, root: Path, samtools: str) -> dict:
             name, bams, budget=budget, panel=panel, reference=reference)
         oracle = [samtools, "mpileup", "-l", str(panel or paths["bed"]),
                   "-f", str(reference or paths["reference"]), *mpileup[6:], "-b", str(bamlist)]
+        if depth is not None:
+            oracle[oracle.index("-d") + 1] = str(depth)
         expected = execute(oracle, output=work / "sequential.pileup")
-        observed = observe_helper(command, work, workers)
+        environment = saved_settings(work, depth) if depth is not None else {}
+        with patch.dict(os.environ, environment):
+            observed = observe_helper(command, work, workers)
         actual = output.read_bytes()
         details = json.loads(metadata.read_text())
         if not expected or expected != actual:
             raise AssertionError(f"Exact budgeted pileup comparison failed: {name}")
-        if details.get("status") != "succeeded" or details.get("strategy") != strategy:
+        if access is None:
+            access = "private-target-index" if strategy == "indexed-chromosomes" else "sequential-scan"
+        if (details.get("status") != "succeeded" or details.get("strategy") != strategy
+                or details.get("index_access") != access or details.get("external_indexes_used") is not False):
             raise AssertionError(f"Unexpected budgeted helper path: {name}: {details}")
         parallel = details.get("parallel", {})
         if reason is not None and parallel.get("reason") != reason:
@@ -305,53 +317,76 @@ def audit(project: Path, root: Path, samtools: str) -> dict:
                 raise AssertionError(f"Chromosome ordering differs from BAM dictionary: {name}")
         if require_overlap and (observed < 2 or overlap < 2):
             raise AssertionError(f"The parallel case did not actually overlap samtools processes: {name}")
-        scenarios.append({"case": name, "status": "passed", "strategy": strategy,
+        scenarios.append({"case": name, "status": "passed", "strategy": strategy, "index_access": access,
                           "mode": mode, "process_budget": workers,
                           "observed_samtools_maximum": observed, "recorded_overlap": overlap,
                           "pileup_sha256": hashlib.sha256(actual).hexdigest(),
                           "size_bytes": len(actual), "rows": len(actual.splitlines())})
         return details
 
-    compare("indexed-single", [paths["dense"]], "indexed-pipe")
+    compare("indexed-single", [paths["dense"]])
     if scenarios[-1]["maximum_first_sample_depth"] <= 8000:
         raise AssertionError("Default DNP acquisition did not exceed the historical 8000-read cap")
     unbounded = scenarios[-1]["maximum_first_sample_depth"]
-    compare("indexed-saved-8000", [paths["dense"]], "indexed-pipe", depth=8000)
+    compare("indexed-saved-8000", [paths["dense"]], depth=8000)
     if scenarios[-1]["maximum_first_sample_depth"] >= unbounded:
         raise AssertionError("The explicit legacy cap did not reduce the dense-site read count")
     for source, expected_workers in (("sparse", 2), ("dense", 1)):
-        details = compare_budget("verified-depth-" + source, [paths[source]], 2, verify_depth=True)
+        details = compare_budget("verified-depth-" + source, [paths[source]], 2, verify_depth=True,
+                                 strategy="indexed-chromosomes" if expected_workers == 2 else "sequential-budgeted",
+                                 access="private-target-index" if expected_workers == 2 else "private-target-scan")
         if details["parallel"]["workers"] != expected_workers:
             raise AssertionError(f"Incorrect pool for {source} input: {details['parallel']}")
     guarded = compare_budget("memory-guarded-unbounded-depth", [paths["dense"]], 2,
                              require_overlap=True, guarded_pool=True)
     if guarded["parallel"].get("depth_budget") != "limited-address-space" or guarded["parallel"].get("serial_retry"):
         raise AssertionError(f"Dense parallel acquisition failed to stay within its budget: {guarded['parallel']}")
-    compare("indexed-multiple", [paths["sparse"], paths["dense"]], "indexed-disk")
+    compare("indexed-multiple", [paths["sparse"], paths["dense"]])
+    indexed_multiple_digest = scenarios[-1]["pileup_sha256"]
     missing = root / "missing-index.bam"
     shutil.copyfile(paths["dense"], missing)
-    compare("missing-index", [missing], "sequential")
-    compare("mixed-index", [missing, paths["sparse"]], "indexed-disk")
+    compare("missing-index", [missing])
+    compare("mixed-index", [missing, paths["sparse"]])
 
     contigs = ["chr2", "chr1", "chr10", "chr3"]
-    compare_budget("chromosomes-serial", [paths["dense"]], 1, mode="serial", expected_contigs=contigs)
-    compare_budget("chromosomes-auto-1", [paths["dense"]], 1, expected_contigs=contigs)
+    compare_budget("chromosomes-serial", [paths["dense"]], 1, mode="serial",
+                   strategy="sequential-budgeted", expected_contigs=[])
+    compare_budget("chromosomes-auto-1", [paths["dense"]], 1, strategy="sequential-budgeted", expected_contigs=[])
     compare_budget("chromosomes-auto-2", [paths["dense"]], 2, expected_contigs=contigs, require_overlap=True)
     compare_budget("chromosomes-auto-4", [paths["dense"]], 4, expected_contigs=contigs, require_overlap=True)
     compare_budget("chromosomes-auto-4-repeat", [paths["dense"]], 4,
                    expected_contigs=contigs, require_overlap=True)
     compare_budget("chromosomes-multiple", [paths["sparse"], paths["dense"]], 4,
                    expected_contigs=contigs, require_overlap=True)
-    with patch.dict(os.environ, NEWPAT_DNP_OPTIMIZED_IO="1"):
-        details = compare_budget("clustered-bounded-region", [paths["dense"], paths["sparse"]],
-                                 1, expected_contigs=contigs)
+    details = compare_budget("clustered-bounded-region", [paths["dense"], paths["sparse"]],
+                             2, depth=8000, expected_contigs=contigs, require_overlap=True)
     regions = [row["region"] for row in details["processes"] if "region" in row]
-    if regions != ["{chr2}:49-233"] or details["staged_bytes"] != 0:
+    if regions != ["{chr2}:49-233"] or details["staged_bytes"] <= 0:
         raise AssertionError(f"Expected only the long clustered contig to use a bounded region: {regions}")
-    compare_budget("budgeted-missing-index", [missing], 4,
-                   strategy="sequential-budgeted", reason="missing-index")
-    compare_budget("budgeted-mixed-index", [missing, paths["sparse"]], 2,
-                   strategy="sequential-budgeted", reason="missing-index")
+    compare_budget("budgeted-missing-index", [missing], 4, expected_contigs=contigs, require_overlap=True)
+    compare_budget("budgeted-mixed-index", [missing, paths["sparse"]], 2, expected_contigs=contigs, require_overlap=True)
+
+    # Hold the BAM bytes fixed while changing *only* its supplied index. An
+    # index for the same header and zero reads is valid to HTSlib yet returns
+    # a successful zero count for a genuinely populated target.
+    dated = root / "dated.bam"
+    os.link(paths["dense"], dated)
+    supplied = dated.with_suffix(".bam.bai")
+    shutil.copyfile(paths["dense"].with_suffix(".bam.bai"), supplied)
+    before = dated.stat().st_mtime_ns - 1_000_000_000
+    os.utime(supplied, ns=(before, before))
+    compare_budget("older-valid-index", [dated], 2, expected_contigs=contigs, require_overlap=True)
+    empty_bam = root / "header-only.bam"
+    execute([samtools, "view", "-b", "-H", "-o", str(empty_bam), str(dated)])
+    execute([samtools, "index", "-o", str(supplied), str(empty_bam)])
+    if (supplied.stat().st_mtime_ns < dated.stat().st_mtime_ns
+            or execute([samtools, "view", "-c", str(dated), "chr2"]).strip() != b"0"):
+        raise AssertionError("The stale-but-readable fixture did not mask the populated target")
+    old_index = supplied.read_bytes()
+    compare_budget("fresh-readable-wrong-index", [dated, paths["sparse"]], 2,
+                   expected_contigs=contigs, require_overlap=True)
+    if supplied.read_bytes() != old_index:
+        raise AssertionError("Acquisition modified the stale index")
 
     unknown_panel = root / "unknown-panel.bed"
     unknown_panel.write_text(paths["bed"].read_text() + "not_in_bam\t10\t20\n", encoding="utf-8")
@@ -374,7 +409,7 @@ def audit(project: Path, root: Path, samtools: str) -> dict:
     single_panel = root / "single-contig.bed"
     single_panel.write_text("chr10\t48\t53\n", encoding="utf-8")
     compare_budget("chromosomes-single-task", [paths["dense"]], 4,
-                   panel=single_panel, expected_contigs=["chr10"])
+                   panel=single_panel, strategy="sequential-budgeted", expected_contigs=[])
     empty_panel = root / "empty-selection.bed"
     empty_panel.write_text("not_in_bam\t10\t20\n", encoding="utf-8")
     reject_budget("chromosomes-empty-selection", [paths["dense"]], "fuori dal riferimento",
@@ -417,26 +452,38 @@ def audit(project: Path, root: Path, samtools: str) -> dict:
                        panel=ambiguous_panel, reference=ambiguous_reference,
                        strategy="sequential-budgeted", reason="ambiguous-contig")
 
-    corrupt = root / "corrupt-index.bam"
+    # Keep the samples and their order identical to indexed-multiple while
+    # changing both index conditions. Distinct depths expose swapped columns.
+    mixed_inputs = root / "mixed-sidecars"
+    mixed_inputs.mkdir()
+    sparse_missing = mixed_inputs / "sparse.bam"
+    corrupt = mixed_inputs / "dense.bam"
+    corrupt_index = corrupt.with_suffix(".bam.bai")
+    shutil.copyfile(paths["sparse"], sparse_missing)
     shutil.copyfile(paths["dense"], corrupt)
-    corrupt.with_suffix(".bam.bai").write_bytes(b"not a BAM index\n")
-    work, bamlist, output, metadata, command = arguments("corrupt-index", [corrupt])
-    failed = subprocess.run(command, capture_output=True, timeout=30)
-    if failed.returncode == 0 or output.exists() or json.loads(metadata.read_text())["status"] != "failed":
-        raise AssertionError("An existing corrupt index was silently accepted or left a partial output")
-    if list(work.glob(".pileup-*.partial")) or list(work.glob("indexed-*")):
-        raise AssertionError("A failed acquisition left staged intermediates")
-    scenarios.append({"case": "corrupt-index", "status": "passed", "behavior": "fails without sequential fallback"})
+    corrupt_index.write_bytes(b"not a BAM index\n")
+    compare("corrupt-index", [corrupt])
+    compare_budget("budgeted-corrupt-index", [corrupt], 4, expected_contigs=contigs, require_overlap=True)
+    compare_budget("budgeted-mixed-corrupt-index", [sparse_missing, corrupt], 4,
+                   expected_contigs=contigs, require_overlap=True)
+    if scenarios[-1]["pileup_sha256"] != indexed_multiple_digest:
+        raise AssertionError("Mixed missing/corrupt indexes changed the ordered two-sample pileup")
+    if (set(mixed_inputs.iterdir()) != {sparse_missing, corrupt, corrupt_index}
+            or corrupt_index.read_bytes() != b"not a BAM index\n"):
+        raise AssertionError("Acquisition created or modified a supplied input index")
 
-    for name, bams in (("budgeted-corrupt-index", [corrupt]),
-                       ("budgeted-mixed-corrupt-index", [missing, corrupt])):
-        work, bamlist, output, metadata, command = arguments(name, bams, budget=process_budget(4))
-        failed = subprocess.run(command, capture_output=True, timeout=30)
-        if failed.returncode == 0 or output.exists() or json.loads(metadata.read_text())["status"] != "failed":
-            raise AssertionError(f"Budgeted acquisition ignored a corrupt index or left a partial output: {name}")
+    # A BAM with a readable header but damaged records must still fail acquisition.
+    broken = root / "broken.bam"
+    data = paths["dense"].read_bytes()
+    broken.write_bytes(data[:len(data) // 2])
+    for name, allocation in (("broken-bam", None), ("budgeted-broken-bam", process_budget(4))):
+        work, _, output, metadata, command = arguments(name, [broken], budget=allocation)
+        result = subprocess.run(command, capture_output=True, timeout=30)
+        if result.returncode == 0 or output.exists() or json.loads(metadata.read_text())["status"] != "failed":
+            raise AssertionError(f"Truncated BAM should fail without publishing a pileup: {name}")
         if list(work.glob(".pileup-*.partial")) or list(work.glob("indexed-*")):
-            raise AssertionError("Failed budgeted acquisition left staged intermediates")
-        scenarios.append({"case": name, "status": "passed", "behavior": "fails without sequential fallback"})
+            raise AssertionError(f"Failed acquisition left staged intermediates: {name}")
+        scenarios.append({"case": name, "status": "passed", "behavior": "rejects a truncated BAM"})
 
     def cancel_case(name, *, budget=None, minimum_children=1):
         work, bamlist, output, metadata, command = arguments(name, [paths["dense"]], budget=budget)
@@ -497,7 +544,7 @@ def audit(project: Path, root: Path, samtools: str) -> dict:
                          "one/two/four-process budgets", "actual samtools overlap", "parallel repeated run",
                          "multi-BAM column order", "incompatible dictionaries", "non-coordinate header", "ambiguous contig",
                          "unknown BED contig", "empty selection",
-                         "missing/mixed/corrupt indexes", "parallel cancellation"],
+                         "missing/mixed/corrupt indexes", "older valid and newer stale indexes", "truncated BAM", "parallel cancellation"],
             "cases": scenarios}
 
 

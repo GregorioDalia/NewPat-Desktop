@@ -10,7 +10,7 @@ main <- function() {
   sys.source(file.path(root, "src/newpat_scientific/parallel.R"), environment)
   sys.source(file.path(root, "src/newpat_scientific/dnp_blocks.R"), environment)
   variables <- c("NEWPAT_EXECUTION_MODE", "NEWPAT_PARALLEL_CHILD", "NEWPAT_PARALLEL_LOG_DIR",
-                 "NEWPAT_DNP_OPTIMIZED_IO", "NEWPAT_DNP_LIMA_ARM64", "NEWPAT_MAX_WORKERS", "NEWPAT_PERFORMANCE_DIR")
+                 "NEWPAT_DNP_R_WORKERS", "NEWPAT_MAX_WORKERS", "NEWPAT_PERFORMANCE_DIR")
   previous <- Sys.getenv(variables, unset = NA_character_)
   on.exit(for (name in names(previous)) {
     if (is.na(previous[[name]])) Sys.unsetenv(name) else
@@ -96,19 +96,19 @@ main <- function() {
   # With more processes than samples, at least one sample must have concurrent
   # blocks. With more samples than processes, identity must survive queue reuse.
   cases <- list(
-    list(samples = 2L, blocks = 4L, workers = 3L),
-    list(samples = 2L, blocks = 4L, workers = 4L, small_arm = TRUE, tasks = 4L),
-    list(samples = 2L, blocks = 4L, workers = 4L, native_io = TRUE, tasks = 4L),
-    list(samples = 9L, blocks = 3L, workers = 2L, small_arm = TRUE, tasks = 9L),
-    list(samples = 2L, blocks = 4L, workers = 2L, small_arm = TRUE, low_memory = TRUE),
-    list(samples = 2L, blocks = 4L, workers = 2L, small_arm = TRUE, oversize = TRUE),
-    list(samples = 3L, blocks = 1L, workers = 2L, small_arm = TRUE, compatibility = TRUE),
-    list(samples = 3L, blocks = 4L, workers = 2L, reverse_callbacks = TRUE),
-    list(samples = 5L, blocks = 2L, workers = 4L),
-    list(samples = 5L, blocks = 1L, workers = 4L, small_arm = TRUE, manual = TRUE),
+    list(samples = 2L, blocks = 4L, workers = 2L, tasks = 4L),
+    list(samples = 2L, blocks = 4L, workers = 3L, tasks = 4L),
+    list(samples = 2L, blocks = 4L, workers = 4L, tasks = 4L),
+    list(samples = 9L, blocks = 3L, workers = 2L, tasks = 9L),
+    list(samples = 2L, blocks = 4L, workers = 2L, low_memory = TRUE),
+    list(samples = 2L, blocks = 4L, workers = 2L, oversize = TRUE),
+    list(samples = 3L, blocks = 1L, workers = 2L, compatibility = TRUE),
+    list(samples = 3L, blocks = 4L, workers = 2L, tasks = 4L, reverse_callbacks = TRUE),
+    list(samples = 5L, blocks = 2L, workers = 4L, tasks = 6L),
+    list(samples = 5L, blocks = 1L, workers = 4L, manual = TRUE),
     list(samples = 3L, blocks = 1L, workers = 4L, compatibility = TRUE),
-    list(samples = 3L, blocks = 4L, workers = 1L),
-    list(samples = 3L, blocks = 4L, workers = 4L, serial = TRUE)
+    list(samples = 3L, blocks = 4L, workers = 1L, tasks = 4L),
+    list(samples = 3L, blocks = 4L, workers = 4L, serial = TRUE, tasks = 4L)
   )
   for (case_number in seq_along(cases)) {
     case <- cases[[case_number]]
@@ -119,13 +119,10 @@ main <- function() {
     trace <- file.path(case_dir, "events")
     Sys.setenv(NEWPAT_PARALLEL_LOG_DIR = trace,
                NEWPAT_EXECUTION_MODE = if (isTRUE(case$serial)) "serial" else "auto")
-    Sys.setenv(NEWPAT_DNP_OPTIMIZED_IO = if (isTRUE(case$small_arm) || isTRUE(case$native_io)) "1" else "0",
-               NEWPAT_DNP_LIMA_ARM64 = if (isTRUE(case$small_arm)) "1" else "0")
     memory_budget <- if (isTRUE(case$low_memory)) 768 else 32768
-    if (isTRUE(case$manual)) Sys.setenv(NEWPAT_MAX_WORKERS = case$workers) else Sys.unsetenv("NEWPAT_MAX_WORKERS")
+    if (isTRUE(case$manual)) Sys.setenv(NEWPAT_DNP_R_WORKERS = case$workers) else Sys.unsetenv("NEWPAT_DNP_R_WORKERS")
     controlled_workers <- case$workers
     expected_workers <- if (isTRUE(case$serial)) 1L else min(case$workers, case$samples * case$blocks)
-    if (isTRUE(case$small_arm) && !isTRUE(case$manual)) expected_workers <- 2L
     loci <- if (isTRUE(case$compatibility)) 4L else case$blocks
     path <- file.path(case_dir, "samples.pileup")
     writeLines(make_lines(case$samples, loci), path)
@@ -237,7 +234,6 @@ main <- function() {
                   function(...) stop("scientific failure in sample two"))
   expect_error(environment$newpat_dnp_process_samples(index, plan, labels, refs, failing,
                 workers = 2L, columns = selections[1:2]), "scientific failure in sample two")
-  Sys.setenv(NEWPAT_DNP_OPTIMIZED_IO = "1")
   expect_error(environment$newpat_dnp_process_samples(index, plan, labels, refs, failing,
                 workers = 1L, columns = selections[1:2]), "scientific failure in sample two")
   check(own_connections(index$path) == 0L)

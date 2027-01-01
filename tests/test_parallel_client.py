@@ -25,7 +25,7 @@ class ParallelPolicyTests(unittest.TestCase):
                 self.assertEqual((options.dnp_block_mib, options.dnp_block_loci), (32, 64))
 
     def test_workers_and_block_sizes_require_bounded_positive_integers(self):
-        for field, maximum in (("max_workers", 1024), ("dnp_block_mib", 4096),
+        for field, maximum in (("max_workers", 2**31 - 1), ("dnp_block_mib", 4096),
                                ("dnp_block_loci", 1_000_000)):
             for value in (True, False, 1.0, "2", 0, -1, maximum + 1):
                 with self.subTest(field=field, value=value), self.assertRaises(ValidationError):

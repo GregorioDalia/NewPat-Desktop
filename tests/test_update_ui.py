@@ -1,12 +1,15 @@
 """No network or installer side effects without the user's explicit choices."""
 
+from contextlib import nullcontext
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from newpat.cli import DEFAULT_ERR_CONST
+from newpat.desktop.admission import DesktopAdmission
 from newpat.errors import ValidationError
 from newpat.paths import ProjectLayout
 from newpat.preferences import Preferences, PreferencesStore
@@ -20,6 +23,8 @@ class UpdateUITests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+        self.enterContext(patch.object(Path, "home", return_value=self.root))
+        self.enterContext(patch.dict(os.environ, NEWPAT_BACKEND="native"))
         app = self.root / "app"
         app.mkdir()
         self.layout = ProjectLayout(app, self.root, self.root / "data", self.root / "runs", app / "compose.yaml")
@@ -58,6 +63,49 @@ class UpdateUITests(unittest.TestCase):
         self.handoff.assert_not_called()
         self.assertIn("versione installata non e' stata modificata", "\n".join(self.messages))
 
+    def test_residual_reservation_is_rechecked_before_download_and_after_confirmation(self):
+        ticket = DesktopAdmission({"backend": "native"}, "old").path
+        ticket.parent.mkdir(parents=True)
+        ticket.write_bytes(b'{"state":"running"}')
+        with patch("newpat.desktop.admission._project_idle", return_value=False) as idle:
+            self.assertFalse(self.invoke(["1"]))
+            self.client.download.assert_not_called()
+            idle.assert_not_called()  # An unidentified daemon cannot prove absence.
+            ticket.write_bytes(b'{"state":"running","docker_daemon_id":"alpha"}')
+            self.assertFalse(self.invoke(["1"]))
+            self.client.download.assert_not_called()
+            idle.assert_called_once_with(ANY, "old", daemon_id="alpha")
+            ticket.unlink()
+
+            def answers():
+                yield "1"
+                ticket.write_bytes(b'{"state":"running","docker_daemon_id":"alpha"}')
+                yield "1"
+
+            ui = Terminal(read=Mock(side_effect=answers()), write=self.messages.append)
+            self.assertFalse(run_updates(ui, self.layout, Preferences(), client=self.client,
+                                         download_directory=self.root / "updates", handoff=self.handoff,
+                                         platform="windows-bootstrap-x86_64", current_version="0.9.99"))
+            self.client.download.assert_called_once()
+            self.assertEqual(idle.call_count, 2)
+        self.handoff.assert_not_called()
+        self.assertTrue(ticket.exists())
+
+    def test_external_feed_change_during_download_cancels_the_cli_handoff(self):
+        store = PreferencesStore(self.root / "preferences.json")
+        store.save(Preferences(update_channel="testing"))
+
+        def download(*args, **kwargs):
+            store.save(Preferences(update_channel="stable"))
+            return self.client.download.return_value
+
+        self.client.download.side_effect = download
+        self.assertFalse(self.invoke(["1", "1"], preferences_store=store))
+        self.assertEqual(self.client.check.call_args.args[1], "testing")
+        self.client.download.assert_called_once()
+        self.handoff.assert_not_called()
+        self.assertIn("canale di aggiornamento è cambiato", "\n".join(self.messages))
+
     def test_mac_download_explains_manual_close_and_installer_without_unsupported_handoff(self):
         self.offer.asset.platform = "darwin-arm64"
         self.offer.asset.name = "NewPat-0.8.2-macos-arm64.pkg"
@@ -75,6 +123,18 @@ class UpdateUITests(unittest.TestCase):
         self.assertTrue(self.invoke(["1", "1"]))
         self.handoff.assert_called_once_with(self.offer, self.client.download.return_value, self.layout.project_dir)
         self.assertIn("Chiusura della sessione", "\n".join(self.messages))
+
+    def test_failed_unlock_after_acknowledgement_cannot_reopen_install_menu(self):
+        for issue in (OSError("unlock failed"), KeyboardInterrupt()):
+            with self.subTest(issue=type(issue).__name__):
+                self.messages.clear()
+                self.handoff.reset_mock()
+                lease = Mock(__enter__=Mock(), __exit__=Mock(side_effect=issue))
+                with patch("newpat.update_ui.update_session", side_effect=[nullcontext(), lease]):
+                    self.assertTrue(self.invoke(["1", "1"]))
+                self.handoff.assert_called_once()
+                self.assertNotIn("annullata", "\n".join(self.messages))
+                self.assertNotIn("resta aperta", "\n".join(self.messages))
 
     def test_interrupted_final_message_still_closes_after_confirmed_handoff(self):
         def write(message):

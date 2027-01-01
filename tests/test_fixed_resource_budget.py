@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from newpat.errors import ValidationError
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.transport import DockerTransport
@@ -37,9 +38,28 @@ class FixedResourceBudgetTests(unittest.TestCase):
     def test_free_memory_and_current_usage_never_change_the_plan(self):
         state = snapshot()
         expected = fixed_execution_budget(state)
-        state["host"].update(memory_available_mib=1, memory_used_mib=16383)
+        state["host"].update(available_memory_mib=1, memory_available_mib=1, memory_used_mib=16383)
         state["runtime"]["effective"].update(memory_available_mib=1, memory_used_mib=8191)
         self.assertEqual(fixed_execution_budget(state), expected)
+
+    def test_host_constraints_bound_separate_measured_runtimes(self):
+        for backend in ("native", "wsl", "lima"):
+            with self.subTest(backend=backend):
+                state = snapshot(memory=8192, cpus=4)
+                state["backend"] = backend
+                state["host"].update(effective_cpus=1.5, effective_memory_mib=5120, available_memory_mib=100)
+                budget = fixed_execution_budget(state)
+                self.assertEqual((budget["cpu_limit"], budget["worker_ceiling"]), (1.5, 1))
+                self.assertEqual(budget["memory_capacity_mib"], 5120)
+                state["runtime"]["effective"] = {"memory_mib": 1024, "cpus": 0.75}
+                budget = fixed_execution_budget(state)
+                self.assertEqual((budget["cpu_limit"], budget["worker_ceiling"]), (0.75, 1))
+                self.assertEqual(budget["memory_capacity_mib"], 1024)
+                state["runtime"]["effective"] = {}
+                budget = fixed_execution_budget(state)
+                self.assertIsNone(budget["cpu_limit"])
+                self.assertIsNone(budget["memory_capacity_mib"])
+                self.assertEqual(budget["worker_ceiling"], 1)
 
     def test_allocations_scale_with_configured_memory_not_absolute_floor(self):
         small = fixed_execution_budget(snapshot(memory=4096))
@@ -69,13 +89,21 @@ class FixedResourceBudgetTests(unittest.TestCase):
         self.assertEqual(plans[0], plans[1])
         self.assertEqual(plans[0], plans[2])
 
+    def test_phase_caps_validate_independently(self):
+        for name in ("dnp_pileup_workers", "dnp_r_workers"):
+            self.assertEqual(getattr(ExecutionOptions(**{name: 2**31 - 1}), name), 2**31 - 1)
+            for value in (0, 2**31, True, 2.5):
+                with self.subTest(name=name, value=value), self.assertRaises(ValidationError):
+                    ExecutionOptions(**{name: value})
+
     def test_runner_transmits_the_frozen_policy_instead_of_requerying_resources(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             run = root / "runs" / "one"
             (run / "work").mkdir(parents=True)
             layout = ProjectLayout(root, root, root / "data", root / "runs", root / "compose.yaml")
-            runner = DockerComposeRunner(layout, transport=DockerTransport())
+            runner = DockerComposeRunner(layout, transport=DockerTransport(),
+                                         options=ExecutionOptions(dnp_pileup_workers=1, dnp_r_workers=2))
             frozen = fixed_execution_budget(snapshot())
             runner._record = Mock(run_dir=run, data={"resource_snapshot": snapshot(), "resource_budget": copy.deepcopy(frozen)})
             runner._record.data["resource_snapshot"]["runtime"]["effective"]["memory_mib"] = 1
@@ -84,6 +112,9 @@ class FixedResourceBudgetTests(unittest.TestCase):
             inspect.assert_not_called()
             env = json.loads((run / "work/engine-compose.json").read_text())["services"]["scientific"]["environment"]
             self.assertEqual(json.loads(env["NEWPAT_FIXED_RESOURCE_BUDGET"]), frozen)
+            self.assertEqual(env["NEWPAT_DNP_PILEUP_WORKERS"], "1")
+            self.assertEqual(env["NEWPAT_DNP_R_WORKERS"], "2")
+            self.assertNotIn("NEWPAT_MAX_WORKERS", env)
 
 
 if __name__ == "__main__":

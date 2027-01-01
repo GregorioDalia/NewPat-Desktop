@@ -23,7 +23,7 @@ from downstream import run_downstream
 from measurements import read_run_metrics, wave_metrics
 from synthetic import check_synthetic_calls, prepare_synthetic
 
-VERSION = "0.9.100"
+from kit_identity import manifest_path, read_identity
 
 
 def read(path):
@@ -35,14 +35,40 @@ def require(condition, message):
         raise ValueError(message)
 
 
+class TimeBudgetExpired(TimeoutError):
+    """The short suite has reached its shared, monotonic compute limit."""
+
+
+def bounded_wait(deadline, seconds):
+    if deadline is None:
+        return seconds
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeBudgetExpired("Tempo di calcolo esaurito. Conservo le misure parziali.")
+    return min(seconds, remaining)
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def manifest_path(app):
-    name = "macos-manifest.json" if sys.platform == "darwin" else "installer-manifest.json"
-    return app / ".distribution" / name
+def artifact_digest(item):
+    # The installed check_plan validates bytes only for entries containing both fields.
+    # Never export a bare, unverified value as an output signature.
+    path, checksum = item.get("path"), item.get("sha256")
+    require(isinstance(path, str) and path and isinstance(checksum, str)
+            and re.fullmatch(r"[a-f0-9]{64}", checksum), "Impronta di un artefatto non verificabile.")
+    return checksum
+
+
+class MemoryLimitExceeded(ValueError):
+    """The runtime confirmed an out-of-memory termination."""
+
+
+def require_no_oom(metrics):
+    if metrics.get("oom_kill_confirmed") or metrics.get("oom_kill_delta") or metrics.get("engine_oom_kill_delta"):
+        raise MemoryLimitExceeded("Il motore ha rilevato una terminazione per memoria.")
 
 
 @dataclass
@@ -53,37 +79,51 @@ class Installation:
     commit: str
     image: str
     docker: list
+    version: str
+
+
+def verify_installation(install):
+    manifest = read(manifest_path(install.app))
+    require(manifest.get("version") == install.version and manifest.get("source_commit") == install.commit,
+            "Installazione cambiata durante il collaudo.")
+
+
+def windows_runtime(app, manifest):
+    """Check the WSL binding against the installer without starting the engine."""
+    commit = manifest["source_commit"]
+    from newpat.experiments.transport import WslDockerTransport
+    state = read(app / ".runtime/installer/state.json")
+    binding = read(app / ".runtime/backend.json")
+    require(state.get("phase") == "ready" and state.get("source_commit") == binding.get("source_commit") == commit
+            and binding.get("backend") == "wsl" and binding.get("wsl_distro") == state.get("wsl_distro"),
+            "Completa la preparazione WSL della candidata.")
+    image = binding["runtime_image"]
+    require(image == state.get("resolved_runtime_image"), "Il runtime WSL non corrisponde alla preparazione.")
+    require(re.fullmatch("sha256:[0-9a-f]{64}", image), "Identità immagine non valida.")
+    return WslDockerTransport(binding["wsl_distro"]), image
+
+
+def windows_installation(app, session, manifest):
+    """Prepare a Windows installation whose source identity the caller already checked."""
+    transport, image = windows_runtime(app, manifest)
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    cli = [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", app / "scripts/windows/run.ps1"]
+    with (session / "preparazione.log").open("xb") as log:
+        subprocess.run(transport.ensure_command(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                       timeout=300, check=True)
+    docker = transport.command(["docker"], {})
+    return Installation(app, cli, "wsl", manifest["source_commit"], image, docker, manifest["version"])
 
 
 def installation(app, session):
     from installed_suite import verify_run  # verify required acceptance helpers before expensive runs
     from installed_workflows import check_plan
 
-    manifest = read(manifest_path(app))
-    commit = manifest.get("source_commit", "")
-    require(manifest.get("version") == VERSION and re.fullmatch("[0-9a-f]{40}", commit),
-            "Il manifest deve identificare l’installazione NewPat " + VERSION)
-    stamp = Path(__file__).resolve().parents[1] / "source-commit.txt"
-    if stamp.is_file():
-        require(stamp.read_text(encoding="ascii").strip() == commit, "Il kit e la build installata hanno commit diversi.")
+    manifest = read_identity(Path(__file__).resolve().parents[1], app)
+    commit = manifest["source_commit"]
     if sys.platform == "win32":
-        from newpat.experiments.transport import WslDockerTransport
-        state = read(app / ".runtime/installer/state.json")
-        binding = read(app / ".runtime/backend.json")
-        require(state.get("phase") == "ready" and state.get("source_commit") == binding.get("source_commit") == commit
-                and binding.get("backend") == "wsl" and binding.get("wsl_distro") == state.get("wsl_distro"),
-                "Completa la preparazione WSL della candidata.")
-        image = binding["runtime_image"]
-        require(image == state.get("resolved_runtime_image"), "Il runtime WSL non corrisponde alla preparazione.")
-        powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        cli = [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", app / "scripts/windows/run.ps1"]
-        transport = WslDockerTransport(binding["wsl_distro"])
-        with (session / "preparazione.log").open("xb") as log:
-            subprocess.run(transport.ensure_command(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                           timeout=300, check=True)
-        docker = transport.command(["docker"], {})
-        backend = "wsl"
-    elif sys.platform == "darwin" and platform.machine() == manifest.get("architecture") == "arm64":
+        return windows_installation(app, session, manifest), verify_run, check_plan
+    if sys.platform == "darwin" and platform.machine() == manifest.get("architecture") == "arm64":
         from newpat.macos_runtime import LimaRuntime
         cli = [app.parent / "NewPat.command"]
         workspace = Path.home() / "Library/Application Support/NewPat-Desktop"
@@ -98,7 +138,7 @@ def installation(app, session):
     else:
         raise ValueError("Questa suite richiede Windows 11 x64 o macOS Apple Silicon.")
     require(re.fullmatch("sha256:[0-9a-f]{64}", image), "Identità immagine non valida.")
-    return Installation(app, cli, backend, commit, image, docker), verify_run, check_plan
+    return Installation(app, cli, backend, commit, image, docker, manifest["version"]), verify_run, check_plan
 
 
 def bam_indexes(bam):
@@ -125,11 +165,23 @@ def input_files(samples, reference, dnp, snp):
     return result
 
 
-def snapshot(paths):
+def snapshot(paths, *, deadline=None):
     out = {}
     for label, path in paths.items():
         require(path.is_file() and path.stat().st_size > 0, "File mancante o vuoto: " + str(path))
-        out[label] = {"bytes": path.stat().st_size, "sha256": digest(path)}
+        if deadline is None:
+            checksum = digest(path)
+        else:
+            hasher = hashlib.sha256()
+            with path.open("rb") as stream:
+                while True:
+                    bounded_wait(deadline, 0)
+                    block = stream.read(4 * 1024 * 1024)
+                    if not block:
+                        break
+                    hasher.update(block)
+            checksum = hasher.hexdigest()
+        out[label] = {"bytes": path.stat().st_size, "sha256": checksum}
     return out
 
 
@@ -151,7 +203,7 @@ def command(install, session, name, mode, samples, reference, dnp, snp, case):
 
 def check_client_identity(record, install):
     source = record["source"]
-    require(record["runtime"]["backend"] == install.backend and source["newpat_version"] == VERSION,
+    require(record["runtime"]["backend"] == install.backend and source["newpat_version"] == install.version,
             "Backend o versione inattesi.")
     release = source.get("release")
     if install.backend == "lima" and release is None:
@@ -206,9 +258,9 @@ def scientific_signatures(run, samples, case, install, mode, helpers, *, referen
             # check_plan verified the retained bytes. Artificial reads also give a known numerical oracle.
             if case == "synthetic":
                 check_synthetic_calls(item["sample"], kind, root / item["path"])
-            tables[key] = item["sha256"]
+            tables[key] = artifact_digest(item)
         if kind == "contamination":
-            tables["contamination-summary"] = artifacts["summary"]["sha256"]
+            tables["contamination-summary"] = artifact_digest(artifacts["summary"])
     kinds = ("dnp", "contamination") if case == "id16" else ("dnp", "snp")
     expected = {kind + "/" + alias for kind in kinds for alias in samples}
     if case == "id16":
@@ -245,7 +297,7 @@ def cancel_wave(install, session, handles):
             proc.wait()
 
 
-def execute_wave(install, session, jobs):
+def execute_wave(install, session, jobs, *, deadline=None):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NEWPAT_", "NIPAT_", "PYTHON"))}
     handles, starts, done = {}, {}, {}
     groups = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
@@ -253,6 +305,7 @@ def execute_wave(install, session, jobs):
     heartbeat = start + 30
     try:
         for name, cmd in jobs:
+            bounded_wait(deadline, 0)
             with (session / (name + ".log")).open("xb") as log:
                 starts[name] = time.perf_counter()
                 handles[name] = subprocess.Popen(cmd, cwd=session, env=env, stdin=subprocess.DEVNULL,
@@ -266,7 +319,7 @@ def execute_wave(install, session, jobs):
                 print(f"  {now-start:.0f} s · attivi: {', '.join(k for k in handles if k not in done)}", flush=True)
                 heartbeat = now + 30
             if len(done) != len(handles):
-                time.sleep(0.2)
+                time.sleep(bounded_wait(deadline, 0.2))
     except BaseException:
         cancel_wave(install, session, handles)
         raise
@@ -295,19 +348,19 @@ def summary(session, report):
     for run in report["runs"]:
         by_mode.setdefault((run["case"], run["mode"]), []).append(run)
     columns = (
-        "case", "mode", "runs", "scientific_outputs_verified", "telemetry_status", "single_run_wall_seconds",
+        "case", "mode", "runs", "scientific_outputs_verified", "telemetry_status", "phase_timing_status", "single_run_wall_seconds",
         "batch_wall_seconds", "speedup_vs_serial", "throughput_vs_isolated_auto",
         "peak_overlapping_engines", "engine_overlap_seconds", "peak_cpu_active_interval_experiments",
         "cpu_active_interval_overlap_seconds", "dnp_pileup_seconds", "dnp_index_seconds", "dnp_r_seconds",
         "peak_dnp_samtools", "peak_dnp_r", "peak_snp_sample_steps", "mean_cpu_cores", "peak_kernel_memory_mib",
-        "peak_sampled_memory_mib",
+        "peak_sampled_memory_mib", "dnp_alignment_index_seconds", "snp_max_alignment_index_seconds",
     )
     rows = []
     for wave in report["waves"]:
         case, mode = wave["case"], wave["mode"]
         runs = by_mode[case, mode]
         row = dict(case=case, mode=mode, runs=len(runs), scientific_outputs_verified=wave["verified"],
-                   telemetry_status=wave["telemetry_status"])
+                   telemetry_status=wave["telemetry_status"], phase_timing_status=wave["phase_timing_status"])
         for key in ("peak_overlapping_engines", "engine_overlap_seconds",
                     "peak_cpu_active_interval_experiments", "cpu_active_interval_overlap_seconds"):
             row[key] = wave.get(key)
@@ -324,7 +377,10 @@ def summary(session, report):
             elapsed = run["wall_seconds"]
             metrics = run["metrics"]
             dnp = next((step for step in metrics["steps"] if step["kind"] == "dnp-call"), {})
+            snp_indexes = [s.get("alignment_index_seconds") for s in metrics["steps"] if s["kind"] == "snp-call"]
             row.update(single_run_wall_seconds=elapsed, dnp_pileup_seconds=dnp.get("pileup_seconds"),
+                       dnp_alignment_index_seconds=dnp.get("alignment_index_seconds"),
+                       snp_max_alignment_index_seconds=max(snp_indexes) if snp_indexes and None not in snp_indexes else None,
                        dnp_index_seconds=dnp.get("index_seconds"), dnp_r_seconds=dnp.get("r_seconds"),
                        peak_dnp_samtools=dnp.get("observed_samtools"), peak_dnp_r=dnp.get("observed_r"),
                        peak_snp_sample_steps=metrics.get("peak_overlapping_snp_steps"),
@@ -362,7 +418,7 @@ def run(args, session, report):
     start = time.perf_counter()
     install, verify_run, check_plan = installation(app, session)
     durations["runtime"] = round(time.perf_counter() - start, 3)
-    report.update(commit=install.commit, runtime_image=install.image, backend=install.backend)
+    report.update(version=install.version, commit=install.commit, runtime_image=install.image, backend=install.backend)
     data = session / "data"
     data.mkdir()
     print("Preparazione del riferimento, dei pannelli e dei due BAM artificiali…", flush=True)
@@ -418,10 +474,12 @@ def run(args, session, report):
                 report["runs"].append(row)
                 try:
                     require(code == 0, f"{name}: il client è terminato con codice {code}.")
+                    require(not measured["restored_snp_probe"] and
+                            not any("restored" in step["alignment_index_actions"] for step in measured["steps"]),
+                            "Il collaudo ha usato un indice di un altro esperimento.")
                     row["signatures"] = scientific_signatures(folder, selected, case, install, mode, (verify_run, check_plan),
                                                               reference=ref, dnp_panel=dnp_panel, snp_panel=snp_panel)
-                    require(not measured.get("oom_kill_confirmed") and not measured.get("oom_kill_delta")
-                            and not measured.get("engine_oom_kill_delta"), "Il motore ha rilevato una terminazione per memoria.")
+                    require_no_oom(measured)
                     row["execution"] = "PASS"
                 except (ValueError, AssertionError, OSError, KeyError) as exc:
                     errors.append(f"{name}: {exc}")
@@ -434,6 +492,8 @@ def run(args, session, report):
                         (m.get("memory_kernel_peak_mib") is None and m.get("memory_sampled_mib") is None) for m in metrics)):
                 health = "partial"
             wave["telemetry_status"] = health
+            timings = {m["phase_timing_status"] for m in metrics}
+            wave["phase_timing_status"] = next(iter(timings)) if len(timings) == 1 else "partial"
             wave["verified"] = all(row["parity"] == "MATCH" for row in wave_rows) and not errors
             report["waves"].append(wave)
             save(session, report)
@@ -447,9 +507,10 @@ def run(args, session, report):
         report["inputs_unchanged"] = snapshot(files) == before
         durations["input_hashes_after"] = round(time.perf_counter() - start, 3)
     require(report["inputs_unchanged"], "Gli input sono cambiati durante il collaudo.")
-    require(read(manifest_path(app))["source_commit"] == install.commit, "Installazione cambiata durante il collaudo.")
+    verify_installation(install)
     require(all(row["parity"] == "MATCH" for row in report["runs"]), "Riferimento seriale incompleto.")
-    return "PASS" if all(w["telemetry_status"] == "complete" for w in report["waves"]) else "TELEMETRIA_INCOMPLETA"
+    complete = all(w["telemetry_status"] == w["phase_timing_status"] == "complete" for w in report["waves"])
+    return "PASS" if complete else "TELEMETRIA_INCOMPLETA"
 
 
 def main(argv=None):
@@ -461,7 +522,7 @@ def main(argv=None):
     session = args.output.expanduser().resolve() / (
         "NewPat-ID16-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
     session.mkdir(parents=True)
-    report = dict(schema_version=2, version=VERSION, platform=sys.platform, os_release=platform.release(),
+    report = dict(schema_version=2, version=None, platform=sys.platform, os_release=platform.release(),
                   macos=platform.mac_ver()[0] or None, architecture=platform.machine(), profile="compact-id16",
                   started_utc=datetime.now(timezone.utc).isoformat(),
                   status="IN_CORSO", runs=[], waves=[])

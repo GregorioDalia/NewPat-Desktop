@@ -2,7 +2,7 @@
 
 This is an offline check of the Markdown constructs used by this repository,
 not a CommonMark renderer or an external-URL availability checker. Imported
-vendor documents are not scanned; links into vendor files are still checked.
+vendor documents are excluded except for the NewPat-maintained SNPcall guide.
 """
 
 import argparse
@@ -13,7 +13,7 @@ import unicodedata
 from urllib.parse import unquote, urlsplit
 
 
-DOC_DIRECTORIES = ("docs", ".github", "engine", "scientific", "assets", "tests/fixtures", "tests/r_optimization")
+DOC_DIRECTORIES = ("docs", ".github", "engine", "scientific", "assets", "tests/fixtures", "tests/r_optimization", "examples/synthetic-trio")
 INLINE_LINK = re.compile(r"!?\[[^\]\n]*\]\(")
 REFERENCE = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(.*)$", re.MULTILINE)
 REFERENCE_LINK = re.compile(r"!?\[([^\]\n]+)\]\[([^\]\n]*)\]")
@@ -25,7 +25,9 @@ def documentation_files(root):
     files = set(root.glob("*.md"))
     for directory in DOC_DIRECTORIES:
         files.update((root / directory).rglob("*.md"))
-    return sorted(path for path in files if "scientific/vendor/" not in path.relative_to(root).as_posix())
+    snp_guide = root / "scientific/vendor/NEWPAT/SNPcall/README.md"
+    return sorted(path for path in files
+                  if path == snp_guide or "scientific/vendor/" not in path.relative_to(root).as_posix())
 
 
 def without_fenced_code(text):

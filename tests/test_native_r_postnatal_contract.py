@@ -45,7 +45,7 @@ class PostnatalTrioContract(unittest.TestCase):
                 self.assertEqual(len(sites), len(trios))
                 self.assertEqual(set(observed), {coordinate(marker, i)[1] for i, _ in trios})
                 # Deliberately non-unit frequency sum checks the general het/het formula.
-                epsilon = .001 if marker == "SNP" else .0000892303778101497
+                epsilon = .001 if marker == "SNP" else .00008923
                 factors = []
                 for locus, (mother, father, child) in trios:
                     with self.subTest(mother=mother, father=father, child=child):

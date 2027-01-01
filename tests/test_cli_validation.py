@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import os
 import subprocess
 import sys
@@ -34,7 +35,7 @@ class WizardTests(unittest.TestCase):
         self.panel = self.file('DNP.txt', 'chr1\t2\t3\tAC\tGT\n')
         self.snp_panel = self.file('SNP.txt', 'pos\tref\talt\nchr1:2\tC\tG\n')
         self.pileup = self.file('pileup.txt', 'chr1\t2\tC\t1\t.\tI\tread1\n')
-        self.table = self.file('counts.tsv', 'chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\nchr1\t1\t2\t5\t0\t0\n')
+        self.table = self.file('counts.tsv', 'chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\nchr1\t1\t2\tAC\tGT\t5\t0\t0\n')
         self.samples = self.root / 'samples'
         self.samples.mkdir()
         self.popfreq = self.file('pop.tsv', 'chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\nchr1\t1\t2\t0.5\t0.5\n')
@@ -91,7 +92,7 @@ class WizardTests(unittest.TestCase):
         result, messages = self.invoke(['2', '1', self.root / 'missing.bam', self.bam,
                                         self.reference, self.snp_panel, '', '1', '0', '0'])
         self.assertEqual(result, 0)
-        self.assertIn('BAM non trovato', messages)
+        self.assertIn('BAM o CRAM non trovato', messages)
         self.assertEqual(self.workflows.snp_call.call_count, 1)
 
     def test_malformed_tsv_can_be_replaced_without_traceback(self):
@@ -582,10 +583,12 @@ runpy.run_path(str(script), run_name="__main__")
                 run.side_effect = [None, subprocess.CalledProcessError(1, 'CPI')]
                 with redirect_stdout(io.StringIO()):
                     with self.assertRaisesRegex(RuntimeExecutionError, 'CPI'):
-                        run_self_tests(layout)
+                        run_self_tests(layout, execution={"cpus": 1.5, "memory_mb": 1024})
                 self.assertEqual(run.call_count, 2)
                 for invocation in run.call_args_list:
                     self.assertEqual(invocation.args[0][:4], [sys.executable, '-X', 'utf8', '-u'])
+                    self.assertEqual(json.loads(invocation.kwargs['env']['NEWPAT_SELF_TEST_OPTIONS']),
+                                     {"cpus": 1.5, "memory_mb": 1024})
                 self.assertEqual(Path(run.call_args_list[0].args[0][4]).name,
                                  'verify_snp_example.py')
                 self.assertEqual(run.call_args_list[0].kwargs['env']['NEWPAT_PROJECT_DIR'],

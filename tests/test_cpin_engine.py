@@ -40,6 +40,32 @@ def test_staging_preserves_counts_and_full_marker_panel(tmp_path, marker):
     assert {path: path.read_bytes() for path in originals} == originals
 
 
+@pytest.mark.parametrize("marker", ["SNP", "DNP"])
+def test_frequency_alias_aligned_to_counts_without_changing_originals(tmp_path, marker):
+    request = make_request(tmp_path, marker)
+    source = Path(request["popfreq"])
+    expected = source.read_text()
+    text = expected.replace("\n1\t", "\nchr1\t")
+    assert text != expected
+    source.write_text(text)
+    argv = prepare_cpin(request)
+    staged = Path(argv[argv.index("--popfreq") + 1])
+    assert staged.read_text() == expected
+    assert source.read_text() == text
+
+
+@pytest.mark.parametrize("marker", ["SNP", "DNP"])
+@pytest.mark.parametrize("table", ["MotherM1.txt", "population.txt"])
+def test_duplicate_locus_under_two_names_fails_before_staging(tmp_path, marker, table):
+    request = make_request(tmp_path, marker)
+    path = tmp_path / "inputs" / table
+    content = path.read_text()
+    path.write_text(content + "chr" + content.splitlines()[1] + "\n")
+    with pytest.raises(ValidationError, match="coordinate duplicate"):
+        prepare_cpin(request)
+    assert not (tmp_path / "run").exists()
+
+
 def test_shared_parents_are_selected_once():
     canonical, names = normalize_trios("M1:F1:C1, M1:F1:C2", "Mother", "Father", "Child")
     assert canonical == "M1:F1:C1,M1:F1:C2"
@@ -103,8 +129,9 @@ def test_hardlinked_source_must_not_impersonate_another_role(tmp_path):
     alias = tmp_path / "mother-hardlink.txt"
     alias.hardlink_to(request["samples"][0]["path"])
     request["samples"][1]["path"] = str(alias)
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError) as failure:
         prepare_cpin(request)
+    assert all(sample["name"] in str(failure.value) for sample in request["samples"][:2])
     assert not (tmp_path / "run").exists()
 
 

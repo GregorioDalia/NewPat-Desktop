@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlsplit
 from zipfile import ZipFile
 
 from check_docs import local_links
+from release_layout import is_modern_release
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
@@ -27,8 +28,9 @@ GUIDES = ("README.md", "OVERVIEW.md", "docs/README.md", "docs/QUICKSTART_IT.md",
           "docs/WINDOWS_INSTALLER.md", "docs/WINDOWS_INSTALLATION_TEST.md", "docs/PERFORMANCE.md",
           "docs/RESOURCES.md", "docs/CODE_GUIDE.md", "docs/ARCHITECTURE.md", "docs/ROADMAP.md", "docs/CI_CD.md",
           "docs/VALIDATION.md", "docs/WORKFLOW_CONTRACT.md", "docs/INSTALLER_ACCEPTANCE.md",
-          ".github/RELEASE.md", "scientific/README.md", "engine/README.md", f"docs/RELEASE_{__version__}.md")
-LAUNCH = re.compile(r"^(?:newpat|\.\\newpat\.cmd|python -m (?:newpat|newpat)|& \$newpat)(?:\s+|$)")
+          ".github/RELEASE.md", "scientific/README.md", "scientific/vendor/NEWPAT/SNPcall/README.md",
+          "engine/README.md", f"docs/RELEASE_{__version__}.md")
+LAUNCH = re.compile(r'^(?:newpat|\.\\newpat\.cmd|python -m newpat|& \$newpat|"\$newpat_cli")(?:\s+|$)')
 
 
 def commands(text):
@@ -51,6 +53,9 @@ def commands(text):
         if not start:
             continue
         argument_text = line[start.end():]
+        # NewPat.command handles VM management before starting the Python CLI.
+        if start[0].strip() == '"$newpat_cli"' and argument_text.startswith("--runtime "):
+            continue
         continuation = "`" if language == "powershell" else "\\"
         j = i
         while argument_text.endswith(continuation):
@@ -82,11 +87,12 @@ def check_members(package, sources):
                 raise ValueError(f"{member} in {package.name} differs from {source}")
 
 
-def offline_targets(root, included, guides):
-    """Resolve links against the files the installers actually ship."""
+def offline_targets(root, included):
+    """Resolve links in every shipped Markdown file against the installer inventory."""
     targets = set()
-    for name in guides:
-        source = included[name]
+    for name, source in included.items():
+        if source.suffix.lower() != ".md":
+            continue
         for line, href in local_links(source.read_text(encoding="utf-8")):
             url = urlsplit(href)
             if url.scheme or url.netloc or not url.path:
@@ -94,9 +100,14 @@ def offline_targets(root, included, guides):
             path = unquote(url.path)
             target = root / path[1:] if path.startswith("/") else source.parent / path
             target = target.resolve().relative_to(root).as_posix()
-            if target not in included:
+            if target in included:
+                targets.add(target)
+                continue
+            # A link to an examples or licenses directory needs actual shipped contents.
+            children = {entry for entry in included if entry.startswith(target + "/")}
+            if not children:
                 raise ValueError(f"{name}:{line}: linked file missing from distribution: {target}")
-            targets.add(target)
+            targets.update(children)
     return targets
 
 
@@ -105,14 +116,17 @@ def check_package(root, work):
     # release workflow separately checks the full packages and runtime assets.
     root = root.resolve()
     included = {p.relative_to(root).as_posix(): p for p in source_files(root)}
-    needed = {*GUIDES, "LICENSE", "THIRD_PARTY_NOTICES.md",
-              "installer/windows/zip-readme.txt", "installer/windows/testing-readme.txt",
+    version = __version__
+    legacy_testing = not is_modern_release(version)
+    needed = {*GUIDES, "LICENSE", "THIRD_PARTY_NOTICES.md", "installer/windows/zip-readme.txt",
               "examples/newpat-synthetic-trio.zip", "examples/newpat-synthetic-trio.zip.sha256"}
+    testing_readme = "installer/windows/testing-readme.txt"
+    if legacy_testing or testing_readme in included:
+        needed.add(testing_readme)
     missing = needed - included.keys()
     if missing:
         raise ValueError(f"Missing required distribution files: {sorted(missing)}")
-    needed.update(offline_targets(root, included, GUIDES))
-    version = __version__
+    needed.update(offline_targets(root, included))
     files = {name: path for name, path in included.items()
              if path.suffix.lower() == ".md" or name in needed or name in zip_package.root_files(version).values()}
     stage = work / "stage"
@@ -137,10 +151,12 @@ def check_package(root, work):
     members = {"app/" + name: path for name, path in files.items()}
     members["README.txt"] = root / "installer/windows/zip-readme.txt"
     check_members(output / complete["file"], members)
-    for name in ("NewPat-Setup.exe", f"NewPat-{version}-Windows-payload.zip"):
-        (output / name).write_bytes(b"package identity fixture")
-    testing = testing_package.build(root / "installer/windows", output, manifest)
-    check_members(output / testing["file"], {"README.txt": root / "installer/windows/testing-readme.txt"})
+    # Candidates from 1.0.0 use the complete ZIP above. The separate helper accepts only 0.9.x.
+    if legacy_testing:
+        for name in ("NewPat-Setup.exe", f"NewPat-{version}-Windows-payload.zip"):
+            (output / name).write_bytes(b"package identity fixture")
+        testing = testing_package.build(root / "installer/windows", output, manifest)
+        check_members(output / testing["file"], {"README.txt": root / testing_readme})
     return len(files)
 
 

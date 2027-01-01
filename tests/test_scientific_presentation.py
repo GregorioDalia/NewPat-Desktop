@@ -53,6 +53,44 @@ class PresentationTests(unittest.TestCase):
             self.assertEqual(rows[1], ['Madre: "A" | Padre: B', "0/1", "001", "6.020000e-1", "sample_0001"])
             self.assertEqual(source.read_text(encoding="utf-8"), content)
 
+    def test_individual_table_reserves_sample_and_preserves_input_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, target = Path(tmp) / "native.txt", Path(tmp) / "readable.txt"
+            headers = ["sample", "Sample", "Input_Sample", "Input_sample_2", "Pair", "Trio",
+                       "individuo", "GT_table_0001", "SourceID"]
+            values = ["table_0002", "old.bam", "A", "B", "table_0001", "table_0002",
+                      "table_0001", "0/1", "0002"]
+            content = "\t".join(headers) + "\n" + "\t".join(values) + "\n"
+            source.write_text(content, encoding="utf-8")
+            replacements = {"table_0001": "table_0002.tsv", "table_0002": "table_0001.tsv",
+                            "GT_table_0001": "GT_table_0002.tsv"}
+            _copy_table(source, target, replacements, sample="table_0002.tsv")
+            with target.open(encoding="utf-8", newline="") as stream:
+                header, row = csv.reader(stream, delimiter="\t")
+            self.assertEqual(header, ["Sample", "Input_sample_3", "Input_Sample_4", *headers[2:]])
+            self.assertEqual(row, ["table_0002.tsv", *values])
+            self.assertEqual(source.read_text(encoding="utf-8"), content)
+
+    def test_contamination_summary_does_not_treat_sample_ids_as_genotype_headers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            work, output = root / "work", root / "output"
+            work.mkdir()
+            output.mkdir()
+            labels = {"A": "first.tsv", "GT_A": "second.tsv"}
+            request = {"workflow": "contamination", "work_dir": str(work), "out_dir": str(output),
+                       "samples": [{"name": key + ".txt"} for key in labels],
+                       "presentation": {"samples": labels, "pairs": {}}}
+            prepare_presentation(request, Path("/native.R"), [])
+            (output / "contamination_summary.txt").write_text(
+                "individuo\tmean_contamination\nA\t0.03\nGT_A\t0.04\n", encoding="utf-8")
+            for key, value in (("A", "0.03"), ("GT_A", "0.04")):
+                (output / f"contamination_{key}.txt").write_text(f"contamination\n{value}\n", encoding="utf-8")
+            finish_presentation(request, root)
+            summary = output / "presentation/Contamination_summary.txt"
+            self.assertEqual(summary.read_text(encoding="utf-8"),
+                             "individuo\tmean_contamination\nfirst.tsv\t0.03\nsecond.tsv\t0.04\n")
+
     def test_legacy_command_unchanged(self):
         request = {"workflow": "snp-call"}
         self.assertIsNone(validate_request_presentation(request))
@@ -125,7 +163,7 @@ class PresentationTests(unittest.TestCase):
             readable = _filename("Famiglia A", native)
             config = json.loads((work / "presentation-config.json").read_text(encoding="utf-8"))
             for panel in ("_panel_1", "_panel_2"):
-                for suffix in ("_HOM_child_sites.txt", "_CPI_iterations.csv"):
+                for suffix in ("_HOM_child_sites.txt", "_HET_child_sites.txt", "_CPI_iterations.csv"):
                     table = config["tables"][native + panel + suffix]
                     self.assertEqual(table["target"], readable + panel + suffix)
 
@@ -248,7 +286,8 @@ class PresentationTests(unittest.TestCase):
         plan = {"presentation": {"samples": {"a": "A.bam", "b": "B.bam"}, "pairs": {}}}
         dnp = {"workflow": "dnp-call", "inputs": {"samples": ["b", "a"]}}
         contamination = {"workflow": "contamination", "inputs": {"samples": [{"sample": "b"}, {"sample": "a"}]}}
-        self.assertEqual(step_presentation(plan, dnp, {})["samples"], {"sample_0001": "B.bam", "sample_0002": "A.bam"})
+        request = {"samples": [{"sample_id": "sample_0001"}, {"sample_id": "sample_0002"}]}
+        self.assertEqual(step_presentation(plan, dnp, request)["samples"], {"sample_0001": "B.bam", "sample_0002": "A.bam"})
         self.assertEqual(step_presentation(plan, contamination, {})["samples"], {"table_0001": "B.bam", "table_0002": "A.bam"})
         bindings = [{"native_selection": "m001:f001", "pair": "family", "mother": {"sample": "b"}, "father": {"sample": "a"}}]
         cpi = step_presentation(plan, {"workflow": "cpi"}, {}, bindings)

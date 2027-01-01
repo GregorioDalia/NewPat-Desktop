@@ -17,7 +17,7 @@ import shutil
 from statistics import mean, median
 
 
-EPSILON = {"SNP": .001, "DNP": .0000892303778101497}
+EPSILON = {"SNP": .001, "DNP": .00008923}
 SUMMARY = {"cpi": "Summary_FetalFraction_CPI.csv", "cpin": "Summary_Postnatal_CPI.txt",
            "contamination": "contamination_summary.txt"}
 COMMON_PARAMETERS = {
@@ -65,7 +65,8 @@ def table(path: Path, required: set[str]) -> list[dict]:
 
 
 def file_hash(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def tree_hashes(root: Path) -> dict[str, str]:
@@ -143,6 +144,8 @@ def fetal_sex_cases(fixture, combined_dir=None):
 
 
 PRENATAL_FIXTURE_DIGEST = "e8cec0cf076d6c44825447cf3179f2e8ec32a4cc11da9ba68914671053e39608"
+# Reproduce the upstream 20-marker examples at their original mismatch weights.
+PRENATAL_EXAMPLE_EPSILON = {"SNP": .001, "DNP": .0000892303778101497}
 PRENATAL_INPUTS = ("MotherA1.txt", "FatherA1.txt", "population_frequencies.txt", "markers.txt")
 
 
@@ -189,12 +192,14 @@ def prenatal_example_cases(fixture):
         inputs = fixture / "inputs" / marker
         cases.append({"id": "prenatal-cpi-" + marker.lower(), "category": "model", "mode": "auto",
                       "args": ["cpi", "--input-dir", inputs, "--pairs", "A1:A1", "--popfreq",
-                               inputs / "population_frequencies.txt", "--panel", inputs / "markers.txt"],
+                               inputs / "population_frequencies.txt", "--panel", inputs / "markers.txt",
+                               "--err-const", str(PRENATAL_EXAMPLE_EPSILON[marker])],
                       "validate": partial(check_prenatal_example, fixture=fixture, marker=marker)})
     return cases
 
 
-def settings_expected(workflow, minimum, percent, coverage, include_hom_het, include_zero, *, revised_prenatal=True):
+def settings_expected(workflow, minimum, percent, coverage, include_hom_het, include_zero, *,
+                      revised_prenatal=True, custom_cpi_bounds=True):
     """Explicit model defaults; observed settings never define the oracle."""
     if workflow == "contamination":
         return ({"other_fraction_max": .1, "homozygous_ref_min": .9,
@@ -204,6 +209,8 @@ def settings_expected(workflow, minimum, percent, coverage, include_hom_het, inc
             "sample_contamination": "arithmetic mean of retained sites",
             "one_site_sd": "NA", "missing_result": "NA"})
     parameters = dict(COMMON_PARAMETERS)
+    if custom_cpi_bounds:
+        parameters.update(log_cpi_exclude_at_lower=False, log_cpi_include_at_upper=False)
     constants = dict(COMMON_CONSTANTS)
     if workflow == "cpi":
         if revised_prenatal:
@@ -219,9 +226,10 @@ def settings_expected(workflow, minimum, percent, coverage, include_hom_het, inc
     return parameters, constants
 
 
-def check_settings(run, workflow, minimum, percent, coverage, include_hom_het, include_zero, *, revised_prenatal=True):
+def check_settings(run, workflow, minimum, percent, coverage, include_hom_het, include_zero, *,
+                   revised_prenatal=True, custom_cpi_bounds=True):
     parameters, constants = settings_expected(workflow, minimum, percent, coverage, include_hom_het, include_zero,
-                                              revised_prenatal=revised_prenatal)
+                                              revised_prenatal=revised_prenatal, custom_cpi_bounds=custom_cpi_bounds)
     for path in (run / "work/effective-scientific-settings.json", run / "output/scientific-settings.json"):
         record = json.loads(path.read_text(encoding="utf-8-sig"))
         require(record.get("schema_version") == 1 and record.get("workflow") == workflow,
@@ -258,9 +266,12 @@ def check_pdfs(output: Path, expected: set[str]) -> None:
               if "presentation" not in path.relative_to(output).parts}
     require(actual == expected, "Missing or unexpected analytical PDF")
     for relative in expected:
-        data = (output / relative).read_bytes()
-        require(len(data) > 64 and data.startswith(b"%PDF-") and b"%%EOF" in data[-1024:],
-                f"Empty or incomplete analytical PDF: {relative}")
+        with (output / relative).open("rb") as stream:
+            header = stream.read(5)
+            size = stream.seek(0, 2)
+            stream.seek(max(0, size - 1024))
+            require(size > 64 and header == b"%PDF-" and b"%%EOF" in stream.read(1024),
+                    f"Empty or incomplete analytical PDF: {relative}")
 
 
 def check_cpi(output: Path, marker: str, minimum: int | None, families: int, mismatch: bool, percent: float | None) -> int:
@@ -433,10 +444,10 @@ def check_contamination(output: Path, marker: str, include_zero: bool, families:
 def validate_model(run: Path, *, workflow: str, marker: str, families: int = 1,
                    minimum: int | None = 2, percent: float | None = None, coverage: int | None = None,
                    include_hom_het: bool = True, include_zero: bool = True, mismatch: bool = False,
-                   revised_prenatal: bool = True) -> dict:
+                   revised_prenatal: bool = True, custom_cpi_bounds: bool = True) -> dict:
     output = run / "output"
     check_settings(run, workflow, minimum, percent, coverage, include_hom_het, include_zero,
-                   revised_prenatal=revised_prenatal)
+                   revised_prenatal=revised_prenatal, custom_cpi_bounds=custom_cpi_bounds)
     if workflow == "cpi":
         count = check_cpi(output, marker, minimum, families, mismatch, percent)
     elif workflow == "cpin":
@@ -456,7 +467,7 @@ def validate_case(run: Path, *, inputs: Path, original: dict, **options) -> dict
     return validate_model(run, **options)
 
 
-def build_cases(fixtures: Path, generated: Path, *, revised_prenatal=True) -> list[dict]:
+def build_cases(fixtures: Path, generated: Path, *, revised_prenatal=True, custom_cpi_bounds=True) -> list[dict]:
     """Create analytical and batch cases plus precise input rejections."""
     cases = []
     generated.mkdir(parents=True, exist_ok=True)
@@ -506,7 +517,8 @@ def build_cases(fixtures: Path, generated: Path, *, revised_prenatal=True) -> li
                       "validate": partial(validate_case, inputs=inputs, original=tree_hashes(inputs),
                                           workflow=workflow, marker=marker, families=families,
                                           minimum=minimum, percent=percent, coverage=coverage, include_hom_het=include_hom_het,
-                                          include_zero=include_zero, mismatch=mismatch, revised_prenatal=revised_prenatal),
+                                          include_zero=include_zero, mismatch=mismatch, revised_prenatal=revised_prenatal,
+                                          custom_cpi_bounds=custom_cpi_bounds),
                       **({"compare_group": f"models-{marker.lower()}-{workflow}-batch3"} if families > 1 else {})})
 
     for marker in ("SNP", "DNP"):

@@ -46,15 +46,27 @@ if ready; then
 fi
 
 pidfile=/run/newpat-dockerd.pid
-if [[ -f "$pidfile" ]]; then
-    pid=$(cat "$pidfile")
-    if [[ ! "$pid" =~ ^[0-9]+$ ]] || ! kill -0 "$pid" 2>/dev/null; then
-        rm -f "$pidfile"
-    fi
+daemon=$(realpath -- "$(command -v dockerd)")
+owns_pidfile() {
+    local pid=$1 executable arg previous=''
+    [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
+    executable=$(readlink "/proc/$pid/exe") || return 1
+    # A running daemon retains its executable after an in-place package update.
+    [[ ${executable%" (deleted)"} == "$daemon" ]] || return 1
+    while IFS= read -r -d '' arg; do
+        if [[ $arg == "--pidfile=$pidfile" || ( $previous == --pidfile && $arg == "$pidfile" ) ]]; then
+            return 0
+        fi
+        previous=$arg
+    done < "/proc/$pid/cmdline"
+    return 1
+}
+if [[ -f "$pidfile" ]] && ! owns_pidfile "$(<"$pidfile")"; then
+    rm -f -- "$pidfile"
 fi
 if [[ ! -f "$pidfile" ]]; then
     # Do not inherit descriptor 9: the daemon must not retain the startup lock.
-    nohup dockerd --host "$socket" --pidfile "$pidfile" \
+    nohup "$daemon" --host "$socket" --pidfile "$pidfile" \
         --data-root /var/lib/docker --exec-root /run/newpat-docker \
         </dev/null >>/var/log/newpat/dockerd.log 2>&1 9>&- &
 fi

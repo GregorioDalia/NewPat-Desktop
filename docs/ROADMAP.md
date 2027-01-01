@@ -18,20 +18,47 @@ The Windows 11 and Apple M1 field measurements used build `864020e`. The release
 
 ## Follow-up verification
 
+The [1.0.0 candidate notes](RELEASE_1.0.0.md) describe the behavior implemented on the integration branch. Use the [installed observation forms](INSTALLER_ACCEPTANCE.md#candidate-observations) to record checks against the final installer set. Historical timings and CI results keep their original scope.
+
 | Area | What to check next |
 | --- | --- |
-| Native macOS runtime | Exercise first launch and analysis from the published PKG on each Mac architecture. Record the guest, R and samtools architectures. On Apple Silicon verify the ARM64 path with Rosetta disabled. |
-| Automatic resources | Tune macOS using the CPU and RAM actually available inside Lima, the BAM workload and the demands of other experiments. Measure acquisition and R processing separately. On Windows 11 and Apple Silicon, compare peak memory, effective worker overlap and wall time against the baseline for that platform. |
+| Native macOS runtime | Exercise first launch and analysis from the candidate PKG for each Mac architecture. Record the guest, R and samtools architectures. On Apple Silicon verify the ARM64 path with Rosetta disabled. |
+| Automatic resources | Check the automatic allocation against the CPU and RAM available inside Lima, the input workload and the demands of other experiments. Measure acquisition and R processing separately. On Windows 11 and Apple Silicon, compare peak memory, effective worker overlap and wall time against the baseline for that platform. |
 | Performance qualification | Compare future builds with 0.9.100 using the same synthetic 1-, 2- and 4-BAM suite and a representative multi-BAM workload on the same physical Mac. Fix inputs, settings and VM allocation. Report repeated end-to-end and phase times, observed workers, peak memory and scientific agreement. Use the Mac baseline to set an improvement target before tuning. [Mac benchmark](MACOS_INSTALLER.md#compare-worker-settings-on-an-apple-silicon-mac) |
-| Scientific qualification | Review all six modules against reference results and representative cases. For prenatal and postnatal CPI retain coverage of the revised models. For fetal sex exercise both formats for maternal DNP counts (one combined autosomal/X table or two separate tables) with the Y SNP table. Apply the existing filters to the supplied specificity-validated sites. Compare all four output tables for each published maternal example. [Postnatal CPI references](https://github.com/lpistacchia/NEWPAT/tree/97c4eb5f7a901d0435b950c3e2a52a8bd7eae9d4/CPI_postnatal/examples) · [Fetal sex references](https://github.com/lpistacchia/NEWPAT/tree/dde1a759e4b994a42ec9c9651f896394c546b109/Fetal_sex/examples) |
+| Scientific qualification | Review all six modules against reference results and representative cases. For prenatal and postnatal CPI retain coverage of the revised models. For fetal sex check DNP/DNP/SNP and SNP/SNP/SNP from alignments and tables, including the combined autosomal/X DNP input with Y SNP counts. Check the regional minima, the median autosomal fetal fraction at each marker-specific threshold, missing regions and endpoint cases. Compare results with known cases and across both marker sets where both are assessable. Check legacy records separately. Apply the existing filters to the supplied specificity-validated sites. Compare all four output tables for each published maternal example. [Postnatal CPI references](https://github.com/lpistacchia/NEWPAT/tree/97c4eb5f7a901d0435b950c3e2a52a8bd7eae9d4/CPI_postnatal/examples) · [Fetal sex references](https://github.com/lpistacchia/NEWPAT/tree/dde1a759e4b994a42ec9c9651f896394c546b109/Fetal_sex/examples) |
 | Installation and experiment recovery | Qualify direct downloads, first launch and recovery of a NewPat session. Verify that completed, interrupted and active experiments remain distinguishable after an application or VM restart. |
 
-The current CPI display highlights the reported log index against two numeric limits and marks exact boundaries. User-selectable strict or inclusive comparison operators for assigning outcome categories remain a separate proposal.
+Check the [CPI boundary rules](GUI.md#read-the-result-summary) in the archive and PDF for prenatal and postnatal results. The default inconclusive interval includes −4 and +4. Test all four combinations of endpoint settings with exact values and values on either side of each limit. Check older rounded summaries separately.
+
+For Contamination, [check imported SNP and DNP counts](INPUT_VALIDATION.md#file-requirements) with `REF`, `ALT` or both missing. Even with a complete panel, NewPat must identify the file and missing columns before estimating contamination.
+
+### Candidate decisions and remaining study questions
+
+| Topic | Decision and verification |
+| --- | --- |
+| Postnatal CPI at a threshold | Apply the selected endpoint rule to an exact product. Check values on either side separately even if their displayed values coincide. Compare the saved interpretation in the desktop and both PDFs. [Boundary cases](https://github.com/GregorioDalia/NewPat-Desktop/issues/111) |
+| DNP population frequencies | Keep the six original tables. Confirm the warning before use. Verify that only contributing loci appear in the report, with the correct signed difference and prenatal median membership. |
+| Representative data | Confirm evaluation criteria, replicates and controls for the [WGS comparisons](VALIDATION.md#reproducible-comparisons-for-family-wgs-cases). Assess the configurable 30/10/10 site minima for fetal sex separately in both marker modes. |
 
 Scientific reference implementations, analytical test cases and domain review serve different purposes. Record which comparison you performed and the evidence it supports. For an issue, include the software version, platform, expected behavior, observed behavior and the smallest input that reproduces it. The package acceptance process records which checks ran on an installer and which observations came from a physical device.
 
 [Scientific components](../scientific/README.md) · [Technical and domain validation](VALIDATION.md) · [Performance measurements](PERFORMANCE.md) · [Installer acceptance](INSTALLER_ACCEPTANCE.md)
 
+### Select the build for testing
+
+Before starting the full installer build, record the decisions and evidence for the same source revision.
+
+| Item | Evidence to retain |
+| --- | --- |
+| Postnatal CPI interpretation | Record the agreed equality rule and compare the desktop and PDF at both limits, including custom limits and archived results. |
+| Panel and frequency review | Verify the six original frequency files against the catalogue and recheck all three cutoffs in both assemblies against the [English](GUI.md#choose-bundled-panels) and [Italian](QUICKSTART_IT.md#scegliere-i-pannelli-predefiniti) counts. |
+| Scientific comparisons | Agree on the expected results and acceptance criteria for each [representative condition](VALIDATION.md#reproducible-comparisons-for-family-wgs-cases). Record results only after the actual run. |
+| Application identity | Keep the current icon. Verify 1.0.0 in the client, the package and the release notes. Keep download links on the published release until promotion. |
+| Examples and guides | [Check the six modules](VALIDATION.md#check-all-six-modules-with-the-examples) and run the [documentation and package checks](../.github/RELEASE.md#finalize-documentation-for-each-release). |
+| CI and source revision | Record the full commit and successful required check, including both macOS client architectures. Linux ARM64 scientific checks and the macOS ARM64 client cover different execution environments. |
+
+Use the [review build procedure](../.github/RELEASE.md#1-build-the-candidate) to identify the installer run, attempt and package digests. If the source changes, review the affected evidence before selecting the replacement build.
+
 ## Final installer checks
 
-Install on a fresh account, launch through the normal shortcut, complete the demo, reopen it and verify its counts. Record the application, data and runtime paths, the package checksum, and the source commit. For Windows cover both the EXE and complete ZIP. On macOS record the native guest and scientific image architecture. Repeat the checks against the downloadable release assets when publishing.
+Install on a fresh account, launch through the normal shortcut, complete the demo, reopen it and verify its counts. Record the application, data and runtime paths locally. Record the package checksum and source commit in the review. Exercise the ZIP and EXE separately on Windows 10 and 11. Check the payload the EXE actually downloaded. On Ubuntu check the regular account's access to Docker and the saved files. On each Mac architecture record the native guest and scientific image. Repeat the checks against the downloadable release assets when publishing.

@@ -13,7 +13,9 @@ import unicodedata
 
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
-from newpat_scientific.files import require_count_input, require_file, write_input_report, detect_marker_type
+from newpat_scientific.files import (
+    detect_marker_type, has_tsv_quotes, inspect_count_input, require_file, write_input_report, write_native_table,
+)
 from newpat_scientific.settings import normalize_settings
 from newpat_scientific.panels import read_position_panel, write_position_panel
 
@@ -32,11 +34,14 @@ def _absolute_path(value: object, label: str) -> Path:
     return path.resolve()
 
 
-def _sample_name(value: object) -> str:
+def contamination_sample_name(value: object) -> str:
     if not isinstance(value, str) or not value or not value.endswith(".txt") or any(
         char in "/\\" or unicodedata.category(char) == "Cc" for char in value
     ) or value in {".txt", "..txt"}:
         raise ValidationError("Nome campione non valido: atteso un nome file .txt senza separatori.")
+    if value.startswith(".") or value.casefold() == "summary.txt":
+        raise ValidationError(f"Nome campione non valido per Contamination: {value}. "
+                              "Evitare nomi nascosti o riservati al riepilogo (summary).")
     return value
 
 
@@ -68,23 +73,31 @@ def prepare_contamination(request: object) -> list[str]:
     samples: list[tuple[Path, str]] = []
     names: set[str] = set()
     warnings = []
+    count_contigs = set()
+    changes = {}
     for item in selected:
         if not isinstance(item, dict) or set(item) != {"path", "name"}:
             raise ValidationError("Descrizione campione Contamination non valida.")
-        name = _sample_name(item["name"])
+        name = contamination_sample_name(item["name"])
         if name.casefold() in names:
             raise ValidationError(f"Nome file duplicato nello staging: {name}")
         names.add(name.casefold())
         source = require_file(_absolute_path(item["path"], "Output del caller"), "Output del caller")
+        for previous, previous_name in samples:
+            if source.samefile(previous):
+                raise ValidationError(f"I campioni {previous_name} e {name} usano la stessa tabella di conteggi.")
         detected = detect_marker_type(source)
         if marker is None:
             marker = detected
         if marker != detected:
             raise ValidationError("Non mescolare tabelle SNP e DNP nella stessa analisi Contamination.")
-        warnings.extend(require_count_input(source, marker_type=marker, cpi=False))
+        issues, raw_names = inspect_count_input(source, marker, cpi=False)
+        warnings.extend(issues)
+        count_contigs.update(value.strip() for value in raw_names)
+        changes[name] = {value: value.strip() for value in raw_names if value != value.strip()}
         samples.append((source, name))
 
-    records = read_position_panel(panel, marker_type=marker)
+    records = read_position_panel(panel, marker_type=marker, contigs=count_contigs, warnings=warnings)
 
     work_dir = _absolute_path(request["work_dir"], "Cartella di lavoro")
     out_dir = _absolute_path(request["out_dir"], "Cartella risultati")
@@ -108,9 +121,15 @@ def prepare_contamination(request: object) -> list[str]:
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     staged_dir.mkdir()
+    normalized = [(panel, native_panel)]
     for source, name in samples:
-        shutil.copy2(source, staged_dir / name)
+        target = staged_dir / name
+        if changes[name] or has_tsv_quotes(source):
+            write_native_table(source, target, changes[name])
+            normalized.append((source, target))
+        else:
+            shutil.copy2(source, target)
     write_position_panel(records, native_panel, marker_type=marker)
-    write_input_report(work_dir, "contamination", warnings, normalized=[(panel, native_panel)])
+    write_input_report(work_dir, "contamination", warnings, normalized=normalized)
     return [str(native_panel), str(staged_dir), str(out_dir),
             "--include_zero" if settings["include_zero"] else "--exclude_zero"]

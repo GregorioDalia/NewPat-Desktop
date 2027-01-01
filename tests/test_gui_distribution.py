@@ -5,7 +5,10 @@ import importlib.util
 import json
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
+from textwrap import dedent
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -23,6 +26,7 @@ def module(name, path):
 
 VERIFY = module("gui_distribution", "scripts/verify_gui_distribution.py")
 LINUX = module("gui_linux_launch", "installer/linux/launch.py")
+DISTRIBUTION = module("gui_distribution_inputs", "scripts/distribution_support.py")
 
 
 class GuiDistributionTests(unittest.TestCase):
@@ -78,6 +82,34 @@ class GuiDistributionTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertIn(source, shipped)
                 self.assertTrue((PROJECT / source).is_file())
+
+    def test_installer_sources_can_open_and_page_a_result_in_isolation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            stage = Path(temporary)
+            for source in DISTRIBUTION.source_files(PROJECT):
+                target = stage / source.relative_to(PROJECT)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+            run = stage / "runs/example"
+            (run / "output").mkdir(parents=True)
+            (run / "run.json").write_text('{"schema_version": 1}', encoding="utf-8")
+            (run / "output/sites.tsv").write_text("site\nfirst\nsecond\n", encoding="utf-8")
+            check = dedent("""\
+                from pathlib import Path
+                import sys
+                sys.path.insert(0, str(Path("src").resolve()))
+                from newpat.desktop.results import ResultsStore
+                store = ResultsStore("runs")
+                file_id = next(item["id"] for item in store.files("example") if item["name"] == "sites.tsv")
+                first = store.table("example", file_id, limit=1)
+                second = store.table("example", file_id, offset=1, limit=1)
+                assert first["rows"] == [{"site": "first"}] and first["has_more"]
+                assert second["rows"] == [{"site": "second"}] and second["row_numbers"] == [1]
+                assert second["total"] == second["matched"] == 2 and not second["has_more"]
+                """)
+            result = subprocess.run([sys.executable, "-I", "-S", "-c", check], cwd=stage,
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_pinned_dependencies_have_complete_verified_inventory(self):
         report = VERIFY.verify(PROJECT)

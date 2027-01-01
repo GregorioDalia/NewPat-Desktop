@@ -161,12 +161,12 @@ class NativeREdgeCases(unittest.TestCase):
                 inputs.mkdir()
                 header = "chr\tpos\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\n"
                 (inputs / "MotherM1.txt").write_text(header + "".join(
-                    f"01\t{i}\tA\tG\t95\t5\t0\t100\n" for i in range(2, loci + 2)))
+                    f"1\t{i}\tA\tG\t95\t5\t0\t100\n" for i in range(2, loci + 2)))
                 (inputs / "FatherF1.txt").write_text(header + "".join(
-                    f"01\t{i}\tA\tG\t{father[0]}\t{father[1]}\t0\t100\n" for i in range(2, loci + 2)))
+                    f"1\t{i}\tA\tG\t{father[0]}\t{father[1]}\t0\t100\n" for i in range(2, loci + 2)))
                 alt = 0.1 if loci == 400 else 0.5
                 (inputs / "population.txt").write_text("chr\tpos\tRef_f.pop\tAlt_f.pop\n" + "".join(
-                    f"01\t{i}\t{1-alt}\t{alt}\n" for i in range(2, loci + 2)))
+                    f"1\t{i}\t{1-alt}\t{alt}\n" for i in range(2, loci + 2)))
                 process, output = self.run_native(root, "cpi", inputs)
                 self.assertEqual(process.returncode, 0, process.stderr)
                 rows = table(next((output / "curves").glob("*.tsv")))
@@ -207,7 +207,8 @@ class NativeREdgeCases(unittest.TestCase):
                     self.assertEqual((row["N_sites_father"], row["CPI_medianFF"]), ("0", "NA"))
                 else:
                     rows = table(output / "Summary_Postnatal_CPI.txt")
-                    self.assertTrue(all(row["N_sites"] == "0" and row["Log10_CPI"] == "NA" for row in rows))
+                    self.assertEqual([(row["Trio"], row["N_sites"], row["CPI"], row["Log10_CPI"]) for row in rows],
+                                     [("MotherM1-FatherF1-ChildC1_SNPs", "0", "NA", "NA")])
 
     def test_cpin_tiny_positive_frequencies_preserve_finite_log_cpi(self):
         for marker in ("SNP", "DNP"):

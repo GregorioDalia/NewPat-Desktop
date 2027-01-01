@@ -138,6 +138,37 @@ def test_prenatal_iterations_are_never_used_as_coordinates(tmp_path):
     assert "site" not in view(case["id"]) and not registered
 
 
+def test_igv_checks_the_entire_site_table_when_the_first_row_is_selected(tmp_path, monkeypatch):
+    run, _, store, view, registered = sources(tmp_path, "contamination", "SNP")
+    table(run / "output/contamination_summary.txt", ["individuo", "informative_sites", "mean_contamination"],
+          [["tested", 1, "0.01"]])
+    relative = "output/contamination_tested.txt"
+    path = run / relative
+    path.write_bytes(b"\xef\xbb\xbfchr\tpos\tcontamination\tnote\r\n"
+                     b'chr1\t1\t0.01\t"first\r\nsite"\r\n' + b"chr1\t2\tNA\tneither value\r\n" * 1000)
+    validation(run, "contamination", {"tables": [artifact(run, relative, sample="Child", native_name="tested")]})
+    (case,) = report_cases(store, "example")
+    reads = []
+    original_open = Path.open
+
+    def observe(selected, mode="r", *args, **kwargs):
+        if selected == path and mode == "rb":
+            reads.append(mode)
+        return original_open(selected, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observe)
+    selected = view(case["id"])
+    assert selected["available"] and selected["site"] == "chr1:1-1" and registered
+    assert len(reads) == 1
+    with path.open("r+b") as output:
+        output.seek(-3, 2)
+        output.write(b"X")
+    registered.clear()
+    changed = view(case["id"])
+    assert not changed["available"] and "site" not in changed and not registered
+    assert len(reads) == 2
+
+
 def test_prenatal_hom_igv_reads_the_selected_panel_and_both_parental_tracks(tmp_path):
     run, _, store, view, _ = sources(tmp_path, "cpi", "SNP")
     table(run / "output/Summary_FetalFraction_CPI.csv", ["Pair", "Cutoff", "CPI_medianFF", "N_sites_mother", "N_sites_father",

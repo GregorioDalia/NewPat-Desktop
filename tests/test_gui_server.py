@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import quote, urlsplit
 
-from newpat.errors import RuntimeExecutionError
+from newpat.errors import InputValidationError, RuntimeExecutionError
 from newpat.desktop.igv import LocalIGV
 from newpat.desktop.plan import prepare_analysis
 from newpat.desktop.server import DesktopServer, MAX_RPC_BYTES, byte_range
@@ -143,15 +143,22 @@ class DesktopTransportTests(unittest.TestCase):
             "code": "BrokenPipeError", "message": "Scientific runtime disconnected"}})
 
     def test_foreign_or_missing_origin_and_non_json_never_dispatch(self):
-        payload = json.dumps({"id": 1, "method": "analysis.start", "params": {}})
-        for headers, expected in (({"Content-Type": "application/json"}, 403),
-                                  ({"Content-Type": "application/json", "Origin": "null"}, 403),
-                                  ({"Content-Type": "application/json", "Origin": "https://evil.test"}, 403),
-                                  ({"Content-Type": "text/plain", "Origin": self.server.origin}, 415)):
+        payload = json.dumps({"id": 1, "method": "analysis.start", "params": {}}).encode()
+        for headers, expected, message in (
+            ({"Content-Type": "application/json"}, 403, "Origin rejected"),
+            ({"Content-Type": "application/json", "Origin": "null"}, 403, "Origin rejected"),
+            ({"Content-Type": "application/json", "Origin": "https://evil.test"}, 403, "Origin rejected"),
+            ({"Content-Type": "text/plain", "Origin": self.server.origin}, 415, "JSON required"),
+        ):
             with self.subTest(headers=headers):
-                status, response_headers, _ = self.request("POST", self.path("api"), payload, headers)
+                # The server must reject the headers before reading any body.
+                # Advertise its length but keep the connection open without a
+                # second write racing the server's close on Windows.
+                status, response_headers, body = self.request(
+                    "POST", self.path("api"), headers={**headers, "Content-Length": str(len(payload))})
                 self.assertEqual(status, expected)
                 self.assertEqual(response_headers["Connection"], "close")
+                self.assertEqual(json.loads(body), {"error": message})
         self.assertEqual(self.calls, [])
 
     def test_actionable_igv_and_dnp_errors_reach_the_window(self):
@@ -174,7 +181,7 @@ class DesktopTransportTests(unittest.TestCase):
             ("igv.prepare", {"reference": {"fasta": str(fasta)},
                              "tracks": [{"path": ""}]}, "Seleziona traccia."),
             ("igv.prepare", {"reference": {"fasta": str(fasta)},
-                             "tracks": [{"path": str(bam)}]}, "Seleziona l’indice BAI/CSI"),
+                             "tracks": [{"path": str(bam)}]}, "non contiene un’intestazione BAM"),
             ("analysis.preview", {"name": "DNP", "caller": "dnp",
                                   "samples": [{"id": "sample", "kind": "bam", "path": ""}]},
              "Associare un file a ogni campione."),
@@ -187,6 +194,24 @@ class DesktopTransportTests(unittest.TestCase):
                 self.assertEqual(result["id"], "validation")
                 self.assertEqual(result["error"]["code"], "ValidationError")
                 self.assertIn(expected, result["error"]["message"])
+
+    def test_draft_error_keeps_both_languages_without_repeating_validation(self):
+        self.server.dispatcher = lambda method, params: prepare_analysis(params, None)
+        _, _, body = self.rpc({"method": "plan.preview", "params": {"name": ""}})
+        error = json.loads(body)["error"]
+        self.assertEqual(error["code"], "draft.field")
+        self.assertEqual(error["translations"]["it"], error["message"])
+        self.assertEqual(error["translations"]["en"], "Experiment name: enter a valid value.")
+
+    def test_input_error_preserves_the_filename_separately_from_the_original_message(self):
+        def dispatch(method, params):
+            raise InputValidationError("input_unavailable", "Input non disponibile.", filename="cpi & α.txt")
+
+        self.server.dispatcher = dispatch
+        _, _, body = self.rpc({"method": "analysis.start"})
+        self.assertEqual(json.loads(body)["error"], {
+            "code": "input_unavailable", "filename": "cpi & α.txt", "message": "Input non disponibile.",
+        })
 
     def test_runtime_guidance_is_preserved_and_unexpected_errors_stay_private(self):
         def dispatch(method, params):

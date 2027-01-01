@@ -3,7 +3,7 @@ set -eu
 kit=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 resources='/Applications/NewPat.app/Contents/Resources'
 if [ ! -x "$resources/python/bin/python3.12" ]; then
-    echo "Installare NewPat 0.9.100 per Mac Apple Silicon, poi riaprire Mini-Test-NewPat.command."
+    echo "Installare il pacchetto NewPat per Mac Apple Silicon fornito con il kit, poi riaprire Mini-Test-NewPat.command."
     exit 1
 fi
 set -- --project "$resources/app"

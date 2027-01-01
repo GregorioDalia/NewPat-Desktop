@@ -19,8 +19,9 @@ import time
 from typing import Any, Callable, Mapping
 
 from newpat.environment import setting
-from newpat.errors import ValidationError
-from newpat.scientific_options import effective_config, normalize_config
+from newpat.errors import DesktopMessageError, ValidationError
+from newpat.scientific_options import WORKFLOWS, normalize_config
+from newpat_scientific.settings import defaults
 from newpat.distribution import WINDOWS_DIRECTORY, UNIX_DIRECTORY
 from newpat.experiments.options import ExecutionOptions
 from newpat.paths import ProjectLayout
@@ -179,11 +180,9 @@ def _parameter_profiles(profiles: Any) -> dict[str, dict]:
         execution = _execution_options(profile["execution"]).as_dict()
         del execution["performance_diagnostics"]
         overrides = normalize_config(profile["scientific_settings"])
-        scientific = effective_config(overrides)
-        # A profile stores editable filters. Resolve the two-read fallback at
-        # execution time so that setting only a percentage remains possible.
-        if overrides.get("cpi", {}).get("min_fetal_reads") is None:
-            scientific["cpi"]["min_fetal_reads"] = None
+        # Profiles keep editable values for every module. The two-read fallback
+        # for CPI and fetal sex belongs to the validated plan, not the editor.
+        scientific = {module: {**defaults(module), **overrides.get(module, {})} for module in WORKFLOWS}
         normalized[name] = {
             "scientific_settings": scientific,
             "execution": execution,
@@ -256,7 +255,8 @@ class Preferences:
         return replace(self, **updates)
 
     def effective_layout(self, base: ProjectLayout,
-                         directory_overrides: Mapping[str, Path] | None = None) -> ProjectLayout:
+                         directory_overrides: Mapping[str, Path] | None = None, *,
+                         reading_archive=False) -> ProjectLayout:
         """Saved directories override installed defaults; explicit CLI flags win."""
         overrides = dict(directory_overrides or {})
         if overrides.keys() - {"data_dir", "runs_dir"}:
@@ -266,7 +266,7 @@ class Preferences:
             for key in ("data_dir", "runs_dir")
         }
         layout = replace(base, **updates)
-        layout.validate_storage_roots()
+        layout.validate_storage_roots(reading_archive=reading_archive)
         return layout
 
     def to_dict(self) -> dict[str, Any]:
@@ -323,12 +323,22 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _preferences_conflict(path: str) -> DesktopMessageError:
+    return DesktopMessageError(
+        "preferences_conflict",
+        f"L'impostazione {path} e' stata modificata da un'altra sessione. "
+        "Le modifiche non sono state salvate. Riaprire NewPat e ripetere la scelta sui valori aggiornati."
+    )
+
+
 def _merge_preferences(baseline: Any, requested: Any, current: Any, path: str = "") -> Any:
-    """Merge independent edits; lists and scalar values are indivisible fields."""
+    """Merge independent edits, treating each named profile as one snapshot."""
     if requested == baseline:
         return current
     if current == baseline or requested == current:
         return requested
+    if path.startswith("parameter_profiles."):
+        raise _preferences_conflict(path)
     if isinstance(requested, dict) and isinstance(current, dict) and (
         isinstance(baseline, dict) or baseline is _UNSET
     ):
@@ -340,10 +350,7 @@ def _merge_preferences(baseline: Any, requested: Any, current: Any, path: str = 
             if value is not _UNSET:
                 result[key] = value
         return result
-    raise ValidationError(
-        f"L'impostazione {path} e' stata modificata da un'altra sessione. "
-        "Le modifiche non sono state salvate. Riaprire NewPat e ripetere la scelta sui valori aggiornati."
-    )
+    raise _preferences_conflict(path)
 
 
 @contextmanager
@@ -382,7 +389,8 @@ def settings_file_lock(settings_path: Path):
                 if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
                     raise
                 if time.monotonic() >= deadline:
-                    raise ValidationError(
+                    raise DesktopMessageError(
+                        "preferences_locked",
                         "Un'altra sessione sta salvando le impostazioni. Riprovare fra poco."
                     ) from exc
                 time.sleep(0.05)
@@ -417,6 +425,7 @@ class PreferencesStore:
             raise ValidationError(f"Impossibile leggere le impostazioni {self.path}: {exc}") from exc
 
     def save(self, preferences: Preferences, *, baseline: Preferences | None = None,
+             profile_name: str | None = None,
              validate: Callable[[Preferences], None] | None = None) -> Preferences:
         """Persist a validated merge, retaining concurrent edits outside this change.
 
@@ -425,10 +434,21 @@ class PreferencesStore:
         """
         requested = preferences.to_dict()
         Preferences.from_dict(requested)
+        if profile_name is not None and (
+            baseline is None or not isinstance(profile_name, str) or
+            (profile_name not in baseline.parameter_profiles and profile_name not in preferences.parameter_profiles)
+        ):
+            raise DesktopMessageError("ui_request", "Richiesta di salvataggio del profilo non valida.")
         temporary = None
         try:
             with self._lock():
                 current = self.load()  # Never replace malformed or inaccessible preferences.
+                # An explicit save is an assertion even when the editor still
+                # contains the original values and a normal merge sees no diff.
+                if profile_name is not None and (
+                    baseline.parameter_profiles.get(profile_name) != current.parameter_profiles.get(profile_name)
+                ):
+                    raise _preferences_conflict(f"parameter_profiles.{profile_name}")
                 document = requested if baseline is None else _merge_preferences(
                     baseline.to_dict(), requested, current.to_dict())
                 merged = Preferences.from_dict(document)

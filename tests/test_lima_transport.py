@@ -8,8 +8,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from newpat.desktop.admission import DesktopAdmission
 from newpat.errors import ValidationError
 from newpat.experiments.transport import DockerTransport, LimaDockerTransport
+from newpat.resources import ResourceLockBusy, update_session
 
 
 @unittest.skipUnless(os.name == "posix", "Lima transport targets POSIX hosts")
@@ -50,6 +52,25 @@ class LimaTransportTests(unittest.TestCase):
         self.assertIn("SSH=/usr/bin/ssh", command)
         self.assertIn("unix:///var/run/docker.sock", command)
         self.assertEqual(command[-2:], ["compose", "version"])
+
+    def test_update_checks_the_lima_project_before_retiring_its_ticket(self):
+        ticket = DesktopAdmission(DockerTransport.from_environment().metadata, "old")
+        ticket.directory.mkdir(parents=True)
+        ticket.path.write_bytes(b'{"state":"running"}')
+        with (patch("newpat.desktop.admission.subprocess.run") as inspect,
+              patch("newpat.desktop.admission.time")):
+            inspect.return_value.stdout = b"container"
+            with self.assertRaises(ResourceLockBusy), update_session():
+                self.fail("A live Lima project must prevent updates")
+            command = inspect.call_args.args[0]
+            self.assertIn(self.environment["NEWPAT_LIMA_EXECUTABLE"], command)
+            self.assertIn("label=com.docker.compose.project=newpat-old", command)
+            self.assertTrue(ticket.path.is_file())
+            inspect.return_value.stdout = b""
+            with update_session():
+                self.assertFalse(ticket.path.exists())
+            self.assertEqual(inspect.call_count, 3)
+            self.assertEqual(len(list(ticket.directory.glob("old.*.invalid"))), 1)
 
     def test_prepare_command_bootstraps_src_with_isolated_python(self):
         package = self.project / "src/newpat"

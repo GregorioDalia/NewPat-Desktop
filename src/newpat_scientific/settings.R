@@ -91,14 +91,16 @@ newpat_write_settings <- function(workflow, values, out_dir) {
   if (file.exists(target) || linked) {
     if (linked) stop("Scientific settings output cannot be a symbolic link")
     existing <- jsonlite::fromJSON(target, simplifyVector=FALSE)
-    if (!isTRUE(all.equal(existing, document)))
+    if (!isTRUE(all.equal(existing, document, tolerance=0)))
       stop("Different scientific settings already exist in output directory")
     return(invisible(target))
   }
   temporary <- tempfile(".scientific-settings-", tmpdir=out_dir)
   on.exit(unlink(temporary), add=TRUE)
+  # The engine checks these settings exactly. Round-trip binary64 values
+  # even when neighboring thresholds differ only in the last digit.
   jsonlite::write_json(document, temporary, auto_unbox=TRUE, pretty=TRUE,
-                      digits=NA, null="null", na="null")
+                      digits=17, null="null", na="null")
   if (!file.link(temporary, target)) stop("Cannot claim scientific settings output file")
   invisible(target)
 }
@@ -106,13 +108,118 @@ newpat_write_settings <- function(workflow, values, out_dir) {
 # Read NEWPAT marker tables while retaining base R's numeric NA handling.
 # Callers pin the chromosome column to character. With that class read.table
 # represents the token "NA" as NA_character_, and an empty field as "".
-newpat_read_marker_table <- function(..., chromosome_column="chr") {
-  x <- read.table(..., tryLogical=FALSE)
+# Python validates # as literal data, including at the start of an ID field.
+newpat_read_marker_table <- function(..., chromosome_column="chr", comment.char="") {
+  x <- read.table(..., comment.char=comment.char, tryLogical=FALSE)
   if (chromosome_column %in% names(x)) {
     chromosome <- x[[chromosome_column]]
     chromosome[is.na(chromosome)] <- "NA"
     chromosome[!nzchar(trimws(chromosome))] <- NA_character_
     x[[chromosome_column]] <- chromosome
   }
+  x
+}
+
+# Retain the source token when a positive decimal rounds to zero. NaN marks
+# that allele in memory; ordinary missing coordinates enter via the joins as NA.
+newpat_cpi_frequencies <- function(population, site_columns, out_dir) {
+  limits <- list()
+  for (column in c("Ref_f.pop", "Alt_f.pop")) {
+    original <- population[[column]]
+    raw <- trimws(gsub(",", ".", original, fixed=TRUE))
+    values <- suppressWarnings(as.numeric(raw))
+    zero <- which(values == 0 & !startsWith(raw, "-"))
+    tiny <- zero[grepl("[1-9]", sub("[eE].*", "", raw[zero]))]
+    invalid <- !is.finite(values) | values <= 0 | values > 1
+    invalid[tiny] <- FALSE
+    if (any(invalid)) stop("Population frequencies must be finite and in (0, 1]")
+    if (length(tiny)) {
+      limits[[column]] <- cbind(population[tiny, site_columns, drop=FALSE], Column=column,
+                                Value=original[tiny], Reason="frequency_below_numeric_range")
+      values[tiny] <- NaN
+    }
+    population[[column]] <- values
+  }
+  if (length(limits)) {
+    audit <- do.call(rbind, limits)
+    write.table(audit, file.path(out_dir, "CPI_frequency_numeric_limits.tsv"), sep="\t",
+                row.names=FALSE, quote=FALSE)
+    message(nrow(audit), " population frequency value(s) below the numeric range; see CPI_frequency_numeric_limits.tsv")
+  }
+  population
+}
+
+# Normalize native calling lists to the chromosome spelling in their data.
+# Keep versioned accessions and non-primary contig names distinct.
+newpat_panel_sites <- function(panel, positions, alleles, contigs=character()) {
+  alias <- function(names) {
+    code <- toupper(sub("^chr", "", names, ignore.case=TRUE))
+    ordinary <- code %in% c(as.character(1:22), "X", "Y")
+    names[ordinary] <- code[ordinary]
+    names
+  }
+  input_key <- alias(panel$chr)
+  contigs <- unique(contigs)
+  keys <- alias(contigs)
+  ambiguous <- intersect(input_key, keys[duplicated(keys)])
+  if (length(ambiguous)) stop("Ambiguous contig names for chromosome ", ambiguous[[1L]])
+  fallback <- match(input_key, input_key)
+  target <- match(input_key, keys)
+  panel$chr <- ifelse(is.na(target), panel$chr[fallback], contigs[target])
+  sites <- do.call(paste, c(unname(as.list(panel[c("chr", positions)])), sep=":"))
+  same <- match(sites, sites)
+  for (name in alleles) {
+    conflicts <- which(panel[[name]] != panel[[name]][same])
+    if (length(conflicts)) stop("Conflicting alleles at ", sites[conflicts[[1L]]])
+  }
+  repeated <- duplicated(sites)
+  if (any(repeated)) message("Collapsed identical panel markers: ", paste(unique(sites[repeated]), collapse=", "))
+  panel[!repeated, , drop=FALSE]
+}
+
+# Exact primary chromosome aliases in the UCSC hg19/hg38 chromAlias tables.
+# A versioned accession from another build or an alternate scaffold is not a primary.
+.newpat_primary_aliases <- local({
+  chromosomes <- c(as.character(1:22), "X", "Y")
+  hg19_refseq_versions <- c(10,11,11,11,9,11,13,10,11,10,9,11,10,8,9,9,10,9,9,10,8,10,10,9)
+  refseq <- sprintf("NC_%06d.", seq_along(chromosomes))
+  genbank <- sprintf("CM%06d.", 662L + seq_along(chromosomes))
+  names <- c(chromosomes, paste0("CHR", chromosomes), paste0(refseq, hg19_refseq_versions),
+             paste0(refseq, hg19_refseq_versions + 1L), paste0(genbank, 1L), paste0(genbank, 2L))
+  setNames(rep(chromosomes, 6L), names)
+})
+
+newpat_primary_chromosome <- function(chromosome) {
+  unname(.newpat_primary_aliases[toupper(chromosome)])
+}
+
+newpat_cpi_is_autosome <- function(chromosome) {
+  newpat_primary_chromosome(chromosome) %in% as.character(1:22)
+}
+
+# CPI joins use numeric coordinates. Only composite lookup keys need text.
+# R can otherwise render the same position as "100000" or "1e+05" depending
+# on whether read.table inferred integer or double for the entire column.
+newpat_cpi_site_key <- function(x, site_columns) {
+  parts <- unname(as.list(x[site_columns]))
+  for (i in seq_along(parts)[-1L]) {
+    if (is.double(parts[[i]])) parts[[i]] <- sprintf("%.0f", parts[[i]])
+  }
+  do.call(paste, c(parts, sep="\t"))
+}
+
+newpat_cpi_sites <- function(x, site_columns, required, label) {
+  missing <- setdiff(c(site_columns, required), names(x))
+  if (length(missing)) stop(label, ": missing columns ", paste(missing, collapse=", "))
+  x$chr <- as.character(x$chr)
+  if (anyNA(x$chr) || any(!nzchar(trimws(x$chr)))) stop(label, ": empty chromosome")
+  for (column in setdiff(site_columns, "chr")) {
+    position <- suppressWarnings(as.numeric(x[[column]]))
+    # Above this range two distinct integer positions can round to one double.
+    if (any(!is.finite(position) | position < 1 | position != floor(position) | position >= 2^53))
+      stop(label, ": coordinates must be positive integers below 2^53")
+    x[[column]] <- if (all(position <= .Machine$integer.max)) as.integer(position) else position
+  }
+  if (anyDuplicated(newpat_cpi_site_key(x, site_columns))) stop(label, ": duplicate coordinates")
   x
 }

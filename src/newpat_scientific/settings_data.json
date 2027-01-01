@@ -15,7 +15,7 @@
         "min_base_quality": {
           "default": 13,
           "type": "integer",
-          "description": "Qualita minima delle basi/BAQ incluse da samtools mpileup. Applicato solo nella produzione del pileup da BAM.",
+          "description": "Qualità minima delle basi/BAQ per il pileup. Il calling da BAM o CRAM richiede almeno 1 per scartare le osservazioni sovrapposte azzerate da samtools.",
           "unit": "Phred",
           "minimum": 0,
           "maximum": 255
@@ -31,7 +31,7 @@
         "max_depth": {
           "default": 2147483647,
           "type": "integer",
-          "description": "Numero massimo di letture per posizione in ciascun BAM. Il valore predefinito è 2147483647. In samtools 1.21 anche 0 indica lo stesso massimo.",
+          "description": "Numero massimo di letture per posizione in ciascun BAM. Il valore predefinito è 2147483647. In samtools anche 0 indica lo stesso massimo.",
           "unit": "letture",
           "minimum": 0,
           "maximum": 2147483647
@@ -59,7 +59,7 @@
         "count_overlaps": {
           "default": false,
           "type": "boolean",
-          "description": "Conta entrambe le osservazioni di coppie sovrapposte disabilitando la rimozione degli overlap. Applicato solo nella produzione del pileup da BAM.",
+          "description": "Conta entrambe le osservazioni delle coppie sovrapposte. Il calling da BAM o CRAM richiede questa opzione disattivata per evitare identificativi di lettura duplicati.",
           "unit": null
         },
         "include_orphans": {
@@ -157,7 +157,7 @@
         "min_base_quality": {
           "default": 13,
           "type": "integer",
-          "description": "Qualita minima delle basi/BAQ incluse da samtools mpileup. Applicato solo nella produzione del pileup da BAM.",
+          "description": "Qualità minima delle basi/BAQ per il pileup. Il calling da BAM o CRAM richiede almeno 1 per scartare le osservazioni sovrapposte azzerate da samtools.",
           "unit": "Phred",
           "minimum": 0,
           "maximum": 255
@@ -173,7 +173,7 @@
         "max_depth": {
           "default": 2147483647,
           "type": "integer",
-          "description": "Numero massimo di letture per posizione in ciascun BAM. Il valore predefinito è 2147483647. In samtools 1.21 anche 0 indica lo stesso massimo.",
+          "description": "Numero massimo di letture per posizione in ciascun BAM. Il valore predefinito è 2147483647. In samtools anche 0 indica lo stesso massimo.",
           "unit": "letture",
           "minimum": 0,
           "maximum": 2147483647
@@ -201,7 +201,7 @@
         "count_overlaps": {
           "default": false,
           "type": "boolean",
-          "description": "Conta entrambe le osservazioni di coppie sovrapposte disabilitando la rimozione degli overlap. Applicato solo nella produzione del pileup da BAM.",
+          "description": "Conta entrambe le osservazioni delle coppie sovrapposte. Il calling da BAM o CRAM richiede questa opzione disattivata per evitare identificativi di lettura duplicati.",
           "unit": null
         },
         "include_orphans": {
@@ -401,7 +401,7 @@
           "exclusive_minimum": true
         },
         "err_const_dnp": {
-          "default": 8.92303778101497e-05,
+          "default": 8.923e-05,
           "type": "number",
           "description": "Costante per un mismatch paterno su DNP.",
           "unit": "probabilita",
@@ -412,14 +412,26 @@
         "log_cpi_lower": {
           "default": -4.0,
           "type": "number",
-          "description": "Guida grafica inferiore del log10(CPI); non modifica il calcolo.",
+          "description": "Limite inferiore del log10(CPI).",
           "unit": "log10(CPI)"
         },
         "log_cpi_upper": {
           "default": 4.0,
           "type": "number",
-          "description": "Guida grafica superiore del log10(CPI); non modifica il calcolo.",
+          "description": "Limite superiore del log10(CPI).",
           "unit": "log10(CPI)"
+        },
+        "log_cpi_exclude_at_lower": {
+          "default": false,
+          "type": "boolean",
+          "description": "Se il log₁₀(CPI) è uguale al limite inferiore, assegna l’esclusione anziché un esito inconclusivo. Vale solo per un limite negativo.",
+          "unit": null
+        },
+        "log_cpi_include_at_upper": {
+          "default": false,
+          "type": "boolean",
+          "description": "Se il log₁₀(CPI) è uguale al limite superiore, assegna l’attribuzione anziché un esito inconclusivo. Vale solo per un limite positivo.",
+          "unit": null
         },
         "min_fetal_reads": {
           "default": null,
@@ -552,14 +564,26 @@
         "log_cpi_lower": {
           "default": -4.0,
           "type": "number",
-          "description": "Soglia inferiore per interpretare il log10(CPI) riportato.",
+          "description": "Limite inferiore del log10(CPI).",
           "unit": "log10(CPI)"
         },
         "log_cpi_upper": {
           "default": 4.0,
           "type": "number",
-          "description": "Soglia superiore per interpretare il log10(CPI) riportato.",
+          "description": "Limite superiore del log10(CPI).",
           "unit": "log10(CPI)"
+        },
+        "log_cpi_exclude_at_lower": {
+          "default": false,
+          "type": "boolean",
+          "description": "Se il log₁₀(CPI) è uguale al limite inferiore, assegna l’esclusione anziché un esito inconclusivo. Vale solo per un limite negativo.",
+          "unit": null
+        },
+        "log_cpi_include_at_upper": {
+          "default": false,
+          "type": "boolean",
+          "description": "Se il log₁₀(CPI) è uguale al limite superiore, assegna l’attribuzione anziché un esito inconclusivo. Vale solo per un limite positivo.",
+          "unit": null
         },
         "mismatch_probability_snp": {
           "default": 0.001,
@@ -571,7 +595,7 @@
           "exclusive_minimum": true
         },
         "mismatch_probability_dnp": {
-          "default": 8.92303778101497e-05,
+          "default": 8.923e-05,
           "type": "number",
           "description": "Peso attribuito a un mismatch paterno su DNP nel calcolo del PI.",
           "unit": "probabilita",
@@ -708,6 +732,46 @@
           "exclusive_minimum": true,
           "maximum": 100,
           "nullable": true
+        },
+        "min_autosomal_sites": {
+          "default": 30,
+          "type": "integer",
+          "description": "Numero minimo di loci autosomici informativi dopo i filtri e le esclusioni per interpretare i rapporti nel riepilogo.",
+          "unit": "loci",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "min_x_sites": {
+          "default": 10,
+          "type": "integer",
+          "description": "Numero minimo di loci informativi sul cromosoma X dopo i filtri e le esclusioni per interpretare i rapporti nel riepilogo.",
+          "unit": "loci",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "min_y_sites": {
+          "default": 10,
+          "type": "integer",
+          "description": "Numero minimo di loci Y inclusi nel calcolo della media. I siti senza copertura contano solo se inclusi.",
+          "unit": "loci",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "min_dnp_fraction_percent": {
+          "default": 0.5,
+          "type": "number",
+          "description": "Con i DNP autosomici, la frazione fetale deve raggiungere almeno questa percentuale per stimare il sesso fetale. Il valore 0,5 indica lo 0,5%.",
+          "unit": "%",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "min_snp_fraction_percent": {
+          "default": 2.0,
+          "type": "number",
+          "description": "Con gli SNP autosomici, la frazione fetale deve raggiungere almeno questa percentuale per stimare il sesso fetale. Il valore 2 indica il 2%.",
+          "unit": "%",
+          "minimum": 0,
+          "maximum": 100
         },
         "a_threshold": {
           "default": 0.5,

@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from newpat.errors import NewPatError, ValidationError
-from newpat.experiments.runner import DockerComposeRunner
+from newpat.validation.self_test import self_test_runner
 from newpat.experiments.workflows import Workflows
 from newpat.paths import ProjectLayout
 from verify_contamination_update import check_bundled_run, check_number, read_tsv
@@ -20,7 +20,7 @@ from verify_contamination_update import check_bundled_run, check_number, read_ts
 def check_outputs(run_dir: Path, marker: str) -> None:
     output = run_dir / "output"
     trio = f"MotherM1-FatherF1-ChildC1_{marker}s"
-    epsilon = 0.001 if marker == "SNP" else 0.0000892303778101497
+    epsilon = 0.001 if marker == "SNP" else 0.00008923
     expected_cpi = 1.25 * (epsilon / .4) ** 2 / .6
     rows = read_tsv(output / "Summary_Postnatal_CPI.txt",
                     {"Trio", "N_sites", "Log10_CPI", "CPI", "Mismatch_probability"})
@@ -67,7 +67,7 @@ def main() -> int:
         if layout.project_dir != Path(__file__).resolve().parents[1]:
             raise ValidationError("Usare la venv di questa repository e verificare NEWPAT_PROJECT_DIR.")
         fixture = layout.project_dir / "tests/fixtures/cpin"
-        workflow = Workflows(layout, DockerComposeRunner(layout))
+        workflow = Workflows(layout, self_test_runner(layout))
         for marker in ("SNP", "DNP"):
             directory = fixture / marker
             originals = {path: path.read_bytes() for path in directory.iterdir()}

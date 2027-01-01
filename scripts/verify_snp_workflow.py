@@ -303,7 +303,14 @@ def check_snp_execution_policy(run: Path, state: dict, *, options: ExecutionOpti
         parallel_samples = budget["workers"] > 1
         if parallel_samples:
             exclusive = _exclusive_snp_samples(directory, budget, steps, events)
-        if require_inner:
+        if budget.get("reason") == "fixed-capacity-serial":
+            estimates = json.loads((directory / "sample-estimates.json").read_text(encoding="utf-8"))
+            expected = {"basis": "fixed-capacity-serial", "memory_mib": None, "estimate_seconds": 0.0}
+            if (parallel_samples or type(budget.get("worker_ceiling")) is not int or budget["worker_ceiling"] != 1
+                    or budget.get("workload_model") != "not-observed" or budget.get("memory_per_worker_mib") is not None
+                    or estimates != {step["id"]: expected for step in steps}):
+                raise ValueError("Skipping SNP sample estimates requires a fixed single-worker budget.")
+        elif require_inner:
             estimate = budget.get("memory_per_worker_mib")
             if (budget.get("workload_model") != "max-loaded-coordinator-rss-x2-and-module-estimate"
                     or not isinstance(estimate, (int, float)) or not math.isfinite(estimate)

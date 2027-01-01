@@ -24,7 +24,7 @@ class BenchmarkReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             output = root / "benchmark"
-            with mock.patch.object(benchmark, "_select_bams", return_value=([root / "one.bam"], None)), \
+            with mock.patch.object(benchmark, "select_bams", return_value=([root / "one.bam"], None)), \
                     mock.patch.object(benchmark, "run_case", return_value={
                         "returncode": 0, "interrupted": False, "status": "succeeded"}) as run:
                 code = benchmark.main(["--bamlist", str(root / "bams.txt"),

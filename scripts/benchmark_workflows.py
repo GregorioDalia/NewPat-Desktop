@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from newpat.errors import NewPatError
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.runner import PLAN_WORKFLOWS, _finish_cleanup
-from newpat.experiments.workflows import _select_bams
+from newpat.experiments.workflow_inputs import select_bams
 
 
 def _reported_ram(log: str) -> list[float]:
@@ -216,7 +216,7 @@ def main(argv=None) -> int:
                                    performance_diagnostics=args.performance_diagnostics,
                                    execution_mode=args.execution_mode, max_workers=args.max_workers,
                                    dnp_block_mib=args.dnp_block_mib, dnp_block_loci=args.dnp_block_loci)
-        bams, _ = _select_bams(bam=None, bams=None, bamlist=args.bamlist.resolve())
+        bams, _ = select_bams(bam=None, bams=None, bamlist=args.bamlist.resolve())
         if (args.repeats < 1 or args.repeats > 100 or not args.sample_counts
                 or any(count < 1 or count > len(bams) for count in args.sample_counts)):
             parser.error("Counts require distinct available BAMs; repeats must be between 1 and 100.")

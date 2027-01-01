@@ -44,8 +44,15 @@ def number(actual, expected, label, *, tolerance=1e-9):
 
 def pdf(path):
     path = Path(path)
-    require(path.is_file() and path.stat().st_size > 5 and path.read_bytes().startswith(b"%PDF-"),
-            f"PDF assente o non valido: {path}")
+    message = f"PDF assente o non valido: {path}"
+    require(path.is_file() and path.stat().st_size > 5, message)
+    with path.open("rb") as stream:
+        require(stream.read(5) == b"%PDF-", message)
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def keyed(path, coordinates):
@@ -146,7 +153,7 @@ def check_plan(parent, workflows):
     executed = {step["id"]: step for step in state["steps"]}
     require(len(planned) == len(plan["steps"]) == len(executed) == len(state["steps"]) and planned.keys() == executed.keys(),
             "Step persi o duplicati")
-    require(state.get("plan_sha256") == hashlib.sha256((root / "plan.json").read_bytes()).hexdigest(), "Hash del piano non corrispondente")
+    require(state.get("plan_sha256") == file_hash(root / "plan.json"), "Hash del piano non corrispondente")
     artifact_count = 0
     for identity, step in executed.items():
         require(step.get("status") == "succeeded" and step.get("exit_code") == 0 and step.get("finished_utc"),
@@ -155,7 +162,7 @@ def check_plan(parent, workflows):
             relative = Path(artifact["path"])
             path = (root / relative).resolve()
             require(not relative.is_absolute() and path.is_relative_to(root.resolve()) and path.is_file(), "Artefatto fuori dal run o mancante")
-            require(hashlib.sha256(path.read_bytes()).hexdigest() == artifact["sha256"], f"Hash artefatto diverso: {path}")
+            require(file_hash(path) == artifact["sha256"], f"Hash artefatto diverso: {path}")
             artifact_count += 1
         step_root = root / "steps" / identity
         effective = json.loads((step_root / "work/effective-scientific-settings.json").read_text())
@@ -231,7 +238,7 @@ def check_positive_cpi(parent, *, contamination, snp, cutoffs, oracle_dir=None):
     for index, counts in enumerate(((96, 4), (50, 50)), 1):
         rows = table(root / f"steps/dnp/output/individual_outputs/full_output_sample_{index:04d}.txt")
         require({(row["chr"], int(row["pos1"]), int(row["pos2"])) for row in rows} ==
-                {("chrDnpSynthetic", pos, pos + 1) for pos in (50, 140, 230)}, "Catena CPI: loci persi")
+                {("chr1", pos, pos + 1) for pos in (50, 140, 230)}, "Catena CPI: loci persi")
         require(all(tuple(int(row[field]) for field in ("N_REF", "N_ALT", "N_Other", "total_count")) == (*counts, 0, 100)
                     for row in rows), "Catena CPI: conteggi BAM diversi dalla ricetta 96/4 e 50/50")
         require(all(row["GT"] == ("0/0" if index == 1 else "0/1") for row in rows),
@@ -249,7 +256,7 @@ def check_positive_cpi(parent, *, contamination, snp, cutoffs, oracle_dir=None):
         for field in ("N_sites_mother", "N_sites_father"):
             number(row[field], 1 if first else 3, field)
         for field, expected in (("Median_fetal_fraction_raw", .08), ("Median_fetal_fraction_percent", 8),
-                                ("Error_constant", .0000892303778101497), ("Min_fetal_reads", 2)):
+                                ("Error_constant", .00008923), ("Min_fetal_reads", 2)):
             number(row[field], expected, field)
         for field in ("Max_logCPI", "Min_logCPI", "Median_logCPI", "Mean_logCPI", "CPI_medianFF"):
             number(row[field], .301 if first else .903, field)
@@ -262,11 +269,9 @@ def check_positive_cpi(parent, *, contamination, snp, cutoffs, oracle_dir=None):
         executed = next(step for step in state["steps"] if step["id"] == "contamination")
         summary = {row["individuo"]: row for row in table(root / executed["artifacts"]["summary"]["path"])}
         mapped = {item["sample"]: item for item in executed["artifacts"]["contamination-tables"]}
-        require(len(summary) == len(mapped) == 2, "Catena positiva: campioni Contamination persi")
-        mother = summary[mapped["sample_0001"]["native_name"]]
+        require(set(mapped) == {"sample_0002"} and set(summary) == {mapped["sample_0002"]["native_name"]},
+                "Contamination prenatale: attesa solo la stima del presunto padre")
         father = summary[mapped["sample_0002"]["native_name"]]
-        for field, expected in (("informative_sites", 3), ("mean_contamination", .04), ("sd_contamination", 0)):
-            number(mother[field], expected, "Contamination positiva " + field)
         require(father["informative_sites"] == "0" and father["mean_contamination"] == father["sd_contamination"] == "NA",
                 "Contamination: il padre eterozigote deve avere zero siti informativi")
     for path in (root / "steps/cpi/output/plots").glob("*.pdf"):
@@ -296,11 +301,25 @@ def check_positive_curves(directory, *, cutoffs):
             "Catena CPI: curve cutoff mancanti o duplicate")
 
 
+def cpi_fixture_text(path: Path) -> str:
+    """Give the unchanged artificial DNP and SNP sequences distinct primary-autosome names."""
+    return path.read_text(encoding="utf-8").replace("chrDnpSynthetic", "chr1").replace("chrSynthetic", "chr2")
+
+
+def cpi_caller_oracles(fixtures: Path, destination: Path) -> Path:
+    """Copy the committed caller expectations; translate only the artificial chromosome names."""
+    for module in ("dnp_engine", "snp_engine"):
+        folder = destination / module
+        folder.mkdir(parents=True, exist_ok=False)
+        (folder / "expected.tsv").write_text(cpi_fixture_text(fixtures / module / "expected.tsv"), encoding="utf-8")
+    return destination
+
+
 def _positive_sams(fixtures, destination):
     templates, headers = {}, []
     loci = {20: ("AC", "GT"), 110: ("TA", "CG"), 200: ("GC", "AT")}
     for sample in ("A", "B"):
-        for line in (fixtures / f"dnp_engine/reads_{sample}.sam").read_text().splitlines():
+        for line in cpi_fixture_text(fixtures / f"dnp_engine/reads_{sample}.sam").splitlines():
             if line.startswith("@"):
                 if sample == "A":
                     headers.append(line)
@@ -322,6 +341,18 @@ def _positive_sams(fixtures, destination):
         (destination / f"{role}.sam").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def positive_cpi_inputs(fixtures: Path, destination: Path) -> None:
+    """Create the 96/4 maternal and 50/50 paternal SAMs and matching primary-autosome inputs."""
+    _positive_sams(fixtures, destination)
+    for source, target in (("reference.fa", "reference.fa"), ("DNP_list.txt", "dnp-panel.tsv")):
+        (destination / target).write_text(cpi_fixture_text(fixtures / "dnp_engine" / source), encoding="utf-8")
+    (destination / "population.tsv").write_text("chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\n" + "".join(
+        f"chr1\t{pos}\t{pos+1}\t0.75\t0.25\n" for pos in (50, 140, 230)), encoding="utf-8")
+    (destination / "first.tsv").write_text("chr\tpos1\tpos2\nchr1\t50\t51\n", encoding="utf-8")
+    (destination / "snp-panel.tsv").write_text(
+        "pos\tref\talt\nchr1:50\tA\tG\nchr1:140\tT\tC\nchr1:230\tG\tA\n", encoding="utf-8")
+
+
 def check_imported_tables(parent):
     root, plan, _ = check_plan(parent, ["cpi"])
     step = plan["steps"][0]
@@ -334,7 +365,7 @@ def check_imported_tables(parent):
                             ("Median_fetal_fraction_raw", .06), ("Median_fetal_fraction_percent", 6),
                             ("Max_logCPI", 1.301), ("Min_logCPI", .301), ("Median_logCPI", .602),
                             ("Mean_logCPI", .735), ("CPI_medianFF", .602),
-                            ("Error_constant", .0000892303778101497), ("Min_fetal_reads", 2)):
+                            ("Error_constant", .00008923), ("Min_fetal_reads", 2)):
         number(rows[0][field], expected, "Import CPI " + field)
     curves = list((output / "curves").glob("*.tsv"))
     require(len(curves) == 1, "Import: curva mancante o duplicata")
@@ -365,7 +396,7 @@ def _positive_snp_oracle(destination, role, n_ref, n_alt):
         writer.writerow(fields)
         for position, ref, alt in ((50, "A", "G"), (140, "T", "C"), (230, "G", "A")):
             counts = dict(sorted({ref: n_ref, alt: n_alt}.items()))
-            writer.writerow(["chrDnpSynthetic", position, ref, alt, n_ref, n_alt, 0, n_ref + n_alt,
+            writer.writerow(["chr1", position, ref, alt, n_ref, n_alt, 0, n_ref + n_alt,
                              n_ref / (n_ref + n_alt), *likelihoods, genotype, 0, 0,
                              "-".join(counts), "-".join(str(value) for value in counts.values())])
 
@@ -378,12 +409,12 @@ def prepare_inputs(fixtures: Path, generated: Path, samtools):
     positive.mkdir()
     dnp, snp = fixtures / "dnp_engine", fixtures / "snp_engine"
     reference = combined / "reference.fa"
-    reference.write_bytes((dnp / "reference.fa").read_bytes() + (snp / "reference.fa").read_bytes())
+    reference.write_text(cpi_fixture_text(dnp / "reference.fa") + cpi_fixture_text(snp / "reference.fa"), encoding="utf-8")
     samtools(["faidx", reference])
-    snp_lines = (snp / "reads.sam").read_text().splitlines()
+    snp_lines = cpi_fixture_text(snp / "reads.sam").splitlines()
     bams = []
     for index, source in enumerate(("A", "B", "A"), 1):
-        lines = (dnp / f"reads_{source}.sam").read_text().splitlines()
+        lines = cpi_fixture_text(dnp / f"reads_{source}.sam").splitlines()
         headers = [line for line in lines if line.startswith("@")] + [line for line in snp_lines if line.startswith("@SQ")]
         reads = [f"sample{index}_" + line for line in lines + snp_lines if not line.startswith("@")]
         sam = combined / f"sample{index}.sam"
@@ -391,10 +422,10 @@ def prepare_inputs(fixtures: Path, generated: Path, samtools):
         bam = combined / f"sample{index}.bam"
         samtools(["sort", "-o", bam, sam])
         bams.append(bam)
-    shutil.copyfile(dnp / "DNP_list.txt", combined / "dnp-panel.tsv")
-    shutil.copyfile(snp / "SNPlist.tsv", combined / "snp-panel.tsv")
+    (combined / "dnp-panel.tsv").write_text(cpi_fixture_text(dnp / "DNP_list.txt"), encoding="utf-8")
+    (combined / "snp-panel.tsv").write_text(cpi_fixture_text(snp / "SNPlist.tsv"), encoding="utf-8")
     # SNP2 needs the adjacent pileup positions to qualify the central SNP.
-    (combined / "snp-regions.bed").write_text("chrSynthetic\t48\t51\nchrSynthetic\t118\t121\n", encoding="utf-8")
+    (combined / "snp-regions.bed").write_text("chr2\t48\t51\nchr2\t118\t121\n", encoding="utf-8")
     pileup = combined / "sample1.pileup"
     samtools(["mpileup", "-f", reference, "-l", combined / "snp-regions.bed", "--output-QNAME", "-d", "0",
               "--no-output-ins", "--no-output-del", "--no-output-ends", "-o", pileup, bams[0]])
@@ -405,29 +436,25 @@ def prepare_inputs(fixtures: Path, generated: Path, samtools):
         pileups.append(path)
     for marker in ("dnp", "snp"):
         text = ("chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\n" + "".join(
-            f"chrDnpSynthetic\t{pos}\t{pos+1}\t0.6\t0.4\n" for pos in (50, 140, 230))) if marker == "dnp" else (
-            "chr\tpos\tRef_f.pop\tAlt_f.pop\nchrSynthetic\t50\t0.6\t0.4\nchrSynthetic\t120\t0.6\t0.4\n")
+            f"chr1\t{pos}\t{pos+1}\t0.6\t0.4\n" for pos in (50, 140, 230))) if marker == "dnp" else (
+            "chr\tpos\tRef_f.pop\tAlt_f.pop\nchr2\t50\t0.6\t0.4\nchr2\t120\t0.6\t0.4\n")
         (combined / f"{marker}-frequency.tsv").write_text(text, encoding="utf-8")
-    _positive_sams(fixtures, positive)
-    shutil.copyfile(dnp / "reference.fa", positive / "reference.fa")
-    shutil.copyfile(dnp / "DNP_list.txt", positive / "dnp-panel.tsv")
+    positive_cpi_inputs(fixtures, positive)
     samtools(["faidx", positive / "reference.fa"])
     for role in ("maternal", "paternal"):
         samtools(["sort", "-o", positive / f"{role}.bam", positive / f"{role}.sam"])
         _positive_snp_oracle(positive, role, *( (96, 4) if role == "maternal" else (50, 50)))
-    (positive / "population.tsv").write_text("chr\tpos1\tpos2\tRef_f.pop\tAlt_f.pop\n" + "".join(
-        f"chrDnpSynthetic\t{pos}\t{pos+1}\t0.75\t0.25\n" for pos in (50, 140, 230)), encoding="utf-8")
-    (positive / "first.tsv").write_text("chr\tpos1\tpos2\nchrDnpSynthetic\t50\t51\n", encoding="utf-8")
-    (positive / "snp-panel.tsv").write_text("pos\tref\talt\nchrDnpSynthetic:50\tA\tG\nchrDnpSynthetic:140\tT\tC\nchrDnpSynthetic:230\tG\tA\n", encoding="utf-8")
-    (combined / "invalid-six-columns.pileup").write_text("chrSynthetic\t50\tA\t1\t.\tI\n", encoding="utf-8")
+    (combined / "invalid-six-columns.pileup").write_text("chr2\t50\tA\t1\t.\tI\n", encoding="utf-8")
     (combined / "corrupt.bam").write_bytes(b"This is deliberately not a BAM file.\n")
-    return {"combined": combined, "positive": positive, "bams": bams, "pileups": pileups}
+    oracles = cpi_caller_oracles(fixtures, generated / "caller oracles")
+    return {"caller_oracles": oracles, "combined": combined, "positive": positive, "bams": bams, "pileups": pileups}
 
 
 def build_cases(fixtures: Path, generated: Path, metadata, *, fetal_sex=None):
     del generated
     c, positive = metadata["combined"], metadata["positive"]
     bams, pileups = metadata["bams"], metadata["pileups"]
+    oracles = metadata["caller_oracles"]
     bam_args = [part for bam in bams for part in ("--bam", bam)]
     dna = ["--reference", c / "reference.fa", "--panel", c / "dnp-panel.tsv"]
     snp = ["--panel", c / "snp-panel.tsv"]
@@ -444,16 +471,16 @@ def build_cases(fixtures: Path, generated: Path, metadata, *, fetal_sex=None):
         cases.append(value)
 
     for mode in ("serial", "cap2"):
-        add(f"dnp-three-{mode}", ["dnp-call", *bam_args, *dna], lambda run: check_dnp(run, fixtures),
+        add(f"dnp-three-{mode}", ["dnp-call", *bam_args, *dna], lambda run: check_dnp(run, oracles),
             mode=mode, compare_group="dnp-three")
     add("snp-bam", ["snp-call", "--bam", bams[0], "--reference", c / "reference.fa", *snp],
-        lambda run: check_snp(run / "output/SNPcall_output.txt", fixtures / "snp_engine/expected.tsv"), compare_group="snp-input-modes")
+        lambda run: check_snp(run / "output/SNPcall_output.txt", oracles / "snp_engine/expected.tsv"), compare_group="snp-input-modes")
     add("snp-pileup", ["snp-call", "--pileup", pileups[0], *snp],
-        lambda run: check_snp(run / "output/SNPcall_output.txt", fixtures / "snp_engine/expected.tsv"), compare_group="snp-input-modes")
+        lambda run: check_snp(run / "output/SNPcall_output.txt", oracles / "snp_engine/expected.tsv"), compare_group="snp-input-modes")
     add("snp-batch-bam", ["workflow", "snp-batch", *bam_args, "--reference", c / "reference.fa", *snp],
-        lambda run: check_snp_plan(run, fixtures / "snp_engine/expected.tsv", 3), mode="auto")
+        lambda run: check_snp_plan(run, oracles / "snp_engine/expected.tsv", 3), mode="auto")
     add("snp-batch-pileup", ["workflow", "snp-batch", *[part for path in pileups for part in ("--pileup", path)], *snp],
-        lambda run: check_snp_plan(run, fixtures / "snp_engine/expected.tsv", 3), mode="cap2")
+        lambda run: check_snp_plan(run, oracles / "snp_engine/expected.tsv", 3), mode="cap2")
     full = ["workflow", "analyze", "--caller", "both", "--analyses", "contamination,cpi,cpin",
             *[part for name, path in zip(("mother", "father", "child"), bams) for part in ("--sample", name, path)],
             "--reference", c / "reference.fa", "--dnp-panel", c / "dnp-panel.tsv", "--snp-panel", c / "snp-panel.tsv",
@@ -466,11 +493,11 @@ def build_cases(fixtures: Path, generated: Path, metadata, *, fetal_sex=None):
         full.extend(["--fetal-sex", "maternal_cfDNA", *fetal_sex_inputs(fetal_sex, "Female_fetus")])
         group = "all-six"
     for mode in ("serial", "auto", "cap2"):
-        add(f"{group}-{mode}", full.copy(), lambda run: check_all_modules(run, fixtures, fetal_sex=fetal_sex),
+        add(f"{group}-{mode}", full.copy(), lambda run: check_all_modules(run, oracles, fetal_sex=fetal_sex),
             mode=mode, compare_group=group)
     def contamination_plan(run):
         root, _, _ = check_plan(run, ["dnp-call", "contamination"])
-        return check_dnp(root / "steps/dnp", fixtures)
+        return check_dnp(root / "steps/dnp", oracles)
     add("preset-dnp-contamination", ["workflow", "dnp-contamination", *bam_args, *dna], contamination_plan)
     pairs = ["--pair", "family_a", positive / "maternal.bam", positive / "paternal.bam",
              "--reference", positive / "reference.fa", "--panel", positive / "dnp-panel.tsv", "--popfreq", positive / "population.tsv"]
@@ -480,7 +507,7 @@ def build_cases(fixtures: Path, generated: Path, metadata, *, fetal_sex=None):
         "--cutoff", "Full", positive / "dnp-panel.tsv", "--cutoff", "First", positive / "first.tsv", "--snp-panel", positive / "snp-panel.tsv"],
         lambda run: check_positive_cpi(run, contamination=True, snp=True, cutoffs=True, oracle_dir=positive), mode="auto")
     add("analyze-pileup", ["workflow", "analyze", "--caller", "snp", "--pileup", "source", pileups[0], "--snp-panel", c / "snp-panel.tsv"],
-        lambda run: check_snp_plan(run, fixtures / "snp_engine/expected.tsv", 1))
+        lambda run: check_snp_plan(run, oracles / "snp_engine/expected.tsv", 1))
     imported = fixtures / "five_modules/DNP/cpi"
     add("analyze-imported-tables", ["workflow", "analyze", "--caller", "tables", "--analyses", "cpi",
         "--dnp-table", "mother", imported / "MotherM.txt", "--dnp-table", "father", imported / "FatherF.txt",

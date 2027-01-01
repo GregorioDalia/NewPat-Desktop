@@ -7,7 +7,8 @@ helper <- file.path(root, "src/newpat_scientific/parallel.R")
 
 main <- function() {
   variables <- c("NEWPAT_EXECUTION_MODE", "NEWPAT_MAX_WORKERS", "NEWPAT_CPU_LIMIT",
-                 "NEWPAT_MEMORY_LIMIT_MIB", "NEWPAT_DNP_BLOCK_BYTES", "NEWPAT_DNP_LIMA_ARM64",
+                 "NEWPAT_DNP_PILEUP_WORKERS", "NEWPAT_DNP_R_WORKERS",
+                 "NEWPAT_MEMORY_LIMIT_MIB", "NEWPAT_DNP_BLOCK_BYTES", "NEWPAT_DNP_LIMA_ARM64", "NEWPAT_DNP_OPTIMIZED_IO",
                  "NEWPAT_PARALLEL_CHILD", "NEWPAT_PARALLEL_LOG_DIR", "NEWPAT_FIXED_RESOURCE_BUDGET")
   previous <- Sys.getenv(variables, unset = NA_character_)
   on.exit(for (name in names(previous)) {
@@ -190,6 +191,20 @@ main <- function() {
   }
   check(identical(before, fixed$newpat_parallel_budget(20, memory_mib = 1024)))
   sys.source(file.path(root, "src/newpat_scientific/dnp_blocks.R"), fixed)
+  reference <- tempfile()
+  writeLines(c("chr1\t10000\t10\t50\t51", "chr2\t10000\t10200\t50\t51"), paste0(reference, ".fai"))
+  on.exit(unlink(paste0(reference, ".fai")), add = TRUE)
+  settings <- list(baq = TRUE, redo_baq = FALSE, mapping_quality_adjustment = 0L,
+    count_overlaps = FALSE, include_orphans = FALSE, min_base_quality = 13L,
+    excluded_flags = 1796L, max_depth = 8000L)
+  for (acquire in 1:2) {
+    calculate <- 3L - acquire
+    Sys.setenv(NEWPAT_DNP_PILEUP_WORKERS = acquire, NEWPAT_DNP_R_WORKERS = calculate)
+    acquisition <- fixed$newpat_dnp_acquisition_budget(c("chr1", "chr2"), 1L, settings, reference)
+    check(acquisition$workers == acquire)
+    check(fixed$newpat_parallel_budget(8, memory_mib = 512, workers = fixed$newpat_dnp_r_workers())$workers == calculate)
+  }
+  Sys.unsetenv(c("NEWPAT_DNP_PILEUP_WORKERS", "NEWPAT_DNP_R_WORKERS"))
   target <- fixed$newpat_dnp_target_bytes(32 * MiB)
   check(target > 0 && target < 32 * MiB)
   check(fixed$newpat_dnp_target_bytes(1 * MiB) == 1 * MiB)
@@ -202,21 +217,22 @@ main <- function() {
     expected <- max(1, floor((remaining - 512) / 48 * MiB))
     check(tight$newpat_dnp_target_bytes(32 * MiB) == expected)
   }
-  Sys.setenv(NEWPAT_DNP_LIMA_ARM64 = "1")
-  for (capacity in c(1952, 3905, 4096, 4097, 8192)) {
-    tight$newpat_parallel_capacity <- function() list(memory_capacity_mib = capacity)
-    check(identical(tight$newpat_dnp_r_workers(), if (capacity <= 4096) 2L else NULL))
+  # Older launchers set different flags for WSL, native Linux and Lima.
+  # At the same four-CPU/4 GiB allocation, light blocks fit four workers
+  # and heavy blocks fit two, independent of the legacy hints.
+  for (flags in list(c("0", "0"), c("0", "1"), c("1", "1"))) {
+    Sys.setenv(NEWPAT_DNP_LIMA_ARM64 = flags[1L], NEWPAT_DNP_OPTIMIZED_IO = flags[2L])
+    check(is.null(fixed$newpat_dnp_r_workers()))
+    check(fixed$newpat_dnp_target_bytes(32 * MiB) == target)
+    for (mib in c(512, 1024)) {
+      budget <- fixed$newpat_parallel_budget(8, memory_mib = mib, workers = fixed$newpat_dnp_r_workers())
+      check(budget$workers == if (mib == 512) 4L else 2L)
+    }
   }
-  tight$newpat_parallel_capacity <- function() list(memory_capacity_mib = NULL)
-  check(is.null(tight$newpat_dnp_r_workers()))
-  check(fixed$newpat_dnp_r_workers() == 2L)
-  check(fixed$newpat_dnp_target_bytes(32 * MiB) > target)
-  check(fixed$newpat_parallel_budget(8, memory_mib = 512, workers = fixed$newpat_dnp_r_workers())$workers == 2L)
-  check(fixed$newpat_parallel_budget(8, memory_mib = 512)$workers == 4L)
   Sys.setenv(NEWPAT_MAX_WORKERS = "3")
   check(is.null(fixed$newpat_dnp_r_workers()))
   check(fixed$newpat_parallel_budget(8, memory_mib = 512, workers = fixed$newpat_dnp_r_workers())$workers == 3L)
-  Sys.unsetenv(c("NEWPAT_DNP_LIMA_ARM64", "NEWPAT_MAX_WORKERS"))
+  Sys.unsetenv(c("NEWPAT_DNP_LIMA_ARM64", "NEWPAT_DNP_OPTIMIZED_IO", "NEWPAT_MAX_WORKERS"))
   Sys.setenv(NEWPAT_EXECUTION_MODE = "serial")
   check(fixed$newpat_dnp_target_bytes(32 * MiB) == 32 * MiB)
   Sys.unsetenv("NEWPAT_EXECUTION_MODE")

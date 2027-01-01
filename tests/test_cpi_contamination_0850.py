@@ -44,7 +44,7 @@ class MarkerAwareAdaptersTests(unittest.TestCase):
         }, panel
 
     def test_marker_specific_default_error_constants_and_preserved_panel_alleles(self):
-        for marker, expected in (("SNP", 0.001), ("DNP", 0.0000892303778101497)):
+        for marker, expected in (("SNP", 0.001), ("DNP", 0.00008923)):
             with self.subTest(marker=marker):
                 request, _ = self.fixture(marker)
                 argv = prepare_cpi(request)
@@ -86,6 +86,16 @@ class MarkerAwareAdaptersTests(unittest.TestCase):
             self.assertEqual(argv[-1], "--include_zero" if include else "--exclude_zero")
             self.assertEqual(Path(argv[0]).name, f"{marker}panel.txt")
 
+    def test_contamination_rejects_hidden_and_reserved_aliases_at_engine_boundary(self):
+        source, panel = self.fixture("SNP")
+        for alias in ("summary.txt", "SUMMARY.txt", ".sample.txt"):
+            request = {key: deepcopy(source[key]) for key in ("schema_version", "samples", "work_dir", "out_dir")}
+            request.update(workflow="contamination", panel=str(panel))
+            request["samples"][0]["name"] = alias
+            with self.subTest(alias=alias), self.assertRaisesRegex(ValidationError, "nascosti o riservati"):
+                prepare_contamination(request)
+            self.assertFalse(Path(request["work_dir"]).exists())
+
     def test_contamination_rejects_mixed_types_and_malformed_sample_before_writes(self):
         source, panel = self.fixture("SNP")
         other, _ = self.fixture("DNP")
@@ -99,6 +109,37 @@ class MarkerAwareAdaptersTests(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 prepare_contamination(case)
         self.assertFalse(Path(request["work_dir"]).exists())
+
+    def test_contamination_requires_both_alleles_before_staging_and_preserves_case(self):
+        for marker, site, valid, invalid in (("SNP", "chr1\t10", "t\tC", "T\tA,C"),
+                                              ("DNP", "chr1\t10\t11", "at\tTC", "AT\tat")):
+            source, panel = self.fixture(marker)
+            request = {key: source[key] for key in ("schema_version", "samples", "work_dir", "out_dir")}
+            request.update(workflow="contamination", panel=str(panel))
+            first, second = [Path(item["path"]) for item in request["samples"]]
+            columns = "chr\tpos" if marker == "SNP" else "chr\tpos1\tpos2"
+            body = f"{columns}\tN_REF\tN_ALT\tN_Other"
+            ref, alt = valid.split("\t")
+            for fields, bases, missing in (("", "", "ALT, REF"), ("\tREF", "\t" + ref, "ALT"),
+                                          ("\tALT", "\t" + alt, "REF")):
+                first.write_text(f"{body}{fields}\n{site}\t4\t0\t0{bases}\n", encoding="utf-8")
+                with self.subTest(marker=marker, missing=missing), self.assertRaisesRegex(
+                        ValidationError, f"colonne mancanti in MotherM.txt: {missing}$"):
+                    prepare_contamination(request)
+                self.assertFalse(Path(request["work_dir"]).exists() or Path(request["out_dir"]).exists())
+            first.write_text(f"{body}\tREF\tALT\n{site}\t4\t0\t0\t{valid}\n", encoding="utf-8")
+
+            def populate(alleles):
+                second.write_text(f"{body}\tREF\tALT\n{site}\t4\t0\t0\t{alleles}\n", encoding="utf-8")
+
+            populate(invalid)
+            with self.assertRaisesRegex(ValidationError, "FatherF.txt: riga 2, .*ALT"):
+                prepare_contamination(request)
+            self.assertFalse(Path(request["work_dir"]).exists() or Path(request["out_dir"]).exists())
+            populate(valid)
+            staged = Path(prepare_contamination(request)[1])
+            for path in (first, second):
+                self.assertEqual((staged / path.name).read_bytes(), path.read_bytes())
 
 
 if __name__ == "__main__":

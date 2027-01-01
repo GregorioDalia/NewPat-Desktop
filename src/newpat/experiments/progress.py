@@ -178,6 +178,8 @@ _PHASE_LABELS = {
     "pileup-index": "Indicizzazione del pileup", "pileup-reading": "Lettura pileup",
     "dnp-processing": "Calcolo DNP", "plots": "Creazione grafici",
     "dnp-indexed-selection": "Selezione indicizzata delle letture",
+    "dnp-target-selection": "Selezione delle letture sulle regioni del pannello DNP",
+    "snp-target-selection": "Selezione delle letture sulle regioni del pannello SNP",
     "dnp-indexed-pileup": "Pileup dalle regioni indicizzate", "dnp-pileup": "Preparazione pileup DNP",
 }
 

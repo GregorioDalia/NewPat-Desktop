@@ -43,7 +43,7 @@ def test_published_bundle_matches_the_browsable_example_and_its_manifest():
 def test_marker_inputs_are_accepted_by_the_normal_scientific_validators(marker):
     marker_type = marker.upper()
     caller = read_dnp_list if marker == "dnp" else read_snp_list
-    sites = caller(ROOT / "panels" / f"{marker}.tsv")
+    sites = caller(ROOT / "panels" / f"{marker}.tsv", region="autosomes")
     assert len(sites) == 3
     assert not require_population_frequencies(ROOT / "frequencies" / f"{marker}.tsv", marker_type)
     full = read_position_panel(ROOT / "panels" / f"{marker}-full.tsv", marker_type)

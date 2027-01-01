@@ -7,9 +7,10 @@ def coordinate_header(marker):
     return ("chr", "pos") if marker == "SNP" else ("chr", "pos1", "pos2")
 
 
-def coordinate(marker, locus):
+def coordinate(marker, locus, chromosome=None):
     start = 10 * locus
-    chromosome = "NA" if locus % 3 == 0 else "01"
+    if chromosome is None:
+        chromosome = "chr2" if locus % 3 == 0 else "1"
     return (chromosome, start) if marker == "SNP" else (chromosome, start, start + 1)
 
 
@@ -25,12 +26,12 @@ def write_table(path, header, rows):
         writer.writerows(rows)
 
 
-def write_calls(path, marker, counts, *, swap=False):
+def write_calls(path, marker, counts, *, swap=False, chromosome=None):
     bases = alleles(marker)
     rows = []
     for locus, (ref, alt, other) in counts:
         pair = bases[::-1] if swap else bases
         reads = (alt, ref, other) if swap else (ref, alt, other)
         total = sum(reads)
-        rows.append((*coordinate(marker, locus), *pair, *reads, total if total else "NA"))
+        rows.append((*coordinate(marker, locus, chromosome), *pair, *reads, total if total else "NA"))
     write_table(path, (*coordinate_header(marker), "REF", "ALT", "N_REF", "N_ALT", "N_Other", "total_count"), rows)

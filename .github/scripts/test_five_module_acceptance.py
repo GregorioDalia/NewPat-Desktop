@@ -508,6 +508,45 @@ class FiveModuleAcceptanceTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "measured workload"):
                 self.verify()
 
+    def test_separate_pileups_preserve_sample_identity_and_both_execution_modes(self):
+        self.prepare_parallel_report()
+        qualified = self.caller_report_fixture()
+        qualified["schema_version"] = 2
+        for name, run in qualified["acquisitions"].items():
+            dnp = name == "dnp-call"
+            run["strategy"] = "per-sample" if dnp else "indexed-chromosomes"
+            run["index_access"] = {"serial": "sequential-scan", "auto": "sequential-scan" if dnp else "private-target-index"}
+            files = {"sample_0001.pileup": "a" * 64, "sample_0002.pileup": "b" * 64} if dnp else {"pileup.txt": "c" * 64}
+            tables = ({f"individual_outputs/full_output_{key[:-7]}.txt": value for key, value in files.items()}
+                      if dnp else {"SNPcall_output.txt": "d" * 64})
+            for mode in ("serial", "auto"):
+                run["pileup_sha256"][mode] = files.copy()
+                run["scientific_tables_sha256"][mode] = tables.copy()
+        self.caller_parallel = qualified
+        self.write_reports()
+        self.assertEqual(self.verify()["caller_parallel_qualification"]["acquisitions_verified"], ["dnp-call", "snp-call"])
+        for bad in ("missing-sample", "reordered-hash", "invalid-hash", "missing-table", "snp-index", "mode-missing"):
+            self.caller_parallel = copy.deepcopy(qualified)
+            dnp = self.caller_parallel["acquisitions"]["dnp-call"]
+            if bad == "reordered-hash":
+                dnp["pileup_sha256"]["auto"].update({"sample_0001.pileup": "b" * 64, "sample_0002.pileup": "a" * 64})
+            elif bad == "missing-sample":
+                for mode in ("auto", "serial"):
+                    del dnp["pileup_sha256"][mode]["sample_0002.pileup"]
+            elif bad == "invalid-hash":
+                for mode in ("auto", "serial"):
+                    dnp["pileup_sha256"][mode]["sample_0001.pileup"] = "invalid"
+            elif bad == "missing-table":
+                for mode in ("auto", "serial"):
+                    del dnp["scientific_tables_sha256"][mode]["individual_outputs/full_output_sample_0002.txt"]
+            elif bad == "mode-missing":
+                del dnp["pileup_sha256"]["serial"]
+            else:
+                self.caller_parallel["acquisitions"]["snp-call"]["index_access"]["auto"] = "sequential-scan"
+            self.write_reports()
+            with self.subTest(case=bad), self.assertRaises(ValueError):
+                self.verify()
+
     def test_0910_publication_requires_both_source_bound_fetal_sex_examples(self):
         report = self.caller_report_fixture()
 

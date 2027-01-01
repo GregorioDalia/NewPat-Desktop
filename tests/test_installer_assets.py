@@ -75,7 +75,10 @@ class InstallerAssetTests(unittest.TestCase):
         version = assets.checked_version(project)
         self.assertEqual(__version__, version)
         bootstrap = (project / "installer/windows/bootstrap-common.ps1").read_text(encoding="utf-8")
-        self.assertIn("$manifest.version -cne (Get-NewPatApplicationVersion)", bootstrap)
+        # Only maintenance may read a pending version. Setup must still pass
+        # its own application version into the shared manifest validator.
+        self.assertIn("return Read-NewPatVersionManifest $Path (Get-NewPatApplicationVersion)", bootstrap)
+        self.assertIn("$manifest.version -cne $ExpectedVersion", bootstrap)
         setup = (project / "installer/windows/NewPat.iss").read_text(encoding="utf-8")
         self.assertIn('#include BootstrapDir + "\\bootstrap-profile.iss"', setup)
         definition = assets.installation_profile_include(dict(

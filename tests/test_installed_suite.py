@@ -200,6 +200,25 @@ class InstalledSuiteTests(unittest.TestCase):
         probe({**original, "fetal-sex": {}})
         self.assertIn("fetal-sex", self.driver.report["modules"])
 
+    def test_endpoint_rules_are_paired_on_both_modules_and_required_on_1_0(self):
+        modules = {name: {"parameters": {}} for name in ("dnp-call", "snp-call", "contamination", "cpi", "cpin")}
+
+        def probe():
+            payload = json.dumps({"modules": modules, "effective": modules})
+            with patch.object(self.driver, "probe", return_value=self.process_result(stdout=payload, code=0)):
+                self.driver.probe_scientific_modules()
+            return self.driver.report["custom_cpi_bounds"]
+
+        self.assertFalse(probe())
+        self.driver.installation_version = "1.0.0"
+        with self.assertRaisesRegex(ValueError, "estremi CPI"):
+            probe()
+        modules["cpi"]["parameters"] = {"log_cpi_exclude_at_lower": {}, "log_cpi_include_at_upper": {}}
+        with self.assertRaisesRegex(ValueError, "estremi CPI"):
+            probe()
+        modules["cpin"]["parameters"] = modules["cpi"]["parameters"].copy()
+        self.assertTrue(probe())
+
     def test_published_prenatal_cases_check_both_markers_and_the_entire_curve(self):
         with patch.object(sys, "path", [str(suite.HARNESS), *sys.path]):
             import installed_models as models
@@ -248,6 +267,7 @@ class InstalledSuiteTests(unittest.TestCase):
             self.assertEqual(merged.read_bytes(), autosomes.read_bytes() + x.read_bytes().partition(b"\n")[2])
             self.assertEqual(case["validate"](self.driver.runs / sample), original["validate"](self.driver.runs / sample))
         metadata = {"combined": self.root, "positive": self.root,
+                    "caller_oracles": self.driver.generated / "caller oracles",
                     "bams": [self.root / f"sample{i}.bam" for i in range(3)],
                     "pileups": [self.root / f"sample{i}.pileup" for i in range(3)]}
         combined = workflows.build_cases(self.driver.fixtures, self.driver.generated, metadata, fetal_sex=fixture)

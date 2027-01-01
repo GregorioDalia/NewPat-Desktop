@@ -4,7 +4,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from reference_fixtures import bgzf_block
 from newpat_scientific.errors import ValidationError
+from newpat_scientific.files import require_snp_pileup
 from newpat_scientific.snp import prepare_snp
 
 
@@ -22,7 +24,7 @@ class SnpEngineTests(unittest.TestCase):
         self.bam = self.inputs / "sample.bam"
         self.bam.write_bytes(b"BAM fixture, parsed by samtools only")
         self.reference = self.inputs / "genome.fa"
-        self.reference.write_text(">chr1\n" + "A" * 200 + "\n", encoding="utf-8")
+        self.reference.write_text(">chr1\n" + "A" * 200 + "\n", encoding="utf-8", newline="\n")
         Path(str(self.reference) + ".fai").write_text("chr1\t200\t6\t200\t201\n", encoding="utf-8")
         self.work = self.root / "results/work"
         self.output = self.root / "results/output"
@@ -52,6 +54,52 @@ class SnpEngineTests(unittest.TestCase):
         self.assertEqual({p.name for p in self.work.iterdir()}, {"SNPpanel.tsv", "input-validation.json"})
         self.assertEqual(list(self.output.iterdir()), [])
         self.assertEqual(original, {path: path.read_bytes() for path in self.inputs.iterdir()})
+
+    def test_import_rejects_ambiguous_or_inconsistent_tail_before_preparation(self):
+        first = "chr1\t99\tA\t1\t.\tI\ta"
+        for extra, width in (("\t0", 8), ("\t0\t0", 9), ("\t2\tCC\tII\tb,c", 11)):
+            with self.subTest(width=width):
+                self.pileup.write_text(first + "\n\n" + first + extra + "\n")
+                with self.assertRaisesRegex(ValidationError, rf"pileup\.txt: riga 3, trovate {width} colonne"):
+                    prepare_snp(self.request)
+                self.assert_no_preparation()
+
+    def test_uniform_layout_must_identify_one_sample(self):
+        first = "chr1\t100\tA\t1\t.\tI\tread1"
+        for width in (7, 8, 10, 14, 16, 20):
+            with self.subTest(width=width):
+                self.pileup.write_text(first + "\t0" * (width - 7) + "\n")
+                require_snp_pileup(self.pileup)
+        for width in (9, 11, 12, 13, 15, 19, 28):
+            with self.subTest(width=width):
+                self.pileup.write_text(first + "\t0" * (width - 7) + "\n")
+                with self.assertRaisesRegex(ValidationError, rf"riga 1, trovate {width} colonne.*un solo BAM"):
+                    prepare_snp(self.request)
+                self.assert_no_preparation()
+
+    def test_import_checks_read_identifiers_on_every_covered_row_before_preparation(self):
+        first = "chr1\t100\tA\t1\t.\tI\tread1"
+        for depth, names in ((1, ""), (1, "*"), (0, "read"), (2, "one"), (2, "one,two,three"),
+                             (2, "one,"), (2, ",two"), (3, "one,,three"), (2, "one,one"),
+                             (1, "read name"), (1, "read@1"), (1, "é"), (1, "x" * 255)):
+            with self.subTest(depth=depth, names=names):
+                self.pileup.write_text(f"{first}\n\nchrX\t77\tA\t{depth}\t.\tI\t{names}\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValidationError, r"pileup\.txt: riga 3, .*QNAME.*ciascun campione"):
+                    prepare_snp(self.request)
+                self.assert_no_preparation()
+
+    def test_import_accepts_zero_depth_and_distinct_sam_read_names_verbatim(self):
+        names = ",".join(["0", "00", "NA", "read*1", "x" * 254])
+        self.pileup.write_text(f"chr1\t99\tA\t0\t*\t*\t*\n"
+                               f"chr1\t100\tA\t5\t.....\tIIIII\t{names}\n"
+                               f"chr1\t101\tA\t5\t.....\tIIIII\t{names}\n", encoding="utf-8")
+        self.assertIsNone(prepare_snp(self.request).preparation_command)
+
+    def test_import_requires_a_quality_for_each_named_observation(self):
+        self.pileup.write_text("chr1\t100\tA\t2\t..\tI\tone,two\n")
+        with self.assertRaisesRegex(ValidationError, r"riga 1, attese 2 qualità"):
+            prepare_snp(self.request)
+        self.assert_no_preparation()
 
     def test_bam_preserves_three_base_windows_exact_flags_and_optional_index(self):
         original = {path: path.read_bytes() for path in self.inputs.iterdir()}
@@ -138,13 +186,17 @@ class SnpEngineTests(unittest.TestCase):
             prepare_snp(self.bam_request())
         self.assert_no_preparation()
         compressed = self.inputs / "genome.fa.gz"
-        compressed.write_bytes(b"BGZF content is read by samtools")
+        compressed.write_bytes(bgzf_block(self.reference.read_bytes()) + bgzf_block(b""))
         Path(str(compressed) + ".fai").write_bytes(index_bytes)
         request = {**self.bam_request(), "reference": str(compressed)}
         with self.assertRaisesRegex(ValidationError, "Indice FASTA BGZF non trovato"):
             prepare_snp(request)
         self.assert_no_preparation()
-        Path(str(compressed) + ".gzi").write_bytes(b"gzi")
+        Path(str(compressed) + ".gzi").write_bytes(b"stale")
+        with self.assertRaisesRegex(ValidationError, "non corrispondono al FASTA"):
+            prepare_snp(request)
+        self.assert_no_preparation()
+        Path(str(compressed) + ".gzi").write_bytes(bytes(8))
         prepared = prepare_snp(request)
         self.assertEqual(prepared.preparation_command[3], str(compressed))
 

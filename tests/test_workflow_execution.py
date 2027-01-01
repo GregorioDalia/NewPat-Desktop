@@ -45,8 +45,9 @@ class WorkflowExecutionTests(unittest.TestCase):
         self.root = Path(self.temporary.name).resolve()
         self.inputs = self.root / "inputs"
         self.inputs.mkdir()
-        for name in ("sample_0001.bam", "sample_0002.bam", "reference.fa", "reference.fa.fai"):
+        for name in ("sample_0001.bam", "sample_0002.bam"):
             (self.inputs / name).write_text(name, encoding="utf-8")
+        (self.inputs / "reference.fa").write_bytes(b">chr1\n" + b"A" * 200 + b"\n")
         (self.inputs / "reference.fa.fai").write_text("chr1\t200\t6\t200\t201\n", encoding="utf-8")
         (self.inputs / "panel.tsv").write_text("chr1\t10\t11\tAA\tGG\n", encoding="utf-8")
         self.scripts = {}
@@ -143,6 +144,7 @@ class WorkflowExecutionTests(unittest.TestCase):
                             "\t".join([*iteration_fields, "Cutoff", "HET_with_frequency"]) + "\n", encoding="utf-8")
                         stem = native_pair + (f"_panel_{index}" if len(cutoffs) > 1 else "")
                         (output / f"{stem}_CPI_iterations.csv").write_text(",".join(iteration_fields) + "\n")
+                        (output / f"{stem}_HET_child_sites.txt").write_text("chr\tpos1\tpos2\tfetal_reads\n")
                         (output / f"{stem}_HOM_child_sites.txt").write_text(
                             "chr\tpos1\tpos2\tPaternal_allele\tFather_genotype\tMismatch\tPaternity_Index\n")
                         row = {name: "NA" for name in columns}
@@ -243,6 +245,7 @@ class WorkflowExecutionTests(unittest.TestCase):
         with self.assertRaises(PlanExecutionError) as caught:
             self.execute()
         self.assertEqual(caught.exception.code, "execution.sample_identity")
+        self.assertIn("donor_a and donor_b", str(caught.exception))
         self.assertFalse(self.run.exists())
 
     def test_missing_reference_index_is_preflight_failure(self):
@@ -405,7 +408,7 @@ class WorkflowExecutionTests(unittest.TestCase):
 
     def test_imported_tables_execute_without_dnp(self):
         source = self.inputs / "provided.tsv"
-        source.write_text("chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\nchr1\t10\t11\t300\t0\t0\n", encoding="utf-8")
+        source.write_text("chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\nchr1\t10\t11\tAA\tCC\t300\t0\t0\n", encoding="utf-8")
         self.plan["samples"] = [{"id": "imported", "kind": "dnp-table", "path": str(source)}]
         self.plan["steps"] = [self.plan["steps"][0]]
         self.plan["steps"][0]["inputs"]["samples"] = [{"sample": "imported"}]
@@ -495,7 +498,8 @@ class WorkflowExecutionTests(unittest.TestCase):
         self.assertEqual([entry["cutoff"] for entry in pairs[0]["summary_rows"]], ["Full", "Subset"])
         for pair in pairs:
             for index, curve in enumerate(pair["curves"], 1):
-                for field, suffix in (("hom_sites", "_HOM_child_sites.txt"), ("iterations", "_CPI_iterations.csv")):
+                for field, suffix in (("hom_sites", "_HOM_child_sites.txt"), ("het_sites", "_HET_child_sites.txt"),
+                                      ("iterations", "_CPI_iterations.csv")):
                     entry = curve[field]
                     table = self.run / entry["path"]
                     self.assertEqual(table.name, f"{pair['native_pair']}_panel_{index}{suffix}")
@@ -505,6 +509,33 @@ class WorkflowExecutionTests(unittest.TestCase):
                                  ("unclassified sample.txt", "Mothers0003.txt")):
             self.assertEqual((self.inputs / original).read_bytes(), (self.run / "steps/cpi/work/inputs" / staged).read_bytes())
         self.assertEqual(before, {p.name: p.read_bytes() for p in self.inputs.iterdir()})
+
+    def test_reviewed_cpi_does_not_change_the_shared_father_in_a_second_pair(self):
+        step = self.add_cpi(imported=True, shared_father=True)
+        paths = {s["id"]: Path(s["path"]) for s in self.plan["samples"]}
+        added = b"chr1\t12\t13\tAA\tGG\t10\t0\t0\t10\n"
+        for path in paths.values():
+            path.write_bytes(path.read_bytes() + added)
+        originals = {sid: path.read_bytes() for sid, path in paths.items()}
+        second = copy.deepcopy(step)
+        second["id"] = "cpi_family_B"
+        second["inputs"]["pairs"] = [step["inputs"]["pairs"].pop()]
+        self.plan["steps"].append(second)
+        step["parameters"]["locus_reviews"] = {
+            sid: {"source_sha256": hashlib.sha256(originals[sid]).hexdigest(),
+                  "loci": [["chr1", 12, 13]], "reasons": ["Review"]}
+            for sid in ("maternal_A", "paternal_A")}
+        result = self.execute()
+        self.assertEqual(result["status"], "succeeded")
+        reviewed, untouched = result["steps"]
+        self.assertNotIn("locus_reviews", untouched)
+        for sid, name in (("maternal_A", "Mothers0001.txt"), ("paternal_A", "Fathers0002.txt")):
+            audit = reviewed["locus_reviews"][sid]
+            self.assertEqual((audit["total"], audit["retained"], audit["reasons"]), (2, 1, ["Review"]))
+            self.assertEqual((self.run / "steps/cpi/work/inputs" / name).read_bytes(), originals[sid][:-len(added)])
+        self.assertEqual((self.run / "steps/cpi_family_B/work/inputs/Fathers0002.txt").read_bytes(),
+                         originals["paternal_A"])
+        self.assertEqual(originals, {sid: path.read_bytes() for sid, path in paths.items()})
 
     def test_cpi_missing_or_invalid_external_input_fails_before_any_analysis(self):
         original = copy.deepcopy(self.plan)
@@ -569,7 +600,7 @@ class WorkflowExecutionTests(unittest.TestCase):
         for mutation in ("summary_missing", "settings_missing", "pair_missing", "combined_missing", "wrong_pair", "wrong_cutoff",
                          "wrong_marker", "wrong_read_threshold", "wrong_error_constant",
                          "duplicate_row", "missing_column", "invalid_pdf", "unexpected_pdf", "outside_pdf",
-                         "missing_hom_audit", "extra_iteration", "invalid_hom_summary"):
+                         "missing_hom_audit", "missing_het_audit", "extra_iteration", "invalid_hom_summary"):
             with self.subTest(mutation=mutation):
                 self.run = self.root / f"cpi_{mutation}"
                 self.add_cpi(imported=True, mode="named")
@@ -583,6 +614,8 @@ class WorkflowExecutionTests(unittest.TestCase):
                         summary.unlink()
                     elif mutation == "missing_hom_audit":
                         next(output.glob("*_HOM_child_sites.txt")).unlink()
+                    elif mutation == "missing_het_audit":
+                        next(output.glob("*_HET_child_sites.txt")).unlink()
                     elif mutation == "extra_iteration":
                         audit = next(output.glob("*_CPI_iterations.csv"))
                         audit.write_text(audit.read_text() * 2)

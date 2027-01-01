@@ -57,8 +57,14 @@ dnplist <- newpat_read_marker_table(panel_file, header=has_header, sep="\t",
                       stringsAsFactors=FALSE, check.names=FALSE, chromosome_column=if (has_header) raw_fields[match("chr", first_fields)] else "V1",
                       quote="", comment.char="",
                       colClasses=if (has_header) {
-                        setNames("character", raw_fields[match("chr", first_fields)])
-                      } else c("character", rep(NA_character_, length(first_fields) - 1L)))
+                        text_fields <- raw_fields[first_fields %in% c("chr", "ref", "alt")]
+                        setNames(rep("character", length(text_fields)), text_fields)
+                      } else {
+                        classes <- rep(NA_character_, length(first_fields))
+                        classes[1L] <- "character"
+                        if (length(classes) %in% 4:5) classes[(length(classes)-1L):length(classes)] <- "character"
+                        classes
+                      })
 if (has_header) {
   cleaned <- clean(names(dnplist))
   for (column in c("chr", "pos", "pos1", "pos2", "REF", "ALT")) {
@@ -123,6 +129,8 @@ contamination_summary <- data.frame(
 
 process_df <- function(file_path) {
 
+  header <- strsplit(readLines(file_path, n=1L, warn=FALSE), "\t", fixed=TRUE)[[1]]
+  text_fields <- intersect(c("chr", "REF", "ALT"), header)
   df <- newpat_read_marker_table(
     file_path,
     header = TRUE,
@@ -132,7 +140,7 @@ process_df <- function(file_path) {
     fill = TRUE,
     stringsAsFactors = FALSE,
     check.names = FALSE,
-    colClasses = c(chr="character")
+    colClasses = setNames(rep("character", length(text_fields)), text_fields)
   )
 
   if (marker_type(df, basename(file_path)) != marker) {

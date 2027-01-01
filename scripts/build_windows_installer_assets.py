@@ -144,7 +144,7 @@ def gzip_export(command: list[str], destination: Path) -> None:
 
 
 def validate_rootfs_provenance(project: Path, provenance: dict) -> None:
-    if not isinstance(provenance, dict) or provenance.get("schema_version") != 2:
+    if not isinstance(provenance, dict) or provenance.get("schema_version") not in (2, 3):
         raise ValueError("Schema della provenienza del componente WSL non supportato.")
     if (provenance.get("source_sha256") != component.source_inventory(project / "installer/runtime")
             or provenance.get("component_sha256") != component.component_identity(provenance)):
@@ -197,7 +197,7 @@ def reuse_rootfs(previous_directory: Path | None, expected: dict, destination: P
         return None
     validate_manifest(previous)
     provenance = previous.get("rootfs_provenance", {})
-    if provenance.get("schema_version") != 2:
+    if provenance.get("schema_version") not in (2, 3):
         return None
     identifier = component.component_identity(provenance)
     if provenance.get("component_sha256") != identifier:

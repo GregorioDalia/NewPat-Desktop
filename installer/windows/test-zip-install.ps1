@@ -113,7 +113,18 @@ try {
         [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
         Copy-Item -LiteralPath (Join-Path $sourceRoot $relative) -Destination $target
     }
-    Set-FixtureFunction (Join-Path $app 'installer/windows/bootstrap-common.ps1') 'Assert-NewPatWindowsUser' 'function Assert-NewPatWindowsUser { }'
+    # This boundary runs after the extracted bundle has passed its source checks.
+    Set-FixtureFunction (Join-Path $app 'installer/windows/bootstrap-common.ps1') 'Assert-NewPatWindowsUser' @'
+function Assert-NewPatWindowsUser {
+    $app = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $icon = Join-Path $app 'assets\branding\newpat-icon.ico'
+    if ($env:NEWPAT_ZIP_FIXTURE_STAGING -ceq 'copy') {
+        $script:lockedIcon = [IO.File]::Open($icon, 'Open', 'Read', 'None')
+    } elseif ($env:NEWPAT_ZIP_FIXTURE_STAGING -ceq 'validation') {
+        [IO.File]::AppendAllText($icon, 'changed after preflight')
+    }
+}
+'@
     Set-FixtureFunction (Join-Path $app 'installer/windows/activity-lock.ps1') 'Get-NewPatActivityRuntime' @'
 function Get-NewPatActivityRuntime([string] $Directory = $PSScriptRoot) {
     return [pscustomobject]@{
@@ -141,7 +152,7 @@ if ($env:NEWPAT_ZIP_FIXTURE_PHASE -ceq 'awaiting_reboot') { exit 3010 }
 exit 1
 '@ | Set-Content -LiteralPath (Join-Path $app 'installer/windows/bootstrap.ps1') -Encoding UTF8
     $powershell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    Write-FixtureManifest $app $assets '0.9.9' ('a' * 40)
+    Write-FixtureManifest $app $assets '0.9.100' ('a' * 40)
     $env:NEWPAT_ZIP_FIXTURE_PHASE = 'awaiting_reboot'
     & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'installer/windows/install-zip.ps1') -BundleDirectory $bundle
     Assert-Test ($LASTEXITCODE -eq 3010) 'first ZIP installation returns reboot code'
@@ -155,7 +166,7 @@ exit 1
     Assert-Test ($LASTEXITCODE -eq 0) 'installed resume completes without extracted bundle'
     [IO.Directory]::Move(($app + '-removed'), $app)
     [IO.Directory]::Move(($assets + '-removed'), $assets)
-    Assert-Test ((Read-NewPatZipPointer $root).version -ceq '0.9.9') 'first ready installation activated'
+    Assert-Test ((Read-NewPatZipPointer $root).version -ceq '0.9.100') 'first ready installation activated'
     Assert-Test ((Get-NewPatZipRoot (Read-NewPatZipPointer $root).app_dir) -ceq $root) 'local root persisted in installed marker'
     foreach ($launcher in @('2_LAUNCH.cmd', '1_RESUME_SETUP.cmd', 'NewPat.lnk')) {
         Assert-Test (Test-Path -LiteralPath (Join-Path $root $launcher)) ("local launcher created: $launcher")
@@ -180,31 +191,95 @@ exit 1
     Copy-Item -LiteralPath $assets -Destination (Join-Path $bundle 'assets') -Recurse
     $app = Join-Path $bundle 'app'
     $assets = Join-Path $bundle 'assets'
-    Write-FixtureManifest $app $assets '0.9.10' ('b' * 40)
+    Write-FixtureManifest $app $assets '1.0.0' ('b' * 40)
+    $versions = Join-Path $root 'versions'
+    $otherStaging = Join-Path $versions ('.staging-' + ('c' * 32))
+    [IO.Directory]::CreateDirectory($otherStaging) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $otherStaging 'keep.txt'), 'another attempt')
+    $sourceIcon = Join-Path $app 'assets\branding\newpat-icon.ico'
+    $originalIcon = [IO.File]::ReadAllBytes($sourceIcon)
+    foreach ($failure in @('copy', 'validation')) {
+        $env:NEWPAT_ZIP_FIXTURE_STAGING = $failure
+        $messages = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'installer/windows/install-zip.ps1') -BundleDirectory $bundle -InstallRoot $root
+        Assert-Test ($LASTEXITCODE -eq 1 -and ($messages -join ' ') -match 'ERRORE:') "ZIP reports the $failure failure"
+        if ($failure -ceq 'validation') {
+            Assert-Test (($messages -join ' ') -match 'File ZIP mancante o modificato: assets/branding/newpat-icon\.ico') 'staged validation identifies the changed file'
+        }
+        $remaining = @(Get-ChildItem -LiteralPath $versions -Directory -Force -Filter '.staging-*')
+        Assert-Test ($remaining.Count -eq 1 -and $remaining[0].FullName -ceq $otherStaging) "failed $failure removes only its own staging directory"
+        Assert-Test ([IO.File]::ReadAllText((Join-Path $otherStaging 'keep.txt')) -ceq 'another attempt') 'other staging contents preserved'
+        Assert-Test ((Read-NewPatZipPointer $root).version -ceq '0.9.100') "old ZIP remains active after $failure"
+        Assert-Test (-not (Test-Path -LiteralPath (Get-NewPatZipProject $root '1.0.0' ('b' * 40)))) 'no partial version is installed'
+        Assert-Test (-not (Test-Path -LiteralPath (Join-Path $root 'pending.json'))) 'no partial version is scheduled for resume'
+        [IO.File]::WriteAllBytes($sourceIcon, $originalIcon)
+    }
+    Remove-Item Env:NEWPAT_ZIP_FIXTURE_STAGING
     $env:NEWPAT_ZIP_FIXTURE_PHASE = 'failed'
     & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'installer/windows/install-zip.ps1') -BundleDirectory $bundle -InstallRoot $root
     Assert-Test ($LASTEXITCODE -eq 1) 'failed upgrade reported as failure'
-    Assert-Test ((Read-NewPatZipPointer $root).version -ceq '0.9.9') 'failed upgrade retains previous active version'
-    Assert-Test ((Get-Content -LiteralPath (Join-Path $root '2_LAUNCH.cmd') -Raw).Contains('0.9.9-' + ('a' * 40))) 'failed upgrade launcher retains previous worker'
+    Assert-Test ((Read-NewPatZipPointer $root).version -ceq '0.9.100') 'failed upgrade retains previous active version'
+    Assert-Test ((Get-Content -LiteralPath (Join-Path $root '2_LAUNCH.cmd') -Raw).Contains('0.9.100-' + ('a' * 40))) 'failed upgrade launcher retains previous worker'
     Assert-Test (-not (Test-Path -LiteralPath (Join-Path $bundle 'NewPat'))) 'update extraction does not create another installation'
     $pending = Read-NewPatZipPointer $root 'pending.json'
+    Assert-Test ($pending.version -ceq '1.0.0' -and $pending.source_commit -ceq ('b' * 40)) 'failed update can resume the exact accepted package'
+    Assert-Test ((Get-FileHash -LiteralPath (Join-Path $history 'run.json')).Hash -ceq $historyHash -and
+        (Get-FileHash -LiteralPath $previousOutput).Hash -ceq $outputHash) 'failed upgrade preserves the existing experiment'
     $env:NEWPAT_ZIP_FIXTURE_PHASE = 'ready'
     & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pending.app_dir 'installer/windows/install-zip.ps1') -Resume
-    Assert-Test ($LASTEXITCODE -eq 0 -and (Read-NewPatZipPointer $root).version -ceq '0.9.10') 'successful upgrade activates the new app directory'
-    Assert-Test ((Get-Content -LiteralPath (Join-Path $root '2_LAUNCH.cmd') -Raw).Contains('0.9.10-' + ('b' * 40))) 'successful upgrade refreshes local launcher'
+    Assert-Test ($LASTEXITCODE -eq 0 -and (Read-NewPatZipPointer $root).version -ceq '1.0.0') 'successful upgrade activates the new app directory'
+    Assert-Test (-not (Test-Path -LiteralPath (Join-Path $root 'pending.json'))) 'successful resume clears the pending version'
+    Assert-Test ((Get-Content -LiteralPath (Join-Path $root '2_LAUNCH.cmd') -Raw).Contains('1.0.0-' + ('b' * 40))) 'successful upgrade refreshes local launcher'
     $appShortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $root 'NewPat.lnk'))
-    Assert-Test ($appShortcut.Arguments.Contains('0.9.10-' + ('b' * 40))) 'app shortcut follows the activated version'
+    Assert-Test ($appShortcut.Arguments.Contains('1.0.0-' + ('b' * 40))) 'app shortcut follows the activated version'
     $activated = (Read-NewPatZipPointer $root).app_dir
     $icon = Join-Path $activated 'assets\branding\newpat-icon.ico'
     $shortcutIcon = ($appShortcut.IconLocation -replace ',\s*0$', '').Trim('"')
     Assert-Test ($shortcutIcon -ieq $icon -and (Test-Path -LiteralPath $icon -PathType Leaf)) 'shortcut uses the icon in the activated installation'
     $layout = Read-NewPatInstallLayout $activated
     Assert-Test ($layout.runs_dir -ieq (Join-Path $root 'runs') -and $layout.data_dir -ieq (Join-Path $root 'data')) 'candidate still opens the historical results and inputs directories'
+    # Present a valid older bundle again after activation. It must leave the active version untouched.
+    Write-FixtureManifest $app $assets '0.9.100' ('a' * 40)
+    $messages = & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'installer/windows/install-zip.ps1') -BundleDirectory $bundle -InstallRoot $root
+    Assert-Test ($LASTEXITCODE -eq 1 -and ($messages -join ' ') -match 'versione precedente non consentita') 'ZIP downgrade to 0.9.100 is refused'
+    Assert-Test ((Read-NewPatZipPointer $root).app_dir -ceq $activated -and
+        -not (Test-Path -LiteralPath (Join-Path $root 'pending.json'))) 'rejected downgrade leaves 1.0.0 active with no pending update'
+    # Exercise the first post-1.0 patch and a jump to a double-digit patch.
+    $update = Join-Path $app 'installer/windows/install-zip.ps1'
+    foreach ($patch in @('1.0.1', '1.0.10')) {
+        $source = if ($patch -ceq '1.0.1') { 'c' * 40 } else { 'e' * 40 }
+        Write-FixtureManifest $app $assets $patch $source
+        if ($patch -ceq '1.0.1') {
+            $env:NEWPAT_ZIP_FIXTURE_PHASE = 'awaiting_reboot'
+            & $powershell -NoProfile -ExecutionPolicy Bypass -File $update -BundleDirectory $bundle -InstallRoot $root
+            Assert-Test ($LASTEXITCODE -eq 3010 -and (Read-NewPatZipPointer $root).app_dir -ceq $activated) '1.0.0 stays active while 1.0.1 needs a reboot'
+            $pending = Read-NewPatZipPointer $root 'pending.json'
+            Assert-Test ($pending.version -ceq $patch -and $pending.source_commit -ceq $source) 'resume is bound to the 1.0.1 payload'
+            $env:NEWPAT_ZIP_FIXTURE_PHASE = 'ready'
+            & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pending.app_dir 'installer/windows/install-zip.ps1') -Resume
+        } else {
+            & $powershell -NoProfile -ExecutionPolicy Bypass -File $update -BundleDirectory $bundle -InstallRoot $root
+        }
+        Assert-Test ($LASTEXITCODE -eq 0) "$patch finishes successfully"
+        $active = Read-NewPatZipPointer $root
+        Assert-Test ($active.version -ceq $patch -and $active.source_commit -ceq $source -and
+            $active.app_dir -ieq (Get-NewPatZipProject $root $patch $source)) "$patch activates the expected version and source"
+        Assert-Test (-not (Test-Path -LiteralPath (Join-Path $root 'pending.json'))) "$patch clears pending.json"
+        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $root 'NewPat.lnk'))
+        Assert-Test ($shortcut.Arguments.Contains($patch + '-' + $source)) "$patch updates the shortcut"
+        Assert-Test ((Get-FileHash -LiteralPath (Join-Path $history 'run.json')).Hash -ceq $historyHash -and
+            (Get-FileHash -LiteralPath $previousOutput).Hash -ceq $outputHash) "$patch preserves the interrupted experiment and output"
+    }
+    Write-FixtureManifest $app $assets '1.0.1' ('c' * 40)
+    $messages = & $powershell -NoProfile -ExecutionPolicy Bypass -File $update -BundleDirectory $bundle -InstallRoot $root
+    Assert-Test ($LASTEXITCODE -eq 1 -and ($messages -join ' ') -match 'versione precedente non consentita') '1.0.10 refuses a downgrade to 1.0.1'
+    Assert-Test ((Read-NewPatZipPointer $root).app_dir -ceq $active.app_dir -and
+        -not (Test-Path -LiteralPath (Join-Path $root 'pending.json'))) 'rejected downgrade preserves 1.0.10 and its activation state'
     Assert-Test ((Get-FileHash -LiteralPath (Join-Path $history 'run.json')).Hash -ceq $historyHash) 'upgrade retains the interrupted experiment record byte for byte'
     Assert-Test ((Get-FileHash -LiteralPath $previousOutput).Hash -ceq $outputHash) 'upgrade retains the existing scientific output byte for byte'
     Assert-Test ([IO.File]::ReadAllText((Join-Path $root 'data\preserve.txt')) -ceq 'research data') 'update retains research data'
 } finally {
     $env:LOCALAPPDATA = $oldLocal
     Remove-Item Env:NEWPAT_ZIP_FIXTURE_PHASE -ErrorAction SilentlyContinue
+    Remove-Item Env:NEWPAT_ZIP_FIXTURE_STAGING -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
 }

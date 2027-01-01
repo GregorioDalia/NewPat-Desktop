@@ -73,7 +73,7 @@ def test_payload_must_match_newpat_installation_identity(tmp_path):
 
 
 def test_freeze_can_install_new_compatible_application_versions(tmp_path):
-    for version in ("0.9.99", "0.9.100", "1.2.3"):
+    for version in ("0.9.99", "0.9.100", "1.0.0", "1.0.1", "1.2.3"):
         base = tmp_path / version
         base.mkdir()
         archive, target = package(base, version=version)
@@ -191,8 +191,9 @@ def test_duplicate_json_keys_rejected():
         bootstrap._json('{"schema_version":1,"schema_version":2}')
 
 
-def test_explicit_update_does_not_resolve_latest(tmp_path, monkeypatch):
-    archive, target = package(tmp_path)
+@pytest.mark.parametrize("version", ["0.9.99", "1.0.0"])
+def test_explicit_update_does_not_resolve_latest(tmp_path, monkeypatch, version):
+    archive, target = package(tmp_path, version=version)
     monkeypatch.setattr(bootstrap, "current_target", lambda: pytest.fail("Explicit update queried latest"))
     result = bootstrap.main(["--package", str(archive), "--destination", str(tmp_path / "extracted"),
                              "--version", target["version"], "--source", target["source_commit"],
@@ -200,7 +201,7 @@ def test_explicit_update_does_not_resolve_latest(tmp_path, monkeypatch):
                              "--error-file", str(tmp_path / "error.txt"),
                              "--report-file", str(tmp_path / "report.ini")])
     assert result == 0
-    assert "version=0.9.99" in (tmp_path / "report.ini").read_text(encoding="utf-16")
+    assert f"version={version}" in (tmp_path / "report.ini").read_text(encoding="utf-16").splitlines()
 
 
 def test_partial_update_identity_fails_before_network_or_mutation(tmp_path, monkeypatch):
@@ -227,6 +228,13 @@ def test_downgrade_and_reused_version_rejected(tmp_path):
         bootstrap.check_installed(tmp_path, "0.9.100", "b" * 40)
     bootstrap.check_installed(tmp_path, "0.9.100", "a" * 40)
     bootstrap.check_installed(tmp_path, "0.9.101", "b" * 40)
+    bootstrap.check_installed(tmp_path, "1.0.0", "b" * 40)
+    manifest.write_text(json.dumps(dict(installed, version="1.0.0", source_commit="b" * 40)))
+    with pytest.raises(ValueError, match="recente"):
+        bootstrap.check_installed(tmp_path, "0.9.100", "a" * 40)
+    with pytest.raises(ValueError, match="differenti"):
+        bootstrap.check_installed(tmp_path, "1.0.0", "a" * 40)
+    bootstrap.check_installed(tmp_path, "1.0.1", "c" * 40)
 
 
 @pytest.mark.skipif(__import__("os").name != "nt", reason="Windows file sharing contract")

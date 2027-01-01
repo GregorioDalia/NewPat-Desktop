@@ -1,5 +1,7 @@
 # Real temporary-file inventory/selection tests, no installed WSL or registry writes.
+param([switch] $ZipOnly)
 . (Join-Path $PSScriptRoot 'maintenance.ps1') -LibraryOnly
+. (Join-Path $PSScriptRoot 'zip-common.ps1')
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('newpat-maintenance-' + [Guid]::NewGuid().ToString('N'))
 $project = Join-Path $temporary 'app'
 [IO.Directory]::CreateDirectory($project) | Out-Null
@@ -7,10 +9,14 @@ $checks = 0
 function Assert-Test([bool] $Condition, [string] $Message) {
     if (-not $Condition) { throw ('FAIL: ' + $Message) }
     $script:checks++
+    if ($ZipOnly) { Write-Host "PASS: $Message" }
 }
-function Assert-Rejected([scriptblock] $Action, [string] $Message) {
+function Assert-Rejected([scriptblock] $Action, [string] $Message, [string] $Expected = '') {
     $rejected = $false
-    try { & $Action | Out-Null } catch { $rejected = $true }
+    try { & $Action | Out-Null } catch {
+        if ($Expected -and -not $_.Exception.Message.Contains($Expected)) { throw }
+        $rejected = $true
+    }
     Assert-Test $rejected $Message
 }
 function Add-MaintenanceFile([string] $Path, [string] $Text) {
@@ -18,12 +24,170 @@ function Add-MaintenanceFile([string] $Path, [string] $Text) {
     [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding($false)))
     return $Path
 }
+function Test-ZipMaintenance {
+    # Two local ZIP projects share a real cache. No registry, WSL or network.
+    $zipRoot = Join-Path $temporary 'NewPat'
+    $zipCache = Join-Path $zipRoot 'cache'
+    $zipWsl = Join-Path $zipRoot 'wsl'
+    $zipClientVersion = '1.0.0'
+    function Get-NewPatRemovalRegistrations { return @() }
+    function Get-NewPatOnlineRepository { throw 'Offline test: cache miss.' }
+    function Get-NewPatApplicationVersion { return $zipClientVersion }
+    if ([IO.Path]::DirectorySeparatorChar -ne '\') {
+        # Adapt only Windows drive and separator checks for the portable subset.
+        function Resolve-NewPatInstallPath([string] $Path, [switch] $AllowUnavailable) {
+            $full = [IO.Path]::GetFullPath($Path)
+            if (-not $full.StartsWith($temporary + '/')) { throw 'Outside temporary root.' }
+            return $full
+        }
+        function Get-NewPatRemovalPath([string] $Path) { return Resolve-NewPatInstallPath $Path }
+        function Get-NewPatRepairTarget([string] $App, [string] $Relative) {
+            return Resolve-NewPatInstallPath (Join-Path $App $Relative)
+        }
+    }
+    function Add-ZipReceipt([string] $Hash, [int] $DaysAgo) {
+        $distro = Get-NewPatRuntimeDistroName $Hash $zipWsl
+        $receipt = Join-Path $zipWsl "registrations\$distro.json"
+        Write-NewPatJsonAtomic $receipt ([ordered]@{
+            schema_version = 1; installation_channel = 'desktop'; distro = $distro
+            owner_id = ('a' * 32); rootfs_sha256 = $Hash; status = 'owned'
+        })
+        (Get-Item -LiteralPath $receipt).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-$DaysAgo)
+        return $distro
+    }
+    function Add-ZipVersion([string] $Version, [string] $Commit) {
+        $app = Get-NewPatZipProject $zipRoot $Version $Commit
+        Write-NewPatJsonAtomic (Join-Path $app '.runtime\zip-install.json') ([ordered]@{
+            schema_version = 1; installation_method = 'zip'; root = $zipRoot
+        })
+        Write-NewPatJsonAtomic (Join-Path $app '.runtime\install-layout.json') ([ordered]@{
+            schema_version = 1; installation_channel = 'desktop'; app_dir = $app
+            runtime_dir = $zipWsl; cache_dir = $zipCache
+            data_dir = (Join-Path $zipRoot 'data'); runs_dir = (Join-Path $zipRoot 'runs')
+        })
+        $assets = [ordered]@{}
+        foreach ($kind in @('rootfs', 'scientific_image')) {
+            $prefix = if ($kind -eq 'rootfs') { 'newpat-wsl-rootfs' } else { 'newpat-scientific-runtime' }
+            $file = "$prefix-$Version-amd64.tar.gz"
+            $path = Add-MaintenanceFile (Join-Path $temporary $file) "fixture $file"
+            $assets[$kind] = [ordered]@{
+                file = $file; sha256 = (Get-NewPatRepairFileHash $path); size = (Get-Item -LiteralPath $path).Length
+                url = "https://github.com/GregorioDalia/NewPat-Desktop/releases/download/v$Version/$file"
+            }
+            Get-NewPatAsset $assets[$kind] $zipCache $temporary | Out-Null
+            [IO.File]::Delete($path)
+        }
+        $manifestPath = Join-Path $app '.distribution\installer-manifest.json'
+        Write-NewPatJsonAtomic $manifestPath ([ordered]@{
+            schema_version = 1; version = $Version; release_tag = "v$Version"; source_commit = $Commit
+            installation_profile = (Get-NewPatInstallationProfile); runtime_image = ('sha256:' + ('f' * 64)); assets = $assets
+        })
+        Write-NewPatJsonAtomic (Join-Path $app '.distribution\application-files.json') ([ordered]@{
+            schema_version = 1; installation_channel = 'desktop'; source_commit = $Commit
+            files = @(@{path = '.distribution/installer-manifest.json'; sha256 = (Get-NewPatRepairFileHash $manifestPath)})
+        })
+        return [pscustomobject]@{ schema_version = 1; version = $Version; source_commit = $Commit; app_dir = $app }
+    }
+    Assert-NewPatZipRoot $zipRoot -Create
+    Write-NewPatZipOwnership $zipCache 'cache'
+    Write-NewPatZipOwnership $zipWsl 'runtime'
+    $current = Add-ZipVersion '1.0.0' ('a' * 40)
+    $next = Add-ZipVersion '1.0.12' ('b' * 40)
+    $activeManifest = Read-NewPatInstallerManifest (Join-Path $current.app_dir '.distribution\installer-manifest.json')
+    Write-NewPatJsonAtomic (Join-Path $current.app_dir '.runtime\backend.json') ([ordered]@{
+        installation_channel = 'desktop'; wsl_distro = (Add-ZipReceipt $activeManifest.assets.rootfs.sha256 0)
+    })
+    Add-ZipReceipt ('c' * 64) 1 | Out-Null
+    $currentPath = Join-Path $zipRoot 'current.json'
+    $pendingPath = Join-Path $zipRoot 'pending.json'
+    Write-NewPatJsonAtomic $currentPath $current
+    $old = Add-MaintenanceFile (Join-Path $temporary 'old.tar.gz') 'obsolete'
+    $unused = Join-Path $zipCache ((Get-NewPatRepairFileHash $old) + '-newpat-scientific-runtime-old.tar.gz')
+    [IO.File]::Move($old, $unused)
+    $initial = Get-NewPatMaintenanceInventory $current.app_dir
+    $choices = @($initial.cache | Where-Object name -like '*1.0.12-*')
+    $unusedId = (Get-NewPatMaintenanceId 'cache' $unused)
+    Assert-Test ($initial.recovery.recoverable -and @($choices | Where-Object removable).Count -eq 2) 'before scheduling, the archives are unused and repair is available'
+    # The update is scheduled after selection but before the maintenance lease.
+    Write-NewPatJsonAtomic $pendingPath $next
+    $pendingHash = Get-NewPatRepairFileHash $pendingPath
+    $statePath = Join-Path $next.app_dir '.runtime\installer\state.json'
+    $state = [ordered]@{ phase = 'awaiting_reboot'; installation_channel = 'desktop'; version = $next.version; source_commit = $next.source_commit }
+    Write-NewPatJsonAtomic $statePath $state
+    $inventory = Get-NewPatMaintenanceInventory $current.app_dir
+    foreach ($item in $inventory.cache) { Write-Host "$($item.name) removable=$($item.removable)" }
+    $protected = @($inventory.cache | Where-Object id -ne $unusedId)
+    Assert-Test ($protected.Count -eq 4 -and @($protected | Where-Object removable).Count -eq 0) 'both sets of ZIP archives protected'
+    Assert-Test (-not $inventory.recovery.recoverable) 'incompatible repair not offered'
+    foreach ($item in $protected) {
+        Assert-Rejected { Invoke-NewPatMaintenanceCleanup $current.app_dir $item.id } "cleanup rejected for $($item.name)" 'Nessuna rimozione'
+    }
+    Assert-Rejected { Initialize-NewPatMaintenanceRecovery $current.app_dir } 'repair cannot replace pending update' 'aggiornamento ZIP in attesa'
+    Assert-Test ((Get-NewPatRepairFileHash $pendingPath) -ceq $pendingHash) 'pending pointer preserved'
+    $nextPath = Join-Path $next.app_dir '.distribution\installer-manifest.json'
+    Assert-Rejected { Read-NewPatInstallerManifest $nextPath } 'setup still requires the running build version' 'versione non supportata'
+    $original = [IO.File]::ReadAllBytes($nextPath)
+    $manifest = Get-Content -LiteralPath $nextPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $manifest.source_commit = 'd' * 40
+    Write-NewPatJsonAtomic $nextPath $manifest
+    Assert-Rejected { Invoke-NewPatMaintenanceCleanup $current.app_dir $unusedId } 'mismatched pending manifest blocks cleanup' 'diversa dal pacchetto'
+    [IO.File]::WriteAllBytes($nextPath, $original)
+    $manifest = Get-Content -LiteralPath $nextPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    Invoke-NewPatMaintenanceCleanup $current.app_dir $unusedId
+    Assert-Test (-not (Test-Path -LiteralPath $unused)) 'independent unused archive removed'
+    foreach ($asset in @($manifest.assets.rootfs, $manifest.assets.scientific_image)) {
+        $cached = Get-NewPatAsset $asset $zipCache ''
+        Assert-Test ((Get-NewPatRepairFileHash $cached) -ceq $asset.sha256) "verified $($asset.file) available offline"
+    }
+    Assert-Rejected { Complete-NewPatZipActivation $zipRoot $next } 'reboot still required'
+    # A reusable pending runtime can be older than the most recent prior environment.
+    Write-NewPatJsonAtomic (Join-Path $next.app_dir '.runtime\backend.json') ([ordered]@{
+        installation_channel = 'desktop'; wsl_distro = (Add-ZipReceipt $manifest.assets.rootfs.sha256 2)
+    })
+    $prepared = Get-NewPatMaintenanceInventory $current.app_dir
+    Assert-Test ($prepared.runtimes.Count -eq 3 -and @($prepared.runtimes | Where-Object removable).Count -eq 0) 'active, previous and pending runtimes protected'
+    $state.phase = 'ready'
+    Write-NewPatJsonAtomic $statePath $state
+    Complete-NewPatZipActivation $zipRoot $next
+    Assert-Rejected { Get-NewPatMaintenanceInventory $current.app_dir } 'old command cannot offer stale inventory' 'versione ZIP attiva'
+    foreach ($item in $choices) {
+        Assert-Rejected { Invoke-NewPatMaintenanceCleanup $current.app_dir $item.id } "old command cannot delete $($item.name)" 'versione ZIP attiva'
+    }
+    Assert-Rejected { Initialize-NewPatMaintenanceRecovery $current.app_dir } 'old command cannot schedule repair' 'versione ZIP attiva'
+    Assert-Test (-not (Test-Path -LiteralPath $pendingPath)) 'stale repair did not recreate pending pointer'
+    $zipClientVersion = $next.version
+    $fresh = Get-NewPatMaintenanceInventory $next.app_dir
+    Assert-Test ($fresh.recovery.recoverable -and $fresh.cache.Count -eq 4) 'new version can resume ordinary maintenance'
+    Assert-Test (@($fresh.cache | Where-Object { $_.name -like '*1.0.12-*' -and -not $_.removable }).Count -eq 2) 'newly active archives protected'
+    foreach ($item in $protected) {
+        Assert-Test ((Get-NewPatRepairFileHash $item.path) -ceq $item.name.Substring(0, 64)) "unchanged $($item.name)"
+    }
+    $worker = Initialize-NewPatMaintenanceRecovery $next.app_dir
+    Assert-Test ($worker -eq (Join-Path $next.app_dir 'installer\windows\install-zip.ps1') -and
+        (Read-NewPatZipPointer $zipRoot 'pending.json').app_dir -eq $next.app_dir) 'current ZIP repair schedules its own version'
+    Assert-Test ((Initialize-NewPatMaintenanceRecovery $next.app_dir) -eq $worker) 'same-version repair can resume'
+    [IO.File]::Delete((Join-Path $next.app_dir '.runtime\zip-install.json'))
+    Assert-Rejected { Get-NewPatMaintenanceInventory $next.app_dir } 'missing marker does not bypass ZIP checks'
+
+    $guided = Join-Path $temporary 'guided'
+    [IO.Directory]::CreateDirectory($guided) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $next.app_dir '.distribution') -Destination $guided -Recurse -Force
+    Assert-Test ((Initialize-NewPatMaintenanceRecovery $guided) -eq (Join-Path $guided 'installer\windows\bootstrap.ps1')) 'guided repair keeps its ordinary bootstrap'
+}
+
 $manifestFunction = (Get-Command Read-NewPatInstallerManifest).ScriptBlock
 $repairFunction = (Get-Command Assert-NewPatRepairableInstallation).ScriptBlock
 $backupsFunction = (Get-Command Get-NewPatMaintenanceBackups).ScriptBlock
 $planFunction = (Get-Command Get-NewPatRuntimeRemovalPlan).ScriptBlock
 $removeFunction = (Get-Command Invoke-NewPatRuntimeRemoval).ScriptBlock
 try {
+    $oldLocal = $env:LOCALAPPDATA
+    try {
+        $env:LOCALAPPDATA = Join-Path $temporary 'local'
+        Test-ZipMaintenance
+        Write-Host "PASS: $checks ZIP maintenance checks."
+    } finally { $env:LOCALAPPDATA = $oldLocal }
+    if ($ZipOnly) { return }
     # Exercise the real script entrypoint: imported -LibraryOnly parameters must
     # not swallow a caller's operation or replace its explicitly selected path.
     $start = New-Object Diagnostics.ProcessStartInfo

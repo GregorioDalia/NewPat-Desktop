@@ -30,8 +30,8 @@ def steps(job):
 
 class ScientificReuseWorkflows(unittest.TestCase):
     def setUp(self):
-        self.ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.installer = (ROOT / ".github/workflows/windows-installer.yml").read_text()
+        self.ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.installer = (ROOT / ".github/workflows/windows-installer.yml").read_text(encoding="utf-8")
         self.producer = jobs(self.ci)["scientific"]
         self.runtime = jobs(self.installer)["linux-runtime"]
 
@@ -188,6 +188,29 @@ class ScientificReuseWorkflows(unittest.TestCase):
         self.assertCountEqual(labels, ("scientific", "windows-client", "installed-linux", "windows-package",
                                       "linux-package", "components", "macos-arm64-package", "macos-x86-64-package",
                                       "synthetic-fixtures"))
+
+    def test_only_windows_and_the_final_gate_download_the_separate_wsl_filesystem(self):
+        installer = jobs(self.installer)
+        runtime = steps(self.runtime)
+        common = runtime["Retain AMD64 scientific archive and shared runtime metadata"]
+        wsl = runtime["Retain the qualified Windows WSL filesystem"]
+        self.assertIn("name: newpat-runtime-assets", common)
+        self.assertRegex(common, r"build/assets/\n +!build/assets/newpat-wsl-rootfs-\*\.tar\.gz")
+        self.assertIn("name: newpat-wsl-rootfs", wsl)
+        self.assertIn("path: build/assets/newpat-wsl-rootfs-*.tar.gz", wsl)
+        for upload in (common, wsl):
+            self.assertIn("if-no-files-found: error", upload)
+            self.assertIn("compression-level: 0", upload)
+        for name in ("windows-installer", "linux-installer", "installer-required"):
+            self.assertRegex(installer[name], r"name: newpat-runtime-assets\n +path: build/assets")
+        self.assertRegex(installer["macos-installer"], r"architecture: x86_64\n +asset: newpat-runtime-assets")
+        self.assertRegex(installer["macos-installer"], r"name: \$\{\{ matrix.asset \}\}\n +path: build/assets")
+        windows_download = installer["windows-installer"].split("- &download-wsl-rootfs\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("uses: actions/download-artifact@", windows_download)
+        self.assertRegex(windows_download, r"name: newpat-wsl-rootfs\n +path: build/assets")
+        self.assertIn("- *download-wsl-rootfs", installer["installer-required"])
+        for name in ("linux-installer", "macos-installer"):
+            self.assertNotIn("wsl-rootfs", installer[name])
 
     def test_origin_is_preflighted_and_retained_in_the_final_scientific_artifact(self):
         runtime = steps(self.runtime)

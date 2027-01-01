@@ -21,6 +21,19 @@ from .distribution import CHANNEL, UNIX_DIRECTORY
 HANDOFF_EXIT_CODE = 85
 
 
+class ManualInstallRequired(NewPatError):
+    """A verified package needs a manual step. Keep the command separate from UI text."""
+
+    def __init__(self, message, command, *, reason):
+        super().__init__(message)
+        self.command = command
+        self.reason = reason
+
+
+class UpdatePackageError(NewPatError):
+    """Only integrity or file errors invalidate a previously verified download."""
+
+
 def windows_zip_root(project_dir: Path) -> Path | None:
     """Resolve an owned ZIP installation in its user-selected local directory.
 
@@ -170,11 +183,13 @@ def _canonical_package(package: Path) -> Path:
     # Reject links before resolving: resolution must normalize legitimate Windows
     # short-name aliases without concealing a junction or symbolic link.
     package = Path(package).absolute()
-    _safe_parent(package)
     try:
+        _safe_parent(package)
         return package.resolve(strict=True)
+    except NewPatError as exc:
+        raise UpdatePackageError(str(exc)) from exc
     except OSError as exc:
-        raise NewPatError("Il pacchetto scaricato non e piu disponibile.") from exc
+        raise UpdatePackageError("Il pacchetto scaricato non è più disponibile.") from exc
 
 
 def _start_windows_update(offer, package: Path, project_dir: Path) -> bool:
@@ -240,20 +255,39 @@ def _start_windows_update(offer, package: Path, project_dir: Path) -> bool:
     raise NewPatError(detail + f" Diagnostica: {directory}")
 
 
-def begin_update(offer, downloaded: Path, project_dir: Path) -> bool:
-    """Launch an independent worker only after explicit UI consent; caller then exits 85."""
+def verify_downloaded_package(offer, downloaded: Path) -> Path:
+    """Recheck the file immediately before passing its path to the OS."""
     package = _canonical_package(downloaded)
+    try:
+        _verify_package(package, offer.asset.sha256, offer.asset.size)
+    except (OSError, NewPatError) as exc:
+        raise UpdatePackageError(str(exc)) from exc
+    return package
+
+
+def begin_update(offer, downloaded: Path, project_dir: Path, *, before_handoff=None) -> bool:
+    """Launch an independent worker only after explicit UI consent; caller then exits 85."""
     project_dir = Path(project_dir).resolve()
     if sys.platform == "win32":
-        _verify_package(package, offer.asset.sha256, offer.asset.size)
+        package = verify_downloaded_package(offer, downloaded)
+        if before_handoff is not None:
+            before_handoff()
         return _start_windows_update(offer, package, project_dir)
-    from .linux_update import LinuxUpdateError, start_linux_update
+    package = _canonical_package(downloaded)
+    from .linux_update import (
+        LinuxManualInstallRequired, LinuxPackageError, LinuxUpdateError,
+        manual_install_command, start_linux_update,
+    )
     if offer.asset.platform != "linux-x86_64":
         raise NewPatError("Il pacchetto selezionato non e destinato a Linux x86_64.")
     try:
         # The Linux entry point verifies the file itself, including regular-file
-        # and hardlink checks. Do not hash the same package twice in this process.
+        # and hardlink checks, before launch and again after any failed handshake.
         return start_linux_update(package, offer.asset.sha256, offer.asset.size,
-                                  parent_pid=os.getpid(), project_dir=project_dir)
+                                  parent_pid=os.getpid(), project_dir=project_dir, before_handoff=before_handoff)
+    except LinuxManualInstallRequired as exc:
+        raise ManualInstallRequired(str(exc), manual_install_command(package), reason=exc.reason) from exc
+    except LinuxPackageError as exc:
+        raise UpdatePackageError(str(exc)) from exc
     except LinuxUpdateError as exc:
         raise NewPatError(str(exc)) from exc

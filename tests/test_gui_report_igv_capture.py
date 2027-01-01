@@ -19,9 +19,9 @@ def verify_report_igv_capture(page, app, check):
     prepared = app.prepare_igv({
         "reference": {"fasta": str(data / "reference/synthetic.fa")},
         "tracks": [{"path": str(data / f"alignments/{name}.bam"), "name": name} for name in names],
-        "locus": "chrDnpSynthetic:30-74",
+        "locus": "chr1:30-74",
     })
-    prepared.update(available=True, site="chrDnpSynthetic:50-51", marker="DNP", build="synthetic")
+    prepared.update(available=True, site="chr1:50-51", marker="DNP", build="synthetic")
     navigation = page.evaluate("NewPatIGV.getNavigation()")
     capture = "options => window.NewPatReportIGV.capture(options, {language:'en'})"
     view = page.evaluate(capture, prepared)
@@ -45,12 +45,12 @@ def verify_report_igv_capture(page, app, check):
         }return [bases,greys];
     }""", view["image"])
     check(min(signal) > 100, "The genuine IGV figure contains coloured bases and grey read or coverage glyphs")
-    single = {**prepared, "site": "chrDnpSynthetic:50", "marker": "SNP", "tracks": prepared["tracks"][:1]}
+    single = {**prepared, "site": "chr1:50", "marker": "SNP", "tracks": prepared["tracks"][:1]}
     check(bool(page.evaluate(capture, single)), "A one-base result uses its own sample's alignment")
-    missing = {**prepared, "locus": "chrDnpSynthetic:1-55", "site": "chrDnpSynthetic:5-6"}
+    missing = {**prepared, "locus": "chr1:1-55", "site": "chr1:5-6"}
     check(page.evaluate(capture, missing) is None,
           "Nearby reads without a read covering the selected site do not produce an IGV figure")
-    distant = {**prepared, "locus": "chrDnpSynthetic:30-165", "site": "chrDnpSynthetic:50-140"}
+    distant = {**prepared, "locus": "chr1:30-165", "site": "chr1:50-140"}
     check(page.evaluate(capture, distant) is None,
           "Separate reads at two coordinates cannot be reported as one read spanning both DNP bases")
     foreign = dict(prepared, tracks=[dict(prepared["tracks"][0], url="https://example.invalid/sample.bam")])
@@ -93,7 +93,7 @@ def verify_archived_report_pdf(page, app, check):
                "No_obligatory_allele_sites", "Mismatch_probability"], [["trio1", "DNP", 8, 0.903089986991944, 3, 3, 0, 0, 0.001]])
         relative = "output/trio1_sites.txt"
         table(run / relative, ["chr", "pos1", "pos2", "Status", "Paternity_Index", "Paternity_status"],
-              [["chrDnpSynthetic", start, start + 1, "eligible", 2, "match"] for start in (50, 140, 230)])
+              [["chr1", start, start + 1, "eligible", 2, "match"] for start in (50, 140, 230)])
         validation(run, "cpin", {"cpin-trios": [{"trio": "trio1", "native_trio": "trio1",
                    "sites": artifact(run, relative), **{role: {"sample": role} for role in names}}]})
         page.locator('nav [data-view="archive"]').click()
@@ -114,7 +114,7 @@ def verify_archived_report_pdf(page, app, check):
                   "The saved PDF contains the rendered alignment image as an embedded raster")
         if shutil.which("pdftotext"):
             text = subprocess.check_output(["pdftotext", "-layout", str(target), "-"]).decode()
-            check("chrDnpSynthetic:50-51" in text and "mother, father, child" in text
+            check("chr1:50-51" in text and "mother, father, child" in text
                   and ("Riga dati 1" in text or "Data row 1" in text),
                   "The PDF caption identifies the actual DNP site, its archived row and the three case-specific tracks")
         page.locator('nav [data-view="archive"]').click()

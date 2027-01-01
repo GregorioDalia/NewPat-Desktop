@@ -16,9 +16,10 @@ $newpatMaintenanceInvocation = @{
     LibraryOnly = [bool]$LibraryOnly
 }
 # Ordinary maintenance uses the same ownership checks as uninstall, but protects
-# the active and most recent previous runtime. No general Docker/WSL prune exists.
+# the active, pending ZIP and most recent previous runtimes. No general prune exists.
 . (Join-Path $PSScriptRoot 'uninstall-runtime.ps1') -LibraryOnly
 . (Join-Path $PSScriptRoot 'repair-installation.ps1') -LibraryOnly
+. (Join-Path $PSScriptRoot 'zip-common.ps1')
 $Project = $newpatMaintenanceInvocation.Project
 $Operation = $newpatMaintenanceInvocation.Operation
 $TargetId = $newpatMaintenanceInvocation.TargetId
@@ -83,8 +84,52 @@ function Get-NewPatMaintenanceBackups([string] $Project) {
     return @($records | Sort-Object created_utc -Descending)
 }
 
+function Get-NewPatMaintenanceZipState([string] $Project, $Manifest) {
+    # A missing marker in a managed versions/ directory must not turn a ZIP
+    # maintenance command into one for a guided installation.
+    if (-not (Test-Path -LiteralPath (Join-Path $Project '.runtime\zip-install.json')) -and
+        -not (Get-NewPatZipRemovalRoot $Project)) { return $null }
+    $root = Get-NewPatZipRoot $Project
+    $current = Read-NewPatZipPointer $root
+    if ($current.app_dir -ine $Project -or $current.version -cne $Manifest.version -or
+        $current.source_commit -cne $Manifest.source_commit) {
+        throw 'Riprendere la versione ZIP attiva dal collegamento locale nella cartella NewPat.'
+    }
+    $pendingPath = Join-Path $root 'pending.json'
+    Assert-NewPatActivityPathWithoutLinks $pendingPath
+    $update = $null
+    if (Test-Path -LiteralPath $pendingPath) {
+        $pending = Read-NewPatZipPointer $root 'pending.json'
+        if ($pending.app_dir -ine $Project) {
+            # Inspect metadata only. Never import code from a pending version.
+            Get-NewPatZipRoot $pending.app_dir | Out-Null
+            $path = Join-Path $pending.app_dir '.distribution\installer-manifest.json'
+            Assert-NewPatActivityPathWithoutLinks $path
+            $update = Read-NewPatVersionManifest $path $pending.version
+            if ($update.source_commit -cne $pending.source_commit) {
+                throw 'Versione ZIP in attesa diversa dal pacchetto installato.'
+            }
+        }
+    }
+    return [pscustomobject]@{ Current = $current; PendingPath = $pendingPath; Update = $update }
+}
+
+function Assert-NewPatMaintenanceZipRecovery($Zip) {
+    if ($null -ne $Zip -and $null -ne $Zip.Update) {
+        throw 'Completare prima l''aggiornamento ZIP in attesa dal collegamento locale nella cartella NewPat.'
+    }
+}
+
 function Get-NewPatMaintenanceInventory([string] $Project, $Plan = $null) {
     $warnings = @()
+    $manifest = Read-NewPatInstallerManifest (Join-Path $Project '.distribution\installer-manifest.json')
+    $zip = Get-NewPatMaintenanceZipState $Project $manifest
+    $keepHashes = @($manifest.assets.rootfs.sha256, $manifest.assets.scientific_image.sha256)
+    $pendingRootfs = ''
+    if ($null -ne $zip -and $null -ne $zip.Update) {
+        $pendingRootfs = $zip.Update.assets.rootfs.sha256
+        $keepHashes += @($pendingRootfs, $zip.Update.assets.scientific_image.sha256)
+    }
     if ($null -eq $Plan) { $Plan = Get-NewPatRuntimeRemovalPlan $Project -InspectOnly }
     $backendPath = Join-Path $Project '.runtime\backend.json'
     $active = ''
@@ -96,12 +141,10 @@ function Get-NewPatMaintenanceInventory([string] $Project, $Plan = $null) {
             throw 'Il runtime attivo non corrisponde a un registro verificato; nessuna pulizia viene proposta.'
         }
     }
-    $previous = @($Plan.Targets | Where-Object { $_.Distro -cne $active } |
+    $previous = @($Plan.Targets | Where-Object { $_.Distro -cne $active -and $_.RootfsSha256 -cne $pendingRootfs } |
         Sort-Object @{Expression = { (Get-Item -LiteralPath $_.OwnershipPath).LastWriteTimeUtc }; Descending = $true}, Distro |
         Select-Object -First 1)
     $previousName = if ($previous.Count) { $previous[0].Distro } else { '' }
-    $manifest = Read-NewPatInstallerManifest (Join-Path $Project '.distribution\installer-manifest.json')
-    $keepHashes = @($manifest.assets.rootfs.sha256, $manifest.assets.scientific_image.sha256)
     $backups = @(Get-NewPatMaintenanceBackups $Project)
     # Preserve the archives referenced by the most recent saved manifest as well.
     foreach ($backup in @($backups | Select-Object -First 1)) {
@@ -116,14 +159,16 @@ function Get-NewPatMaintenanceInventory([string] $Project, $Plan = $null) {
     }
     $runtimes = @($Plan.Targets | ForEach-Object {
         $isActive = $_.Distro -ceq $active
-        $retained = $_.Distro -ceq $previousName
+        $isPending = -not $isActive -and $_.RootfsSha256 -ceq $pendingRootfs
+        $retained = $isPending -or $_.Distro -ceq $previousName
         $removable = [bool]$active -and -not $isActive -and -not $retained
         if ($isActive -or $retained) { $keepHashes += $_.RootfsSha256 }
         [pscustomobject]@{
             id = (Get-NewPatMaintenanceId 'runtime' $_.Distro); name = $_.Distro
             path = $_.Directory; size_bytes = (Get-NewPatMaintenanceSize $_.Directory)
             active = $isActive; retained = $retained; removable = $removable
-            reason = if ($isActive) { 'Ambiente attivo.' } elseif ($retained) { 'Ambiente precedente piu recente conservato.' }
+            reason = if ($isActive) { 'Ambiente attivo.' } elseif ($isPending) { 'Ambiente della versione ZIP in attesa.' }
+                elseif ($retained) { 'Ambiente precedente piu recente conservato.' }
                 elseif (-not $active) { 'Nessun ambiente attivo verificato; completare prima la preparazione.' }
                 else { 'Ambiente precedente verificabile; la rimozione richiede conferma e un nuovo controllo di proprieta.' }
         }
@@ -139,8 +184,10 @@ function Get-NewPatMaintenanceInventory([string] $Project, $Plan = $null) {
     })
     $canRepair = $true
     $repairReason = 'Ripete preparazione e autotest della versione installata; conserva dati e risultati.'
-    try { Assert-NewPatRepairableInstallation $Project | Out-Null }
-    catch { $canRepair = $false; $repairReason = $_.Exception.Message }
+    try {
+        Assert-NewPatMaintenanceZipRecovery $zip
+        Assert-NewPatRepairableInstallation $Project | Out-Null
+    } catch { $canRepair = $false; $repairReason = $_.Exception.Message }
     return [pscustomobject]@{
         schema_version = 1; platform = 'windows'; runtimes = $runtimes; cache = $cache; backups = $backups
         recovery = [pscustomobject]@{ id = 'current-installation'; recoverable = $canRepair; reason = $repairReason }
@@ -180,6 +227,7 @@ function Wait-NewPatMaintenanceClient($Process, [string] $ReadyFile, [int] $Time
 }
 
 function Invoke-NewPatMaintenanceCleanup([string] $Project, [string] $TargetId, [string] $ReadyFile = '') {
+    # Rebuild the selection under the same lease used by ZIP activation.
     $plan = Get-NewPatRuntimeRemovalPlan $Project
     $inventory = Get-NewPatMaintenanceInventory $Project $plan
     Assert-NewPatMaintenanceSelection $inventory 'cleanup' $TargetId
@@ -190,6 +238,19 @@ function Invoke-NewPatMaintenanceCleanup([string] $Project, [string] $TargetId, 
     }
     Assert-NewPatMaintenanceNotCancelled $ReadyFile
     Invoke-NewPatRuntimeRemoval $selection
+}
+
+function Initialize-NewPatMaintenanceRecovery([string] $Project, [string] $ReadyFile = '') {
+    # The update may have been scheduled after the initial inventory was shown.
+    $manifest = Assert-NewPatRepairableInstallation $Project
+    $zip = Get-NewPatMaintenanceZipState $Project $manifest
+    Assert-NewPatMaintenanceZipRecovery $zip
+    Assert-NewPatMaintenanceNotCancelled $ReadyFile
+    if ($null -eq $zip) { return Join-Path $Project 'installer\windows\bootstrap.ps1' }
+    if (-not (Test-Path -LiteralPath $zip.PendingPath)) {
+        Write-NewPatJsonAtomic $zip.PendingPath $zip.Current
+    }
+    return Join-Path $Project 'installer\windows\install-zip.ps1'
 }
 
 function Write-NewPatMaintenanceReady([string] $Project, [string] $Path, [string] $Operation, [string] $TargetId) {
@@ -247,20 +308,9 @@ if (-not $LibraryOnly) {
         if ($Operation -ceq 'cleanup') {
             Invoke-NewPatMaintenanceCleanup $Project $TargetId $ReadyFile
         } else {
-            Assert-NewPatRepairableInstallation $Project | Out-Null
-            Assert-NewPatMaintenanceNotCancelled $ReadyFile
+            $worker = Initialize-NewPatMaintenanceRecovery $Project $ReadyFile
             # The child inherits the authenticated setup lease; it still performs
             # its own mutex, ownership, manifest, image and scientific checks.
-            $worker = Join-Path $Project 'installer\windows\bootstrap.ps1'
-            if (Test-Path -LiteralPath (Join-Path $Project '.runtime\zip-install.json')) {
-                . (Join-Path $Project 'installer\windows\zip-common.ps1')
-                $zipRoot = Get-NewPatZipRoot
-                $zipPointer = Read-NewPatZipPointer $zipRoot
-                if ($zipPointer.app_dir -ine $Project) { throw 'Riprendere la versione ZIP attiva dal collegamento locale nella cartella NewPat.' }
-                Assert-NewPatActivityPathWithoutLinks (Join-Path $zipRoot 'pending.json')
-                Write-NewPatJsonAtomic (Join-Path $zipRoot 'pending.json') $zipPointer
-                $worker = Join-Path $Project 'installer\windows\install-zip.ps1'
-            }
             & (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $worker -Resume
             if ($LASTEXITCODE -ne 0) { throw ('Preparazione non completata (codice ' + $LASTEXITCODE + '). Consultare setup.log.') }
         }

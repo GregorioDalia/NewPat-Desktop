@@ -15,6 +15,13 @@ from newpat.repository import OFFICIAL_REPOSITORIES, REPOSITORY_ID, REPOSITORY_I
 
 REPOSITORY = build_repository()
 MAX_BYTES = 2 * 1024**3
+DESKTOP_FILES = {
+    "windows": "NewPat-{version}-Windows-complete.zip",
+    "bootstrap": "NewPat-Setup.exe",
+    "application": "application-files.json",
+    **{f"macos_{arch}": f"NewPat-{{version}}-macos-{arch}.pkg" for arch in ("arm64", "x86_64")},
+    **{f"macos_{arch}_build": f"macos-{arch}-installer-build.json" for arch in ("arm64", "x86_64")},
+}
 
 
 def require(condition, message):
@@ -126,7 +133,9 @@ def release_inputs(tag, kinds, output):
             and re.fullmatch(r"[0-9a-f]{40}", manifest["source_commit"]), "Release source identity mismatch")
     downloaded = {}
     for kind in kinds:
-        if kind == "deb":
+        if kind in DESKTOP_FILES:
+            downloaded[kind] = download(DESKTOP_FILES[kind].format(version=manifest["version"]))
+        elif kind == "deb":
             names = [name for name in assets if name.startswith("newpat-desktop_") and name.endswith("_amd64.deb")]
             deb_version = re.sub(r"(a|b|rc)([0-9]+)$", r"~\1\2", manifest["version"])
             require(names == [f"newpat-desktop_{deb_version}_amd64.deb"],

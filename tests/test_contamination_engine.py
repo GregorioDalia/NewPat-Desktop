@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -22,8 +24,8 @@ class ContaminationEngineTests(unittest.TestCase):
         self.panel.write_text("chr1\t100\t101\tAA\tCC\n", encoding="utf-8")
         self.sample = self.inputs / "source.tsv"
         self.sample.write_text(
-            "chr\tpos1\tpos2\tN_REF\tN_ALT\tN_Other\n"
-            "chr1\t100\t101\t95\t5\t0\n", encoding="utf-8",
+            "chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\n"
+            "chr1\t100\t101\tAA\tCC\t95\t5\t0\n", encoding="utf-8",
         )
         self.work = self.root / "run/work"
         self.output = self.root / "run/output"
@@ -51,6 +53,38 @@ class ContaminationEngineTests(unittest.TestCase):
                          "chr\tpos1\tpos2\tREF\tALT\nchr1\t100\t101\tAA\tCC\n")
         for source, contents in original.items():
             self.assertEqual(source.read_bytes(), contents)
+
+    def test_unquoted_working_copy_has_original_values_and_audited_hashes(self):
+        raw = ('"chr"\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\t"source id"\r\n'
+               '" chr1 "\t"100"\t101\t"aa"\tCC\t"95"\t5\t0\t"Study ""A"""\r\n').encode("utf-8-sig")
+        self.sample.write_bytes(raw)
+        prepare_contamination(self.request)
+        staged = self.work / "inputs/Campione à 1.txt"
+        self.assertEqual(staged.read_bytes(),
+                         b'chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\tsource id\n'
+                         b'chr1\t100\t101\taa\tCC\t95\t5\t0\tStudy "A"\n')
+        self.assertEqual(self.sample.read_bytes(), raw)
+        panel, copy = json.loads((self.work / "input-validation.json").read_bytes())["normalizations"]
+        self.assertEqual(panel["source"], str(self.panel))
+        self.assertEqual(copy, {"source": str(self.sample), "prepared": str(staged),
+                                "source_sha256": hashlib.sha256(raw).hexdigest(),
+                                "prepared_sha256": hashlib.sha256(staged.read_bytes()).hexdigest()})
+
+    def test_quoted_header_only_keeps_the_empty_sample(self):
+        header = self.sample.read_bytes().splitlines()[0]
+        self.sample.write_bytes(header.replace(b"chr", b'"chr"') + b"\r\n")
+        prepare_contamination(self.request)
+        self.assertEqual((self.work / "inputs/Campione à 1.txt").read_bytes(), header + b"\n")
+
+    def test_malformed_chromosomes_and_unsafe_fields_fail_before_any_copy(self):
+        raw = self.sample.read_text()
+        for value in ("'chr1'", '"""chr1"""', '"chr1\t"', '"chr1\n"', "chr1\0", "chr1\""):
+            with self.subTest(value=value):
+                self.sample.write_text(raw.replace("chr1", value))
+                line = 3 if "\n" in value else 2
+                with self.assertRaisesRegex(ValidationError, f"source.tsv: riga {line}"):
+                    prepare_contamination(self.request)
+                self.assert_no_staging()
 
     def test_native_and_headerless_panel_modes_remain_supported(self):
         for index, text in enumerate((
@@ -94,6 +128,15 @@ class ContaminationEngineTests(unittest.TestCase):
             {"path": str(self.sample), "name": "sample.txt"},
         ]}
         with self.assertRaisesRegex(ValidationError, "Nome file duplicato"):
+            prepare_contamination(request)
+        self.assert_no_staging()
+
+    def test_hardlinked_tables_are_rejected_before_staging(self):
+        alias = self.inputs / "second.tsv"
+        alias.hardlink_to(self.sample)
+        request = copy.deepcopy(self.request)
+        request["samples"].append({"path": str(alias), "name": "Second.txt"})
+        with self.assertRaisesRegex(ValidationError, "Campione à 1.txt e Second.txt usano la stessa tabella"):
             prepare_contamination(request)
         self.assert_no_staging()
 

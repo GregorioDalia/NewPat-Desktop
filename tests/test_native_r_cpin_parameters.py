@@ -85,7 +85,7 @@ class NativeCPINParameterTests(unittest.TestCase):
             with self.subTest(marker=marker), tempfile.TemporaryDirectory() as temporary:
                 output, _ = self.execute(Path(temporary), marker, huge_support=True)
                 row, = native.table(output / "Summary_Postnatal_CPI.txt")
-                epsilon = .001 if marker == "SNP" else .0000892303778101497
+                epsilon = .001 if marker == "SNP" else .00008923
                 self.assertTrue(math.isclose(float(row["CPI"]), 1.25 * (epsilon / .4)**2 / .6, rel_tol=1e-12))
                 self.assertFalse((output / "curves").exists())
 

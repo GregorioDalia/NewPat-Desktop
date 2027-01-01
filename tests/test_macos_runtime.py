@@ -274,8 +274,18 @@ class MacRuntimeTests(unittest.TestCase):
         self.assertEqual(config["cpus"], 3)
         with patch("newpat.resources.host_resources", return_value={"memory_mib": 32768, "cpus": 24}):
             config = self.runtime.template(self.manifest, self.owner)
-        self.assertEqual(config["memory"], "8192MiB")
-        self.assertEqual(config["cpus"], 4)
+        self.assertEqual(config["memory"], "16384MiB")
+        self.assertEqual(config["cpus"], 23)
+        with patch("newpat.resources.host_resources", return_value={"memory_mib": 8192, "cpus": 4,
+                                                                    "available_memory_mib": 6144}) as probe:
+            config = self.runtime.template(self.manifest, self.owner)
+        probe.assert_called_once()
+        self.assertEqual(config["memory"], "3072MiB")
+        for host in ({}, {"cpus": 4}, {"memory_mib": 8192}, {"memory_mib": 8192, "cpus": 4,
+                                                               "available_memory_mib": 128}):
+            with self.subTest(host=host), patch("newpat.resources.host_resources", return_value=host):
+                with self.assertRaisesRegex(ValidationError, "dimensionare"):
+                    self.runtime.template(self.manifest, self.owner)
 
     def test_does_not_adopt_an_existing_unowned_vm(self):
         self.runtime.instance_dir.mkdir(parents=True)

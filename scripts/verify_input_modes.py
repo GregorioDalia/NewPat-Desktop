@@ -16,10 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from newpat.cli import DEFAULT_ERR_CONST
 from newpat.errors import NewPatError, ValidationError
-from newpat.experiments.runner import DockerComposeRunner
 from newpat.experiments.workflows import Workflows
 from newpat.paths import ProjectLayout
-from newpat.validation.self_test import compare_snp_outputs
+from newpat.validation.self_test import compare_snp_outputs, self_test_runner
 from verify_contamination_update import check_outputs as check_contamination_outputs
 from verify_contamination_update import check_bundled_run
 from verify_cpi_update import (
@@ -176,7 +175,7 @@ def check_cpi_outputs(run_dir: Path, *, multiple_cutoffs: bool) -> None:
 
 
 def run_checks(layout: ProjectLayout, inputs: dict[str, Path]) -> None:
-    workflows = Workflows(layout, DockerComposeRunner(layout))
+    workflows = Workflows(layout, self_test_runner(layout))
     token = uuid.uuid4().hex[:12]
 
     print("\n1/4 SNPcall da pileup esterno", flush=True)

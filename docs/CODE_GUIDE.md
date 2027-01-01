@@ -7,10 +7,38 @@ Start with one experiment. A researcher selects samples in a desktop window. New
 | Step | Open | What happens here |
 | --- | --- | --- |
 | 1. Choose samples and analyses | [desktop/web/app.js](../src/newpat/desktop/web/app.js) and [desktop/service.py](../src/newpat/desktop/service.py) | The window collects the selections. Its local Python service handles requests from the screen. The terminal reaches the application through [cli.py](../src/newpat/cli.py). |
-| 2. Start the work | [desktop/plan.py](../src/newpat/desktop/plan.py), [experiments/analysis_plan.py](../src/newpat/experiments/analysis_plan.py) and [experiments/runner.py](../src/newpat/experiments/runner.py) | The desktop translates selections and family roles into workflow inputs. The plan builder connects the callers and downstream steps. The runner records the experiment and starts its local Linux container. The container supplies the same scientific tools across operating systems. |
+| 2. Start the work | [desktop/plan.py](../src/newpat/desktop/plan.py), [experiments/analysis_plan.py](../src/newpat/experiments/analysis_plan.py) and [experiments/runner.py](../src/newpat/experiments/runner.py) | The desktop translates selections and family roles into workflow inputs. Follow [workflow_inputs.py](../src/newpat/experiments/workflow_inputs.py) to see how files are mounted read-only. The plan connects the callers to downstream steps. The runner records the experiment and starts the local Linux container. |
 | 3. Run each selected analysis | [engine/main.py](../engine/main.py) and [newpat_scientific/executor.py](../src/newpat_scientific/executor.py) | The engine verifies its programs, prepares their inputs and follows dependencies. For example, a contamination analysis can use the counts produced by DNPcall. |
 | 4. Find the calculation | `scientific/vendor/` | Open the R program for the selected analysis. Shared code for preparing inputs, distributing work and collecting outputs lives in `src/newpat_scientific/`. |
-| 5. Read or export the result | [desktop/results.py](../src/newpat/desktop/results.py) and [desktop/analysis_report.py](../src/newpat/desktop/analysis_report.py) | The desktop reads the saved results. For PDF export it prepares the report content and [reports.js](../src/newpat/desktop/web/reports.js) lays it out. |
+| 5. Read or export the result | [desktop/results.py](../src/newpat/desktop/results.py), [result_summaries.py](../src/newpat/desktop/result_summaries.py) and [analysis_report.py](../src/newpat/desktop/analysis_report.py) | The desktop links each summary row to the files for its step and family. [result_files.py](../src/newpat/desktop/result_files.py) reads archive identities and [result_fields.py](../src/newpat/desktop/result_fields.py) describes values and units. For PDF export, [reports.js](../src/newpat/desktop/web/reports.js) lays out the report. |
+
+### Trace the same request from the terminal
+
+Start with the [example tables](USER_GUIDE.md#plan-an-analysis-with-the-example-tables). In [cli.py](../src/newpat/cli.py), follow `workflow analyze` through `_cutoff_paths` and into [Workflows.analyze](../src/newpat/experiments/workflows.py). In [analysis_plan.py](../src/newpat/experiments/analysis_plan.py), `_consumer_steps` associates the family roles and site selections with the appropriate marker branch. Compare `work/engine-plan.json` with `work/input-mounts.json` to trace each label to the original file. A dry run stops before calculating results.
+
+### Trace a failed launch or an interruption
+
+Start with [runner.py](../src/newpat/experiments/runner.py) for image selection and runtime errors.
+[engine_contract.py](../src/newpat/experiments/engine_contract.py) checks the engine description without starting a process.
+[tracking.py](../src/newpat/experiments/tracking.py) records input files and checks them again.
+If an input becomes inaccessible, follow `input_unavailable` and the file name into the run record.
+
+For an unfinished experiment, [lifecycle.py](../src/newpat/desktop/lifecycle.py) decides what the archive can show.
+[recovery.py](../src/newpat/experiments/recovery.py) inspects the containers and verifies ownership before an explicit stop.
+In a source checkout, see `tests/test_gui_lifecycle.py` for concurrent changes and
+`tests/test_run_recovery.py` for the conditions under which cleanup is safe.
+
+### Trace an interaction in the archive
+
+[app.js](../src/newpat/desktop/web/app.js) routes actions and opens file previews. Follow
+[result-session.js](../src/newpat/desktop/web/result-session.js) to see how a window keeps the selected
+sample or family when results arrive out of order. Table filters belong to the selected file.
+[result-curves.js](../src/newpat/desktop/web/result-curves.js) handles plots, paging and keyboard navigation.
+[i18n.js](../src/newpat/desktop/web/i18n.js) supplies the Italian and English labels.
+
+From a source checkout, run `node scripts/test_gui_frontend.cjs` to check navigation, delayed responses and translations.
+The script `scripts/verify_gui_interactions.py` exercises the interface in Chromium
+with the local service and synthetic inputs. The installed desktop client has its own acceptance checks.
 
 ## Where do I look for the science?
 
@@ -40,4 +68,4 @@ At the root, [pyproject.toml](../pyproject.toml) defines the Python package and 
 
 Open `src/newpat` for the desktop client and `src/newpat_scientific` for input contracts and the local engine. From a development environment with the project installed, `python -m newpat` invokes the same client as the `newpat` command.
 
-NewPat 0.9.99 initializes a separate workspace for its preferences, runtime and experiments. The [installation guide](DISTRIBUTION.md) links to the default paths for each platform. The uppercase `NEWPAT` under `scientific/vendor/` identifies the upstream R project.
+The [installation guide](DISTRIBUTION.md#identify-an-installed-build) identifies the active package for each platform. Windows ZIP installations have their own results and preferences under the extracted root. For a source run, check [paths.py](../src/newpat/paths.py) and the [run record](RUNS.md#reproduce-a-run). The uppercase `NEWPAT` under `scientific/vendor/` identifies the upstream R project.

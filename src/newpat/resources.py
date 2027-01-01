@@ -31,6 +31,7 @@ _MIB = 1024 * 1024
 _EMPTY = {"memory_mib": None, "cpus": None}
 _LOCAL = threading.local()
 _MAX_CONFIG_BYTES = 1024 * 1024
+_LOCAL_DOCKER_HOST = "unix:///var/run/docker.sock"
 
 
 def _decode_output(value: bytes | str) -> str:
@@ -57,22 +58,63 @@ def _run(argv: list[str], *, timeout: int = 20) -> str:
     return stdout.strip()
 
 
-def host_resources() -> dict:
-    """Physical memory, not available/free memory or a predicted run budget."""
-    memory = None
+def _minimum_known(*values):
+    return min((v for v in values if (type(v) is int or (type(v) is float and math.isfinite(v)))
+                and v >= 0), default=None)
+
+
+def _mac_available_mib():
+    # vm_stat reports pages, whose size differs between Intel and Apple Silicon.
     try:
-        if os.name == "nt":
-            memory = _windows_memory()
-        elif sys.platform == "darwin":
-            memory = int(_run(["/usr/sbin/sysctl", "-n", "hw.memsize"])) // _MIB
-        else:
-            memory = int(os.sysconf("SC_PHYS_PAGES")) * int(os.sysconf("SC_PAGE_SIZE")) // _MIB
-    except (OSError, ValueError, RuntimeExecutionError):
-        memory = None
-    return {"memory_mib": memory, "cpus": os.cpu_count()}
+        report = _run(["/usr/bin/vm_stat"], timeout=5)
+        page = re.search(r"page size of (\d+) bytes", report)
+        free = re.search(r"^Pages free:\s*(\d+)\.", report, re.MULTILINE)
+        inactive = re.search(r"^Pages inactive:\s*(\d+)\.", report, re.MULTILINE)
+        if page and free and inactive and int(page[1]) > 0:
+            return (int(free[1]) + int(inactive[1])) * int(page[1]) // _MIB
+    except (ValueError, RuntimeExecutionError):
+        pass
+    return None
 
 
-def _windows_memory() -> int | None:
+def _linux_limits(root, proc):
+    """Intersect the limits of this process and each visible cgroup ancestor."""
+    from newpat_scientific.performance import _controller_paths
+
+    try:
+        paths = _controller_paths(root, proc)
+    except (OSError, ValueError):
+        return None, None, None
+    cpus = capacity = available = None
+    for controller in ("cpu", "memory"):
+        unified = controller not in paths  # A controller bound to v1 stays on v1 in hybrid layouts.
+        path = paths.get("unified" if unified else controller)
+        while path is not None and path.is_relative_to(root):
+            try:
+                if controller == "cpu":
+                    if unified:
+                        quota, period = (path / "cpu.max").read_text().split()
+                    else:
+                        quota = (path / "cpu.cfs_quota_us").read_text()
+                        period = (path / "cpu.cfs_period_us").read_text()
+                    if int(quota) > 0 and int(period) > 0:
+                        cpus = _minimum_known(cpus, int(quota) / int(period))
+                else:
+                    limit = int((path / ("memory.max" if unified else "memory.limit_in_bytes")).read_text())
+                    if limit >= 0:
+                        capacity = _minimum_known(capacity, limit // _MIB)
+                        usage = int((path / ("memory.current" if unified else "memory.usage_in_bytes")).read_text())
+                        if usage >= 0:
+                            available = _minimum_known(available, max(0, limit - usage) // _MIB)
+            except (OSError, ValueError):  # missing/unlimited controller at this level
+                pass
+            if path == root:
+                break
+            path = path.parent
+    return cpus, capacity, available
+
+
+def _windows_resources(logical_cpus):
     import ctypes
     from ctypes import wintypes
 
@@ -85,17 +127,92 @@ def _windows_memory() -> int | None:
 
     status = MemoryStatus()
     status.length = ctypes.sizeof(status)
-    function = ctypes.WinDLL("kernel32", use_last_error=True).GlobalMemoryStatusEx
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    function = kernel.GlobalMemoryStatusEx
     function.argtypes = [ctypes.POINTER(MemoryStatus)]
     function.restype = wintypes.BOOL
-    return int(status.total) // _MIB if function(ctypes.byref(status)) else None
+    total = available = None
+    if function(ctypes.byref(status)):
+        total, available = int(status.total) // _MIB, int(status.available) // _MIB
+    # A single affinity mask cannot represent several Windows processor groups.
+    effective = None
+    if logical_cpus and logical_cpus <= 8 * ctypes.sizeof(ctypes.c_size_t):
+        affinity = kernel.GetProcessAffinityMask
+        affinity.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+        affinity.restype = wintypes.BOOL
+        current = kernel.GetCurrentProcess
+        current.restype = wintypes.HANDLE
+        process_mask, system_mask = ctypes.c_size_t(), ctypes.c_size_t()
+        if affinity(current(), ctypes.byref(process_mask), ctypes.byref(system_mask)) and process_mask.value:
+            effective = process_mask.value.bit_count()
+    return total, available, effective
 
 
-def suggested_resources(host: dict) -> dict:
-    """Conservative starting values, never a claim about scientific requirements."""
-    memory, cpus = host.get("memory_mib"), host.get("cpus")
-    return {"memory_mib": min(8192, max(128, memory // 2)) if type(memory) is int and memory > 0 else None,
-            "cpus": max(1, min(4, cpus - 1)) if type(cpus) is int and cpus > 0 else None}
+def host_resources() -> dict:
+    """Keep installed capacity separate from process constraints and available RAM."""
+    cpus = os.cpu_count()
+    effective_cpu = os.process_cpu_count() if hasattr(os, "process_cpu_count") else cpus
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            effective_cpu = _minimum_known(effective_cpu, len(os.sched_getaffinity(0)))
+        except OSError:
+            pass
+    total = available = limit = None
+    if os.name == "nt":
+        try:
+            total, available, affinity = _windows_resources(cpus)
+            effective_cpu = _minimum_known(effective_cpu, affinity)
+        except OSError:
+            pass
+    else:
+        try:
+            size, pages = os.sysconf("SC_PAGE_SIZE"), os.sysconf("SC_PHYS_PAGES")
+            if size > 0 and pages > 0:
+                total = size * pages // _MIB
+        except (ValueError, OSError):
+            pass
+        if sys.platform == "darwin":
+            if total is None:
+                try:
+                    total = int(_run(["/usr/sbin/sysctl", "-n", "hw.memsize"], timeout=5)) // _MIB
+                except (ValueError, RuntimeExecutionError):
+                    pass
+            available = _mac_available_mib()
+        elif sys.platform.startswith("linux"):
+            proc = Path("/proc")
+            try:
+                fields = dict(re.findall(r"^(MemAvailable|MemTotal):\s*(\d+) kB$", (proc / "meminfo").read_text(), re.M))
+                if "MemAvailable" in fields:
+                    available = int(fields["MemAvailable"]) // 1024
+                if total is None and "MemTotal" in fields:
+                    total = int(fields["MemTotal"]) // 1024
+            except (OSError, ValueError):
+                pass
+            quota, limit, headroom = _linux_limits(Path("/sys/fs/cgroup"), proc)
+            effective_cpu = _minimum_known(effective_cpu, quota)
+            available = _minimum_known(available, headroom)
+    return {"memory_mib": total, "cpus": cpus, "effective_cpus": _minimum_known(cpus, effective_cpu),
+            "effective_memory_mib": _minimum_known(total, limit),
+            "available_memory_mib": _minimum_known(available, total, limit) if available is not None else None}
+
+
+# Existing minimum accepted by the VM configuration interface.
+_MIN_VM_MEMORY_MIB = 128
+
+
+def suggested_resources(host: dict, *, vm_running: bool = False) -> dict:
+    """Keep host headroom without subtracting a CPU twice on constrained hosts."""
+    memory = _minimum_known(host.get("memory_mib"), host.get("effective_memory_mib"))
+    if not vm_running:
+        memory = _minimum_known(memory, host.get("available_memory_mib"))
+    logical = _minimum_known(host.get("cpus"))
+    cpus = _minimum_known(logical, host.get("effective_cpus"))
+    if cpus:
+        # A quota or affinity restriction may already leave room on the host.
+        cpus = max(1, math.floor(min(cpus, (logical or cpus) - 1)))
+    assigned = int(memory) // 2 if memory is not None else 0
+    return {"memory_mib": assigned if assigned >= _MIN_VM_MEMORY_MIB else None,
+            "cpus": cpus or None}
 
 
 def fixed_execution_budget(snapshot: dict, options=None) -> dict:
@@ -120,7 +237,12 @@ def fixed_execution_budget(snapshot: dict, options=None) -> dict:
         measured = effective.get(key)
         if not positive(measured):
             return None
-        values = [measured, configured.get(key), host.get(key), explicit]
+        # Host affinity and quotas bound NewPat's submission policy. The Docker
+        # daemon/guest has its own limits, so always require its measurement too.
+        host_bound = host.get("effective_" + key)
+        if host_bound == 0:
+            return None
+        values = [measured, configured.get(key), host.get(key), host_bound, explicit]
         return min(value for value in values if positive(value))
 
     memory = capacity("memory_mib", settings.get("memory_mb"))
@@ -213,6 +335,29 @@ def resource_file_lock(path: Path, *, exclusive: bool):
                 fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
+def analysis_reservation(*, home: Path | None = None, backend: str | None = None):
+    """Cover GUI queueing and the entire lifetime of every admission ticket."""
+    return _resource_lock((home or Path.home()).resolve(), backend or _backend(), exclusive=False)
+
+
+@contextmanager
+def update_session():
+    """Exclude analyses and resolve crashed clients before transfer or handoff."""
+    from newpat.desktop.admission import require_idle_queue
+
+    home, backend = Path.home().resolve(), _backend()
+    with _resource_lock(home, backend, exclusive=True):
+        try:
+            require_idle_queue(home, backend)
+        except (OSError, ValidationError, RuntimeExecutionError) as exc:
+            raise ResourceLockBusy(
+                "Impossibile confermare la fine delle analisi precedenti. "
+                "Controllare il motore originale e riprovare al termine. "
+                "Se il contesto Docker è cambiato, ripristinarlo prima della verifica."
+            ) from exc
+        yield
+
+
 @contextmanager
 def analysis_session(layout=None):
     """The resource lock is shared across local clients and reentrant in one thread."""
@@ -250,6 +395,87 @@ def _config_bytes(path: Path) -> bytes | None:
         if len(contents) > _MAX_CONFIG_BYTES:
             raise ValidationError(f"Configurazione risorse troppo grande: {path}")
         return contents
+
+
+def _native_queue_target(home: Path) -> list:
+    """Match the installed Linux socket without grouping unrelated Docker contexts."""
+    host = os.environ.get("DOCKER_HOST")
+    context = os.environ.get("DOCKER_CONTEXT")
+    config = Path(os.environ.get("DOCKER_CONFIG") or home / ".docker")
+    if not context and not host:
+        # A CLI without overrides may still select a named context. Only the
+        # context name and configuration directory contribute to its identity.
+        try:
+            data = json.loads(_config_bytes(config / "config.json") or b"{}")
+            if not isinstance(data, dict) or not isinstance(data.get("currentContext", ""), str):
+                raise ValueError
+            context = data.get("currentContext")
+        except (OSError, ValueError, RecursionError, ValidationError):
+            return ["native", "unresolved-config", str(config.absolute()), None]
+    if context and context != "default":
+        return ["native", context, str(config.absolute())]
+    return ["native", None, host or _LOCAL_DOCKER_HOST]
+
+
+def admission_directory(home: Path, runtime: dict) -> Path:
+    """Use one queue per shared resource pool, including one for all WSL2 distributions."""
+    backend = runtime["backend"]
+    if backend == "wsl":
+        target = [backend, "shared-vm"]
+    elif backend == "lima":
+        target = [backend, str(Path(runtime["lima_home"]).resolve()), runtime["lima_instance"]]
+    else:
+        target = _native_queue_target(home)
+    identity = hashlib.sha256(json.dumps(target).encode()).hexdigest()[:24]
+    return home / ".newpat" / "desktop-scheduling" / identity
+
+
+def _wsl_ticket_distro(contents: bytes | None, backup: bytes | None) -> str:
+    """Resolve the same reservation identity for admission, updates and WSL restart."""
+    from newpat.experiments.transport import WslDockerTransport
+
+    try:
+        try:
+            ticket = json.loads(contents or b"{}")
+        except (ValueError, RecursionError):
+            ticket = None
+        recorded = ticket.get("wsl_distro") if isinstance(ticket, dict) else None
+        distro = json.loads(backup) if backup is not None else recorded
+        if not isinstance(distro, str) or (recorded is not None and (
+                not isinstance(recorded, str) or distro.casefold() != recorded.casefold())):
+            raise ValueError
+        return WslDockerTransport(distro).distro
+    except (ValueError, RecursionError, ValidationError) as exc:
+        raise RuntimeExecutionError(
+            "Distribuzione WSL della prenotazione non verificabile. Verificare le distribuzioni "
+            "coinvolte e ripristinare i file originali prima di riprovare.", code="admission_failed") from exc
+
+
+def _reserved_wsl_distributions(home: Path) -> set[str]:
+    """Read both representations under the same queue lock used for admission."""
+    from newpat.preferences import settings_file_lock
+
+    directory = admission_directory(home, {"backend": "wsl"})
+    reserved = set()
+    try:
+        with settings_file_lock(directory / "admission"):
+            paths = {p.with_suffix(".json") for p in directory.iterdir() if p.suffix in {".json", ".wsl"}}
+            for path in paths:
+                contents = _config_bytes(path)
+                backup = _config_bytes(path.with_suffix(".wsl"))
+                if backup is None:
+                    # An older preparation may not have a separate identity.
+                    ticket = json.loads(contents or b"")
+                    if not isinstance(ticket, dict) or ticket.get("state") not in ("preparing", "ready", "running"):
+                        raise ValueError
+                    if ticket["state"] != "running":
+                        continue
+                reserved.add(_wsl_ticket_distro(contents, backup).casefold())
+    except (OSError, ValueError, RecursionError, ValidationError, RuntimeExecutionError) as exc:
+        raise RuntimeExecutionError(
+            "Impossibile identificare le distribuzioni WSL con risorse prenotate. Riavvio interrotto."
+        ) from exc
+    return reserved
 
 
 def _fingerprint(contents: bytes | None) -> str | None:
@@ -377,6 +603,7 @@ class ResourceChange:
 class ResourceManager:
     def __init__(self, transport, *, home: Path | None = None):
         self.transport = transport
+        self.language = "it"
         self.backend = transport.backend
         self.home = (home or Path.home()).resolve()
 
@@ -390,6 +617,14 @@ class ResourceManager:
             raise ValidationError("La configurazione WSL è disponibile solo da Windows.")
         executable = Path(os.environ.get("WINDIR", "C:\\Windows")) / "System32" / "wsl.exe"
         return _run([str(executable), *arguments], timeout=180 if "--shutdown" in arguments else 30)
+
+    def wsl_distribution_running(self) -> bool:
+        return self.backend == "wsl" and self._target_running(self._running())
+
+    def _target_running(self, instances: tuple[str, ...]) -> bool:
+        if self.backend == "wsl":
+            return any(name.casefold() == self.transport.distro.casefold() for name in instances)
+        return bool(instances) if self.backend == "lima" else True
 
     def _running(self) -> tuple[str, ...]:
         if self.backend == "wsl":
@@ -430,24 +665,35 @@ class ResourceManager:
 
     def _docker(self, arguments: list[str]) -> str:
         argv = ["docker", *arguments]
-        if self.backend == "native":
-            # Match the installed Linux launcher; never probe an inherited remote context.
-            argv = ["docker", "--host", "unix:///var/run/docker.sock", *arguments]
+        if self.backend == "native" and _native_queue_target(self.home) == ["native", None, _LOCAL_DOCKER_HOST]:
+            # Use the launcher's explicit socket only for that same target.
+            # An alternate host or context must follow the runtime probe.
+            argv = ["docker", "--host", _LOCAL_DOCKER_HOST, *arguments]
         return _run(self.transport.command(argv, {}), timeout=20)
 
     def _effective(self) -> dict:
-        raw = self._docker(["info", "--format", '{"memory":{{.MemTotal}},"cpus":{{.NCPU}}}'])
+        fields = '{"memory":{{.MemTotal}},"cpus":{{.NCPU}}'
+        if self.backend == "native":
+            fields += ',"docker_daemon_id":{{json .ID}}'
+        raw = self._docker(["info", "--format", fields + "}"])
         try:
             data = json.loads(raw)
             if (type(data["memory"]) is not int or data["memory"] <= 0
                     or type(data["cpus"]) is not int or data["cpus"] <= 0):
                 raise ValueError("Invalid Docker resources")
-            return {"memory_mib": data["memory"] // _MIB, "cpus": data["cpus"]}
+            measured = {"memory_mib": data["memory"] // _MIB, "cpus": data["cpus"]}
+            if self.backend == "native" and "docker_daemon_id" in data:
+                measured["docker_daemon_id"] = data["docker_daemon_id"]
+            return measured
         except (ValueError, KeyError, TypeError) as exc:
             raise RuntimeExecutionError("Il runtime non ha restituito valori RAM/CPU validi.") from exc
 
+    def _warning(self, italian, english):
+        return english if self.language == "en" else italian
+
     def snapshot(self, container_options=None) -> dict:
         host, warnings = host_resources(), []
+        guest_active = False
         configured, effective, path, running = dict(_EMPTY), dict(_EMPTY), None, None
         try:
             path, _, configured = self._configuration()
@@ -455,8 +701,9 @@ class ResourceManager:
             warnings.append(str(exc))
         try:
             instances = self._running()
-            running = (self.transport.distro in instances if self.backend == "wsl" else
-                       bool(instances) if self.backend == "lima" else True)
+            # WSL2 shares one VM, even when only another distribution is running.
+            guest_active = self.backend in {"wsl", "lima"} and bool(instances)
+            running = self._target_running(instances)
             if running:
                 effective = self._effective()
         except (OSError, ValidationError, RuntimeExecutionError) as exc:
@@ -464,29 +711,39 @@ class ResourceManager:
             if self.backend == "native":
                 running = None
         if self.backend == "wsl":
-            warnings.append("RAM e CPU della VM WSL sono condivise da tutte le distribuzioni WSL2 dell'utente.")
+            warnings.append(self._warning(
+                "RAM e CPU della VM WSL sono condivise da tutte le distribuzioni WSL2 dell'utente.",
+                "All your WSL2 distributions share these CPU and memory limits."))
         if not running and self.backend != "native":
-            warnings.append("Il runtime è arrestato o non verificabile: le risorse effettive non sono state misurate.")
+            warnings.append(self._warning(
+                "Il runtime è arrestato o non verificabile: le risorse effettive non sono state misurate.",
+                "The runtime is stopped or unavailable. NewPat could not measure effective resources."))
         options = container_options.as_dict() if hasattr(container_options, "as_dict") else container_options or {}
         container = {"memory_mib": options.get("memory_mb"), "cpus": options.get("cpus")}
         if container["memory_mib"] is not None and effective["memory_mib"] is not None and container["memory_mib"] > effective["memory_mib"]:
-            warnings.append("Il limite RAM del container supera la memoria del runtime; aumentarlo non aumenta la RAM della VM.")
+            warnings.append(self._warning(
+                "Il limite RAM del container supera la memoria del runtime; aumentarlo non aumenta la RAM della VM.",
+                "The container limit exceeds the runtime memory. Raising this limit does not give the VM more memory."))
+        daemon = effective.pop("docker_daemon_id", None)
         return {"schema_version": 1, "backend": self.backend, "host": host,
                 "runtime": {"configured": configured, "effective": effective, "running": running,
+                            **({"docker_daemon_id": daemon} if daemon is not None else {}),
                             "scope": {"wsl": "all-wsl2-distributions", "lima": "newpat-lima", "native": "host"}[self.backend],
                             "config_path": str(path) if path else None},
-                "container": container, "suggested": suggested_resources(host), "warnings": warnings}
+                "container": container, "suggested": suggested_resources(host, vm_running=guest_active), "warnings": warnings}
 
     @staticmethod
     def _validate(memory_mib: int, cpus: int, host: dict) -> None:
-        if type(memory_mib) is not int or not 128 <= memory_mib <= 1_048_576:
-            raise ValidationError("La RAM della VM deve essere un intero tra 128 e 1048576 MiB.")
-        if type(cpus) is not int or not 1 <= cpus <= 1024:
-            raise ValidationError("Il numero di CPU della VM deve essere un intero tra 1 e 1024.")
-        if host.get("memory_mib") is not None and memory_mib >= host["memory_mib"]:
-            raise ValidationError("Lasciare memoria al sistema operativo: la RAM della VM deve essere inferiore alla RAM fisica.")
-        if host.get("cpus") is not None and cpus > host["cpus"]:
-            raise ValidationError("Le CPU della VM non possono superare quelle del computer.")
+        if type(memory_mib) is not int or not _MIN_VM_MEMORY_MIB <= memory_mib <= sys.maxsize // _MIB:
+            raise ValidationError("La RAM della VM deve essere un intero di almeno 128 MiB.")
+        if type(cpus) is not int or not 1 <= cpus <= sys.maxsize:
+            raise ValidationError("Il numero di CPU della VM deve essere un intero positivo.")
+        host_memory = _minimum_known(host.get("memory_mib"), host.get("effective_memory_mib"))
+        host_cpus = _minimum_known(host.get("cpus"), host.get("effective_cpus"))
+        if host_memory is not None and memory_mib >= host_memory:
+            raise ValidationError("Lasciare memoria al sistema operativo: la RAM della VM deve essere inferiore alla capacità del computer.")
+        if host_cpus is not None and (host_cpus == 0 or cpus > max(1, math.floor(host_cpus))):
+            raise ValidationError("Le CPU della VM non possono superare quelle utilizzabili sul computer.")
 
     def preview(self, memory_mib: int, cpus: int) -> ResourceChange:
         if self.backend not in {"wsl", "lima"}:
@@ -494,13 +751,19 @@ class ResourceManager:
         self._validate(memory_mib, cpus, host_resources())
         path, contents, before = self._configuration()
         instances = self._running()
-        warnings = ["La proposta non prevede il fabbisogno scientifico: verificare l'analisi con i propri dati."]
+        warnings = [self._warning(
+            "La proposta non prevede il fabbisogno scientifico: verificare l'analisi con i propri dati.",
+            "Check this allocation with your own data. It does not predict the memory required for your analysis.")]
         if self.backend == "wsl":
-            warnings.append("Questa modifica vale per tutte le distribuzioni WSL2 dell'utente. Il riavvio WSL arresta anche quelle elencate nell'anteprima.")
+            warnings.append(self._warning(
+                "Questa modifica vale per tutte le distribuzioni WSL2 dell'utente. Il riavvio WSL arresta anche quelle elencate nell'anteprima.",
+                "This change affects all your WSL2 distributions. Restarting WSL stops the distributions listed here."))
             replacement = wsl_configuration(contents, memory_mib=memory_mib, cpus=cpus)[1]
         else:
             replacement = None
-            warnings.append("La modifica riguarda solo la VM Lima dedicata a NewPat e ne richiede l'arresto se è in esecuzione.")
+            warnings.append(self._warning(
+                "La modifica riguarda solo la VM Lima dedicata a NewPat e ne richiede l'arresto se è in esecuzione.",
+                "Only the NewPat Lima VM is affected. It must stop to apply the change if it is running."))
         return ResourceChange(self.backend, str(path), _fingerprint(contents), before,
                               {"memory_mib": memory_mib, "cpus": cpus}, instances, tuple(warnings), replacement)
 
@@ -516,8 +779,10 @@ class ResourceManager:
     def _assert_other_wsl_idle(self, instances: tuple[str, ...]) -> None:
         """Check other NewPat environments before a system-wide WSL restart."""
         from newpat.experiments.transport import WslDockerTransport
+        reserved = _reserved_wsl_distributions(self.home)
         for name in instances:
-            if name == self.transport.distro or not name.casefold().startswith("newpat"):
+            key = name.casefold()
+            if key == self.transport.distro.casefold() or not (key.startswith("newpat") or key in reserved):
                 continue
             other = ResourceManager(WslDockerTransport(name), home=self.home)
             try:
@@ -575,7 +840,7 @@ class ResourceManager:
                 raise ValidationError("Le VM attive sono cambiate dopo l'anteprima. Richiedere una nuova conferma del riavvio.")
             if self.backend == "lima" and current.affected_running and not restart_confirmed:
                 raise ValidationError("Per modificare la VM Lima in esecuzione occorre confermare il suo riavvio.")
-            target_running = (self.transport.distro in current.affected_running if self.backend == "wsl" else bool(current.affected_running))
+            target_running = self._target_running(current.affected_running)
             if target_running:
                 self._assert_idle()
             if self.backend == "wsl" and restart_confirmed:
@@ -594,7 +859,9 @@ class ResourceManager:
                 if restart_confirmed:
                     try:
                         if self._running() != current.affected_running:
-                            result["warnings"].append("Configurazione salvata. Le VM attive sono cambiate: riavvio non eseguito, richiedere una nuova anteprima.")
+                            result["warnings"].append(self._warning(
+                                "Configurazione salvata. Le VM attive sono cambiate: riavvio non eseguito, richiedere una nuova anteprima.",
+                                "Settings saved. The running VMs changed, so NewPat skipped the restart. Request another preview."))
                             return result
                         self._wsl(["--shutdown"])
                         # Start only NewPat, never another distribution stopped by shutdown.
@@ -602,7 +869,9 @@ class ResourceManager:
                                    "/usr/local/bin/newpat-engine", "ensure"])
                     except RuntimeExecutionError as exc:
                         result["status"] = "verification-required"
-                        result["warnings"].append(f"Configurazione salvata, riavvio non completato: {exc}")
+                        result["warnings"].append(self._warning(
+                            f"Configurazione salvata, riavvio non completato: {exc}",
+                            f"Settings saved. Restart failed. {exc}"))
                         return result
             else:
                 runtime = self.transport.runtime
@@ -619,7 +888,7 @@ class ResourceManager:
                         runtime._run(runtime.host_prefix() + ["stop", INSTANCE], timeout=180)
                     try:
                         runtime._run(runtime.host_prefix() + ["edit", "--tty=false", "--cpus", str(current.after["cpus"]),
-                                     "--memory", format(current.after["memory_mib"] / 1024, ".10g"), INSTANCE])
+                                     "--memory", str(current.after["memory_mib"] / 1024), INSTANCE])
                         runtime._assert_owned()
                         if _lima_configuration(_config_bytes(path)) != current.after:
                             raise RuntimeExecutionError("Lima non ha applicato le risorse richieste.")
@@ -634,7 +903,9 @@ class ResourceManager:
                             runtime.start_existing()
                         except RuntimeExecutionError as exc:
                             result["status"] = "verification-required"
-                            result["warnings"].append(f"Configurazione salvata, riavvio non completato: {exc}")
+                            result["warnings"].append(self._warning(
+                                f"Configurazione salvata, riavvio non completato: {exc}",
+                                f"Settings saved. Restart failed. {exc}"))
                             return result
             if restart_confirmed:
                 try:
@@ -646,7 +917,9 @@ class ResourceManager:
                         result["status"] = "applied"
                     else:
                         result["status"] = "verification-required"
-                        result["warnings"].append("I valori effettivi non corrispondono alla richiesta; controllare configurazione e runtime prima di analizzare.")
+                        result["warnings"].append(self._warning(
+                            "I valori effettivi non corrispondono alla richiesta; controllare configurazione e runtime prima di analizzare.",
+                            "The effective values differ from your request. Check the configuration and runtime before analysis."))
                 except RuntimeExecutionError as exc:
                     result["status"] = "verification-required"
                     result["warnings"].append(str(exc))

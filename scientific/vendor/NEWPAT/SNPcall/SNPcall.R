@@ -92,13 +92,26 @@ validate_panel <- function(x) {
   invisible(TRUE)
 }
 
-call_sample <- function(pileup_file, snplist_file, block_observations = 131072L) {
+call_sample <- function(pileup_file, snplist_file, block_observations = 131072L, phase = NULL) {
 cat(">> reading snp list...\n")
 snp_input <- readr::read_tsv(
-  snplist_file,
+  snplist_file, col_names = FALSE,
   col_types = readr::cols(.default = readr::col_character()),
   na = character(), show_col_types = FALSE, num_threads = 1L
 )
+if (nrow(snp_input) == 0L || nrow(readr::problems(snp_input)) > 0L) {
+  stop("Empty or malformed tab-separated SNP list")
+}
+fields <- c("chr", "pos", "ref", "alt")
+first <- vapply(snp_input, `[[`, character(1), 1L, USE.NAMES = FALSE)
+header <- tolower(first)
+columns <- if (length(first) == 4L) fields else if (length(first) == 3L) fields[-1L] else {
+  stop("Expected SNP columns chr, pos, ref, alt or pos, ref, alt")
+}
+if (setequal(header, columns)) {
+  snp_input <- snp_input[-1L, match(columns, header), drop=FALSE]
+}
+names(snp_input) <- columns
 # Three-column panels encode the chromosome and position in a single field.
 if (identical(names(snp_input), c("pos", "ref", "alt"))) {
   keys <- strsplit(snp_input$pos, ":", fixed = TRUE)
@@ -132,26 +145,33 @@ if (any(!snp_input$ref %in% c("A", "C", "G", "T")) ||
     any(snp_input$ref == snp_input$alt)) {
   stop("REF and ALT must be different single A/C/G/T bases")
 }
-fake_DNP <- snp_input %>%
-  transmute(
-    pos = paste(chr, as.integer(positions_numeric), sep = ":"),
-    ref,
-    alt
-  )
-if (anyDuplicated(fake_DNP$pos)) {
-  stop("Duplicate SNP coordinates")
-}
+snp_input$pos <- as.integer(positions_numeric)
+snp_input <- newpat_panel_sites(snp_input, "pos", c("ref", "alt"))
 cat(">> reading pileup...\n")
 if (file.info(pileup_file)$size == 0) return(newpat_snp_empty(snp_input))
-pileup_arguments <- list(file = pileup_file, quote = "", row.names = NULL,
-                        stringsAsFactors = FALSE, header = FALSE, sep = "\t", na.strings = NULL)
-probe <- do.call(read.csv, c(pileup_arguments, list(nrows = 5L)))
-if (ncol(probe) < 7L) stop("SNP pileup requires seven columns including qualities and QNAME")
-# Optional trailing mpileup fields need not be materialized in memory.
-classes <- c("character", "integer", "character", "integer", "character", "character",
-             "character", rep("NULL", ncol(probe) - 7L))
-df <- do.call(read.csv, c(pileup_arguments, list(colClasses = classes)))
-rm(probe)
+# Keep the first seven fields in memory. The parser also records skipped columns
+# in its schema and reports rows that depart from that schema.
+df <- suppressWarnings(readr::read_tsv(
+  pileup_file, col_names = FALSE, col_types = readr::cols_only(
+    X1 = "c", X2 = "i", X3 = "c", X4 = "i", X5 = "c", X6 = "c", X7 = "c"),
+  quote = "", trim_ws = FALSE, na = character(), lazy = FALSE, num_threads = 1L))
+width <- length(readr::spec(df)$cols)
+if (!width && !nrow(df)) return(newpat_snp_empty(snp_input))
+# samtools repeats at least three fields per BAM after the three site fields.
+# A composite count of at least six can describe two or more sample groups.
+sample_fields <- width - 3L
+ambiguous <- sample_fields >= 6L && any(sample_fields %% seq.int(2L, floor(sqrt(sample_fields))) == 0L)
+schema <- "Regenerate from a single BAM with --output-QNAME and no extra fields."
+if (width < 7L || ambiguous) stop(basename(pileup_file), ": data row 1 has ", width,
+                                 " columns. The layout must identify one sample with QNAME in column seven. ", schema)
+issues <- readr::problems(df)
+if (nrow(issues)) stop(basename(pileup_file), ": data row ", issues$row[1L], ", column ", issues$col[1L],
+                       ": expected ", issues$expected[1L], ", got ", issues$actual[1L], ". ", schema)
+df <- as.data.frame(df)
+names(df) <- paste0("V", seq_len(7L))
+snp_input <- newpat_panel_sites(snp_input, "pos", c("ref", "alt"), unique(df$V1))
+positions_numeric <- snp_input$pos
+fake_DNP <- snp_input %>% transmute(pos = paste(chr, positions_numeric, sep=":"), ref, alt)
 depth <- suppressWarnings(as.numeric(df$V4))
 if (any(!is.finite(depth) | depth < 0 | depth != floor(depth))) stop("Invalid pileup depth")
 df <- df[depth > 0, , drop = FALSE]
@@ -169,14 +189,14 @@ windows <- cbind(paste(snp_input$chr, as.integer(positions_numeric) - 1L, sep = 
 df$chr <- paste(df$V1, df$V2, sep = ":")
 df <- df[df$chr %in% windows, , drop = FALSE]
 cat(">> input loaded correctly\n")
-if (!nrow(df)) return(newpat_snp_call_block(df, snp_input, fake_DNP))
+if (!nrow(df)) return(newpat_snp_call_block(df, snp_input, fake_DNP, phase))
 # Weight each window by the reads which would be expanded into observation rows.
 depth_by_position <- rowsum(as.double(df$V4), df$chr, reorder = FALSE)
 window_depth <- matrix(depth_by_position[match(windows, rownames(depth_by_position)), 1L],
                        nrow = nrow(snp_input))
 weights <- rowSums(window_depth, na.rm = TRUE)
 if (sum(weights) <= block_observations || length(weights) == 1L)
-  return(newpat_snp_call_block(df, snp_input, fake_DNP))
+  return(newpat_snp_call_block(df, snp_input, fake_DNP, phase))
 
 block <- integer(length(weights))
 group <- 1L
@@ -192,7 +212,7 @@ for (i in seq_along(weights)) {
 parts <- lapply(split(seq_along(block), block), function(sites) {
   belongs <- df$chr %in% windows[sites, , drop = FALSE]
   newpat_snp_call_block(df[belongs, , drop = FALSE], snp_input[sites, , drop = FALSE],
-                       fake_DNP[sites, , drop = FALSE])
+                       fake_DNP[sites, , drop = FALSE], phase)
 })
 result <- bind_rows(parts)
 # The original full-panel merge sorts the composite keys using the active locale.
@@ -201,7 +221,8 @@ rownames(result) <- NULL
 result
 }
 
-newpat_snp_call_block <- function(df, snp_input, fake_DNP) {
+newpat_snp_call_block <- function(df, snp_input, fake_DNP, phase = NULL) {
+if (!is.null(phase)) phase("parse")
 # In mpileup, a dot or comma is a match to the reference on either strand.
 df$V5 <- mapply(
   function(reference, bases) {
@@ -229,8 +250,11 @@ marked_bases <- gsub('[.,actgACTG]([+-]\\d+)+', '@', marked_bases)
 base_parts <- strsplit(marked_bases, "", fixed = TRUE)
 name_parts <- strsplit(as.character(df2$df.V7), ",", fixed = TRUE)
 # One QNAME cannot distinguish overlapping mates at the same coordinate.
-if (any(vapply(name_parts, anyDuplicated, integer(1)) > 0L))
-  stop("SNP pileup repeats a QNAME at one coordinate. Generate it with overlap removal enabled.")
+duplicate_row <- match(TRUE, vapply(name_parts, anyDuplicated, integer(1)) > 0L)
+if (!is.na(duplicate_row))
+  stop("SNP pileup repeats a QNAME at one coordinate (", df2$df.chr[duplicate_row],
+       "). SNPcall cannot distinguish these observations. For overlapping mates, check both ",
+       "overlap removal and the minimum base quality; a threshold of zero can retain a suppressed mate.")
 quality_parts <- strsplit(as.character(df2$df.qual), "", fixed = TRUE)
 sizes <- lengths(base_parts)
 direct <- all(!is.na(marked_bases) & !is.na(df2$df.V7) & !is.na(df2$df.qual)) &&
@@ -279,6 +303,7 @@ df3 <- df2 %>%
 }
 rm(df, df2, base_parts, name_parts, quality_parts, marked_bases, sizes)
 # Assign each SNP an identifier and its three expected positions.
+if (!is.null(phase)) phase("group")
 snp_coordinates <- tibble(
   SNP_id = seq_len(nrow(snp_input)),
   snp_chr = snp_input$chr,
@@ -331,6 +356,7 @@ df_merged3$df.V5 <- gsub('c', 'C', df_merged3$df.V5)
 df_merged3$df.V5 <- gsub('t', 'T', df_merged3$df.V5)
 df_merged3$df.V5 <- gsub(',', '.', df_merged3$df.V5)
 # Count central indels before excluding reads with an indel anywhere in the window.
+if (!is.null(phase)) phase("counts")
 indel_observations <- df_merged3 %>%
   mutate(
     SNP_base = vapply(
@@ -382,6 +408,7 @@ colnames(dataframe_final) <- c("SNPs", "Reference", "Alternative", "N_Reference"
 dataframe_final <- dataframe_final %>% separate(SNPs, into = c("chr", "pos"), sep = ":")
 dataframe_final$total_count <- dataframe_final$N_Reference + dataframe_final$N_Alternative + dataframe_final$N_Altro
 dataframe_final$ratio <- dataframe_final$N_Reference / (dataframe_final$N_Reference + dataframe_final$N_Alternative)
+if (!is.null(phase)) phase("likelihood")
 # Same likelihood model as DNPcall.
 computeGL_snp <- function(haps, Qavg, ref_hap, ploidy = 2) {
   n <- length(haps)
@@ -447,6 +474,7 @@ blocks <- if (workers > 1L) parallel::splitIndices(locus_count, min(task_limit, 
   list(seq_along(positions))
 gl_table <- bind_rows(newpat_parallel_lapply(blocks, fit_block, label = "snp-likelihood-loci",
   workers = workers, memory_mib = memory_mib))
+if (!is.null(phase)) phase("format")
 idx <- match(
   paste(dataframe_final$chr, dataframe_final$pos, sep = ":"),
   gl_table$SNPs
@@ -503,6 +531,34 @@ newpat_snp_memory_mb <- function() {
   NA_real_
 }
 
+# Per-invocation diagnostic only. Attribute elapsed time to the parent phase,
+# including its worker waits. RSS is sampled at phase boundaries, not a peak.
+newpat_snp_profile <- function(path) {
+  previous <- NULL
+  started <- 0
+  totals <- list()
+  function(next_phase = NULL) {
+    now <- unname(proc.time()[["elapsed"]])
+    if (!is.null(previous)) {
+      item <- totals[[previous]]
+      if (is.null(item)) item <- list(seconds = 0, calls = 0L, rss_mib = NA_real_)
+      item$seconds <- item$seconds + (now - started)
+      item$calls <- item$calls + 1L
+      rss <- tryCatch(newpat_snp_memory_mb(), error = function(e) NA_real_)
+      if (is.finite(rss)) item$rss_mib <- max(rss, item$rss_mib, na.rm = TRUE)
+      totals[[previous]] <<- item
+    }
+    previous <<- next_phase
+    started <<- unname(proc.time()[["elapsed"]])
+    if (is.null(next_phase) && dir.exists(dirname(path))) {
+      tryCatch(jsonlite::write_json(list(schema_version = 1L, phases = totals), path,
+                                    auto_unbox = TRUE, digits = 6, na = "null"),
+               error = function(e) message("SNP phase measurements unavailable"))
+    }
+    invisible(NULL)
+  }
+}
+
 newpat_snp_main <- function() {
   options <- list(
     make_option(c("-p", "--pileup"), type = "character"),
@@ -515,19 +571,29 @@ newpat_snp_main <- function() {
   cat(">> SNPcall 2.0 started\n")
   started <- unname(proc.time()[["elapsed"]])
   resident_start <- newpat_snp_memory_mb()
-  final <- call_sample(arguments$pileup, arguments$snplist)
+  phase <- NULL
+  if (nzchar(Sys.getenv("NEWPAT_PERFORMANCE_DIR"))) {
+    phase <- newpat_snp_profile(file.path(dirname(dirname(arguments$out)), "work", "snp-profile.json"))
+    phase("read")
+  }
+  final <- call_sample(arguments$pileup, arguments$snplist, phase = phase)
+  if (!is.null(phase)) phase("write")
   write.table(final, arguments$out, sep = "\t", quote = FALSE, row.names = FALSE)
+  if (!is.null(phase)) phase("plots")
   source(Sys.getenv("NEWPAT_PLOTS_HELPER", unset = "/opt/newpat/lib/newpat_scientific/plots.R"))
   directory <- dirname(arguments$out)
   sample <- "sample_0001"
   newpat_sample_plots(final, file.path(directory, "plots", sample), sample, "SNP")
+  if (!is.null(phase)) phase("write")
   summary_directory <- file.path(directory, "summary")
   dir.create(summary_directory, recursive = TRUE, showWarnings = FALSE)
   genotype <- final[, c("chr", "pos", "REF", "ALT", "GT")]
   names(genotype)[[5L]] <- paste0("GT_", sample)
   write.table(genotype, file.path(summary_directory, "SNPcall_AllGenotypes.txt"),
               sep = "\t", quote = FALSE, row.names = FALSE)
+  if (!is.null(phase)) phase("plots")
   newpat_genotype_summary(genotype, summary_directory, "SNP")
+  if (!is.null(phase)) phase()
   resources <- data.frame(sample = sample,
     seconds = unname(proc.time()[["elapsed"]]) - started,
     resident_MB_start = resident_start, resident_MB_end = newpat_snp_memory_mb())
