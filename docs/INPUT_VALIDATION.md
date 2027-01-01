@@ -95,7 +95,39 @@ and the original site's pileup rows fixed. Adding a neighboring site can
 change the number of counted observations. At the default threshold the
 fixture moves from one Other observation in ten (`NA`) to one in eleven
 (`0/0`). With distinct names the original site's result is unchanged.
-The test records the historical discrepancy. It does not establish which
-observations to retain or whether an affected sample may be interpreted.
-A decision on rejection, exclusion and the treatment of dependent steps
-is still pending. No inference about prevalence in field data follows.
+This test records the historical discrepancy.
+
+#### Experiment on selective exclusion
+
+`tests/test_native_r_qname_evidence.py` uses synthetic BAMs and the native
+callers. It requests flag mask `3844`, overlap removal and minimum base
+quality 13 for both workflows. These are experimental settings. The test
+does not change the application defaults or introduce a read filter.
+
+For one repeated name, a complete record plus a partial record can produce
+exactly the same seven-column pileup as two complementary partial records.
+The test compares the pileup bytes before running controls in which the
+record identities are distinct. Only the complete record can contribute.
+The design crosses six count mixtures with each position in a three-base
+SNP or four-base DNP window, including both flanks.
+
+| Comparison with omitting the named records | SNP | DNP |
+| --- | ---: | ---: |
+| Genotype changes when one complete record contributes | 15 of 18 | 20 of 24 |
+| Count changes when one complete record contributes | 18 of 18 | 24 of 24 |
+| Identical result fields when a required position is absent for that name | 18 of 18 | 24 of 24 |
+
+The cases deliberately exercise boundaries. The counts above do not estimate
+frequency in field data. At one locus, losing a single ALT changes 92 REF
+and 8 ALT (`0/1`) to 92 REF and 7 ALT (`0/0`). In another, the genotype stays
+`0/1` while the counts change. A control on adjacent targets shows why any
+exclusion must be local to a sample and a marker window.
+
+The agreed policy for implementation is to mark an unresolved marker
+`NA`, report the reason and exclude its evidence from dependent analyses
+for that sample. Other markers remain eligible. Changing only the GT field
+leaves counts available to those analyses. A separate reason must distinguish
+this case from existing missing genotypes. A repeated name with at least one
+required position absent is a candidate for local exclusion under the
+complete-window rule. The experiment covers simple aligned bases, without
+insertions or deletions. It cannot validate general removal by read name.
