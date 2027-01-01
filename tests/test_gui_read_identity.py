@@ -52,6 +52,13 @@ def test_caller_reports_distinguish_ordinary_missing_and_excluded_markers(tmp_pa
     assert short["facts"][-1]["value"] == ("Siti non valutabili 1 · altri siti con gruppi omessi 1" if lang == "it"
                                              else "Unavailable sites 1 · other sites with groups omitted 1")
     assert short["table"] is None and "tables" not in short
+    # A caller's zero for an excluded marker is a placeholder. A group
+    # omission leaves a usable depth, and a real uncovered site stays zero.
+    missing = "Non disponibile" if lang == "it" else "Unavailable"
+    assert [r[-1] for r in report["table"]["rows"]] == [missing, "7", "0"]
+    assert [(p["x"], p["y"]) for p in report["charts"][-1]["points"]] == [(1, 7), (2, 0)]
+    assert {"label": "Osservazioni nei siti" if lang == "it" else "Read observations across sites",
+            "value": missing} in report["metrics"]
     detail = report["tables"][-1]
     assert len(detail["rows"]) == 4
     assert {row[0] for row in detail["rows"]} == {"A"}
@@ -59,6 +66,7 @@ def test_caller_reports_distinguish_ordinary_missing_and_excluded_markers(tmp_pa
     assert detail["rows"][1][4] == ("Identificativo mancante" if lang == "it" else "Missing read name")
     assert detail["rows"][-1][-1] == ("Gruppo incompleto omesso" if lang == "it" else "Incomplete group omitted")
     by_name = {f["name"]: f for f in store.files("example")}
+    assert store.table("example", by_name[relative.split("/")[-1]]["id"])["rows"][0]["total_count"] == "0"
     view = store.table("example", by_name["read_identity.tsv"]["id"])
     assert view["file"]["is_read_identity"]
     assert view["columns"][0]["values"]["sample_0001"] == "A"
@@ -72,6 +80,39 @@ def test_caller_reports_distinguish_ordinary_missing_and_excluded_markers(tmp_pa
                              "read-identity": artifact(run, audit["path"])})
     refreshed, = report_cases(store, "example")
     assert refreshed["id"] != case["id"]
+
+
+def test_no_reported_depth_if_all_markers_are_excluded(tmp_path):
+    run = make_run(tmp_path, "snp-call", marker="SNP")
+    relative = "output/SNPcall_output.txt"
+    table(run / relative, ["chr", "pos", "GT", "total_count", "read_identity"],
+          [["01", "1e1", "NA", "0", "9:repeated_qname:exclude_marker|11:repeated_qname:exclude_group"]])
+    decisions = _events()
+    validation(run, "snp-call", {"snp-tables": [artifact(run, relative, sample="A")],
+                                 "read-identity": _evidence(run, [decisions[0], decisions[2]])})
+    store = ResultsStore(tmp_path, language="en")
+    entry, = store.overview("example")["modules"][0]["entries"]
+    assert entry["read_observations"] is None and entry["sites_with_missing_read_counts"] == 1
+    case, = report_cases(store, "example")
+    report = build_report(store, "example", case["id"], detailed=True)
+    assert report["table"]["rows"][0][-1] == "Unavailable"
+    assert report["charts"] == [report["chart"]]  # Keep the genotype chart only.
+    assert "observations across sites is unavailable" in report["result_basis"]
+
+
+def test_incomplete_group_alone_keeps_the_observed_depth_and_total(tmp_path):
+    run = make_run(tmp_path, "snp-call", marker="SNP")
+    relative = "output/SNPcall_output.txt"
+    table(run / relative, ["chr", "pos", "GT", "total_count", "read_identity"],
+          [["01", 20, "NA", 7, "19:repeated_qname:exclude_group"], ["01", 30, "NA", 0, "NA"]])
+    validation(run, "snp-call", {"snp-tables": [artifact(run, relative, sample="A")],
+                                 "read-identity": _evidence(run, _events()[-1:])})
+    store = ResultsStore(tmp_path, language="en")
+    case, = report_cases(store, "example")
+    report = build_report(store, "example", case["id"], detailed=True)
+    assert "7 observations in total" in report["result_basis"]
+    assert [r[-1] for r in report["table"]["rows"]] == ["7", "0"]
+    assert [p["y"] for p in report["charts"][-1]["points"]] == [7, 0]
 
 
 def test_missing_dnp_binding_blocks_misattributed_decisions(tmp_path):

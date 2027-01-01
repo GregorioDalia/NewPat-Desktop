@@ -102,8 +102,9 @@ def detail_charts(module, table, language):
     elif module in {"dnp-call", "snp-call"}:
         title = "Read depth by site" if en else "Copertura di lettura per sito"
         unit = "Read observations" if en else "Osservazioni di lettura"
-        explanation = ("Depth is the recorded total for each site. Zero is a measured depth." if en else
-                       "La copertura è il totale registrato per ciascun sito. Lo zero indica una copertura misurata.")
+        explanation = ("Zero means no reads were retained at that site. Unavailable depths are omitted." if en else
+                       "Lo zero indica che nessuna lettura è stata mantenuta nel sito. "
+                       "Le coperture non disponibili sono omesse.")
     else:
         return []
 

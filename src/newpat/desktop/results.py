@@ -1567,6 +1567,7 @@ class ResultsStore:
             recognized = "GT" in columns
             genotype_column = columns.index("GT") if recognized else None
             depth_column = columns.index("total_count") if "total_count" in columns else None
+            identity_column = columns.index("read_identity") if "read_identity" in columns else None
             for fields in records:
                 count += 1
                 genotype = fields[genotype_column] if genotype_column is not None else None
@@ -1576,6 +1577,13 @@ class ResultsStore:
                     counts["unassigned"] += 1
                 else:
                     recognized = False
+                # SNPcall can write zero after removing the entire window.
+                # Treat it like a missing DNP depth when summing all sites.
+                identity = fields[identity_column] if identity_column is not None else None
+                if identity and identity != "NA" and any(
+                        event.endswith(":exclude_marker") for event in identity.split("|")):
+                    missing_counts += 1
+                    continue
                 n = read_count(fields[depth_column]) if depth_column is not None else None
                 if n is not None:
                     reads += n

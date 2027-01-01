@@ -511,7 +511,19 @@ def _prenatal_chart(curve, band, notes, t):
     return chart
 
 
-def _details(lang, case, entry, result, read_table):
+def _caller_preview(table, sample, excluded):
+    """Apply verified decisions to the PDF table and chart, leaving archived cells intact."""
+    def display_row(row):
+        first = read_count(row.get("pos", row.get("pos1")))
+        last = read_count(row["pos2"]) if "pos2" in row else first
+        if (sample, row.get("chr"), first, last) in excluded:
+            return {**row, "total_count": None}
+        return row
+
+    return {**table, "rows": [display_row(row) for row in table["rows"]]}
+
+
+def _details(lang, case, entry, result, read_table, excluded):
     def t(it, en):
         return _text(lang, it, en)
 
@@ -584,6 +596,8 @@ def _details(lang, case, entry, result, read_table):
                                          "The trio’s per-locus contribution table is unavailable."))
             return
         table = read_table(file_id)
+        if module.endswith("-call") and excluded:
+            table = _caller_preview(table, entry["sample_id"], excluded)
         keys = ("chr", "pos1", "pos2", "pos", "GT", "total_count") if module.endswith("-call") else (
             ("chr", "pos1", "pos2", "pos", "contamination") if module == "contamination" else
             ("chr", "pos1", "pos2", "pos", "Status", "Paternity_Index"))
@@ -860,6 +874,7 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
         result["facts"].append(count)
         metrics["manual_exclusions"] = count
     events = []
+    excluded = set()
     if audit := group.get("read_identity", {}).get(step_id):
         members = _identity_members(case, entry, source, family, record["workflow"], lang)
         events = (identity_tables or IdentityReportTables()).select(store, run_id, audit, members, detailed)
@@ -870,6 +885,11 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
         # ambiguous or a second name had only incomplete support.
         excluded = {e[:4] for e in events if e[-1] == "exclude_marker"}
         partial = {e[:4] for e in events} - excluded
+        # Older archives can carry a decision file without the portable column.
+        if excluded and case["module"].endswith("-call") and entry.get("read_observations") is not None:
+            entry = {**entry, "read_observations": None}
+            metrics["read_observations"] = _pair(metrics["read_observations"]["label"],
+                                                  t("Non disponibile", "Unavailable"))
         count = _pair(t("Identità delle letture per campione", "Read identity by sample"),
                       t(f"Siti non valutabili {len(excluded)} · altri siti con gruppi omessi {len(partial)}",
                         f"Unavailable sites {len(excluded)} · other sites with groups omitted {len(partial)}"))
@@ -912,7 +932,7 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
         return table
 
     try:
-        _details(lang, case, entry, result, read_table)
+        _details(lang, case, entry, result, read_table, excluded)
         if case["module"] == "cpi" and "Include_homozygous_child" in entry["row"]:
             _prenatal_components(lang, entry, result, read_table)
     except (OSError, ValueError):

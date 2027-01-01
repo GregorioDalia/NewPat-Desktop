@@ -62,6 +62,8 @@ Give each named prenatal CPI panel a distinct name. Avoid commas, equal signs, d
 
 If a caller flags a read name, check the selected sample or family in the report. The summary distinguishes unavailable markers from markers where only an incomplete group was removed. The detailed report includes the affected positions and reasons. You can also open `read_identity.tsv` in the step results. These automatic decisions are listed separately from manual exclusions. For a report exceeding 20,000 decisions or 16 MiB of decision tables, NewPat reports the limit and leaves the original tables available for inspection.
 
+For an excluded marker, the original SNP table can contain a zero placeholder. The detailed PDF marks its depth as unavailable and omits it from the chart. The total across all sites is unavailable if any site lacks a usable depth. A measured zero remains visible. Removing only an incomplete group preserves the remaining count.
+
 ### Select fetal sex inputs
 
 To estimate fetal sex from a **maternal cfDNA BAM or CRAM**, add the alignment and its indexed reference, then select **Fetal sex** under **Analysis**. With several samples, choose the maternal sample. Use the selected branch’s autosomal panel. If both SNP and DNP branches are enabled, choose which supplies the autosomal counts. Select separate X and Y panels with markers previously validated for specificity. X follows the autosomal marker type and Y uses SNPs. Switching the autosomal type clears an incompatible X panel.
