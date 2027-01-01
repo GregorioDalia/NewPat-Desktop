@@ -153,7 +153,7 @@ Manual review is recorded separately. If a reviewed site also has an
 identity decision, both reasons remain available and the site is omitted
 only once.
 
-The [adjacent DNP regression](../tests/test_native_r_qname.py) keeps the
+The adjacent DNP regression in `tests/test_native_r_qname.py` keeps the
 original site's pileup fixed. Historically adding a neighbor changed one
 Other observation in ten (`NA`) to one in eleven (`0/0`). With independent
 windows the original site has eight REF and one Other (`NA`) in both cases.
@@ -215,7 +215,7 @@ valid name. The rule detects observable ambiguity in the supplied pileup.
 
 ##### Evidence from synthetic controls
 
-[Window experiment](../tests/test_native_r_qname_windows.py) uses one
+The window experiment in `tests/test_native_r_qname_windows.py` uses one
 complete REF and two unpaired ALT records. Each position of each ALT is
 at Q12 or Q13 with a Q13 cut, giving four ordered choices per position.
 BAQ is disabled to keep the scores exact. A separate control uses Q14.
@@ -288,11 +288,11 @@ two issues below.
    uncovered control on every non-coordinate field. Exclude depth-zero placeholders
    before grouping. Retain the distinct meaning of a deletion at positive depth.
 
-The [SNP import checks](../tests/test_snp_engine.py) distinguish a final-flank
+The SNP import checks in `tests/test_snp_engine.py` distinguish a final-flank
 collision from missing names, inconsistent cardinalities, duplicated rows and
 truncation under LF, CRLF and no final newline. Valid collisions reach the caller. Structural errors stop preparation.
 Reimporting the intact distinct-name SNP rows without a final newline and
 with a higher acquisition threshold reproduced the full table. The
-[DNP reader checks](../tests/test_native_r_dnp_reader.py) verify that a last
+DNP reader checks in `tests/test_native_r_dnp_reader.py` verify that a last
 row with repeated names survives the block reader fallback, and reject a
 missing final field. These checks do not validate arbitrary pileup grammars.
