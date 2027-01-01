@@ -768,7 +768,9 @@ def chromosome_overlap_reason(bam, mpileup_options, samtools, cancellation, docu
     # The full-BAM screen is stronger than the default panel predicate. A
     # possible hit (even off-panel) or a policy change needs the exact check.
     if (check and paired == 3 and excluded == 0x704 and "-q" not in mpileup_options
-            and check.cleared_at_index(alignment)):
+            # The field control still builds and screens the same private BAI.
+            # Only the control repeats the ordinary panel check after a clear screen.
+            and os.getenv("NEWPAT_BENCHMARK_PANEL_CHECK") != "1" and check.cleared_at_index(alignment)):
         check.verify()
         cancellation.check()
         document["overlap_checked_at_index"] = True

@@ -239,3 +239,21 @@ def test_wrong_samtools_digest_uses_the_original_index_command(bam, monkeypatch)
 
         index = prepare_alignment_index(bam, {"1": 10}, regular, screen_pairs=True, extra_threads=4)
         assert "pair_screen" not in index
+
+
+def test_optional_process_read_counters_are_atomic_and_strict(tmp_path):
+    from newpat_scientific import scratch
+
+    report = tmp_path / "report"
+    first = b"checked-bai-v1 clear 400 850\n"
+    report.write_bytes(first + b"read-counters-v1 34 30124000\nmain-cpu-v1 250\n")
+    result = scratch._screen_report(report)
+    assert result["read_calls"] == 34 and result["read_bytes"] == 30124000
+    assert result["main_cpu_seconds"] == .00025 and result["worker_cpu_seconds"] == .0006
+    report.write_bytes(first + b"main-cpu-v1 851\n")
+    with pytest.raises(ValidationError):
+        scratch._screen_report(report)
+    for tail in (b"34", b"34 -2\n", b"34 12345", b"34 12345\nmore", b"3 " + b"1" * 140 + b"\n"):
+        report.write_bytes(first + b"read-counters-v1 " + tail)
+        with pytest.raises(ValidationError):
+            scratch._screen_report(report)

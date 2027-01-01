@@ -52,7 +52,7 @@ def input_files(samples, reference, dnp, snp):
 
 
 def time_job(install, session, name, experimental, samples, reference, dnp, snp, *,
-             limits=(), ordinary_cli=False, diagnostics=False, deadline=None):
+             limits=(), ordinary_cli=False, diagnostics=False, deadline=None, panel_control=False):
     # Extended diagnostics suppress concurrent callers. Never enable them on a timed pair.
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NEWPAT_", "NIPAT_", "PYTHON"))}
     cli = list(install.cli)
@@ -63,6 +63,10 @@ def time_job(install, session, name, experimental, samples, reference, dnp, snp,
         env["NEWPAT_CALLER_BENCHMARK"] = "1"
         if experimental:
             env["NEWPAT_EXPERIMENTAL_CALLER_OVERLAP"] = "1"
+    if panel_control:
+        bench.require(ordinary_cli and not experimental and not diagnostics and install.backend == "wsl",
+                      "Il controllo separato richiede una prova ordinaria su Windows.")
+        env["NEWPAT_BENCHMARK_PANEL_CHECK"] = "1"
     if diagnostics:
         bench.require(ordinary_cli and not experimental, "Diagnostica incompatibile con il confronto dei caller.")
         cli.append("--performance-diagnostics")

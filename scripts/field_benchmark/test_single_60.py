@@ -19,7 +19,9 @@ def document(dnp, index, state="clear"):
     doc = dict(external_indexes_used=False, strategy="indexed-chromosomes", staged_bytes=0,
                index_access="private-alignment-index", alignment_index_seconds=.8,
                processes=[proc] if dnp else [])
-    index = dict(index, format="BAI", pair_screen=dict(result=state, cpu_seconds=1.5, elapsed_seconds=.7))
+    index = dict(index, format="BAI", pair_screen=dict(result=state, cpu_seconds=1.5, elapsed_seconds=.7,
+                                                      main_cpu_seconds=.5, worker_cpu_seconds=1,
+                                                      read_calls=43, read_bytes=38402934))
     if state == "clear":
         doc["overlap_checked_at_index"] = True
         index["pair_screen"]["binding"] = "be" * 32
@@ -56,14 +58,26 @@ def single(field, monkeypatch):
         run = Path(argv[argv.index("--runs-dir") + 1]) / name
         dnp = argv[argv.index("--caller") + 1] == "dnp"
         if name.endswith("candidate"):
+            write(run / "run.json", {**bench.read(run / "run.json"), "host_reference_check_seconds": 2.3})
             work = run / "output/workflow/steps/0/work"
             path = work / ("dnp-pileup.json" if dnp else "snp-acquisition.json")
             doc = bench.read(path)
             index = (doc["samples"][0] if dnp else doc)["alignment_index"]
             state = "review" if not dnp and name.startswith("paired-2") else "clear"
-            write(path, {**doc, **document(dnp, index, state)})
+            control = name.startswith("panel-control")
+            assert kwargs["env"].get("NEWPAT_BENCHMARK_PANEL_CHECK") == ("1" if control else None)
+            data = document(dnp, index, "review" if control else state)
+            if control:
+                compose = run / "work/engine-compose.json"
+                services = bench.read(compose)
+                services["services"]["scientific"]["environment"]["NEWPAT_BENCHMARK_PANEL_CHECK"] = "1"
+                write(compose, services)
+                index = data["samples"][0]["alignment_index"] if dnp else data["alignment_index"]
+                index["pair_screen"]["result"] = "clear"
+            write(path, {**doc, **data})
             write(work / "input-validation.json", dict(reference_check=dict(
-                reused=False, elapsed_seconds=4.5, cpu_seconds=1.2, secret="fixture")))
+                reused=False, elapsed_seconds=4.5, cpu_seconds=1.2, readers=2, read_seconds=3.1,
+                bytes_read=12345678, reader_cpu_seconds=.2, secret="fixture")))
         return SimpleNamespace(wait=lambda timeout: 0)
 
     def timed(*args, deadline, **kwargs):
@@ -102,6 +116,11 @@ def test_single_session_keeps_full_diagnostics_and_measures_both_callers(single)
                                                        "candidate", "stable"]
         step = report["trials"][3]["steps"][0]
         assert step["index_screen"] == "clear" and step["overlap_checked_at_index"]
+        assert report["trials"][3]["host_reference_check_seconds"] == 2.3
+        assert step["index_main_cpu_seconds"] == .5 and step["index_worker_cpu_seconds"] == 1
+        assert step["index_read_calls"] == 43 and step["index_read_bytes"] == 38402934
+        assert step["reference_readers"] == 2 and step["reference_read_seconds"] == 3.1
+        assert step["reference_reader_cpu_seconds"] == .2 and step["reference_bytes_read"] == 12345678
         assert step["index_cpu_seconds"] == 1.5 and step["reference_cpu_seconds"] == 1.2
         assert step["index_scan_seconds"] == .7 and step["reference_check_seconds"] == 4.5
         assert summary["scenarios"][kind]["screen_evidence"] == {
@@ -196,3 +215,64 @@ def test_missing_or_inconsistent_single_trial_evidence_is_never_counted_as_a_pas
     rows[4]["steps"][0].update(change)
     with pytest.raises(ValueError):
         suite._single_evidence("primary-dnp", rows)
+
+@pytest.mark.parametrize("status", ["PASS", "TEMPO_ESAURITO", "DATI_DIVERSI"])
+def test_io_probe_only_after_both_pairs_and_within_one_deadline(single, monkeypatch, status):
+    args, events, deadlines = single
+    opts, app, output = args
+    opts.probe_io = True
+
+    def probe(selected, request, build, deadline):
+        assert selected == app and len(events) == 12 and deadline == deadlines[0]
+        assert build["commit"] and request.bam == [(opts.data_dir / suite.PRIMARY).resolve()]
+        return {"status": status}
+
+    monkeypatch.setattr(suite.io_probe, "run", probe)
+    assert suite.run(*args) == (1 if status == "DATI_DIVERSI" else 0)
+    summary, reports = archive(output)
+    assert summary["io_probe"]["status"] == status
+    for report in reports.values():
+        if status == "DATI_DIVERSI":
+            assert summary["completed_scenarios"] == 0
+            assert not any("analysis" in scenario for scenario in summary["scenarios"].values())
+            assert report["status"] == "FAIL" and "comparison" not in report
+        else:
+            assert report["status"] == "PASS" and report["comparison"]
+
+def test_perf21_controls_are_fresh_balanced_and_excluded_from_release_pairs(single, monkeypatch):
+    args, events, deadlines = single
+    opts, app, output = args
+    opts.compare_screen = opts.probe_io = True
+    monkeypatch.setattr(suite.io_probe, "run", lambda *a: {"status": "PASS"})
+    assert suite.run(*args) == 0
+    summary, reports = archive(output)
+    assert len(set(deadlines)) == 1 and len(deadlines) == 17
+    assert summary["planned_comparison_runs"] == len(events) == 16
+    assert len({(cmd[cmd.index("--runs-dir")+1], cmd[cmd.index("--run-name")+1]) for cmd in events}) == 16
+    for report in reports.values():
+        timed = report["trials"][2:]
+        assert all(not trial["performance_diagnostics"] for trial in timed)
+        assert [r["stage"] if r["stage"] != "paired" else r["arm"] for r in timed] == [
+            "stable", "candidate", "panel-control", "panel-control", "candidate", "stable"]
+        assert [row["candidate_seconds"] for row in report["comparison"]["pairs"]] == [
+            timed[1]["wall_seconds"], timed[4]["wall_seconds"]]
+    result = summary["scenarios"]["primary-dnp"]["panel_comparison"]
+    assert result["status"] == "PASS"
+    assert [r["panel_first"] for r in result["pairs"]] == [False, True]
+    assert summary["scenarios"]["primary-snp"]["panel_comparison"] == {"status": "NON_CONCLUSIVO"}
+
+
+def test_panel_comparison_needs_two_matching_observed_paths():
+    def row(pair, stage, wall):
+        integrated = stage == "paired"
+        step = dict(overlap_checked_at_index=integrated, index_screen="clear", strategy="indexed-chromosomes",
+                    overlap_check_processes=0 if integrated else 2, reference_readers=2, index_max_extra_threads=4)
+        return dict(pair=pair, stage=stage, arm="candidate", wall_seconds=wall, steps=[step])
+
+    trials = [row(1, "paired", 15), row(1, "panel-control", 18), row(2, "panel-control", 16), row(2, "paired", 15)]
+    assert suite._panel_comparison(trials)["median_delta_seconds"] == -2
+    for changes in (dict(index_screen="review"), dict(overlap_check_processes=0), dict(reference_readers=1),
+                    dict(index_max_extra_threads=2), dict(strategy="sequential")):
+        trials[1] = row(1, "panel-control", 18)
+        trials[1]["steps"][0].update(changes)
+        assert suite._panel_comparison(trials) == {"status": "NON_CONCLUSIVO"}

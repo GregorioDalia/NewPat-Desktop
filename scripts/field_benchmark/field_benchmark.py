@@ -84,8 +84,8 @@ def verify_installation(install):
             "Installazione cambiata durante il collaudo.")
 
 
-def windows_installation(app, session, manifest):
-    """Prepare a Windows installation whose source identity the caller already checked."""
+def windows_runtime(app, manifest):
+    """Check the WSL binding against the installer without starting the engine."""
     commit = manifest["source_commit"]
     from newpat.experiments.transport import WslDockerTransport
     state = read(app / ".runtime/installer/state.json")
@@ -95,15 +95,20 @@ def windows_installation(app, session, manifest):
             "Completa la preparazione WSL della candidata.")
     image = binding["runtime_image"]
     require(image == state.get("resolved_runtime_image"), "Il runtime WSL non corrisponde alla preparazione.")
+    require(re.fullmatch("sha256:[0-9a-f]{64}", image), "Identità immagine non valida.")
+    return WslDockerTransport(binding["wsl_distro"]), image
+
+
+def windows_installation(app, session, manifest):
+    """Prepare a Windows installation whose source identity the caller already checked."""
+    transport, image = windows_runtime(app, manifest)
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     cli = [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", app / "scripts/windows/run.ps1"]
-    transport = WslDockerTransport(binding["wsl_distro"])
     with (session / "preparazione.log").open("xb") as log:
         subprocess.run(transport.ensure_command(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                        timeout=300, check=True)
     docker = transport.command(["docker"], {})
-    require(re.fullmatch("sha256:[0-9a-f]{64}", image), "Identità immagine non valida.")
-    return Installation(app, cli, "wsl", commit, image, docker, manifest["version"])
+    return Installation(app, cli, "wsl", manifest["source_commit"], image, docker, manifest["version"])
 
 
 def installation(app, session):

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import os
 from pathlib import Path
+from statistics import median
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import field_benchmark as bench
 from field_benchmark import require
 from field_archive import write_archive
 from paired_summary import analyze
+import io_probe
 import suite_smoke
 import version_comparison as versions
 
@@ -173,15 +175,15 @@ def _regional_evidence(trials):
             "selection_sigxfsz_including_diagnostics": sum(errors) if None not in errors else None}
 
 
-def _single_evidence(name, trials):
+def _single_evidence(name, trials, *, compare_screen=False):
     """An ordinary panel check is valid but must never count as an integrated check."""
     kind = name.removeprefix("primary-") + "-call"
     require([(r["stage"], r["pair"], r["arm"]) for r in trials]
-            == list(callers.schedule(2, "stable", other="candidate")),
+            == list(versions.schedule(2, compare_screen)),
             "Ordine o numero di avvii diverso dal piano su singolo BAM.")
     measured = []
     for row in trials:
-        initial = row["stage"] != "paired"
+        initial = row["stage"] in ("first-access", "warmup")
         require(row.get("status") == "PASS" and row.get("performance_diagnostics") is initial
                 and [s["kind"] for s in row["steps"]] == [kind], "Scenario a singolo BAM incompleto.")
         if row["arm"] != "candidate":
@@ -201,7 +203,9 @@ def _single_evidence(name, trials):
             require(step.get("index_access") == "private-alignment-index" and step.get("staged_bytes") == 0
                     and (step.get("overlap_checked_at_index") is True or (step.get("overlap_check_processes") or 0) > 0),
                     "Acquisizione regionale priva di una verifica delle letture appaiate.")
-        if not initial:
+        if row["stage"] == "panel-control":
+            require(not step.get("overlap_checked_at_index"), "Controllo sul pannello non applicato.")
+        if row["stage"] == "paired":
             measured.append(step)
     return {"timed_candidate_runs": len(measured),
             "screened_runs": sum(s.get("index_screen") in ("clear", "review") for s in measured),
@@ -209,16 +213,49 @@ def _single_evidence(name, trials):
             "panel_check_runs": sum((s.get("overlap_check_processes") or 0) > 0 for s in measured)}
 
 
+def _panel_comparison(trials):
+    """Only attribute a delta when the same eligible screen led to both paths."""
+    comparisons = []
+    for pair in (1, 2):
+        rows = [r for r in trials if r["pair"] == pair and r["arm"] == "candidate"]
+        normal = next(r for r in rows if r["stage"] == "paired")
+        control = next(r for r in rows if r["stage"] == "panel-control")
+        a, b = normal["steps"][0], control["steps"][0]
+        if (a.get("overlap_checked_at_index") is not True or b.get("index_screen") != "clear"
+                or a.get("strategy") != "indexed-chromosomes" or a["strategy"] != b.get("strategy")
+                or (b.get("overlap_check_processes") or 0) <= 0
+                or a.get("index_max_extra_threads") not in (2, 3, 4)
+                or a.get("reference_readers") not in (1, 2)
+                or a.get("index_max_extra_threads") != b.get("index_max_extra_threads")
+                or a.get("reference_readers") != b.get("reference_readers")):
+            return {"status": "NON_CONCLUSIVO"}
+        comparisons.append({"pair": pair, "panel_first": rows[0] is control,
+                            "integrated_seconds": normal["wall_seconds"], "panel_seconds": control["wall_seconds"],
+                            "delta_seconds": normal["wall_seconds"] - control["wall_seconds"]})
+    return {"status": "PASS", "pairs": comparisons,
+            "median_delta_seconds": median(p["delta_seconds"] for p in comparisons)}
+
+
 def run(options, app, output):
     started = time.monotonic()
     joint = options.suite == FOCUSED
     focused = joint or options.suite == SINGLE
     deadline = started + COMPUTE_SECONDS if focused else None
+    probe = getattr(options, "probe_io", False)
+    compare_screen = getattr(options, "compare_screen", False)
+    require(not (probe or compare_screen) or options.suite == SINGLE,
+            "Le misure aggiuntive richiedono --suite single-60.")
     plan = prepare(options, app)
     initial = _stamps(plan)
     session = output / ("NP-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:6])
     session.mkdir(parents=True)
-    launches = sum(2 + 2 * r.rounds for r in plan.values())
+    for request in plan.values():
+        request.compare_screen = compare_screen
+
+    def planned(request):
+        return len(list(versions.schedule(request.rounds, compare_screen)))
+
+    launches = sum(planned(r) for r in plan.values())
     smoke = options.suite == "full" or focused
     summary = {"schema_version": 1, "profile": "windows-field-suite", "status": "IN_CORSO",
                "planned_comparison_runs": launches, "completed_scenarios": 0,
@@ -230,6 +267,10 @@ def run(options, app, output):
                        planned_timed_order=["stable", "candidate", "candidate", "stable"])
         print("Due BAM interi · diagnostica DNP · due coppie DNP + SNP a ordine invertito." if joint else
               "Un BAM intero · DNP e SNP separati · diagnostica e due coppie a ordine invertito per scenario.")
+        if compare_screen:
+            summary["planned_timed_order"] = ["stable", "candidate", "panel-control",
+                                               "panel-control", "candidate", "stable"]
+            print("Due prove aggiuntive per scenario ripetono il controllo separato sulla stessa 1.0.")
         print("Limite di calcolo 58 min 30 s. La verifica finale e la chiusura possono richiedere altro tempo.",
               flush=True)
     reports = {}
@@ -244,7 +285,7 @@ def run(options, app, output):
         current["completed_runs"] = len(partial["trials"])
         checkpoint(partial)
         remaining = "" if deadline is None else f" · restano {max(0, deadline - time.monotonic()) / 60:.1f} min"
-        print(f"  {name} · {current['completed_runs']}/{2 + 2 * request.rounds} avvii completati{remaining}", flush=True)
+        print(f"  {name} · {current['completed_runs']}/{planned(request)} avvii completati{remaining}", flush=True)
 
     def check_family():
         nonlocal current
@@ -286,7 +327,9 @@ def run(options, app, output):
                     if not evidence["both_direct"]:
                         print("Attenzione. Il percorso PERF-19 non è confermato in entrambe le prove.", flush=True)
                 elif focused:
-                    evidence = _single_evidence(name, report["trials"])
+                    evidence = _single_evidence(name, report["trials"], compare_screen=compare_screen)
+                    if compare_screen:
+                        current["panel_comparison"] = _panel_comparison(report["trials"])
                     current["screen_evidence"] = evidence
                     print(f"Verifica integrata nell’indice in {evidence['integrated_runs']}/2 prove della 1.0.",
                           flush=True)
@@ -300,6 +343,24 @@ def run(options, app, output):
         else:
             if smoke and not focused:
                 check_family()
+            if probe:
+                print("Diagnostica di lettura locale su Windows, WSL e container.", flush=True)
+                checkpoint()
+                check = io_probe.run(app, plan["primary-dnp"], reports["primary-dnp"]["builds"]["candidate"], deadline)
+                summary["io_probe"] = check
+                print(f"Diagnostica I/O · {check['status']}", flush=True)
+                try:
+                    require(check["status"] != "DATI_DIVERSI" and _stamps(plan) == initial,
+                            "Dati diversi nella diagnostica finale. Confronto sospeso.")
+                except Exception:
+                    summary["completed_scenarios"] = 0
+                    for key, report in reports.items():
+                        report.update(status="FAIL", inputs_unchanged=False, comparison=None)
+                        scenario = summary["scenarios"][key]
+                        scenario.update(status="FAIL")
+                        scenario.pop("analysis", None)
+                        scenario.pop("panel_comparison", None)
+                    raise
             summary["status"] = "PASS"
     except bench.TimeBudgetExpired as exc:
         summary["status"] = "TEMPO_ESAURITO"
@@ -331,6 +392,8 @@ def main(argv):
     parser = argparse.ArgumentParser(description="Benchmark Windows con pannelli integrati GRCh37.")
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--suite", choices=["full", FOCUSED, SINGLE, *(case.name for case in CASES)], required=True)
+    parser.add_argument("--probe-io", action="store_true")
+    parser.add_argument("--compare-screen", action="store_true")
     parser.add_argument("--baseline", type=Path, default=downloads / "NewPat-0.9.100-Windows-complete/NewPat/current.json")
     parser.add_argument("--data-dir", type=Path, default=downloads / "FileSapienzaTest")
     parser.add_argument("--output", type=Path)

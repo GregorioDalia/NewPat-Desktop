@@ -859,8 +859,8 @@
       "applies_to": "dnp-call",
       "origin": "NEWPAT",
       "description": {
-        "it": "Il FASTA richiede l’indice .fai; i riferimenti compressi con estensione riconosciuta richiedono anche .gzi. La GUI verifica gli indici dei riferimenti BGZF e genera quelli mancanti o non validi nella cache privata. Per ogni tag M5 presente nell’allineamento, il caller controlla la sequenza del FASTA locale tramite MD5. Le intere finestre devono rientrare nel contig secondo il file .fai. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA. Per le anteprime dei riferimenti registrati e all’avvio, il desktop riutilizza la verifica della struttura solo dopo aver confrontato le impronte SHA-256 complete del FASTA e di ciascun indice. Il motore esegue un controllo indipendente.",
-        "en": "The FASTA requires a .fai index; references with a recognized compressed extension also require .gzi. The desktop verifies BGZF indexes and rebuilds any missing or invalid pair in its private cache. For every M5 tag present in an alignment, the caller checks the MD5 of the corresponding local FASTA sequence. Each complete window must fit within its contig in the .fai file. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA. When previewing a registered reference or starting an analysis, the desktop reuses the layout check only after matching full SHA-256 digests of the FASTA and every index. The engine verifies the layout independently."
+        "it": "Il FASTA richiede l’indice .fai; i riferimenti compressi con estensione riconosciuta richiedono anche .gzi. La GUI verifica gli indici dei riferimenti BGZF e genera quelli mancanti o non validi nella cache privata. Per ogni tag M5 presente nell’allineamento, il caller controlla la sequenza del FASTA locale tramite MD5. Le intere finestre devono rientrare nel contig secondo il file .fai. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA. Per le anteprime dei riferimenti registrati e all’avvio, il desktop riutilizza la verifica della struttura solo dopo aver confrontato le impronte SHA-256 complete del FASTA e di ciascun indice. Il motore esegue un controllo indipendente. Su WSL il motore può leggere in anticipo fino a due blocchi da 1 MiB di un FASTA non compresso, verificandoli in ordine.",
+        "en": "The FASTA requires a .fai index; references with a recognized compressed extension also require .gzi. The desktop verifies BGZF indexes and rebuilds any missing or invalid pair in its private cache. For every M5 tag present in an alignment, the caller checks the MD5 of the corresponding local FASTA sequence. Each complete window must fit within its contig in the .fai file. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA. When previewing a registered reference or starting an analysis, the desktop reuses the layout check only after matching full SHA-256 digests of the FASTA and every index. The engine verifies the layout independently. On WSL the engine can read ahead up to two 1 MiB blocks of an uncompressed FASTA and validate them in order."
       },
       "evidence": {
         "path": "src/newpat_scientific/dnp.py",
@@ -873,10 +873,10 @@
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
-              166,
-              276
+              143,
+              298
             ],
-            "sha256": "9555cac6c1fbabe9e4f289abd2ac8823556dd8e82121a336940acdf5326d33a7"
+            "sha256": "d9740f0fdb9bc20bcde53cd0d48ea9565d991e938fb20c603b7145fd41f57585"
           },
           {
             "path": "src/newpat/desktop/references.py",
@@ -896,10 +896,10 @@
           },
           {
             "path": "src/newpat_scientific/reference_index.py",
-            "sha256": "c65715ea25fd587406e05a925d909b25212d4c0fdfb0dc1580ff2bb59a8caf20",
+            "sha256": "c9af788067d0fca7736e8e089cba6d83749b6f1ead8181bc3aea52bf0da08818",
             "source_lines": [
               1,
-              179
+              270
             ]
           },
           {
@@ -912,10 +912,10 @@
           },
           {
             "path": "src/newpat/experiments/workflow_inputs.py",
-            "sha256": "4cfcead8e9b6dca71c9ea496f93f8cbed68da7fd1d7388e66d72ff0dc965c68e",
+            "sha256": "c465570b67ad9a5d9111123c2763464c90a3a202036b8534e9eafbdef52badf6",
             "source_lines": [
-              39,
-              92
+              40,
+              95
             ]
           },
           {
@@ -985,10 +985,10 @@
           {
             "path": "src/newpat/experiments/workflow_inputs.py",
             "source_lines": [
-              18,
-              137
+              19,
+              140
             ],
-            "sha256": "4cfcead8e9b6dca71c9ea496f93f8cbed68da7fd1d7388e66d72ff0dc965c68e"
+            "sha256": "c465570b67ad9a5d9111123c2763464c90a3a202036b8534e9eafbdef52badf6"
           },
           {
             "path": "src/newpat_scientific/files.py",
@@ -1060,10 +1060,10 @@
           {
             "path": "src/newpat/experiments/workflow_inputs.py",
             "source_lines": [
-              95,
-              100
+              98,
+              103
             ],
-            "sha256": "4cfcead8e9b6dca71c9ea496f93f8cbed68da7fd1d7388e66d72ff0dc965c68e"
+            "sha256": "c465570b67ad9a5d9111123c2763464c90a3a202036b8534e9eafbdef52badf6"
           }
         ]
       }
@@ -1096,9 +1096,9 @@
         "path": "src/newpat_scientific/dnp_pileup.py",
         "source_lines": [
           641,
-          950
+          952
         ],
-        "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29",
+        "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1106,7 +1106,7 @@
               40,
               40
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1114,7 +1114,7 @@
               522,
               638
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "docker/scientific-runtime/Dockerfile",
@@ -1151,10 +1151,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              953,
-              1029
+              955,
+              1031
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           }
         ],
         "url": "https://www.htslib.org/doc/1.25/samtools-mpileup.html"
@@ -1277,15 +1277,15 @@
           357,
           519
         ],
-        "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29",
+        "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
               641,
-              950
+              952
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1293,7 +1293,7 @@
               522,
               638
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1301,7 +1301,7 @@
               206,
               235
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1309,7 +1309,7 @@
               125,
               141
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1330,10 +1330,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              301,
-              308
+              303,
+              310
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1341,7 +1341,7 @@
               272,
               354
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1349,7 +1349,7 @@
               51,
               90
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/panels.py",
@@ -1362,18 +1362,18 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              953,
-              1029
+              955,
+              1031
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
-              166,
-              276
+              182,
+              298
             ],
-            "sha256": "9555cac6c1fbabe9e4f289abd2ac8823556dd8e82121a336940acdf5326d33a7"
+            "sha256": "d9740f0fdb9bc20bcde53cd0d48ea9565d991e938fb20c603b7145fd41f57585"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1381,7 +1381,7 @@
               43,
               44
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1472,7 +1472,7 @@
               271,
               273
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           }
         ]
       }
@@ -1496,9 +1496,9 @@
         "path": "src/newpat_scientific/scratch.py",
         "source_lines": [
           23,
-          276
+          298
         ],
-        "sha256": "9555cac6c1fbabe9e4f289abd2ac8823556dd8e82121a336940acdf5326d33a7",
+        "sha256": "d9740f0fdb9bc20bcde53cd0d48ea9565d991e938fb20c603b7145fd41f57585",
         "dependencies": [
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1506,15 +1506,15 @@
               251,
               268
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              1042,
-              1058
+              1046,
+              1062
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           }
         ]
       }
@@ -1572,9 +1572,9 @@
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
               641,
-              950
+              952
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1582,7 +1582,7 @@
               522,
               638
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1590,15 +1590,15 @@
               246,
               269
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              953,
-              1129
+              955,
+              1131
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
@@ -1622,7 +1622,7 @@
               51,
               90
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1630,7 +1630,7 @@
               442,
               482
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           }
         ]
       }
@@ -1761,7 +1761,7 @@
               270,
               277
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1777,7 +1777,7 @@
               206,
               235
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1785,7 +1785,7 @@
               522,
               638
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1825,15 +1825,15 @@
               113,
               131
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
               278,
-              308
+              310
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
@@ -1886,10 +1886,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              953,
-              1029
+              955,
+              1031
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           }
         ]
       }
@@ -2139,10 +2139,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              287,
-              300
+              289,
+              302
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           }
         ]
       }
@@ -2159,8 +2159,8 @@
         "whole_file_screen": "Single managed BAM, threaded BAI, default pair and mapping filters. A possible hit requires the ordinary panel check."
       },
       "description": {
-        "it": "Durante la creazione parallela del BAI privato per un singolo BAM idoneo, il motore cerca in tutto il file eventuali letture appaiate problematiche. Con i filtri predefiniti, se non ne trova nessuna il controllo è completo. In caso di dubbio o di filtri diversi verifica le regioni richieste separatamente. Prima di dividere le letture per cromosoma, il motore può verificare fino a quattro gruppi di cromosomi entro le risorse assegnate. SNPcall può usare la verifica DNP dello stesso esperimento solo se il BAM, il suo indice privato e i filtri coincidono e il controllo ha escluso rischi su tutte le regioni richieste. Altrimenti esegue il proprio controllo. Se il controllo rileva un rischio o non si completa, il motore legge le sequenze in ordine.",
-        "en": "During threaded private BAI creation for one eligible BAM, the engine screens the entire file for potentially unsafe pairs. With default filters, a negative result completes the check. A possible hit or different filters require a separate check of the requested regions. Before splitting reads by chromosome, the engine can check up to four chromosome groups within its resource grant. SNPcall can use a DNP check from this experiment only for the same BAM, private index and filters, with every requested region covered by a complete negative result. Otherwise it checks independently. A positive or inconclusive check requires an ordered scan."
+        "it": "Durante la creazione parallela del BAI privato per un singolo BAM idoneo, il motore cerca in tutto il file eventuali letture appaiate problematiche. Con i filtri predefiniti, se non ne trova nessuna il controllo è completo. In caso di dubbio o di filtri diversi verifica le regioni richieste separatamente. Prima di dividere le letture per cromosoma, il motore può verificare fino a quattro gruppi di cromosomi entro le risorse assegnate. SNPcall può usare la verifica DNP dello stesso esperimento solo se il BAM, il suo indice privato e i filtri coincidono e il controllo ha escluso rischi su tutte le regioni richieste. Altrimenti esegue il proprio controllo. Se il controllo rileva un rischio o non si completa, il motore legge le sequenze in ordine. La prova comparativa può ripetere il controllo sul pannello anche dopo un esito negativo sul BAM intero.",
+        "en": "During threaded private BAI creation for one eligible BAM, the engine screens the entire file for potentially unsafe pairs. With default filters, a negative result completes the check. A possible hit or different filters require a separate check of the requested regions. Before splitting reads by chromosome, the engine can check up to four chromosome groups within its resource grant. SNPcall can use a DNP check from this experiment only for the same BAM, private index and filters, with every requested region covered by a complete negative result. Otherwise it checks independently. A positive or inconclusive check requires an ordered scan. The benchmark can repeat the panel check even after the whole BAM has been cleared."
       },
       "evidence": {
         "path": "src/newpat_scientific/overlap.py",
@@ -2172,15 +2172,15 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29",
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda",
             "source_lines": [
               738,
-              840
+              842
             ]
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29",
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda",
             "source_lines": [
               522,
               605
@@ -2188,7 +2188,7 @@
           },
           {
             "path": "src/newpat_scientific/scratch.py",
-            "sha256": "9555cac6c1fbabe9e4f289abd2ac8823556dd8e82121a336940acdf5326d33a7",
+            "sha256": "d9740f0fdb9bc20bcde53cd0d48ea9565d991e938fb20c603b7145fd41f57585",
             "source_lines": [
               59,
               140
@@ -2196,26 +2196,26 @@
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29",
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda",
             "source_lines": [
-              860,
-              919
+              862,
+              921
             ]
           },
           {
             "path": "src/newpat_scientific/checked_bai.c",
-            "sha256": "2981eb0bdb073bb8acc1782aed2b232713a0d8e0d54d51dabbccd45006a6bca6",
+            "sha256": "e7fa91a9dc3c710b4a736bf64cc4260540f82787e14375300426b75b597b3cbe",
             "source_lines": [
               1,
-              98
+              124
             ]
           },
           {
             "path": "src/newpat_scientific/scratch.py",
-            "sha256": "9555cac6c1fbabe9e4f289abd2ac8823556dd8e82121a336940acdf5326d33a7",
+            "sha256": "d9740f0fdb9bc20bcde53cd0d48ea9565d991e938fb20c603b7145fd41f57585",
             "source_lines": [
-              189,
-              276
+              205,
+              298
             ]
           }
         ]

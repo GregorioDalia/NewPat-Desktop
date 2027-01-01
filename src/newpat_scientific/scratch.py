@@ -140,16 +140,32 @@ def _cached_index(source, directory, suffix, build, cancelled, *, sidecars=()):
     return cached, reused
 
 
+def _prefetch_reference():
+    """Only spend two reader threads on managed WSL runs with spare capacity."""
+    if (os.name != "posix" or not hasattr(os, "pread") or "microsoft" not in os.uname().release.casefold()
+            or os.environ.get("NEWPAT_EXECUTION_MODE", "auto") != "auto"
+            or any(os.getenv(key) for key in ("NEWPAT_PARALLEL_CHILD", "NEWPAT_MAX_WORKERS",
+                                              "NEWPAT_DNP_PILEUP_WORKERS", "NEWPAT_DNP_R_WORKERS"))):
+        return False
+    from newpat_scientific.caller_budget import _fixed_grant
+
+    grant = _fixed_grant()
+    return bool(grant and grant["worker_ceiling"] >= 3 and grant["memory_budget_mib"] >= 1024)
+
+
 def verify_reference_indexes(reference, fai, gzi=None):
     """Reuse a full verification only inside this engine invocation and for unchanged files."""
     from newpat_scientific.reference_index import verify_layout
 
+    metrics = {}
+    directory = os.getenv("NEWPAT_INPUT_INDEX_DIR")
+
     def check():
-        return verify_layout(reference, fai, gzi is not None, "it", gzi)
+        prefetch = bool(directory and gzi is None and _prefetch_reference())
+        return verify_layout(reference, fai, gzi is not None, "it", gzi, prefetch=prefetch, metrics=metrics)
 
     start = time.monotonic()
     cpu = time.thread_time()
-    directory = os.getenv("NEWPAT_INPUT_INDEX_DIR")
     if os.name != "posix" or not directory:
         check()
         reused = False
@@ -159,7 +175,7 @@ def verify_reference_indexes(reference, fai, gzi=None):
 
         indexes = (fai, gzi) if gzi else (fai,)
         _, reused = _cached_index(reference, Path(directory), ".verified-fasta", build, None, sidecars=indexes)
-    return {"reused": reused, "elapsed_seconds": time.monotonic() - start,
+    return {**metrics, "reused": reused, "elapsed_seconds": time.monotonic() - start,
             "cpu_seconds": time.thread_time() - cpu}
 
 
@@ -218,13 +234,19 @@ def screen_identity(path, stamps):
 def _screen_report(path):
     try:
         with path.open("rb") as stream:
-            data = stream.read(96)
+            data = stream.read(192)
     except OSError as exc:
         raise ValidationError("Resoconto BAI non disponibile.") from exc
-    match = re.fullmatch(rb"checked-bai-v1 (clear|review) ([0-9]{1,19}) ([0-9]{1,19})\n", data)
-    if not match:
+    match = re.fullmatch(rb"checked-bai-v1 (clear|review) ([0-9]{1,19}) ([0-9]{1,19})\n"
+                         rb"(?:read-counters-v1 ([0-9]{1,19}) ([0-9]{1,19})\n)?"
+                         rb"(?:main-cpu-v1 ([0-9]{1,19})\n)?", data)
+    if not match or (match[6] and int(match[6]) > int(match[3])):
         raise ValidationError("Resoconto incompleto durante la creazione dell’indice BAI.")
-    return {"result": match[1].decode("ascii"), "elapsed_seconds": int(match[2]) / 1e6,
+    counts = {"read_calls": int(match[4]), "read_bytes": int(match[5])} if match[4] else {}
+    if match[6]:
+        counts.update(main_cpu_seconds=int(match[6]) / 1e6,
+                      worker_cpu_seconds=(int(match[3]) - int(match[6])) / 1e6)
+    return {**counts, "result": match[1].decode("ascii"), "elapsed_seconds": int(match[2]) / 1e6,
             "cpu_seconds": int(match[3]) / 1e6}
 
 

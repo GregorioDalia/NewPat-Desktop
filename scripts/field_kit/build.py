@@ -14,11 +14,11 @@ RUNNER = HERE.parent / "field_benchmark"
 PROJECT = HERE.parents[1] / "pyproject.toml"
 DRIVERS = ("field_benchmark.py", "measurements.py", "synthetic.py", "downstream.py", "caller_comparison.py",
            "kit_identity.py", "version_comparison.py", "windows_suite.py", "paired_summary.py", "field_archive.py",
-           "suite_smoke.py")
+           "suite_smoke.py", "io_probe.py", "read_sample.py")
 LAUNCHERS = ("LEGGIMI.txt", "Avvia-Collaudo-Mac.command", "Avvia-Collaudo-Windows.cmd",
              "avvio.py", "avvia_kit.py", "avvio_windows.ps1", "Confronto-caller.txt",
              "Confronta-Versioni-Windows.cmd", "Confronto-versioni.txt", "Benchmark-Sapienza-Windows.cmd",
-             "Benchmark-Sapienza-60.cmd", "Benchmark-Sapienza-PERF20.cmd")
+             "Benchmark-Sapienza-60.cmd", "Benchmark-Sapienza-PERF20.cmd", "Benchmark-Sapienza-PERF21.cmd")
 
 
 def member(name):

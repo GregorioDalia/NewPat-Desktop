@@ -29,7 +29,10 @@ _STEP = {
                "worker_address_limit_bytes planned_r observed_r staged_bytes "
                "selection_failures selection_sigxfsz selection_min_limit_bytes selection_max_limit_bytes "
                "index_build_processes index_build_seconds index_max_extra_threads "
-               "index_scan_seconds index_cpu_seconds reference_check_seconds reference_cpu_seconds "
+               "index_scan_seconds index_cpu_seconds index_main_cpu_seconds index_worker_cpu_seconds "
+               "index_read_calls index_read_bytes "
+               "reference_check_seconds reference_cpu_seconds reference_readers reference_read_seconds "
+               "reference_reader_cpu_seconds reference_bytes_read "
                "preparation_seconds output_validation_seconds outside_dnp_acquisition_seconds "
                "target_selection_processes target_selection_seconds overlap_check_processes "
                "overlap_check_seconds mpileup_processes mpileup_seconds"),
@@ -68,9 +71,9 @@ _USAGE = {
     "telemetry_status": {"complete", "partial", "unavailable"},
 }
 _TRIAL = {
-    **_numbers("pair wall_seconds caller_active_seconds outside_callers_seconds"), "performance_diagnostics": bool,
+    **_numbers("pair wall_seconds caller_active_seconds outside_callers_seconds host_reference_check_seconds"), "performance_diagnostics": bool,
     "caller": {"dnp", "both"},
-    "stage": {"first-access", "warmup", "paired"}, "arm": {"candidate", "stable"}, "status": _STATUS,
+    "stage": {"first-access", "warmup", "paired", "panel-control"}, "arm": {"candidate", "stable"}, "status": _STATUS,
     "budget": _numbers("worker_ceiling cpu_limit memory_capacity_mib memory_budget_mib memory_reserve_fraction"),
     "vm": _numbers("cpus memory_mib"),
     "admission": {**_numbers("participants_at_admission assigned_cpus assigned_memory_mib"), "waited": bool},
@@ -133,12 +136,23 @@ def _readme(summary, reports):
                   "I tempi CPU sono secondi di calcolo. L’indice può impiegare più core insieme.",
                   "Il tempo della verifica integrata è compreso in quello dell’indice."]
         for name in ("primary-dnp", "primary-snp"):
-            evidence = summary.get("scenarios", {}).get(name, {}).get("screen_evidence", {})
+            scenario = summary.get("scenarios", {}).get(name, {})
+            comparison = scenario.get("panel_comparison")
+            if comparison and comparison["status"] == "PASS":
+                lines.append(f"{name}    1.0 integrata meno 1.0 con controllo separato, "
+                             f"mediana {comparison['median_delta_seconds']:+.2f} s.")
+            elif comparison:
+                lines.append(f"{name}    Effetto del controllo integrato non determinabile.")
+            evidence = scenario.get("screen_evidence", {})
             count = evidence.get("integrated_runs")
             if type(count) is int and 0 <= count <= 2:
                 lines.append(f"{name}    Verifica integrata in {count}/2 prove cronometrate della 1.0.")
                 if count < 2:
                     lines.append("Esaminare il controllo separato o il percorso sequenziale.")
+    if "io_probe" in summary:
+        lines += ["Diagnostica di lettura PERF-21    " + summary["io_probe"]["status"],
+                  "Letture dopo le prove, entro il tempo residuo. I tempi escludono avvio e calcolo SHA-256.",
+                  "I tempi del client e del motore sono separati. La CPU del validatore esclude i lettori."]
     if summary.get("protocol") == "joint-60":
         lines += ["Profilo mirato su due BAM. Il piano esteso comprende anche altri otto scenari.",
                   "Diagnostica iniziale solo DNP. Le due coppie DNP + SNP invertono l’ordine.",

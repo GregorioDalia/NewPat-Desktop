@@ -439,6 +439,84 @@ CPU seconds concurrently. These timers are nested in the run and must not
 be added to its total. Wall and CPU alone cannot identify disk, scheduling
 or page-cache effects.
 
+### Reading the mounted BAM and FASTA (PERF-21)
+
+The installed Windows comparison on build 126 used the same BAM in four
+timed candidate runs. The private BAI took 27.56–64.07 s while process CPU
+varied from 12.52 to 13.77 s. The median full-command penalties were
+70.44 s for DNP and 29.19 s for SNP against 0.9.100. These observations
+justify testing I/O sensitivity. They do not identify a specific storage
+layer as the cause.
+
+The client checks the selected FASTA and indexes before committing a plan.
+The engine must also check the bytes it actually sees after mounting. A
+matching path, timestamp or size cannot certify those bytes. Both checks
+remain in place. The engine can read ahead on managed WSL runs with spare
+capacity. It hashes and validates the data in order on one thread. Short
+reads are completed, early EOF and changed size fail validation, and no
+successful marker is published on error. Compressed references still use
+the serial BGZF/GZI path.
+
+The checked indexer asks HTSlib to aggregate reads across BGZF blocks
+into a 1 MiB buffer. It preserves the same decoder grant, full record
+scan, conservative pair screen and virtual offsets. A sidecar supplied
+by the user can be structurally valid but refer to different records.
+Regional access therefore still requires a fresh private index of the
+original alignment. There is no new intermediate alignment, derived index
+or cross-experiment state.
+
+#### Interpreting the Windows kit
+
+Run `Benchmark-Sapienza-PERF21.cmd` for `--suite single-60 --compare-screen
+--probe-io`. The two options are independently available on this suite.
+The same 3,510 s compute deadline covers all launches and the optional I/O
+diagnostic. Final integrity checks and cleanup may extend elapsed time.
+
+After the synthetic check, each caller has two diagnostic launches and two
+timed groups. Group one runs the stable CLI, ordinary candidate and panel
+control. Group two reverses this order. The control is the same candidate
+CLI with `NEWPAT_BENCHMARK_PANEL_CHECK=1`. It builds its own private index
+and performs the usual panel check even after a clear whole-file screen.
+This switch can only request additional verification. Every launch goes
+through the same input, output, settings, grant and isolation checks.
+
+* The release comparison uses the ordinary candidate and stable version.
+  Diagnostic and control timings never enter this comparison.
+* `panel_comparison` compares the two candidate paths within each group.
+  The delta is ordinary minus control, over the complete command. A negative
+  value favours integrated verification. Both pairs must actually use their
+  intended paths with matching index thread and FASTA reader counts. A
+  fallback can be correct while leaving this question unresolved.
+* This comparison estimates the cost of the separate panel check with
+  the new indexer held constant. It cannot reconstruct an earlier build's
+  timing or isolate the effect of the buffer alone.
+
+`host_reference_check_seconds` covers the CLI layout check on the host.
+`reference_check_seconds` covers the engine check. Within that check,
+`reference_read_seconds` counts the time the verifier spends obtaining
+blocks, including waits and copies. The verifier and background readers
+have separate CPU counters. `reference_readers` is the configured read
+concurrency. `reference_bytes_read` counts bytes passed to the hash.
+
+`index_main_cpu_seconds` includes record handling and index construction.
+`index_worker_cpu_seconds` is total process CPU minus main thread CPU,
+including HTSlib reading, decoding and coordination. It is not a pure
+decompression timer. When Linux exposes process I/O counters, `index_read_calls`
+and `index_read_bytes` report syscr and rchar for the helper, including
+startup and metadata. They do not measure physical disk operations.
+Do not add these nested times or subtract CPU time from elapsed time.
+
+After both comparisons, a read-only diagnostic uses at most 90 s of the
+remaining budget. Windows, the managed WSL distribution and its exact
+local image each run the same isolated standard-library reader on the
+first 32 MiB of each input. Read sizes follow 16 KiB, 1 MiB, 1 MiB, 16 KiB.
+The timers exclude startup and hashing. All prefix digests must match for
+each file across all passes. No paths, sequence data or input digests are
+exported. A mismatch invalidates the comparison. A skipped or timed-out
+probe supplies no timing estimates. Route order is fixed and OS caches
+are uncontrolled. Interpret the results as sensitivity to read granularity
+on these paths, without extrapolating prefix throughput to a complete run.
+
 ### Container checks for caller comparisons
 
 The scientific CI job runs `scripts/verify_performance.py` against the built image. It uses three separate containers with the bundled synthetic timing BAM. The ordinary and experimental plans request two CPUs and 6,144 MiB each. The third requests overlap with two CPUs and 3,072 MiB. The checks use the effective grants. When the lower grant cannot fit both callers, admission should skip optional SNP coverage probes and index creation. The analysis can still build its required index later.

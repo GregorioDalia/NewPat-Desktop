@@ -284,6 +284,8 @@ class DockerComposeRunner:
             service["environment"]["NEWPAT_FIXED_RESOURCE_BUDGET"] = json.dumps(
                 budget, ensure_ascii=True, allow_nan=False, separators=(",", ":"),
             )
+            if setting("BENCHMARK_PANEL_CHECK") == "1":
+                service["environment"]["NEWPAT_BENCHMARK_PANEL_CHECK"] = "1"
             trial = setting("EXPERIMENTAL_CALLER_OVERLAP") == "1"
             measure = setting("CALLER_BENCHMARK") == "1"
             if trial or measure:
@@ -663,6 +665,8 @@ class DockerComposeRunner:
                         mounts.write_override(mount_file, source_path=self._transport.host_path)
                         self._input_mounts_file = mount_file
                         record.data["input_mounts"] = mounts.mappings
+                        if mounts.fasta_validation_seconds is not None:
+                            record.data["host_reference_check_seconds"] = mounts.fasta_validation_seconds
                         key = "input_mount_manifest" if bundled_workflow else "compose_override"
                         record.data[key] = "work/input-mounts.json"
                     record.save()

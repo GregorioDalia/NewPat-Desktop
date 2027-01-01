@@ -1,8 +1,10 @@
 """One full HTSlib pass must imply the same BAI and safe split as the existing tools."""
 
+import base64
 import json
 import os
 from pathlib import Path
+import random
 import subprocess
 import tempfile
 import unittest
@@ -92,6 +94,27 @@ class NativeCheckedBai(unittest.TestCase):
                     self.assertEqual(scratch._screen_report(self.report)["result"], "review", flag)
                     self.report.unlink()
 
+    def test_multiple_read_windows_and_damage_beyond_the_first_mib(self):
+        random_bytes = random.Random(21).randbytes
+        self.write("".join(record().rstrip() + "\tXX:Z:" + base64.b64encode(random_bytes(1024)).decode() + "\n"
+                           for _ in range(2200)) + record(2147, chrom="chr1"))
+        self.assertGreater(self.bam.stat().st_size, 2 * 1024**2)
+        oracle = self.root / "samtools.bai"
+        samtools("index", "-b", "-o", oracle, self.bam)
+        self.assertEqual(self.build(4).returncode, 0)
+        self.assertEqual(scratch._screen_report(self.report)["result"], "review")
+        self.assertEqual(self.bai.read_bytes(), oracle.read_bytes())
+        self.assertEqual(samtools("view", "-X", self.bam, self.bai, "chr1"),
+                         samtools("view", "-X", self.bam, oracle, "chr1"))
+        self.report.unlink()
+        self.bai.unlink()
+        data = bytearray(self.bam.read_bytes())
+        data[1024**2 + 12345] ^= 1
+        self.bam.write_bytes(data)
+        self.assertNotEqual(self.build(4).returncode, 0)
+        self.assertFalse(self.bai.exists())
+        self.assertFalse(self.report.exists())
+
     def test_missing_eof_marker_cannot_certify_a_whole_file_zero(self):
         self.write(record())
         self.bam.write_bytes(self.bam.read_bytes()[:-28])
@@ -123,7 +146,7 @@ class NativeCheckedBai(unittest.TestCase):
         bed.write_text("".join(f"{name}\t40\t47\n" for name in self.contigs))
         inputs.write_text(str(self.bam) + "\n")
         budget = dict(mode="auto", workers=2, cpu_limit=6, worker_ceiling=6, index_thread_limit=6)
-        for label, extra in (("normal", ""), ("outside", record(2147, pos=101)), ("inside", record(2147))):
+        for label, extra in (("normal", ""), ("control", ""), ("outside", record(2147, pos=101)), ("inside", record(2147))):
             with self.subTest(case=label):
                 self.write(record() + extra + record(0, chrom="chr1"))
                 foreign = Path(str(self.bam) + ".bai")
@@ -131,7 +154,8 @@ class NativeCheckedBai(unittest.TestCase):
                 oracle = samtools("mpileup", "-l", bed, "-f", ref, *pool.MPILEUP_OPTIONS, "-d", "0", self.bam)
                 work = self.root / label
                 work.mkdir()
-                with scratch.shared_input_indexes(work), patch.object(pool, "_SCAN_MIN_BYTES", 0), \
+                flag = {"NEWPAT_BENCHMARK_PANEL_CHECK": "1" if label == "control" else "0"}
+                with patch.dict(os.environ, flag), scratch.shared_input_indexes(work), patch.object(pool, "_SCAN_MIN_BYTES", 0), \
                         settings_context("dnp-call", {}, work):
                     doc = pool.generate_pileup(inputs, bed, ref, work / "out", work, work / "doc", budget=budget)
                     index = doc["samples"][0]["alignment_index"]
@@ -161,8 +185,9 @@ class NativeCheckedBai(unittest.TestCase):
             return subprocess.run(command, check=True, capture_output=True).returncode
 
         enabled = os.getenv("NEWPAT_SAMTOOLS_MODE") != "replay"
-        for attempt in range(2):
-            with self.subTest(attempt=attempt), scratch.shared_input_indexes(self.root), \
+        for attempt in range(3):
+            flag = {"NEWPAT_BENCHMARK_PANEL_CHECK": str(attempt % 2)}
+            with self.subTest(attempt=attempt), patch.dict(os.environ, flag), scratch.shared_input_indexes(self.root), \
                     patch.object(pool, "_SCAN_MIN_BYTES", 0):
                 work = self.root / f"work-{attempt}"
                 request = dict(schema_version=1, workflow="snp-call", mode="bam", bam=str(self.bam),
@@ -179,8 +204,9 @@ class NativeCheckedBai(unittest.TestCase):
                 doc = json.loads(metadata.read_bytes())
                 self.assertEqual(doc["alignment_index"]["action"], "generated")
                 self.assertEqual(doc["strategy"], "indexed-chromosomes")
-                self.assertEqual(bool(doc.get("overlap_checked_at_index")), enabled)
-                self.assertEqual(any(p["stage"] == "overlap-check" for p in doc["processes"]), not enabled)
+                integrated = enabled and attempt != 1
+                self.assertEqual(bool(doc.get("overlap_checked_at_index")), integrated)
+                self.assertEqual(any(p["stage"] == "overlap-check" for p in doc["processes"]), not integrated)
                 oracle = samtools("mpileup", "-l", work / "snp_regions.bed", "-f", ref,
                                   *pool.MPILEUP_OPTIONS, "-d", "0", self.bam)
                 self.assertTrue(oracle)

@@ -201,9 +201,11 @@ def private_indexes(root, sample_count):
     require(len(generated) == sample_count, "Indici privati mancanti.")
 
 
-def observe(run, candidate, samples):
+def observe(run, candidate, samples, *, panel_control=False):
     record = bench.read(run / "run.json")
     env = bench.read(run / "work/engine-compose.json")["services"]["scientific"]["environment"]
+    require(env.get("NEWPAT_BENCHMARK_PANEL_CHECK") == ("1" if panel_control else None),
+            "Controllo sul pannello diverso da quello richiesto.")
     fixed = record["resource_budget"]
     require(json.loads(env["NEWPAT_FIXED_RESOURCE_BUDGET"]) == fixed and
             not env.get("NEWPAT_EXPERIMENTAL_CALLER_OVERLAP") and not env.get("NEWPAT_CALLER_BENCHMARK"),
@@ -219,7 +221,9 @@ def observe(run, candidate, samples):
                                          "memory_kernel_peak_mib", "memory_sampled_mib", "samples",
                                          "cpu_interval_seconds", "sampled_block_io_read_bytes",
                                          "sampled_block_io_write_bytes", "oom_kill_delta")}
-    return {"usage": usage, "budget": {k: fixed.get(k) for k in BUDGET}, "vm": metrics["vm"], "admission": queue,
+    host_check = record.get("host_reference_check_seconds")
+    return {"host_reference_check_seconds": host_check if _positive_number(host_check) else None,
+            "usage": usage, "budget": {k: fixed.get(k) for k in BUDGET}, "vm": metrics["vm"], "admission": queue,
             "isolated": alone, "caller_active_seconds": metrics["caller_active_seconds"],
             "steps": metrics["steps"], "snp_estimates": metrics["snp_sample_estimates"]}
 
@@ -270,6 +274,17 @@ def _check_signatures(report, signature, *, dnp_only_warmup):
                     "Risultati o parametri DNP diversi tra diagnostica e piano DNP + SNP.")
 
 
+def schedule(rounds, compare_screen):
+    """Keep the original pairs intact. Bracket the extra check in opposite orders."""
+    for stage, pair, arm in callers.schedule(rounds, "stable", other="candidate"):
+        control = compare_screen and stage == "paired" and arm == "candidate"
+        if control and pair % 2 == 0:
+            yield "panel-control", pair, arm
+        yield stage, pair, arm
+        if control and pair % 2:
+            yield "panel-control", pair, arm
+
+
 def run_session(options, app, session, *, on_trial=None, deadline=None, dnp_warmups=False):
     require(options.rounds >= 2 and options.rounds % 2 == 0, "Scegli un numero pari di coppie, almeno due.")
     limits = []
@@ -307,7 +322,8 @@ def run_session(options, app, session, *, on_trial=None, deadline=None, dnp_warm
         bounded = dnp_warmups or deadline is not None
         if bounded:
             report["inputs"] = bench.snapshot(files())
-        for stage, pair, arm in callers.schedule(options.rounds, "stable", other="candidate"):
+        for stage, pair, arm in schedule(options.rounds, getattr(options, "compare_screen", False)):
+            control = {"panel_control": True} if stage == "panel-control" else {}
             bench.bounded_wait(deadline, 0)
             install = installs[arm]
             name = f"{stage}-{pair}-{arm}"
@@ -327,7 +343,8 @@ def run_session(options, app, session, *, on_trial=None, deadline=None, dnp_warm
             print(label, flush=True)
             folder = session / arm
             code, seconds = callers.time_job(install, folder, name, False, samples, reference, dnp, trial_snp,
-                                             limits=limits, ordinary_cli=True, diagnostics=diagnostics, deadline=deadline)
+                                             limits=limits, ordinary_cli=True, diagnostics=diagnostics,
+                                             deadline=deadline, **control)
             require(_positive_number(seconds), f"Durata non valida per {name}.")
             row["wall_seconds"] = seconds
             require(code == 0, f"Analisi {name} fallita. Consulta il log locale.")
@@ -335,7 +352,7 @@ def run_session(options, app, session, *, on_trial=None, deadline=None, dnp_warm
             signature = callers.signatures(job, install, helpers, samples, reference, dnp, trial_snp,
                                            diagnostics=diagnostics)
             _check_signatures(report, signature, dnp_only_warmup=dnp_warmups and diagnostics)
-            row.update(observe(job, arm == "candidate", samples))
+            row.update(observe(job, arm == "candidate", samples, **control))
             active = row.get("caller_active_seconds")
             row["outside_callers_seconds"] = round(seconds - active, 6) if active is not None and active <= seconds else None
             require(callers.input_stamps(files()) == initial, "Input cambiati durante la prova.")

@@ -312,6 +312,10 @@ def _acquisition_costs(acq):
         if isinstance(screen, dict) and screen.get("result") in ("clear", "review"):
             result.update(index_screen=screen["result"], index_scan_seconds=_num(screen.get("elapsed_seconds")),
                           index_cpu_seconds=_num(screen.get("cpu_seconds")),
+                          index_main_cpu_seconds=_num(screen.get("main_cpu_seconds")),
+                          index_worker_cpu_seconds=_num(screen.get("worker_cpu_seconds")),
+                          index_read_calls=_num(screen.get("read_calls")),
+                          index_read_bytes=_num(screen.get("read_bytes")),
                           overlap_checked_at_index=acq.get("overlap_checked_at_index") is True)
     for key, stages in (
         ("index_build", ("alignment-index",)),
@@ -400,6 +404,10 @@ def _step_metrics(root, state, phases):
         rows.append(dict(**_acquisition_costs(acq), kind=kind, ordinal=1 + sum(r["kind"] == kind for r in rows),
                          reference_check_seconds=_num(ref.get("elapsed_seconds")),
                          reference_cpu_seconds=_num(ref.get("cpu_seconds")),
+                         reference_readers=_num(ref.get("readers")),
+                         reference_read_seconds=_num(ref.get("read_seconds")),
+                         reference_reader_cpu_seconds=_num(ref.get("reader_cpu_seconds")),
+                         reference_bytes_read=_num(ref.get("bytes_read")),
                          reference_check_reused=ref.get("reused") if type(ref.get("reused")) is bool else None,
                          outside_dnp_acquisition_seconds=outside,
                          preparation_seconds=phases.get((kind, step_id, "preparation")),

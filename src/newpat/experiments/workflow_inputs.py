@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+import time
 
 from newpat.errors import InputValidationError, ValidationError
 from newpat.experiments.tracking import input_stat_snapshot
@@ -83,7 +84,9 @@ def bind_reference(mounts: InputMounts, reference: Path, *, language="it",
         mounts.bind_file(gzi, target=PurePosixPath(str(target) + ".gzi"))
         inputs.append(gzi)
     if verified is None:
+        start = time.monotonic()
         mounts.fasta_sha256 = verify_layout(reference, index, compressed, language, gzi)
+        mounts.fasta_validation_seconds = time.monotonic() - start
     else:
         # The catalog has just checked the full hashes, or launch has rechecked them.
         if verified.fasta != reference or compressed != (verified.gzi_sha256 is not None):

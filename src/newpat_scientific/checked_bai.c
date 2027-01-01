@@ -36,6 +36,10 @@ static int build(const char *source, const char *destination, int threads, int *
     bam1_t *record = NULL;
     const htsFormat *format = hts_get_format(in);
     if (format->format != bam || format->compression != bgzf) goto done;
+    /* Coalesce reads across BGZF blocks before starting the decoder. On
+     * Windows drives, each small read may cross the WSL filesystem bridge.
+     * HTSlib still owns the file position, BGZF validation and virtual offsets. */
+    if (hts_set_opt(in, HTS_OPT_BLOCK_SIZE, 1024 * 1024) != 0) goto done;
     if (hts_set_threads(in, threads) != 0) goto done;
     header = sam_hdr_read(in);
     if (!header || sam_hdr_nref(header) <= 0) goto done;
@@ -76,6 +80,22 @@ static int64_t micros(clockid_t clock)
     return (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
 }
 
+/* Process-level counts include startup and metadata reads. These are not
+ * physical disk operations. Missing procfs must never affect validation. */
+static int read_counters(int64_t *calls, int64_t *bytes)
+{
+    FILE *io = fopen("/proc/self/io", "r");
+    if (!io) return 0;
+    char line[128];
+    int have_calls = 0, have_bytes = 0;
+    while (fgets(line, sizeof line, io)) {
+        if (sscanf(line, "syscr: %" SCNd64, calls) == 1) have_calls = 1;
+        if (sscanf(line, "rchar: %" SCNd64, bytes) == 1) have_bytes = 1;
+    }
+    fclose(io);
+    return have_calls && have_bytes && *calls >= 0 && *bytes >= 0;
+}
+
 int main(int argc, char **argv)
 {
     /* Parent owns a fresh staging directory and publishes only on success. */
@@ -88,11 +108,17 @@ int main(int argc, char **argv)
         return 1;
     }
     int64_t elapsed = micros(CLOCK_MONOTONIC) - start;
+    int64_t main_cpu = micros(CLOCK_THREAD_CPUTIME_ID);
     int64_t cpu = micros(CLOCK_PROCESS_CPUTIME_ID);
     if (elapsed < 0 || cpu < 0) return 1;
     FILE *report = fopen(argv[4], "wx");
     if (!report) return 1;
-    int n = fprintf(report, "checked-bai-v1 %s %" PRId64 " %" PRId64 "\n",
-                    review ? "review" : "clear", elapsed, cpu);
+    int64_t calls, bytes;
+    const char *answer = review ? "review" : "clear";
+    int n = fprintf(report, "checked-bai-v1 %s %" PRId64 " %" PRId64 "\n", answer, elapsed, cpu);
+    if (n > 0 && read_counters(&calls, &bytes))
+        n = fprintf(report, "read-counters-v1 %" PRId64 " %" PRId64 "\n", calls, bytes);
+    if (n > 0 && main_cpu >= 0 && main_cpu <= cpu)
+        n = fprintf(report, "main-cpu-v1 %" PRId64 "\n", main_cpu);
     return fclose(report) != 0 || n < 0;
 }

@@ -634,8 +634,8 @@
       "applies_to": "bam",
       "origin": "newpat_engine",
       "description": {
-        "it": "Il riferimento FASTA richiede .fai e, se compresso con BGZF, .gzi. La GUI ricostruisce FAI/GZI mancanti o non validi di un BGZF nella cache privata. Il primo caller indicizza l’intero allineamento nello spazio privato dell’esperimento, con BAI o CSI per BAM e CRAI per CRAM. Solo i passaggi dello stesso esperimento condividono questo indice. Per ogni tag M5 presente, il caller controlla la sequenza del FASTA locale tramite MD5. Tutte le finestre devono rientrare nel riferimento. I contig condivisi devono avere uguali nomi e lunghezze e tutti i contig CRAM devono essere presenti nel FASTA locale, passato esplicitamente a samtools anche per la selezione dei target. Il visualizzatore crea un indice CRAI privato dal CRAM corrente e lo riusa nella stessa sessione finché il file e l’indice corrispondono alle identità registrate. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA. Per le anteprime dei riferimenti registrati e all’avvio, il desktop riutilizza la verifica della struttura solo dopo aver confrontato le impronte SHA-256 complete del FASTA e di ciascun indice. Il motore esegue un controllo indipendente.",
-        "en": "The FASTA reference requires .fai and, for BGZF compression, .gzi. The desktop rebuilds missing or invalid BGZF FAI/GZI indexes in its private cache. The first caller indexes the entire alignment in experiment scratch using BAI or CSI for BAM and CRAI for CRAM. Only steps in the same experiment share this index. For every M5 tag present, the caller checks the MD5 of the corresponding local FASTA sequence. All windows must fit the reference. Shared contigs must match in name and length and every CRAM contig must exist in the local FASTA, explicitly passed to samtools during target selection. The viewer builds a private CRAI from the current CRAM and reuses it in the same session while the file and index match their recorded identities. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA. When previewing a registered reference or starting an analysis, the desktop reuses the layout check only after matching full SHA-256 digests of the FASTA and every index. The engine verifies the layout independently."
+        "it": "Il riferimento FASTA richiede .fai e, se compresso con BGZF, .gzi. La GUI ricostruisce FAI/GZI mancanti o non validi di un BGZF nella cache privata. Il primo caller indicizza l’intero allineamento nello spazio privato dell’esperimento, con BAI o CSI per BAM e CRAI per CRAM. Solo i passaggi dello stesso esperimento condividono questo indice. Per ogni tag M5 presente, il caller controlla la sequenza del FASTA locale tramite MD5. Tutte le finestre devono rientrare nel riferimento. I contig condivisi devono avere uguali nomi e lunghezze e tutti i contig CRAM devono essere presenti nel FASTA locale, passato esplicitamente a samtools anche per la selezione dei target. Il visualizzatore crea un indice CRAI privato dal CRAM corrente e lo riusa nella stessa sessione finché il file e l’indice corrispondono alle identità registrate. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA. Per le anteprime dei riferimenti registrati e all’avvio, il desktop riutilizza la verifica della struttura solo dopo aver confrontato le impronte SHA-256 complete del FASTA e di ciascun indice. Il motore esegue un controllo indipendente. Su WSL il motore può leggere in anticipo fino a due blocchi da 1 MiB di un FASTA non compresso, verificandoli in ordine.",
+        "en": "The FASTA reference requires .fai and, for BGZF compression, .gzi. The desktop rebuilds missing or invalid BGZF FAI/GZI indexes in its private cache. The first caller indexes the entire alignment in experiment scratch using BAI or CSI for BAM and CRAI for CRAM. Only steps in the same experiment share this index. For every M5 tag present, the caller checks the MD5 of the corresponding local FASTA sequence. All windows must fit the reference. Shared contigs must match in name and length and every CRAM contig must exist in the local FASTA, explicitly passed to samtools during target selection. The viewer builds a private CRAI from the current CRAM and reuses it in the same session while the file and index match their recorded identities. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA. When previewing a registered reference or starting an analysis, the desktop reuses the layout check only after matching full SHA-256 digests of the FASTA and every index. The engine verifies the layout independently. On WSL the engine can read ahead up to two 1 MiB blocks of an uncompressed FASTA and validate them in order."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
@@ -667,7 +667,7 @@
               641,
               735
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat/desktop/igv.py",
@@ -688,10 +688,10 @@
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
-              166,
-              276
+              143,
+              298
             ],
-            "sha256": "9555cac6c1fbabe9e4f289abd2ac8823556dd8e82121a336940acdf5326d33a7"
+            "sha256": "d9740f0fdb9bc20bcde53cd0d48ea9565d991e938fb20c603b7145fd41f57585"
           },
           {
             "path": "src/newpat/desktop/references.py",
@@ -711,10 +711,10 @@
           },
           {
             "path": "src/newpat_scientific/reference_index.py",
-            "sha256": "c65715ea25fd587406e05a925d909b25212d4c0fdfb0dc1580ff2bb59a8caf20",
+            "sha256": "c9af788067d0fca7736e8e089cba6d83749b6f1ead8181bc3aea52bf0da08818",
             "source_lines": [
               1,
-              179
+              270
             ]
           },
           {
@@ -727,10 +727,10 @@
           },
           {
             "path": "src/newpat/experiments/workflow_inputs.py",
-            "sha256": "4cfcead8e9b6dca71c9ea496f93f8cbed68da7fd1d7388e66d72ff0dc965c68e",
+            "sha256": "c465570b67ad9a5d9111123c2763464c90a3a202036b8534e9eafbdef52badf6",
             "source_lines": [
-              39,
-              92
+              40,
+              95
             ]
           },
           {
@@ -796,10 +796,10 @@
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29",
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda",
             "source_lines": [
               641,
-              840
+              842
             ]
           },
           {
@@ -808,7 +808,7 @@
               43,
               44
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           }
         ]
       }
@@ -1091,7 +1091,7 @@
               270,
               277
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1131,15 +1131,15 @@
               113,
               131
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
               278,
-              308
+              310
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           },
           {
             "path": "src/newpat_scientific/snp_parallel.py",
@@ -1203,15 +1203,15 @@
               369,
               391
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           },
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
-              185,
-              276
+              201,
+              298
             ],
-            "sha256": "9555cac6c1fbabe9e4f289abd2ac8823556dd8e82121a336940acdf5326d33a7"
+            "sha256": "d9740f0fdb9bc20bcde53cd0d48ea9565d991e938fb20c603b7145fd41f57585"
           }
         ]
       }
@@ -1274,7 +1274,7 @@
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29",
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda",
             "source_lines": [
               641,
               647
@@ -1286,7 +1286,7 @@
               59,
               140
             ],
-            "sha256": "9555cac6c1fbabe9e4f289abd2ac8823556dd8e82121a336940acdf5326d33a7"
+            "sha256": "d9740f0fdb9bc20bcde53cd0d48ea9565d991e938fb20c603b7145fd41f57585"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1294,7 +1294,7 @@
               43,
               44
             ],
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29"
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda"
           }
         ]
       }
@@ -1588,10 +1588,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              287,
-              300
+              289,
+              302
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           }
         ]
       }
@@ -1608,8 +1608,8 @@
         "whole_file_screen": "Single managed BAM, threaded BAI, default pair and mapping filters. A possible hit requires the ordinary panel check."
       },
       "description": {
-        "it": "Durante la creazione parallela del BAI privato per un singolo BAM idoneo, il motore cerca in tutto il file eventuali letture appaiate problematiche. Con i filtri predefiniti, se non ne trova nessuna il controllo è completo. In caso di dubbio o di filtri diversi verifica le regioni richieste separatamente. Prima di dividere le letture per cromosoma, il motore può verificare fino a quattro gruppi di cromosomi entro le risorse assegnate. SNPcall può usare la verifica DNP dello stesso esperimento solo se il BAM, il suo indice privato e i filtri coincidono e il controllo ha escluso rischi su tutte le regioni richieste. Altrimenti esegue il proprio controllo. Se il controllo rileva un rischio o non si completa, il motore legge le sequenze in ordine.",
-        "en": "During threaded private BAI creation for one eligible BAM, the engine screens the entire file for potentially unsafe pairs. With default filters, a negative result completes the check. A possible hit or different filters require a separate check of the requested regions. Before splitting reads by chromosome, the engine can check up to four chromosome groups within its resource grant. SNPcall can use a DNP check from this experiment only for the same BAM, private index and filters, with every requested region covered by a complete negative result. Otherwise it checks independently. A positive or inconclusive check requires an ordered scan."
+        "it": "Durante la creazione parallela del BAI privato per un singolo BAM idoneo, il motore cerca in tutto il file eventuali letture appaiate problematiche. Con i filtri predefiniti, se non ne trova nessuna il controllo è completo. In caso di dubbio o di filtri diversi verifica le regioni richieste separatamente. Prima di dividere le letture per cromosoma, il motore può verificare fino a quattro gruppi di cromosomi entro le risorse assegnate. SNPcall può usare la verifica DNP dello stesso esperimento solo se il BAM, il suo indice privato e i filtri coincidono e il controllo ha escluso rischi su tutte le regioni richieste. Altrimenti esegue il proprio controllo. Se il controllo rileva un rischio o non si completa, il motore legge le sequenze in ordine. La prova comparativa può ripetere il controllo sul pannello anche dopo un esito negativo sul BAM intero.",
+        "en": "During threaded private BAI creation for one eligible BAM, the engine screens the entire file for potentially unsafe pairs. With default filters, a negative result completes the check. A possible hit or different filters require a separate check of the requested regions. Before splitting reads by chromosome, the engine can check up to four chromosome groups within its resource grant. SNPcall can use a DNP check from this experiment only for the same BAM, private index and filters, with every requested region covered by a complete negative result. Otherwise it checks independently. A positive or inconclusive check requires an ordered scan. The benchmark can repeat the panel check even after the whole BAM has been cleared."
       },
       "evidence": {
         "path": "src/newpat_scientific/overlap.py",
@@ -1621,15 +1621,15 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29",
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda",
             "source_lines": [
               738,
-              840
+              842
             ]
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "31075ede9933c5a89fd0a74ba4ab3948a0bd83766b43ed41b76dba0feff39f29",
+            "sha256": "230317ffa779551b7821616df66864a90c041cce343e5dc0c993cf22eca55fda",
             "source_lines": [
               522,
               605
@@ -1637,7 +1637,7 @@
           },
           {
             "path": "src/newpat_scientific/scratch.py",
-            "sha256": "9555cac6c1fbabe9e4f289abd2ac8823556dd8e82121a336940acdf5326d33a7",
+            "sha256": "d9740f0fdb9bc20bcde53cd0d48ea9565d991e938fb20c603b7145fd41f57585",
             "source_lines": [
               59,
               140
@@ -1653,18 +1653,18 @@
           },
           {
             "path": "src/newpat_scientific/checked_bai.c",
-            "sha256": "2981eb0bdb073bb8acc1782aed2b232713a0d8e0d54d51dabbccd45006a6bca6",
+            "sha256": "e7fa91a9dc3c710b4a736bf64cc4260540f82787e14375300426b75b597b3cbe",
             "source_lines": [
               1,
-              98
+              124
             ]
           },
           {
             "path": "src/newpat_scientific/scratch.py",
-            "sha256": "9555cac6c1fbabe9e4f289abd2ac8823556dd8e82121a336940acdf5326d33a7",
+            "sha256": "d9740f0fdb9bc20bcde53cd0d48ea9565d991e938fb20c603b7145fd41f57585",
             "source_lines": [
-              189,
-              276
+              205,
+              298
             ]
           }
         ]

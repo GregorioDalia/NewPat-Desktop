@@ -71,11 +71,15 @@ def _run(tmp_path, command):
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
 
 
-def test_isolated_python_dispatches_from_the_extracted_kit(tmp_path, extracted):
+@pytest.mark.parametrize("flags", [["--suite", "full"], ["--suite", "single-60", "--probe-io", "--compare-screen"]])
+def test_isolated_python_dispatches_from_the_extracted_kit(tmp_path, extracted, flags):
     """Keep the real Python half executable on builders without PowerShell."""
     app = tmp_path / "ZIP con spazi è"
     _installation(app, extracted)
-    args = ["--app", str(app), "--suite", "full", "--output", str(tmp_path / "Risultati privati")]
+    command = (extracted / "Benchmark-Sapienza-PERF21.cmd").read_text()
+    assert "--suite single-60 --probe-io --compare-screen" in command
+    assert (extracted / "field_benchmark/read_sample.py").is_file()
+    args = ["--app", str(app), *flags, "--output", str(tmp_path / "Risultati privati")]
     result = _run(tmp_path, [app / ".runtime/python/python.exe", "-I", "-B", "-X", "utf8", "-u",
                              extracted / "avvia_kit.py", *args])
     assert result.returncode == 17, result.stdout
@@ -109,7 +113,8 @@ def test_powershell_selects_exactly_one_ready_installation_without_dialogs(tmp_p
     assert not result_file.exists()
 
     _write(app / ".runtime/backend.json", BINDING)
-    for flag in (["--suite=full"], ["--suite", "full"], ["--suite", "joint-60"], ["--suite", "single-60"]):
+    for flag in (["--suite=full"], ["--suite", "full"], ["--suite", "joint-60"], ["--suite", "single-60"],
+                 ["--suite", "single-60", "--probe-io", "--compare-screen"]):
         args = [*flag, "--output", str(tmp_path / "Risultati privati")]
         result = _run(tmp_path, [*command, *args])
         assert result.returncode == 17, result.stdout

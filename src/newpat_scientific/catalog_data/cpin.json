@@ -896,15 +896,15 @@
               113,
               131
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
               278,
-              308
+              310
             ],
-            "sha256": "ae39ed6da4afbccec9c82524cc7176e60d321b2bf97c409c0685aee3c1a85860"
+            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
           },
           {
             "path": "src/newpat/desktop/jobs.py",

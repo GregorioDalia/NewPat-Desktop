@@ -1,5 +1,38 @@
 NewPat per Windows 11 | Confrontare 0.9.100 e 1.0
 
+Verifica di PERF-21 su un BAM
+
+Apri Benchmark-Sapienza-PERF21.cmd per misurare la nuova gestione delle
+letture. Usa ID16_11.bam intero e il riferimento GRCh37. Non occorre
+installare altre build della 1.0. La modalità equivalente da riga di comando
+è --suite single-60 --probe-io --compare-screen.
+
+Il kit esegue il controllo sintetico e poi 16 avvii indipendenti, prima
+8 per DNP e poi 8 per SNP. Ogni scenario inizia con un avvio diagnostico
+della 0.9.100 e uno della candidata. Seguono due gruppi in ordine inverso.
+
+  Gruppo 1    0.9.100     1.0 ordinaria     1.0 con controllo separato
+  Gruppo 2    1.0 con controllo separato     1.0 ordinaria     0.9.100
+
+La prova aggiuntiva ricostruisce lo stesso tipo di indice privato e
+ripete sul pannello la verifica delle letture appaiate. Il confronto
+con la 0.9.100 usa solo la 1.0 ordinaria. Un secondo confronto misura
+l'effetto della verifica integrata sulla stessa build. Un valore negativo
+indica che la 1.0 ordinaria è più veloce. NON_CONCLUSIVO indica che
+i due percorsi previsti non sono stati osservati in entrambe le coppie.
+
+A confronto terminato, se resta tempo, il kit misura la lettura dei
+primi 32 MiB del BAM e del FASTA da Windows, WSL e container. Verifica
+localmente la corrispondenza dei byte. Lo ZIP contiene solo i tempi
+della prova e la dimensione del campione. Se i dati differiscono, il
+confronto viene invalidato. Se la misura aggiuntiva non è disponibile
+o il tempo è esaurito, il kit lo segnala e conserva i confronti validi.
+
+Il limite di calcolo è sempre 58 minuti e 30 secondi per la sessione
+intera. Il controllo finale degli input e la chiusura possono richiedere
+altro tempo. Se la suite si ferma, conserva lo ZIP parziale.
+Per 12 avvii senza le prove aggiuntive usa il profilo seguente.
+
 Verifica di PERF-20 su un BAM
 
 Apri Benchmark-Sapienza-PERF20.cmd. Il profilo --suite single-60 usa
@@ -63,7 +96,7 @@ sotto %USERPROFILE%\Downloads senza aprire finestre di selezione.
   FileSapienzaTest\Homo_sapiens.GRCh37.dna.primary_assembly.fa
 
 Per PERF-19 e per la suite completa affianca ID22_11.bam a ID16_11.bam
-senza altri BAM nella cartella. Per PERF-20 basta ID16_11.bam.
+senza altri BAM nella cartella. Per PERF-20 e PERF-21 basta ID16_11.bam.
 Lascia gli indici .bai o .csi accanto ai BAM e il .fai accanto al FASTA.
 Il kit verifica i pannelli autosomici GRCh37 della 1.0 con il catalogo.
 Entrambe le versioni ricevono gli stessi file. La lista DNP personalizzata

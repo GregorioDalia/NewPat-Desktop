@@ -15,8 +15,10 @@ _KINDS = ("dnp-call", "snp-call")
 _TIMES = ("wall_seconds", "alignment_index_seconds", "index_seconds", "pileup_seconds",
           "outside_dnp_acquisition_seconds", "index_build_seconds",
           "index_scan_seconds", "index_cpu_seconds", "reference_check_seconds", "reference_cpu_seconds",
+          "index_main_cpu_seconds", "index_worker_cpu_seconds", "reference_read_seconds", "reference_reader_cpu_seconds",
           "target_selection_seconds", "overlap_check_seconds", "mpileup_seconds", "r_seconds")
-_COUNTERS = ("staged_bytes", "target_selection_processes", "overlap_check_processes",
+_COUNTERS = ("index_read_calls", "index_read_bytes", "reference_readers", "reference_bytes_read",
+             "staged_bytes", "target_selection_processes", "overlap_check_processes",
              "index_build_processes", "index_max_extra_threads", "selection_sigxfsz", "selection_failures",
              "selection_min_limit_bytes", "selection_max_limit_bytes",
              "mpileup_processes", "budget_workers", "planned_samtools", "assigned_samtools",
@@ -53,7 +55,7 @@ def _comparison(pairs):
 def _arm(rows):
     # Configured / assigned limits are distinct from measured consumption.
     result = {"wall_seconds": _stats((r["wall_seconds"] for r in rows), spread=True)}
-    for key in ("caller_active_seconds", "outside_callers_seconds"):
+    for key in ("caller_active_seconds", "outside_callers_seconds", "host_reference_check_seconds"):
         result[key] = _stats(_number(r.get(key)) for r in rows)
     for group, fields in (("vm", ("cpus", "memory_mib")),
                           ("budget", ("cpu_limit", "worker_ceiling", "memory_capacity_mib", "memory_budget_mib")),
