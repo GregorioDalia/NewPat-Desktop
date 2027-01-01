@@ -852,7 +852,7 @@
               5,
               8
             ],
-            "sha256": "e574b971977bf6b1d3a6908709da80da65fe8c6138699939eae45951092846f3"
+            "sha256": "da6b8f3c9066fbce02da785c5edc2ab5bb13fd9275cd83ce51bd876dfce1083a"
           },
           {
             "path": "src/newpat_scientific/settings.py",
@@ -1104,10 +1104,10 @@
           {
             "path": "engine/main.py",
             "source_lines": [
-              517,
-              524
+              518,
+              525
             ],
-            "sha256": "d5eeb239ee75103ad9fc044d64c0121cfecfc4f8860c44458f6a8902f24ad946"
+            "sha256": "9fd8894e3affda8401b2ecb9521170df5d21fb2220a2fb18a652e1e4eb086ff8"
           },
           {
             "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",

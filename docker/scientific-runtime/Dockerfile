@@ -113,6 +113,12 @@ RUN apt-get update \
 
 # Bundle only reviewed code and notices. Do not copy arbitrary local files or
 # mount the host project over this path in production.
+COPY src/newpat_scientific/dnp_index.c /opt/newpat/lib/newpat_scientific/
+RUN cd /tmp \
+    && cp /opt/newpat/lib/newpat_scientific/dnp_index.c . \
+    && R CMD SHLIB -o /usr/local/lib/newpat/dnp_index.so dnp_index.c \
+    && Rscript --vanilla -e 'dll <- dyn.load("/usr/local/lib/newpat/dnp_index.so"); stopifnot(!is.null(getNativeSymbolInfo("newpat_scan_rows", dll)))' \
+    && rm dnp_index.c dnp_index.o
 COPY LICENSE THIRD_PARTY_NOTICES.md /opt/newpat/
 COPY scientific/SHA256SUMS /opt/newpat/scientific/SHA256SUMS
 COPY scientific/vendor/DNPcall/DNPcall.R scientific/vendor/DNPcall/LICENSE /opt/newpat/scientific/vendor/DNPcall/

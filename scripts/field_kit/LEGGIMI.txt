@@ -2,7 +2,9 @@ Collaudo compatto NewPat con ID16_11
 Windows 11 e macOS Apple Silicon
 
 Per il confronto Sapienza tra la 0.9.100 e la candidata Windows leggi
-Confronto-versioni.txt. Apri Benchmark-Sapienza-PERF21.cmd per DNP e SNP
+Confronto-versioni.txt. Apri Benchmark-Sapienza-PERF22.cmd per quattro
+coppie DNP, due SNP e la prova finale su BAM e FASTA nel tempo residuo.
+Il profilo Benchmark-Sapienza-PERF21.cmd confronta DNP e SNP
 sul BAM principale con le misure di lettura e il confronto tra i due
 percorsi della 1.0. Usa Benchmark-Sapienza-PERF20.cmd per il confronto
 a 12 avvii senza le prove aggiuntive, Benchmark-Sapienza-60.cmd per lo scenario

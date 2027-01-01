@@ -135,6 +135,8 @@ def check_bundled_run(run_dir: Path, layout: ProjectLayout, *, workflow: str = "
     ))}
     if "headerless-chr-pos-ref-alt" in engine.get("scientific_validation", {}).get("snp_panel_formats", []):
         required.add("lib/newpat_scientific/chromosomes.py")
+    if engine.get("dnp_index_reader") == "dnp-block-index-v1":
+        required.add("lib/newpat_scientific/dnp_index.c")
     if engine.get("bam_pair_screen") == "checked-bai-v1":
         required.add("lib/newpat_scientific/checked_bai.c")
     if engine.get("manual_locus_review") == "table-step-v1":

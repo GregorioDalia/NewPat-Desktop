@@ -230,6 +230,7 @@ for (index in indexes) {
 plans <- lapply(indexes, newpat_dnp_plan, labels=ForUniqReads, ref_alt=RefAltDNP)
 index_metrics <- list(
   index_seconds = sum(vapply(indexes, `[[`, numeric(1), "elapsed_seconds")),
+  index_block_scans = sum(vapply(indexes, function(x) identical(x$reader, "blocks"), logical(1))),
   index_rows = sum(vapply(indexes, `[[`, numeric(1), "rows")),
   index_bytes = sum(vapply(indexes, `[[`, numeric(1), "bytes")),
   column_classes = indexes[[1L]]$classes,

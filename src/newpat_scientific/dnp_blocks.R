@@ -10,8 +10,69 @@ newpat_dnp_number <- function(name, default) {
   value
 }
 
+# The image contains the matching registered R extension. On other installs,
+# or outside the canonical single-sample format, retain the original scanner.
+newpat_dnp_index_library <- "/usr/local/lib/newpat/dnp_index.so"
+
 newpat_dnp_index <- function(path, empty_samples = NULL) {
   started <- proc.time()[["elapsed"]]
+  library <- newpat_dnp_index_library
+  size <- file.size(path)
+  result <- NULL
+  if ((is.null(empty_samples) || identical(empty_samples, 1L)) &&
+      is.finite(size) && size >= 1024^2 && file.exists(library)) {
+    dll <- dyn.load(library)
+    on.exit(dyn.unload(library))
+    result <- newpat_dnp_index_blocks(path, size, getNativeSymbolInfo("newpat_scan_rows", dll))
+  }
+  if (is.null(result)) result <- newpat_dnp_index_lines(path, empty_samples)
+  result$elapsed_seconds <- unname(proc.time()[["elapsed"]] - started)
+  result
+}
+
+newpat_dnp_positions <- function(positions) {
+  if (any(!is.finite(positions) | positions < 1 | positions > .Machine$integer.max |
+          positions != floor(positions))) stop("Invalid DNP pileup position")
+  as.integer(positions)
+}
+
+# Each call consumes only complete LF-terminated rows. Re-read a partial
+# last row in the next window. A row larger than the window, CRLF, missing
+# final LF or other unsupported text restarts the original reader at byte 0.
+newpat_dnp_index_blocks <- function(path, size, scanner, window = 4 * 1024^2) {
+  con <- file(path, open = "rb")
+  on.exit(close(con))
+  parts <- list()
+  offset <- 0
+  while (offset < size) {
+    request <- min(window, size - offset)
+    bytes <- readBin(con, what = "raw", n = request)
+    if (length(bytes) != request) stop("Short read in DNP pileup")
+    part <- .Call(scanner, bytes)
+    if (is.null(part)) return(NULL)
+    names(part) <- c("chromosome", "position", "reference", "lengths", "duplicates")
+    consumed <- sum(part$lengths)
+    if (consumed <= 0 || consumed > request) stop("Invalid DNP pileup window")
+    parts[[length(parts) + 1L]] <- part
+    offset <- offset + consumed
+    if (consumed < request) seek(con, where = offset, origin = "start")
+  }
+  if (file.size(path) != size) stop("DNP pileup size changed")
+  column <- function(key) unlist(lapply(parts, `[[`, key), use.names = FALSE)
+  chromosomes <- column("chromosome")
+  dictionary <- unique(chromosomes)
+  lengths <- as.double(column("lengths"))
+  list(path = normalizePath(path, mustWork = TRUE),
+       offsets = c(0, head(cumsum(lengths), -1L)), lengths = lengths,
+       chromosome = match(chromosomes, dictionary), chromosomes = dictionary,
+       positions = newpat_dnp_positions(as.numeric(column("position"))),
+       reference = column("reference"),
+       classes = c("character", "integer", "character", "integer", rep("character", 3)),
+       rows = length(lengths), bytes = sum(lengths),
+       repeated_qname_rows = sum(column("duplicates")), reader = "blocks")
+}
+
+newpat_dnp_index_lines <- function(path, empty_samples = NULL) {
   con <- file(path, open = "rb")
   on.exit(close(con))
   capacity <- 4096L
@@ -62,15 +123,12 @@ newpat_dnp_index <- function(path, empty_samples = NULL) {
   }
   if (!count && is.null(classes)) stop("DNP pileup contains no rows")
   rows <- seq_len(count)
-  positions <- positions[rows]
-  if (any(!is.finite(positions) | positions < 1 | positions > .Machine$integer.max |
-          positions != floor(positions))) stop("Invalid DNP pileup position")
   list(path = normalizePath(path, mustWork = TRUE), offsets = offsets[rows],
        lengths = lengths[rows], chromosome = chromosome[rows],
-       chromosomes = dictionary, positions = as.integer(positions),
+       chromosomes = dictionary, positions = newpat_dnp_positions(positions[rows]),
        reference = reference[rows], classes = classes,
        rows = count, bytes = sum(lengths[rows]), repeated_qname_rows = repeated_qname_rows,
-       elapsed_seconds = unname(proc.time()[["elapsed"]] - started))
+       reader = "lines")
 }
 
 newpat_dnp_r_workers <- function() {

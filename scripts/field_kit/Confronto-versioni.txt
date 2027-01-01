@@ -1,5 +1,34 @@
 NewPat per Windows 11 | Confrontare 0.9.100 e 1.0
 
+Verifica di PERF-22 su un BAM
+
+Apri Benchmark-Sapienza-PERF22.cmd oppure usa --suite perf22-60.
+Servono ID16_11.bam intero, il riferimento GRCh37 e i relativi indici
+nella cartella FileSapienzaTest in Download. Il kit seleziona i pannelli
+DNP e SNP integrati con soglia 0.5. Il secondo BAM non serve.
+
+Dopo il controllo sintetico partono 16 esecuzioni indipendenti.
+Per DNP ci sono due avvii diagnostici e quattro coppie cronometrate.
+Per SNP ci sono due avvii diagnostici e due coppie cronometrate.
+In ogni scenario l'ordine della 0.9.100 e della 1.0 si inverte a ogni
+coppia. Ogni esecuzione della 1.0 ricontrolla il riferimento e costruisce
+il proprio indice del BAM originale. Il riepilogo indica quante volte
+il nuovo lettore ha indicizzato il pileup. Il lettore R precedente
+rimane disponibile per i formati non gestiti dal nuovo lettore.
+
+La sessione ha un unico limite di calcolo di 58 minuti e 30 secondi.
+Entro questo limite, se restano tempo e risorse, il kit riserva al massimo
+4 minuti a una prova separata. Il motore ricostruisce l'indice del BAM
+e verifica il FASTA intero prima in serie, poi due volte in parallelo e
+infine di nuovo in serie. L'indice della prova viene letto in memoria
+e scartato. I risultati di questa prova non entrano nelle analisi.
+
+Due differenze negative indicano che la preparazione in parallelo è stata
+più rapida in entrambe le coppie. La prova riguarda solo queste due fasi.
+Una discordanza invalida il confronto. Se manca tempo o la prova non
+è disponibile, il kit conserva le misure valide delle due versioni.
+Le verifiche finali e la chiusura dello ZIP possono richiedere altro tempo.
+
 Verifica di PERF-21 su un BAM
 
 Apri Benchmark-Sapienza-PERF21.cmd per misurare la nuova gestione delle

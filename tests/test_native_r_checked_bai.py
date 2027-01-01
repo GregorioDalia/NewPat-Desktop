@@ -72,6 +72,21 @@ class NativeCheckedBai(unittest.TestCase):
                                     ' || qname == "*" || mrefid < 0)', self.bam))
                 self.assertEqual(bool(hits), expected == "review")
 
+    def test_probe_streams_the_same_checked_index_without_creating_a_sidecar(self):
+        for flag, expected in ((99, "clear"), (2147, "review")):
+            with self.subTest(flag=flag):
+                self.write(record(flag))
+                samtools("index", "-b", "-o", self.bai, self.bam)
+                reference = self.bai.read_bytes()
+                self.bai.unlink()
+                before = set(self.root.iterdir())
+                result = subprocess.run([scratch._CHECKED_BAI, "index", "4", "-", self.report, self.bam],
+                                        cwd=self.root, check=True, capture_output=True)
+                self.assertEqual(result.stdout, reference)
+                self.assertEqual(scratch._screen_report(self.report)["result"], expected)
+                self.report.unlink()
+                self.assertEqual(set(self.root.iterdir()), before)
+
     def test_every_sam_flag_combination_against_the_panel_predicate(self):
         # Positions and MAPQ are identical. Each unsafe record has to cause
         # review on its own. Pool the complementary set to catch false alarms.

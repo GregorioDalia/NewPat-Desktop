@@ -517,6 +517,72 @@ probe supplies no timing estimates. Route order is fixed and OS caches
 are uncontrolled. Interpret the results as sensitivity to read granularity
 on these paths, without extrapolating prefix throughput to a complete run.
 
+### PERF-22 — DNP row indexing and a separate preparation experiment
+
+For single-sample DNP pileups of at least 1 MiB, the scientific image
+scans canonical seven-column text in 4 MiB windows. The R extension
+records byte lengths, coordinates, reference bases and repeated read
+names within each row. Comparisons use the entire name. The extension
+keeps no file handles or data between calls. R still validates positions
+and panel bases, plans intact windows and reads the selected rows for
+the original scientific calculations. This in-memory row map is distinct
+from the private alignment index built for regional access.
+
+A partial line is read again at the start of the next window. Unsupported
+text, an oversized row or a missing final LF causes a full restart with
+the original R reader. A short read or changed file size stops processing.
+Smaller files and installations without the extension retain the R reader.
+No additional BAM, on-disk index or cross-experiment cache is involved.
+
+A local Linux check with R 4.5.0 and samtools 1.25 used the synthetic timing
+BAM with the 128 DNP sites. The second fixture repeated every alignment
+four times with unique read names padded to 45 bytes. The two readers
+produced identical row maps, including duplicate counts. The table shows
+medians over four order-alternating pairs after warm-up, in seconds.
+
+| Synthetic pileup | Original reader | Block reader |
+| --- | ---: | ---: |
+| 12,157,168 bytes | 0.288 | 0.056 |
+| 98,317,168 bytes | 3.253 | 0.433 |
+
+The first comparison timed the scanner directly after loading the library.
+A second four-pair check on the final reader included loading the extension
+and selecting the supported format. The medians were 0.540 s versus 0.071 s
+for the smaller fixture and 4.415 s versus 0.367 s for the larger fixture.
+Compare the two readers within each series. Other jobs shared the Linux
+host and the OS cache was uncontrolled.
+
+These measurements cover row indexing alone. End-to-end performance on
+Windows requires the installed kit.
+The distributed fixture also produced byte-identical pileups and DNP
+tables with both readers, with the expected counts at each of 128 sites.
+
+#### Windows comparison
+
+Use `Benchmark-Sapienza-PERF22.cmd` or `--suite perf22-60`. After the
+synthetic check, each scenario starts with two diagnostic launches. Four
+DNP pairs and two SNP pairs alternate the order of the installed versions.
+All 16 runs are independent. Compare the paired wall times and check
+`index_seconds` and `index_block_scans`. A valid fallback contributes to
+the release comparison but supplies no evidence for the block reader.
+
+The kit spends at most 240 s of the remaining 3,510 s compute budget
+on the separate `preparation_probe`. It runs only with a matching four
+decoder threads, two reference readers and sufficient resource grants.
+Both serial and concurrent trials fully validate the FASTA and build a
+fresh checked BAI of the original BAM. The BAI goes through a pipe into
+a digest and is never saved or supplied to an analysis. The four passes
+run in serial, concurrent, concurrent, serial order in one isolated image.
+Each delta is concurrent minus serial within its pair. The timings include
+hashing and exclude container startup. They quantify preparation only.
+They do not change the execution order of a regular experiment.
+
+The kit compares BAI bytes by digest, the pair-screen verdict and the
+validated FASTA digest locally. A mismatch invalidates the comparison.
+An unavailable or timed-out probe reports no estimates. Only status and
+complete timing pairs leave the probe. Final checks and ZIP creation may
+extend elapsed time beyond the compute budget.
+
 ### Container checks for caller comparisons
 
 The scientific CI job runs `scripts/verify_performance.py` against the built image. It uses three separate containers with the bundled synthetic timing BAM. The ordinary and experimental plans request two CPUs and 6,144 MiB each. The third requests overlap with two CPUs and 3,072 MiB. The checks use the effective grants. When the lower grant cannot fit both callers, admission should skip optional SNP coverage probes and index creation. The analysis can still build its required index later.

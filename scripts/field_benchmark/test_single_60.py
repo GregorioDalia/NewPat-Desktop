@@ -75,6 +75,10 @@ def single(field, monkeypatch):
                 index = data["samples"][0]["alignment_index"] if dnp else data["alignment_index"]
                 index["pair_screen"]["result"] = "clear"
             write(path, {**doc, **data})
+            if dnp and opts.suite == suite.PERF22:
+                blocks = work / "dnp-blocks.json"
+                write(blocks, {**bench.read(blocks), "index_seconds": .1,
+                               "index_block_scans": int(not name.startswith("paired-4"))})
             write(work / "input-validation.json", dict(reference_check=dict(
                 reused=False, elapsed_seconds=4.5, cpu_seconds=1.2, readers=2, read_seconds=3.1,
                 bytes_read=12345678, reader_cpu_seconds=.2, secret="fixture")))
@@ -276,3 +280,63 @@ def test_panel_comparison_needs_two_matching_observed_paths():
         trials[1] = row(1, "panel-control", 18)
         trials[1]["steps"][0].update(changes)
         assert suite._panel_comparison(trials) == {"status": "NON_CONCLUSIVO"}
+
+
+@pytest.mark.parametrize("status", ["PASS", "TEMPO_ESAURITO", "NON_DISPONIBILE", "DATI_DIVERSI", "changed"])
+def test_perf22_spends_more_pairs_on_dnp_then_probes_only_remaining_time(single, monkeypatch, status):
+    args, events, deadlines = single
+    opts, app, output = args
+    opts.suite = suite.PERF22
+
+    def probe(selected, request, report, deadline):
+        assert selected == app and len(events) == 16 and deadline == deadlines[0]
+        assert request.rounds == 4 and len(report["trials"]) == 10
+        if status == "changed":
+            request.reference.write_bytes(b"changed")
+            return {"status": "PASS", "delta_seconds": [1.0, 0.1]}
+        result = {"status": status}
+        if status == "PASS":
+            result["delta_seconds"] = [-1.0, 0.3]
+        return result
+
+    monkeypatch.setattr(suite.io_probe, "compare_preparation", probe)
+    failed = status in ("DATI_DIVERSI", "changed")
+    assert suite.run(*args) == int(failed)
+    summary, reports = archive(output)
+    assert summary["protocol"] == "perf22-60" and summary["compute_budget_seconds"] == 3510
+    assert len(set(deadlines)) == 1 and len(deadlines) == 17
+    assert len({(cmd[cmd.index("--runs-dir")+1], cmd[cmd.index("--run-name")+1]) for cmd in events}) == 16
+    if failed:
+        assert summary["preparation_probe"] == {"status": "DATI_DIVERSI"}
+    else:
+        assert summary["preparation_probe"]["status"] == status
+    assert summary["completed_scenarios"] == (0 if failed else 2)
+    assert summary["scenarios"]["primary-dnp"]["screen_evidence"]["block_index_runs"] == 3
+    for name, rounds in (("primary-dnp", 4), ("primary-snp", 2)):
+        report = reports[name]
+        assert len(report["trials"]) == 2 + 2 * rounds
+        order = ["stable", "candidate", "candidate", "stable"] * (rounds // 2)
+        assert [r["arm"] for r in report["trials"][2:]] == summary["planned_timed_order_by_scenario"][name] == order
+        assert ("comparison" in report) is not failed
+        assert ("analysis" in summary["scenarios"][name]) is not failed
+        if not failed:
+            assert len(report["comparison"]["pairs"]) == rounds
+    assert reports["primary-dnp"]["trials"][3]["steps"][0]["index_block_scans"] == 1
+    with ZipFile(next(output.glob("*/NewPat-Benchmark.zip"))) as z:
+        assert "Lettore a blocchi in 3/4" in z.read("LEGGIMI.txt").decode()
+
+
+def test_perf22_requires_the_actual_reader_metric_and_complete_pairs(single, monkeypatch):
+    args, events, _ = single
+    args[0].suite = suite.PERF22
+    original = suite._single_evidence
+
+    def incomplete(name, trials, **kw):
+        del trials[3]["steps"][0]["index_block_scans"]
+        return original(name, trials, **kw)
+
+    monkeypatch.setattr(suite, "_single_evidence", incomplete)
+    assert suite.run(*args) == 1
+    summary, reports = archive(args[2])
+    assert len(events) == 10 and summary["status"] == "FAIL" and "preparation_probe" not in summary
+    assert "comparison" not in reports["primary-dnp"]

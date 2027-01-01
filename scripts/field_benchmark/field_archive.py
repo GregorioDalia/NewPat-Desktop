@@ -24,7 +24,7 @@ _SETTINGS = {
     "baq": bool, "redo_baq": bool, "count_overlaps": bool, "include_orphans": bool,
 }
 _STEP = {
-    **_numbers("ordinal wall_seconds index_seconds alignment_index_seconds pileup_seconds r_seconds "
+    **_numbers("ordinal wall_seconds index_seconds index_block_scans alignment_index_seconds pileup_seconds r_seconds "
                "planned_samtools assigned_samtools observed_samtools budget_workers "
                "worker_address_limit_bytes planned_r observed_r staged_bytes "
                "selection_failures selection_sigxfsz selection_min_limit_bytes selection_max_limit_bytes "
@@ -130,9 +130,11 @@ def _readme(summary, reports):
     status = _project(summary.get("status"), _STATUS)
     lines = ["NewPat | Confronto delle versioni installate", "",
              "Stato della suite  " + (status or "non disponibile")]
-    if summary.get("protocol") == "single-60":
-        lines += ["Un BAM intero, prove DNP e SNP separate con due coppie a ordine invertito per scenario.",
-                  "PASS riguarda correttezza e comparabilità. Verificare anche la copertura di PERF-20.",
+    if summary.get("protocol") in ("single-60", "perf22-60"):
+        perf22 = summary["protocol"] == "perf22-60"
+        lines += ["Un BAM intero, quattro coppie DNP e due SNP a ordine invertito." if perf22 else
+                  "Un BAM intero, prove DNP e SNP separate con due coppie a ordine invertito per scenario.",
+                  "PASS riguarda correttezza e comparabilità. Verificare anche i percorsi effettivamente usati.",
                   "I tempi CPU sono secondi di calcolo. L’indice può impiegare più core insieme.",
                   "Il tempo della verifica integrata è compreso in quello dell’indice."]
         for name in ("primary-dnp", "primary-snp"):
@@ -145,10 +147,21 @@ def _readme(summary, reports):
                 lines.append(f"{name}    Effetto del controllo integrato non determinabile.")
             evidence = scenario.get("screen_evidence", {})
             count = evidence.get("integrated_runs")
-            if type(count) is int and 0 <= count <= 2:
-                lines.append(f"{name}    Verifica integrata in {count}/2 prove cronometrate della 1.0.")
-                if count < 2:
+            rounds = 4 if perf22 and name == "primary-dnp" else 2
+            scans = evidence.get("block_index_runs")
+            if perf22 and type(scans) is int and 0 <= scans <= rounds:
+                lines.append(f"{name}    Lettore a blocchi in {scans}/{rounds} prove cronometrate della 1.0.")
+            if type(count) is int and 0 <= count <= rounds:
+                lines.append(f"{name}    Verifica integrata in {count}/{rounds} prove cronometrate della 1.0.")
+                if count < rounds:
                     lines.append("Esaminare il controllo separato o il percorso sequenziale.")
+    if "preparation_probe" in summary:
+        check = summary["preparation_probe"]
+        lines += ["Prova separata BAM e FASTA    " + check["status"],
+                  "Ordine seriale, parallelo, parallelo, seriale. Tempi esclusi dalle coppie tra versioni."]
+        if check["status"] == "PASS":
+            lines.append("Differenze parallelo meno seriale    "
+                         + " / ".join(f"{n:+.2f} s" for n in check["delta_seconds"]))
     if "io_probe" in summary:
         lines += ["Diagnostica di lettura PERF-21    " + summary["io_probe"]["status"],
                   "Letture dopo le prove, entro il tempo residuo. I tempi escludono avvio e calcolo SHA-256.",
@@ -188,7 +201,7 @@ def _readme(summary, reports):
         if delta is not None:
             line += f"  {delta:+.2f} s".replace(".", ",")
         lines.append(line)
-        if summary.get("protocol") in ("joint-60", "single-60") and report.get("status") == "PASS":
+        if summary.get("protocol") in ("joint-60", "single-60", "perf22-60") and report.get("status") == "PASS":
             for pair in (report.get("comparison") or {}).get("pairs", []):
                 keys = ("pair", "stable_seconds", "candidate_seconds", "delta_seconds", "delta_percent")
                 if isinstance(pair, dict) and all(pair.get(k) is not None for k in keys):

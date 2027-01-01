@@ -53,6 +53,7 @@ _OPTIONAL_FILES = (
     # without enabling index transfer between experiments.
     ("experimental_index_reuse", "session-bai-v1", "index_reuse.py"),
     ("manual_locus_review", "table-step-v1", "locus_review.py"),
+    ("dnp_index_reader", "dnp-block-index-v1", "dnp_index.c"),
     ("bam_pair_screen", "checked-bai-v1", "checked_bai.c"),
     ("desktop_scheduling", "step-budget-v1", "desktop_scheduling.py"),
     ("experimental_caller_overlap", CALLER_OVERLAP_INTERFACE, "caller_budget.py"),

@@ -123,6 +123,8 @@ class EnginePackageTests(unittest.TestCase):
         for name in ("caller_budget.py", "scratch.py", "overlap.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R", "parallel.py", "parallel.R"):
             self.assertIn(f"lib/newpat_scientific/{name}", hashes)
         self.assertIn("engine/main.py", hashes)
+        self.assertEqual(metadata["dnp_index_reader"], "dnp-block-index-v1")
+        self.assertIn("lib/newpat_scientific/dnp_index.c", hashes)
         self.assertIn("lib/newpat_scientific/contamination.py", hashes)
         self.assertIn("lib/newpat_scientific/snp.py", hashes)
         self.assertIn("lib/newpat_scientific/dnp.py", hashes)

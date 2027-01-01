@@ -413,6 +413,7 @@ def _step_metrics(root, state, phases):
                          preparation_seconds=phases.get((kind, step_id, "preparation")),
                          output_validation_seconds=phases.get((kind, step_id, "output-validation")),
                          wall_seconds=duration, pileup_seconds=pileup, index_seconds=_num(blocks.get("index_seconds")),
+                         index_block_scans=_num(blocks.get("index_block_scans")),
                          alignment_index_seconds=_num(acq.get("alignment_index_seconds")),
                          alignment_index_actions=_index_actions(acq, dnp),
                          planned_samtools=_num(pool.get("planned_workers")), assigned_samtools=_num(pool.get("workers")),

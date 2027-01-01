@@ -167,6 +167,8 @@ def check_metadata(identifier: str) -> dict:
         raise ValueError("The engine lacks the complete SNPcall interface.")
     if description.get("workflow_interfaces", {}).get("dnp-call") != "dnp-call-v2":
         raise ValueError("The engine lacks the complete DNPcall interface.")
+    if description.get("dnp_index_reader") != "dnp-block-index-v1":
+        raise ValueError("The engine lacks the DNP block index reader.")
     if description.get("workflow_interfaces", {}).get("cpi") != "cpi-v5":
         raise ValueError("The engine lacks the complete CPI interface.")
     if description.get("workflow_interfaces", {}).get("cpin") != "cpin-v3":
@@ -200,7 +202,7 @@ def check_metadata(identifier: str) -> dict:
         raise ValueError("Unexpected preparation metadata interface.")
     source_files = {"engine/main.py": PROJECT / "engine/main.py"}
     for name in (
-        "__init__.py", "checked_bai.c", "errors.py", "chromosomes.py", "locus_review.py", "panels.py", "files.py", "contamination.py", "snp.py", "snp_summary.py", "snp_parallel.py", "caller_budget.py",
+        "__init__.py", "checked_bai.c", "dnp_index.c", "errors.py", "chromosomes.py", "locus_review.py", "panels.py", "files.py", "contamination.py", "snp.py", "snp_summary.py", "snp_parallel.py", "caller_budget.py",
         "dnp.py", "cpi.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "settings_data.json", "catalog.py", "plan.py", "executor.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "plots.R", "performance.py",
         "scratch.py", "reference_index.py", "overlap.py", "cpi_staging.py", "cpi_frequencies.py", "cpin_precision.py", "dnp_frequency_usage.py", "dnp_pileup.py", "dnp_blocks.R",
         "progress.py", "progress.R", "parallel.py", "parallel.R", "catalog_data/dnp-call.json",

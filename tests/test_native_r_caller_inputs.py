@@ -141,6 +141,9 @@ class NativeCallerInputs(unittest.TestCase):
                 self.assertEqual({(row["chr"], int(row[position])) for row in rows}, expected)
                 self.assertEqual({(r["N_REF"], r["N_ALT"], r["N_Other"], r["GT"]) for r in rows},
                                  {("600", "400", "0", "0/1")})
+                if marker == "dnp" and os.getenv("NEWPAT_NATIVE_TEST_PAYLOAD_ROOT"):
+                    metrics = json.loads((run / "work/dnp-blocks.json").read_text())
+                    self.assertEqual(metrics["index_block_scans"], 1)
                 comparison_files("timing-" + marker, {"table": path, "pileup": run / pileup})
 
     def test_snp_calls_each_textual_contig_with_real_coverage(self):

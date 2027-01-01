@@ -1291,9 +1291,11 @@ def verify_scientific_equivalence(record, evidence_directory, manifest, read_sou
                 == hashlib.sha256(source(commit, presentation)).hexdigest(),
                 "Scientific presentation evidence used different plotting sources")
     if five_modules:
+        helpers = [source_path(name, record["version"]) for name in CALLER_SUPPORTING_SOURCES]
+        if is_modern_release(record["version"]):
+            helpers.append("src/newpat_scientific/dnp_index.c")
         require(report.get("supporting_source_sha256") == {
-            path: hashlib.sha256(source(commit, path)).hexdigest()
-            for path in (source_path(name, record["version"]) for name in CALLER_SUPPORTING_SOURCES)},
+            path: hashlib.sha256(source(commit, path)).hexdigest() for path in helpers},
             "Caller qualification used different installed scientific helpers")
     workflows = {path: workflow for path, workflow in R_WORKFLOWS.items()
                  if not five_modules or workflow in {"dnp-call", "snp-call"}}

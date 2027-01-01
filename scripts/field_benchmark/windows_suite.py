@@ -47,6 +47,7 @@ PRIMARY = "ID16_11.bam"
 REFERENCE = "Homo_sapiens.GRCh37.dna.primary_assembly.fa"
 FOCUSED = "joint-60"
 SINGLE = "single-60"
+PERF22 = "perf22-60"
 # Leave time to request a scoped stop, check the last input hashes and finish the ZIP.
 COMPUTE_SECONDS = 58 * 60 + 30
 
@@ -64,7 +65,7 @@ def prepare(options, app):
     stable, _ = versions.baseline_app(options.baseline)
     require(not stable.samefile(app), "Servono installazioni separate.")
     selected = "joint" if options.suite == FOCUSED else options.suite
-    names = ("primary-dnp", "primary-snp") if selected == SINGLE else (selected,)
+    names = ("primary-dnp", "primary-snp") if selected in (SINGLE, PERF22) else (selected,)
     cases = [case for case in CASES if selected == "full" or case.name in names]
     require(cases, "Scenario sconosciuto.")
     directory = app / "src/newpat/desktop/panel_data"
@@ -85,9 +86,10 @@ def prepare(options, app):
         dnp = _panel(directory, catalog, "DNP", "0.5") if case.caller != "snp" else None
         snp = _panel(directory, catalog, "SNP", case.snp_cutoff) if case.caller != "dnp" else None
         require(not (dnp and snp and bench.digest(dnp) == bench.digest(snp)), "Contenuti DNP e SNP identici.")
+        rounds = 4 if selected == PERF22 and case.name == "primary-dnp" else case.rounds
         plan[case.name] = argparse.Namespace(bam=bams, reference=reference, dnp_panel=dnp, snp_panel=snp,
                                              cpus=case.cpus, memory_mb=None, baseline=options.baseline,
-                                             rounds=case.rounds, diagnostic_warmups=True)
+                                             rounds=rounds, diagnostic_warmups=True)
     return plan
 
 
@@ -175,11 +177,11 @@ def _regional_evidence(trials):
             "selection_sigxfsz_including_diagnostics": sum(errors) if None not in errors else None}
 
 
-def _single_evidence(name, trials, *, compare_screen=False):
+def _single_evidence(name, trials, *, rounds=2, compare_screen=False, check_reader=False):
     """An ordinary panel check is valid but must never count as an integrated check."""
     kind = name.removeprefix("primary-") + "-call"
     require([(r["stage"], r["pair"], r["arm"]) for r in trials]
-            == list(versions.schedule(2, compare_screen)),
+            == list(versions.schedule(rounds, compare_screen)),
             "Ordine o numero di avvii diverso dal piano su singolo BAM.")
     measured = []
     for row in trials:
@@ -194,6 +196,9 @@ def _single_evidence(name, trials, *, compare_screen=False):
                 and all(step.get(k) is not None for k in ("reference_check_seconds", "reference_cpu_seconds",
                                                           "alignment_index_seconds")),
                 "Indice privato o verifica completa del riferimento assenti.")
+        if check_reader and kind == "dnp-call":
+            require(step.get("index_block_scans") in (0, 1) and step.get("index_seconds") is not None,
+                    "Lettore o tempo di indicizzazione del pileup non documentati.")
         if step.get("index_screen") is not None:
             require(step.get("index_scan_seconds") is not None and step.get("index_cpu_seconds") is not None,
                     "Durata o tempo CPU della creazione del BAI assenti.")
@@ -207,7 +212,10 @@ def _single_evidence(name, trials, *, compare_screen=False):
             require(not step.get("overlap_checked_at_index"), "Controllo sul pannello non applicato.")
         if row["stage"] == "paired":
             measured.append(step)
-    return {"timed_candidate_runs": len(measured),
+    reader = {}
+    if check_reader and kind == "dnp-call":
+        reader["block_index_runs"] = sum(step["index_block_scans"] for step in measured)
+    return {**reader, "timed_candidate_runs": len(measured),
             "screened_runs": sum(s.get("index_screen") in ("clear", "review") for s in measured),
             "integrated_runs": sum(s.get("overlap_checked_at_index") is True for s in measured),
             "panel_check_runs": sum((s.get("overlap_check_processes") or 0) > 0 for s in measured)}
@@ -239,7 +247,8 @@ def _panel_comparison(trials):
 def run(options, app, output):
     started = time.monotonic()
     joint = options.suite == FOCUSED
-    focused = joint or options.suite == SINGLE
+    perf22 = options.suite == PERF22
+    focused = joint or perf22 or options.suite == SINGLE
     deadline = started + COMPUTE_SECONDS if focused else None
     probe = getattr(options, "probe_io", False)
     compare_screen = getattr(options, "compare_screen", False)
@@ -263,10 +272,16 @@ def run(options, app, output):
                "scenarios": {k: _description(k, v) for k, v in plan.items()}}
     if focused:
         summary.update(protocol=options.suite, compute_budget_seconds=COMPUTE_SECONDS,
-                       warmup_scope="joint-dnp-only" if joint else "per-scenario",
-                       planned_timed_order=["stable", "candidate", "candidate", "stable"])
-        print("Due BAM interi · diagnostica DNP · due coppie DNP + SNP a ordine invertito." if joint else
-              "Un BAM intero · DNP e SNP separati · diagnostica e due coppie a ordine invertito per scenario.")
+                       warmup_scope="joint-dnp-only" if joint else "per-scenario")
+        if perf22:
+            summary["planned_timed_order_by_scenario"] = {
+                name: [arm for stage, _, arm in versions.schedule(req.rounds, False) if stage == "paired"]
+                for name, req in plan.items()}
+            print("Un BAM intero · quattro coppie DNP e due coppie SNP a ordine invertito.")
+        else:
+            summary["planned_timed_order"] = ["stable", "candidate", "candidate", "stable"]
+            print("Due BAM interi · diagnostica DNP · due coppie DNP + SNP a ordine invertito." if joint else
+                  "Un BAM intero · DNP e SNP separati · diagnostica e due coppie a ordine invertito per scenario.")
         if compare_screen:
             summary["planned_timed_order"] = ["stable", "candidate", "panel-control",
                                                "panel-control", "candidate", "stable"]
@@ -327,12 +342,16 @@ def run(options, app, output):
                     if not evidence["both_direct"]:
                         print("Attenzione. Il percorso PERF-19 non è confermato in entrambe le prove.", flush=True)
                 elif focused:
-                    evidence = _single_evidence(name, report["trials"], compare_screen=compare_screen)
+                    evidence = _single_evidence(name, report["trials"], rounds=request.rounds,
+                                                compare_screen=compare_screen, check_reader=perf22)
+                    if "block_index_runs" in evidence:
+                        print(f"Lettore DNP a blocchi in {evidence['block_index_runs']}/{request.rounds} prove.",
+                              flush=True)
                     if compare_screen:
                         current["panel_comparison"] = _panel_comparison(report["trials"])
                     current["screen_evidence"] = evidence
-                    print(f"Verifica integrata nell’indice in {evidence['integrated_runs']}/2 prove della 1.0.",
-                          flush=True)
+                    print(f"Verifica integrata nell’indice in {evidence['integrated_runs']}/{request.rounds} "
+                          "prove della 1.0.", flush=True)
                 current["analysis"] = analyze(report["trials"])
             except Exception:
                 reports[name] = {**report, "status": "FAIL", "comparison": None}
@@ -343,16 +362,24 @@ def run(options, app, output):
         else:
             if smoke and not focused:
                 check_family()
-            if probe:
-                print("Diagnostica di lettura locale su Windows, WSL e container.", flush=True)
+            if probe or perf22:
+                print("Prova isolata di preparazione BAM e FASTA, in serie e in parallelo." if perf22 else
+                      "Diagnostica di lettura locale su Windows, WSL e container.", flush=True)
                 checkpoint()
-                check = io_probe.run(app, plan["primary-dnp"], reports["primary-dnp"]["builds"]["candidate"], deadline)
-                summary["io_probe"] = check
+                dnp = reports["primary-dnp"]
+                if perf22:
+                    check = io_probe.compare_preparation(app, plan["primary-dnp"], dnp, deadline)
+                    summary["preparation_probe"] = check
+                else:
+                    check = io_probe.run(app, plan["primary-dnp"], dnp["builds"]["candidate"], deadline)
+                    summary["io_probe"] = check
                 print(f"Diagnostica I/O · {check['status']}", flush=True)
                 try:
                     require(check["status"] != "DATI_DIVERSI" and _stamps(plan) == initial,
                             "Dati diversi nella diagnostica finale. Confronto sospeso.")
                 except Exception:
+                    if perf22:
+                        summary["preparation_probe"] = {"status": "DATI_DIVERSI"}
                     summary["completed_scenarios"] = 0
                     for key, report in reports.items():
                         report.update(status="FAIL", inputs_unchanged=False, comparison=None)
@@ -391,14 +418,14 @@ def main(argv):
     downloads = Path.home() / "Downloads"
     parser = argparse.ArgumentParser(description="Benchmark Windows con pannelli integrati GRCh37.")
     parser.add_argument("--app", type=Path, required=True)
-    parser.add_argument("--suite", choices=["full", FOCUSED, SINGLE, *(case.name for case in CASES)], required=True)
+    parser.add_argument("--suite", choices=["full", FOCUSED, SINGLE, PERF22, *(case.name for case in CASES)], required=True)
     parser.add_argument("--probe-io", action="store_true")
     parser.add_argument("--compare-screen", action="store_true")
     parser.add_argument("--baseline", type=Path, default=downloads / "NewPat-0.9.100-Windows-complete/NewPat/current.json")
     parser.add_argument("--data-dir", type=Path, default=downloads / "FileSapienzaTest")
     parser.add_argument("--output", type=Path)
     options = parser.parse_args(argv)
-    options.show_archive = options.suite in (FOCUSED, SINGLE)
+    options.show_archive = options.suite in (FOCUSED, SINGLE, PERF22)
     require(sys.platform == "win32", "La suite richiede le due installazioni Windows.")
     app = options.app.expanduser().resolve(strict=True)
     read_identity(app)

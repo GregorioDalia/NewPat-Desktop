@@ -399,6 +399,7 @@ src/newpat_scientific/cpin_precision.py
 src/newpat_scientific/desktop_scheduling.py
 src/newpat_scientific/dnp.py
 src/newpat_scientific/dnp_blocks.R
+src/newpat_scientific/dnp_index.c
 src/newpat_scientific/dnp_frequency_usage.py
 src/newpat_scientific/dnp_pileup.py
 src/newpat_scientific/errors.py
