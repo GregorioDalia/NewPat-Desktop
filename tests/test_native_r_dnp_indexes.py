@@ -209,6 +209,8 @@ class NativeDnpIndexes(unittest.TestCase):
             self.assertEqual([s["alignment_index"]["action"] for s in report["samples"]], ["generated"] * 3)
             self.assertEqual(report["parallel"]["workers"], 3)
             self.assertEqual(report["parallel"]["tasks"], 6)
+            self.assertGreaterEqual(report["assembly_seconds"], 0)
+            self.assertEqual(report["assembly_bytes"], sum(s["pileup_bytes"] for s in report["samples"]))
             self.assertLessEqual(report["parallel"]["observed_max_processes"], 3)
             tasks = [p for p in report["processes"] if p["stage"] == "mpileup-chromosome"]
             self.assertEqual([(t["sample_id"], t["contig"]) for t in tasks],
@@ -219,10 +221,10 @@ class NativeDnpIndexes(unittest.TestCase):
     def test_regional_batch_assembly_is_atomic_even_after_one_complete_output(self):
         original = dnp_pileup._assemble_fragments
 
-        def fail_second(tasks, output, cancellation):
+        def fail_second(tasks, output, cancellation, document):
             if output.name.endswith("0002.pileup"):
                 raise OSError("second sample failed")
-            original(tasks, output, cancellation)
+            original(tasks, output, cancellation, document)
 
         folder = self.root / "failed"
         with shared_input_indexes(self.root), patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0), \

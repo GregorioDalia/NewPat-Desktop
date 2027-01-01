@@ -48,6 +48,7 @@ REFERENCE = "Homo_sapiens.GRCh37.dna.primary_assembly.fa"
 FOCUSED = "joint-60"
 SINGLE = "single-60"
 PERF22 = "perf22-60"
+PERF23 = "perf23-120"
 # Leave time to request a scoped stop, check the last input hashes and finish the ZIP.
 COMPUTE_SECONDS = 58 * 60 + 30
 
@@ -67,6 +68,9 @@ def prepare(options, app):
     selected = "joint" if options.suite == FOCUSED else options.suite
     names = ("primary-dnp", "primary-snp") if selected in (SINGLE, PERF22) else (selected,)
     cases = [case for case in CASES if selected == "full" or case.name in names]
+    if selected == PERF23:
+        cases = [Case("primary-dnp", (0,), "dnp", rounds=4), Case("primary-snp", (0,), "snp"),
+                 Case("primary-both", (0,))]
     require(cases, "Scenario sconosciuto.")
     directory = app / "src/newpat/desktop/panel_data"
     catalog = bench.read(directory / "catalog.json")
@@ -254,6 +258,9 @@ def run(options, app, output):
     compare_screen = getattr(options, "compare_screen", False)
     require(not (probe or compare_screen) or options.suite == SINGLE,
             "Le misure aggiuntive richiedono --suite single-60.")
+    if options.suite == PERF23:
+        from sapienza_120 import supervise
+        return supervise(options, app, output)
     plan = prepare(options, app)
     initial = _stamps(plan)
     session = output / ("NP-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:6])
@@ -414,18 +421,24 @@ def run(options, app, output):
 
 def main(argv):
     from avvio import read_identity
+    started = time.monotonic()
+    # Windows Stopwatch uses the system performance counter across processes.
+    stamp = os.environ.get("NEWPAT_KIT_STARTED")
+    if stamp and sys.platform == "win32":
+        started -= max(0, time.perf_counter() - float(stamp))
 
     downloads = Path.home() / "Downloads"
     parser = argparse.ArgumentParser(description="Benchmark Windows con pannelli integrati GRCh37.")
     parser.add_argument("--app", type=Path, required=True)
-    parser.add_argument("--suite", choices=["full", FOCUSED, SINGLE, PERF22, *(case.name for case in CASES)], required=True)
+    parser.add_argument("--suite", choices=["full", FOCUSED, SINGLE, PERF22, PERF23, *(case.name for case in CASES)], required=True)
     parser.add_argument("--probe-io", action="store_true")
     parser.add_argument("--compare-screen", action="store_true")
     parser.add_argument("--baseline", type=Path, default=downloads / "NewPat-0.9.100-Windows-complete/NewPat/current.json")
     parser.add_argument("--data-dir", type=Path, default=downloads / "FileSapienzaTest")
     parser.add_argument("--output", type=Path)
     options = parser.parse_args(argv)
-    options.show_archive = options.suite in (FOCUSED, SINGLE, PERF22)
+    options.started = started
+    options.show_archive = options.suite in (FOCUSED, SINGLE, PERF22, PERF23)
     require(sys.platform == "win32", "La suite richiede le due installazioni Windows.")
     app = options.app.expanduser().resolve(strict=True)
     read_identity(app)

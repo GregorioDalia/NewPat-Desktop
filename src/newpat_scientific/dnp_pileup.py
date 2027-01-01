@@ -612,7 +612,7 @@ def _parallel_chromosomes(contigs, command, staging, output, cancellation, docum
     """Assemble independently acquired chromosome fragments in dictionary order."""
     tasks = _chromosome_tasks(contigs, regions, command, inputs, staging)
     _run_pileup_tasks(tasks, cancellation, document, metadata, monitor=monitor)
-    _assemble_fragments(tasks, output, cancellation)
+    _assemble_fragments(tasks, output, cancellation, document)
 
 
 def _chromosome_tasks(contigs, regions, command, inputs, staging, *, sample_id=None):
@@ -628,14 +628,20 @@ def _chromosome_tasks(contigs, regions, command, inputs, staging, *, sample_id=N
     return tasks
 
 
-def _assemble_fragments(tasks, output, cancellation):
+def _assemble_fragments(tasks, output, cancellation, document):
+    started = time.monotonic()
+    size = 0
     for _, path, _ in tasks:
         cancellation.check()
         with path.open("rb") as source:
             while chunk := source.read(1024 * 1024):
                 cancellation.check()
                 output.write(chunk)
+                size += len(chunk)
         path.unlink()
+    # Only complete fragments contribute. These are logical bytes, not disk counters.
+    document["assembly_bytes"] = document.get("assembly_bytes", 0) + size
+    document["assembly_seconds"] = document.get("assembly_seconds", 0) + (time.monotonic() - started)
 
 
 def target_scan_command(samtools, bam, bed, target, reference, *, index=None, write_index=True):
@@ -974,7 +980,7 @@ def _regional_samples(bams, samples, indexes, contigs, regions, bed, reference, 
         _run_pileup_tasks(tasks, cancellation, document, metadata)
         for sample, fragments in zip(samples, groups, strict=True):
             with (directory / sample["pileup"]).open("xb") as handle:
-                _assemble_fragments(fragments, handle, cancellation)
+                _assemble_fragments(fragments, handle, cancellation, document)
                 sample["pileup_bytes"] = handle.tell()
 
 

@@ -583,6 +583,90 @@ An unavailable or timed-out probe reports no estimates. Only status and
 complete timing pairs leave the probe. Final checks and ZIP creation may
 extend elapsed time beyond the compute budget.
 
+### PERF-23 — Two-hour Windows session
+
+Use `Benchmark-Sapienza-PERF23.cmd` or `--suite perf23-120` after installing
+the matching Windows build. The kit verifies the installer commit, the
+official 0.9.100 baseline and the engine identities. The workload is the
+whole primary BAM, the supplied GRCh37 reference and FAI, and separate
+catalogue-checked 0.5 autosomal panels. The second sample is outside this
+protocol. The existing PERF-22 acquisition and row reader are unchanged.
+
+| Scenario | First arm | Second arm | Preliminary runs | Timed pairs |
+| --- | --- | --- | ---: | ---: |
+| DNP | 0.9.100 | 1.0 | 2 | 4 |
+| SNP | 0.9.100 | 1.0 | 2 | 2, optionally 4 |
+| DNP + SNP | ordinary 1.0 | overlap requested on the same 1.0 | 2 | 2 |
+
+Run the downstream synthetic family once before these 22 launches. Each
+scenario starts in first-arm, second-arm order and reverses arm order on
+each subsequent timed pair. The two optional SNP pairs extend the original
+series without repeating warmup. Each invocation gets its own data and run
+directories. A new private index of the original BAM is mandatory on 1.0.
+In the concurrent experiment the preflight can create it. Its creation,
+path, size and subsequent use are checked within that invocation.
+
+The extensive observer runs only on the version-comparison preliminaries.
+The combined scenario uses lightweight scheduling records in both arms.
+Its two sets of tables, genotype summaries and settings must also match
+the corresponding single-caller runs. Admission alone cannot establish
+overlap. A timed fallback or missing positive intersection of worker
+intervals leaves the comparison incomplete. A positive duration with
+incomplete records is a lower bound. Read `worker_records_complete`
+alongside `worker_overlap_seconds`. A delta is second arm minus first arm
+within the same pair. This protocol cannot establish combined speedup
+over 0.9.100. The normal application still schedules the callers in order.
+
+#### Clock, failure and provenance
+
+The Windows launcher passes the start of its monotonic timer to the kit.
+At 6,900 seconds no new trial is permitted. The active trial uses the same
+deadline and the scoped stop command. The rest of the 7,200 seconds covers
+cancellation, final input checks and publication. A separate supervisor
+bounds a stuck worker, retaining the last CRC-checked ZIP. The time limit
+excludes download and installation. Verify the limit on the target PC,
+including WSL startup and cancellation latency.
+
+Admission uses the per-launch historical estimates of 151.4, 207.0 and
+390.56 seconds from field sessions #127 and #124. The kit reserves 5%
+for overhead and raises its estimate when measured two-arm durations
+warrant it. It checks again after warmup. Admission never depends on which
+arm was faster. A 240-second independent preparation probe has priority
+over the optional SNP block. Once admitted, the extension needs all four
+runs. There is no automatic continuation in another session.
+
+Each checkpoint contains only allowlisted measurements and aggregate
+status. The local trial report binds the build, arm, effective settings
+and table digests. The ZIP omits result digests, sample identifiers,
+paths, read names and raw output. No comparison is published before
+matching full input hashes, sidecar inventory, image identities, fixed
+grants and isolated execution. An incomplete timed block cannot supply
+a delta. A failed integrity check invalidates the session. A provisional
+`IN_CORSO` ZIP is diagnostic evidence only. For the DNP naming ambiguity
+see [CON-16](INPUT_VALIDATION.md#dnp-read-identity-under-review-con-16).
+An affected DNP scenario remains inconclusive even with historical parity.
+
+#### Measurement boundaries
+
+Both callers keep the existing acquisition contract. The engine owns
+validation, private scratch space and scoped cancellation. It records
+successful fragment assembly in acquisition metadata. Only fully assembled
+fragments contribute to `assembly_bytes` and `assembly_seconds`, which
+are part of acquisition. A serial path may never assemble fragments.
+DNP records row scan bytes and time, block count, logical reread bytes,
+block read and compute time, and compatibility reasons. Worker times can
+overlap. Do not sum them to estimate application wall time. Process read
+counters, logical pileup bytes and sampled block-device I/O are separate
+measures. None identifies unique compressed BGZF blocks read repeatedly.
+
+SNP writes `work/snp-profile.json` only during extended diagnostics. It
+aggregates read and setup, parsing, grouping, counts, likelihoods, output
+formatting, writes and plots across blocks. Each phase reports elapsed
+seconds including worker waits, number of intervals and largest sampled
+parent RSS at phase boundaries in MiB when available. This is separate
+from the engine cgroup peak. A missing phase stays unknown. The diagnostic
+file is outside scientific outputs and never becomes input to another run.
+
 ### Container checks for caller comparisons
 
 The scientific CI job runs `scripts/verify_performance.py` against the built image. It uses three separate containers with the bundled synthetic timing BAM. The ordinary and experimental plans request two CPUs and 6,144 MiB each. The third requests overlap with two CPUs and 3,072 MiB. The checks use the effective grants. When the lower grant cannot fit both callers, admission should skip optional SNP coverage probes and index creation. The analysis can still build its required index later.

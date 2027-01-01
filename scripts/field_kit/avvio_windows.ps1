@@ -1,5 +1,7 @@
 # Usare current.json di una installazione ZIP oppure NewPat.exe di un setup.
 $ErrorActionPreference = 'Stop'
+$startSeconds = [System.Diagnostics.Stopwatch]::GetTimestamp() / [double][System.Diagnostics.Stopwatch]::Frequency
+$env:NEWPAT_KIT_STARTED = $startSeconds.ToString('R', [Globalization.CultureInfo]::InvariantCulture)
 
 function Test-Candidate([string]$App) {
     if (-not $App) { return $false }

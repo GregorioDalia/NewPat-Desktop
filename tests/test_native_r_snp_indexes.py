@@ -54,6 +54,31 @@ def _write_pair_targets(root, sequence):
 
 @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
 class NativeSnpIndexes(unittest.TestCase):
+    def test_diagnostic_profile_is_optional_and_preserves_scientific_tables(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        site = Locus("chr1", 100, "A", "G", (Read("A", (40,)),) * 10)
+        bam, panel, ref = write_fixture(root, [site])
+        for name in ("ordinary", "diagnostic"):
+            env = dict(os.environ)
+            env.pop("NEWPAT_PERFORMANCE_DIR", None)
+            if name == "diagnostic":
+                env["NEWPAT_PERFORMANCE_DIR"] = str(root / "metrics")
+            run = root / name
+            result = execute_workflow("snp-call", run, env=env, panel=str(panel), mode="bam",
+                                      bam=str(bam), reference=str(ref), pileup=None)
+            self.assertEqual(result.returncode, 0, (result.stderr, result.stdout))
+            profile = run / "work/snp-profile.json"
+            if name == "ordinary":
+                self.assertFalse(profile.exists())
+                continue
+            phases = json.loads(profile.read_text())["phases"]
+            self.assertEqual(set(phases), {"read", "parse", "group", "counts", "likelihood", "format", "write", "plots"})
+            self.assertTrue(all(x["seconds"] >= 0 and x["calls"] > 0 for x in phases.values()))
+            self.assertEqual(phases["write"]["calls"], 2)
+            for table_path in (run / "output").rglob("*.txt"):
+                self.assertEqual(table_path.read_bytes(),
+                                 (root / "ordinary" / table_path.relative_to(run)).read_bytes())
+
     def test_external_indexes_cannot_hide_a_covered_chromosome(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="newpat-snp-index-")))
         current, previous = root / "current", root / "previous"

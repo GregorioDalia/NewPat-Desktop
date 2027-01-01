@@ -149,6 +149,21 @@ def private_indexes(root, sample_count):
     estimates = root / "parallel/snp/sample-estimates.json"
     probes = bench.read(estimates) if estimates.exists() else {}
     generated = {}
+    # Experimental caller admission may prepare the index before either caller.
+    # This evidence is scoped to the current workflow, never to the installation.
+    decision = root / "parallel/caller-admission/decision.json"
+    prepared = {}
+    if decision.exists():
+        admission = bench.read(decision)
+        prepared = admission.get("alignment_indexes")
+        require(admission.get("interface") == "caller-overlap-admission-v1" and isinstance(prepared, dict),
+                "Provenienza degli indici in ammissione non documentata.")
+        for item in prepared.values():
+            path = item.get("path")
+            require(item.get("action") == "generated" and isinstance(path, str) and path
+                    and path not in generated and type(item.get("bytes")) is int and item["bytes"] > 0,
+                    "Indice privato in ammissione non verificato.")
+            generated[path] = item["bytes"]
     snp_indexes = set()
     proofs = set()
     for step in bench.read(root / "workflow-state.json")["steps"]:
@@ -181,6 +196,8 @@ def private_indexes(root, sample_count):
             probe = None if dnp else probes.get(step["id"], {}).get("index_action")
             require(probe in (None, "generated", "reused"), "Origine dell’indice SNP non verificata.")
             if not dnp:
+                if step["id"] in prepared:
+                    require(prepared.pop(step["id"])["path"] == key, "Indice SNP diverso dall’ammissione.")
                 require(key not in snp_indexes, "Indice SNP attribuito a più campioni.")
                 snp_indexes.add(key)
             if not dnp and "overlap_proof" in doc:
@@ -198,7 +215,7 @@ def private_indexes(root, sample_count):
                         "Indice privato mancante o generato più volte nello stesso esperimento.")
                 require(generated.setdefault(key, index["bytes"]) == index["bytes"],
                         "Indice privato di dimensioni diverse tra passaggi dello stesso esperimento.")
-    require(len(generated) == sample_count, "Indici privati mancanti.")
+    require(not prepared and len(generated) == sample_count, "Indici privati mancanti.")
 
 
 def observe(run, candidate, samples, *, panel_control=False):
@@ -212,7 +229,11 @@ def observe(run, candidate, samples, *, panel_control=False):
             "Budget o modalità del motore inattesi.")
     if candidate:
         private_indexes(run / "output/workflow", len(samples))
-    metrics = read_run_metrics(run)
+    return trial_metrics(record, read_run_metrics(run))
+
+
+def trial_metrics(record, metrics):
+    fixed = record["resource_budget"]
     bench.require_no_oom(metrics)
     queue = metrics["admission"]
     alone = (type(queue["participants_at_admission"]) is int and queue["participants_at_admission"] == 1

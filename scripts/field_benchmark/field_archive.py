@@ -6,6 +6,8 @@ import re
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from measurements import DNP_COUNTERS, SNP_PHASES
+
 
 _SCENARIOS = {"primary-both", "secondary-both", "joint", "primary-dnp", "secondary-dnp",
               "primary-snp", "secondary-snp", "primary-limited", "primary-wider"}
@@ -24,6 +26,10 @@ _SETTINGS = {
     "baq": bool, "redo_baq": bool, "count_overlaps": bool, "include_orphans": bool,
 }
 _STEP = {
+    **dict.fromkeys(DNP_COUNTERS, float),
+    **_numbers("assembly_seconds assembly_bytes"),
+    "compatibility_reasons": [{"legacy-unmatched-coordinate-groups", "legacy-repeated-qname-within-position"}],
+    "snp_profile": {phase: _numbers("seconds calls rss_mib") for phase in SNP_PHASES},
     **_numbers("ordinal wall_seconds index_seconds index_block_scans alignment_index_seconds pileup_seconds r_seconds "
                "planned_samtools assigned_samtools observed_samtools budget_workers "
                "worker_address_limit_bytes planned_r observed_r staged_bytes "
@@ -71,9 +77,16 @@ _USAGE = {
     "telemetry_status": {"complete", "partial", "unavailable"},
 }
 _TRIAL = {
+    **_numbers("overlap_seconds worker_overlap_seconds admission_seconds cgroup_peak_mib admission_index_seconds"),
+    "decision": {"ordinary", "admitted", "fallback"}, "worker_records_complete": bool,
+    "reason": {"admitted", "runtime-capacity-or-dnp-estimate-unavailable", "runtime-worker-ceiling",
+               "caller-minimum-exceeds-share", "admission-input-unavailable",
+               "snp-estimate-exceeds-share", "snp-estimate-unavailable"},
+    "allocations": {kind: _numbers("cpu_limit worker_ceiling memory_budget_mib memory_capacity_mib")
+                    for kind in ("dnp-call", "snp-call")},
     **_numbers("pair wall_seconds caller_active_seconds outside_callers_seconds host_reference_check_seconds"), "performance_diagnostics": bool,
     "caller": {"dnp", "both"},
-    "stage": {"first-access", "warmup", "paired", "panel-control"}, "arm": {"candidate", "stable"}, "status": _STATUS,
+    "stage": {"first-access", "warmup", "paired", "panel-control"}, "arm": {"candidate", "stable", "ordinary", "overlap"}, "status": _STATUS,
     "budget": _numbers("worker_ceiling cpu_limit memory_capacity_mib memory_budget_mib memory_reserve_fraction"),
     "vm": _numbers("cpus memory_mib"),
     "admission": {**_numbers("participants_at_admission assigned_cpus assigned_memory_mib"), "waited": bool},
@@ -82,13 +95,13 @@ _TRIAL = {
 _REPORT = {
     "warmup_scope": {"joint-dnp-only"},
     **_numbers("schema_version rounds requested_cpus requested_memory_mib preparation_seconds"),
-    "profile": {"windows-version-pairs"}, "status": _STATUS, "inputs_unchanged": bool,
+    "profile": {"windows-version-pairs", "windows-caller-pairs"}, "status": _STATUS, "inputs_unchanged": bool,
     "builds": {"stable": _BUILD, "candidate": _BUILD},
     "timing_scope": {"Installed CLI through exit. First access and warmup excluded. OS cache uncontrolled."},
     "trials": [_TRIAL],
     "comparison": {
         **_numbers("median_delta_seconds median_delta_percent candidate_faster"),
-        "pairs": [_numbers("pair stable_seconds candidate_seconds delta_seconds delta_percent")],
+        "pairs": [_numbers("pair stable_seconds candidate_seconds ordinary_seconds overlap_seconds delta_seconds delta_percent")],
     },
 }
 
@@ -130,6 +143,14 @@ def _readme(summary, reports):
     status = _project(summary.get("status"), _STATUS)
     lines = ["NewPat | Confronto delle versioni installate", "",
              "Stato della suite  " + (status or "non disponibile")]
+    if summary.get("protocol") == "perf23-120":
+        lines += ["PERF-23 · 120 minuti inclusa la chiusura. IN_CORSO indica uno ZIP provvisorio.",
+                  "DNP e SNP separati confrontano le versioni. Il combinato confronta solo la stessa 1.0.",
+                  "Per il combinato la differenza è simultanea meno ordinaria. Un ripiego non dimostra simultaneità.",
+                  "I tempi interni SNP e la memoria del processo R sono diagnostici, esclusi dalle coppie.",
+                  "Le letture logiche e i contatori di processo non misurano il traffico fisico del disco.",
+                  "Controllare le righe DNP con nomi ripetuti. Il comportamento scientifico è in verifica.",
+                  "Non usare per conclusioni uno scenario incompleto o privo della verifica finale."]
     if summary.get("protocol") in ("single-60", "perf22-60"):
         perf22 = summary["protocol"] == "perf22-60"
         lines += ["Un BAM intero, quattro coppie DNP e due SNP a ordine invertito." if perf22 else
@@ -189,8 +210,8 @@ def _readme(summary, reports):
     lines += ["", "summary.json contiene il riepilogo della sessione.",
              "La cartella reports contiene le misure disponibili per scenario, anche parziali.",
              "Solo gli scenari PASS consentono il confronto delle durate.",
-             "La differenza mediana è calcolata per coppie, candidata meno 0.9.100.",
-             "Un valore negativo indica una candidata più veloce.",
+             "Tra versioni la differenza mediana è calcolata per coppie, candidata meno 0.9.100.",
+             "Un valore negativo indica un tempo inferiore per la seconda configurazione.",
              "Primo accesso e riscaldamento sono esclusi. La cache del sistema non è controllata.",
              "La diagnostica estesa è separata dai tempi delle coppie. I dati mancanti restano ignoti.",
              "selection_sigxfsz conta le selezioni fermate dal limite del file in Linux (codice -25).",
@@ -200,9 +221,20 @@ def _readme(summary, reports):
         delta = (report.get("comparison") or {}).get("median_delta_seconds")
         if delta is not None:
             line += f"  {delta:+.2f} s".replace(".", ",")
+        if summary.get("protocol") == "perf23-120":
+            reason = summary["scenarios"][name].get("reason")
+            if reason:
+                line += "    " + reason
         lines.append(line)
-        if summary.get("protocol") in ("joint-60", "single-60", "perf22-60") and report.get("status") == "PASS":
+        if summary.get("protocol") in ("joint-60", "single-60", "perf22-60", "perf23-120") and report.get("status") == "PASS":
             for pair in (report.get("comparison") or {}).get("pairs", []):
+                if report.get("profile") == "windows-caller-pairs":
+                    keys = ("pair", "ordinary_seconds", "overlap_seconds", "delta_seconds", "delta_percent")
+                    if isinstance(pair, dict) and all(pair.get(k) is not None for k in keys):
+                        lines.append(("  Coppia {pair}    ordinaria {ordinary_seconds:.2f} s    simultanea "
+                                      "{overlap_seconds:.2f} s    differenza {delta_seconds:+.2f} s "
+                                      "({delta_percent:+.2f}%)").format(**pair))
+                    continue
                 keys = ("pair", "stable_seconds", "candidate_seconds", "delta_seconds", "delta_percent")
                 if isinstance(pair, dict) and all(pair.get(k) is not None for k in keys):
                     lines.append(("  Coppia {pair}    0.9.100 {stable_seconds:.2f} s    1.0 {candidate_seconds:.2f} s"

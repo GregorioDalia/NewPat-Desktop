@@ -350,6 +350,26 @@ def _index_actions(acquisition, dnp):
     return counts
 
 
+SNP_PHASES = ("read", "parse", "group", "counts", "likelihood", "format", "write", "plots")
+DNP_COUNTERS = ("index_rows", "index_bytes", "sample_block_count", "repeated_qname_rows",
+                "unmatched_coordinate_rows", "block_read_count", "block_logical_bytes_read",
+                "block_read_seconds", "block_compute_seconds")
+
+
+def _phase_details(work, blocks, dnp):
+    if dnp:
+        if blocks.get("status") != "succeeded":
+            return {}
+        return {**{k: _num(blocks.get(k)) for k in DNP_COUNTERS},
+                "compatibility_reasons": blocks.get("compatibility_reasons")}
+    doc = _json(work / "snp-profile.json")
+    rows = doc.get("phases")
+    if doc.get("schema_version") != 1 or not isinstance(rows, dict):
+        return {}
+    return {"snp_profile": {k: {m: _num(rows[k].get(m)) for m in ("seconds", "calls", "rss_mib")}
+                            for k in SNP_PHASES if isinstance(rows.get(k), dict)}}
+
+
 def _step_metrics(root, state, phases):
     rows = []
     intervals = {"dnp-call": [], "snp-call": []}
@@ -401,7 +421,9 @@ def _step_metrics(root, state, phases):
             outside = round(duration - pileup, 6)
         ref = _json(work / "input-validation.json").get("reference_check")
         ref = ref if isinstance(ref, dict) else {}
-        rows.append(dict(**_acquisition_costs(acq), kind=kind, ordinal=1 + sum(r["kind"] == kind for r in rows),
+        rows.append(dict(**_acquisition_costs(acq), **_phase_details(work, blocks, dnp),
+                         assembly_seconds=_num(acq.get("assembly_seconds")), assembly_bytes=_num(acq.get("assembly_bytes")),
+                         kind=kind, ordinal=1 + sum(r["kind"] == kind for r in rows),
                          reference_check_seconds=_num(ref.get("elapsed_seconds")),
                          reference_cpu_seconds=_num(ref.get("cpu_seconds")),
                          reference_readers=_num(ref.get("readers")),

@@ -62,9 +62,13 @@ def artifact_digest(item):
     return checksum
 
 
+class MemoryLimitExceeded(ValueError):
+    """The runtime confirmed an out-of-memory termination."""
+
+
 def require_no_oom(metrics):
-    require(not metrics.get("oom_kill_confirmed") and not metrics.get("oom_kill_delta")
-            and not metrics.get("engine_oom_kill_delta"), "Il motore ha rilevato una terminazione per memoria.")
+    if metrics.get("oom_kill_confirmed") or metrics.get("oom_kill_delta") or metrics.get("engine_oom_kill_delta"):
+        raise MemoryLimitExceeded("Il motore ha rilevato una terminazione per memoria.")
 
 
 @dataclass
@@ -161,11 +165,23 @@ def input_files(samples, reference, dnp, snp):
     return result
 
 
-def snapshot(paths):
+def snapshot(paths, *, deadline=None):
     out = {}
     for label, path in paths.items():
         require(path.is_file() and path.stat().st_size > 0, "File mancante o vuoto: " + str(path))
-        out[label] = {"bytes": path.stat().st_size, "sha256": digest(path)}
+        if deadline is None:
+            checksum = digest(path)
+        else:
+            hasher = hashlib.sha256()
+            with path.open("rb") as stream:
+                while True:
+                    bounded_wait(deadline, 0)
+                    block = stream.read(4 * 1024 * 1024)
+                    if not block:
+                        break
+                    hasher.update(block)
+            checksum = hasher.hexdigest()
+        out[label] = {"bytes": path.stat().st_size, "sha256": checksum}
     return out
 
 

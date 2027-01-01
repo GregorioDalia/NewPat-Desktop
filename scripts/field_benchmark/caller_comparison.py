@@ -147,7 +147,7 @@ def signatures(run, install, helpers, samples, reference, dnp, snp, *, diagnosti
     return {"tables": tables, "settings": settings}
 
 
-def observe(run, experimental):
+def observe(run, experimental, *, metrics=None):
     record = bench.read(run / "run.json")
     env = bench.read(run / "work/engine-compose.json")["services"]["scientific"]["environment"]
     bench.require(record["runtime"]["engine"].get("experimental_caller_overlap") == "fixed-grant-caller-overlap-v1",
@@ -160,7 +160,8 @@ def observe(run, experimental):
     bench.require(json.loads(env["NEWPAT_FIXED_RESOURCE_BUDGET"]) == fixed,
                   "Il budget registrato non corrisponde a quello del motore.")
     root = run / "output/workflow"
-    metrics = read_run_metrics(run)
+    if metrics is None:
+        metrics = read_run_metrics(run)
     bench.require_no_oom(metrics)
     overlap = metrics["dnp_snp_step_overlap_seconds"]
     evidence = caller_schedule_evidence(root, bench.read(root / "workflow-state.json"), fixed, overlap,
