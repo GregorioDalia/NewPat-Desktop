@@ -131,3 +131,100 @@ this case from existing missing genotypes. A repeated name with at least one
 required position absent is a candidate for local exclusion under the
 complete-window rule. The experiment covers simple aligned bases, without
 insertions or deletions. It cannot validate general removal by read name.
+
+#### Limits of local exclusion (CON-16 A)
+
+The decision unit is **one sample, one marker window, one observed name**.
+A complete window includes the two flanks and the one SNP or two DNP bases.
+For a well-formed pileup with usable names, consider the set of positions
+at which each repeated name occurs after acquisition filters.
+
+* If the set lacks even one required coordinate, no assignment of those
+  observations to individual records can span the window. All observations
+  for that name can be ignored **in that window only** under the current
+  complete-window rule. Count distinct coordinates, including actual deletion
+  observations. An excess of observations elsewhere cannot fill a gap.
+* If the name occurs at every required coordinate, the pileup alone can hide a
+  complete record. Do not select a copy by order or quality or discard the group
+  on the assumption that it cannot contribute. An unresolved collision makes
+  the marker unavailable for that sample, even if other reads look usable.
+* Evaluate different names separately. A gap for one name cannot resolve
+  another name. Normal use of the same name at successive coordinates does
+  not by itself establish a collision. A pileup cannot certify the original
+  record identities when they were lost upstream.
+
+This is the decision boundary for CON-16 B. CON-16 A changes tests and
+documentation only. It does not enable selective filtering in NewPat.
+
+##### Evidence from synthetic controls
+
+[Window experiment](../tests/test_native_r_qname_windows.py) uses one
+complete REF and two unpaired ALT records. Each position of each ALT is
+at Q12 or Q13 with a Q13 cut, giving four ordered choices per position.
+BAQ is disabled to keep the scores exact. A separate control uses Q14.
+The earlier experiment retains BAQ. Both use mask 3844 and overlap
+removal. The native callers receive the distinct-name BAM. Renaming only
+the identifiers in their pileup must reproduce every row from a second
+BAM with collapsed names.
+
+| Ordered support patterns | SNP | DNP |
+|---|---:|---:|
+| All patterns | 64 | 256 |
+| Same name repeated at a position | 37 | 175 |
+| Of those, at least one required coordinate missing | 18 | 110 |
+| Of those, all coordinates present | 19 | 65 |
+
+In all 128 collisions with a gap, every output field except site identifiers
+matched the control without the two records. Among fully covered collisions,
+3 SNP and 10 DNP **distinct pileup patterns** each admitted both zero and one
+complete ALT, giving different genotypes. The 13 classes describe
+indistinguishable inputs. For example, SNP supports `111` and `010` give
+the same multiplicities (1, 2, 1) as `110` and `011`. Only the first pair has
+a full ALT. The matrix exhausts this two-record model only. It provides no
+estimate of how often real samples contain such records.
+
+Additional controls cover two simultaneous names, three copies at one position
+and two adjacent targets sharing a repeated coordinate. Removing the name
+globally would lose one ALT at the second target. The 28 one-base insertion
+and deletion cases cover every anchor, with and without a gap. All 14 with a
+gap reproduced the indel control exactly. For a complete record, an event
+on a flank can affect the denominator of the indel fraction even when allele
+counts and GT agree. A deletion anchored on the left flank can reach a central
+base. Treat a deletion placeholder in the bases column at positive depth as an
+observation when deciding whether the window has a gap.
+
+##### Two separate hazards to handle in CON-16 B
+
+Local Linux checks on the caller code at `aac359a` with samtools 1.25 and
+R 4.5.0 reproduced the following issues with BAQ enabled under both 1796
+and 3844. A separate acquisition control showed one observation for the
+overlapping pair with either mask. Changing the mask removed the supplementary
+alignment from the primary/supplementary pair. Both primaries with a shared
+name survived in the deliberately duplicated case. Neither mask resolves the
+two issues below.
+
+1. **Unavailable name at positive depth.** A literal `*` in column seven
+   supplies no identity. With one REF, let one anonymous record supply only
+   the left flank and another supply the remainder. The pileup contains just
+   one `*` name per row. Both BAM workflows joined the partial records into
+   a spurious ALT (GT `0/1` instead of `0/0` with distinct names). The
+   anonymous pileup is also consistent with one complete ALT. A test for
+   duplicate names within a row alone misses this case. Imported SNP pileups
+   already reject missing identifiers. Never use an unavailable name as a
+   grouping key or as evidence for safe omission.
+2. **Depth zero.** Rows with depth zero and three `*` placeholders contain
+   no observations. When all four DNP positions were filtered to zero, DNP
+   reported one discarded indel and a fraction of 1. The uncovered control
+   reported both as `NA`. Allele counts and GT agreed. SNP matched the
+   uncovered control on every non-coordinate field. Exclude depth-zero placeholders
+   before grouping. Retain the distinct meaning of a deletion at positive depth.
+
+The [SNP import checks](../tests/test_snp_engine.py) distinguish a final-flank
+collision from missing names, inconsistent cardinalities, duplicated rows and
+truncation under LF, CRLF and no final newline. The current import rejects
+a collision. Any future local treatment must preserve structural errors.
+Reimporting the intact distinct-name SNP rows without a final newline and
+with a higher acquisition threshold reproduced the full table. The
+[DNP reader checks](../tests/test_native_r_dnp_reader.py) verify that a last
+row with repeated names survives the block reader fallback, and reject a
+missing final field. These checks do not validate arbitrary pileup grammars.

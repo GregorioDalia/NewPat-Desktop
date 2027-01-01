@@ -76,15 +76,23 @@ close(con)
 stopifnot(identical(selected$V7, c("ABC,ABC,ABC", strrep("x", 240L), "01,1,001")))
 
 # Unsupported input after complete windows must restart at byte zero.
-for (tail in c(sub("\n$", "", text), gsub("\n", "\r\n", text), "1\t1\tG\t1\t.\tI\ta,,a\n")) {
+# The final observation is part of the window even without a terminating LF.
+for (tail in c(sub("\n$", "", text), gsub("\n", "\r\n", text))) {
   write(paste0(large, tail))
-  compare("lines")
+  index <- compare("lines")
+  stopifnot(index$repeated_qname_rows == 2L, index$bytes == file.size(path))
+  con <- file(path, "rb")
+  last <- newpat_dnp_read(index, index$rows, con)
+  close(con)
+  stopifnot(identical(last$V7, "ABC,ABC,ABC"), last$V4 == 3L)
 }
+write(paste0(large, "1\t1\tG\t1\t.\tI\ta,,a\n"))
+invisible(compare("lines"))
 write(strrep(sub("\n$", "\t1\t.\tI\tA\n", prefix), 4100L))
 invisible(compare("lines", 2L))
 write(paste0("X\t11\tA\t1\t.\tI\t", strrep("q", 4L * 1024L^2L), "\n"))
 invisible(compare("lines"))
-for (bad in c("1\t0\tA\t1\t.\tI\ta\n", "1\t2147483648\tA\t1\t.\tI\ta\n",
+for (bad in c("1\t1\tA\t1\t.\tI\t", "1\t0\tA\t1\t.\tI\ta\n", "1\t2147483648\tA\t1\t.\tI\ta\n",
               "1\t1.5\tA\t1\t.\tI\ta\n", "1\t1\tA\t1\t.\tI\n", "1\t1\tA\t1\t.\tI\ta\textra\n")) {
   write(paste0(strrep(prefix, 4100L), bad))
   message_of <- function(f) tryCatch({f(path, 1L); NULL}, error=conditionMessage)

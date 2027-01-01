@@ -101,6 +101,31 @@ class SnpEngineTests(unittest.TestCase):
             prepare_snp(self.request)
         self.assert_no_preparation()
 
+    def test_import_distinguishes_last_flank_collision_from_invalid_evidence(self):
+        # Current policy rejects a duplicate, even if it is only on a flank.
+        # Changing that policy must never silence the separate structural errors.
+        prefix = ["chr1\t99\tA\t1\t.\tI\tread", "chr1\t100\tA\t1\t.\tI\tread"]
+        tails = (
+            ("101\tA\t4\t.GGC\tIIII\ta,b,a,b", "QNAME ripetuto"),
+            ("101\tA\t2\t.G\tII\tread,*", "QNAME mancante"),
+            ("101\tA\t1\t.\tI\t", "QNAME mancante"),
+            ("101\tA\t2\t..\tII\tread", "attesi 2 QNAME"),
+            ("101\tA\t2\t..\tI\tread,other", "attese 2 qualità"),
+            ("101\tA\t1\t.\tI", "6 colonne"),
+            ("100\tA\t1\t.\tI\tother", "posizione pileup duplicata"),
+            ("101\tA\t0\t*\t*\tread", "QNAME presenti con profondità zero"),
+        )
+        for ending in ("\n", "\r\n", ""):
+            separator = ending or "\n"
+            for tail, reason in tails:
+                with self.subTest(ending=ending, reason=reason):
+                    payload = (separator.join([*prefix, "chr1\t" + tail]) + ending).encode()
+                    self.pileup.write_bytes(payload)
+                    with self.assertRaisesRegex(ValidationError, f"riga 3, .*{reason}"):
+                        prepare_snp(self.request)
+                    self.assert_no_preparation()
+                    self.assertEqual(self.pileup.read_bytes(), payload)
+
     def test_bam_preserves_three_base_windows_exact_flags_and_optional_index(self):
         original = {path: path.read_bytes() for path in self.inputs.iterdir()}
         prepared = prepare_snp(self.bam_request())
