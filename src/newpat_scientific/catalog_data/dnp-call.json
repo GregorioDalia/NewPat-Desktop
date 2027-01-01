@@ -3,8 +3,8 @@
   "workflow": "dnp-call",
   "source": {
     "path": "scientific/vendor/DNPcall/DNPcall.R",
-    "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f",
-    "line_count": 869
+    "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976",
+    "line_count": 876
   },
   "public_parameters": [
     {
@@ -190,8 +190,8 @@
         "en": "One pool schedules blocks across all samples and preserves sample and block order. The process limit follows CPU, memory and task count. One task can read a block for up to four consecutive samples if the memory model admits the group. Samples in a group are calculated in sequence. In serial mode the coordinator performs every task."
       },
       "source_lines": [
-        789,
-        812
+        796,
+        819
       ]
     },
     {
@@ -289,8 +289,8 @@
         "en": "Every sample has its own seven-column table. Three coordinate and reference fields precede depth, bases, qualities and QNAME. Sample order comes from the BAM/CRAM input list."
       },
       "source_lines": [
-        248,
-        332
+        255,
+        339
       ]
     },
     {
@@ -308,8 +308,8 @@
         "en": "Reference-match markers are replaced by the base in pileup column three before haplotypes are reconstructed. Subsequent REF/ALT classification uses panel alleles."
       },
       "source_lines": [
-        335,
-        340
+        342,
+        347
       ]
     },
     {
@@ -327,8 +327,8 @@
         "en": "The * character and listed patterns are replaced with @. This is the script’s implemented textual rule, not a general reconstruction of every possible indel event."
       },
       "source_lines": [
-        343,
-        350
+        350,
+        357
       ]
     },
     {
@@ -342,8 +342,8 @@
         "en": "Observations are tokenized directly when bases, QNAMEs and qualities align without whitespace or missing values. The compatibility path preserves the original splitting and recycling for other inputs. Both paths exclude observations with an empty QNAME."
       },
       "source_lines": [
-        354,
-        389
+        361,
+        396
       ]
     },
     {
@@ -357,8 +357,8 @@
         "en": "Each observation receives the DNP identifier associated with its coordinate; bases, coordinates and qualities are aggregated together by QNAME and DNP identifier, preserving observation order. The suffix distinguishes nearby loci covered by the same read. Aggregated rows are sorted using the current locale."
       },
       "source_lines": [
-        396,
-        435
+        403,
+        442
       ]
     },
     {
@@ -372,8 +372,8 @@
         "en": "Qualities use Phred+33: the character ASCII value minus 33. A lookup table converts valid SAM characters; nonstandard values retain the original conversion. The encoding is not selectable."
       },
       "source_lines": [
-        407,
-        418
+        414,
+        425
       ]
     },
     {
@@ -387,8 +387,8 @@
         "en": "Lowercase bases are converted to uppercase before haplotype comparison; output counts are not separated by orientation."
       },
       "source_lines": [
-        437,
-        443
+        444,
+        450
       ]
     },
     {
@@ -408,8 +408,8 @@
         "en": "The indel summary considers observations whose serialized base string exceeds six characters. It counts those with @ in the two central bases and divides by the number of observations considered. The subsequent filter also checks the flanking bases."
       },
       "source_lines": [
-        447,
-        494
+        454,
+        501
       ]
     },
     {
@@ -423,8 +423,8 @@
         "en": "The filter excludes an observation with @ anywhere in its grouped bases, including the flanks. An @ in a contig or read name is preserved. The reads_discarded_for_indels count covers the central bases only."
       },
       "source_lines": [
-        498,
-        500
+        505,
+        507
       ]
     },
     {
@@ -450,8 +450,8 @@
         "en": "After indel filtering, base strings longer than six characters are retained. Characters 3–5 are extracted from bases and elements 2–3 from qualities and coordinates; each distinct string is processed once and mapped back to reads in their original order. The expected format contains four positions, but the length check does not require exactly four observations."
       },
       "source_lines": [
-        503,
-        530
+        510,
+        537
       ]
     },
     {
@@ -466,8 +466,8 @@
         "en": "Dinucleotide quality is the arithmetic mean of the two selected Phred qualities. Each distinct pair is calculated once with mean(), preserving missing-value behavior and read order. No additional configurable quality parameter is applied."
       },
       "source_lines": [
-        533,
-        549
+        540,
+        556
       ]
     },
     {
@@ -486,8 +486,8 @@
         "en": "Remaining observations are counted by DNP and dinucleotide; combined_bases and combined_counts list combinations using -, while total_count sums their counts."
       },
       "source_lines": [
-        552,
-        570
+        559,
+        577
       ]
     },
     {
@@ -501,8 +501,8 @@
         "en": "N_Other counts dinucleotides differing from both panel REF and ALT. These observations are excluded from genotype-likelihood calculation."
       },
       "source_lines": [
-        572,
-        597
+        579,
+        604
       ]
     },
     {
@@ -514,8 +514,8 @@
         "en": "The model is diploid: the likelihood function is explicitly called with ploidy=2. This value is not a public script parameter."
       },
       "source_lines": [
-        622,
-        646
+        629,
+        653
       ]
     },
     {
@@ -538,8 +538,8 @@
         "en": "GL0, GL1 and GL2 sum natural logarithms of per-read probabilities, using the REF/ALT model and the error derived from mean quality. They are neither log10 values nor Phred scores. The code applies no explicit probability floor before the logarithm."
       },
       "source_lines": [
-        600,
-        620
+        607,
+        627
       ]
     },
     {
@@ -558,8 +558,8 @@
         "en": "The genotype has the highest likelihood in the order 0/0, 0/1, 1/1; which.max chooses the first maximum on a tie. No minimum separation between the best and second-best likelihood is required."
       },
       "source_lines": [
-        646,
-        659
+        653,
+        666
       ]
     },
     {
@@ -574,8 +574,8 @@
         "en": "Counts, panel and likelihoods are combined with full outer joins, then missing values are globally replaced with zero. This replacement precedes the rule that marks a genotype as unassigned."
       },
       "source_lines": [
-        702,
-        724
+        709,
+        731
       ]
     },
     {
@@ -593,8 +593,8 @@
         "en": "GT becomes NA when N_Other/total_count reaches other_fraction_max (default 0.1). The inclusive rule is unchanged; the threshold is configurable and recorded. Counts and likelihoods remain available."
       },
       "source_lines": [
-        726,
-        728
+        733,
+        735
       ]
     },
     {
@@ -624,8 +624,8 @@
         "en": "The individual table exposes these columns in order. Coordinates are numeric and internal | separators are removed from alleles; the indel summary is joined by chr, pos1 and pos2."
       },
       "source_lines": [
-        268,
-        299
+        275,
+        306
       ]
     },
     {
@@ -659,8 +659,8 @@
         "en": "Each sample produces a TSV table and a plot directory. In NEWPAT, the sample name is the internal alias; run metadata retain its association with the original BAM or CRAM."
       },
       "source_lines": [
-        754,
-        764
+        761,
+        771
       ]
     },
     {
@@ -677,8 +677,8 @@
         "en": "The four per-sample PDFs use the shared helper with 11×5-inch pages. Unassigned genotypes have an explicit category; read counts distinguish zero, positive and missing values."
       },
       "source_lines": [
-        767,
-        767
+        774,
+        774
       ]
     },
     {
@@ -696,8 +696,8 @@
         "en": "The shared helper puts zero in a separate class and positive counts in inclusive intervals matching their labels: 1–5, 6–10, etc. At high depth it explicitly widens intervals to at most 80 positive classes; the caption states their width. Missing values have a separate class."
       },
       "source_lines": [
-        767,
-        767
+        774,
+        774
       ]
     },
     {
@@ -720,8 +720,8 @@
         "en": "The summary joins sample genotypes on coordinates and alleles. Its native filename incorporates --out; under NEWPAT’s --out=output convention, the file is output/summary/output_AllGenotypes.txt."
       },
       "source_lines": [
-        815,
-        832
+        822,
+        839
       ]
     },
     {
@@ -758,8 +758,8 @@
         "en": "The summary counts NA genotypes per locus and uses 12×6-inch pages with at most 35 loci, retaining every locus. The vertical scale counts samples and the title identifies the page."
       },
       "source_lines": [
-        847,
-        847
+        854,
+        854
       ]
     },
     {
@@ -779,8 +779,8 @@
         "en": "UpSet requires at least two samples and represents loci with an assigned genotype, not merely reads present. Page dimensions are bounded; the helper does not modify scientific tables."
       },
       "source_lines": [
-        847,
-        847
+        854,
+        854
       ]
     },
     {
@@ -796,8 +796,8 @@
         "en": "At the end of computation, R removes the scratch pileup and the BED in its working directory. An internal verification option can retain a separate pileup copy. The invocation temporary directory and container volume are managed by the engine and client."
       },
       "source_lines": [
-        865,
-        869
+        872,
+        876
       ]
     }
   ],
@@ -1004,7 +1004,7 @@
               194,
               201
             ],
-            "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f"
+            "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976"
           }
         ]
       }
@@ -1130,7 +1130,7 @@
               166,
               193
             ],
-            "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f"
+            "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976"
           },
           {
             "path": "src/newpat_scientific/settings.py",
@@ -1196,9 +1196,9 @@
         "path": "src/newpat_scientific/outputs.py",
         "source_lines": [
           1,
-          905
+          929
         ],
-        "sha256": "8a40708424ed75b0f5d5d18e14faaf2fb40d7f8b415fef8e2fb189f4e0318f3d"
+        "sha256": "c880b00c8f854ad4d5dc9f7df1d5cdaab7d87cce13db0f61b6287ba01019ec88"
       }
     },
     {
@@ -1317,7 +1317,7 @@
               166,
               193
             ],
-            "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f"
+            "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
@@ -1445,10 +1445,10 @@
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
             "source_lines": [
-              736,
-              756
+              743,
+              763
             ],
-            "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f"
+            "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976"
           },
           {
             "path": "src/newpat_scientific/parallel.R",
@@ -1461,10 +1461,10 @@
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
             "source_lines": [
-              789,
-              812
+              796,
+              819
             ],
-            "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f"
+            "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1572,10 +1572,10 @@
       "evidence": {
         "path": "scientific/vendor/DNPcall/DNPcall.R",
         "source_lines": [
-          849,
-          863
+          856,
+          870
         ],
-        "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f",
+        "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1621,9 +1621,9 @@
             "path": "scientific/vendor/DNPcall/DNPcall.R",
             "source_lines": [
               166,
-              246
+              253
             ],
-            "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f"
+            "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1673,23 +1673,23 @@
               158,
               164
             ],
-            "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f"
+            "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
             "source_lines": [
-              736,
-              756
+              743,
+              763
             ],
-            "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f"
+            "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
             "source_lines": [
-              791,
-              795
+              798,
+              802
             ],
-            "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f"
+            "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976"
           }
         ]
       }
@@ -1754,7 +1754,7 @@
               84,
               84
             ],
-            "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f"
+            "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976"
           },
           {
             "path": "src/newpat/experiments/options.py",
@@ -1778,7 +1778,7 @@
               166,
               193
             ],
-            "sha256": "feb4bcedfb180e0eb25e279e37d72c649f1e6bc237b0064f5715ba492769ab1f"
+            "sha256": "1d98240d36aab790ba4327d424069734768ee51c01542682587db7cb00b38976"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -2330,231 +2330,231 @@
     },
     {
       "start": 218,
-      "end": 251,
+      "end": 258,
       "summary": {
         "it": "Indicizzazione dei pileup, verifica degli alleli di riferimento e piani dei blocchi per ciascun campione.",
         "en": "Indexing each pileup, checking reference alleles and planning blocks separately for each sample."
       }
     },
     {
-      "start": 252,
-      "end": 267,
+      "start": 259,
+      "end": 274,
       "summary": {
         "it": "Preparazione delle funzioni di calcolo e finalizzazione per campione, campionamento della memoria e avvio degli eventi.",
         "en": "Preparing per-sample computation and finalization functions, sampling memory and starting progress events."
       }
     },
     {
-      "start": 268,
-      "end": 314,
+      "start": 275,
+      "end": 321,
       "summary": {
         "it": "Formattazione finale condivisa: coordinate e alleli, join degli indel, schema, chiave originale di ordinamento e memoria.",
         "en": "Shared final formatter: coordinates and alleles, indel join, schema, original sort key and memory."
       }
     },
     {
-      "start": 315,
-      "end": 332,
+      "start": 322,
+      "end": 339,
       "summary": {
         "it": "Conservazione dei loci senza righe pileup mediante conteggi nulli e genotipi non assegnati.",
         "en": "Retaining loci without pileup rows through zero counts and unassigned genotypes."
       }
     },
     {
-      "start": 333,
-      "end": 334,
+      "start": 340,
+      "end": 341,
       "summary": {
         "it": "Campionamento della memoria prima dell’elaborazione del blocco.",
         "en": "Sampling memory before processing the block."
       }
     },
     {
-      "start": 335,
-      "end": 353,
+      "start": 342,
+      "end": 360,
       "summary": {
         "it": "Espansione dei marcatori di riferimento, colonne necessarie e normalizzazione dei marcatori indel.",
         "en": "Reference-marker expansion, required columns and indel-marker normalization."
       }
     },
     {
-      "start": 354,
-      "end": 395,
+      "start": 361,
+      "end": 402,
       "summary": {
         "it": "Tokenizzazione diretta delle osservazioni allineate, percorso compatibile per gli altri input ed esclusione dei QNAME vuoti.",
         "en": "Direct tokenization of aligned observations, compatibility path for other inputs and exclusion of empty QNAMEs."
       }
     },
     {
-      "start": 396,
-      "end": 436,
+      "start": 403,
+      "end": 443,
       "summary": {
         "it": "Associazione QNAME-DNP, conversione Phred tramite tabella o percorso compatibile, raggruppamento unico e ordinamento.",
         "en": "QNAME-DNP association, Phred conversion through a lookup or compatibility path, single aggregation and sorting."
       }
     },
     {
-      "start": 437,
-      "end": 446,
+      "start": 444,
+      "end": 453,
       "summary": {
         "it": "Normalizzazione dell’orientamento delle basi.",
         "en": "Normalizing base orientation."
       }
     },
     {
-      "start": 447,
-      "end": 497,
+      "start": 454,
+      "end": 504,
       "summary": {
         "it": "Calcolo dei conteggi e del rapporto indel sulle posizioni centrali.",
         "en": "Calculating indel counts and fraction at central positions."
       }
     },
     {
-      "start": 498,
-      "end": 551,
+      "start": 505,
+      "end": 558,
       "summary": {
         "it": "Filtro indel, estrazione delle coppie centrali e qualità media con riutilizzo delle stringhe e coppie distinte.",
         "en": "Indel filtering, central-pair extraction and mean quality with reuse of distinct strings and quality pairs."
       }
     },
     {
-      "start": 552,
-      "end": 571,
+      "start": 559,
+      "end": 578,
       "summary": {
         "it": "Conteggi delle combinazioni osservate e del totale per DNP.",
         "en": "Counting observed combinations and totals per DNP."
       }
     },
     {
-      "start": 572,
-      "end": 598,
+      "start": 579,
+      "end": 605,
       "summary": {
         "it": "Join con il pannello, conteggio OTHER e selezione delle osservazioni REF/ALT.",
         "en": "Joining the panel, counting OTHER and selecting REF/ALT observations."
       }
     },
     {
-      "start": 599,
-      "end": 621,
+      "start": 606,
+      "end": 628,
       "summary": {
         "it": "Definizione del modello di likelihood diploide.",
         "en": "Defining the diploid likelihood model."
       }
     },
     {
-      "start": 622,
-      "end": 669,
+      "start": 629,
+      "end": 676,
       "summary": {
         "it": "Indicizzazione delle righe per sito, calcolo delle likelihood e scelta del genotipo, conservando l’ordine delle osservazioni.",
         "en": "Indexing rows per locus, calculating likelihoods and selecting genotypes while preserving observation order."
       }
     },
     {
-      "start": 670,
-      "end": 701,
+      "start": 677,
+      "end": 708,
       "summary": {
         "it": "Conteggi dei dinucleotidi REF e ALT.",
         "en": "Counting REF and ALT dinucleotides."
       }
     },
     {
-      "start": 702,
-      "end": 725,
+      "start": 709,
+      "end": 732,
       "summary": {
         "it": "Unione delle tabelle, completamento dei valori mancanti e schema intermedio.",
         "en": "Joining tables, filling missing values and defining the intermediate schema."
       }
     },
     {
-      "start": 726,
-      "end": 729,
+      "start": 733,
+      "end": 736,
       "summary": {
         "it": "Invalidazione del genotipo alla soglia OTHER del 10%.",
         "en": "Marking the genotype unassigned at the 10% OTHER threshold."
       }
     },
     {
-      "start": 730,
-      "end": 735,
+      "start": 737,
+      "end": 742,
       "summary": {
         "it": "Applicazione del formato finale e registrazione della presenza di likelihood nel blocco.",
         "en": "Applying the final format and recording whether the block has likelihoods."
       }
     },
     {
-      "start": 736,
-      "end": 756,
+      "start": 743,
+      "end": 763,
       "summary": {
         "it": "Metriche per campione, controllo delle likelihood sull’intero campione e ricomposizione ordinata dei blocchi.",
         "en": "Per-sample metrics, whole-sample likelihood check and ordered block recombination."
       }
     },
     {
-      "start": 757,
-      "end": 766,
+      "start": 764,
+      "end": 773,
       "summary": {
         "it": "Arrotondamento e scrittura dell’output individuale e preparazione della cartella grafici.",
         "en": "Rounding and writing individual output and preparing the plot directory."
       }
     },
     {
-      "start": 767,
-      "end": 768,
+      "start": 774,
+      "end": 775,
       "summary": {
         "it": "Quattro grafici per campione tramite helper condiviso: genotipi, conteggi REF/ALT/altre basi con classi corrette e zero esplicito.",
         "en": "Four per-sample plots through the shared helper: genotypes and REF/ALT/other counts with corrected classes and explicit zero."
       }
     },
     {
-      "start": 769,
-      "end": 788,
+      "start": 776,
+      "end": 795,
       "summary": {
         "it": "Resoconto temporale e di memoria, ritorno dei risultati e delle funzioni individuali.",
         "en": "Timing and memory summary, return of individual results and functions."
       }
     },
     {
-      "start": 789,
-      "end": 814,
+      "start": 796,
+      "end": 821,
       "summary": {
         "it": "Pool unico per tutti i blocchi di tutti i campioni, avanzamento per campione e finalizzazione nell’ordine d’ingresso.",
         "en": "One pool across all sample blocks, with per-sample progress and finalization in input order."
       }
     },
     {
-      "start": 815,
-      "end": 834,
+      "start": 822,
+      "end": 841,
       "summary": {
         "it": "Unione dei genotipi fra campioni e scrittura della tabella di riepilogo.",
         "en": "Joining sample genotypes and writing the summary table."
       }
     },
     {
-      "start": 835,
-      "end": 845,
+      "start": 842,
+      "end": 852,
       "summary": {
         "it": "Resoconto di tempi, massimo RSS osservato per singolo processo R distinto dalla memoria del container e numero di campioni.",
         "en": "Reporting timing, maximum observed individual R-process RSS separately from container memory, and sample count."
       }
     },
     {
-      "start": 846,
-      "end": 848,
+      "start": 853,
+      "end": 855,
       "summary": {
         "it": "Riepiloghi tramite helper condiviso: genotipi mancanti paginati e UpSet con dimensioni limitate.",
         "en": "Summaries through the shared helper: paginated missing genotypes and bounded-size UpSet."
       }
     },
     {
-      "start": 849,
-      "end": 864,
+      "start": 856,
+      "end": 871,
       "summary": {
         "it": "Metriche finali di acquisizione, indice, task, letture per campione, byte logici, tempi di lettura e calcolo, budget e concorrenza osservata.",
         "en": "Final acquisition, index, task, per-sample read, logical byte, read and compute time, memory estimate and observed concurrency metrics."
       }
     },
     {
-      "start": 865,
-      "end": 869,
+      "start": 872,
+      "end": 876,
       "summary": {
         "it": "Rimozione dei pileup temporanei e del BED al termine del calcolo.",
         "en": "Removing the temporary pileups and BED after processing."

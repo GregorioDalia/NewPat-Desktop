@@ -668,6 +668,30 @@ def _numeric_warnings(row: dict, columns: set[str], path: Path, number: int, *, 
     return warnings
 
 
+def _dnp_read_warnings(work: Path, identifiers: list[str], native_names: list[str]) -> list[dict]:
+    """Report ambiguous rows without changing the historical scientific policy."""
+    path = work / "dnp-blocks.json"
+    try:
+        if path.is_symlink() or not path.is_file():
+            return []
+        data = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return []  # Optional metrics. Absence is never evidence of zero collisions.
+    if not isinstance(data, dict) or data.get("schema_version") != 1 or data.get("status") != "succeeded":
+        return []
+    counts = data.get("qname_rows_by_sample")
+    if not isinstance(counts, dict):
+        return []
+    warnings = []
+    for identifier, name in zip(identifiers, native_names, strict=True):
+        count = counts.get(name)
+        if type(count) is int and count > 0:
+            warnings.append({"code": "output.repeated_qname", "sample": identifier, "rows": count,
+                             "message": f"DNP · {identifier} · {count} pileup row(s) repeat a read name at "
+                                        "one position. Nearby panel sites may affect counts and genotypes."})
+    return warnings
+
+
 def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir: Path) -> dict:
     if step["workflow"] == "fetal-sex":
         from newpat_scientific.fetal_sex import SUMMARY, SITE_TABLES, validate_tables
@@ -760,7 +784,7 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
         if expected != actual:
             raise PlanExecutionError("execution.output", f"{step['id']}: DNP tables do not match the declared sample identities.")
         tables = []
-        all_warnings = []
+        all_warnings = _dnp_read_warnings(Path(request["work_dir"]), step["inputs"]["samples"], sample_names)
         contigs = reference_lengths(Path(str(request["reference"]) + ".fai")) if request.get("reference") else None
         expected_loci = {(row.chromosome, row.pos1, row.pos2): (row.reference, row.alternative)
                          for row in read_dnp_list(Path(request["panel"]), contigs=contigs)}

@@ -69,6 +69,7 @@ Standalone analyses and plans verify expected files, schemas, sample corresponde
 | Contamination | Per-site fractions must be finite and in [0, 1]. The count, arithmetic mean and sample standard deviation must agree with the site table for each sample. Require `NA` when the mean or standard deviation is undefined. |
 | Prenatal and postnatal CPI | Require unique, valid autosomal coordinates within each site table. Prenatal HET read counts must reproduce the number of contributing sites at each curve threshold. |
 | Prenatal CPI at an Other fraction limit of 1 | If a shared paternal site has only Other reads, R can report a missing candidate count. NewPat reconciles that count from the filtered shared coordinates only when the maternal count agrees and the zero denominator is confirmed. The site remains unassigned. The native summary is preserved in the step’s work directory when corrected. |
+| DNP read name repeated at a single pileup position | `output.repeated_qname` identifies the sample and number of affected rows. Check the warning before interpreting counts, genotypes or dependent results. |
 | Unexpected missing estimate in other modules | `output.missing_estimate` warning. |
 | Nonfinite estimates in other modules, including with zero sites | `output.nonfinite` warning. |
 | Blank or nonnumeric text in a required numeric field | Output validation error. |
@@ -80,3 +81,21 @@ SNPcall retains textual contig identifiers, so `01` and `1` identify distinct co
 Each module must write `output/scientific-settings.json` with the requested values and distributed registry. Missing/extra parameters, type errors or mismatches prevent successful completion. The prenatal summary records the marker, active fetal-read thresholds and error constant. The postnatal summary records the marker, minimum coverage, enabled genotype combinations and mismatch probability. Standalone analyses write `work/scientific-validation.json`. Plan steps record `artifacts.quality_warnings` in `workflow-state.json`.
 
 [Scientific catalog](SCIENTIFIC_CATALOG.md) · [Runs and results](RUNS.md) · [Domain validation worksheet](VALIDATION.md)
+
+### DNP read identity under review (CON-16)
+
+A read normally spans multiple positions. The warning concerns a name
+appearing more than once **at the same position in one sample**. The DNP
+compatibility path keeps that sample together. Independent samples can
+still be partitioned. The warning neither filters observations nor changes
+the calling threshold. No read names are included in the warning.
+
+The synthetic regression in `tests/test_native_r_qname.py` holds the BAM
+and the original site's pileup rows fixed. Adding a neighboring site can
+change the number of counted observations. At the default threshold the
+fixture moves from one Other observation in ten (`NA`) to one in eleven
+(`0/0`). With distinct names the original site's result is unchanged.
+The test records the historical discrepancy. It does not establish which
+observations to retain or whether an affected sample may be interpreted.
+A decision on rejection, exclusion and the treatment of dependent steps
+is still pending. No inference about prevalence in field data follows.

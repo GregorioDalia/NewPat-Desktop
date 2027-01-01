@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from newpat_scientific.errors import PlanExecutionError
-from newpat_scientific.outputs import validate_standalone_outputs
+from newpat_scientific.outputs import _dnp_read_warnings, validate_standalone_outputs
 from snp_output_helpers import write_snp_auxiliary
 
 
@@ -278,6 +278,19 @@ class ScientificOutputTests(unittest.TestCase):
         sidecar.unlink()
         with self.assertRaisesRegex(PlanExecutionError, "scientific-settings.json"):
             validate_standalone_outputs(request)
+
+    def test_dnp_ambiguity_follows_workflow_bindings_and_never_uses_an_incomplete_count(self):
+        names = ["sample_0001", "sample_0002"]
+        path = self.root / "dnp-blocks.json"
+        data = {"schema_version": 1, "status": "succeeded",
+                "qname_rows_by_sample": {names[1]: 3, names[0]: 0}}
+        path.write_text(json.dumps(data))
+        alerts = _dnp_read_warnings(self.root, ["case-A", "case-B"], names)
+        self.assertEqual([(a["sample"], a["rows"]) for a in alerts], [("case-B", 3)])
+        for bad in [dict(data, status="running"), dict(data, schema_version=2),
+                    dict(data, qname_rows_by_sample={names[0]: True, names[1]: -5}), {}, []]:
+            path.write_text(json.dumps(bad))
+            self.assertEqual(_dnp_read_warnings(self.root, ["case-A", "case-B"], names), [])
 
     def test_dnp_preserves_uncovered_panel_locus_but_rejects_truncation(self):
         self.settings("dnp-call")

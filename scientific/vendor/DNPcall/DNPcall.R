@@ -228,6 +228,12 @@ for (index in indexes) {
   if (length(mismatch)) stop("DNP panel REF differs from pileup at ", panel_keys[mismatch[[1L]]])
 }
 plans <- lapply(indexes, newpat_dnp_plan, labels=ForUniqReads, ref_alt=RefAltDNP)
+# Count rows per sample, not the number of repeated names or affected sites.
+qname_rows <- setNames(vapply(indexes, `[[`, numeric(1), "repeated_qname_rows"), samplelist)
+for (name in names(qname_rows)[qname_rows > 0]) {
+  message("DNP warning [output.repeated_qname] ", name, ": ", qname_rows[[name]],
+          " pileup row(s) repeat a read name at one position. Counts and genotypes may depend on nearby sites.")
+}
 index_metrics <- list(
   index_seconds = sum(vapply(indexes, `[[`, numeric(1), "elapsed_seconds")),
   index_block_scans = sum(vapply(indexes, function(x) identical(x$reader, "blocks"), logical(1))),
@@ -239,7 +245,8 @@ index_metrics <- list(
   requested_block_raw_bytes_limit = plans[[1L]]$requested_max_bytes,
   compatibility_reasons = I(unique(as.character(unlist(lapply(plans, `[[`, "compatibility_reasons"))))),
   unmatched_coordinate_rows = sum(vapply(plans, `[[`, numeric(1), "unmatched_rows")),
-  repeated_qname_rows = sum(vapply(indexes, `[[`, numeric(1), "repeated_qname_rows")),
+  repeated_qname_rows = sum(qname_rows),
+  qname_rows_by_sample = as.list(qname_rows),
   memory_limit_scope = "raw input proxy; complete windows and legacy compatibility groups are never split or truncated"
 )
 newpat_dnp_write_metrics("work/dnp-blocks.json", c(index_metrics, list(
