@@ -757,7 +757,7 @@ prepare_individual <- function(i) {
   newpat_progress("start", "plots", sample_ids = i)
 
 
-  final_formatted <- format_df_decimals(final)
+  final_formatted <- newpat_portable_counts(format_df_decimals(final), events)
   write.table(final_formatted, file.path(output, "individual_outputs", paste0("full_output_", i, ".txt")), sep = "\t", row.names = FALSE, quote = FALSE)
 
 

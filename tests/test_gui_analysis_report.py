@@ -39,7 +39,8 @@ def test_contamination_separates_missing_and_zero_and_refuses_reordered_case(tmp
         build_report(store, "example", second["id"])
 
 
-def test_archived_exclusions_are_counted_once_and_details_are_scoped_to_the_result(tmp_path):
+@pytest.mark.parametrize("with_identity", [False, True])
+def test_archived_exclusions_are_counted_once_and_details_are_scoped_to_the_result(tmp_path, with_identity):
     from test_workflow_five_modules import plan_for
     from newpat_scientific.plan import validate_plan
 
@@ -84,6 +85,12 @@ def test_archived_exclusions_are_counted_once_and_details_are_scoped_to_the_resu
          "locus_reviews": {sid: {**audit, "loci": [["1" if sid == "father" else "chr1", 15]]}
                            for sid in ("mother", "father", "child")},
          "artifacts": {"summary": artifact(workflow_root, cpin), "cpin-trios": [trio]}}]}
+    if with_identity:
+        for step in state["steps"]:
+            relative = f"steps/{step['id']}/output/read_identity.tsv"
+            table(workflow_root / relative, ["sample", "chr", "pos1", "pos2", "position", "reason", "action"],
+                  [["mother", "chr1", 25, 25, 24, "repeated_qname", "exclude_marker"]])
+            step["artifacts"]["read-identity"] = artifact(workflow_root, relative)
     write_json(workflow_root / "workflow-state.json", state)
     record_receipt(receipt_database(tmp_path), run, metadata)
     store = ResultsStore(root, language="en", data_dir=tmp_path)
@@ -100,6 +107,14 @@ def test_archived_exclusions_are_counted_once_and_details_are_scoped_to_the_resu
     assert count in reviewed["facts"] and count in reviewed["metrics"]
     assert reviewed["tables"][-1]["columns"] == ["Coordinates", "Marker", "Family"]
     assert reviewed["tables"][-1]["rows"] == [["chr1:15", "SNP", "trio_family"]]
+    if with_identity:
+        assert "Read identity" not in json.dumps(other)
+        for selected in (report, reviewed):
+            decision = selected["tables"][-2]
+            assert decision["title"] == "Read identity"
+            assert decision["rows"][0][:4] == ["mother", "SNP", "chr1:25", "24"]
+            assert selected["facts"][-1] == short["facts"][-1]
+            assert selected["facts"][-1]["value"] == "Unavailable sites 1 · other sites with groups omitted 0"
 
 
 @pytest.mark.parametrize("module", ["cpi", "cpin"])
@@ -121,6 +136,10 @@ def test_standalone_reports_resolve_role_prefix_before_matching_another_sample_i
                "Mismatching_sites", "Mismatch_probability"], [["trio", "SNP", 100, 2, 3, 3, 0, "0.001"]])
         artifacts = {"cpin-trios": [{"trio": "01:01:04", "native_trio": "trio",
                                      **parents, "child": {"sample": "04"}}]}
+    relative = "output/read_identity.tsv"
+    table(run / relative, ["sample", "chr", "pos1", "pos2", "position", "reason", "action"],
+          [[sid, "chr1", 25, 25, 24, "missing_qname", "exclude_marker"] for sid in sample_ids])
+    artifacts["read-identity"] = artifact(run, relative)
     validation(run, module, artifacts)
     store = ResultsStore(tmp_path, language="en")
     entry, = store.overview("example")["modules"][0]["entries"]
@@ -130,6 +149,8 @@ def test_standalone_reports_resolve_role_prefix_before_matching_another_sample_i
     for detailed in (False, True):
         report = build_report(store, "example", case["id"], detailed=detailed)
         assert [s["value"] for s in report["subjects"]] == [f"{sid} · {sid}.txt" for sid in sample_ids]
+        if detailed:
+            assert [row[0] for row in report["tables"][-1]["rows"]] == sample_ids
 
 
 def test_workflow_family_already_uses_full_sample_ids():

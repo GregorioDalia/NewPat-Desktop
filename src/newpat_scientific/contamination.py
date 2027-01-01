@@ -73,6 +73,7 @@ def prepare_contamination(request: object) -> list[str]:
     samples: list[tuple[Path, str]] = []
     names: set[str] = set()
     warnings = []
+    identities = {}
     count_contigs = set()
     changes = {}
     for item in selected:
@@ -91,7 +92,8 @@ def prepare_contamination(request: object) -> list[str]:
             marker = detected
         if marker != detected:
             raise ValidationError("Non mescolare tabelle SNP e DNP nella stessa analisi Contamination.")
-        issues, raw_names = inspect_count_input(source, marker, cpi=False)
+        issues, raw_names = inspect_count_input(source, marker, cpi=False,
+                                                identity_events=identities.setdefault(name, {}))
         warnings.extend(issues)
         count_contigs.update(value.strip() for value in raw_names)
         changes[name] = {value: value.strip() for value in raw_names if value != value.strip()}
@@ -130,6 +132,6 @@ def prepare_contamination(request: object) -> list[str]:
         else:
             shutil.copy2(source, target)
     write_position_panel(records, native_panel, marker_type=marker)
-    write_input_report(work_dir, "contamination", warnings, normalized=normalized)
+    write_input_report(work_dir, "contamination", warnings, normalized=normalized, identities=identities)
     return [str(native_panel), str(staged_dir), str(out_dir),
             "--include_zero" if settings["include_zero"] else "--exclude_zero"]

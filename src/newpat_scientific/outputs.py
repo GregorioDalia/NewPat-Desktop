@@ -6,6 +6,7 @@ from array import array
 from collections import Counter
 import csv
 import hashlib
+import io
 from itertools import zip_longest
 import json
 import math
@@ -19,7 +20,7 @@ from newpat_scientific.dnp_frequency_usage import DnpFrequencyUsage
 from newpat_scientific.errors import PlanExecutionError, ValidationError
 from newpat_scientific.files import (
     DNP_OUTPUT_COLUMNS, locus_key, nonnegative_integer, require_columns,
-    require_dnp_input, table_rows, tabular_header,
+    input_read_identity, read_identity_events, require_dnp_input, table_rows, tabular_header,
 )
 from newpat_scientific.panels import read_dnp_list, read_snp_list, reference_lengths
 from newpat_scientific.settings import GENOTYPE_COMBINATIONS, normalize_settings, validate_settings_document
@@ -160,7 +161,31 @@ def _cpi_scales_agree(raw: float, log_value: float) -> bool:
     return abs(difference) <= margin
 
 
-def _cpi_site_rows(path: Path, summary: dict, columns: set[str], context: str):
+def _excluded_inputs(events, workflow):
+    """Match the native aliases actually selected by R, including custom role prefixes."""
+    excluded = {}
+    for source, chrom, first, last, _, _, action in events:
+        if action == "exclude_marker":
+            if workflow in {"cpi", "cpin"}:
+                chrom = prefix_alias(chrom)
+            key = (chrom, first) if first == last else (chrom, first, last)
+            excluded.setdefault(source, set()).add(key)
+    return excluded
+
+
+def _family_exclusions(excluded, binding, request):
+    if not excluded:
+        return ()
+    roles = ("mother", "father", "child") if "trio" in binding else ("mother", "father")
+    selection = binding.get("native_selection") or binding.get("trio") or binding["pair"]
+    result = set()
+    for role, name in zip(roles, selection.split(":"), strict=True):
+        prefix = request.get(role + "_prefix", role.title())
+        result.update(excluded.get(prefix + name + ".txt", ()))
+    return result
+
+
+def _cpi_site_rows(path: Path, summary: dict, columns: set[str], context: str, excluded):
     """Check all coordinates, including excluded rows in the postnatal audit."""
     marker = summary["Marker_type"]
     coordinates = {"chr", "pos"} if marker == "SNP" else {"chr", "pos1", "pos2"}
@@ -172,6 +197,8 @@ def _cpi_site_rows(path: Path, summary: dict, columns: set[str], context: str):
         elif row.get("Status", "eligible") == "eligible":
             raise PlanExecutionError("execution.output", f"{path.name}: non-autosomal CPI site at row {line}.")
         key = (chromosome, *positions)
+        if key in excluded:
+            raise PlanExecutionError("execution.output", f"{path.name}: ambiguous marker in CPI at row {line}.")
         if key in seen:
             raise PlanExecutionError("execution.output", f"{path.name}: duplicate locus at row {line}.")
         seen.add(key)
@@ -188,14 +215,14 @@ def _frequency_audit(usage: DnpFrequencyUsage, root: Path, output_dir: Path, ste
 
 
 def _verify_postnatal_sites(path: Path, summary: dict, counts: dict, usage: DnpFrequencyUsage,
-                             product: PostnatalProduct) -> None:
+                             product: PostnatalProduct, excluded) -> None:
     """Reconcile the one trio estimate against its selected, eligible site rows."""
     columns = {"Status", "Genotype_combination", "Paternity_status", "Paternity_Index", "Mismatch",
                "Required_paternal_allele", "Paternal_transmission", "Ref_f.pop", "Alt_f.pop"}
     observed = dict.fromkeys(counts, 0)
 
     def site_logs():
-        for line, site, key in _cpi_site_rows(path, summary, columns, "Postnatal CPI sites"):
+        for line, site, key in _cpi_site_rows(path, summary, columns, "Postnatal CPI sites", excluded):
             if site["Status"] == "mother_child_incompatible":
                 observed["Maternal_incompatible_sites"] += 1
             if site["Status"] != "eligible":
@@ -266,7 +293,7 @@ def _verify_postnatal_sites(path: Path, summary: dict, counts: dict, usage: DnpF
         raise PlanExecutionError("execution.output", "Postnatal CPI and log10(CPI) disagree.")
 
 
-def _collect_cpin_outputs(step: dict, request: dict, root: Path, output_dir: Path) -> dict:
+def _collect_cpin_outputs(step: dict, request: dict, root: Path, output_dir: Path, excluded) -> dict:
     summary = output_dir / "Summary_Postnatal_CPI.txt"
     summary_artifact = _artifact(summary, root, output_dir)
     count_columns = {"N_sites", "Matching_sites", "Mismatching_sites", "No_obligatory_allele_sites",
@@ -302,7 +329,7 @@ def _collect_cpin_outputs(step: dict, request: dict, root: Path, output_dir: Pat
         usage = DnpFrequencyUsage(frequencies if marker == "DNP" else None)
         product = PostnatalProduct(marker, settings, frequencies)
         row, counts = rows[name]
-        _verify_postnatal_sites(path, row, counts, usage, product)
+        _verify_postnatal_sites(path, row, counts, usage, product, _family_exclusions(excluded, binding, request))
         if correction := product.refinement(row, counts["N_sites"]):
             updates[name] = correction
         trios.append({**binding, "sites": artifact, **_frequency_audit(usage, root, output_dir, name)})
@@ -389,14 +416,14 @@ def _summary_agrees(reported: str, estimate: float | None) -> bool:
         return False
 
 
-def _prenatal_hom_sites(path: Path, summary: dict, usage: DnpFrequencyUsage) -> tuple[int, int, float]:
+def _prenatal_hom_sites(path: Path, summary: dict, usage: DnpFrequencyUsage, excluded) -> tuple[int, int, float]:
     """Check the fixed HOM contribution independently of the number of HET iterations."""
     columns = {"Paternal_allele", "Father_genotype", "Mismatch", "Paternity_Index"}
     sites = mismatches = 0
 
     def site_logs():
         nonlocal sites, mismatches
-        for line, row, key in _cpi_site_rows(path, summary, columns, "Prenatal HOM sites"):
+        for line, row, key in _cpi_site_rows(path, summary, columns, "Prenatal HOM sites", excluded):
             usage.add(row, path, line, key)
             try:
                 pi = float(row["Paternity_Index"])
@@ -436,15 +463,15 @@ def _prenatal_hom_sites(path: Path, summary: dict, usage: DnpFrequencyUsage) -> 
 
 
 def _prenatal_curve_support(curve: Path, iterations: Path, hom_path: Path, het_path: Path,
-                            summary: dict, cutoff: str, usage: DnpFrequencyUsage) -> dict:
+                            summary: dict, cutoff: str, usage: DnpFrequencyUsage, excluded) -> dict:
     """Reconcile the exported HET and HOM contributions with their dense curve and site table."""
-    hom, hom_mismatch, hom_log = _prenatal_hom_sites(hom_path, summary, usage)
+    hom, hom_mismatch, hom_log = _prenatal_hom_sites(hom_path, summary, usage, excluded)
     reads = summary["Min_fetal_reads"]
     minimum = 1 if reads == "NA" else int(float(reads))
     # HET rows represent the sites at the first threshold. A site with k
     # fetal reads contributes through iteration k, including k itself.
     het_reads = Counter()
-    for line, site, key in _cpi_site_rows(het_path, summary, {"fetal_reads"}, "Prenatal HET sites"):
+    for line, site, key in _cpi_site_rows(het_path, summary, {"fetal_reads"}, "Prenatal HET sites", excluded):
         count = nonnegative_integer(site["fetal_reads"], het_path, line, "fetal_reads", positive=True)
         if count < minimum:
             raise PlanExecutionError("execution.output", f"{het_path.name}: HET site below threshold at row {line}.")
@@ -543,7 +570,7 @@ def _prenatal_curve_support(curve: Path, iterations: Path, hom_path: Path, het_p
     return support
 
 
-def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path) -> dict:
+def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path, excluded) -> dict:
     summary = output_dir / "Summary_FetalFraction_CPI.csv"
     artifact = _artifact(summary, root, output_dir)
     mode = request["cutoff_mode"]
@@ -586,6 +613,7 @@ def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path
                    if request.get("popfreq") and request.get("marker_type", "DNP") == "DNP" else None)
     pairs = []
     for pair in bindings:
+        family_exclusions = _family_exclusions(excluded, pair, request)
         curves_for_pair = []
         for index, cutoff in enumerate(cutoffs, 1):
             curve = curves / f"{pair['native_pair']}_panel_{index}.tsv"
@@ -606,7 +634,7 @@ def _collect_cpi_outputs(step: dict, request: dict, root: Path, output_dir: Path
                 audits["numeric_exclusions"] = _artifact(numeric_sites, root, output_dir)
             usage = DnpFrequencyUsage(frequencies)
             support = _prenatal_curve_support(curve, iterations, hom_sites, het_sites, row,
-                                               cutoff if cutoff is not None else "ALL", usage)
+                                               cutoff if cutoff is not None else "ALL", usage, family_exclusions)
             audits.update(_frequency_audit(usage, root, output_dir, stem, support))
             curves_for_pair.append({"cutoff": cutoff, "prenatal_support": support, **curve_artifact, **audits})
             context = {"Pair": pair["native_pair"], "Cutoff": cutoff or "ALL"}
@@ -668,7 +696,8 @@ def _numeric_warnings(row: dict, columns: set[str], path: Path, number: int, *, 
     return warnings
 
 
-def _read_identity(output: Path, root: Path, marker: str, samples: dict, loci: dict) -> tuple[dict, list, set]:
+def _read_identity(output: Path, root: Path, marker: str, samples: dict, loci: dict,
+                   decisions: dict | None = None) -> tuple[dict, list, set]:
     """Bind the caller's decisions to native samples and exact panel windows."""
     path = output / "read_identity.tsv"
     if not path.exists() and not path.is_symlink():
@@ -692,11 +721,18 @@ def _read_identity(output: Path, root: Path, marker: str, samples: dict, loci: d
                 or (reason == "missing_qname" and action != "exclude_marker")):
             raise PlanExecutionError("execution.output", f"Invalid read identity decision at row {number}.")
         seen.add(event)
+        if decisions is not None:
+            decisions.setdefault(key, set()).add((position, reason, action))
         if reason == "missing_qname":
             missing.add(key)
         (unavailable if action == "exclude_marker" else partial).add(key)
     if not seen:
         raise PlanExecutionError("execution.output", "Empty read identity report.")
+    warnings = _identity_warnings(marker, samples, unavailable, partial, missing)
+    return {"read-identity": artifact}, warnings, unavailable
+
+
+def _identity_warnings(marker, samples, unavailable, partial, missing):
     warnings = []
     excluded = Counter(sample for sample, _ in unavailable)
     incomplete = Counter(sample for sample, _ in partial - unavailable)
@@ -709,25 +745,93 @@ def _read_identity(output: Path, root: Path, marker: str, samples: dict, loci: d
                              "message": f"{marker} · {identifier} · {excluded[name]} marker(s) unavailable "
                                         f"due to ambiguous read identity, including {anonymous[name]} with missing "
                                         f"names. Incomplete groups omitted at {incomplete[name]} other marker(s)."})
-    return {"read-identity": artifact}, warnings, unavailable
+    return warnings
 
 
-def _check_unavailable(row: dict) -> None:
-    if row["GT"] != "NA" or any(row[k] != "0" for k in ("N_REF", "N_ALT", "N_Other")):
+def _match_identity(row, path, number, marker, key, decisions, unavailable):
+    """Tie portable evidence to the independently written and hashed caller report."""
+    if key in unavailable and (
+            row["GT"] != "NA" or any(row[k] != "0" for k in ("N_REF", "N_ALT", "N_Other"))):
         raise PlanExecutionError("execution.output", "An ambiguous marker retained a genotype or counts.")
+    expected = decisions.pop(key, None)
+    if expected or "read_identity" in row:
+        if set(read_identity_events(row, path, number, marker)) != (expected or set()):
+            raise PlanExecutionError("execution.output", "Count table differs from the read identity report.")
 
 
-def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir: Path) -> dict:
+def _identity_sources(step, request):
+    """Use plan sample identities, never a basename guess when a binding exists."""
+    workflow = step["workflow"]
+    if workflow == "fetal-sex":
+        from newpat_scientific.fetal_sex import input_roles
+        inputs = step.get("inputs", {})
+        result = {}
+        for role in input_roles(request):
+            # A combined DNP source can be projected into two regional tables.
+            source = inputs.get(role, inputs.get("dnp") if role in {"autosomes", "x"} else None)
+            if isinstance(source, dict):
+                source = source["sample"]
+            result[role] = source or Path(request[role]).stem
+        return result
+    if workflow == "contamination":
+        return {item["name"]: ref["sample"] for item, ref in
+                zip(request["samples"], step["inputs"]["samples"], strict=True)}
+    if "native_bindings" in step:
+        return {item["name"]: Path(item["name"]).stem for item in request["samples"]}
+    selection, _ = (_cpi_bindings if workflow == "cpi" else _cpin_bindings)(step)
+    return {item["name"]: item["source"]["sample"] for item in selection}
+
+
+def _downstream_identity(step, request, root, output, result, reviewed_identity, events):
+    path = output / "read_identity.tsv"
+    if not events and not reviewed_identity:
+        if path.exists() or path.is_symlink():
+            raise PlanExecutionError("execution.output", "Unexpected read identity report.")
+        return
+    sources = _identity_sources(step, request)
+    records = set(reviewed_identity)
+    for source, chrom, first, last, position, reason, action in events:
+        if source not in sources:
+            raise PlanExecutionError("execution.output", "Unknown input in read identity report.")
+        records.add((sources[source], chrom, first, last, position, reason, action))
+    stream = io.StringIO()
+    writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    writer.writerow(("sample", "chr", "pos1", "pos2", "position", "reason", "action"))
+    writer.writerows(sorted(records))
+    expected = stream.getvalue().encode("utf-8")
+    if path.exists() or path.is_symlink():
+        _artifact(path, root, output)
+        if path.read_bytes() != expected:
+            raise PlanExecutionError("execution.output", "Read identity report differs from the validated inputs.")
+    else:
+        with path.open("xb") as handle:
+            handle.write(expected)
+    result["read-identity"] = _artifact(path, root, output)
+    for marker in ("DNP", "SNP"):
+        unavailable, partial, missing = set(), set(), set()
+        for sample, chrom, first, last, _, reason, action in records:
+            if (first == last) != (marker == "SNP"):
+                continue
+            key = sample, (chrom, first, last)
+            if reason == "missing_qname":
+                missing.add(key)
+            (unavailable if action == "exclude_marker" else partial).add(key)
+        result["quality_warnings"].extend(_identity_warnings(
+            marker, {s: s for s in sources.values()}, unavailable, partial, missing))
+
+
+def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir: Path, events) -> dict:
     if step["workflow"] == "fetal-sex":
         from newpat_scientific.fetal_sex import SUMMARY, SITE_TABLES, validate_tables
-        validate_tables(request, output_dir)
+        validate_tables(request, output_dir, events=events)
         return {"summary": _artifact(output_dir / SUMMARY, root, output_dir),
                 "fetal-sex-sites": {role: _artifact(output_dir / name, root, output_dir)
                                     for role, name in SITE_TABLES.items()}, "quality_warnings": []}
+    excluded = _excluded_inputs(events, step["workflow"])
     if step["workflow"] == "cpin":
-        return _collect_cpin_outputs(step, request, root, output_dir)
+        return _collect_cpin_outputs(step, request, root, output_dir, excluded)
     if step["workflow"] == "cpi":
-        return _collect_cpi_outputs(step, request, root, output_dir)
+        return _collect_cpi_outputs(step, request, root, output_dir, excluded)
     if step["workflow"] == "snp-call":
         path = output_dir / "SNPcall_output.txt"
         artifact = _artifact(path, root, output_dir)
@@ -740,8 +844,9 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
             contigs = {row.chromosome for row in read_snp_list(normalized)}
         expected = {(record.chromosome, record.position): record for record in
                     read_snp_list(Path(request["panel"]), contigs=contigs)}
+        decisions = {}
         identity, warnings, unavailable = _read_identity(
-            output_dir, root, "SNP", {"sample_0001": step["inputs"]["sample"]}, expected)
+            output_dir, root, "SNP", {"sample_0001": step["inputs"]["sample"]}, expected, decisions)
         with path.open(encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle, delimiter="\t", strict=True)
             columns = reader.fieldnames or []
@@ -759,8 +864,7 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
                 if key in found:
                     raise PlanExecutionError("execution.output", "SNPcall result contains duplicate loci.")
                 found.add(key)
-                if ("sample_0001", key) in unavailable:
-                    _check_unavailable(row)
+                _match_identity(row, path, number, "SNP", ("sample_0001", key), decisions, unavailable)
                 genotypes[key] = (row["REF"], row["ALT"], row["GT"])
                 panel_record = expected.get(key)
                 if panel_record is None or (row["REF"], row["ALT"]) != (
@@ -815,8 +919,10 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
         contigs = reference_lengths(Path(str(request["reference"]) + ".fai")) if request.get("reference") else None
         expected_loci = {(row.chromosome, row.pos1, row.pos2): (row.reference, row.alternative)
                          for row in read_dnp_list(Path(request["panel"]), contigs=contigs)}
+        decisions = {}
         identity, all_warnings, unavailable = _read_identity(
-            output_dir, root, "DNP", dict(zip(sample_names, step["inputs"]["samples"], strict=True)), expected_loci)
+            output_dir, root, "DNP", dict(zip(sample_names, step["inputs"]["samples"], strict=True)),
+            expected_loci, decisions)
         summary, genotypes = _dnp_genotypes(output_dir, root, sample_names, expected_loci)
         columns = DNP_OUTPUT_COLUMNS | {"GT"}
         for index, (identifier, name) in enumerate(zip(step["inputs"]["samples"], sample_names, strict=True)):
@@ -828,8 +934,7 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
                 key = locus_key(row, path, line, "DNP")
                 if expected_loci.get(key) != (row["REF"], row["ALT"]):
                     raise PlanExecutionError("execution.output", "DNPcall result loci or alleles do not match the selected panel.")
-                if (name, key) in unavailable:
-                    _check_unavailable(row)
+                _match_identity(row, path, line, "DNP", (name, key), decisions, unavailable)
                 if row["GT"] != genotypes[key][index]:
                     raise PlanExecutionError("execution.output", f"DNP genotype summary differs from sample {name}.")
                 seen.add(key)
@@ -843,7 +948,7 @@ def _collect_outputs_unchecked(step: dict, request: dict, root: Path, output_dir
                 "plots": [_pdf_artifact(path, root, output_dir) for path in native_plots],
                 "quality_warnings": all_warnings}
 
-    return _collect_contamination_outputs(step, request, root, output_dir)
+    return _collect_contamination_outputs(step, request, root, output_dir, excluded)
 
 
 def _contamination_value(path, row, column, number):
@@ -873,7 +978,7 @@ def _check_contamination_summary(summary, number, row, values, path):
             raise PlanExecutionError("execution.output", f"{path.name}: {column} differs from the informative sites.")
 
 
-def _collect_contamination_outputs(step, request, root, output_dir):
+def _collect_contamination_outputs(step, request, root, output_dir, excluded):
     summary = output_dir / "contamination_summary.txt"
     artifact = _artifact(summary, root, output_dir)
     _output_columns(summary, {"individuo", "informative_sites", "mean_contamination", "sd_contamination"})
@@ -889,7 +994,8 @@ def _collect_contamination_outputs(step, request, root, output_dir):
     if sorted(rows) != sorted(expected_names):
         raise PlanExecutionError("execution.output", "Contamination summary does not match the selected sample identities.")
     tables = []
-    for reference, name in zip(step["inputs"]["samples"], expected_names, strict=True):
+    for reference, name, sample in zip(step["inputs"]["samples"], expected_names, request["samples"], strict=True):
+        unavailable = excluded.get(sample["name"], ())
         path = output_dir / f"contamination_{name}.txt"
         table_artifact = _artifact(path, root, output_dir)
         coordinate_columns = ({"chr", "pos"} if request.get("marker_type", "DNP") == "SNP" else {"chr", "pos1", "pos2"})
@@ -898,6 +1004,8 @@ def _collect_contamination_outputs(step, request, root, output_dir):
         values = array("d")
         for number, row in table_rows(path, coordinate_columns | {"contamination"}, "Contamination output"):
             key = locus_key(row, path, number)
+            if key in unavailable:
+                raise PlanExecutionError("execution.output", f"{path.name}: ambiguous marker in contamination at row {number}.")
             if key in found:
                 raise PlanExecutionError("execution.output", f"{path.name}: duplicate locus at row {number}.")
             found.add(key)
@@ -909,9 +1017,11 @@ def _collect_contamination_outputs(step, request, root, output_dir):
     return {"summary": artifact, "contamination-tables": tables, "quality_warnings": []}
 
 
-def _collect_outputs(step: dict, request: dict, root: Path, output_dir: Path) -> dict:
+def _collect_outputs(step: dict, request: dict, root: Path, output_dir: Path, *, reviewed_identity=()) -> dict:
     try:
-        result = _collect_outputs_unchecked(step, request, root, output_dir)
+        caller = step["workflow"] in {"dnp-call", "snp-call"}
+        events = () if caller else input_read_identity(request)
+        result = _collect_outputs_unchecked(step, request, root, output_dir, events)
         settings = output_dir / "scientific-settings.json"
         artifact = _artifact(settings, root, output_dir)
         document = json.loads(settings.read_text(encoding="utf-8"))
@@ -919,6 +1029,8 @@ def _collect_outputs(step: dict, request: dict, root: Path, output_dir: Path) ->
         if actual != _expected_settings(request):
             raise PlanExecutionError("execution.output", "Scientific settings sidecar differs from the requested parameters.")
         result["scientific-settings"] = artifact
+        if not caller:
+            _downstream_identity(step, request, root, output_dir, result, reviewed_identity, events)
         return result
     except PlanExecutionError:
         raise

@@ -13,7 +13,7 @@ import shlex
 
 from newpat_scientific.chromosomes import chromosome_region, prefix_alias
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.files import locus_key
+from newpat_scientific.files import locus_key, read_identity_events
 
 
 def imported_table_ids(workflow, inputs):
@@ -124,8 +124,8 @@ def _scan(path, marker, *, visit, output=None):
     pending = bytearray() if output is not None else None
     total = kept = 0
     with path.open("rb") as source:
-        for key, row, _ in _records(source, path, marker, digest=digest, pending=pending):
-            keep = key is None or visit(key, row)
+        for key, row, number in _records(source, path, marker, digest=digest, pending=pending):
+            keep = key is None or visit(key, row, number)
             if key is not None:
                 total += 1
                 kept += int(keep)
@@ -242,7 +242,7 @@ def cpi_table_selection(source, marker, previous, requested_review, previous_rev
     requested = set(desired) | {_family_key(key) for key in previous_review.get("loci", [])}
     matched = set()
 
-    def compare(key, _row):
+    def compare(key, _row, _number):
         canonical = _family_key(key)
         if canonical in requested:
             if canonical in matched:
@@ -268,7 +268,7 @@ class EmptyFetalRegion(ValidationError):
 
 
 def filter_counts(source: Path, marker, review, *, destination: Path | None = None,
-                  required_regions=(), family_loci=(), language="en"):
+                  required_regions=(), family_loci=(), language="en", removed_identity=None):
     wanted = validate_review(review, marker, allow_empty=True)
     found, retained_regions = set(), set()
     duplicate = inconsistent_family = False
@@ -276,12 +276,18 @@ def filter_counts(source: Path, marker, review, *, destination: Path | None = No
     def fail(it, en):
         raise ValidationError(f"{source.name}: " + (it if language == "it" else en))
 
-    def retain(key, _row):
+    def retain(key, row, number):
         nonlocal duplicate, inconsistent_family
         if key in wanted:
             if key in found:
                 duplicate = True
             found.add(key)
+            # The downstream preparer only sees retained rows. Preserve both
+            # decisions if the user also removed a caller-annotated marker.
+            if "read_identity" in row:
+                decisions = read_identity_events(row, source, number, marker, language=language)
+                if removed_identity is not None and decisions:
+                    removed_identity[key] = decisions
             return False
         if family_loci and (prefix_alias(key[0]), *key[1:]) in family_loci:
             inconsistent_family = True

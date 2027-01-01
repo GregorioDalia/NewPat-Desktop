@@ -201,7 +201,6 @@ read_calling <- function(path, region) {
   marker_type <- if (snp) "SNP" else "DNP"
   positions <- if (snp) "pos" else c("pos1", "pos2")
   key <- c("chr", positions, "REF", "ALT")
-  attr(x, "marker_type") <- marker_type
 
   if (nrow(x) == 0) {
     stop("Empty calling file: ", path)
@@ -210,25 +209,6 @@ read_calling <- function(path, region) {
   missing_key <- which(!complete.cases(x[, key, drop = FALSE]))
   if (length(missing_key)) {
     stop("Missing marker identifiers in ", path, " at data row ", missing_key[1], " (excluding the header).")
-  }
-
-  for (column in count_columns) {
-
-    values <- type.convert(x[[column]], as.is = TRUE)
-
-    if (!is.numeric(values) ||
-        any(!is.finite(values)) ||
-        any(values < 0) ||
-        any(values != floor(values))) {
-
-      stop("Invalid read counts in: ", path)
-    }
-    x[[column]] <- values
-  }
-
-  if (any(x$total_count <
-          x$N_REF + x$N_ALT + x$N_Other)) {
-    stop("Inconsistent total_count in: ", path)
   }
 
   chr <- newpat_primary_chromosome(x$chr)
@@ -271,6 +251,33 @@ read_calling <- function(path, region) {
     expected <- if (snp) "single SNP bases" else "two-base DNP alleles"
     stop("REF and ALT must be distinct ", expected, " (A/C/G/T) in ", path,
          " at data row ", invalid[1], " (excluding the header).")
+  }
+
+  # Preserve true zero-depth sites for the configured Y policy. Only explicit
+  # marker exclusions leave the evidence set, before every count and mean.
+  excluded <- newpat_identity_excluded(x)
+  if (any(excluded)) x <- x[!excluded, , drop = FALSE]
+  x$read_identity <- NULL
+  attr(x, "marker_type") <- marker_type
+  attr(x, "identity_excluded") <- any(excluded)
+
+  for (column in count_columns) {
+
+    values <- if (nrow(x)) type.convert(x[[column]], as.is = TRUE) else numeric()
+
+    if (!is.numeric(values) ||
+        any(!is.finite(values)) ||
+        any(values < 0) ||
+        any(values != floor(values))) {
+
+      stop("Invalid read counts in: ", path)
+    }
+    x[[column]] <- values
+  }
+
+  if (any(x$total_count <
+          x$N_REF + x$N_ALT + x$N_Other)) {
+    stop("Inconsistent total_count in: ", path)
   }
 
   return(x)
@@ -396,8 +403,13 @@ MFF_X <- if (nrow(info_X) > 0) {
   NA_real_
 }
 
+# No usable site after an identity exclusion cannot be evidence of zero Y.
+# Keep the historical all-uncovered policy when there is no such exclusion.
+Y_unavailable <- isTRUE(attr(Y, "identity_excluded")) && !any(info_Y$Included)
 MFF_Y <- if (any(info_Y$Included)) {
   mean(info_Y$Y_reads[info_Y$Included])
+} else if (Y_unavailable) {
+  NA_real_
 } else {
   0
 }
@@ -492,11 +504,11 @@ summary_result <- data.frame(
 
   N_Y_sites_used = sum(info_Y$Included),
 
-  Fetal_reads_A = sum(info_A$fetal_reads),
+  Fetal_reads_A = if (nrow(autosomes)) sum(info_A$fetal_reads) else NA_real_,
 
-  Fetal_reads_X = sum(info_X$fetal_reads),
+  Fetal_reads_X = if (nrow(X)) sum(info_X$fetal_reads) else NA_real_,
 
-  Reads_Y = sum(info_Y$Y_reads),
+  Reads_Y = if (Y_unavailable) NA_real_ else sum(info_Y$Y_reads),
 
   MFF_A = MFF_A,
 

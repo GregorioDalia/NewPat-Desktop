@@ -2,6 +2,7 @@
 
 from fractions import Fraction
 import math
+import json
 import os
 from pathlib import Path
 import statistics
@@ -137,6 +138,49 @@ class ContaminationOracles(unittest.TestCase):
             else:
                 self.assertTrue(math.isclose(float(summary[column]), float(value), rel_tol=1e-12, abs_tol=1e-14),
                                 (name, column, value, summary[column]))
+
+    def test_identity_matches_omission_in_each_sample_and_roundtrips_as_one_table(self):
+        for marker in ("SNP", "DNP"):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                sites = [make_coordinate(marker, number, "chr1") for number in range(1, 5)]
+                panel = root / "panel.tsv"
+                write_table(panel, coordinate_header(marker), sites)
+                header = (*coordinate_header(marker), "REF", "ALT", "N_REF", "N_ALT", "N_Other", "GT")
+                # An ordinary no-call and a safely omitted group are informative.
+                keep = [(*sites[0], *alleles(marker), 97, 3, 0, "NA"),
+                        (*sites[1], *alleles(marker), 95, 5, 0, "0/0"),
+                        (*sites[2], *alleles(marker), 100, 0, 0, "0/0")]
+                partial = f"{sites[1][1] - 1}:repeated_qname:exclude_group"
+                excluded = (*sites[-1], *alleles(marker), 0, 0, 0, "NA",
+                            f"{sites[-1][-1] + 1}:missing_qname:exclude_marker")
+                annotated = [(*keep[0], "NA"), (*keep[1], partial), (*keep[2], "NA"), excluded]
+                source = root / "sample.txt"
+                write_table(source, (*header, "read_identity"), annotated)
+                exported = root / "readable.txt"
+                _copy_table(source, exported, {}, sample="Original.bam")
+                write_table(root / "empty.txt", (*header, "read_identity"), [excluded])
+                write_table(root / "control.txt", header, keep)
+                sources = [source, exported, root / "control.txt", root / "empty.txt"]
+                original = {p: p.read_bytes() for p in sources}
+                for include in (True, False):
+                    run = root / str(include)
+                    result = execute_workflow("contamination", run, panel=str(panel), marker_type=marker,
+                                              samples=[{"name": p.name, "path": str(p)} for p in sources],
+                                              scientific_settings={"include_zero": include})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    rows = table(run / "output/contamination_summary.txt")
+                    expected = {key: (n, Fraction(n, 100)) for key, n in zip(sites, (3, 5, 0)) if n or include}
+                    self.assertEqual({row["individuo"] for row in rows}, {p.stem for p in sources})
+                    for row in rows:
+                        name = row["individuo"]
+                        self.check_sample(run / "output", name, row, {} if name == "empty" else expected)
+                    report = json.loads((run / "work/scientific-validation.json").read_bytes())
+                    events = table(run / report["artifacts"]["read-identity"]["path"])
+                    self.assertCountEqual([(e["sample"], e["action"]) for e in events],
+                        [(name, "exclude_marker") for name in ("sample", "readable", "empty")]
+                        + [(name, "exclude_group") for name in ("sample", "readable")])
+                    self.assertEqual({p: p.read_bytes() for p in sources}, original)
 
     def test_external_count_coordinates_match_the_same_two_panel_loci(self):
         for marker in ("SNP", "DNP"):

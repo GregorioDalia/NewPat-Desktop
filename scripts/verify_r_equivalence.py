@@ -195,9 +195,17 @@ def compare_tables(reference: Path, candidate: Path, *, individual: dict[str, Pa
             original[name] = run_dir / "output" / name
     hashes = {}
     for name, path in original.items():
-        if path.read_bytes() != optimized[name].read_bytes():
+        expected = path.read_bytes()
+        if expect_flank_gap and name == "individual_outputs/full_output_Duplicate.txt":
+            # Byte-exact parity, including the sole allowed schema addition.
+            expected = b"".join(
+                row + (b"\tread_identity" if index == 0 else
+                       b"\t59:repeated_qname:exclude_group" if row.startswith(b"1\t60\t61\t") else b"\tNA") + b"\n"
+                for index, row in enumerate(expected.splitlines())
+            )
+        if expected != optimized[name].read_bytes():
             raise ValueError(f"Scientific table differs (values, schema, formatting or row order): {name}")
-        hashes[name] = digest(path)
+        hashes[name] = digest(optimized[name])
     return hashes
 
 

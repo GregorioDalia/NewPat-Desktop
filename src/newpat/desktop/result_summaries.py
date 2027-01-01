@@ -687,6 +687,9 @@ def build_overview(run_id, context, files, artifact_index, module, marker, *, la
         key = descriptor.get("module"), descriptor.get("marker")
         if descriptor["canonical"] and key in groups:
             groups[key]["files"].append(descriptor)
+            if descriptor.get("is_read_identity"):
+                # Adjacent steps may have the same module, marker and native sample aliases.
+                groups[key].setdefault("read_identity", {})[descriptor["step_id"]] = descriptor
     blocked = any(w.get("code") == "archive.integrity" for w in context["warnings"])
     for group in groups.values():
         if blocked:

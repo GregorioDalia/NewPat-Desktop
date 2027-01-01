@@ -324,6 +324,7 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                 request["presentation"] = presentation
             _atomic_json(directory / "request.json", request)
 
+        reviewed_identity = set()
         with phase("preparation", workflow=step["workflow"], step=step["id"]):
             if reviews := step["parameters"].get("locus_reviews"):
                 # The same registered sample can be used unfiltered by another step.
@@ -337,9 +338,12 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                     sample_dir = inputs_dir / sid
                     sample_dir.mkdir()
                     target = sample_dir / source.name  # Fetal Sex derives its sample label from the basename.
+                    removed = {}
                     evidence[sid] = filter_counts(source, samples[sid]["kind"][:3].upper(), review,
                                                   destination=target, required_regions=required_regions(step, sid),
-                                                  family_loci=family_loci)
+                                                  family_loci=family_loci, removed_identity=removed)
+                    reviewed_identity.update((sid, key[0], key[1], key[-1], *event)
+                                             for key, events in removed.items() for event in events)
                     samples[sid] = {**samples[sid], "path": str(target)}
                 record["locus_reviews"] = evidence
                 persist()
@@ -508,7 +512,7 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                 publish_fetal_sex_outputs(request)
             elif step["workflow"] == "cpi":
                 publish_cpi_summary(request)
-            artifacts = _collect_outputs(step, request, root, output)
+            artifacts = _collect_outputs(step, request, root, output, reviewed_identity=reviewed_identity)
         with phase("presentation-finalization", workflow=step["workflow"], step=step["id"]):
             presentation = finish_presentation(request, root)
         if presentation is not None:

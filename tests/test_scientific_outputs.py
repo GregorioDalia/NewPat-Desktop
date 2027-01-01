@@ -130,6 +130,18 @@ class ScientificOutputTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(PlanExecutionError):
                 validate_standalone_outputs(self.request)
 
+    def assert_rejects_reintroduced_marker(self, request, sample, chromosome, end):
+        work = Path(request["work_dir"])
+        work.mkdir(exist_ok=True)
+        validation = work / "input-validation.json"
+        event = [sample, chromosome, 10, end, 9, "repeated_qname", "exclude_marker"]
+        validation.write_text(json.dumps({"read_identity": [event]}))
+        try:
+            with self.assertRaisesRegex(PlanExecutionError, "ambiguous marker"):
+                validate_standalone_outputs(request)
+        finally:
+            validation.unlink()
+
     def test_contamination_summary_and_site_rows_must_agree(self):
         self.settings("contamination")
         request = {"workflow": "contamination", "samples": [{"name": "sample.txt"}],
@@ -140,6 +152,7 @@ class ScientificOutputTests(unittest.TestCase):
         table = self.output / "contamination_sample.txt"
         table.write_text("chr\tpos1\tpos2\tcontamination\nchr1\t10\t11\t0.01\n", encoding="utf-8")
         self.assertEqual(validate_standalone_outputs(request)["quality_warnings"], [])
+        self.assert_rejects_reintroduced_marker(request, "sample.txt", "chr1", 11)
         table.write_text("chr\tpos1\tpos2\tcontamination\n", encoding="utf-8")
         with self.assertRaisesRegex(PlanExecutionError, "site count"):
             validate_standalone_outputs(request)
@@ -213,6 +226,7 @@ class ScientificOutputTests(unittest.TestCase):
                          ("9.99988867182683e-321", -320), ("9.88131291682493e-324", -323)]:
             with self.subTest(raw=raw, log=log):
                 self.assertEqual(verify(raw, log)["quality_warnings"], [])
+        self.assert_rejects_reintroduced_marker({**request, "father_prefix": "Parent"}, "ParentF.txt", "1", 10)
         for raw, log in [(2, 4.1), (0, 4.1), ("Inf", 4.1), ("NaN", 4.1), (-1, 4.1),
                          (0, -323), ("4.94065645841247e-324", -323), ("Inf", 308)]:
             with self.subTest(raw=raw, log=log), self.assertRaisesRegex(PlanExecutionError, "invalid CPI components"):
@@ -258,6 +272,7 @@ class ScientificOutputTests(unittest.TestCase):
         artifacts = validate_standalone_outputs(request)
         self.assertIn("scientific-settings", artifacts)
         self.assertEqual(artifacts["cpin-trios"][0]["sites"]["path"], f"output/{native}_sites.txt")
+        self.assert_rejects_reintroduced_marker(request, "ChildC.txt", "1", 10)
         self.assertNotIn("combined-plot", artifacts)
         for field, value in (("Marker_type", "DNP"), ("Min_coverage", "NA"), ("Mismatch_probability", 0.001),
                              ("Include_het_het", "FALSE"), ("N_het_het", 2), ("Log10_CPI", .45), ("CPI", 3)):
@@ -309,6 +324,18 @@ class ScientificOutputTests(unittest.TestCase):
             path.write_text(header + invalid)
             with self.subTest(row=invalid), self.assertRaises(PlanExecutionError):
                 validate_standalone_outputs(self.request)
+        path.write_text(header + row)
+        calls = self.output / "SNPcall_output.txt"
+        fields, data = calls.read_text().splitlines()
+        for code in (None, "NA", "10:missing_qname:exclude_marker", "11:repeated_qname:exclude_marker"):
+            if code:
+                calls.write_text(f"{fields}\tread_identity\n{data}\t{code}\n")
+            with self.subTest(value=code), self.assertRaisesRegex(PlanExecutionError, "identity report"):
+                validate_standalone_outputs(self.request)
+        calls.write_text(f"{fields}\tread_identity\n{data}\t11:missing_qname:exclude_marker\n")
+        path.unlink()
+        with self.assertRaisesRegex(PlanExecutionError, "identity report"):
+            validate_standalone_outputs(self.request)
         path.write_text(header + row)
         alert, = validate_standalone_outputs(self.request)["quality_warnings"]
         self.assertEqual((alert["code"], alert["excluded_markers"]), ("output.read_identity", 1))

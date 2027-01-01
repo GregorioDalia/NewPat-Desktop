@@ -105,6 +105,10 @@ The desktop also records the experiment title and a SHA-256 digest of the conten
 
 New receipts (v3) also bind the original input paths to their engine aliases. Previous receipts remain readable. When reconstructing a plan without the interface snapshot, NewPat checks the mappings against the recorded input list and sample assignments. Earlier receipts cannot independently authenticate every resource alias. Review the selected files before starting. If the mapping is incomplete or ambiguous, restore the original files or select the inputs in a new experiment.
 
+### Read identity decisions
+
+In an affected step, the `read-identity` artifact points to `output/read_identity.tsv`. The table records the sample, marker coordinates, position, reason and action. Repeated positions are not separate marker counts. The detailed PDF shows decisions for the selected sample or family. Manual exclusions appear separately, including when a marker has both reasons. Preserve the final `read_identity` column in count tables when moving them between experiments. See [input validation](INPUT_VALIDATION.md#read-identity-in-dnpcall-and-snpcall).
+
 ### Manual exclusions
 
 For each reviewed step, `output/workflow/workflow-state.json` records `locus_reviews` by table ID. Each entry gives the original and retained row counts (`total` and `retained`), excluded coordinates (`loci`), `source_sha256` and `filtered_sha256`. A DNP coordinate includes both positions. When present, `reasons` lists the optional explanations in the same order as `loci`.

@@ -92,6 +92,9 @@ def case_digest(run_id, group, source, entry, subject=None, reviews=None):
         identity.append("unverified_cpi_guides")
     if reviews:
         identity.append(reviews)
+    if audit := group.get("read_identity", {}).get(step_id):
+        # Both PDF formats bind the producer's decision table at selection time.
+        identity.append((audit["id"], audit.get("recorded_sha256")))
     if "dnp_frequency_usage" in entry:
         # Bind both PDF formats to the same per-family, per-panel evidence.
         identity.append(entry["dnp_frequency_usage"])
@@ -212,6 +215,8 @@ def index_artifacts(context, *, expected_outputs=None, families_only=False):
                     if "sha256" in value:
                         # A malformed fingerprint is distinct from an old record without one.
                         record["recorded_sha256"] = value["sha256"] if isinstance(value["sha256"], str) else ""
+                    if field == "read-identity":
+                        record["is_read_identity"] = True
                     if field == "dnp_frequency_usage":
                         record[field] = {k: value[k] for k in ("count", "count_at_median") if k in value}
                     index[relative] = {**index.get(relative, {}), **record}

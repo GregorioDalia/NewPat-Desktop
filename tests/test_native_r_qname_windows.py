@@ -146,7 +146,7 @@ def fixture(root, width):
 
 
 def normalized(row):
-    return {k: v for k, v in row.items() if k not in ("chr", "pos", "pos1", "pos2")}
+    return {k: v for k, v in row.items() if k not in ("chr", "pos", "pos1", "pos2", "read_identity")}
 
 
 @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
@@ -251,6 +251,13 @@ class WindowEvidence(unittest.TestCase):
                     # Includes the collision-free controls and every omitted
                     # group. The corresponding records have known identities.
                     self.assertEqual(result[target], self.calls[target])
+        # An exported individual file carries precisely the same decisions.
+        by_site = defaultdict(set)
+        for _, _, start, _, at, why, action in expected:
+            by_site[start].add(f"{at}:{why}:{action}")
+        for row in table(run / "output" / output):
+            start = int(row["pos" if snp else "pos1"])
+            self.assertEqual(set(row["read_identity"].split("|")), by_site[start] or {"NA"})
         events = table(run / "output/read_identity.tsv")
         self.assertCountEqual([(e["sample"], e["chr"], int(e["pos1"]), int(e["pos2"]),
                                 int(e["position"]), e["reason"], e["action"]) for e in events], expected)

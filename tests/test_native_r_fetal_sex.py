@@ -225,7 +225,7 @@ class NativeFetalSex(unittest.TestCase):
         self.assertEqual(row["informative_sites"], "2")
         self.assertAlmostEqual(float(row["mean_contamination"]), 0.02)
 
-    def maternal_bam(self, *, stored_baq=False):
+    def maternal_bam(self, *, stored_baq=False, repeat_xy=False):
         fasta = self.root / "genome.fa"
         sam = self.root / "reads.sam"
         bam = self.root / "sample_0001.bam"
@@ -239,10 +239,58 @@ class NativeFetalSex(unittest.TestCase):
                 stream.write(f"@SQ\tSN:{chrom}\tLN:4\n")
             for chrom, n_ref, n_alt in recipe:
                 for index, allele in enumerate(["AC"] * n_ref + ["GT"] * n_alt):
-                    stream.write(f"{chrom}_{index}\t0\t{chrom}\t1\t60\t4M\t*\t0\t0\tG{allele}T\tIIII{tag}\n")
+                    read_id = 0 if repeat_xy and chrom in ("chrX", "chrY") and index == 1 else index
+                    stream.write(f"{chrom}_{read_id}\t0\t{chrom}\t1\t60\t4M\t*\t0\t0\tG{allele}T\tIIII{tag}\n")
         for args in (["faidx", fasta], ["view", "--no-PG", "-bo", bam, sam], ["index", bam]):
             subprocess.run(["samtools", *args], check=True, capture_output=True)
         return fasta, bam
+
+    @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
+    @unittest.skipUnless(shutil.which("samtools"), "samtools required to build a synthetic maternal BAM")
+    def test_identity_exclusions_reach_fetal_sex_from_bam_and_portable_tables(self):
+        from unittest.mock import patch
+        from test_native_r_locus_review import run_plan
+
+        fasta, bam = self.maternal_bam(repeat_xy=True)
+        dnp, snp = self.root / "dnp.tsv", self.root / "snp.tsv"
+        dnp.write_text("chr1\t2\t3\tAC\tGT\nchrX\t2\t3\tAC\tGT\n")
+        snp.write_text("chr\tpos\tref\talt\nchrY\t2\tA\tG\n")
+        settings = {"scientific_settings": {"baq": False}}
+        plan = {"schema_version": 1, "samples": [{"id": "mother", "kind": "bam", "path": str(bam)}],
+                "steps": [
+                    {"id": "dnp", "workflow": "dnp-call", "inputs": {
+                        "samples": ["mother"], "reference": str(fasta), "panel": str(dnp)},
+                     "parameters": {"parallel": False, **settings}},
+                    {"id": "snp", "workflow": "snp-call", "inputs": {
+                        "sample": "mother", "reference": str(fasta), "panel": str(snp)},
+                     "parameters": {"mode": "bam", **settings}},
+                    {"id": "sex", "workflow": "fetal-sex", "inputs": {
+                        "dnp": {"step": "dnp", "output": "dnp-tables", "sample": "mother"},
+                        "y": {"step": "snp", "output": "snp-tables", "sample": "mother"}}, "parameters": {}},
+                ]}
+        with patch.dict(os.environ, NEWPAT_DNP_PILEUP_HELPER=str(HELPERS / "dnp_pileup.py"),
+                        NEWPAT_DNP_BLOCKS_HELPER=str(HELPERS / "dnp_blocks.R")):
+            steps = run_plan(self.root, "from-bam", plan) / "steps"
+        actual = steps / "sex/output"
+        row, = table(actual / "Fetal_sex_summary.txt")
+        self.assertEqual([row[key] for key in ("N_A_sites", "N_X_original", "N_Y_sites", "MFF_A", "MFF_X",
+                                               "MFF_Y", "Fetal_sex")], ["1", "0", "0", "6", "NA", "NA", "Undetermined"])
+        events = table(actual / "read_identity.tsv")
+        self.assertEqual({e["sample"] for e in events}, {"mother"})
+        self.assertCountEqual([(e["chr"], e["position"]) for e in events],
+                              [(c, str(i)) for c, size in (("chrX", 4), ("chrY", 3)) for i in range(1, size + 1)])
+        # Only the two count tables travel to this invocation.
+        copies = {}
+        for role, filename in (("dnp", "dnp/output/individual_outputs/full_output_sample_0001.txt"),
+                               ("y", "snp/output/SNPcall_output.txt")):
+            folder = self.root / role
+            folder.mkdir()
+            copies[role] = shutil.copyfile(steps / filename, folder / "mother.txt").as_posix()
+        rerun = self.root / "portable"
+        result = execute_workflow("fetal-sex", rerun, **copies)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for source in [*actual.glob("*.txt"), actual / "read_identity.tsv"]:
+            self.assertEqual(source.read_bytes(), (rerun / "output" / source.name).read_bytes(), source.name)
 
     @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
     @unittest.skipUnless(shutil.which("samtools"), "samtools required to build a synthetic maternal BAM")
@@ -584,6 +632,89 @@ class NativeFetalSex(unittest.TestCase):
                 row = self.summary(flag, inputs, "--include_zero_coverage_Y", flag)
                 self.assertEqual([row[key] for key in ("N_Y_covered_sites", "N_Y_sites_used", "MFF_Y", "Fetal_sex")],
                                  ["1", used, mean, outcome])
+
+    def identity_inputs(self, name, *, combined=False, control=False, empty=False, zero=False):
+        root = self.root / name
+        root.mkdir()
+        sources = {}
+        for role, chromosomes in (("dnp", ("chr1", "chrX")), ("autosomes", ("chr1",)), ("x", ("chrX",)), ("y", ("Y",))):
+            if role != "y" and (role == "dnp") != combined:
+                continue
+            path = root / ("Mother.txt" if role in {"dnp", "autosomes"} else role + ".txt")
+            sources[role] = str(path)
+            y = role == "y"
+            positions = "pos" if y else "pos1\tpos2"
+            header = f"chr\t{positions}\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\tGT"
+            lines = [header + ("" if control else "\tread_identity")]
+            for chrom in chromosomes:
+                if not empty:
+                    # An ordinary missing genotype and an incomplete group are both usable.
+                    key = "10\tA\tG" if y else "10\t11\tAC\tGT"
+                    counts = {"chr1": "94\t6\t0\t100", "chrX": "98\t2\t0\t100", "Y": "12\t0\t0\t12"}
+                    lines.append(f"{chrom}\t{key}\t{counts[chrom]}\tNA" +
+                                 ("" if control else "\t9:repeated_qname:exclude_group"))
+                if y and (not empty or zero):
+                    lines.append("Y\t20\tA\tG\t0\t0\t0\t0\tNA" + ("" if control else "\tNA"))
+                if chrom == "chr1" and not empty:
+                    # A zero-read DNP from DNPcall has a missing total even
+                    # when the exclusion applies only to another marker.
+                    lines.append("chr1\t20\t21\tAC\tGT\t0\t0\t0\t" + ("0\tNA" if control else "NA\tNA\tNA"))
+                if not control:
+                    key = "30\tA\tG" if y else "30\t31\tAC\tGT"
+                    total = "0" if y else "NA"
+                    lines.append(f"{chrom}\t{key}\t0\t0\t0\t{total}\tNA\t"
+                                 "29:repeated_qname:exclude_group|31:missing_qname:exclude_marker")
+            path.write_text("\n".join(lines) + "\n")
+        return sources
+
+    def test_identity_matches_omitted_rows_including_real_zero_coverage_y_and_both_dnp_layouts(self):
+        for include in (True, False):
+            with self.subTest(include=include):
+                settings = {"include_zero_coverage_y": include}
+                outputs = []
+                for control in (True, False):
+                    name = f"rows-{include}-{control}"
+                    inputs = self.identity_inputs(name, combined=include, control=control)
+                    original = {key: Path(path).read_bytes() for key, path in inputs.items()}
+                    run = self.root / ("run-" + name)
+                    result = execute_workflow("fetal-sex", run, **inputs, scientific_settings=settings)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual({key: Path(path).read_bytes() for key, path in inputs.items()}, original)
+                    outputs.append({p.name: p.read_bytes() for p in (run / "output").glob("*.txt")})
+                self.assertEqual(outputs[0], outputs[1])
+                row, = table(run / "output/Fetal_sex_summary.txt")
+                self.assertEqual([row[k] for k in ("N_A_original", "N_X_original", "N_Y_sites", "N_Y_sites_used",
+                                                    "MFF_A", "MFF_X", "MFF_Y", "Fetal_sex")],
+                                 ["2", "1", "2", "2" if include else "1", "6", "2", "6" if include else "12", "M"])
+                report = json.loads((run / "work/input-validation.json").read_text())
+                self.assertEqual([(w["code"], w["count"]) for w in report["warnings"]],
+                                 [("fetal_sex.no_retained_reads", 1)])
+                evidence = report["read_identity"]
+                self.assertCountEqual([(e[0], e[1], e[4]) for e in evidence if e[-1] == "exclude_marker"],
+                                      [("dnp" if include else "autosomes", "chr1", 31),
+                                       ("dnp" if include else "x", "chrX", 31), ("y", "Y", 31)])
+
+    def test_identity_without_eligible_markers_does_not_impute_zero_or_classify(self):
+        for zero in (False, True):
+            with self.subTest(remaining_y_uncovered=zero):
+                name = "empty-" + str(zero)
+                inputs = self.identity_inputs(name, empty=True, zero=zero)
+                if zero:
+                    inputs.update({role: path for role, path in example("Female_fetus").items() if role != "y"})
+                run = self.root / ("run-" + name)
+                result = execute_workflow("fetal-sex", run, **inputs,
+                                          scientific_settings={"include_zero_coverage_y": not zero})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                summary, = table(run / "output/Fetal_sex_summary.txt")
+                self.assertEqual(summary["Fetal_sex"], "Undetermined")
+                self.assertEqual([summary[key] for key in ("N_Y_sites", "N_Y_sites_used")],
+                                 ["1" if zero else "0", "0"])
+                self.assertEqual({summary[key] for key in ("Reads_Y", "MFF_Y", "Ratio_B", "Ratio_C")}, {"NA"})
+                if not zero:
+                    self.assertEqual({summary[key] for key in ("N_A_original", "N_X_original", "N_A_sites",
+                                                               "N_X_sites")}, {"0"})
+                    self.assertEqual({summary[key] for key in ("Fetal_reads_A", "Fetal_reads_X", "MFF_A", "MFF_X",
+                                                               "Ratio_A")}, {"NA"})
 
     def test_imported_y_preserves_text_identifiers_and_counts_each_site_once(self):
         inputs = example("Male_fetus")

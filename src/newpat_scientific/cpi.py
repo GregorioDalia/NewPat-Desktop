@@ -12,7 +12,7 @@ from newpat_scientific.errors import ValidationError
 from newpat_scientific.presentation import validate_request_presentation
 from newpat_scientific.files import (
     FileIdentities, locus_key, nonnegative_integer, table_rows,
-    inspect_count_input, require_file, FrequencyAlleles, detect_marker_type,
+    inspect_count_input, read_identity_events, require_file, FrequencyAlleles, detect_marker_type,
     write_input_report,
 )
 from newpat_scientific.panels import read_position_panel, write_position_panel
@@ -132,6 +132,7 @@ def prepare_cpi(request: object) -> list[str]:
     frequencies = FrequencyAlleles(popfreq, marker)
     warnings = frequencies.warnings
     count_contigs = {}
+    identity_events = {}
     for item in selected:
         if not isinstance(item, dict) or set(item) != {"path", "name"}:
             raise ValidationError("Descrizione campione CPI non valida.")
@@ -140,7 +141,8 @@ def prepare_cpi(request: object) -> list[str]:
             raise ValidationError(f"Campione CPI inatteso o duplicato: {name}")
         source = require_file(_absolute_path(item["path"], "Output del caller"), "Output del caller")
         identities.claim_sample(source, name, "CPI")
-        issues, count_contigs[name] = inspect_count_input(source, marker, cpi=True, frequencies=frequencies)
+        issues, count_contigs[name] = inspect_count_input(
+            source, marker, cpi=True, frequencies=frequencies, identity_events=identity_events.setdefault(name, {}))
         warnings.extend(issues)
         samples[name] = source
     if set(samples) != set(required_names):
@@ -213,7 +215,8 @@ def prepare_cpi(request: object) -> list[str]:
         write_position_panel(records, destination, marker_type=marker)
         maps.append(f"{label}={destination}" if label else str(destination))
     normalized.extend((source, destination) for (_, source, _), destination in zip(panels, native_panels))
-    write_input_report(work_dir, "cpi", warnings, normalized=normalized, population=Path(request["popfreq"]))
+    write_input_report(work_dir, "cpi", warnings, normalized=normalized, population=Path(request["popfreq"]),
+                       identities=identity_events)
     arguments = [
         "--pileup_dir", str(staged_dir), "--out_dir", str(out_dir),
         f"--pairs={pairs}", f"--mother_prefix={request['mother_prefix']}",
@@ -236,12 +239,18 @@ def _shared_candidates(work: Path, marker: str, mother: str, father: str, panel:
         locus_key(row, panel, line, marker) for line, row in table_rows(panel, coordinates, "CPI panel")
     }
 
+    unavailable = set()
+
     def covered(name):
         path = work / "inputs" / name
         columns = coordinates | {"N_REF", "N_ALT", "N_Other", "total_count"}
         for line, row in table_rows(path, columns, "CPI counts", whitespace=True):
             key = locus_key(row, path, line, marker)
             if chromosome_region(key[0]) != "autosomes" or (selected is not None and key not in selected):
+                continue
+            if "read_identity" in row and any(action == "exclude_marker"
+                    for _, _, action in read_identity_events(row, path, line, marker)):
+                unavailable.add(key)
                 continue
             if row["total_count"] == "NA":
                 continue
@@ -273,6 +282,9 @@ def _shared_candidates(work: Path, marker: str, mother: str, father: str, panel:
         if key in maternal:
             count += 1
             other_only += int(ref + alt == 0)
+    # Paternal ambiguity excludes the same coordinate from this pair's
+    # maternal fraction. Match R even when reconciling an all-Other father.
+    maternal.difference_update(unavailable)
     if not other_only or len(maternal) != expected_maternal:
         raise ValidationError("CPI: unable to reconcile missing paternal candidate count.")
     return count

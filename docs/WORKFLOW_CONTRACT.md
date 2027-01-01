@@ -184,6 +184,10 @@ Downstream steps wait for their tables. The scheduler groups ready independent S
 
 Contamination receives individual SNP or DNP tables and records both the sample and the producing step. It stages tables as `table_0001.txt`, `table_0002.txt` and so on in the consumer's declared order. The state records the original sample identity separately.
 
+### Read identity across steps
+
+An affected count table carries the same read identity decisions whether passed as a typed reference or imported as a file. The preparer records them while validating inputs. Each downstream step writes `output/read_identity.tsv` when decisions exist, with logical sample IDs for plan inputs. A CPI uses the union of unavailable coordinates within each family, including before prenatal fetal fraction estimation. See [exclusion rules](INPUT_VALIDATION.md#how-unavailable-markers-affect-calculations) for the other analyses and the distinction from manual review.
+
 ### SNPcall preparation and sample identity
 
 Each SNPcall step selects one ID from `samples`, a SNP panel and either `bam` or `pileup` mode. DNPcall and SNPcall can read the same registered BAM independently. Different SNPcall steps have separate outputs. Their tables require references of type `snp-tables`.

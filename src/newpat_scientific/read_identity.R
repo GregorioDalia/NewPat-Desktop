@@ -58,3 +58,18 @@ newpat_write_identity <- function(events, directory) {
   write.table(events, file.path(directory, "read_identity.tsv"),
               sep = "\t", quote = FALSE, row.names = FALSE)
 }
+
+# An exported count table must carry the decision without a neighbouring file.
+# Leave unaffected samples and all in-memory scientific calculations unchanged.
+newpat_portable_counts <- function(counts, events) {
+  if (is.null(events) || !nrow(events)) return(counts)
+  ordered <- arrange(events, position, reason, action)
+  codes <- paste(as.integer(ordered$position), ordered$reason, ordered$action, sep = ":")
+  by_site <- split(codes, paste(ordered$chr, as.integer(ordered$pos1), sep = ":"))
+  position <- if ("pos1" %in% names(counts)) counts$pos1 else counts$pos
+  site <- match(names(by_site), paste(counts$chr, as.integer(position), sep = ":"))
+  if (anyNA(site)) stop("Read identity decision outside the count table")
+  counts$read_identity <- NA_character_
+  counts$read_identity[site] <- vapply(by_site, paste, collapse = "|", FUN.VALUE = character(1))
+  counts
+}

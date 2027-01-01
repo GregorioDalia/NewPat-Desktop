@@ -187,27 +187,67 @@ def detect_marker_type(path: Path, *, whitespace: bool = True, language: str = "
     return "SNP" if snp else "DNP"
 
 
+def read_identity_events(row: dict, path: Path, number: int, marker: str, *, language="it") -> tuple:
+    """Decode only explicit, marker-local evidence. GT=NA alone has many other causes."""
+    raw = row.get("read_identity")
+    if raw in (None, "NA", ""):
+        return ()
+
+    def invalid():
+        message = ("invalid read identity decision or inconsistent counts" if language == "en" else
+                   "decisione sull’identità delle letture non valida o conteggi incoerenti")
+        raise ValidationError(f"{path.name} ({number}): {message} [read_identity].")
+
+    key = locus_key(row, path, number, marker, language=language)
+    first, last = key[1], key[-1]
+    if first < 2 or last != first + (marker == "DNP"):
+        invalid()
+    events = []
+    # At most three different decisions per position, including both flanks.
+    if len(raw) > (last - first + 3) * 3 * 48:
+        invalid()
+    for entry in raw.split("|"):
+        match = re.fullmatch(r"([1-9][0-9]{0,9}):(repeated_qname|missing_qname):(exclude_group|exclude_marker)", entry)
+        if not match:
+            invalid()
+        position, reason, action = match.groups()
+        event = int(position), reason, action
+        if (not first - 1 <= event[0] <= last + 1 or event in events or
+                (reason == "missing_qname" and action != "exclude_marker")):
+            invalid()
+        events.append(event)
+    if any(action == "exclude_marker" for _, _, action in events):
+        if (row.get("GT", "NA") != "NA" or row.get("total_count", "NA") not in {"0", "NA"} or
+                any(row.get(field) != "0" for field in ("N_REF", "N_ALT", "N_Other"))):
+            invalid()
+    return tuple(events)
+
+
 def require_count_input(path: Path, marker_type: str | None = None, *, cpi: bool = True,
                         contigs: set[str] | None = None, language: str = "it",
-                        frequencies: FrequencyAlleles | None = None) -> list[dict]:
+                        frequencies: FrequencyAlleles | None = None, identity_events: dict | None = None) -> list[dict]:
     if contigs is None:
-        return _counts(path, cpi=cpi, marker_type=marker_type, language=language, frequencies=frequencies)
-    warnings, names = inspect_count_input(path, marker_type, cpi=cpi, language=language, frequencies=frequencies)
+        return _counts(path, cpi=cpi, marker_type=marker_type, language=language, frequencies=frequencies,
+                       identity_events=identity_events)
+    warnings, names = inspect_count_input(
+        path, marker_type, cpi=cpi, language=language, frequencies=frequencies, identity_events=identity_events)
     contigs.update(name.strip() for name in names)
     return warnings
 
 
 def inspect_count_input(path: Path, marker_type: str | None, *, cpi: bool,
-                        language: str = "it", frequencies: FrequencyAlleles | None = None) -> tuple[list[dict], set[str]]:
+                        language: str = "it", frequencies: FrequencyAlleles | None = None,
+                        identity_events: dict | None = None) -> tuple[list[dict], set[str]]:
     """Also return original names so staging detects padding before normalizing aliases."""
     names = set()
-    warnings = _counts(path, cpi=cpi, marker_type=marker_type, contigs=names, language=language, frequencies=frequencies)
+    warnings = _counts(path, cpi=cpi, marker_type=marker_type, contigs=names, language=language,
+                       frequencies=frequencies, identity_events=identity_events)
     return warnings, names
 
 
 def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
             contigs: set[str] | None = None, language: str = "it",
-            frequencies: FrequencyAlleles | None = None) -> list[dict]:
+            frequencies: FrequencyAlleles | None = None, identity_events: dict | None = None) -> list[dict]:
     seen = set()
     warnings = []
     detected = detect_marker_type(path, language=language)
@@ -232,6 +272,10 @@ def _counts(path: Path, *, cpi: bool, marker_type: str | None = None,
             raise ValidationError(f"{path.name}: row {number}, duplicate coordinates: {key}." if language == "en" else
                                   f"{path.name}: riga {number}, coordinate duplicate: {key}.")
         seen.add(identity)
+        if "read_identity" in row:
+            events = read_identity_events(row, path, number, marker_type, language=language)
+            if events and identity_events is not None:
+                identity_events[key] = events
         counts = [nonnegative_integer(row[name], path, number, name, language=language)
                   for name in ("N_REF", "N_ALT", "N_Other")]
         if "total_count" in row:
@@ -497,8 +541,17 @@ def require_population_frequencies(path: Path, marker_type: str | None = None, *
     return warnings
 
 
+def input_read_identity(request: dict):
+    """Reuse the decisions collected during validation, before R filtered any rows."""
+    validation = Path(request["work_dir"]) / "input-validation.json"
+    if not validation.is_file():
+        return ()
+    return json.loads(validation.read_bytes()).get("read_identity", ())
+
+
 def write_input_report(work_dir: Path, workflow: str, warnings: list[dict], *,
-                       normalized=None, population: Path | None = None, reference_check=None) -> None:
+                       normalized=None, population: Path | None = None, reference_check=None,
+                       identities: dict | None = None) -> None:
     """Record warnings and normalization provenance without changing source data."""
     copies = []
     for original, prepared in normalized or []:
@@ -509,6 +562,13 @@ def write_input_report(work_dir: Path, workflow: str, warnings: list[dict], *,
         copies.append(values)
     report = {"schema_version": 1, "workflow": workflow, "status": "validated",
               "warnings": warnings, "normalizations": copies}
+    # Persist only observed events. Never scan a BAM or a count table again for reporting.
+    if identities and any(identities.values()):
+        report["read_identity"] = [
+            [source, key[0], key[1], key[-1], position, reason, action]
+            for source, loci in identities.items() for key, events in loci.items()
+            for position, reason, action in events
+        ]
     if reference_check is not None:
         report["reference_check"] = reference_check
     if population is not None:

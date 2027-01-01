@@ -61,6 +61,7 @@ def _file_label_it(name):
     if name in {"output_AllGenotypes.txt", "SNPcall_AllGenotypes.txt", "merged_genotypes.tsv"}:
         return "Matrice dei genotipi"
     fixed = {"Fetal_sex_summary.txt": "Riepilogo del sesso fetale",
+             "read_identity.tsv": "Identità delle letture per marcatore",
              "CPI_frequency_numeric_limits.tsv": "Frequenze sotto il limite numerico",
              "Autosomal_informative_sites.txt": "Siti autosomici informativi",
              "X_informative_sites.txt": "Siti X informativi", "Y_sites.txt": "Siti del cromosoma Y",
@@ -121,6 +122,7 @@ def _file_label(name, language="it"):
         "Registro dell’esecuzione": "Execution log", "Configurazione dell’interfaccia": "Interface configuration",
         "Corrispondenza dei campioni": "Sample mapping", "Rapporto dell’esperimento": "Experiment report",
         "Controlli dei risultati scientifici": "Scientific result checks",
+        "Identità delle letture per marcatore": "Read identity by marker",
         "Distribuzione dei genotipi": "Genotype distribution", "Distribuzione delle letture ALT": "ALT read distribution",
         "Distribuzione delle letture REF": "REF read distribution", "Distribuzione delle altre letture": "Other-read distribution",
         "Loci con genotipo assegnato in comune fra campioni": "Shared loci with assigned genotypes", "Contaminazione per sito": "Per-site contamination",
@@ -1483,7 +1485,18 @@ class ResultsStore:
         for item in artifact_index.values():
             if item.get("step_id") == descriptor.get("step_id") and item.get("native_name") and item.get("sample_id"):
                 sample_labels[item["native_name"]] = labels_by_id.get(item["sample_id"], item["sample_id"])
-        if descriptor.get("sample_id"):
+        if descriptor.get("is_read_identity"):
+            # View native aliases under the same logical IDs as the report.
+            module, owner = descriptor.get("module"), descriptor.get("step_id")
+            sample_labels = {}
+            if module == "dnp-call" or context["metadata"].get("workflow") == "contamination":
+                sample_labels = {item["native_name"]: item["sample_id"] for item in artifact_index.values()
+                                 if item.get("step_id") == owner and item.get("native_name") and item.get("sample_id")}
+            elif module == "snp-call":
+                sample_labels = {"sample_0001": item["sample_id"] for path, item in artifact_index.items()
+                                 if item.get("step_id") == owner and path.endswith("/SNPcall_output.txt")
+                                 and item.get("sample_id")}
+        elif descriptor.get("sample_id"):
             # SNP standalone summaries always name their one internal column sample_0001.
             sample_labels["sample_0001"] = descriptor.get("sample_label") or descriptor["sample_id"]
         return {"file": descriptor, "columns": [column_description(k, language=self.language, samples=sample_labels, headers=columns) for k in columns],

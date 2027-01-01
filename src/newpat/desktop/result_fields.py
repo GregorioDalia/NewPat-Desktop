@@ -152,6 +152,14 @@ SITE_REASONS = {
     "quality_filter": ("Filtro di qualità non superato", "Quality filter not passed"),
     "father_unassigned": ("Genotipo paterno non assegnato", "Father genotype unassigned"),
 }
+READ_IDENTITY_REASONS = {
+    "repeated_qname": ("Identificativo ripetuto alla stessa posizione", "Repeated read name at one position"),
+    "missing_qname": ("Identificativo mancante", "Missing read name"),
+}
+READ_IDENTITY_ACTIONS = {
+    "exclude_marker": ("Marcatore non valutabile", "Marker unavailable"),
+    "exclude_group": ("Gruppo incompleto omesso", "Incomplete group omitted"),
+}
 GENOTYPE_COMBINATIONS = {
     "hom_hom": ("Madre omozigote, figlio omozigote", "Homozygous mother, homozygous child"),
     "hom_het": ("Madre omozigote, figlio eterozigote", "Homozygous mother, heterozygous child"),
@@ -179,6 +187,11 @@ def translation(pair, language="it"):
 def column_description(key: str, *, language="it", samples: dict | None = None, headers=()) -> dict:
     """Describe a native column without changing its identifier or values."""
     label = FIELDS.get(key)
+    if key == "read_identity":
+        label = ("Identità delle letture", "Read identity")
+    if "reason" in headers and "action" in headers and "position" in headers:
+        label = {"sample": ("Campione", "Sample"), "position": ("Posizione interessata", "Affected position"),
+                 "reason": ("Motivo", "Reason"), "action": ("Azione", "Action")}.get(key, label)
     if key == "Log10_CPI_native":
         # Audit value only. FIELDS also drives the list of reported estimates.
         label = ("log₁₀(CPI) nativo di R", "log₁₀(CPI) from R")
@@ -247,6 +260,12 @@ def column_description(key: str, *, language="it", samples: dict | None = None, 
         result["values"] = {"unqualified_marker_combination": translation((
             "Lo script R non classifica questa combinazione", "The R script does not classify this marker combination"
         ), language)}
+    if "reason" in headers and "action" in headers and "position" in headers:
+        if key == "sample" and samples:
+            result["values"] = samples
+        if key in {"reason", "action"}:
+            values = READ_IDENTITY_REASONS if key == "reason" else READ_IDENTITY_ACTIONS
+            result["values"] = {k: translation(v, language) for k, v in values.items()}
     if key in {"Status", "Reason"}:
         result["values"] = {k: translation(v, language) for k, v in SITE_REASONS.items()}
     if key == "Genotype_combination":

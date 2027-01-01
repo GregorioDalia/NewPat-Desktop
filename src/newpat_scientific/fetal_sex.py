@@ -9,7 +9,10 @@ import shutil
 
 from newpat_scientific.chromosomes import chromosome_region, primary_chromosome
 from newpat_scientific.errors import ValidationError
-from newpat_scientific.files import detect_marker_type, locus_key, nonnegative_integer, require_file, table_rows, write_input_report
+from newpat_scientific.files import (
+    detect_marker_type, input_read_identity, locus_key, nonnegative_integer, read_identity_events, require_file, table_rows,
+    write_input_report,
+)
 from newpat_scientific.settings import normalize_settings
 
 ROLES = ("autosomes", "x", "y")
@@ -63,8 +66,8 @@ def _region_markers(sources, declared=None, *, language="en"):
     return observed
 
 
-def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, caller_warnings=None,
-                 language: str = "en") -> None:
+def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, project_regions=False,
+                 warnings=None, identities=None, language: str = "en") -> None:
     label = _table_label(role, language)
     path = require_file(path, label, language=language)
     markers = _marker_columns(marker_type)
@@ -77,13 +80,13 @@ def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, c
     first_empty_total = None
     for number, row in table_rows(path, set(markers) | set(COUNTS), label, language=language):
         chromosome, *positions = locus_key(row, path, number, marker_type, language=language)
-        if caller_warnings is not None:
+        if project_regions:
             # Project the same key shown in manual review and write it into the staged copy.
             # Standalone inputs go directly to R and still require an unpadded chromosome.
             row["chr"] = chromosome
         region = chromosome_region(row["chr"])
         if region not in regions:
-            if caller_warnings is not None and role in {"dnp", "y"}:
+            if project_regions and role in {"dnp", "y"}:
                 continue
             raise ValidationError(f"{path.name}: riga {number}, cromosoma non previsto per la tabella "
                                   f"«{_ITALIAN_REGIONS[role]}»." if language == "it" else
@@ -107,14 +110,22 @@ def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, c
         observed.add(region)
         ref, alt, other = (nonnegative_integer(row[col], path, number, col, language=language)
                            for col in COUNTS[:3])
-        if marker_type == "DNP" and caller_warnings is not None and row["total_count"] == "NA" and not (ref or alt or other):
+        events = read_identity_events(row, path, number, marker_type, language=language)
+        if events and identities is not None:
+            identities.setdefault(role, {})[(chromosome, *positions)] = events
+        excluded = any(action == "exclude_marker" for _, _, action in events)
+        portable_zero = "read_identity" in row and row.get("GT") == "NA"
+        if (not excluded and marker_type == "DNP" and (project_regions or portable_zero)
+                and row["total_count"] == "NA" and not (ref or alt or other)):
             # DNPcall outer-joins the panel with its counts of retained reads. An absent group has zero retained reads.
             row["total_count"] = "0"
             empty_totals += 1
             if first_empty_total is None:
                 first_empty_total = number
-        total = nonnegative_integer(row["total_count"], path, number, "total_count", language=language)
-        if total < ref + alt + other:
+        # Keep the caller's missing total on an excluded row. It must remain
+        # distinguishable from a measured zero through any split or projection.
+        if not (excluded and row["total_count"] == "NA") and nonnegative_integer(
+                row["total_count"], path, number, "total_count", language=language) < ref + alt + other:
             raise ValidationError(f"{path.name}: riga {number}, total_count è inferiore a N_REF + N_ALT + N_Other."
                                   if language == "it" else
                                   f"{path.name}: total_count is too small on line {number}.")
@@ -125,9 +136,9 @@ def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, c
                 writer.writeheader()
                 writers[region] = writer
             writers[region].writerow(row)
-    if empty_totals:
-        caller_warnings.append({"code": "fetal_sex.no_retained_reads", "row": first_empty_total, "path": str(path),
-                                "count": empty_totals, "message": f"Staged {empty_totals} DNP loci with zero retained reads."})
+    if empty_totals and warnings is not None:
+        warnings.append({"code": "fetal_sex.no_retained_reads", "row": first_empty_total, "path": str(path),
+                         "count": empty_totals, "message": f"Staged {empty_totals} DNP loci with zero retained reads."})
     if not seen:
         raise ValidationError(f"{path.name}: nessun marcatore per {_ITALIAN_REGIONS[role]} nella tabella."
                               if language == "it" else
@@ -142,7 +153,7 @@ def _check_table(path: Path, role: str, marker_type: str, split_files=None, *, c
 
 
 def validate_inputs(autosomes=None, x=None, y=None, *, dnp=None, project_regions=False, region_markers=None,
-                    language: str = "en") -> dict[str, str]:
+                    identities=None, warnings=None, language: str = "en") -> dict[str, str]:
     """Return the regional marker types checked against the actual input tables."""
     tables = {key: path for key, path in (("autosomes", autosomes), ("x", x), ("y", y), ("dnp", dnp))
               if path is not None}
@@ -153,11 +164,11 @@ def validate_inputs(autosomes=None, x=None, y=None, *, dnp=None, project_regions
     markers = _region_markers(tables, region_markers, language=language)
     for role, path in tables.items():
         _check_table(path, role, "DNP" if role == "dnp" else markers[role],
-                     caller_warnings=[] if project_regions else None, language=language)
+                     project_regions=project_regions, warnings=warnings, identities=identities, language=language)
     return markers
 
 
-def _split_dnp(source: Path, work: Path) -> tuple[Path, Path]:
+def _split_dnp(source: Path, work: Path, *, identities=None, warnings=None) -> tuple[Path, Path]:
     # R derives Sample from the autosomal filename. Keep the source basename.
     directory = work / "regional-dnp"
     directory.mkdir()
@@ -167,7 +178,8 @@ def _split_dnp(source: Path, work: Path) -> tuple[Path, Path]:
         x = directory / "X.tsv"
         with autosomes.open("x", encoding="utf-8", newline="") as auto_file, x.open(
                 "x", encoding="utf-8", newline="") as x_file:
-            _check_table(source, "dnp", "DNP", {"autosomes": auto_file, "x": x_file})
+            _check_table(source, "dnp", "DNP", {"autosomes": auto_file, "x": x_file},
+                         identities=identities, warnings=warnings)
     except BaseException:
         shutil.rmtree(directory)
         raise
@@ -188,12 +200,14 @@ def stage_calling_tables(sources: dict[str, Path], directory: Path, *, sample: s
         with tables["autosomes"].open("x", encoding="utf-8", newline="") as autosomes, tables["x"].open(
                 "x", encoding="utf-8", newline="") as x:
             if "dnp" in sources:
-                _check_table(sources["dnp"], "dnp", "DNP", {"autosomes": autosomes, "x": x}, caller_warnings=warnings)
+                _check_table(sources["dnp"], "dnp", "DNP", {"autosomes": autosomes, "x": x},
+                             project_regions=True, warnings=warnings)
             else:
-                _check_table(sources["autosomes"], "autosomes", markers["autosomes"], {"autosomes": autosomes}, caller_warnings=warnings)
-                _check_table(sources["x"], "x", markers["x"], {"x": x}, caller_warnings=warnings)
+                _check_table(sources["autosomes"], "autosomes", markers["autosomes"], {"autosomes": autosomes},
+                             project_regions=True, warnings=warnings)
+                _check_table(sources["x"], "x", markers["x"], {"x": x}, project_regions=True, warnings=warnings)
         with tables["y"].open("x", encoding="utf-8", newline="") as y:
-            _check_table(sources["y"], "y", markers["y"], {"y": y}, caller_warnings=warnings)
+            _check_table(sources["y"], "y", markers["y"], {"y": y}, project_regions=True, warnings=warnings)
     except BaseException:
         shutil.rmtree(directory)
         raise
@@ -229,18 +243,32 @@ def prepare_fetal_sex(request: dict, *, caller_warnings=(), caller_normalization
         raise ValidationError("Fetal-sex output directory must be new or empty.")
     values = normalize_settings("fetal-sex", request.get("scientific_settings"))
     normalized = list(caller_normalizations)
+    identities = {}
+    warnings = []
     if "dnp" in sources:
         _region_markers(sources, request.get("region_markers"))
-        _check_table(sources["y"], "y", "SNP")
+        _check_table(sources["y"], "y", "SNP", identities=identities)
         work.mkdir(parents=True, exist_ok=True)
-        autosomes, x = _split_dnp(sources["dnp"], work)
+        autosomes, x = _split_dnp(sources["dnp"], work, identities=identities, warnings=warnings)
         normalized = [(sources["dnp"], autosomes), (sources["dnp"], x)]
     else:
-        validate_inputs(**sources, region_markers=request.get("region_markers"))
+        validate_inputs(**sources, region_markers=request.get("region_markers"), identities=identities, warnings=warnings)
         work.mkdir(parents=True, exist_ok=True)
+        # A standalone annotated DNP can also contain ordinary uncovered
+        # loci. Only create a working copy when a missing total needs fixing.
+        zero_totals = {w["path"] for w in warnings if w["code"] == "fetal_sex.no_retained_reads"}
+        for role, source in sources.items():
+            if str(source) not in zero_totals:
+                continue
+            prepared = work / role / source.name
+            prepared.parent.mkdir()
+            with prepared.open("x", encoding="utf-8", newline="") as handle:
+                _check_table(source, role, "DNP", {role: handle})
+            normalized.append((source, prepared))
+            sources[role] = prepared
         autosomes, x = sources["autosomes"], sources["x"]
     out.mkdir(parents=True, exist_ok=True)
-    write_input_report(work, "fetal-sex", list(caller_warnings), normalized=normalized)
+    write_input_report(work, "fetal-sex", [*caller_warnings, *warnings], normalized=normalized, identities=identities)
     # The R script requires a new destination even when the client has already created out.
     argv = ["--autosomes", str(autosomes), "--X", str(x), "--Y", str(sources["y"]),
             "--out", str(out / ".native-fetal-sex")]
@@ -265,7 +293,20 @@ def _y_site_counts(records, path: Path, include_zero: bool) -> tuple[int, int, i
     return total, covered, included
 
 
-def validate_tables(request: dict, directory: Path) -> None:
+def _excluded_loci(events):
+    return {(primary_chromosome(chrom), first, last)
+            for _, chrom, first, last, _, _, action in events if action == "exclude_marker"}
+
+
+def _checked_sites(records, path, marker, excluded):
+    for number, row in records:
+        chrom, *positions = locus_key(row, path, number, marker, language="en")
+        if (primary_chromosome(chrom), positions[0], positions[-1]) in excluded:
+            raise ValidationError(f"{path.name}: row {number} retains an excluded marker.")
+        yield number, row
+
+
+def validate_tables(request: dict, directory: Path, *, events=None) -> None:
     values = normalize_settings("fetal-sex", request.get("scientific_settings"))
     path = directory / SUMMARY
     settings_columns = {key: flag[:1].upper() + flag[1:] for key, flag in NATIVE_FLAGS.items()}
@@ -301,9 +342,21 @@ def validate_tables(request: dict, directory: Path) -> None:
                 valid = False
         if not valid:
             raise ValidationError(f"Fetal-sex summary differs from the requested {col}.")
+    excluded = _excluded_loci(input_read_identity(request) if events is None else events)
+    affected = {chromosome_region(chrom) for chrom, _, _ in excluded}
+    unavailable = set()
+    for role, denominator, missing in (
+        ("autosomes", "N_A_original", ("Fetal_reads_A", "MFF_A", "Ratio_A", "Ratio_B")),
+        ("x", "N_X_original", ("Fetal_reads_X", "MFF_X", "Ratio_A", "Ratio_C")),
+        ("y", "N_Y_sites_used", ("Reads_Y", "MFF_Y", "Ratio_B", "Ratio_C")),
+    ):
+        if role in affected and not nonnegative_integer(row[denominator], path, number, denominator):
+            unavailable.update(missing)
+    if any(row[field] != "NA" for field in unavailable):
+        raise ValidationError("A fetal-sex estimate was reported without eligible markers after read exclusions.")
     for col in ("MFF_A", "MFF_X", "MFF_Y", "Ratio_A", "Ratio_B", "Ratio_C"):
         if row[col] == "NA":
-            if col == "MFF_Y" or row["Fetal_sex"] in {"F", "M"}:
+            if (col == "MFF_Y" and col not in unavailable) or row["Fetal_sex"] in {"F", "M"}:
                 raise ValidationError(f"Unexpected missing value in fetal-sex summary: {col}.")
             continue
         try:
@@ -318,6 +371,8 @@ def validate_tables(request: dict, directory: Path) -> None:
             "ratio_Ref_mother", "ratio_Other", "fetal_reads", "fetal_percent"}
         audit = directory / SITE_TABLES[role]
         records = table_rows(audit, set(_marker_columns(markers[role])) | set(COUNTS) | extra, role)
+        if role in affected:
+            records = _checked_sites(records, audit, markers[role], excluded)
         if role == "y":
             actual, covered, included = _y_site_counts(records, audit, values["include_zero_coverage_y"])
             for field, measured in (("N_Y_covered_sites", covered), ("N_Y_sites_used", included)):

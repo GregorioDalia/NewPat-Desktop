@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 import math
 
 from newpat.desktop.report_charts import detail_charts, sample_cpi_curve, site_label
-from newpat.desktop.result_fields import FIELDS, MISSING, column_description, read_count
+from newpat.desktop.result_fields import (
+    FIELDS, MISSING, READ_IDENTITY_ACTIONS, READ_IDENTITY_REASONS, column_description, read_count,
+)
 from newpat.desktop.result_files import case_digest, public_label
 from newpat.errors import ValidationError
 from newpat_scientific.chromosomes import prefix_alias
@@ -20,6 +22,8 @@ _MAX_POSTNATAL_ROWS = 20_000
 _MAX_POSTNATAL_BYTES = 16 * 1024 * 1024
 _MAX_FREQUENCY_ROWS = 20_000
 _MAX_FREQUENCY_BYTES = 16 * 1024 * 1024
+_MAX_IDENTITY_ROWS = 20_000
+_MAX_IDENTITY_BYTES = 16 * 1024 * 1024
 
 
 @dataclass
@@ -652,6 +656,103 @@ def _manual_exclusions(record, case, entry, family):
     return list(sites.values())
 
 
+@dataclass
+class IdentityReportTables:
+    """Read each verified decision table once per PDF, even for shared parents."""
+    by_file: dict = field(default_factory=dict)
+    size: int = 0
+    printed: int = 0
+
+    def select(self, store, run_id, descriptor, members, detailed):
+        lang = store.language
+        limit = _text(lang,
+            "Il rapporto può includere fino a 20.000 decisioni e 16 MiB di tabelle sull’identità delle letture. "
+            "Seleziona meno risultati o consulta le tabelle complete nell’archivio.",
+            "A report can include up to 20,000 read identity decisions and 16 MiB of decision tables. "
+            "Select fewer results or consult the full tables in the archive.")
+        invalid = _text(lang, "Tabella delle decisioni sull’identità delle letture non valida.",
+                        "Invalid read identity decision table.")
+        key = descriptor["id"]
+        if key not in self.by_file:
+            self.size += descriptor["size_bytes"]
+            if self.size > _MAX_IDENTITY_BYTES:
+                raise ValidationError(limit)
+            table = store.report_table(run_id, descriptor, limit=_MAX_IDENTITY_ROWS, require_digest=True)
+            if table["total"] != len(table["rows"]):
+                raise ValidationError(limit)
+            grouped = {}
+            for row in table["rows"]:
+                try:
+                    native, chrom = row["sample"], row["chr"]
+                    first, last, position = (int(row[k]) for k in ("pos1", "pos2", "position"))
+                    reason, action = row["reason"], row["action"]
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise ValidationError(invalid) from exc
+                if (not native or not chrom or first < 2 or last - first not in (0, 1)
+                        or not first - 1 <= position <= last + 1
+                        or reason not in READ_IDENTITY_REASONS or action not in READ_IDENTITY_ACTIONS
+                        or reason == "missing_qname" and action != "exclude_marker"):
+                    raise ValidationError(invalid)
+                grouped.setdefault(native, []).append((chrom, first, last, position, reason, action))
+            if not grouped:
+                raise ValidationError(invalid)
+            self.by_file[key] = grouped
+        grouped = self.by_file[key]
+        # Fetal sex has a single maternal result per step, with potentially
+        # different input identifiers for the three regions.
+        if members is None:
+            members = {sample: sample for sample in sorted(grouped)}
+        if detailed:
+            self.printed += sum(len(grouped.get(name, ())) for name in members)
+            if self.printed > _MAX_IDENTITY_ROWS:
+                raise ValidationError(limit)
+        return [(sample, *row) for name, sample in members.items() for row in grouped.get(name, ())]
+
+
+def _identity_members(case, entry, source, family, workflow, lang):
+    module = case["module"]
+    if module == "fetal-sex":
+        return None
+    invalid = _text(lang, "La tabella delle decisioni non è associabile ai campioni del risultato.",
+                    "The read identity table cannot be matched to the result samples.")
+    if module in {"cpi", "cpin"}:
+        roles = ("mother", "father", "child") if module == "cpin" else ("mother", "father")
+        if not family or not all(family.get(role) for role in roles):
+            raise ValidationError(invalid)
+        return {family[r]: family[r] for r in roles}
+    sample = entry.get("sample_id")
+    native = sample
+    if module == "dnp-call":
+        native = source.get("native_name")
+    elif module == "snp-call":
+        native = "sample_0001"
+    elif workflow == "contamination":  # Standalone output preserves the native stem.
+        native = entry["row"].get("individuo")
+    if not sample or not native:
+        raise ValidationError(invalid)
+    return {native: sample}
+
+
+def _identity_table(events, lang):
+    def t(it, en):
+        return _text(lang, it, en)
+
+    rows = []
+    for sample, chrom, first, last, position, reason, action in events:
+        marker = "SNP" if first == last else "DNP"
+        locus = f"{_public_label(chrom)}:{first}" + (f"–{last}" if marker == "DNP" else "")
+        rows.append([_public_label(sample), marker, locus, str(position),
+                     t(*READ_IDENTITY_REASONS[reason]), t(*READ_IDENTITY_ACTIONS[action])])
+    return {"title": t("Identità delle letture", "Read identity"),
+            "columns": [t("Campione", "Sample"), t("Marcatore", "Marker"), t("Coordinate", "Coordinates"),
+                        t("Posizione interessata", "Affected position"), t("Motivo", "Reason"), t("Azione", "Action")],
+            "rows": rows,
+            "note": t("Le posizioni interessate possono includere le basi adiacenti. "
+                      "L’omissione di un gruppo incompleto non esclude da sola il marcatore.",
+                      "Affected positions can include flanking bases. "
+                      "Omitting an incomplete group alone does not exclude the marker.")}
+
+
 def _frequency_table(table, usage, lang):
     """Keep the original signed decimal, including differences smaller than a float ULP."""
     def t(it, en):
@@ -686,7 +787,7 @@ def _frequency_table(table, usage, lang):
 
 
 def _build_selected_report(store, run_id, selected, record, *, detailed, postnatal_sites=None,
-                           frequency_tables=None, table_digests=None):
+                           frequency_tables=None, table_digests=None, identity_tables=None):
     lang = store.language
     def t(it, en):
         return _text(lang, it, en)
@@ -758,6 +859,22 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
         count = _pair(t("Loci esclusi manualmente", "Manually excluded loci"), len(exclusions))
         result["facts"].append(count)
         metrics["manual_exclusions"] = count
+    events = []
+    if audit := group.get("read_identity", {}).get(step_id):
+        members = _identity_members(case, entry, source, family, record["workflow"], lang)
+        events = (identity_tables or IdentityReportTables()).select(store, run_id, audit, members, detailed)
+        if table_digests is not None:
+            table_digests[audit["relative_path"]] = audit["recorded_sha256"]
+    if events:
+        # Count each sample-marker pair once, even if several positions are
+        # ambiguous or a second name had only incomplete support.
+        excluded = {e[:4] for e in events if e[-1] == "exclude_marker"}
+        partial = {e[:4] for e in events} - excluded
+        count = _pair(t("Identità delle letture per campione", "Read identity by sample"),
+                      t(f"Siti non valutabili {len(excluded)} · altri siti con gruppi omessi {len(partial)}",
+                        f"Unavailable sites {len(excluded)} · other sites with groups omitted {len(partial)}"))
+        result["facts"].append(count)
+        metrics["read_identity"] = count
     usage = entry.get("dnp_frequency_usage")
     if usage:
         warning = entry["summary"]["frequency_warning"]
@@ -807,6 +924,8 @@ def _build_selected_report(store, run_id, selected, record, *, detailed, postnat
         table = budget.read(store, run_id, files[usage["file_id"]], require_digest=True)
         result.setdefault("tables", [result["table"]] if result["table"] else []).append(
             _frequency_table(table, usage, lang))
+    if events:
+        result.setdefault("tables", [result["table"]] if result["table"] else []).append(_identity_table(events, lang))
     if exclusions:
         has_reasons = any(reason for _, _, reason in exclusions)
         scope = t("Famiglia", "Family") if family else t("Campione", "Sample")

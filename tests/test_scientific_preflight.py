@@ -29,6 +29,30 @@ class ScientificPreflightTests(unittest.TestCase):
                               "\n" + "\n".join(rows) + "\n", encoding="utf-8")
         return self.table
 
+    def test_imported_read_identity_is_explicit_local_and_consistent(self):
+        header = "\ttotal_count\tGT\tread_identity"
+        group = "9:repeated_qname:exclude_group"
+        marker = "12:missing_qname:exclude_marker"
+        for cpi in (False, True):
+            events = {}
+            for value in ("NA", group):
+                path = self.counts(extra_header=header, extra_row=f"\t100\tNA\t{value}")
+                require_count_input(path, "DNP", cpi=cpi, identity_events=events)
+                self.assertEqual(bool(events), value == group)
+            path = self.counts("chr1\t10\t11\t0\t0\t0", header, f"\tNA\tNA\t{group}|{marker}")
+            require_count_input(path, "DNP", cpi=cpi, identity_events=events)
+            self.assertEqual(events, {("chr1", 10, 11): ((9, "repeated_qname", "exclude_group"),
+                                                        (12, "missing_qname", "exclude_marker"))})
+            for value in (marker.replace("12", "13"), marker.replace("marker", "group"), group + "|" + group,
+                          group + "|", group.replace("repeated", "unknown"), "NA|" + marker, "0" * 1000):
+                path = self.counts("chr1\t10\t11\t0\t0\t0", header, f"\tNA\tNA\t{value}")
+                with self.subTest(cpi=cpi, value=value), self.assertRaisesRegex(ValidationError, "read_identity"):
+                    require_count_input(path, "DNP", cpi=cpi)
+            for ref, total, gt in ((1, 1, "NA"), (0, 0, "0/0"), (0, 1, "NA")):
+                path = self.counts(f"chr1\t10\t11\t{ref}\t0\t0", header, f"\t{total}\t{gt}\t{marker}")
+                with self.subTest(cpi=cpi, gt=gt, ref=ref), self.assertRaisesRegex(ValidationError, "read_identity"):
+                    require_count_input(path, "DNP", cpi=cpi)
+
     def test_counts_reject_invalid_values_without_rewriting(self):
         for value in ("-1", "0.5", "NA", "NaN", "Inf", "-Inf", "1e100000000", "abc"):
             with self.subTest(value=value):

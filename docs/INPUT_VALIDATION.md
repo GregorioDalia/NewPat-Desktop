@@ -114,9 +114,44 @@ reason (`repeated_qname` or `missing_qname`) and action (`exclude_group` or
 once. The file contains no read names. The output validator checks each
 decision against the sample and panel, records the file digest and requires
 `GT=NA` and zero allele counts for unavailable markers. Use the explicit
-reason to distinguish these rows from ordinary missing genotypes. The
-caller check alone does not establish how a downstream calculation treats
-an unavailable marker.
+reason to distinguish these rows from ordinary missing genotypes.
+
+DNPcall and SNPcall append a final `read_identity` column only to individual
+count tables with decisions. Each value is `NA` or one or more
+`position:reason:action` entries separated by `|`. For example,
+`49:repeated_qname:exclude_group|50:missing_qname:exclude_marker` identifies
+two decisions in the same window. The marker exclusion takes precedence.
+NewPat checks the column against the caller's decision file. On import it
+checks positions, actions, reasons and consistency with the counts. Keep
+the column when moving a table to another analysis. Older tables without
+this evidence still work, but a missing annotation cannot be recovered
+from a missing genotype or from zero counts.
+
+### How unavailable markers affect calculations
+
+A group omission alone leaves the marker eligible under the usual filters.
+A marker exclusion has the same numerical effect as omitting that site
+from the following calculations.
+
+| Analysis | Scope of the omission |
+| --- | --- |
+| Contamination | Only the affected sample. Omit the site from the informative count, mean and sample standard deviation, even if zero fractions are included. |
+| Prenatal CPI | The affected pair if either member is affected. Omit the site before estimating the fetal fraction and computing the curve. Evaluate other pairs separately. |
+| Postnatal CPI | The affected trio if any member is affected. Evaluate other trios separately, including those sharing a parent. |
+| Fetal sex | The affected sample and region. Omit the site from sums and denominators even when zero-coverage Y sites are included. |
+
+A count of eligible sites can be zero. Undefined estimates are `NA`.
+For fetal sex, a region left without usable evidence by these exclusions
+has no estimate. An ordinary uncovered Y site remains subject to the
+zero-coverage setting. For annotated DNPcall tables, a genuinely uncovered
+row with `GT=NA`, three zero allele counts and `total_count=NA` receives
+the existing no-retained-reads warning and a total of zero in the private
+fetal sex working copy. That conversion never applies to excluded markers.
+
+The downstream decision file uses the sample identifier of the analysis.
+Manual review is recorded separately. If a reviewed site also has an
+identity decision, both reasons remain available and the site is omitted
+only once.
 
 The [adjacent DNP regression](../tests/test_native_r_qname.py) keeps the
 original site's pileup fixed. Historically adding a neighbor changed one

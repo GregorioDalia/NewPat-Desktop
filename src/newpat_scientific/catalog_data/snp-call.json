@@ -3,8 +3,8 @@
   "workflow": "snp-call",
   "source": {
     "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
-    "sha256": "92e0fca447651b81efdd3213426c6485633c167355f2c7343b6a6ef984b99048",
-    "line_count": 590
+    "sha256": "a62214f04d5eccde46e1687a9ba372f208df306c306a2116c142444a3739b8f6",
+    "line_count": 591
   },
   "public_parameters": [
     {
@@ -490,7 +490,7 @@
       },
       "source_lines": [
         563,
-        565
+        566
       ],
       "description": {
         "it": "La tabella scientifica è tabulata, senza virgolette o numeri di riga. La generazione dei grafici non riscrive i valori della tabella.",
@@ -513,7 +513,7 @@
       },
       "source_lines": [
         508,
-        590
+        591
       ],
       "description": {
         "it": "I grafici per campione e i riepiloghi sono prodotti dall'helper condiviso. resources.tsv misura il tempo di chiamata e presentazione R e la memoria residente iniziale/finale: non sono tempo totale del workflow o picco RAM. I workflow con più campioni producono inoltre riepiloghi comuni.",
@@ -650,7 +650,7 @@
               28,
               65
             ],
-            "sha256": "fde28f44920728d5b6a698c9b9864e9be4a91306d5acff30a018d6ed83047000"
+            "sha256": "976cc7881848440aad24561c29bf908dd71ac874833de711097bea902cea0e56"
           },
           {
             "path": "src/newpat_scientific/panels.py",
@@ -896,10 +896,10 @@
       "evidence": {
         "path": "src/newpat_scientific/files.py",
         "source_lines": [
-          581,
-          697
+          641,
+          757
         ],
-        "sha256": "fde28f44920728d5b6a698c9b9864e9be4a91306d5acff30a018d6ed83047000"
+        "sha256": "976cc7881848440aad24561c29bf908dd71ac874833de711097bea902cea0e56"
       }
     },
     {
@@ -954,10 +954,10 @@
       "evidence": {
         "path": "src/newpat_scientific/files.py",
         "source_lines": [
-          500,
-          524
+          552,
+          584
         ],
-        "sha256": "fde28f44920728d5b6a698c9b9864e9be4a91306d5acff30a018d6ed83047000"
+        "sha256": "976cc7881848440aad24561c29bf908dd71ac874833de711097bea902cea0e56"
       }
     },
     {
@@ -977,16 +977,16 @@
       "applies_to": "snp-call",
       "origin": "NewPat Python scientific engine",
       "description": {
-        "it": "NewPat verifica le 17 colonne, coordinate e alleli del pannello, conteggi interi non negativi e totale coerente, forma dei genotipi e regola di assegnazione. NA senza informazione è ammesso; log(0) può produrre legittimamente -Inf nelle GL con qualità zero, mentre NaN e +Inf nelle GL sono errori. Gli output mancanti o malformati impediscono il successo; i valori scientifici non sono riscritti. Sono obbligatori anche i quattro PDF, il riepilogo dei genotipi coerente con la tabella e la tabella delle risorse del campione.",
-        "en": "NewPat checks the 17 columns, panel coordinates and alleles, nonnegative integer counts and consistent total, genotype form and assignment rule. NA without information is valid; log(0) may legitimately produce -Inf in GL values at zero quality, whereas NaN and +Inf in GL values are errors. Missing or malformed output prevents success; scientific values are not rewritten. The four PDFs, genotype summary consistent with the table and sample resource table are also required."
+        "it": "NewPat verifica le 17 colonne di base, coordinate e alleli del pannello, conteggi interi non negativi e totale coerente, forma dei genotipi e regola di assegnazione. NA senza informazione è ammesso; log(0) può produrre legittimamente -Inf nelle GL con qualità zero, mentre NaN e +Inf nelle GL sono errori. Gli output mancanti o malformati impediscono il successo; i valori scientifici non sono riscritti. Sono obbligatori anche i quattro PDF, il riepilogo dei genotipi coerente con la tabella e la tabella delle risorse del campione.",
+        "en": "NewPat checks the 17 required columns, panel coordinates and alleles, nonnegative integer counts and consistent total, genotype form and assignment rule. NA without information is valid; log(0) may legitimately produce -Inf in GL values at zero quality, whereas NaN and +Inf in GL values are errors. Missing or malformed output prevents success; scientific values are not rewritten. The four PDFs, genotype summary consistent with the table and sample resource table are also required."
       },
       "evidence": {
         "path": "src/newpat_scientific/outputs.py",
         "source_lines": [
           1,
-          960
+          1072
         ],
-        "sha256": "238998e5440e73ae159581e7d323262244f5edfff3ddc6ca935a4f83b5d946ca"
+        "sha256": "29d8fe1bfbd4495fd3c9a0db679a85ffc658970590924333b817928573d2306f"
       }
     },
     {
@@ -1077,7 +1077,7 @@
               11,
               11
             ],
-            "sha256": "92e0fca447651b81efdd3213426c6485633c167355f2c7343b6a6ef984b99048"
+            "sha256": "a62214f04d5eccde46e1687a9ba372f208df306c306a2116c142444a3739b8f6"
           },
           {
             "path": "src/newpat/experiments/options.py",
@@ -1117,7 +1117,7 @@
               101,
               101
             ],
-            "sha256": "92e0fca447651b81efdd3213426c6485633c167355f2c7343b6a6ef984b99048"
+            "sha256": "a62214f04d5eccde46e1687a9ba372f208df306c306a2116c142444a3739b8f6"
           },
           {
             "path": "src/newpat/resources.py",
@@ -1157,7 +1157,7 @@
               432,
               457
             ],
-            "sha256": "92e0fca447651b81efdd3213426c6485633c167355f2c7343b6a6ef984b99048"
+            "sha256": "a62214f04d5eccde46e1687a9ba372f208df306c306a2116c142444a3739b8f6"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
@@ -1268,10 +1268,10 @@
           },
           {
             "path": "src/newpat_scientific/executor.py",
-            "sha256": "2fb6677a224eb64539eb44359ad2bfe418ea45611a37180664bd612673eaafc2",
+            "sha256": "13852ed5b07966eaf18393c08101e5d89a69374d8725374527a5d0fd2f08c28e",
             "source_lines": [
               1,
-              698
+              702
             ]
           },
           {
@@ -1361,10 +1361,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/outputs.py",
-            "sha256": "238998e5440e73ae159581e7d323262244f5edfff3ddc6ca935a4f83b5d946ca",
+            "sha256": "29d8fe1bfbd4495fd3c9a0db679a85ffc658970590924333b817928573d2306f",
             "source_lines": [
               1,
-              960
+              1072
             ]
           }
         ]
@@ -1538,7 +1538,7 @@
           },
           {
             "path": "src/newpat_scientific/settings.R",
-            "sha256": "cdff6ce57a78e2642b6a7a03709a1b62b7d10881574d8d865b59a67b0c1599e3",
+            "sha256": "d17fbaeec3f072c8c3a87257dfcdde050a46b841f8d4f24dc98ad5da77d1e639",
             "source_lines": [
               1,
               106
@@ -1582,10 +1582,10 @@
           {
             "path": "src/newpat_scientific/executor.py",
             "source_lines": [
-              541,
-              698
+              545,
+              702
             ],
-            "sha256": "2fb6677a224eb64539eb44359ad2bfe418ea45611a37180664bd612673eaafc2"
+            "sha256": "13852ed5b07966eaf18393c08101e5d89a69374d8725374527a5d0fd2f08c28e"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1683,26 +1683,27 @@
         "positive_depth_missing_name": "exclude_marker in alignment mode, invalid on import",
         "repeated_name_with_gap": "exclude_group",
         "repeated_name_without_gap": "exclude_marker",
-        "decisions": "read_identity.tsv"
+        "decisions": "read_identity.tsv",
+        "portable_column": "read_identity"
       },
       "description": {
-        "it": "Una ripetizione del nome nella stessa posizione viene valutata per campione e marker, comprese le basi adiacenti. Se manca una posizione si scarta quel gruppo solo per il marker interessato. Se il gruppo copre tutta la finestra o manca il nome in un allineamento coperto, il marker riceve NA e perde le osservazioni. A profondità zero i segnaposto sono ignorati. Il file read_identity.tsv registra le cause e le azioni senza nomi di lettura.",
-        "en": "A repeated name at one position is evaluated per sample and marker, including flanks. A group that misses a position is omitted locally. Full support or an unavailable name at positive alignment depth leaves the marker unassigned with no observations. Zero-depth placeholders are ignored. The read_identity.tsv file records reasons and actions without read names."
+        "it": "Una ripetizione del nome nella stessa posizione viene valutata per campione e marker, comprese le basi adiacenti. Se manca una posizione si scarta quel gruppo solo per il marker interessato. Se il gruppo copre tutta la finestra o manca il nome in un allineamento coperto, il marker riceve NA e perde le osservazioni. A profondità zero i segnaposto sono ignorati. Il file read_identity.tsv registra le cause e le azioni senza nomi di lettura. La tabella di conteggio del campione interessato conserva posizione, causa e decisione nella colonna read_identity, anche dopo l’esportazione.",
+        "en": "A repeated name at one position is evaluated per sample and marker, including flanks. A group that misses a position is omitted locally. Full support or an unavailable name at positive alignment depth leaves the marker unassigned with no observations. Zero-depth placeholders are ignored. The read_identity.tsv file records reasons and actions without read names. The affected sample’s count table retains position, reason and action in the read_identity column, including after export."
       },
       "evidence": {
         "path": "src/newpat_scientific/read_identity.R",
-        "sha256": "670981a9cf73b6ca6c082348cf865317a45c958dc57eee47e269d8ec1b7189e8",
+        "sha256": "24cb37e429cd20f33716b639ec2827f6ddded6728d7d25e90ba44b95864d3250",
         "source_lines": [
           1,
-          60
+          75
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/outputs.py",
-            "sha256": "238998e5440e73ae159581e7d323262244f5edfff3ddc6ca935a4f83b5d946ca",
+            "sha256": "29d8fe1bfbd4495fd3c9a0db679a85ffc658970590924333b817928573d2306f",
             "source_lines": [
               1,
-              960
+              1072
             ]
           }
         ]
@@ -1824,7 +1825,7 @@
     },
     {
       "start": 508,
-      "end": 590,
+      "end": 591,
       "summary": {
         "it": "Interfaccia CLI, esportazione, grafici e misure delle risorse.",
         "en": "CLI interface, export, plots and resource measurements."

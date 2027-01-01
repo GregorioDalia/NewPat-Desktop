@@ -560,7 +560,8 @@ newpat_snp_main <- function() {
   }
   final <- call_sample(arguments$pileup, arguments$snplist, phase = phase)
   if (!is.null(phase)) phase("write")
-  write.table(final, arguments$out, sep = "\t", quote = FALSE, row.names = FALSE)
+  write.table(newpat_portable_counts(final, attr(final, "identity")), arguments$out,
+              sep = "\t", quote = FALSE, row.names = FALSE)
   if (!is.null(phase)) phase("plots")
   source(Sys.getenv("NEWPAT_PLOTS_HELPER", unset = "/opt/newpat/lib/newpat_scientific/plots.R"))
   directory <- dirname(arguments$out)

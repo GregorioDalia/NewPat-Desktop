@@ -3,8 +3,8 @@
   "workflow": "contamination",
   "source": {
     "path": "scientific/vendor/NEWPAT/contamination/detect_contamination.R",
-    "sha256": "3e3c09e02f970611daea2296dcd12c882349764a8ab7602862fc02398b84b047",
-    "line_count": 318
+    "sha256": "fe040ff2a526d36f8c8e5031c0f51801d2b064e543e185a5e1c5a884ae07b623",
+    "line_count": 324
   },
   "public_parameters": [
     {
@@ -191,7 +191,7 @@
       },
       "source_lines": [
         130,
-        182
+        188
       ],
       "description": {
         "it": "I conteggi sono validati prima dei filtri.",
@@ -207,8 +207,8 @@
         "zero_depth": "excluded"
       },
       "source_lines": [
-        179,
-        181
+        185,
+        187
       ],
       "description": {
         "it": "Il rapporto è ricavato dai conteggi REF e ALT per ogni sito con copertura utile. Il valore fornito viene controllato per segnalare incoerenze.",
@@ -220,8 +220,8 @@
       "kind": "formula",
       "value": "N_Other/(N_REF+N_ALT+N_Other)",
       "source_lines": [
-        210,
-        219
+        216,
+        225
       ],
       "description": {
         "it": "Il denominatore aggiornato include anche le letture Other; la soglia other_fraction_max è configurabile.",
@@ -233,8 +233,8 @@
       "kind": "filter",
       "value": "ratio>=homozygous_ref_min or ratio<=homozygous_alt_max",
       "source_lines": [
-        221,
-        227
+        227,
+        233
       ],
       "description": {
         "it": "Classificazione omozigote con soglie inclusive configurabili.",
@@ -249,8 +249,8 @@
         "proportion": "N_unexpected/(N_REF+N_ALT)"
       },
       "source_lines": [
-        228,
-        237
+        234,
+        243
       ],
       "description": {
         "it": "Stima per sito in proporzione, non percentuale.",
@@ -262,8 +262,8 @@
       "kind": "filter",
       "value": "include_zero controls per-site rows, site count, mean and SD",
       "source_lines": [
-        236,
-        243
+        242,
+        249
       ],
       "description": {
         "it": "Gli zeri inclusi contribuiscono alle statistiche; NA rimane distinto da zero.",
@@ -280,8 +280,8 @@
         "one_site": "SD NA"
       },
       "source_lines": [
-        254,
-        269
+        260,
+        275
       ],
       "description": {
         "it": "Riduzioni sulla sequenza originale dei siti selezionati.",
@@ -302,8 +302,8 @@
         ]
       },
       "source_lines": [
-        266,
-        318
+        272,
+        324
       ],
       "description": {
         "it": "Tabelle per sito e riepilogo con conteggio indipendente dal tipo di marcatore.",
@@ -321,8 +321,8 @@
         "reduction": "ordered"
       },
       "source_lines": [
-        243,
-        255
+        249,
+        261
       ],
       "description": {
         "it": "Blocchi di righe e campioni usano un budget comune e risultati ordinati.",
@@ -412,7 +412,7 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/settings.R",
-            "sha256": "cdff6ce57a78e2642b6a7a03709a1b62b7d10881574d8d865b59a67b0c1599e3",
+            "sha256": "d17fbaeec3f072c8c3a87257dfcdde050a46b841f8d4f24dc98ad5da77d1e639",
             "source_lines": [
               1,
               106
@@ -453,18 +453,18 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/contamination.py",
-        "sha256": "dc22c66ec42d95e01d4ba1c48e21de0c0a6f5ca5855cf6dcdb9707100d945445",
+        "sha256": "aac9eb7dc6bc7f1be2d596eb41f71431ca47220e1965985f1324edc01415c302",
         "source_lines": [
           1,
-          135
+          137
         ],
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
-            "sha256": "fde28f44920728d5b6a698c9b9864e9be4a91306d5acff30a018d6ed83047000",
+            "sha256": "976cc7881848440aad24561c29bf908dd71ac874833de711097bea902cea0e56",
             "source_lines": [
               1,
-              697
+              757
             ]
           },
           {
@@ -554,10 +554,10 @@
           {
             "path": "scientific/vendor/NEWPAT/contamination/detect_contamination.R",
             "source_lines": [
-              277,
-              310
+              283,
+              316
             ],
-            "sha256": "3e3c09e02f970611daea2296dcd12c882349764a8ab7602862fc02398b84b047"
+            "sha256": "fe040ff2a526d36f8c8e5031c0f51801d2b064e543e185a5e1c5a884ae07b623"
           },
           {
             "path": "src/newpat/desktop/jobs.py",
@@ -619,10 +619,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/outputs.py",
-        "sha256": "238998e5440e73ae159581e7d323262244f5edfff3ddc6ca935a4f83b5d946ca",
+        "sha256": "29d8fe1bfbd4495fd3c9a0db679a85ffc658970590924333b817928573d2306f",
         "source_lines": [
           1,
-          960
+          1072
         ]
       }
     },
@@ -656,6 +656,47 @@
           }
         ]
       }
+    },
+    {
+      "id": "read_identity_exclusion",
+      "origin": "NewPat",
+      "applies_to": "contamination",
+      "value": {
+        "column": "read_identity",
+        "exclude_marker": "omit",
+        "exclude_group": "retain",
+        "decisions": "read_identity.tsv"
+      },
+      "description": {
+        "it": "Il motivo di esclusione per ambiguità è esplicito. Un genotipo NA da solo non lo implica. Il marker resta utilizzabile se è stato scartato solo un gruppo incompleto. Il sito non contribuisce ai conteggi dei siti informativi, alla media o alla deviazione standard di quel campione.",
+        "en": "Ambiguity is explicit. A missing genotype alone does not establish it. Omitting only an incomplete group leaves the marker eligible. The site contributes to neither the informative site count nor the mean or standard deviation for this sample."
+      },
+      "evidence": {
+        "path": "src/newpat_scientific/files.py",
+        "sha256": "976cc7881848440aad24561c29bf908dd71ac874833de711097bea902cea0e56",
+        "source_lines": [
+          1,
+          757
+        ],
+        "dependencies": [
+          {
+            "path": "src/newpat_scientific/settings.R",
+            "sha256": "d17fbaeec3f072c8c3a87257dfcdde050a46b841f8d4f24dc98ad5da77d1e639",
+            "source_lines": [
+              1,
+              233
+            ]
+          },
+          {
+            "path": "src/newpat_scientific/outputs.py",
+            "sha256": "29d8fe1bfbd4495fd3c9a0db679a85ffc658970590924333b817928573d2306f",
+            "source_lines": [
+              1,
+              1072
+            ]
+          }
+        ]
+      }
     }
   ],
   "audit_sections": [
@@ -685,31 +726,31 @@
     },
     {
       "start": 130,
-      "end": 175,
+      "end": 181,
       "summary": {
         "it": "Lettura e validazione dei conteggi.",
         "en": "Count reading and validation."
       }
     },
     {
-      "start": 176,
-      "end": 242,
+      "start": 182,
+      "end": 248,
       "summary": {
         "it": "Rapporto REF, filtri e contaminazione per sito.",
         "en": "REF ratio, filters and per-site contamination."
       }
     },
     {
-      "start": 243,
-      "end": 265,
+      "start": 249,
+      "end": 271,
       "summary": {
         "it": "Blocchi paralleli ordinati e statistiche.",
         "en": "Ordered parallel blocks and statistics."
       }
     },
     {
-      "start": 266,
-      "end": 318,
+      "start": 272,
+      "end": 324,
       "summary": {
         "it": "Output per campione, pool dei campioni e riepilogo.",
         "en": "Per-sample output, sample pool and summary."

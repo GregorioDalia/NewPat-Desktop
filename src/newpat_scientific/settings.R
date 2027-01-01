@@ -223,3 +223,11 @@ newpat_cpi_sites <- function(x, site_columns, required, label) {
   if (anyDuplicated(newpat_cpi_site_key(x, site_columns))) stop(label, ": duplicate coordinates")
   x
 }
+
+# The input validator checks the complete event list against the marker.
+# A discarded incomplete group leaves the marker usable. Missing genotypes
+# and zero coverage are distinct from an explicit exclusion decision.
+newpat_identity_excluded <- function(x) {
+  if (!"read_identity" %in% names(x)) return(rep(FALSE, nrow(x)))
+  grepl(":exclude_marker([|]|$)", x[["read_identity"]])
+}

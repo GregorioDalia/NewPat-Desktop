@@ -173,6 +173,12 @@ process_df <- function(file_path) {
     stop("Calling-output counts must be finite nonnegative integers")
   }
 
+  # Ambiguous evidence is unavailable even when zero-contamination sites are included.
+  if ("read_identity" %in% names(df)) {
+    df <- df[!newpat_identity_excluded(df), , drop = FALSE]
+    df$read_identity <- NULL
+  }
+
   # Derive the reference fraction from the same observed counts used in
   # all subsequent calculations, even for tables with a supplied ratio.
   df <- df %>%

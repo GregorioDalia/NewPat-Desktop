@@ -289,21 +289,27 @@ prepare_sample <- function(id, prefix, role) {
     }
     if (!is.numeric(x[[column]])) stop(path, ": read counts must be numeric")
   }
-  # DNPcall can report NA total_count at sites with no reads.
-  # Correct this representation in memory and retain an internal flag.
+  # Keep the identities until after the trio's allele checks. A marker
+  # excluded for this sample is not an ordinary zero-coverage locus.
+  unavailable <- newpat_identity_excluded(x)
+  excluded_keys <- if (any(unavailable)) site_key(x[unavailable, , drop=FALSE]) else character()
   x$Missing_total_at_zero_coverage <- is.na(x$total_count) &
     !is.na(x$N_REF) & !is.na(x$N_ALT) & !is.na(x$N_Other) &
     x$N_REF == 0 & x$N_ALT == 0 & x$N_Other == 0
-  if (any(x$Missing_total_at_zero_coverage)) {
-    message(path, ": ", sum(x$Missing_total_at_zero_coverage),
+  ordinary_zero <- x$Missing_total_at_zero_coverage & !unavailable
+  if (any(ordinary_zero)) {
+    message(path, ": ", sum(ordinary_zero),
             " zero-coverage site(s) with missing total_count; treated as zero coverage")
-    x$total_count[x$Missing_total_at_zero_coverage] <- 0
+    x$total_count[ordinary_zero] <- 0
   }
   counts <- as.matrix(x[count_columns])
+  if (length(excluded_keys)) {
+    counts <- counts[!(unavailable & x$Missing_total_at_zero_coverage), , drop=FALSE]
+  }
   if (anyNA(counts) || any(!is.finite(counts) | counts < 0 | counts != floor(counts))) {
     stop(path, ": counts must be nonnegative finite integers")
   }
-  if (any(x$total_count != x$N_REF + x$N_ALT + x$N_Other)) {
+  if (any(counts[, "total_count"] != rowSums(counts[, 1:3, drop=FALSE]))) {
     stop(path, ": total_count differs from REF + ALT + Other")
   }
   x$ratio <- x$N_REF / (x$N_REF + x$N_ALT)
@@ -316,6 +322,7 @@ prepare_sample <- function(id, prefix, role) {
            "Other_ratio", "Quality_pass", "Present", "Missing_total_at_zero_coverage")]
   names(x)[!names(x) %in% site_columns] <- paste0(
     names(x)[!names(x) %in% site_columns], "_", role)
+  attr(x, "identity_exclusions") <- excluded_keys
   assign(cache_key, x, envir=prepared_cache)
   x
 }
@@ -370,6 +377,11 @@ process_trio <- function(ids) {
       }
     }
   }
+  # A shared parent can participate in another trio without this exclusion.
+  # Apply to the complete union, including loci added back by a marker list.
+  unavailable <- c(attr(mother, "identity_exclusions"), attr(father, "identity_exclusions"),
+                   attr(child, "identity_exclusions"))
+  if (length(unavailable)) x <- x[!site_key(x) %in% unavailable, , drop=FALSE]
   x <- left_join(x, population_for_join, by=site_columns)
   x$REF <- coalesce(x$REF_mother, x$REF_father, x$REF_child)
   x$ALT <- coalesce(x$ALT_mother, x$ALT_father, x$ALT_child)

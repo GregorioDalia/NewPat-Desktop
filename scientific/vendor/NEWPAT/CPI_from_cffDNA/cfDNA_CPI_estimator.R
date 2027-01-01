@@ -316,6 +316,12 @@ if (nrow(excluded_sites)) {
 }
 rm(input_tables, excluded_sites)
 calls_cache <- lapply(calls_cache, function(x) x[newpat_cpi_is_autosome(x$chr), , drop=FALSE])
+# Collect the explicit exclusions before the coverage filters discard their
+# zero-count rows. A parent's ordinary missing call has no such effect.
+identity_exclusions <- lapply(calls_cache, function(x) {
+  unavailable <- newpat_identity_excluded(x)
+  if (any(unavailable)) site_key(x[unavailable, , drop=FALSE]) else character()
+})
 for (x in calls_cache) {
   for (panel in cutoff_panels) {
     if (is.null(panel) || !all(c("REF", "ALT") %in% names(panel))) next
@@ -649,6 +655,14 @@ process_pair <- function(i) {
     pair_cache$father_path <- father_path
   } else {
     padre <- pair_cache$father
+  }
+
+  # Apply the union only to this pair, before estimating the fetal fraction.
+  # Keep both cached parents intact for other pairings.
+  unavailable <- c(identity_exclusions[[mother_path]], identity_exclusions[[father_path]])
+  if (length(unavailable)) {
+    madre <- madre[!site_key(madre) %in% unavailable, , drop=FALSE]
+    padre <- padre[!site_key(padre) %in% unavailable, , drop=FALSE]
   }
 
   cutoff_results <- newpat_parallel_lapply(seq_len(nrow(cutoff_df)), function(k) {

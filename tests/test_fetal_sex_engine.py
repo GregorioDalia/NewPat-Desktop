@@ -369,3 +369,71 @@ def test_region_projection_keeps_reviewed_loci_with_padded_chromosome_names(tmp_
     assert {role: path.read_bytes() for role, path in sources.items()} == originals
     with pytest.raises(ValidationError, match="does not belong"):
         validate_inputs(**sources)
+
+
+def test_identity_projection_keeps_decision_on_ambiguous_dnp_without_zero_imputation(tmp_path):
+    from newpat_scientific.fetal_sex import stage_calling_tables
+
+    source = tmp_path / "combined.tsv"
+    source.write_text("chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\tGT\tread_identity\n"
+                      "chr1\t10\t11\tAC\tGT\t98\t2\t0\t100\tNA\t9:repeated_qname:exclude_group\n"
+                      "chrX\t20\t21\tAC\tGT\t0\t0\t0\tNA\tNA\t22:missing_qname:exclude_marker\n"
+                      "chrX\t30\t31\tAC\tGT\t0\t0\t0\tNA\tNA\tNA\n")
+    before = source.read_bytes()
+    staged, warnings, normalizations = stage_calling_tables(
+        {"dnp": source, "y": Path(request_at(tmp_path)["y"])}, tmp_path / "staged", sample="Maternal")
+    assert warnings[0]["count"] == 1
+    assert warnings[0]["row"] == 4
+    rows = staged["x"].read_text().splitlines()
+    assert rows[1].endswith("0\t0\t0\tNA\tNA\t22:missing_qname:exclude_marker")
+    assert rows[2].endswith("0\t0\t0\t0\tNA\tNA")
+    request = dict(request_at(tmp_path), **{role: str(path) for role, path in staged.items()})
+    prepare_fetal_sex(request, caller_warnings=warnings, caller_normalizations=normalizations)
+    audit = json.loads((tmp_path / "work/input-validation.json").read_text())
+    assert audit["read_identity"] == [["autosomes", "chr1", 10, 11, 9, "repeated_qname", "exclude_group"],
+                                      ["x", "chrX", 20, 21, 22, "missing_qname", "exclude_marker"]]
+    assert source.read_bytes() == before
+
+
+def test_output_validator_rejects_reintroduction_of_an_excluded_uncovered_y_site(tmp_path):
+    request = request_at(tmp_path)
+    source = tmp_path / "y.tsv"
+    header, first, *rows = Path(request["y"]).read_text().splitlines()
+    source.write_text(header + "\tread_identity\n" + first + "\t3010000:missing_qname:exclude_marker\n" +
+                      "".join(row + "\tNA\n" for row in rows))
+    request["y"] = str(source)
+    prepare_fetal_sex(request)
+    out = Path(request["out_dir"])
+    # The unmodified original summary agrees with its site table, but both
+    # incorrectly include a locus explicitly removed in the new input.
+    shutil.copytree(FIXTURE / "outputs/Female_fetus", out, dirs_exist_ok=True)
+    with pytest.raises(ValidationError, match="retains an excluded marker"):
+        validate_tables(request, out)
+
+
+@pytest.mark.parametrize("extra,counts", [
+    ("", "0\t0\t0\tNA\tNA"), ("\tread_identity", "0\t0\t0\tNA\t0/0\tNA"),
+    ("\tread_identity", "1\t0\t0\tNA\tNA\tNA"),
+])
+def test_standalone_missing_dnp_total_requires_annotated_zero_depth_and_missing_gt(tmp_path, extra, counts):
+    request = request_at(tmp_path)
+    source = tmp_path / "maternal.tsv"
+    source.write_text(f"chr\tpos1\tpos2\tREF\tALT\tN_REF\tN_ALT\tN_Other\ttotal_count\tGT{extra}\n"
+                      f"chr1\t10\t11\tAC\tGT\t{counts}\n")
+    request["autosomes"] = str(source)
+    with pytest.raises(ValidationError, match="total_count"):
+        prepare_fetal_sex(request)
+    assert not Path(request["out_dir"]).exists()
+
+
+@pytest.mark.parametrize("event", ["3010002:missing_qname:exclude_marker", "3010000:missing_qname:exclude_group",
+                                   "3010000:repeated_qname:unknown"])
+def test_fetal_sex_rejects_invalid_read_identity_before_staging(tmp_path, event):
+    request = request_at(tmp_path)
+    source = tmp_path / "y.tsv"
+    header, first, *_ = Path(request["y"]).read_text().splitlines()
+    source.write_text(f"{header}\tread_identity\n{first}\t{event}\n")
+    request["y"] = str(source)
+    with pytest.raises(ValidationError, match="read_identity"):
+        prepare_fetal_sex(request)
+    assert not Path(request["out_dir"]).exists()

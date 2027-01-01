@@ -1714,8 +1714,11 @@ async function checkResultReads(app) {
  app.state.run.dnp_worker_reductions=[{phase:'pileup',requested:4,planned:3,assigned:1,reason:'target-index-unavailable'},
      {phase:'r',requested:4,assigned:2,reason:'task-count'}];
  const priorWarnings=app.state.run.warnings;
+ const priorFiles=app.state.files;
+ app.state.files=[{is_read_identity:true,id:'wrong-scope',step_id:'earlier',recorded_sha256:'a'.repeat(64)},
+                  {is_read_identity:true,id:'right-scope',step_id:'step2',recorded_sha256:'b'.repeat(64)}];
  app.state.run.warnings=[{code:'output.repeated_qname',sample:'A<1>',rows:7,message:'duplicate warning'},
-  {code:'output.read_identity',marker:'SNP',sample:'B<2>',excluded_markers:3,partial_markers:1,missing_names:2}];
+  {code:'output.read_identity',step_id:'step2',marker:'SNP',sample:'B<2>',excluded_markers:3,partial_markers:1,missing_names:2}];
  const itLimits=app.renderRun();
  check(itLimits.includes('SNP · B&lt;2&gt;')&&itLimits.includes('ambigua · 3 (di cui 2 con nome mancante)')&&
        itLimits.includes('gruppi incompleti esclusi · 1'),'IT scoped marker decisions are separate from archived warnings');
@@ -1730,6 +1733,9 @@ async function checkResultReads(app) {
        enLimits.includes('incomplete groups omitted · 1'),'EN marker decisions report both outcomes');
  check(enLimits.includes('Affected pileup rows · 7')&&!enLimits.includes('duplicate warning'),
        'EN ambiguity warning remains visible for the same sample');
+ check([itLimits,enLimits].every(html=>html.includes('data-id="right-scope"')&&!html.includes('data-id="wrong-scope"')),
+       'Read identity links resolve the audited producer in the same step only');
+ app.state.files=priorFiles;
  app.state.run.warnings=priorWarnings;
  check(enLimits.includes('DNP R calculation · Requested workers: 4. Assigned: 2.')&&enLimits.includes('independent tasks'),
        'Archived EN phase allocation reports the same counts and genuine task limit');

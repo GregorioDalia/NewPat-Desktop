@@ -60,6 +60,33 @@ def scientific_tables(run, step):
 
 @unittest.skipUnless(NATIVE_R_AVAILABLE, NATIVE_R_REASON)
 class ManualLocusReview(unittest.TestCase):
+    def test_manual_review_of_an_unavailable_site_preserves_both_reasons_in_all_four_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan, paths = make_plan("DNP")
+            annotated = root / paths["mother"].name
+            header, first, *others = paths["mother"].read_text().splitlines()
+            excluded = first.rsplit("\t", 4)[0] + "\t0\t0\t0\tNA\t49:repeated_qname:exclude_marker"
+            annotated.write_text("\n".join([header + "\tread_identity", excluded,
+                                            *(row + "\tNA" for row in others)]) + "\n")
+            paths["mother"] = annotated
+            plan["samples"][0]["path"] = str(annotated)
+            for step in plan["steps"]:
+                roles = {"cpi": ("mother", "father"), "cpin": ("mother", "father", "child")}.get(
+                    step["workflow"], ("mother",))
+                step["parameters"]["locus_reviews"] = {
+                    role: {"source_sha256": hashlib.sha256(paths[role].read_bytes()).hexdigest(),
+                           "loci": [["chr1", 50, 51]], "reasons": ["panel review"]} for role in roles}
+            actual = run_plan(root, "overlap", plan)
+            state = json.loads((actual / "workflow-state.json").read_text())
+            self.assertEqual(len(state["steps"]), 4)
+            for step in state["steps"]:
+                with self.subTest(workflow=step["id"]):
+                    self.assertEqual(step["locus_reviews"]["mother"]["reasons"], ["panel review"])
+                    audit = actual / "steps" / step["id"] / "output" / "read_identity.tsv"
+                    self.assertEqual(audit.read_text().splitlines()[1:], [
+                        "mother\tchr1\t50\t51\t49\trepeated_qname\texclude_marker"])
+
     def test_snp_and_dnp_exclusion_matches_independent_native_inputs_for_every_module(self):
         for marker in ("SNP", "DNP"):
             with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:

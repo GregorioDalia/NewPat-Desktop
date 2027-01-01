@@ -3,8 +3,8 @@
   "workflow": "fetal-sex",
   "source": {
     "path": "scientific/vendor/NEWPAT/Fetal_sex/Fetal_sex.R",
-    "sha256": "8850c96fb766e0e012b791b1a0202ad7ab65f01c547b6dd458b678f3a46c60f8",
-    "line_count": 616
+    "sha256": "cdd8ded0e85b7ba91c4726767f3f7b907790c0e1361ab1b719c131fa8d4bd134",
+    "line_count": 628
   },
   "public_parameters": [
     {
@@ -415,8 +415,8 @@
         "en": "Mean non-maternal reads at informative autosomal or X sites. An empty set has a missing mean."
       },
       "source_lines": [
-        381,
-        397
+        388,
+        404
       ]
     },
     {
@@ -424,12 +424,12 @@
       "kind": "formula",
       "value": "mean(N_REF + N_ALT)",
       "description": {
-        "it": "Media delle letture REF + ALT sui siti Y inclusi. In assenza di siti inclusi vale zero.",
-        "en": "Mean REF + ALT reads across included Y sites. With no included sites the value is zero."
+        "it": "Media delle letture REF + ALT sui siti Y inclusi. Se dopo le esclusioni per ambiguità su Y e il filtro di copertura non resta alcun sito, la media è NA. Senza esclusioni per ambiguità, una selezione vuota mantiene il valore storico zero.",
+        "en": "Mean REF + ALT reads across included Y sites. If identity exclusions on Y and the coverage filter leave no usable sites, the mean is NA. Without identity exclusions, an empty selection retains the historical value of zero."
       },
       "source_lines": [
-        399,
-        403
+        408,
+        415
       ]
     },
     {
@@ -445,8 +445,8 @@
         "en": "Ratios A, B and C compare the three means. Missing inputs or 0/0 yield NA. A positive numerator divided by zero yields Inf."
       },
       "source_lines": [
-        409,
-        433
+        421,
+        445
       ]
     },
     {
@@ -458,8 +458,8 @@
         "en": "Preliminary thresholds classify autosomal DNPs, X DNPs and Y SNPs. Missing or discordant ratios give an undetermined result. The other seven combinations report observed counts and ratios with classification pending validation."
       },
       "source_lines": [
-        439,
-        466
+        451,
+        478
       ]
     }
   ],
@@ -485,10 +485,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/fetal_sex.py",
-        "sha256": "dffc6cd30f87c988e0752b00f982777085719bc0aa55db0a90767062d2b93892",
+        "sha256": "f00216a167cb26125c5233fe2fd6dbb5ee555917753f61c1651d176acf5cc5fb",
         "source_lines": [
           1,
-          349
+          404
         ],
         "dependencies": [
           {
@@ -509,10 +509,10 @@
           },
           {
             "path": "src/newpat_scientific/executor.py",
-            "sha256": "2fb6677a224eb64539eb44359ad2bfe418ea45611a37180664bd612673eaafc2",
+            "sha256": "13852ed5b07966eaf18393c08101e5d89a69374d8725374527a5d0fd2f08c28e",
             "source_lines": [
-              414,
-              434
+              418,
+              438
             ]
           },
           {
@@ -529,7 +529,48 @@
               1,
               198
             ],
-            "sha256": "cdff6ce57a78e2642b6a7a03709a1b62b7d10881574d8d865b59a67b0c1599e3"
+            "sha256": "d17fbaeec3f072c8c3a87257dfcdde050a46b841f8d4f24dc98ad5da77d1e639"
+          }
+        ]
+      }
+    },
+    {
+      "id": "read_identity_exclusion",
+      "origin": "NewPat",
+      "applies_to": "fetal-sex",
+      "value": {
+        "column": "read_identity",
+        "exclude_marker": "omit",
+        "exclude_group": "retain",
+        "decisions": "read_identity.tsv"
+      },
+      "description": {
+        "it": "Il motivo di esclusione per ambiguità è esplicito. Un genotipo NA da solo non lo implica. Il marker resta utilizzabile se è stato scartato solo un gruppo incompleto. Il sito è escluso dai numeratori e denominatori della regione, anche se si includono i siti Y a copertura nulla. In assenza di siti utilizzabili dopo le esclusioni, la stima della regione resta NA.",
+        "en": "Ambiguity is explicit. A missing genotype alone does not establish it. Omitting only an incomplete group leaves the marker eligible. The site is excluded from regional numerators and denominators even when zero-coverage Y sites are included. A region left without usable sites by exclusions has no estimate (NA)."
+      },
+      "evidence": {
+        "path": "src/newpat_scientific/files.py",
+        "sha256": "976cc7881848440aad24561c29bf908dd71ac874833de711097bea902cea0e56",
+        "source_lines": [
+          1,
+          757
+        ],
+        "dependencies": [
+          {
+            "path": "src/newpat_scientific/settings.R",
+            "sha256": "d17fbaeec3f072c8c3a87257dfcdde050a46b841f8d4f24dc98ad5da77d1e639",
+            "source_lines": [
+              1,
+              233
+            ]
+          },
+          {
+            "path": "src/newpat_scientific/outputs.py",
+            "sha256": "29d8fe1bfbd4495fd3c9a0db679a85ffc658970590924333b817928573d2306f",
+            "source_lines": [
+              1,
+              1072
+            ]
           }
         ]
       }
@@ -554,79 +595,79 @@
     },
     {
       "start": 151,
-      "end": 290,
+      "end": 297,
       "summary": {
         "it": "Controllo di intestazioni, cromosomi, alleli SNP e DNP, duplicati e conteggi interi. Scrittura delle tabelle con valori mancanti NA.",
         "en": "Check headers, chromosomes, SNP and DNP alleles, duplicates and integer read counts. Write tables with NA for missing values."
       }
     },
     {
-      "start": 291,
-      "end": 308,
+      "start": 298,
+      "end": 315,
       "summary": {
         "it": "Lettura delle tre tabelle cfDNA.",
         "en": "Read the three cfDNA count tables."
       }
     },
     {
-      "start": 309,
-      "end": 365,
+      "start": 316,
+      "end": 372,
       "summary": {
         "it": "Selezione dei siti informativi autosomici e X.",
         "en": "Select informative autosomal and X sites."
       }
     },
     {
-      "start": 366,
-      "end": 376,
+      "start": 373,
+      "end": 383,
       "summary": {
         "it": "Conteggio delle letture e selezione dei siti Y.",
         "en": "Count reads and select Y sites."
       }
     },
     {
-      "start": 377,
-      "end": 404,
+      "start": 384,
+      "end": 416,
       "summary": {
         "it": "Media delle letture per ciascuna regione.",
         "en": "Calculate mean read counts in each region."
       }
     },
     {
-      "start": 405,
-      "end": 434,
+      "start": 417,
+      "end": 446,
       "summary": {
         "it": "Rapporti A, B e C, inclusi denominatori nulli e dati mancanti.",
         "en": "Calculate ratios A, B and C, including zero denominators and missing values."
       }
     },
     {
-      "start": 435,
-      "end": 467,
+      "start": 447,
+      "end": 479,
       "summary": {
         "it": "Applicazione dei tre criteri concordanti per DNP autosomici, DNP X e SNP Y. Le altre combinazioni producono un esito non classificato.",
         "en": "Apply three concordant criteria to autosomal DNPs, X DNPs and Y SNPs. Other combinations are reported as not classified."
       }
     },
     {
-      "start": 468,
-      "end": 550,
+      "start": 480,
+      "end": 562,
       "summary": {
         "it": "Costruzione del riepilogo con conteggi, medie, rapporti ed esito. Le combinazioni da validare registrano i tre tipi di marcatori e lasciano vuote le soglie di classificazione.",
         "en": "Assemble counts, means, ratios and outcome. Combinations pending validation identify the three marker types and leave classification thresholds empty."
       }
     },
     {
-      "start": 551,
-      "end": 583,
+      "start": 563,
+      "end": 595,
       "summary": {
         "it": "Scrittura del riepilogo e delle tre tabelle dei siti.",
         "en": "Write the summary and three site tables."
       }
     },
     {
-      "start": 584,
-      "end": 616,
+      "start": 596,
+      "end": 628,
       "summary": {
         "it": "Presentazione dei risultati a terminale.",
         "en": "Print the results to the terminal."

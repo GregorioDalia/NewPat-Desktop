@@ -5,7 +5,7 @@ import secrets
 from threading import Lock
 
 from newpat.errors import ValidationError
-from .analysis_report import ReportTableBudget, _build_selected_report, _cases
+from .analysis_report import IdentityReportTables, ReportTableBudget, _build_selected_report, _cases
 from .result_files import scoped_path
 
 
@@ -44,12 +44,14 @@ def build_bundle(store, run_id, ids, kind, *, prepared=None):
     record, matches = _resolve(store, run_id, ids)
     table_digests = {} if prepared is not None and not record["integrity_required"] else None
 
+    identity_tables = IdentityReportTables()
+
     def models(detailed):
         postnatal_sites = ReportTableBudget()
         frequency_tables = ReportTableBudget(frequency_tables=True)
         return [_build_selected_report(store, run_id, matches[identifier], record, detailed=detailed,
                                        postnatal_sites=postnatal_sites, frequency_tables=frequency_tables,
-                                       table_digests=table_digests)
+                                       table_digests=table_digests, identity_tables=identity_tables)
                 for identifier in ids]
 
     results = models(kind != "summary")

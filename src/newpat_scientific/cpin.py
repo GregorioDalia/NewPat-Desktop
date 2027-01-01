@@ -97,6 +97,7 @@ def prepare_cpin(request: object) -> list[str]:
     samples = {}
     identities = FileIdentities()
     count_contigs = {}
+    identity_events = {}
     for item in selected:
         if not isinstance(item, dict) or set(item) != {"path", "name"}:
             raise ValidationError("Descrizione campione CPI postnatale non valida.")
@@ -105,7 +106,8 @@ def prepare_cpin(request: object) -> list[str]:
             raise ValidationError("Nome di campione CPI postnatale inatteso o duplicato.")
         source = require_file(_absolute_path(item["path"], "Tabella di conteggi"), "Tabella di conteggi")
         identities.claim_sample(source, name, "CPI postnatale")
-        issues, count_contigs[name] = inspect_count_input(source, marker_type, cpi=True, frequencies=frequencies)
+        issues, count_contigs[name] = inspect_count_input(
+            source, marker_type, cpi=True, frequencies=frequencies, identity_events=identity_events.setdefault(name, {}))
         warnings.extend(issues)
         if any(warning.get("code") == "input.total_count_mismatch" for warning in warnings):
             raise ValidationError("CPI postnatale richiede total_count uguale a N_REF + N_ALT + N_Other.")
@@ -147,7 +149,8 @@ def prepare_cpin(request: object) -> list[str]:
     if panel:
         write_position_panel(records, native_panel, marker_type)
         normalized.append((panel, native_panel))
-    write_input_report(work, "cpin", warnings, normalized=normalized, population=Path(request["popfreq"]))
+    write_input_report(work, "cpin", warnings, normalized=normalized, population=Path(request["popfreq"]),
+                       identities=identity_events)
     arguments = ["--pileup_dir", str(staged), "--out_dir", str(output),
                  f"--trios={trios}", f"--mother_prefix={request['mother_prefix']}",
                  f"--father_prefix={request['father_prefix']}", f"--child_prefix={request['child_prefix']}",
