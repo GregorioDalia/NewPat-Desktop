@@ -680,34 +680,9 @@ def _run_step_pool(steps, state, root, scripts, cancellation, directory, atomic_
 
 def _worker_process(command, cwd, log_path, cancellation):
     """Keep every command in the worker's group, which its coordinator owns."""
-    from newpat_scientific.snp import observe_direct_scan
+    from newpat_scientific.executor import _run_process
 
-    with log_path.open("xb") as output:
-        finish_scan = observe_direct_scan(command, cwd)
-        process = subprocess.Popen(command, cwd=cwd, stdout=output, stderr=subprocess.STDOUT,
-                                   stdin=subprocess.DEVNULL, start_new_session=False)
-        try:
-            while True:
-                if cancellation.signum is not None:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
-                    return cancellation.exit_code
-                try:
-                    code = process.wait(timeout=0.05)
-                    return code if code >= 0 else 128 - code
-                except subprocess.TimeoutExpired:
-                    continue
-        except BaseException:
-            process.kill()
-            process.wait()
-            raise
-        finally:
-            if finish_scan is not None and process.returncode is not None:
-                finish_scan(process, cancelled=cancellation.signum is not None)
+    return _run_process(command, cwd, log_path, cancellation, own_group=False)
 
 
 def _worker(job_path):

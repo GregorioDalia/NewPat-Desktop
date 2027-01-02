@@ -719,6 +719,38 @@ class WorkflowExecutionTests(unittest.TestCase):
         self.assertIn("literal $() ; ' quoted", log.read_text())
         self.assertIn("error", log.read_text())
 
+    def test_cancelled_command_never_creates_a_log_or_child_in_either_supervisor(self):
+        from newpat_scientific.snp_parallel import _worker_process
+
+        stop = _Cancellation()
+        stop.receive(signal.SIGINT, None)
+        with patch("subprocess.Popen") as spawn:
+            for launch in (_run_process, _worker_process):
+                log = self.root / (launch.__name__ + ".log")
+                self.assertEqual(launch(["Rscript"], self.root, log, stop), 130)
+                self.assertFalse(log.exists())
+            spawn.assert_not_called()
+
+    def test_stop_during_successful_wait_wins_without_signalling_the_worker_group(self):
+        from newpat_scientific.snp_parallel import _worker_process
+
+        for launch in (_run_process, _worker_process):
+            stop = _Cancellation()
+            with patch("subprocess.Popen") as spawn, patch("os.killpg", create=True) as kill:
+                child = spawn.return_value
+                child.poll.return_value = 0
+
+                def finish(**_kwargs):
+                    stop.receive(signal.SIGTERM, None)
+                    return 0
+
+                child.wait.side_effect = finish
+                code = launch(["Rscript"], self.root, self.root / (launch.__name__ + ".log"), stop)
+                self.assertEqual(code, 143)
+                owns_group = launch is _run_process and os.name == "posix"
+                self.assertEqual(spawn.call_args.kwargs["start_new_session"], owns_group)
+                self.assertEqual(kill.called, owns_group)
+
     def test_cancellation_terminates_r_process_group_including_descendant(self):
         marker = self.root / "child-finished"
         ready = self.root / "child-ready"

@@ -241,48 +241,57 @@ class _Cancellation:
         return 128 + (self.signum or signal.SIGINT)
 
 
-def _signal_group(process: subprocess.Popen, signum: int) -> None:
+def _stop_process(process: subprocess.Popen, *, own_group: bool, force: bool) -> None:
     try:
-        if os.name == "posix":
-            # The process can exit before its descendants; address the entire
-            # group even when poll() already reports the R process finished.
-            os.killpg(process.pid, signum)
+        if own_group and os.name == "posix":
+            # The leader can exit before the last samtools or R worker.
+            os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
         elif process.poll() is None:
-            process.send_signal(signum)
+            # An isolated worker belongs to a group owned by the plan. Never
+            # signal its own supervisor or detach children from that group.
+            if force:
+                process.kill()
+            else:
+                process.terminate()
     except ProcessLookupError:
         pass
+    except PermissionError:
+        # Darwin can retain an exited group's zombies with no live recipients.
+        if not own_group or sys.platform != "darwin" or process.poll() is None:
+            raise
 
 
-def _run_process(command: list[str], cwd: Path, log_path: Path | None, cancellation: _Cancellation) -> int:
-    """Keep R/samtools in one cancellable process group and retain their output."""
+def _run_process(command: list[str], cwd: Path, log_path: Path | None, cancellation: _Cancellation,
+                 *, own_group: bool = True) -> int:
+    """Supervise a native command, including a stop concurrent with a clean exit."""
+    if cancellation.signum is not None:
+        return cancellation.exit_code
     with (log_path.open("xb") if log_path is not None else nullcontext(None)) as output:
         finish_scan = observe_direct_scan(command, cwd)
+        if cancellation.signum is not None:
+            return cancellation.exit_code
         process = subprocess.Popen(
             command, cwd=cwd, stdout=output, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, start_new_session=os.name == "posix",
+            stdin=subprocess.DEVNULL, start_new_session=own_group and os.name == "posix",
         )
-        cancelled_at = None
         try:
-            while True:
-                if cancellation.signum is not None and cancelled_at is None:
-                    cancelled_at = time.monotonic()
-                    _signal_group(process, signal.SIGTERM)
-                if cancelled_at is not None and time.monotonic() - cancelled_at >= 2:
-                    _signal_group(process, signal.SIGKILL if os.name == "posix" else signal.SIGTERM)
-                    process.wait()
-                    return cancellation.exit_code
+            while cancellation.signum is None:
                 try:
                     code = process.wait(timeout=0.1)
                 except subprocess.TimeoutExpired:
                     continue
-                if cancelled_at is not None:
-                    # A quickly exiting R parent must not leave samtools or
-                    # parallel workers alive after the cancelled step.
-                    _signal_group(process, signal.SIGKILL if os.name == "posix" else signal.SIGTERM)
-                    return cancellation.exit_code
-                return code if code >= 0 else 128 - code
+                if cancellation.signum is None:
+                    return code if code >= 0 else 128 - code
+            _stop_process(process, own_group=own_group, force=False)
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+            _stop_process(process, own_group=own_group, force=True)
+            process.wait()
+            return cancellation.exit_code
         except BaseException:
-            _signal_group(process, signal.SIGKILL if os.name == "posix" else signal.SIGTERM)
+            _stop_process(process, own_group=own_group, force=True)
             process.wait()
             raise
         finally:

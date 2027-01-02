@@ -509,10 +509,10 @@
           },
           {
             "path": "src/newpat_scientific/executor.py",
-            "sha256": "13852ed5b07966eaf18393c08101e5d89a69374d8725374527a5d0fd2f08c28e",
+            "sha256": "5c91824dbd1c4562e4e8b045be016bb32cbe76b59773729e23a44321a9b44420",
             "source_lines": [
-              418,
-              438
+              427,
+              447
             ]
           },
           {

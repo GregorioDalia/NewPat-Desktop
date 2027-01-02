@@ -2131,7 +2131,7 @@
           533,
           588
         ],
-        "sha256": "afb717fdd7bea25fcb05efe89ce254870644c52c2ed9ade632f433a40c63acc0",
+        "sha256": "ec59bac36d9af40c7e5bc52cbc595437372effa1fa2c75eeced7fda97a4e9949",
         "dependencies": [
           {
             "path": "src/newpat_scientific/caller_budget.py",
@@ -2144,10 +2144,10 @@
           {
             "path": "src/newpat_scientific/executor.py",
             "source_lines": [
-              545,
-              702
+              554,
+              711
             ],
-            "sha256": "13852ed5b07966eaf18393c08101e5d89a69374d8725374527a5d0fd2f08c28e"
+            "sha256": "5c91824dbd1c4562e4e8b045be016bb32cbe76b59773729e23a44321a9b44420"
           },
           {
             "path": "src/newpat/experiments/runner.py",
