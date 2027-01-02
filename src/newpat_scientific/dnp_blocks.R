@@ -14,18 +14,97 @@ newpat_dnp_number <- function(name, default) {
 # or outside the canonical single-sample format, retain the original scanner.
 newpat_dnp_index_library <- "/usr/local/lib/newpat/dnp_index.so"
 
-newpat_dnp_index <- function(path, empty_samples = NULL) {
+newpat_dnp_symbol <- function(name) {
+  dll <- getLoadedDLLs()[["dnp_index"]]
+  if (is.null(dll) || !identical(dll[["path"]], newpat_dnp_index_library))
+    dll <- dyn.load(newpat_dnp_index_library)
+  getNativeSymbolInfo(name, dll)
+}
+
+newpat_dnp_check <- function(path, stamp) {
+  if (!is.null(stamp) && !identical(stamp, .Call(newpat_dnp_symbol("newpat_dnp_file_stamp"), path)))
+    stop("DNP pileup changed after acquisition")
+}
+
+# stdout is a private, ordered pipe. Only consume maps after successful
+# acquisition. Missing or extra frames must never shift samples by one.
+newpat_dnp_acquire <- function(args, samples, workers = 2L) {
+  writer <- file.path(dirname(newpat_dnp_index_library), "dnp_writer.so")
+  if (workers < 2L || identical(Sys.getenv("NEWPAT_DNP_STREAM_INDEX"), "0") ||
+      !file.exists(newpat_dnp_index_library) || !file.exists(writer)) {
+    if (system2("python3", args) != 0L) stop("DNP pileup acquisition failed")
+    return(vector("list", samples))
+  }
+  newpat_dnp_receive(args, samples, writer)
+}
+
+newpat_dnp_receive <- function(args, samples, writer) {
+  command <- paste(c("python3", args, "--stream-index", shQuote(writer)), collapse = " ")
+  channel <- pipe(command, open = "rb")
+  on.exit(close(channel))
+  receive <- function(n) {
+    lines <- withCallingHandlers(readLines(channel, n = n),
+      warning = function(w) stop("DNP pileup acquisition failed (invalid map transfer)"))
+    if (length(lines) != n) stop("DNP pileup acquisition failed (incomplete map transfer)")
+    lines
+  }
+  maps <- vector("list", samples)
+  remaining <- 8 * 1024^2
+  for (i in seq_len(samples)) {
+    fields <- strsplit(receive(1L), "\t", fixed = TRUE)[[1L]]
+    if (length(fields) != 4L || fields[[1L]] != "DNP1" || fields[[2L]] != as.character(i) ||
+        !grepl("^[0-9]{1,6}$", fields[[3L]])) stop("Invalid DNP map header")
+    count <- as.integer(fields[[3L]])
+    # The shortest encoded record is "1\t1\tA\t14\t0\n".
+    if (count * 11 > remaining) stop("DNP map transfer exceeds budget")
+    if (fields[[4L]] == "-" && count == 0L) next
+    records <- if (count) receive(count) else character()
+    remaining <- remaining - sum(nchar(records, type = "bytes") + 1)
+    if (remaining < 0) stop("DNP map transfer exceeds budget")
+    maps[[i]] <- list(stamp = fields[[4L]], records = records)
+  }
+  if (!identical(receive(1L), paste("END", samples, sep = "\t")) ||
+      length(readLines(channel, n = 1L))) stop("Invalid DNP map trailer")
+  on.exit(NULL)
+  if (!identical(close(channel), 0L)) stop("DNP pileup acquisition failed")
+  maps
+}
+
+newpat_dnp_decode <- function(path, records) {
+  parts <- list()
+  for (first in seq.int(1L, length(records), by = 8192L)) {
+    last <- min(first + 8191L, length(records))
+    fields <- strsplit(records[first:last], "\t", fixed = TRUE)
+    if (any(lengths(fields) != 5L)) stop("Invalid DNP map row")
+    values <- matrix(unlist(fields, use.names = FALSE), nrow = 5L)
+    if (any(!grepl("^[0-9]{1,10}$", values[2L, ])) ||
+        any(!grepl("^[0-9]{2,7}$", values[4L, ])) ||
+        any(!values[5L, ] %in% c("0", "1"))) stop("Invalid DNP map numbers")
+    sizes <- as.integer(values[4L, ])
+    duplicates <- as.integer(values[5L, ])
+    if (any(sizes < 14L | sizes > 4 * 1024^2) || any(!nzchar(values[1L, ])) ||
+        any(nchar(values[3L, ], type = "bytes") != 1L)) stop("Invalid DNP map fields")
+    parts[[length(parts) + 1L]] <- list(chromosome = values[1L, ], position = values[2L, ],
+      reference = values[3L, ], lengths = sizes, duplicates = duplicates)
+  }
+  newpat_dnp_index_parts(path, parts, "stream")
+}
+
+newpat_dnp_index <- function(path, empty_samples = NULL, transfer = NULL) {
   started <- proc.time()[["elapsed"]]
-  library <- newpat_dnp_index_library
+  newpat_dnp_check(path, transfer$stamp)
   size <- file.size(path)
   result <- NULL
-  if ((is.null(empty_samples) || identical(empty_samples, 1L)) &&
-      is.finite(size) && size >= 1024^2 && file.exists(library)) {
-    dll <- dyn.load(library)
-    on.exit(dyn.unload(library))
-    result <- newpat_dnp_index_blocks(path, size, getNativeSymbolInfo("newpat_scan_rows", dll))
+  if (length(transfer$records)) {
+    result <- newpat_dnp_decode(path, transfer$records)
+    if (result$bytes != size) stop("DNP map does not cover pileup")
+  } else if ((is.null(empty_samples) || identical(empty_samples, 1L)) &&
+             is.finite(size) && size >= 1024^2 && file.exists(newpat_dnp_index_library)) {
+    result <- newpat_dnp_index_blocks(path, size, newpat_dnp_symbol("newpat_scan_rows"))
   }
   if (is.null(result)) result <- newpat_dnp_index_lines(path, empty_samples)
+  result$stamp <- transfer$stamp
+  newpat_dnp_check(path, result$stamp)
   result$elapsed_seconds <- unname(proc.time()[["elapsed"]] - started)
   result
 }
@@ -51,6 +130,9 @@ newpat_dnp_index_blocks <- function(path, size, scanner, window = 4 * 1024^2) {
     part <- .Call(scanner, bytes)
     if (is.null(part)) return(NULL)
     names(part) <- c("chromosome", "position", "reference", "lengths", "duplicates")
+    # Older standalone extensions only returned a count per window.
+    # Recover exact row IDs through the line reader in that case.
+    if (length(part$duplicates) != length(part$lengths)) return(NULL)
     consumed <- sum(part$lengths)
     if (consumed <= 0 || consumed > request) stop("Invalid DNP pileup window")
     parts[[length(parts) + 1L]] <- part
@@ -58,10 +140,15 @@ newpat_dnp_index_blocks <- function(path, size, scanner, window = 4 * 1024^2) {
     if (consumed < request) seek(con, where = offset, origin = "start")
   }
   if (file.size(path) != size) stop("DNP pileup size changed")
+  newpat_dnp_index_parts(path, parts, "blocks")
+}
+
+newpat_dnp_index_parts <- function(path, parts, reader) {
   column <- function(key) unlist(lapply(parts, `[[`, key), use.names = FALSE)
   chromosomes <- column("chromosome")
   dictionary <- unique(chromosomes)
   lengths <- as.double(column("lengths"))
+  repeated <- which(column("duplicates") == 1L)
   list(path = normalizePath(path, mustWork = TRUE),
        offsets = c(0, head(cumsum(lengths), -1L)), lengths = lengths,
        chromosome = match(chromosomes, dictionary), chromosomes = dictionary,
@@ -69,7 +156,7 @@ newpat_dnp_index_blocks <- function(path, size, scanner, window = 4 * 1024^2) {
        reference = column("reference"),
        classes = c("character", "integer", "character", "integer", rep("character", 3)),
        rows = length(lengths), bytes = sum(lengths),
-       repeated_qname_rows = sum(column("duplicates")), reader = "blocks")
+       repeated_qname_rows = length(repeated), repeated_qname_row_ids = repeated, reader = reader)
 }
 
 newpat_dnp_index_lines <- function(path, empty_samples = NULL) {
@@ -86,7 +173,7 @@ newpat_dnp_index_lines <- function(path, empty_samples = NULL) {
                  rep(c("integer", "character", "character", "character"), empty_samples))
   }
   count <- 0L
-  repeated_qname_rows <- 0L
+  repeated <- logical(capacity)
   repeat {
     offset <- seek(con)
     line <- readLines(con, n = 1L, warn = FALSE)
@@ -100,15 +187,16 @@ newpat_dnp_index_lines <- function(path, empty_samples = NULL) {
     }
     # Count raw rows once. Each block resolves duplicates within its own
     # complete windows, including positions shared with the next block.
-    if (any(vapply(seq.int(7L, length(fields), by = 4L), function(column) {
+    duplicate <- any(vapply(seq.int(7L, length(fields), by = 4L), function(column) {
       anyDuplicated(strsplit(fields[[column]], ",", fixed = TRUE)[[1L]]) > 0L
-    }, logical(1)))) repeated_qname_rows <- repeated_qname_rows + 1L
+    }, logical(1)))
     count <- count + 1L
     if (count > capacity) {
       capacity <- capacity * 2L
       length(offsets) <- length(lengths) <- length(positions) <- capacity
-      length(chromosome) <- length(reference) <- capacity
+      length(chromosome) <- length(reference) <- length(repeated) <- capacity
     }
+    repeated[[count]] <- duplicate
     offsets[[count]] <- offset
     lengths[[count]] <- seek(con) - offset
     code <- match(fields[[1L]], dictionary)
@@ -122,12 +210,13 @@ newpat_dnp_index_lines <- function(path, empty_samples = NULL) {
   }
   if (!count && is.null(classes)) stop("DNP pileup contains no rows")
   rows <- seq_len(count)
+  repeated <- which(repeated)
   list(path = normalizePath(path, mustWork = TRUE), offsets = offsets[rows],
        lengths = lengths[rows], chromosome = chromosome[rows],
        chromosomes = dictionary, positions = newpat_dnp_positions(positions[rows]),
        reference = reference[rows], classes = classes,
-       rows = count, bytes = sum(lengths[rows]), repeated_qname_rows = repeated_qname_rows,
-       reader = "lines")
+       rows = count, bytes = sum(lengths[rows]), repeated_qname_rows = length(repeated),
+       repeated_qname_row_ids = repeated, reader = "lines")
 }
 
 newpat_dnp_r_workers <- function() {
@@ -374,11 +463,13 @@ newpat_dnp_run_sample_group <- function(index, block, labels, ref_alt, computati
                                        columns, sample_numbers, block_number, audit_zero = FALSE) {
   started_at <- as.numeric(Sys.time())
   read_start <- proc.time()[["elapsed"]]
+  newpat_dnp_check(index$path, index$stamp)
   connection <- file(index$path, open = "rb")
   on.exit(close(connection))
   selected <- if (length(sample_numbers) == 1L) columns[[sample_numbers]] else
     sort(unique(unlist(columns[sample_numbers])))
   pileup <- newpat_dnp_read(index, block$row_ids, connection, selected)
+  newpat_dnp_check(index$path, index$stamp)
   read_seconds <- proc.time()[["elapsed"]] - read_start
   block_labels <- labels[labels$uniq %in% block$locus_ids, , drop = FALSE]
   block_refs <- ref_alt[block$locus_ids, , drop = FALSE]

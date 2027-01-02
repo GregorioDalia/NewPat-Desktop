@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext
+import ctypes
 import json
 import math
 import os
@@ -44,6 +45,111 @@ _SCAN_MAX_TARGET_BYTES = 64 * 1024**2
 
 class PileupError(RuntimeError):
     pass
+
+
+class _PileupMap:
+    """Copy complete rows to the same parser as the native R reader."""
+
+    WINDOW = 4 * 1024**2
+
+    def __init__(self, compact, remaining):
+        self.compact = compact
+        self.remaining = remaining
+        self.pending = bytearray()
+        self.records = bytearray()
+        self.size = 0
+        self.last = b""
+
+    def write(self, output, data):
+        if not data:
+            return
+        if output.write(data) != len(data):
+            raise PileupError("Short write in DNP pileup")
+        self.size += len(data)
+        self.last = data[-1:]
+        if self.remaining:
+            self.pending.extend(data)
+            while len(self.pending) >= self.WINDOW:
+                self._consume()
+
+    def _consume(self):
+        # A partial row belongs to the next window, never to the next fragment.
+        end = self.pending.rfind(b"\n", 0, self.WINDOW) + 1
+        used = self.compact(ctypes.byref(ctypes.c_char.from_buffer(self.pending)), end) if end else 0
+        # Zero is the disabled sentinel. Drop the whole sample if the
+        # shared transfer limit would be reached, including earlier windows.
+        if not 0 < used < self.remaining:
+            self.remaining = 0
+            self.records.clear()
+            self.pending.clear()
+            return
+        self.records.extend(memoryview(self.pending)[:used])
+        self.remaining -= used
+        del self.pending[:end]
+
+    def boundary(self):
+        if self.last and self.last != b"\n":
+            raise PileupError("Truncated DNP pileup fragment")
+
+    def finish(self, output):
+        self.boundary()
+        if self.pending:
+            self._consume()
+        output.flush()
+        self.stat = os.fstat(output.fileno())
+        if self.stat.st_size != self.size:
+            raise PileupError("DNP pileup size changed during acquisition")
+
+
+def _identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+class _DnpMaps:
+    """Bound the combined in-memory transfer, independently of cohort size."""
+
+    def __init__(self, library, *, minimum_bytes=0):
+        self.library = library
+        self.minimum_bytes = minimum_bytes
+        self.compact = None
+        self.entries = []
+        self.remaining = 8 * 1024**2
+
+    @contextmanager
+    def track(self, output, expected=None):
+        enabled = expected is None or expected >= self.minimum_bytes
+        if enabled and self.compact is None:
+            self.compact = ctypes.CDLL(str(self.library)).newpat_compact_rows
+            self.compact.argtypes = [ctypes.POINTER(ctypes.c_char), ctypes.c_int]
+            self.compact.restype = ctypes.c_int
+        entry = _PileupMap(self.compact, self.remaining if enabled else 0)
+        yield entry
+        entry.finish(output)
+        if expected is not None and expected != entry.size:
+            raise PileupError("DNP pileup fragments changed before assembly")
+        self.remaining -= len(entry.records)
+        self.entries.append(entry)
+
+    def send(self, paths, channel):
+        if self.entries and len(self.entries) != len(paths):
+            raise PileupError("Incomplete DNP sample map")
+        for number, path in enumerate(paths, 1):
+            entry = self.entries[number - 1] if self.entries else None
+            stamp = "-"
+            records = b""
+            if entry is not None:
+                # A rename may update ctime. Capture the full stamp *after*
+                # publication, still checking against the writing descriptor.
+                info = path.lstat()
+                if _identity(info) != _identity(entry.stat):
+                    raise PileupError("DNP pileup changed before map transfer")
+                stamp = ":".join(map(str, (*_identity(info), info.st_ctime_ns)))
+                records = entry.records
+            count = records.count(b"\n")
+            channel.write(f"DNP1\t{number}\t{count}\t{stamp}\n".encode("ascii"))
+            channel.write(records)
+        channel.write(f"END\t{len(paths)}\n".encode("ascii"))
+        channel.flush()
 
 
 def _watch_guarded_pool(active, parallel):
@@ -574,11 +680,11 @@ def _run_pileup_tasks(tasks, cancellation, document, metadata, *, monitor=None, 
 
 
 def _parallel_chromosomes(contigs, command, staging, output, cancellation, document, metadata, *,
-                          monitor=None, inputs=(), regions=None):
+                          monitor=None, inputs=(), regions=None, maps=None):
     """Assemble independently acquired chromosome fragments in dictionary order."""
     tasks = _chromosome_tasks(contigs, regions, command, inputs, staging)
     _run_pileup_tasks(tasks, cancellation, document, metadata, monitor=monitor)
-    _assemble_fragments(tasks, output, cancellation, document)
+    _assemble_fragments(tasks, output, cancellation, document, maps=maps)
 
 
 def _chromosome_tasks(contigs, regions, command, inputs, staging, *, sample_id=None):
@@ -594,17 +700,29 @@ def _chromosome_tasks(contigs, regions, command, inputs, staging, *, sample_id=N
     return tasks
 
 
-def _assemble_fragments(tasks, output, cancellation, document):
+def _assemble_fragments(tasks, output, cancellation, document, *, maps=None):
     started = time.monotonic()
     size = 0
-    for _, path, _ in tasks:
-        cancellation.check()
-        with path.open("rb") as source:
-            while chunk := source.read(1024 * 1024):
-                cancellation.check()
-                output.write(chunk)
-                size += len(chunk)
-        path.unlink()
+    expected = sum(path.stat().st_size for _, path, _ in tasks) if maps else None
+    with maps.track(output, expected) if maps else nullcontext() as index:
+        for _, path, _ in tasks:
+            cancellation.check()
+            with path.open("rb") as source:
+                before = os.fstat(source.fileno()) if index else None
+                while chunk := source.read(1024 * 1024):
+                    cancellation.check()
+                    if index:
+                        index.write(output, chunk)
+                    else:
+                        output.write(chunk)
+                    size += len(chunk)
+                if index:
+                    index.boundary()
+                    after = path.lstat()
+                    if (source.tell() != before.st_size or _identity(before) != _identity(after)
+                            or before.st_ctime_ns != after.st_ctime_ns):
+                        raise PileupError("DNP pileup fragment changed during assembly")
+            path.unlink()
     # Only complete fragments contribute. These are logical bytes, not disk counters.
     document["assembly_bytes"] = document.get("assembly_bytes", 0) + size
     document["assembly_seconds"] = document.get("assembly_seconds", 0) + (time.monotonic() - started)
@@ -849,7 +967,7 @@ def _region_blocker(inputs, samples, bed, windows, contigs, samtools, cancellati
     return None
 
 
-def _acquire(bams, samples, bed, reference, staging, output, cancellation, document, metadata, samtools):
+def _acquire(bams, samples, bed, reference, staging, output, cancellation, document, metadata, samtools, maps=None):
     validated = _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document)
     parallel = document.get("parallel")
     contigs, reason, regions, windows = _chromosome_plan(validated, parallel)
@@ -912,7 +1030,7 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
         with progress.phase("dnp-indexed-pileup" if contigs else "dnp-pileup", workflow="dnp-call", sample_ids=sample_ids):
             if contigs:
                 _parallel_chromosomes(contigs, command, staging, output, cancellation, document, metadata,
-                                      inputs=regional_inputs, regions=regions)
+                                      inputs=regional_inputs, regions=regions, maps=maps)
             else:
                 # BED position filtering alone does not request indexed I/O. In
                 # particular, there is no regional prefilter on a mixed BAM list.
@@ -926,7 +1044,7 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
 
 
 def _regional_samples(bams, samples, indexes, contigs, regions, bed, reference, staging, directory,
-                      cancellation, document, metadata, samtools):
+                      cancellation, document, metadata, samtools, maps=None):
     """One bounded pool for the whole cohort. Never join sample columns or budget per BAM."""
     parallel = document["parallel"]
     document.update(index_access="private-alignment-index", strategy="indexed-chromosomes")
@@ -947,11 +1065,11 @@ def _regional_samples(bams, samples, indexes, contigs, regions, bed, reference, 
         _run_pileup_tasks(tasks, cancellation, document, metadata)
         for sample, fragments in zip(samples, groups, strict=True):
             with (directory / sample["pileup"]).open("xb") as handle:
-                _assemble_fragments(fragments, handle, cancellation, document)
+                _assemble_fragments(fragments, handle, cancellation, document, maps=maps)
                 sample["pileup_bytes"] = handle.tell()
 
 
-def _acquire_per_sample(bams, samples, bed, reference, staging, directory, cancellation, document, metadata, samtools):
+def _acquire_per_sample(bams, samples, bed, reference, staging, directory, cancellation, document, metadata, samtools, maps=None):
     validated = _validated_targets(bams, samples, bed, reference, staging, samtools, cancellation, document)
     parallel = document.get("parallel")
     *_, sorted_inputs = validated
@@ -964,7 +1082,7 @@ def _acquire_per_sample(bams, samples, bed, reference, staging, directory, cance
                                       document, indexes, staging, metadata)
             if blocker is None:
                 return _regional_samples(bams, samples, indexes, contigs, regions, bed, reference, staging,
-                                         directory, cancellation, document, metadata, samtools)
+                                         directory, cancellation, document, metadata, samtools, maps=maps)
             document["regional_fallback"] = blocker
             return _sample_scans(bams, samples, "sequential-scan", bed, reference, directory, cancellation,
                                  document, metadata, samtools)
@@ -1004,7 +1122,8 @@ def _sample_scans(inputs, samples, access, bed, reference, directory, cancellati
         sample["pileup_bytes"] = path.stat().st_size
 
 
-def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, samtools="samtools", budget=None, per_sample=False):
+def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *,
+                    samtools="samtools", budget=None, per_sample=False, maps=None):
     """Publish a pileup only after the selected acquisition path succeeds."""
     scientific = settings_from_environment("dnp-call")
     mpileup_options = [*MPILEUP_OPTIONS, *samtools_options("dnp-call", scientific)]
@@ -1068,18 +1187,21 @@ def generate_pileup(bamlist, bed, reference, output, scratch_dir, metadata, *, s
                 # Stage on the destination filesystem, including for a nested scratch mount.
                 partial = Path(tempfile.mkdtemp(prefix=".pileups-", dir=output.parent))
                 _acquire_per_sample(bams, samples, bed, reference, staging, partial,
-                                    cancellation, document, metadata, samtools)
+                                    cancellation, document, metadata, samtools, maps=maps)
                 output_bytes = sum(sample["pileup_bytes"] for sample in samples)
             else:
                 descriptor, name = tempfile.mkstemp(prefix=".pileup-", suffix=".partial", dir=output.parent)
                 partial = Path(name)
                 with os.fdopen(descriptor, "wb") as handle:
                     _acquire(bams, samples, bed, reference, staging, handle,
-                             cancellation, document, metadata, samtools)
+                             cancellation, document, metadata, samtools, maps=maps)
                 output_bytes = partial.stat().st_size
             cancellation.check()
             os.replace(partial, output)
             partial = None
+            if maps is not None:
+                paths = [output / sample["pileup"] for sample in samples] if per_sample else [output]
+                maps.send(paths, sys.stdout.buffer)
             document.update(status="succeeded", output_bytes=output_bytes)
     except Cancelled as error:
         document.update(status="cancelled", exit_code=128 + error.signum,
@@ -1110,10 +1232,15 @@ def main(argv=None):
         parser.add_argument("--" + option, type=Path, required=True)
     parser.add_argument("--budget", type=Path, help="Shared process budget generated by the R coordinator")
     parser.add_argument("--per-sample", action="store_true", help="Publish one seven-column pileup per input")
+    parser.add_argument("--stream-index", type=Path, help="Packaged DNP writer library for the R coordinator")
     args = parser.parse_args(argv)
+    # Avoid the transfer overhead below one default DNP block. Native
+    # comparisons can force assembly-time indexing for small fixtures.
+    minimum = 0 if os.getenv("NEWPAT_DNP_STREAM_INDEX") == "1" else 32 * 1024**2
+    maps = _DnpMaps(args.stream_index, minimum_bytes=minimum) if args.stream_index else None
     try:
         generate_pileup(args.bamlist, args.bed, args.reference, args.output, args.scratch_dir, args.metadata,
-                        budget=args.budget, per_sample=args.per_sample)
+                        budget=args.budget, per_sample=args.per_sample, maps=maps)
     except Cancelled as error:
         print(str(error), file=sys.stderr)
         return 128 + error.signum

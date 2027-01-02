@@ -116,6 +116,8 @@ RUN apt-get update \
 COPY src/newpat_scientific/dnp_index.c /opt/newpat/lib/newpat_scientific/
 RUN cd /tmp \
     && cp /opt/newpat/lib/newpat_scientific/dnp_index.c . \
+    && cc -std=c11 -O2 -Wall -Wextra -fPIC -shared -DNEWPAT_DNP_WRITER dnp_index.c -o /usr/local/lib/newpat/dnp_writer.so \
+    && python3 -c 'import ctypes; ctypes.CDLL("/usr/local/lib/newpat/dnp_writer.so").newpat_compact_rows' \
     && R CMD SHLIB -o /usr/local/lib/newpat/dnp_index.so dnp_index.c \
     && Rscript --vanilla -e 'dll <- dyn.load("/usr/local/lib/newpat/dnp_index.so"); stopifnot(!is.null(getNativeSymbolInfo("newpat_scan_rows", dll)))' \
     && rm dnp_index.c dnp_index.o

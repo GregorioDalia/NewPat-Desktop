@@ -185,12 +185,12 @@ jsonlite::write_json(c(list(schema_version = 1L, interface = "newpat-parallel-v1
                        acquisition_budget), acquisition_budget_path,
                      auto_unbox = TRUE, pretty = TRUE, digits = NA, null = "null")
 acquisition_started <- proc.time()[["elapsed"]]
-acquisition_status <- system2("python3", c(shQuote(pileup_helper),
+transfers <- newpat_dnp_acquire(c(shQuote(pileup_helper),
   "--bamlist", shQuote(bamlist), "--bed", "bedfile_for_mpileup.bed",
   "--reference", shQuote(reference), "--output", shQuote(pileup_path),
   "--scratch-dir", shQuote(dnp_scratch), "--metadata", "work/dnp-pileup.json",
-  "--budget", shQuote(acquisition_budget_path), if (nrow(r_bamlist) > 1L) "--per-sample"))
-if (acquisition_status != 0L) stop("DNP pileup acquisition failed")
+  "--budget", shQuote(acquisition_budget_path), if (nrow(r_bamlist) > 1L) "--per-sample"),
+  nrow(r_bamlist), acquisition_budget$workers)
 acquisition_seconds <- unname(proc.time()[["elapsed"]] - acquisition_started)
 # Derive the same stable sample ID for BAM and CRAM input.
 read_samplelist <- function(bamlist_file) {
@@ -215,10 +215,10 @@ if (identical(Sys.getenv("NEWPAT_DNP_KEEP_PILEUP"), "1")) {
     retain_pileups(pileup_paths, samplelist)
   } else if (!file.copy(pileup_path, "mpileup.txt", overwrite = FALSE)) stop("Cannot retain test pileup")
 }
-
 cat("\nReading mpileup...\n")
 newpat_progress("start", "pileup-index")
-indexes <- lapply(pileup_paths, newpat_dnp_index, empty_samples = 1L)
+indexes <- lapply(seq_along(pileup_paths), function(i) newpat_dnp_index(pileup_paths[[i]], 1L, transfers[[i]]))
+rm(transfers)
 panel_keys <- c(paste(r_DNPlist$chr, r_DNPlist$pos1, sep=":"),
                 paste(r_DNPlist$chr, r_DNPlist$pos2, sep=":"))
 expected <- c(substr(r_DNPlist$REF, 1L, 1L), substr(r_DNPlist$REF, 2L, 2L))
@@ -229,7 +229,6 @@ for (index in indexes) {
   if (length(mismatch)) stop("DNP panel REF differs from pileup at ", panel_keys[mismatch[[1L]]])
 }
 plans <- lapply(indexes, newpat_dnp_plan, labels=ForUniqReads, ref_alt=RefAltDNP)
-# Count rows per sample, not the number of repeated names or affected sites.
 qname_rows <- setNames(vapply(indexes, `[[`, numeric(1), "repeated_qname_rows"), samplelist)
 for (name in names(qname_rows)[qname_rows > 0]) {
   message("DNP warning [output.repeated_qname] ", name, ": ", qname_rows[[name]],
@@ -237,6 +236,7 @@ for (name in names(qname_rows)[qname_rows > 0]) {
 }
 index_metrics <- list(
   index_seconds = sum(vapply(indexes, `[[`, numeric(1), "elapsed_seconds")),
+  index_stream_scans = sum(vapply(indexes, function(x) identical(x$reader, "stream"), logical(1))),
   index_block_scans = sum(vapply(indexes, function(x) identical(x$reader, "blocks"), logical(1))),
   index_rows = sum(vapply(indexes, `[[`, numeric(1), "rows")),
   index_bytes = sum(vapply(indexes, `[[`, numeric(1), "bytes")),

@@ -3,7 +3,7 @@
   "workflow": "dnp-call",
   "source": {
     "path": "scientific/vendor/DNPcall/DNPcall.R",
-    "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07",
+    "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19",
     "line_count": 871
   },
   "public_parameters": [
@@ -1006,7 +1006,7 @@
               195,
               202
             ],
-            "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07"
+            "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19"
           }
         ]
       }
@@ -1099,26 +1099,26 @@
       "evidence": {
         "path": "src/newpat_scientific/dnp_pileup.py",
         "source_lines": [
-          613,
-          925
+          731,
+          1043
         ],
-        "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60",
+        "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              38,
-              38
+              39,
+              39
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              488,
-              607
+              594,
+              728
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "docker/scientific-runtime/Dockerfile",
@@ -1126,7 +1126,7 @@
               5,
               8
             ],
-            "sha256": "d6970405a47a7a5161004391da8dc267e24095f1cfd967f2f8e75420c053fdac"
+            "sha256": "944170362a990564edf6abc5a2523a90770f6fa42dc4c290a223623aae48da35"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1134,7 +1134,7 @@
               167,
               194
             ],
-            "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07"
+            "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19"
           },
           {
             "path": "src/newpat_scientific/settings.py",
@@ -1155,10 +1155,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              928,
-              1004
+              1046,
+              1122
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           }
         ],
         "url": "https://www.htslib.org/doc/1.25/samtools-mpileup.html"
@@ -1278,42 +1278,42 @@
       "evidence": {
         "path": "src/newpat_scientific/dnp_pileup.py",
         "source_lines": [
-          323,
-          485
+          429,
+          591
         ],
-        "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60",
+        "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              613,
-              925
+              731,
+              1043
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              488,
-              607
+              594,
+              728
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              172,
-              201
+              278,
+              307
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              91,
-              107
+              197,
+              213
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1321,15 +1321,15 @@
               167,
               194
             ],
-            "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07"
+            "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
             "source_lines": [
-              643,
-              703
+              734,
+              794
             ],
-            "sha256": "8ee493a5f9ee2b710f322cf5e0b47fd76b040e837feb25265e418870d1999d9a"
+            "sha256": "96adb1af74000abf542a3406598bc261c01d7035716005b5c1c4a72366935bc6"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1342,18 +1342,18 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              238,
-              320
+              344,
+              426
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              49,
-              88
+              155,
+              194
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/panels.py",
@@ -1366,10 +1366,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              928,
-              1004
+              1046,
+              1122
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/scratch.py",
@@ -1382,10 +1382,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              41,
-              42
+              42,
+              43
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1430,21 +1430,22 @@
         "sample_columns": "one indexed seven-column file per sample, including when several samples run together",
         "effective_byte_target": "Estimated tasks at the requested block size and fixed VM capacity guide the byte target. Admission uses the largest actual block and coordinator RSS.",
         "minimum_byte_target": 1,
-        "optimized_block_sizing": "Estimate concurrent work from blocks of half the requested grain when they fit, with a smaller byte target if needed to fit the budget."
+        "optimized_block_sizing": "Estimate concurrent work from blocks of half the requested grain when they fit, with a smaller byte target if needed to fit the budget.",
+        "stream_index": "Ordered per-sample map for assembled pileups starting at 32 MiB, 4 MiB parser window, under 8 MiB of encoded rows across the invocation. Fall back per sample."
       },
       "applies_to": "dnp-call",
       "origin": "NewPat scientific engine",
       "description": {
-        "it": "Per ogni campione si costruiscono un indice del file e un piano dei blocchi. I blocchi preservano le finestre complete e gli identificativi globali dei loci. I valori iniziali sono 64 loci e 32 MiB di dati grezzi. La dimensione richiesta limita la suddivisione automatica, salvo le finestre indivisibili. Solo le coordinate senza corrispondenza richiedono un blocco di compatibilità. I nomi ripetuti sono valutati in ogni finestra. Le finestre scoperte mantengono conteggi zero e genotipo non assegnato. Un campione coperto ma privo di likelihood utilizzabili genera un errore. Il budget condiviso considera il blocco effettivo più grande. I risultati restano ordinati secondo le stringhe originali delle coordinate DNP. Per pileup canonici a singolo campione di almeno 1 MiB il lettore nativo indicizza le righe in finestre da 4 MiB. Per i formati non supportati il lettore R riparte dal primo byte.",
-        "en": "Each sample has its own file index and block plan. Blocks preserve whole locus windows and their global locus identifiers. Defaults are 64 loci and 32 MiB of raw input. The requested size bounds automatic subdivision, except for indivisible windows. Only unmatched coordinates require a compatibility block. Repeated names are evaluated within each window. Uncovered windows retain zero counts and an unassigned genotype. A covered sample with no usable likelihoods fails. The shared process pool charges the largest actual block to the worker budget. Sample results retain their original DNP coordinate-string order. For canonical single-sample pileups of at least 1 MiB the native reader indexes rows in 4 MiB windows. For unsupported formats the R reader restarts at byte zero."
+        "it": "Per ogni campione si costruiscono un indice del file e un piano dei blocchi. I blocchi preservano le finestre complete e gli identificativi globali dei loci. I valori iniziali sono 64 loci e 32 MiB di dati grezzi. La dimensione richiesta limita la suddivisione automatica, salvo le finestre indivisibili. Solo le coordinate senza corrispondenza richiedono un blocco di compatibilità. I nomi ripetuti sono valutati in ogni finestra. Le finestre scoperte mantengono conteggi zero e genotipo non assegnato. Un campione coperto ma privo di likelihood utilizzabili genera un errore. Il budget condiviso considera il blocco effettivo più grande. I risultati restano ordinati secondo le stringhe originali delle coordinate DNP. Per i pileup di almeno 32 MiB assemblati da frammenti, il motore passa a R una mappa in memoria con coordinate, basi di riferimento, lunghezze e righe con nomi ripetuti. Gli offset si ricavano dalle lunghezze. Per i file senza mappa, il lettore nativo indicizza i pileup canonici a singolo campione di almeno 1 MiB in finestre da 4 MiB. Negli altri casi il lettore R parte dal primo byte.",
+        "en": "Each sample has its own file index and block plan. Blocks preserve whole locus windows and their global locus identifiers. Defaults are 64 loci and 32 MiB of raw input. The requested size bounds automatic subdivision, except for indivisible windows. Only unmatched coordinates require a compatibility block. Repeated names are evaluated within each window. Uncovered windows retain zero counts and an unassigned genotype. A covered sample with no usable likelihoods fails. The shared process pool charges the largest actual block to the worker budget. Sample results retain their original DNP coordinate-string order. For pileups of at least 32 MiB assembled from fragments, the engine sends R an in-memory map with coordinates, reference bases, row lengths and repeated-name flags. Lengths determine the offsets. For files without a map, the native reader indexes canonical single-sample pileups of at least 1 MiB in 4 MiB windows. Otherwise the R reader starts at byte zero."
       },
       "evidence": {
         "path": "src/newpat_scientific/dnp_blocks.R",
         "source_lines": [
           1,
-          638
+          729
         ],
-        "sha256": "8ee493a5f9ee2b710f322cf5e0b47fd76b040e837feb25265e418870d1999d9a",
+        "sha256": "96adb1af74000abf542a3406598bc261c01d7035716005b5c1c4a72366935bc6",
         "dependencies": [
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1452,7 +1453,7 @@
               735,
               757
             ],
-            "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07"
+            "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19"
           },
           {
             "path": "src/newpat_scientific/parallel.R",
@@ -1468,7 +1469,7 @@
               790,
               813
             ],
-            "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07"
+            "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -1482,9 +1483,17 @@
             "path": "src/newpat_scientific/dnp_index.c",
             "source_lines": [
               1,
-              103
+              173
             ],
-            "sha256": "b776028300e8b22a1b4ae4f8d50de32ae3b50a4b7e9e5e68201e56146d9d3cd9"
+            "sha256": "f0032bfc6fefc311aca6e5a0096e023491ad594c6ca25ae3584a7e1e4162264b"
+          },
+          {
+            "path": "src/newpat_scientific/dnp_pileup.py",
+            "source_lines": [
+              50,
+              152
+            ],
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           }
         ]
       }
@@ -1565,7 +1574,8 @@
         "external_indexes_used": false,
         "index_worker_limit": "Separate ceiling for parallel full-file index preparation. Process timestamps show actual overlap.",
         "selection_worker_limit": "Ceiling for panel selection after private indexing. Inspect scan-targets intervals for observed overlap.",
-        "index_thread_limit": "Total thread allowance for the index phase. For each alignment-index process, extra_threads records the -@ request, zero for single-threaded builds."
+        "index_thread_limit": "Total thread allowance for the index phase. For each alignment-index process, extra_threads records the -@ request, zero for single-threaded builds.",
+        "index_stream_scans": "Number of sample maps received during acquisition. Index time covers the subsequent decoding and checks."
       },
       "applies_to": "dnp-call",
       "origin": "NewPat scientific engine",
@@ -1579,47 +1589,47 @@
           851,
           865
         ],
-        "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07",
+        "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19",
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              613,
-              925
+              731,
+              1043
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              488,
-              607
+              594,
+              728
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              212,
-              235
+              318,
+              341
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              928,
-              1104
+              1046,
+              1226
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
             "source_lines": [
-              373,
-              618
+              462,
+              709
             ],
-            "sha256": "8ee493a5f9ee2b710f322cf5e0b47fd76b040e837feb25265e418870d1999d9a"
+            "sha256": "96adb1af74000abf542a3406598bc261c01d7035716005b5c1c4a72366935bc6"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1627,23 +1637,23 @@
               167,
               254
             ],
-            "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07"
+            "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              49,
-              88
+              155,
+              194
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              408,
-              448
+              514,
+              554
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           }
         ]
       }
@@ -1677,7 +1687,7 @@
               159,
               165
             ],
-            "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07"
+            "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1685,7 +1695,7 @@
               735,
               757
             ],
-            "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07"
+            "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19"
           },
           {
             "path": "scientific/vendor/DNPcall/DNPcall.R",
@@ -1693,7 +1703,7 @@
               792,
               796
             ],
-            "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07"
+            "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19"
           }
         ]
       }
@@ -1758,7 +1768,7 @@
               84,
               84
             ],
-            "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07"
+            "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19"
           },
           {
             "path": "src/newpat/experiments/options.py",
@@ -1782,23 +1792,23 @@
               167,
               194
             ],
-            "sha256": "67cd00aa26bdb51be5a66861d9103d410bb3e10d24b8200eaea18e426e1c5f07"
+            "sha256": "55c99bc47eb032c93c2304d4196ab9f233c7c0adfd458f721f8905a9ea887d19"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              172,
-              201
+              278,
+              307
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              488,
-              607
+              594,
+              728
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1819,10 +1829,10 @@
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
             "source_lines": [
-              445,
-              617
+              536,
+              708
             ],
-            "sha256": "8ee493a5f9ee2b710f322cf5e0b47fd76b040e837feb25265e418870d1999d9a"
+            "sha256": "96adb1af74000abf542a3406598bc261c01d7035716005b5c1c4a72366935bc6"
           },
           {
             "path": "src/newpat/resources.py",
@@ -1851,17 +1861,17 @@
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
             "source_lines": [
-              643,
-              703
+              734,
+              794
             ],
-            "sha256": "8ee493a5f9ee2b710f322cf5e0b47fd76b040e837feb25265e418870d1999d9a"
+            "sha256": "96adb1af74000abf542a3406598bc261c01d7035716005b5c1c4a72366935bc6"
           },
           {
             "path": "src/newpat_scientific/dnp_blocks.R",
-            "sha256": "8ee493a5f9ee2b710f322cf5e0b47fd76b040e837feb25265e418870d1999d9a",
+            "sha256": "96adb1af74000abf542a3406598bc261c01d7035716005b5c1c4a72366935bc6",
             "source_lines": [
-              133,
-              136
+              222,
+              225
             ]
           },
           {
@@ -1899,10 +1909,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              928,
-              1004
+              1046,
+              1122
             ],
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60"
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
           },
           {
             "path": "src/newpat_scientific/coordination.py",
@@ -2193,18 +2203,18 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60",
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452",
             "source_lines": [
-              710,
-              815
+              828,
+              933
             ]
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60",
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452",
             "source_lines": [
-              488,
-              571
+              594,
+              677
             ]
           },
           {
@@ -2217,10 +2227,10 @@
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "054c5d9b24496e88ea1c577c37bc9f1835207cf714da36d7767c0a250a2d9b60",
+            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452",
             "source_lines": [
-              835,
-              894
+              953,
+              1012
             ]
           },
           {
@@ -2371,14 +2381,14 @@
     },
     {
       "start": 195,
-      "end": 218,
+      "end": 217,
       "summary": {
         "it": "Identificazione dei campioni e conservazione opzionale dei pileup nell’ordine dei BAM o CRAM.",
         "en": "Identifying samples and optionally retaining the pileups in BAM or CRAM input order."
       }
     },
     {
-      "start": 219,
+      "start": 218,
       "end": 259,
       "summary": {
         "it": "Indicizzazione dei pileup, verifica degli alleli di riferimento e piani dei blocchi per ciascun campione.",

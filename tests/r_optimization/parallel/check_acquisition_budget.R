@@ -26,6 +26,7 @@ main <- function() {
     "for name in ('bamlist', 'bed', 'reference', 'output', 'scratch-dir', 'metadata', 'budget'):",
     "    parser.add_argument('--' + name, required=True)",
     "parser.add_argument('--per-sample', action='store_true')",
+    "parser.add_argument('--stream-index')",
     "args = parser.parse_args()",
     "budget = json.loads(pathlib.Path(args.budget).read_text())",
     "assert budget['schema_version'] == 1 and budget['interface'] == 'newpat-parallel-v1'",
@@ -46,7 +47,10 @@ main <- function() {
     "assert pathlib.Path(args.reference).read_text() == '>chr1\\nACGT\\n'",
     "if os.environ.get('NEWPAT_TEST_FAIL_ACQUISITION') == '1': sys.exit(23)",
     "pathlib.Path(args.output).write_text('fixture-pileup\\n')",
-    "pathlib.Path(args.metadata).write_text(json.dumps({'budget': budget}))"
+    "pathlib.Path(args.metadata).write_text(json.dumps({'budget': budget}))",
+    "if args.stream_index:",
+    "    for i in range(len(bams)): print(f'DNP1\\t{i+1}\\t0\\t-')",
+    "    print(f'END\\t{len(bams)}')"
   ), helper)
 
   # Evaluate the actual acquisition statements from DNPcall, without copying

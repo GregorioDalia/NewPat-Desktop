@@ -221,10 +221,10 @@ class NativeDnpIndexes(unittest.TestCase):
     def test_regional_batch_assembly_is_atomic_even_after_one_complete_output(self):
         original = dnp_pileup._assemble_fragments
 
-        def fail_second(tasks, output, cancellation, document):
+        def fail_second(tasks, output, cancellation, document, *, maps=None):
             if output.name.endswith("0002.pileup"):
                 raise OSError("second sample failed")
-            original(tasks, output, cancellation, document)
+            original(tasks, output, cancellation, document, maps=maps)
 
         folder = self.root / "failed"
         with shared_input_indexes(self.root), patch.object(dnp_pileup, "_SCAN_MIN_BYTES", 0), \
@@ -668,11 +668,15 @@ class NativeDnpIndexes(unittest.TestCase):
                 samples=[{"sample_id": b.stem, "path": str(b)} for b in self.bams],
                 parallel=True, execution_mode=mode, parallel_helper=helper,
                 env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_DNP_R_WORKERS="1",
+                         NEWPAT_DNP_STREAM_INDEX="1",
                          NEWPAT_MAX_WORKERS="", NEWPAT_DNP_PILEUP_WORKERS="", NEWPAT_PARALLEL_CHILD="",
                          NEWPAT_TEST_PARALLEL_SOURCE=str(HELPERS / "parallel.R")))
             self.assertEqual(run.returncode, 0, run.stderr[-2000:] + run.stdout[-2000:])
             decision = json.loads((folder / "work/dnp-pileup.json").read_text())
             self.assertEqual([s["alignment_index"]["action"] for s in decision["samples"]], ["generated"] * 2)
+            if os.getenv("NEWPAT_NATIVE_TEST_PAYLOAD_ROOT"):
+                metrics = json.loads((folder / "work/dnp-blocks.json").read_text())
+                self.assertEqual(metrics["index_stream_scans"], len(self.bams) if mode == "auto" else 0)
             if mode == "auto":
                 self.assertEqual(decision["index_access"], "private-alignment-index")
                 self.assertEqual(decision["staged_bytes"], 0)
