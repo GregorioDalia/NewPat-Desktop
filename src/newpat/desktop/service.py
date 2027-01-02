@@ -417,7 +417,7 @@ class GuiService:
             self._check_storage(prepared)
             yield
 
-    def analysis_start(self, preview_id: str) -> dict:
+    def analysis_start(self, preview_id: str, confirm_external_bai: bool = False) -> dict:
         generation = self.jobs.submission_generation()
         # Keep the shared runtime lease from input verification until the job finishes.
         # Concurrent analyses can share it, but a package operation cannot.
@@ -430,7 +430,12 @@ class GuiService:
                     submission.enter_context(analysis_reservation())
                 except ResourceLockBusy as exc:
                     raise DesktopMessageError("analysis_runtime_busy", str(exc)) from exc
-                prepared = self._plans.pop(preview_id, None)
+                prepared = self._plans.get(preview_id)
+                if (prepared and confirm_external_bai is not True and any(
+                        row["requested"] == "external" for row in prepared.preview.get("alignment_indexes", []))):
+                    raise ValidationError("Confirm the selected BAI files for this experiment." if prepared.language == "en"
+                                          else "Conferma i BAI selezionati per questo esperimento.")
+                self._plans.pop(preview_id, None)
                 if prepared is None:
                     raise DesktopMessageError("preview_expired", "Il riepilogo non è più disponibile. Verificare di nuovo l’esperimento.")
                 self._submitting += 1
@@ -470,11 +475,21 @@ class GuiService:
         with store.reuse_snapshot(run_id) as (run, context):
             return self._reuse_draft(store, run, context)
 
+    @staticmethod
+    def _clear_index_exports(draft):
+        # Keep external associations visible for a fresh confirmation. An
+        # export is a one-time request and its destination may already exist.
+        for row in draft.get("samples", []):
+            option = row.get("bam_index") if isinstance(row, dict) else None
+            if isinstance(option, dict) and option.get("mode") == "export":
+                row.pop("bam_index")
+
     def _reuse_draft(self, store, run, context):
         run_id, metadata = run["id"], context["metadata"]
         draft = run.get("draft")
         if isinstance(draft, dict):
             draft = deepcopy(draft)
+            self._clear_index_exports(draft)
             draft.pop("locus_reviews", None)  # A new analysis starts with the original tables.
             draft.pop("locus_review_families", None)
             draft.pop("calling_run", None)
@@ -615,6 +630,7 @@ class GuiService:
                     raise DesktopMessageError("reuse_missing", "Seleziona di nuovo i file in un nuovo esperimento.") from exc
                 source = {}
         source = deepcopy(source)
+        self._clear_index_exports(source)
         draft = self._module_draft(store, run, context, source, module, from_calling_tables)
         # Both archive actions can reuse counts. Older maternal tables may be
         # recorded only by role, while an empty draft has no parent inputs.
@@ -844,6 +860,9 @@ class GuiService:
                                 **({"fetal_only": True} if role in fetal.get("fetal_only_roles", []) or
                                    (role and fetal.get("region_markers") and fetal.get("source") != "sample-tables"
                                     and not row.get("shared_fetal_sex_table")) else {})})
+                option = sample.get("index")
+                if isinstance(option, dict) and option.get("mode") == "external":
+                    samples[-1]["bam_index"] = {"mode": "external", "path": mounts[option["path"]]}
         draft = {"name": self._derived_name(metadata.get("run_name", "NewPat")),
                  "caller": p["caller"], "samples": samples, "branches": p["analyses_by_marker"],
                  "resources": {"DNP": {}, "SNP": {}}, "families": {"cpi": [], "cpin": []},

@@ -2336,7 +2336,7 @@
           },
           {
             "path": "src/newpat/experiments/bam_indexes.py",
-            "sha256": "8aa797f6187a69314c68cb2510f44c9e51c12812fab2fc71d0e3a7aac720c2bb",
+            "sha256": "6d066e87efc46924b14696aebdf3ea8cb82529a3fc67abdc003056d247e6a0fa",
             "source_lines": [
               1,
               154

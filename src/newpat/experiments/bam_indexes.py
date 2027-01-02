@@ -13,7 +13,7 @@ from newpat.experiments.tracking import file_evidence, read_workflow_state, veri
 from newpat_scientific.errors import LocalizedValidationError
 
 
-def _invalid(sid, language):
+def invalid_bai(sid, language):
     return LocalizedValidationError(
         "alignment.unverified_bai", language,
         it=f"{sid} · BAI assente, modificato o incompatibile. Scegli un altro BAI o crea un nuovo indice.",
@@ -37,18 +37,18 @@ def bind_indexes(inputs, choices):
         choice = choices.pop(sid)
         if (not isinstance(choice, dict) or set(choice) != {"mode", "path"}
                 or choice["mode"] not in ("external", "export") or not choice["path"]):
-            raise _invalid(sid, inputs.language)
+            raise invalid_bai(sid, inputs.language)
         path = Path(choice["path"]).expanduser().resolve()
         if choice["mode"] == "external":
             try:
                 if path.suffix.lower() != ".bai" or not path.is_file():
-                    raise _invalid(sid, inputs.language)
+                    raise invalid_bai(sid, inputs.language)
                 with path.open("rb") as stream:
                     if stream.read(4) != b"BAI\1":
-                        raise _invalid(sid, inputs.language)
+                        raise invalid_bai(sid, inputs.language)
                 digest = file_evidence(path, mode="full")["sha256"]
             except (OSError, ValidationError) as exc:
-                raise _invalid(sid, inputs.language) from exc
+                raise invalid_bai(sid, inputs.language) from exc
             alias = inputs.mounts.bind_file(path, target=INPUT_ROOT / "selected" / f"{number}.bai")
             inputs.files.append(path)
             row.update(requested="external", bai=str(path), sha256=digest)
@@ -124,7 +124,7 @@ def finish_indexes(record, log, *, success):
             if verified:
                 row["effective"] = "external"
             elif success:
-                raise _invalid(sid, "it")
+                raise invalid_bai(sid, "it")
         elif success or result.get("effective") == "generated":
             row["effective"] = "generated"
         if "folder" in row and row.get("export") != "saved":

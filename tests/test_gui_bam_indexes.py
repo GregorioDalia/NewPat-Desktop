@@ -114,6 +114,9 @@ def test_stale_sidecars_cannot_hide_complete_or_partial_coverage(tmp_path, monke
             # reading through the normal application path with the same files.
             assert page.evaluate(READ_COUNT, {**prepared, "tracks": [bad]}) == count
             assert page.evaluate(READ_COUNT, prepared) == 10
+            with pytest.raises(ValidationError, match="BAI"):
+                app.prepare_igv({**selection, "tracks": [
+                    {**selection["tracks"][0], "index_mode": "external", "index": str(bai)}]})
             figure = {**prepared, "available": True, "site": "X:151-151", "marker": "SNP"}
             if not count:
                 assert page.evaluate(capture, {**figure, "tracks": [bad]}) is None
@@ -140,6 +143,19 @@ def test_stale_sidecars_cannot_hide_complete_or_partial_coverage(tmp_path, monke
                     return [first, sample()];
                 } finally { NewPatIGV.dispose(); host.remove(); }
             }""", options) == [["1", 20], ["chr1", 0]]
+        if shutil.which("samtools"):
+            selected = tmp_path / "chosen.bai"
+            subprocess.run(["samtools", "index", "-b", "-o", selected, bam], check=True)
+            selection["tracks"][0].update(index_mode="external", index=str(selected))
+            explicit = app.prepare_igv(selection)
+            assert explicit["sources"]["tracks"][0]["index"] == str(selected)
+            assert explicit["tracks"][0]["indexed"] and page.evaluate(READ_COUNT, explicit) == 10
+            # A selected index is guarded for later HTTP range requests too.
+            selected.write_bytes(stale[1])
+            url = explicit["tracks"][0]["indexURL"]
+            assert page.request.get(url).status == 409
+            with pytest.raises(ValidationError, match="BAI"):
+                app.prepare_igv(selection)
         if large:
             assert len(calls) == 1
         browser.close()

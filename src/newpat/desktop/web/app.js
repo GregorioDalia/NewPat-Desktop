@@ -135,7 +135,7 @@ async function rpc(method,params={}){
   const expected=currentGroup()?.files?.find(f=>f.id===params.file_id)?.recorded_sha256||file?.recorded_sha256||file?.table_version;
   if(expected)params={...params,expected_version:expected};
  }
- const id=++requestId,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),method==='updates.download'?7200000:method==='environment.check'?600000:method==='references.register'?3600000:method.startsWith('dialog.')?600000:180000);
+ const id=++requestId,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),method==='updates.download'?7200000:method==='environment.check'?600000:['references.register','igv.prepare'].includes(method)?3600000:method.startsWith('dialog.')?600000:180000);
  try{
   const response=await fetch('../api',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({id,method,params}),signal:controller.signal,credentials:'same-origin'});
@@ -446,13 +446,13 @@ function setPlan(preview){
  state.preview=preview;state.error='';state.errorSource=null;
 }
 function invalidate(){++draftRevision;setPlan(null)}
-function setPath(key,value){const [root,a,b]=key.split('.');if(root==='reference'){state.draft.reference=value;delete state.draft.reference_id;delete state.draft.reference_genome}else if(root==='resource')markerPanels.chooseFile(state.draft.resources[a],b,value);else if(root==='fetal-panel')markerPanels.chooseFile(state.draft.fetal_sex.panels[a],'path',value);else if(root==='preference')state.preferences[a]=value;else if(root==='igv-reference'){++igvLoadVersion;state.igv.reference[a]=value;for(const field of ['index_sha256','fasta_sha256','gzi_sha256','historical_identity_incomplete','build'])delete state.igv.reference[field];referenceForm('igv').build='file';if(a==='fasta'){state.igv.reference.index='';delete state.igv.reference.compressedIndex}}else if(root==='igv-track'){const track=state.igv.tracks[Number(a)];track[b]=value;if(b==='path'){track.index='';delete track.format;if(track.archive_input){delete track.archive_input;track.name=''}}}else if(root==='cutoff')markerPanels.replaceCutoff(a,Number(b),value);
+function setPath(key,value){const [root,a,b]=key.split('.');if(root==='bam-index'){state.draft.samples[Number(a)].bam_index.path=value||''}else if(root==='reference'){state.draft.reference=value;delete state.draft.reference_id;delete state.draft.reference_genome}else if(root==='resource')markerPanels.chooseFile(state.draft.resources[a],b,value);else if(root==='fetal-panel')markerPanels.chooseFile(state.draft.fetal_sex.panels[a],'path',value);else if(root==='preference')state.preferences[a]=value;else if(root==='igv-reference'){++igvLoadVersion;state.igv.reference[a]=value;for(const field of ['index_sha256','fasta_sha256','gzi_sha256','historical_identity_incomplete','build'])delete state.igv.reference[field];referenceForm('igv').build='file';if(a==='fasta'){state.igv.reference.index='';delete state.igv.reference.compressedIndex}}else if(root==='igv-track'){const track=state.igv.tracks[Number(a)];track[b]=value;if(b==='path'){track.index='';delete track.index_mode;delete track.format;if(track.archive_input){delete track.archive_input;track.name=''}}}else if(root==='cutoff')markerPanels.replaceCutoff(a,Number(b),value);
  if(root==='resource'&&b==='panel')syncPanelPresets();
  if(root==='resource'&&b==='popfreq'&&a==='DNP')delete state.draft.dnp_frequency_acknowledgement;
  invalidate()}
 async function choosePath(key,filter='all',multiple=false){
- const extensions={bam:['bam','cram'],pileup:['txt','tsv','pileup'],table:['txt','tsv','csv'],fai:['fai'],bai:['bai','csi'],crai:['crai'],tabix:['tbi','csi'],index:['fai','bai','crai','csi','tbi'],alignment:['bam','cram','vcf','bed','gff','gff3','gtf','bw','bigwig','bb','bigbed','wig','bedgraph','seg','gz','bgz'],all:['*']}[filter]||['*'];
- const draft=state.draft,revision=draftRevision,draftField=!!key&&/^(reference$|resource\.|fetal-panel\.|cutoff\.)/.test(key);
+ const extensions={bam:['bam','cram'],pileup:['txt','tsv','pileup'],table:['txt','tsv','csv'],fai:['fai'],bai:['bai'],crai:['crai'],tabix:['tbi','csi'],index:['fai','bai','crai','csi','tbi'],alignment:['bam','cram','vcf','bed','gff','gff3','gtf','bw','bigwig','bb','bigbed','wig','bedgraph','seg','gz','bgz'],all:['*']}[filter]||['*'];
+ const draft=state.draft,revision=draftRevision,draftField=!!key&&/^(reference$|resource\.|fetal-panel\.|cutoff\.|bam-index\.)/.test(key);
  const scope=key==='reference'?'new':key?.startsWith('igv-reference.')?'igv':null;
  const trackIndex=key?.startsWith('igv-track.')?Number(key.split('.')[1]):null;
  const track=trackIndex!==null&&state.igv.tracks[trackIndex],viewerVersion=igvLoadVersion;
@@ -783,8 +783,40 @@ function canShareFetalTable(row){
  const {calling_source,calling_run,fetal_sex}=state.draft;
  return (!calling_source&&!calling_run)||(row.id===fetal_sex?.id&&row.path===fetal_sex?.autosomes);
 }
+function bamIndexFields(samples){
+ const rows=samples.map((sample,i)=>{
+  if(sample.kind!=='bam'||/\.cram$/i.test(sample.path||''))return '';
+  const choice=sample.bam_index,external=choice?.mode==='external';
+  const label=sample.id+' · '+basename(sample.path);
+  const mode=select(label,'bam-mode-'+i,[['generate',t('indexGenerate')],['external',t('indexExternal')]],
+   external?'external':'generate',`data-index-mode="${i}"`);
+  const save=external?'':`<label class="check-row"><input type="checkbox" data-index-save="${i}" ${choice?'checked':''}><span>${t('indexSave')}</span></label>`;
+  const picker=choice?fileField(t(external?'indexBai':'indexFolder')+' · '+sample.id,'bam-index.'+i,choice.path,external?'bai':'directory'):'';
+  return `<div class="bam-index-row">${mode}<div>${save}${picker}</div></div>`;
+ }).join('');
+ if(!rows)return '';
+ return `<fieldset class="choice-fieldset bam-index-options"><legend>${t('bamIndexes')}</legend><p class="help">${t('indexNewHelp')}</p><p class="help">${t('indexRisk')}</p>${rows}</fieldset>`;
+}
+function bamIndexSummary(rows,archive=false){
+ if(!Array.isArray(rows)||!rows.length)return '';
+ const items=rows.map(row=>{
+  const external=row.requested==='external',labels=[t(external?'indexExternal':'indexGenerate')];
+  if(archive)labels.push(t(row.effective==='generated'?'indexGenerated':row.effective==='external'?'indexVerified':'indexUnconfirmed'));
+  if(row.folder)labels.push(t(!archive?'indexSave':row.export==='saved'?'indexSaved':row.export==='failed'?'indexFailed':'indexNotSaved'));
+  const detail=row.bai||row.saved_path||row.folder;
+  return `<div><b>${esc(row.sample_id)} · ${esc(basename(row.bam))}</b><p>${esc(labels.join(' · '))}</p>${detail?`<p class="path">${esc(detail)}</p>`:''}
+   ${row.export==='failed'?notice(t('indexFailureHelp'),'warning'):''}${row.cleanup_failed?notice(t('indexCleanup'),'warning'):''}</div>`;
+ }).join('');
+ return `<section class="review-block bam-index-summary"><h3>${t('bamIndexes')}</h3>${items}</section>`;
+}
+function draftIndexRows(draft){
+ return draft.samples.filter(s=>s.kind==='bam'&&!/\.cram$/i.test(s.path||'')).map(s=>({
+  sample_id:s.id,bam:s.path,requested:s.bam_index?.mode==='external'?'external':'generate',
+  bai:s.bam_index?.mode==='external'?s.bam_index.path:null,folder:s.bam_index?.mode==='export'?s.bam_index.path:null
+ }));
+}
 function renderInputs(){const d=state.draft;const header= `<div class="section-title"><h2>${t('addSamples')}</h2></div><div class="form-row">${input(t('experimentName'),'experiment-name',d.name,'data-draft="name" maxlength="120" placeholder="'+esc(t('experimentPlaceholder'))+'"')}${select(t('inputFiles'),'source',[['bam',t('rawInputs')],['tables',t('callingTables')],['mixed',t('mixedInputs')]],state.source,'data-field="source"')}</div>`;
- return header+`${state.source!=='tables'?`<fieldset class="choice-fieldset"><legend>${t('whichMarkers')}</legend><div class="choices">${[['dnp','onlyDnp','dnpDescription'],['snp','onlySnp','snpDescription'],['both','both','bothDescription']].map(([v,key,help])=>`<label class="choice ${d.caller===v?'selected':''}"><input type="radio" name="caller" value="${v}" data-draft="caller" ${d.fetal_sex?.source==='bam'&&!d.fetal_sex.panels&&v!=='both'?'disabled':''} ${d.caller===v?'checked':''}><span><b>${t(key)}</b><small>${t(help)}</small></span></label>`).join('')}</div></fieldset>`:''}<div class="toolbar">${select(t('sampleKind'),'sample-kind',(state.source==='tables'?[['dnp-table',t('dnpTable')],['snp-table',t('snpTable')]]:state.source==='bam'?[['bam',t('bam')],['snp-pileup',t('snpPileup')]]:[['bam',t('bam')],['snp-pileup',t('snpPileup')],['dnp-table',t('dnpTable')],['snp-table',t('snpTable')]]),state.sampleKind,'data-field="sampleKind"')}${button(t('addSamples'),'add-samples',{},'primary','plus')}</div><div class="table-scroll"><table class="table"><thead><tr><th>${t('sampleName')}</th><th>${t('sampleFile')}</th><th>${t('fileType')}</th><th></th></tr></thead><tbody>${d.samples.map((s,i)=>`<tr><td class="sample-name"><input class="input" value="${esc(s.id)}" data-sample="${i}" maxlength="48" aria-label="${t('sampleName')} ${i+1}"></td><td><b>${esc(basename(s.path))}</b><details class="file-name"><summary>${t('details')}</summary>${esc(s.path)}</details>${canShareFetalTable(s)?`<label class="check-row"><input type="checkbox" data-share-fetal-table="${i}" ${s.fetal_only?'':'checked'}><span>${t('shareFetalTable')}</span></label>`:''}</td><td>${esc({bam:t('bam'),'snp-pileup':t('snpPileup'),'dnp-table':t('dnpTable'),'snp-table':t('snpTable')}[s.kind])}</td><td>${button(t('remove'),'remove-sample',{index:i},'quiet small','close')}</td></tr>`).join('')}</tbody></table>${!d.samples.length?empty(t('noSamples')):''}</div><p class="help section-gap">${t('sampleIdHelp')}${state.source==='bam'?'':' '+t('maternalTableIdsHelp')}</p>${d.samples.some(s=>s.kind==='bam')||state.source!=='tables'&&state.sampleKind==='bam'?`${renderReferencePicker('new')}<p class="help">${t('referenceHelp')}</p>`:''}${markerPanels.picker()}${markerPanels.customAssembly()}${d.caller!=='tables'?`<div class="form-row">${(d.caller==='both'?['DNP','SNP']:[d.caller.toUpperCase()]).map(m=>fileField(t('panel')+' '+m,'resource.'+m+'.panel',d.resources[m].panel,'table')).join('')}</div>`:''}`}
+ return header+`${state.source!=='tables'?`<fieldset class="choice-fieldset"><legend>${t('whichMarkers')}</legend><div class="choices">${[['dnp','onlyDnp','dnpDescription'],['snp','onlySnp','snpDescription'],['both','both','bothDescription']].map(([v,key,help])=>`<label class="choice ${d.caller===v?'selected':''}"><input type="radio" name="caller" value="${v}" data-draft="caller" ${d.fetal_sex?.source==='bam'&&!d.fetal_sex.panels&&v!=='both'?'disabled':''} ${d.caller===v?'checked':''}><span><b>${t(key)}</b><small>${t(help)}</small></span></label>`).join('')}</div></fieldset>`:''}<div class="toolbar">${select(t('sampleKind'),'sample-kind',(state.source==='tables'?[['dnp-table',t('dnpTable')],['snp-table',t('snpTable')]]:state.source==='bam'?[['bam',t('bam')],['snp-pileup',t('snpPileup')]]:[['bam',t('bam')],['snp-pileup',t('snpPileup')],['dnp-table',t('dnpTable')],['snp-table',t('snpTable')]]),state.sampleKind,'data-field="sampleKind"')}${button(t('addSamples'),'add-samples',{},'primary','plus')}</div><div class="table-scroll"><table class="table"><thead><tr><th>${t('sampleName')}</th><th>${t('sampleFile')}</th><th>${t('fileType')}</th><th></th></tr></thead><tbody>${d.samples.map((s,i)=>`<tr><td class="sample-name"><input class="input" value="${esc(s.id)}" data-sample="${i}" maxlength="48" aria-label="${t('sampleName')} ${i+1}"></td><td><b>${esc(basename(s.path))}</b><details class="file-name"><summary>${t('details')}</summary>${esc(s.path)}</details>${canShareFetalTable(s)?`<label class="check-row"><input type="checkbox" data-share-fetal-table="${i}" ${s.fetal_only?'':'checked'}><span>${t('shareFetalTable')}</span></label>`:''}</td><td>${esc({bam:t('bam'),'snp-pileup':t('snpPileup'),'dnp-table':t('dnpTable'),'snp-table':t('snpTable')}[s.kind])}</td><td>${button(t('remove'),'remove-sample',{index:i},'quiet small','close')}</td></tr>`).join('')}</tbody></table>${!d.samples.length?empty(t('noSamples')):''}</div><p class="help section-gap">${t('sampleIdHelp')}${state.source==='bam'?'':' '+t('maternalTableIdsHelp')}</p>${bamIndexFields(d.samples)}${d.samples.some(s=>s.kind==='bam')||state.source!=='tables'&&state.sampleKind==='bam'?`${renderReferencePicker('new')}<p class="help">${t('referenceHelp')}</p>`:''}${markerPanels.picker()}${markerPanels.customAssembly()}${d.caller!=='tables'?`<div class="form-row">${(d.caller==='both'?['DNP','SNP']:[d.caller.toUpperCase()]).map(m=>fileField(t('panel')+' '+m,'resource.'+m+'.panel',d.resources[m].panel,'table')).join('')}</div>`:''}`}
 const familyRoles={cpi:['mother','father'],cpin:['mother','father','child']};
 function familySamples(){
  return state.draft.samples.filter(s=>s.id&&!s.fetal_only&&!sexChromosomeTable(s));
@@ -1284,7 +1316,7 @@ function renderReview(){
   const row=samples.get(ref.sample);
   return {id:row?.biological_id||ref.sample,path:row?.original_path};
  };
- return `<h2>${t('review')}</h2>${markerPanels.review()}${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div><div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${familyReview(resolveSample)}${callingReviewChoice()}${d.review_after_calling&&canPauseCalling()?'':reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p>${state.preview?.results_dir?`<p class="path">${esc(state.preview.results_dir)}</p>`:''}</div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>reviewedStep(step,resolveSample)).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
+ return `<h2>${t('review')}</h2>${markerPanels.review()}${demoRevision===draftRevision?demoExpectedResults():''}${state.jobs.some(job=>!terminal(job))?notice(t('concurrentWarning'),'warning'):''}<div class="review-block"><dl class="review-list"><dt>${t('experimentName')}</dt><dd>${esc(d.name)}</dd><dt>${t('samples')}</dt><dd>${labels.map(esc).join(', ')||t('emptyValue')}</dd><dt>${t('markers')}</dt><dd>${displayMarkers().join(' / ')}</dd>${d.reference&&d.samples.some(s=>s.kind==='bam')?`<dt>${t('reference')}</dt><dd class="path">${esc(d.reference_id?assemblyLabel((state.preview?.reference_genome||d.reference_genome)?.build||referenceForm('new').build)+' · ':'')}${esc(d.reference)}</dd>`:''}</dl></div>${bamIndexSummary(state.preview?.alignment_indexes||draftIndexRows(d))}<div class="review-block"><h3>${t('expectedResults')}</h3>${fetalReview()}${activeMarkers().map(marker=>{const analyses=[...(callerRuns(marker)?[t('genotypes')]:[]),...(branches[marker]||[]).map(moduleName)];return `<p><b>${marker}</b> · ${analyses.length?analyses.join(' · '):t('noMarkerAnalysis')}</p>`}).join('')}</div>${familyReview(resolveSample)}${callingReviewChoice()}${d.review_after_calling&&canPauseCalling()?'':reviewControls()}<div class="review-block"><h3>${t('resultLocation')}</h3><p>${t('archive')} → ${esc(d.name)} → ${t('results')}</p>${state.preview?.results_dir?`<p class="path">${esc(state.preview.results_dir)}</p>`:''}</div>${state.preview?`<div class="section-gap">${notice(t('validated'))}<ol class="plan-list">${state.preview.steps.map(step=>reviewedStep(step,resolveSample)).join('')}</ol></div>`:`<p class="help section-gap">${t('startChecksHelp')}</p>`}<div class="actions section-gap">${startingDraft===d?`<span class="start-check" role="status"><span aria-hidden="true" class="check-spinner ${state.motion?'':'paused'}"></span>${t('checkingPlan')}</span>`:button(t('showPlan'),'validate-plan',{},'quiet small')}</div>`}
 function analysisBusy(){return Boolean(startingDraft)||state.jobs.some(job=>!terminal(job))}
 // Preference edits can invalidate an offer while its final request is still
 // pending. Keep the installation visible and block further submissions until
@@ -1358,7 +1390,7 @@ function activityIndicator(jobs){
  const waiting=active.filter(job=>jobDisplayStatus(job)==='queued').length;
  return [[active.length-waiting,'running'],[waiting,'queued']].filter(([n])=>n).map(([n,key])=>n+' · '+t(key)).join(' / ');
 }
-function progressLabel(p, withSamples=true){if(!p)return '';const phases={'waiting-for-resources':['In attesa di CPU e memoria disponibili','Waiting for available CPU and memory'],'preparing-runtime':['Avvio dell’ambiente di calcolo','Starting the computation environment'],'verifying-engine':['Verifica del motore di analisi','Checking the analysis engine'],'checking-inputs':['Verifica degli input','Checking inputs'],'preparation':['Preparazione degli input','Preparing inputs'],'plan-preflight':['Verifica del piano','Checking plan'],'presentation-preparation':['Preparazione dei risultati','Preparing results'],'r-execution':['Calcolo R','R computation'],'output-validation':['Controllo dei risultati','Checking outputs'],'presentation-finalization':['Esportazione dei risultati','Exporting results'],'plan-presentation':['Riepilogo delle analisi','Analysis summary'],'pileup':['Preparazione del pileup','Preparing pileup'],'pileup-index':['Indicizzazione del pileup','Indexing pileup'],'pileup-reading':['Lettura del pileup','Reading pileup'],'dnp-processing':['Calcolo DNP','DNP computation'],'plots':['Creazione dei grafici','Creating plots'],'dnp-indexed-selection':['Selezione delle letture','Selecting reads'],'snp-target-selection':['Selezione delle letture sulle regioni del pannello SNP','Selecting reads that overlap the SNP panel'],'dnp-target-selection':['Selezione delle letture sulle regioni del pannello DNP','Selecting reads that overlap the DNP panel'],'dnp-indexed-pileup':['Pileup dalle regioni indicizzate','Pileup from indexed regions'],'dnp-pileup':['Preparazione pileup DNP','Preparing DNP pileup']};const phase=phases[p.phase]?.[L.language==='en'?1:0]||p.phase||t('progressUnknown');return [p.workflow?moduleName(p.workflow):'',phase,...(withSamples?p.sample_ids||[]:[])].filter(Boolean).join(' · ')}
+function progressLabel(p, withSamples=true){if(!p)return '';const phases={'verify-bai':['Verifica del BAI sul BAM completo','Checking the BAI against the entire BAM'],'waiting-for-resources':['In attesa di CPU e memoria disponibili','Waiting for available CPU and memory'],'preparing-runtime':['Avvio dell’ambiente di calcolo','Starting the computation environment'],'verifying-engine':['Verifica del motore di analisi','Checking the analysis engine'],'checking-inputs':['Verifica degli input','Checking inputs'],'preparation':['Preparazione degli input','Preparing inputs'],'plan-preflight':['Verifica del piano','Checking plan'],'presentation-preparation':['Preparazione dei risultati','Preparing results'],'r-execution':['Calcolo R','R computation'],'output-validation':['Controllo dei risultati','Checking outputs'],'presentation-finalization':['Esportazione dei risultati','Exporting results'],'plan-presentation':['Riepilogo delle analisi','Analysis summary'],'pileup':['Preparazione del pileup','Preparing pileup'],'pileup-index':['Indicizzazione del pileup','Indexing pileup'],'pileup-reading':['Lettura del pileup','Reading pileup'],'dnp-processing':['Calcolo DNP','DNP computation'],'plots':['Creazione dei grafici','Creating plots'],'dnp-indexed-selection':['Selezione delle letture','Selecting reads'],'snp-target-selection':['Selezione delle letture sulle regioni del pannello SNP','Selecting reads that overlap the SNP panel'],'dnp-target-selection':['Selezione delle letture sulle regioni del pannello DNP','Selecting reads that overlap the DNP panel'],'dnp-indexed-pileup':['Pileup dalle regioni indicizzate','Pileup from indexed regions'],'dnp-pileup':['Preparazione pileup DNP','Preparing DNP pileup']};const phase=phases[p.phase]?.[L.language==='en'?1:0]||p.phase||t('progressUnknown');return [p.workflow?moduleName(p.workflow):'',phase,...(withSamples?p.sample_ids||[]:[])].filter(Boolean).join(' · ')}
 function elapsedTime(job){
  const started=Date.parse(job.created_at||job.started_at||''),finished=job.finished_at?Date.parse(job.finished_at):Date.now();
  if(!Number.isFinite(started)||!Number.isFinite(finished))return '';
@@ -1431,11 +1463,12 @@ const workerReasons={
   'regional-read-failed':['La lettura per cromosoma non è riuscita.','Chromosome access failed.'],
   'target-selection-failed':['La selezione delle letture del pannello non è riuscita.','Panel read selection failed.'],
   'private-target-read-failed':['La lettura della copia delle regioni selezionate non è riuscita.','Reading the selected panel copy failed.'],
+  'cram-sequential':['Scansione ordinata del CRAM','Ordered CRAM scan'],
   'target-index-unavailable':['Non è stato possibile preparare gli indici temporanei delle regioni del pannello.','The temporary indices for the panel regions could not be prepared.']
  };
 const acquisitionMethods={
  'sequential-scan':['Lettura sequenziale dei file originali','Sequential scan of the original alignments'],
- 'private-alignment-index':['Lettura diretta del BAM originale per cromosoma con l’indice privato dell’esperimento','Direct chromosome access to the original BAM using this experiment’s private index'],
+ 'private-alignment-index':['Lettura diretta del BAM originale per cromosoma con l’indice dell’esperimento','Direct chromosome access to the original BAM using this experiment’s index'],
  'private-target-index':['Lettura per cromosoma della copia indicizzata delle letture selezionate','Chromosome access to an indexed copy of the selected reads'],
  'private-target-scan':['Lettura sequenziale delle regioni selezionate per il pannello','Sequential scan of reads selected for the panel']
 };
@@ -1703,7 +1736,7 @@ function renderResultsSummary(){
  const missing=Object.keys(state.settings).filter(module=>!unverifiedInputs&&!groups.some(group=>group.module===module)&&
   (!archiveBlocked()||module==='fetal-sex'&&recalculateBam));
  const additional=missing.map(module=>`<div class="section-title"><h3>${esc(moduleName(module))}</h3>${button(t('prepareAnalysis'),'prepare-module',{module},'small','plus')}</div>`).join('');
- return review+`<div class="section-title"><h2>${t('results')}</h2><div class="actions">${hasCounts?button(t('fromPreviousCalls'),'choose-count-analysis',{},'small','plus'):''}${groups.some(group=>group.entries?.length)?reportButton():''}${button(t('downloadAll'),'export-run',{},'','download')}</div></div>${cards?`<div class="module-grid">${cards}</div>`:empty(t('noResults'))}${additional?`<details class="disclosure"><summary>${t('notRun')}</summary><div class="details-body">${additional}</div></details>`:''}${resultHelp()}`;
+ return review+bamIndexSummary(state.run?.recorded_parameters?.alignment_indexes,true)+`<div class="section-title"><h2>${t('results')}</h2><div class="actions">${hasCounts?button(t('fromPreviousCalls'),'choose-count-analysis',{},'small','plus'):''}${groups.some(group=>group.entries?.length)?reportButton():''}${button(t('downloadAll'),'export-run',{},'','download')}</div></div>${cards?`<div class="module-grid">${cards}</div>`:empty(t('noResults'))}${additional?`<details class="disclosure"><summary>${t('notRun')}</summary><div class="details-body">${additional}</div></details>`:''}${resultHelp()}`;
 }
 function shownColumns(table,all=false){if(all||table.file?.is_read_identity||table.columns.some(c=>c.key==='Frequency_delta'))return table.columns;const preferred=['chr','pos','pos1','pos2','REF','ALT','GT','N_REF','N_ALT','N_Other','contamination','Status','Paternity_Index','Mismatch','Child_support','GT_child','Genotype_combination','Paternity_status','CPI','Log10_CPI','log_CPI','Iteration','Min_child_reads','Through_min_child_reads','N_sites','Matching_sites','Mismatching_sites'];const selected=table.columns.filter(c=>preferred.includes(c.key));return selected.length?selected:table.columns.slice(0,8)}
 function rowLocus(row){
@@ -2199,11 +2232,17 @@ async function loadIgvViewer(selection){
 }
 function renderIGV(){
  const v=state.igv,loaded=v.loadedSources,dirty=v.loaded&&JSON.stringify({reference:v.reference,tracks:v.tracks})!==JSON.stringify({reference:loaded?.reference,tracks:loaded?.tracks});
- const ready=!v.loading&&v.reference?.fasta&&v.tracks.every(track=>track.path);
+ const ready=!v.loading&&v.reference?.fasta&&v.tracks.every(track=>track.path&&(track.index_mode!=='external'||track.index));
+ const indexPicker=(track,i)=>{
+  if(!/\.bam$/i.test(track.path||''))return /\.cram$/i.test(track.path||'')?'':fileField(t('annotationIndex'),`igv-track.${i}.index`,track.index,'tabix');
+  const external=track.index_mode==='external';
+  return `<div><label class="check-row"><input type="checkbox" data-igv-bai="${i}" ${external?'checked':''}><span>${t('indexExternal')}</span></label>
+   ${external?fileField(t('indexBai')+' · '+basename(track.path),`igv-track.${i}.index`,track.index,'bai'):''}</div>`;
+ };
  const openViewer=`<button type="button" class="button primary" data-action="igv-load"${ready?'':' disabled'}>${icon('igv')}${esc(t(v.loaded?'reloadGenome':'loadGenome'))}</button>`;
  const infoLabel=esc(t('igvAbout'));
  const header=`<div class="page-heading"><div><div class="igv-title"><h1>${esc(t('igv'))}</h1><button type="button" class="button igv-info" data-action="igv-about" title="${infoLabel}" aria-label="${infoLabel}">${icon('info')}</button></div><p>${esc(t('igvHelp'))}</p></div></div>`;
- return header+(v.reference?.historical_identity_incomplete?notice(t('historicalReferenceUnverified'),'warning'):'')+`<details class="panel igv-sources" ${v.loaded?'':'open'}><summary>${t('igvFiles')}${v.loaded?` · ${esc(basename(loaded?.reference?.fasta))} · ${loaded?.tracks?.length||0} ${t('tracks').toLowerCase()}`:''}</summary><fieldset class="panel-body" style="border:0;margin:0;min-width:0"${v.loading?' disabled aria-busy="true"':''}><h2>${t('igvReferenceStep')}</h2><p class="help section-gap">${t('igvReferenceHelp')}</p>${renderReferencePicker('igv')}<div class="section-title"><h2>${t('igvTracksStep')}</h2>${button(t('addTrack'),'igv-add-track',{},'small','plus')}</div><p class="help">${t('igvTrackHelp')}</p>${v.tracks.map((track,i)=>`<div class="igv-track">${input(t('name'),'track-name-'+i,track.name,`data-track-name="${i}"`)}${fileField(t('alignment'),`igv-track.${i}.path`,track.path,'alignment')}${/\.(?:bam|cram)$/i.test(track.path||'')?'':fileField(t('annotationIndex'),`igv-track.${i}.index`,track.index,'tabix')}${button(t('removeTrack'),'igv-remove-track',{index:i},'quiet small','close')}</div>`).join('')}<div class="actions section-gap">${openViewer}<span class="help">${t('igvMissing')}</span></div></fieldset></details>${dirty?notice(t('igvUnapplied'),'warning'):''}<section id="igv-navigation" class="panel igv-navigation section-gap" aria-label="${t('igvNavigation')}">${renderIgvNavigation()}</section><div id="igv-container" class="igv-container section-gap">${empty(t(v.loading?'viewerLoading':'igvNotLoaded'))}</div>`;
+ return header+(v.reference?.historical_identity_incomplete?notice(t('historicalReferenceUnverified'),'warning'):'')+`<details class="panel igv-sources" ${v.loaded?'':'open'}><summary>${t('igvFiles')}${v.loaded?` · ${esc(basename(loaded?.reference?.fasta))} · ${loaded?.tracks?.length||0} ${t('tracks').toLowerCase()}`:''}</summary><fieldset class="panel-body" style="border:0;margin:0;min-width:0"${v.loading?' disabled aria-busy="true"':''}><h2>${t('igvReferenceStep')}</h2><p class="help section-gap">${t('igvReferenceHelp')}</p>${renderReferencePicker('igv')}<div class="section-title"><h2>${t('igvTracksStep')}</h2>${button(t('addTrack'),'igv-add-track',{},'small','plus')}</div><p class="help">${t('igvTrackHelp')}</p>${v.tracks.some(track=>/\.bam$/i.test(track.path||''))?`<p class="help">${t('indexRisk')}</p>`:''}${v.tracks.map((track,i)=>`<div class="igv-track">${input(t('name'),'track-name-'+i,track.name,`data-track-name="${i}"`)}${fileField(t('alignment'),`igv-track.${i}.path`,track.path,'alignment')}${indexPicker(track,i)}${button(t('removeTrack'),'igv-remove-track',{index:i},'quiet small','close')}</div>`).join('')}<div class="actions section-gap">${openViewer}<span class="help">${t('igvMissing')}</span></div></fieldset></details>${dirty?notice(t('igvUnapplied'),'warning'):v.loaded&&loaded?.tracks?.some(track=>track.index_mode==='external')?notice(t('indexVerified')):''}<section id="igv-navigation" class="panel igv-navigation section-gap" aria-label="${t('igvNavigation')}">${renderIgvNavigation()}</section><div id="igv-container" class="igv-container section-gap">${empty(t(v.loading?'viewerLoading':'igvNotLoaded'))}</div>`;
 }
 function renderNavigation(){
  const navigation=$('navigation');
@@ -2802,6 +2841,11 @@ async function action(name,data,element){
  if(name==='apply-loci')return applyLoci();
  if(name==='clear-locus-reviews'){delete state.draft.locus_reviews;delete state.draft.locus_review_families;invalidate();render();return}
  if(name==='validate-plan')return checkDraftPlan();
+ if(name==='confirm-bai-start'){
+  closeModal();
+  if(String(draftRevision)!==data.revision||state.preview?.preview_id!==data.preview)return;
+  return action('start-analysis',{confirmedPreview:data.preview});
+ }
  if(name==='start-analysis'){
   const draft=state.draft,revision=draftRevision;
   if(startingDraft)return;
@@ -2817,7 +2861,14 @@ async function action(name,data,element){
    if(!state.preview&&markerPanels.assemblyChange(preview)&&!markerPanels.assemblyChange()){
     review=preview;return;
    }
-   const job=await rpc('analysis.start',{preview_id:preview.preview_id});
+   const external=(preview.alignment_indexes||[]).filter(row=>row.requested==='external');
+   if(external.length&&data?.confirmedPreview!==preview.preview_id){
+    review=preview;
+    showConfirmation(t('indexConfirm'),t('indexRisk'),'confirm-bai-start',
+     {revision:draftRevision,preview:preview.preview_id},external.map(row=>row.sample_id+' · '+row.bam+' → '+row.bai));
+    return;
+   }
+   const job=await rpc('analysis.start',{preview_id:preview.preview_id,...(external.length?{confirm_external_bai:true}:{})});
    ++jobListVersion;
    state.jobs=[job,...state.jobs.filter(item=>item.id!==job.id)];
    if(current())cleanDraft=JSON.stringify(draft);
@@ -3025,6 +3076,19 @@ async function action(name,data,element){
 function onValue(target,typing=false){
  if(target===replacingInput)return;
  const value=target.type==='checkbox'?target.checked:target.value;
+ if(target.dataset.indexMode!==undefined||target.dataset.indexSave!==undefined){
+  const i=Number(target.dataset.indexMode??target.dataset.indexSave),sample=state.draft.samples[i];
+  if(value==='external'||value===true)sample.bam_index={mode:value==='external'?'external':'export',path:''};
+  else delete sample.bam_index;
+  invalidate();render();
+  if(target.dataset.indexMode!==undefined)$('bam-mode-'+i)?.focus({preventScroll:true});
+  return;
+ }
+ if(target.dataset.igvBai!==undefined){
+  const track=state.igv.tracks[Number(target.dataset.igvBai)];
+  if(value)track.index_mode='external';else delete track.index_mode;
+  track.index='';++igvLoadVersion;render();return;
+ }
  if(target.dataset.panelChoice){
   const key=target.dataset.panelChoice,conflicts=markerPanels.presetConflicts(key,value);
   if(conflicts.length){

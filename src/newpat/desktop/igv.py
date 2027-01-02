@@ -12,6 +12,7 @@ import zlib
 from .bam_tracks import BamTrackIndexes
 from newpat.errors import ValidationError
 from newpat.experiments.tracking import input_stat_snapshot
+from newpat_scientific.bai import verify_bai
 
 
 class LocalIGV:
@@ -304,6 +305,9 @@ class LocalIGV:
             fmt = str(item.get("format") or stem.rsplit(".", 1)[-1]).lower()
             if fmt not in formats:
                 self.fail(f"Formato della traccia non supportato: {path.name}.", f"Unsupported track format: {path.name}.")
+            mode = item.get("index_mode", "auto")
+            if mode not in ("auto", "external") or (mode == "external" and fmt != "bam"):
+                self.fail("Solo le tracce BAM accettano un BAI esterno.", "Only BAM tracks support an external BAI.")
             if fmt in {"bam", "cram"}:
                 suffixes = (".crai",) if fmt == "cram" else (".bai", ".csi")
                 if item.get("index") and Path(str(item["index"])).suffix.lower() not in suffixes:
@@ -324,7 +328,16 @@ class LocalIGV:
                                                  exact_names=build in ("grch37", "grch38"))
                     elif guard.read(4) != b"CRAM":
                         self.fail("La traccia selezionata non è un file CRAM valido.", "The selected track is not a valid CRAM file.")
-                    index = self.bam_indexes.prepare(path, identity, self.language, cram=fmt == "cram")
+                    if mode == "external":
+                        # Historic session paths alone do not request external access.
+                        bai = self.local_file(item.get("index"), f"BAI · {path.name}")
+                        if bai.suffix.lower() != ".bai":
+                            self.fail(f"{path.name} · Seleziona un file .bai.", f"{path.name} · Select a .bai file.")
+                        bai_identity = input_stat_snapshot(bai.stat())
+                        verify_bai(path, bai, str(item.get("name") or path.name), self.language)
+                        index = bai, bai_identity
+                    else:
+                        index = self.bam_indexes.prepare(path, identity, self.language, cram=fmt == "cram")
                     track = {"name": str(item.get("name") or path.name), "format": fmt, "type": "alignment",
                              "url": self.register_reference(path, expected_identity=identity)["url"], "indexed": bool(index)}
                     if index:
@@ -336,6 +349,8 @@ class LocalIGV:
                 # A session stores original paths. Private resource paths and
                 # unrelated source sidecars must never be restored as trusted indexes.
                 source = {"name": track["name"], "path": str(path), "format": fmt, "index": ""}
+                if mode == "external":
+                    source.update(index_mode=mode, index=str(bai))
                 if "archive_input" in item:
                     source["archive_input"] = item["archive_input"]
                 sources["tracks"].append(source)

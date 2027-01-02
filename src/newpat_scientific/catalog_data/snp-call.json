@@ -670,10 +670,10 @@
           {
             "path": "src/newpat/desktop/igv.py",
             "source_lines": [
-              307,
-              342
+              311,
+              357
             ],
-            "sha256": "29d2b608ed1e4d7697abc06ff809fcf93fb021ca2551ab0809bdf59e038cecb9"
+            "sha256": "6e764f39c36fa3720568e5d96e93ee6482a72bc4ed03d935a03107a890f58073"
           },
           {
             "path": "src/newpat/desktop/bam_tracks.py",
@@ -1763,7 +1763,7 @@
           },
           {
             "path": "src/newpat/experiments/bam_indexes.py",
-            "sha256": "8aa797f6187a69314c68cb2510f44c9e51c12812fab2fc71d0e3a7aac720c2bb",
+            "sha256": "6d066e87efc46924b14696aebdf3ea8cb82529a3fc67abdc003056d247e6a0fa",
             "source_lines": [
               1,
               154

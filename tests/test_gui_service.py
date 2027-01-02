@@ -104,6 +104,40 @@ class GuiFixture(unittest.TestCase):
 
 
 class GuiPlanTests(GuiFixture):
+    def test_bai_choice_is_scoped_to_one_preview_and_checked_before_launch(self):
+        for language in ("it", "en"):
+            service = self.service()
+            service.ui_save({"language": language, "reduce_motion": False})
+            draft = self.draft("both")
+            bai = self.root / "manual.bai"
+            bai.write_bytes(b"BAI\1" + bytes(16))
+            draft["samples"][0]["bam_index"] = {"mode": "external", "path": str(bai)}
+            draft["samples"][1]["bam_index"] = {"mode": "export", "path": str(self.root)}
+            preview = service.plan_preview(draft)
+            first, second, third, fourth = preview["alignment_indexes"]
+            self.assertEqual((first["sample_id"], first["bai"]), ("Plasma", str(bai)))
+            self.assertEqual(second["folder"], str(self.root))
+            self.assertEqual(third["requested"], "generate")
+            self.assertNotIn("folder", fourth)
+            token = preview["preview_id"]
+            with self.assertRaisesRegex(ValidationError, "Confirm|Conferma"):
+                service.analysis_start(token)
+            with self.assertRaisesRegex(ValidationError, "Confirm|Conferma"):
+                service.analysis_start(token, confirm_external_bai=1)
+            bai.write_bytes(b"BAI\1" + bytes(15) + b"x")
+            with self.assertRaisesRegex(ValidationError, "Plasma"):
+                service.analysis_start(token, confirm_external_bai=True)
+            self.assertFalse(service.jobs.list())
+            repeated = service._reuse_draft(None, {"id": "test", "draft": draft}, {"metadata": {}})
+            self.assertEqual(repeated["samples"][0]["bam_index"], draft["samples"][0]["bam_index"])
+            self.assertNotIn("bam_index", repeated["samples"][1])
+            self.assertIn("bam_index", draft["samples"][1])
+            with self.assertRaisesRegex(ValidationError, "Confirm|Conferma"):
+                service.analysis_start(service.plan_preview(repeated)["preview_id"])
+            bai.unlink()
+            with self.assertRaisesRegex(ValidationError, "Plasma"):
+                service.plan_preview(draft)
+
     def test_two_callers_require_distinct_panels_and_accept_corrected_preview(self):
         for language, explanation in (("it", "due file diversi"), ("en", "two different files")):
             service = self.service()

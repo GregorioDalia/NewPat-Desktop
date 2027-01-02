@@ -15,6 +15,7 @@ from newpat_scientific.executor import _finish_indexes, _prepare_indexes
 from newpat_scientific.parallel import Cancellation
 from newpat_scientific.plan import validate_plan
 from newpat_scientific.scratch import existing_alignment_index, prepare_alignment_index, shared_input_indexes
+from newpat_scientific.snp_parallel import _ProbeWindow, _sample_estimate
 from test_workflow_plan import example_plan
 
 
@@ -98,6 +99,26 @@ def test_no_generation_or_integrated_pair_screen_for_external_index(pair, tmp_pa
     assert not private.parent.exists()
     with shared_input_indexes(tmp_path), pytest.raises(ValidationError):
         _prepare_indexes(samples, {}, stop)
+
+
+def test_snp_coverage_probe_uses_the_verified_bai_even_beside_a_stale_one(pair, tmp_path):
+    bam, good, stale = pair
+    shutil.copyfile(stale, str(bam) + ".bai")
+    ref = tmp_path / "ref.fa"
+    ref.write_text("".join(f">{name}\n" + "A" * 1000000 + "\n" for name in "1X2"))
+    subprocess.run(["samtools", "faidx", ref], check=True)
+    panel = tmp_path / "markers.tsv"
+    panel.write_text("chr\tpos\tref\talt\nX\t101\tA\tG\n")
+    step = {"id": "probe", "inputs": {"reference": str(ref), "panel": str(panel)},
+            "parameters": {"mode": "bam", "scientific_settings": {"max_depth": 0}}}
+    with shared_input_indexes(tmp_path), patch("newpat_scientific.snp_parallel._small_bam_records", return_value=None):
+        stop = Cancellation()
+        _prepare_indexes({"A": {"path": str(bam), "index": _external(good)}}, {}, stop)
+        with patch.object(_ProbeWindow, "prepare_required_index", side_effect=AssertionError("unexpected rebuild")):
+            _, evidence = _sample_estimate(step, bam, tmp_path, _ProbeWindow(stop), admission_indexes={})
+        assert evidence["index_action"] == "external" and evidence["probe_status"] == "measured"
+        assert (evidence["observations"], evidence["peak_depth_bound"]) == (30, 10)
+        assert not (tmp_path / "coverage-probe-selection.log").exists()
 
 
 def test_export_once_after_both_callers_and_cleanup(pair, tmp_path):

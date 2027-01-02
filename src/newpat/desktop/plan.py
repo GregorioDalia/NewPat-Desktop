@@ -12,8 +12,9 @@ from typing import Any
 
 from newpat.errors import InputValidationError, ValidationError
 from newpat.experiments.analysis_plan import build_analysis_plan, family_review_steps
+from newpat.experiments.bam_indexes import invalid_bai
 from newpat.experiments.options import ExecutionOptions
-from newpat.experiments.tracking import input_stat_snapshot
+from newpat.experiments.tracking import file_evidence, input_stat_snapshot
 from newpat.experiments.workflow_inputs import ReviewedReference
 from newpat.desktop.calling_review import draft_digest
 from newpat.desktop.igv import LocalIGV
@@ -97,6 +98,15 @@ class PreparedAnalysis:
                 raise self._input_changed(path)
 
     def assert_inputs_unchanged(self) -> None:
+        for choice in self.preview.get("alignment_indexes", []):
+            if choice["requested"] == "external":
+                try:
+                    path = Path(choice["bai"])
+                    unchanged = file_evidence(path, mode="full")["sha256"] == choice["sha256"]
+                except (OSError, ValidationError):
+                    unchanged = False
+                if not unchanged:
+                    raise invalid_bai(choice["sample_id"], self.language)
         for path, expected in self.evidence:
             try:
                 current = input_stat_snapshot(path.stat())
@@ -269,7 +279,7 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
     inputs: dict[str, Any] = {value: [] for value in _KINDS.values()}
     registered = {}
     for row in form.rows(draft.get("samples", []), ("Campioni", "Samples")):
-        row = form.object(row, ("Campione", "Sample"), {"id", "path", "kind", "fetal_only"})
+        row = form.object(row, ("Campione", "Sample"), {"id", "path", "kind", "fetal_only", "bam_index"})
         kind = row.get("kind")
         if kind not in _KINDS:
             raise ValidationError("Choose a valid format for each sample." if form.english else
@@ -279,6 +289,17 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
             raise ValidationError("Select a file for each sample." if form.english else
                                   "Associare un file a ogni campione.")
         identifier = form.text(row.get("id"), ("Nome campione", "Sample name"), maximum=48)
+        if "bam_index" in row:
+            option = form.object(row["bam_index"], identifier, {"mode", "path"})
+            mode = option.get("mode")
+            if kind != "bam" or mode not in ("external", "export"):
+                raise form.error(identifier, "Opzione indice BAM non valida.", "Invalid BAM index option.")
+            selected = form.path(option.get("path"), identifier)
+            if selected is None:
+                if mode == "external":
+                    raise invalid_bai(identifier, language)
+                raise form.error(identifier, "Scegli una cartella per l’indice.", "Choose an index folder.")
+            inputs.setdefault("bam_indexes", {})[identifier] = {"mode": mode, "path": str(selected)}
         fetal_only = row.get("fetal_only", False)
         if type(fetal_only) is not bool or (fetal_only and kind not in {"dnp-table", "snp-table"}):
             raise ValidationError("Only count tables can be reserved for fetal sex." if language == "en" else
@@ -407,6 +428,8 @@ def prepare_analysis(draft: dict, layout: ProjectLayout,
                "samples": mapping, "analyses_by_marker": analyses,
                "effective_settings": effective_config(settings), "execution": execution.as_dict(),
                "input_count": len(files), "results_dir": str(layout.runs_dir)}
+    if mounts.alignment_indexes:
+        preview["alignment_indexes"] = deepcopy(mounts.alignment_indexes)
     # Keep the current files' assembly separate from any user declaration.
     # With imported counts this identifies the lists, not the counts themselves.
     build = panel_build or (reference or {}).get("build")

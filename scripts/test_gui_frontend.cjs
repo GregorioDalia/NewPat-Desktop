@@ -60,6 +60,43 @@ async function selectSource(app,value){
  const confirm=confirmationData('confirm-source');
  if(confirm)await app.action(confirm.action,confirm);
 }
+async function checkBamIndexes(app){
+ await app.action('new-experiment',{});
+ const draft=app.state.draft;
+ draft.samples=[{id:'Chosen',kind:'bam',path:'/A.bam'},{id:'Other',kind:'bam',path:'/B.bam'},{id:'C',kind:'bam',path:'/C.cram'}];
+ app.render();
+ const markup=()=>element('main').innerHTML;
+ check(markup().includes('data-index-mode="0"')&&!markup().includes('data-index-mode="2"')&&!markup().includes('data-key="bam-index.0"'),'Only BAM offers opt-in options, with no BAI required');
+ app.onValue({dataset:{indexSave:'1'},type:'checkbox',checked:true});
+ dialogPaths=['/exports'];
+ await app.action('choose-path',{key:'bam-index.1',filter:'directory'});
+ check(requests.at(-1).params.directory&&draft.samples[1].bam_index.path==='/exports','A generated index can be saved to a directory');
+ app.onValue({dataset:{indexMode:'0'},value:'external'});
+ dialogPaths=['/selected.bai'];
+ await app.action('choose-path',{key:'bam-index.0',filter:'bai'});
+ check(requests.at(-1).params.filters[0].extensions.join(',')==='bai'&&!markup().includes('data-index-save="0"'),'No export or CSI option on an external BAI');
+ const rows=app.submittedDraft().samples;
+ check(rows[0].bam_index.path==='/selected.bai'&&rows[1].bam_index.mode==='export'&&!rows[2].bam_index,'Index choices follow individual samples');
+ const preview=handlers['plan.preview'],start=handlers['analysis.start'];
+ let launched=null;
+ handlers['plan.preview']=p=>({...preview(p),alignment_indexes:[{sample_id:'Chosen',requested:'external',bam:'/A.bam',bai:'/selected.bai'}]});
+ handlers['analysis.start']=p=>{launched=p;throw new Error('test launch stopped')};
+ try{
+  app.state.step=3;
+  await app.action('start-analysis',{});
+  const first=confirmationData('confirm-bai-start');
+  check(first&&!launched&&element('modal-root').innerHTML.includes('/selected.bai'),'Review the association and confirm before launching');
+  app.onValue({dataset:{indexSave:'1'},type:'checkbox',checked:false});
+  await app.action('confirm-bai-start',first);
+  check(!launched,'Editing invalidates an earlier BAI confirmation');
+  await app.action('start-analysis',{});
+  await assert.rejects(app.action('confirm-bai-start',confirmationData('confirm-bai-start')));
+  check(launched?.confirm_external_bai===true,'Only an explicit confirmation reaches the job service');
+ }finally{
+  handlers['plan.preview']=preview;handlers['analysis.start']=start;
+  dialogPaths=[];app.state.step=0;
+ }
+}
 async function checkInputTransitions(app){
  await app.action('new-experiment',{});
  const draft=app.state.draft;
@@ -1248,6 +1285,7 @@ async function checkResultReads(app) {
  check(app.state.preferences.execution.dnp_block_loci===64,'Clearing a required block field restores the execution default');
  resourceMode('auto');
  check(app.state.preferences.execution.dnp_pileup_workers===null&&app.state.preferences.execution.dnp_r_workers===null&&app.state.preferences.execution.cpus===null,'Automatic clears explicit caps for the next run');
+ await checkBamIndexes(app);
  await checkInputTransitions(app);
  await checkSampleAssignments(app);
  await checkVerifiedSteps(app);
@@ -1575,7 +1613,7 @@ async function checkResultReads(app) {
  check(app.choiceLabel('both')==='Entrambe le selezioni di siti'&&app.choiceLabel('other_allele')==='Siti con figlio eterozigote','Postnatal selection describes sites independently of caller markers');
  check(app.range({minimum:0,maximum:1,exclusive_minimum:true})==='> 0 · ≤ 1','Parameter bounds distinguish exclusive and inclusive limits');
  await app.navigate('new');app.onValue({dataset:{draft:'name'},type:'text',value:'My experiment'});dialogPaths=['/samples/Ion Sample.cram'];await app.action('add-samples',{});check(requests.filter(r=>r.method==='dialog.open').at(-1).params.filters[0].extensions.join(',')==='bam,cram'&&app.state.draft.samples[0].path.endsWith('.cram'),'Experiment alignment picker accepts CRAM and keeps the selected path');check(app.state.draft.samples[0].id==='Ion_Sample','Sample IDs derived safely');app.onValue({dataset:{draft:'caller'},type:'radio',value:'snp'});check(app.selectedModules().join(',')==='snp-call','Only requested SNP caller selected');app.onValue({dataset:{branch:'SNP|contamination'},type:'checkbox',checked:true});check(app.selectedModules().join(',')==='snp-call,contamination','Independent downstream analysis selection');app.onValue({dataset:{branch:'SNP|contamination'},type:'checkbox',checked:false});check(!app.selectedModules().includes('contamination'),'Unselected analysis removed');
- await app.action('step',{index:'3'});await app.action('validate-plan',{});const previewRequest=requests.find(r=>r.method==='plan.preview');check(previewRequest.params.draft.caller==='snp'&&previewRequest.params.draft.branches.SNP.length===0,'Preview passes exact independent plan');app.onValue({dataset:{parameter:'snp-call|max_depth|draft'},type:'number',value:'123'});check(!app.state.preview,'Changing a parameter invalidates reviewed plan');const previewOnStart=handlers['plan.preview'];
+ await app.action('step',{index:'3'});await app.action('validate-plan',{});const previewRequest=requests.filter(r=>r.method==='plan.preview').at(-1);check(previewRequest.params.draft.caller==='snp'&&previewRequest.params.draft.branches.SNP.length===0,'Preview passes exact independent plan');app.onValue({dataset:{parameter:'snp-call|max_depth|draft'},type:'number',value:'123'});check(!app.state.preview,'Changing a parameter invalidates reviewed plan');const previewOnStart=handlers['plan.preview'];
  await app.action('validate-plan',{});
  check(app.state.preview?.preview_id==='preview-1'&&app.renderNew().includes('plan-list'),'Successful validation shows the reviewed steps');
  let finishOldCheck;
@@ -1589,7 +1627,7 @@ async function checkResultReads(app) {
  const beforeRetry=requests.length;
  await assert.rejects(app.action('start-analysis',{}),/Missing panel.tsv/);
  check(requests.slice(beforeRetry).map(r=>r.method).join(',')==='plan.preview','Start after a failed recheck must request a fresh preview');
- check(!requests.some(r=>r.method==='analysis.start')&&!app.renderNew().includes('aria-busy="true"'),'Invalid inputs prevent launch and allow retry');
+ check(!requests.slice(beforeRetry).some(r=>r.method==='analysis.start')&&!app.renderNew().includes('aria-busy="true"'),'Invalid inputs prevent launch and allow retry');
  let passPreflight;handlers['plan.preview']=params=>new Promise(resolve=>{passPreflight=()=>resolve(previewOnStart(params))});
  const beforeStart=requests.length,launch=app.action('start-analysis',{});await tick();
  check(app.renderNew().includes('aria-busy="true"')&&app.renderNew().includes('check-spinner'),'Single-click start immediately shows its pending check');
@@ -2181,6 +2219,12 @@ async function checkResultReads(app) {
  await app.action('igv-all',{});check(app.state.igv.locus==='all'&&app.state.igv.navigation.wholeGenome,'Whole-genome button synchronizes actual navigation state');await app.action('igv-back',{});check(app.state.igv.locus==='chr1:100-200','Previous-region control synchronizes the displayed locus');await app.action('igv-zoom-in',{});check(app.state.igv.locus==='chr1:125-175','Zoom updates the same region control');
  dialogPaths=['/correct.fa.fai'];await app.action('choose-path',{key:'igv-reference.index',filter:'fai'});check(requests.at(-1).params.filters[0].extensions.join(',')==='fai','FASTA index picker excludes binary BAM indices');
  check(!element('main').innerHTML.includes('data-key="igv-track.0.index"'),'A BAM track does not ask the researcher to supply an index');
+ app.onValue({dataset:{igvBai:'0'},type:'checkbox',checked:true});
+ check(element('main').innerHTML.includes('data-key="igv-track.0.index"'),'External BAI selection is explicit in the viewer');
+ dialogPaths=['/track.bai'];await app.action('choose-path',{key:'igv-track.0.index',filter:'bai'});
+ check(app.state.igv.tracks[0].index==='/track.bai'&&app.state.igv.tracks[0].index_mode==='external','Viewer retains explicit source choice');
+ app.onValue({dataset:{igvBai:'0'},type:'checkbox',checked:false});
+ check(!app.state.igv.tracks[0].index&&!app.state.igv.tracks[0].index_mode,'Returning to automatic navigation removes external binding');
  const viewedAlignment=app.state.igv.tracks[0].path;
  app.state.igv.tracks[0].path='/sample.cram';app.render();
  check(!element('main').innerHTML.includes('data-key="igv-track.0.index"'),'A CRAM track uses a private CRAI without asking for a sidecar');
