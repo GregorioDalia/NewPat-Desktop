@@ -583,30 +583,47 @@ An unavailable or timed-out probe reports no estimates. Only status and
 complete timing pairs leave the probe. Final checks and ZIP creation may
 extend elapsed time beyond the compute budget.
 
-### PERF-23 — Two-hour Windows session
+### PERF-23 R — Two independent Windows comparisons
 
-Use `Benchmark-Sapienza-PERF23.cmd` or `--suite perf23-120` after installing
-the matching Windows build. The kit verifies the installer commit, the
-official 0.9.100 baseline and the engine identities. The workload is the
-whole primary BAM, the supplied GRCh37 reference and FAI, and separate
-catalogue-checked 0.5 autosomal panels. The second sample is outside this
-protocol. The existing PERF-22 acquisition and row reader are unchanged.
+Install the matching Windows candidate. The kit verifies the installer
+commit, the official 0.9.100 baseline at `9bdfcc6` and both engine identities.
+Each session uses the whole primary BAM, the supplied GRCh37 reference and
+FAI, and distinct catalogue-checked 0.5 autosomal panels. The second sample
+is outside this protocol. Start either session explicitly. Each gets its
+own 120-minute limit and separate output directory.
+
+| Session | Entry point | Timed filters (0.9.100 / 1.0) | Interpretation |
+| --- | --- | --- | --- |
+| Matched filters | `Benchmark-Sapienza-PERF23.cmd` or `--suite perf23-120` | 3844 / 3844 | Equivalent results at fixed resources |
+| User defaults | `Benchmark-Sapienza-PERF23-Default.cmd` or `--suite perf23-defaults-120` | 1796 / 3844 | Elapsed user time including the change in scientific filters |
+
+The matched session explicitly sets the mask for every active caller on
+both versions. The defaults session passes no scientific overrides to timed launches.
+Both check all ten effective settings against the protocol. Overlap counting
+stays off and minimum base quality stays at 13. Only the supplementary
+alignment bit (2048) changes. Older profiles retain their strict equality
+checks and cannot establish parity between the different defaults.
 
 | Scenario | First arm | Second arm | Preliminary runs | Timed pairs |
 | --- | --- | --- | ---: | ---: |
 | DNP | 0.9.100 | 1.0 | 2 | 4 |
 | SNP | 0.9.100 | 1.0 | 2 | 2, optionally 4 |
-| DNP + SNP | ordinary 1.0 | overlap requested on the same 1.0 | 2 | 2 |
+| DNP + SNP (matched session only) | ordinary 1.0 | overlap requested on the same 1.0 | 2 | 2 |
 
-Run the downstream synthetic family once before these 22 launches. Each
-scenario starts in first-arm, second-arm order and reverses arm order on
+Run the downstream synthetic family once per session. The matched session
+has 22 launches. In the defaults session each single-caller warmup is
+followed by two diagnostic `filter-control` runs, 0.9.100 at 3844 and 1.0
+at 1796. This gives 20 launches excluding the optional pairs. No control
+or preliminary duration enters the paired statistics. Each scenario
+starts in first-arm, second-arm order and reverses arm order on
 each subsequent timed pair. The two optional SNP pairs extend the original
 series without repeating warmup. Each invocation gets its own data and run
 directories. A new private index of the original BAM is mandatory on 1.0.
 In the concurrent experiment the preflight can create it. Its creation,
 path, size and subsequent use are checked within that invocation.
 
-The extensive observer runs only on the version-comparison preliminaries.
+Extended diagnostics run only during the single-caller preliminaries and
+the two filter controls per caller.
 The combined scenario uses lightweight scheduling records in both arms.
 Its two sets of tables, genotype summaries and settings must also match
 the corresponding single-caller runs. Admission alone cannot establish
@@ -616,6 +633,56 @@ incomplete records is a lower bound. Read `worker_records_complete`
 alongside `worker_overlap_seconds`. A delta is second arm minus first arm
 within the same pair. This protocol cannot establish combined speedup
 over 0.9.100. The normal application still schedules the callers in order.
+
+#### Scientific eligibility
+
+Compare each caller across builds at each shared mask. Within one build
+and mask all repetitions, including combined runs, must reproduce the
+same table, genotype and identity report digests. Cross-build checks bind
+each genotype to the count table and match coordinates, alleles and every
+scientific field by marker. [CON-16](INPUT_VALIDATION.md#read-identity-in-dnpcall-and-snpcall)
+decisions in the candidate must agree with the native sample, the exact
+window, the hashed report, the portable count table and the warning totals.
+A verified zero event count is required even when the optional TSV is absent.
+A raw DNP duplicate count alone cannot identify affected markers.
+
+| Evidence | Permitted difference and reason |
+| --- | --- |
+| Mask 1796 versus 3844 | The two stable runs isolate the supplementary alignment filter. The candidate must also agree with the stable build at each mask subject only to the rules below. |
+| Incomplete group | The annotation may change. The group cannot span the window, so the retained result must still agree. |
+| Repeated name spanning a window or missing name | Only the flagged marker may become unavailable. Require the exact native empty row and an unassigned genotype in both outputs. A missing genotype alone proves nothing. |
+| DNP zero-depth placeholders | The older reader could report one discarded indel at ratio one. Allow its removal only for an otherwise empty marker when all four positions have zero depth and three literal placeholders in the same-mask candidate diagnostic. |
+
+A changed result under matched filters makes that speed comparison
+inconclusive. For defaults, count filter changes, identity exclusions and
+zero-depth corrections separately. These sets can overlap. `changed_markers`
+counts distinct final row differences. `legacy_identity_changes` and
+`legacy_zero_depth_changes` refer to the 1796 control. Only the user-time
+difference is reported for defaults. Any unexplained difference invalidates
+the entire session, including earlier pairs.
+
+#### Synthetic check of the filter change
+
+The source engines at `9bdfcc6` and `7cedbd7` were exercised locally under
+Linux with R 4.5.0 and samtools 1.25. For each caller the same synthetic
+BAM contained three target windows, each with nine primary reference
+reads. The first window also had a supplementary alternative read,
+the second a supplementary reference read and the third no supplementary
+read. All records had distinct names. Both engines ran at each mask.
+
+| Window | 1796, both engines | 3844, both engines |
+| --- | --- | --- |
+| Supplementary alternative | 9 REF, 1 ALT, GT 0/1 | 9 REF, 0 ALT, GT 0/0 |
+| Supplementary reference | 10 REF, 0 ALT, GT 0/0 | 9 REF, 0 ALT, GT 0/0 |
+| Primary only | 9 REF, 0 ALT, GT 0/0 | 9 REF, 0 ALT, GT 0/0 |
+
+All matched-filter rows agreed for DNP and SNP. The second row shows why
+checking genotypes alone would miss a filter effect. These eight native
+runs test attribution. Windows installation, field timings and the session
+deadline still require the installed kit. In the source checkout,
+`scripts/field_benchmark/test_sapienza_120.py` also exercises identity
+decisions, a missing flanking position, conflicting controls, interrupted
+runs and changed files using disposable clients.
 
 #### Clock, failure and provenance
 
@@ -631,8 +698,8 @@ Admission uses the per-launch historical estimates of 151.4, 207.0 and
 390.56 seconds from field sessions #127 and #124. The kit reserves 5%
 for overhead and raises its estimate when measured two-arm durations
 warrant it. It checks again after warmup. Admission never depends on which
-arm was faster. A 240-second independent preparation probe has priority
-over the optional SNP block. Once admitted, the extension needs all four
+arm was faster. In the matched session, a 240-second independent preparation
+probe has priority over the optional SNP block. Once admitted, the extension needs all four
 runs. There is no automatic continuation in another session.
 
 Each checkpoint contains only allowlisted measurements and aggregate
@@ -642,9 +709,12 @@ paths, read names and raw output. No comparison is published before
 matching full input hashes, sidecar inventory, image identities, fixed
 grants and isolated execution. An incomplete timed block cannot supply
 a delta. A failed integrity check invalidates the session. A provisional
-`IN_CORSO` ZIP is diagnostic evidence only. For the DNP naming ambiguity
-see [CON-16](INPUT_VALIDATION.md#read-identity-in-dnpcall-and-snpcall).
-An affected DNP scenario remains inconclusive even with historical parity.
+`IN_CORSO` ZIP is diagnostic evidence only. Before a launch the kit checks
+for 4 MiB of headroom for checkpoint files. Processing needs additional
+free space. Each replacement ZIP must pass CRC, member inventory and
+byte-for-byte payload checks. A failed replacement leaves the previous
+verified archive in place. The final check also rehashes the local tables,
+genotypes, decisions, diagnostic zero-depth coordinates and applied settings.
 
 #### Measurement boundaries
 

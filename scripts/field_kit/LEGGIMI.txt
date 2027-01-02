@@ -2,9 +2,13 @@ Collaudo compatto NewPat con ID16_11
 Windows 11 e macOS Apple Silicon
 
 Per il confronto Sapienza tra la 0.9.100 e la candidata Windows leggi
-Confronto-versioni.txt. Per la sessione da due ore su un BAM apri
-Benchmark-Sapienza-PERF23.cmd. Include il controllo sintetico, i confronti
-DNP e SNP e una prova di simultaneità sulla sola 1.0.
+Confronto-versioni.txt. Su un BAM scegli una delle due sessioni PERF-23 R.
+Benchmark-Sapienza-PERF23.cmd confronta DNP e SNP a filtri uguali e
+verifica la simultaneità sulla sola 1.0. Benchmark-Sapienza-PERF23-Default.cmd
+misura i tempi con i valori predefiniti e controlla le differenze per marker.
+Ogni sessione dura al massimo due ore e richiede un avvio separato.
+
+Profili precedenti per versioni con parametri e risultati identici
 Apri Benchmark-Sapienza-PERF22.cmd per quattro
 coppie DNP, due SNP e la prova finale su BAM e FASTA nel tempo residuo.
 Il profilo Benchmark-Sapienza-PERF21.cmd confronta DNP e SNP

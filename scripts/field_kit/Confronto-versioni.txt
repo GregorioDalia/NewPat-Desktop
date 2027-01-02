@@ -1,49 +1,79 @@
 NewPat per Windows 11 | Confrontare 0.9.100 e 1.0
 
-PERF-23 | Un BAM, massimo due ore
+PERF-23 R | Un BAM, massimo due ore per sessione
 
-Dopo aver installato la 1.0 della stessa build del kit chiudi le analisi
-in corso. Apri Benchmark-Sapienza-PERF23.cmd oppure usa --suite perf23-120.
-La modalità sperimentale è limitata a questo collaudo e non modifica
-le preferenze della GUI. La sessione usa i seguenti file in Download.
+Installa la candidata 1.0 della stessa build del kit e chiudi le analisi in
+corso. Scegli un solo avvio per sessione. Ogni avvio crea una nuova cartella.
+
+• Benchmark-Sapienza-PERF23.cmd  (--suite perf23-120)
+  Misura i tempi a parità di filtri. Il kit richiede la maschera 3844 a
+  entrambe le versioni. Per confrontare i tempi servono anche risultati
+  equivalenti, risorse uguali e indici verificati.
+
+• Benchmark-Sapienza-PERF23-Default.cmd  (--suite perf23-defaults-120)
+  Misura il tempo percepito con i valori predefiniti. La 0.9.100 usa 1796.
+  La 1.0 usa 3844 ed esclude anche gli allineamenti supplementari.
+  Le differenze di tempo comprendono l’effetto del filtro.
+
+Entrambe le sessioni usano i seguenti file in Download.
 
 - NewPat-0.9.100-Windows-complete\NewPat\current.json
 - FileSapienzaTest\ID16_11.bam e il relativo indice per la 0.9.100
 - FileSapienzaTest\Homo_sapiens.GRCh37.dna.primary_assembly.fa e il suo .fai
 
-I due pannelli autosomici DNP e SNP sono distinti e provengono dal catalogo
-GRCh37 della build, entrambi con soglia 0.5. Il kit controlla le impronte.
-Nessun riferimento sostitutivo. La 1.0 genera un nuovo indice privato
-del BAM originale a ogni avvio. Log e risultati restano sul PC.
+Il kit verifica le impronte del riferimento e dei pannelli distinti DNP
+e SNP del catalogo GRCh37, entrambi autosomici con soglia 0.5. La 1.0
+genera un indice privato del BAM originale a ogni avvio. Il collaudo
+lascia invariate le preferenze della GUI.
 
-Dopo il controllo su famiglia sintetica per Contaminazione, CPI prenatale,
-CPI postnatale e Sesso fetale, il piano principale prevede 22 avvii.
+Piano delle prove
 
-1. DNP, 0.9.100 e 1.0. Due preliminari e quattro coppie alternate.
-2. SNP, 0.9.100 e 1.0. Due preliminari e due coppie alternate.
-3. DNP + SNP, solo 1.0. Due preliminari e due coppie tra modalità
-   ordinaria e simultanea. L'avvio simultaneo è soggetto alla memoria
-   e alle CPU disponibili. Il kit verifica la sovrapposizione effettiva.
+Dopo un controllo su famiglia sintetica per Contaminazione, CPI prenatale,
+CPI postnatale e Sesso fetale, ciascuna sessione confronta DNP e SNP
+separatamente. Per ogni modulo ci sono due avvii diagnostici iniziali.
+Si misurano quattro coppie DNP e due coppie SNP invertendo l’ordine delle
+versioni a ogni coppia. Se resta tempo, si aggiungono due coppie SNP.
 
-I primi due avvii di ogni scenario sono esclusi dai confronti. Si misura
-l'intera esecuzione del client. Restano separati i tempi interni delle fasi.
-Il kit ammette la prova separata su FASTA e BAM solo se restano quattro
-minuti di calcolo. Se il margine è sufficiente seguono altre due coppie SNP
-senza ripetere i preliminari. Il massimo è 26 avvii di confronto.
+A parità di filtri si aggiunge DNP + SNP sulla sola 1.0, con due avvii
+preliminari e due coppie tra modalità ordinaria e simultanea. Il kit
+verifica la sovrapposizione effettiva. Se restano almeno quattro minuti,
+la prova separata su FASTA e BAM precede le coppie SNP facoltative.
+Il totale è di 22 avvii di confronto, fino a 26 con le coppie facoltative.
+
+Con i valori predefiniti il kit inserisce prima delle coppie due controlli
+per modulo, 0.9.100 con 3844 e 1.0 con 1796. Questi controlli sostituiscono
+il combinato e la prova separata. Il totale è di 20 avvii, fino a 24.
+I preliminari e i controlli restano fuori dai tempi delle coppie.
 
 Al minuto 115 il kit ferma le prove e riserva cinque minuti alle verifiche
-e alla chiusura. Il tempo include preparazione e ZIP. Download e installazione
-precedono il collaudo. Non chiudere la console durante l'arresto. Ctrl+C
-chiede di interrompere il collaudo. Nessun riavvio automatico.
+e alla chiusura. Download e installazione precedono il collaudo. Ctrl+C
+chiede di interromperlo. Lascia aperta la console durante l’arresto.
+Non ci sono riavvii automatici.
+
+Come leggere il risultato
 
 Condividi solo NewPat-Benchmark.zip nella cartella NP-... indicata nella
-console. Il kit lo aggiorna dopo ogni avvio. Se rimane IN_CORSO è una copia
-parziale. Il file LEGGIMI.txt nello ZIP indica quali confronti sono validi.
-PASS riguarda la comparabilità, senza garanzia di un miglioramento.
-QNAME_AMBIGUO indica identificativi ripetuti alla stessa posizione.
-SIMULTANEITA_NON_DIMOSTRATA indica che il vantaggio della sovrapposizione
-non è valutabile. Non dedurre differenze di velocità dai confronti incompleti.
-I file report.json delle singole prove sono riservati alla verifica locale.
+console. Il kit verifica ogni nuovo ZIP prima di sostituire il precedente.
+IN_CORSO indica una copia parziale. Log, file report.json delle singole
+prove, coordinate e risultati individuali devono restare sul PC.
+
+Nel riepilogo, scientific_checks distingue marker esclusi (excluded_markers),
+altri marker con gruppi incompleti omessi (partial_markers) e marker esclusi
+con nomi mancanti (missing_names). Sono conteggi di marker distinti.
+filter_changes conta le variazioni dovute al filtro nella 0.9.100.
+identity_changes e zero_depth_changes contano le variazioni a maschera
+3844 per identità ambigua e per i segnaposto DNP a profondità zero.
+Uno stesso marker può risentire di più cause. Usa changed_markers per
+il numero di marker diversi tra i risultati predefiniti.
+
+PASS indica che il confronto specificato è valido. Il segno della differenza
+si legge nel LEGGIMI.txt dello ZIP. RISULTATI_NON_EQUIVALENTI sospende il
+confronto a filtri uguali anche per una variazione scientifica spiegata.
+Una differenza imprevista invalida l’intera sessione. SIMULTANEITA_NON_DIMOSTRATA
+indica che il confronto tra le due modalità della 1.0 resta inconcludente.
+
+I profili precedenti richiedono ancora identità di parametri e risultati.
+Per confrontare la 0.9.100 con le build successive a CON-16 usa PERF-23 R.
 
 Verifica di PERF-22 su un BAM
 
