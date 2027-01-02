@@ -55,6 +55,7 @@ _OPTIONAL_FILES = (
     ("manual_locus_review", "table-step-v1", "locus_review.py"),
     ("dnp_index_reader", "dnp-block-index-v1", "dnp_index.c"),
     ("bam_pair_screen", "checked-bai-v1", "checked_bai.c"),
+    ("caller_coordination", "caller-coordination-v1", "coordination.py"),
     ("desktop_scheduling", "step-budget-v1", "desktop_scheduling.py"),
     ("experimental_caller_overlap", CALLER_OVERLAP_INTERFACE, "caller_budget.py"),
 )

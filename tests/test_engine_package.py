@@ -134,6 +134,8 @@ class EnginePackageTests(unittest.TestCase):
         self.assertIn("lib/newpat_scientific/dnp_frequency_usage.py", hashes)
         self.assertIn("lib/newpat_scientific/catalog.py", hashes)
         self.assertIn("lib/newpat_scientific/plan.py", hashes)
+        self.assertEqual(metadata["caller_coordination"], "caller-coordination-v1")
+        self.assertIn("lib/newpat_scientific/coordination.py", hashes)
         self.assertIn("lib/newpat_scientific/executor.py", hashes)
         self.assertIn("lib/newpat_scientific/desktop_scheduling.py", hashes)
         for workflow in engine.SCRIPT_PATHS:
@@ -816,6 +818,72 @@ class EnginePackageTests(unittest.TestCase):
         self.assertTrue(event["output"])
         self.assertEqual(Path(request["panel"]).read_text(), "chr1 100 101 ac gt\n")
 
+    @unittest.skipUnless(os.name == "posix", "Exercise real signal handling in the standalone engine.")
+    def test_dnp_stop_after_staging_prevents_r_and_restores_the_parent(self):
+        import newpat_scientific.dnp as dnp
+
+        request_file, request = self.dnp_request()
+        real_prepare = dnp.prepare_dnp
+        parent = Path.cwd()
+        previous = signal.getsignal(signal.SIGTERM)
+
+        def stop(*args, **kwargs):
+            prepared = real_prepare(*args, **kwargs)
+            signal.raise_signal(signal.SIGTERM)
+            return prepared
+
+        with patch.object(dnp, "prepare_dnp", side_effect=stop), \
+                patch("newpat_scientific.executor._run_process") as runner, \
+                patch.object(sys, "path", list(sys.path)):
+            code, _, errors = self.call_main(["execute", "dnp-call", "--request", str(request_file)])
+        self.assertEqual(code, 143, errors)
+        runner.assert_not_called()
+        self.assertEqual(Path.cwd(), parent)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+        work = Path(request["work_dir"])
+        report = json.loads((work / "caller-coordination.json").read_bytes())
+        self.assertEqual((report["status"], report["stage"], report["commands"]), ("cancelled", "preparation", []))
+        self.assertFalse((work / "scientific-validation.json").exists())
+
+    @unittest.skipUnless(os.name == "posix", "The engine runs inside the Linux image.")
+    def test_standalone_dnp_has_private_scopes_even_when_called_twice_in_one_process(self):
+        request_file, request = self.dnp_request()
+        parent = Path.cwd()
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        old = self.root / "prior-indexes"
+        old.mkdir()
+        (old / "sentinel").write_bytes(b"untouched")
+        indexes = []
+
+        def run(command, cwd, log, cancellation):
+            self.assertEqual(Path.cwd(), parent)
+            self.assertEqual(cwd, Path(request["work_dir"]).parent)
+            private = Path(os.environ["NEWPAT_INPUT_INDEX_DIR"])
+            self.assertNotEqual(private, old)
+            self.assertEqual(list(private.iterdir()), [])
+            (private / "test").write_text("private")
+            indexes.append(private)
+            Path(os.environ["NEWPAT_DNP_SCRATCH"], "partial").touch()
+            return 37
+
+        with patch.dict(os.environ, NEWPAT_INPUT_INDEX_DIR=str(old), NEWPAT_SCRATCH_ROOT=str(scratch)), \
+                patch("newpat_scientific.executor._run_process", side_effect=run), \
+                patch.object(sys, "path", list(sys.path)):
+            for name in ("first", "second"):
+                run_dir = self.root / name
+                request.update(work_dir=str(run_dir / "work"), out_dir=str(run_dir / "output"))
+                request_file.write_text(json.dumps(request))
+                code, _, errors = self.call_main(["execute", "dnp-call", "--request", str(request_file)])
+                self.assertEqual(code, 37, errors)
+                report = json.loads((run_dir / "work/caller-coordination.json").read_bytes())
+                self.assertEqual((report["status"], report["exit_code"], report["stage"]), ("failed", 37, "r-execution"))
+                self.assertEqual(list(scratch.iterdir()), [])
+                self.assertEqual(os.environ["NEWPAT_INPUT_INDEX_DIR"], str(old))
+                self.assertEqual(Path.cwd(), parent)
+        self.assertEqual(len(set(indexes)), 2)
+        self.assertEqual((old / "sentinel").read_bytes(), b"untouched")
+
     @unittest.skipIf(os.name == "nt", "POSIX fixture exercises the Linux image entry point.")
     def test_invalid_dnp_request_prevents_r_and_native_staging(self):
         request_file, request = self.dnp_request()
@@ -964,7 +1032,7 @@ class EnginePackageTests(unittest.TestCase):
         commands = self.snp_events()
         self.assertEqual([Path(command[0]).name for command in commands], ["Rscript"])
         self.assertEqual(commands[0][commands[0].index("--pileup") + 1], request["pileup"])
-        self.assertEqual({p.name for p in Path(request["work_dir"]).iterdir()}, {"SNPpanel.tsv", "input-validation.json", "parallel", "effective-scientific-settings.json"})
+        self.assertEqual({p.name for p in Path(request["work_dir"]).iterdir()}, {"SNPpanel.tsv", "input-validation.json", "parallel", "effective-scientific-settings.json", "caller-coordination.json"})
 
     @unittest.skipIf(os.name == "nt", "POSIX executables exercise the Linux image entry point.")
     def test_standalone_zero_exit_without_output_is_a_failure(self):
@@ -1044,6 +1112,7 @@ class EnginePackageTests(unittest.TestCase):
             "    Path(os.environ['SNP_TEST_EVENTS'] + '.signal').write_text(str(signum))\n"
             "    sys.exit(0)\n"
             "signal.signal(signal.SIGTERM, stop)\n"
+            "Path(sys.argv[sys.argv.index('-o') + 1]).write_text('partial')\n"
             "Path(os.environ['SNP_TEST_EVENTS'] + '.ready').write_text('ready')\n"
             "while True: time.sleep(0.1)\n"
         )
@@ -1061,6 +1130,9 @@ class EnginePackageTests(unittest.TestCase):
             process.send_signal(signal.SIGTERM)
             stdout, stderr = process.communicate(timeout=5)
             self.assertEqual(process.returncode, 128 + signal.SIGTERM, stdout + stderr)
+            report = json.loads(Path(request["work_dir"], "caller-coordination.json").read_bytes())
+            self.assertEqual((report["status"], report["stage"], report["exit_code"]), ("cancelled", "pileup", 143))
+            self.assertFalse(Path(request["work_dir"], "pileup.txt").exists())
             self.assertEqual(Path(environment["SNP_TEST_EVENTS"] + ".signal").read_text(), str(signal.SIGTERM))
             self.assertEqual([c[1] for c in self.snp_events()], ["view", "index", "mpileup"])
             self.assertEqual(list(Path(request["out_dir"]).iterdir()), [])

@@ -141,6 +141,8 @@ def check_bundled_run(run_dir: Path, layout: ProjectLayout, *, workflow: str = "
         required.add("lib/newpat_scientific/checked_bai.c")
     if engine.get("manual_locus_review") == "table-step-v1":
         required.add("lib/newpat_scientific/locus_review.py")
+    if engine.get("caller_coordination") == "caller-coordination-v1":
+        required.add("lib/newpat_scientific/coordination.py")
     if engine.get("desktop_scheduling") == "step-budget-v1":
         required.add("lib/newpat_scientific/desktop_scheduling.py")
     if engine.get("experimental_index_reuse") == "session-bai-v1":

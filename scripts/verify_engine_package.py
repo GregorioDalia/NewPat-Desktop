@@ -175,6 +175,8 @@ def check_metadata(identifier: str) -> dict:
         raise ValueError("The engine lacks the complete CPIN interface.")
     if description.get("workflow_interfaces", {}).get("fetal-sex") != "fetal-sex-v4":
         raise ValueError("The engine lacks the fetal sex interface.")
+    if description.get("caller_coordination") != "caller-coordination-v1":
+        raise ValueError("The image lacks the common caller coordination interface.")
     if description.get("desktop_scheduling") != "step-budget-v1":
         raise ValueError("The image lacks the desktop step-budget interface.")
     if "experimental_index_reuse" in description:
@@ -203,7 +205,7 @@ def check_metadata(identifier: str) -> dict:
     source_files = {"engine/main.py": PROJECT / "engine/main.py"}
     for name in (
         "__init__.py", "checked_bai.c", "dnp_index.c", "errors.py", "chromosomes.py", "locus_review.py", "panels.py", "files.py", "contamination.py", "snp.py", "snp_summary.py", "snp_parallel.py", "caller_budget.py",
-        "dnp.py", "cpi.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "read_identity.R", "settings_data.json", "catalog.py", "plan.py", "executor.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "plots.R", "performance.py",
+        "dnp.py", "cpi.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "read_identity.R", "settings_data.json", "catalog.py", "plan.py", "executor.py", "coordination.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "plots.R", "performance.py",
         "scratch.py", "reference_index.py", "overlap.py", "cpi_staging.py", "cpi_frequencies.py", "cpin_precision.py", "dnp_frequency_usage.py", "dnp_pileup.py", "dnp_blocks.R",
         "progress.py", "progress.R", "parallel.py", "parallel.R", "catalog_data/dnp-call.json",
         "catalog_data/snp-call.json", "catalog_data/contamination.json", "catalog_data/cpi.json", "catalog_data/cpin.json", "catalog_data/fetal-sex.json",

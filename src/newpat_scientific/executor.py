@@ -19,14 +19,13 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 
 from newpat_scientific.contamination import prepare_contamination
-from newpat_scientific.cpi import prepare_cpi, publish_cpi_summary
+from newpat_scientific.cpi import prepare_cpi
 from newpat_scientific.cpin import prepare_cpin
-from newpat_scientific.fetal_sex import prepare_fetal_sex, publish_outputs as publish_fetal_sex_outputs, stage_calling_tables
-from newpat_scientific.settings import normalize_settings, settings_context
-from newpat_scientific.dnp import prepare_dnp, valid_sample_alias
+from newpat_scientific.fetal_sex import prepare_fetal_sex, stage_calling_tables
+from newpat_scientific.settings import normalize_settings
+from newpat_scientific.dnp import valid_sample_alias
 from newpat_scientific.errors import PlanExecutionError, ValidationError
 from newpat_scientific.files import (
     alignment_index_suffixes,
@@ -37,14 +36,12 @@ from newpat_scientific.panels import read_dnp_list, read_position_panel, read_re
 from newpat_scientific.outputs import _artifact, _collect_outputs, _cpi_bindings, _cpin_bindings
 from newpat_scientific.plan import validate_plan
 from newpat_scientific.locus_review import cpi_loci, filter_counts, required_regions
-from newpat_scientific.snp import observe_direct_scan, prepare_snp
+from newpat_scientific.snp import observe_direct_scan
 from newpat_scientific import progress
 from newpat_scientific.progress import observed_phase as phase
-from newpat_scientific.scratch import dnp_environment, shared_input_indexes
-from newpat_scientific.parallel import execution_environment
-from newpat_scientific.presentation import (
-    step_presentation, prepare_presentation, finish_presentation, finish_plan_presentation,
-)
+from newpat_scientific.scratch import shared_input_indexes
+from newpat_scientific.coordination import CALLERS, ScientificStep
+from newpat_scientific.presentation import step_presentation, finish_plan_presentation
 
 
 SUPPORTED_WORKFLOWS = frozenset({"dnp-call", "snp-call", "contamination", "cpi", "cpin", "fetal-sex"})
@@ -233,8 +230,26 @@ class _Cancellation:
     def __init__(self):
         self.signum = None
 
+    def __enter__(self):
+        self.previous = {}
+        try:
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                self.previous[signum] = signal.signal(signum, self.receive)
+        except BaseException:
+            self._restore()
+            raise
+        return self
+
+    def _restore(self):
+        for signum, handler in self.previous.items():
+            signal.signal(signum, handler)
+
+    def __exit__(self, *_exc):
+        self._restore()
+
     def receive(self, signum, _frame):
-        self.signum = signum
+        if self.signum is None:
+            self.signum = signum
 
     @property
     def exit_code(self):
@@ -324,8 +339,12 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
         if step["workflow"] in {"contamination", "cpi", "cpin"}:
             request["marker_type"] = step["parameters"]["marker_type"]
 
-        def activate_settings():
-            settings_stack.enter_context(settings_context(step["workflow"], request["scientific_settings"], work))
+        def launch(command, cwd, log):
+            if run_process is not None:
+                return run_process(command, cwd, log)
+            return _run_process(command, cwd, log, cancellation)
+
+        execution = ScientificStep(request, cancellation, launch, _atomic_json, record=record, persist=persist)
 
         def record_request(bindings=()):
             presentation = step_presentation(plan, step, request, bindings)
@@ -363,9 +382,7 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                                             for identifier in step["inputs"]["samples"]],
                                 "reference": step["inputs"]["reference"], "parallel": step["parameters"]["parallel"]})
                 record_request()
-                prepared = prepare_dnp(request)
-                activate_settings()
-                native, cwd = prepared.native_arguments, prepared.working_dir
+                native = execution.prepare_caller(settings_stack)
             elif step["workflow"] == "snp-call":
                 mode = step["parameters"]["mode"]
                 path = samples[step["inputs"]["sample"]]["path"]
@@ -376,49 +393,8 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                                 "reference": step["inputs"]["reference"]})
                 record_request()
                 persist()
-                prepared = prepare_snp(request)
-                activate_settings()
-                native, cwd = prepared.native_arguments, work
-                if prepared.preparation_command is not None:
-                    if cancellation.signum is not None:
-                        raise KeyboardInterrupt
-
-                    def run_snp_preparation(command, log_name):
-                        log_path = directory / log_name
-                        record["preparation_command"] = command
-                        record["preparation_log"] = log_path.relative_to(root).as_posix()
-                        record["preparation_exit_code"] = None
-                        persist()
-                        print(f"Workflow step {step['id']}: {log_name.removesuffix('.log')} "
-                              f"(log: {record['preparation_log']})", file=sys.stderr, flush=True)
-                        code = (run_process(command, cwd, log_path) if run_process is not None else
-                                _run_process(command, cwd, log_path, cancellation))
-                        if cancellation.signum is not None:
-                            raise KeyboardInterrupt
-                        if type(code) is not int or code < 0:
-                            raise PlanExecutionError("execution.process", "The preparation process returned an invalid exit code.")
-                        record["preparation_exit_code"] = code
-                        if code:
-                            record["exit_code"] = code
-                            raise PlanExecutionError("execution.process",
-                                                     f"{step['id']} preparation exited with code {code}; see {record['preparation_log']}.")
-                        return code
-
-                    def run_snp_check(command):
-                        log = "index-budget.log" if command[0] == "Rscript" else {
-                            "view": "bam-header.log", "dict": "reference-md5.log", "index": "alignment-index.log",
-                        }[command[1]]
-                        return run_snp_preparation(command, log)
-
-                    _, acquisition = prepared.plan_acquisition(
-                        run_snp_check, work,
-                        cancelled=lambda: cancellation.signum is not None)
-                    with phase("pileup", workflow=step["workflow"], step=step["id"]):
-                        run_snp_preparation(acquisition, "preparation.log")
-                    # A zero exit from samtools does not guarantee usable data.
-                    # Empty generated pileups represent zero coverage in
-                    # SNPcall 2.0; malformed or missing files still fail.
-                    require_snp_pileup(prepared.generated_pileup, generated=True)
+                native = execution.prepare_caller(settings_stack)
+                if mode == "bam":
                     record["preparation_artifacts"] = [
                         {"kind": kind, **_artifact(work / name, root, work)}
                         for kind, name in (("regions-bed", "snp_regions.bed"), ("pileup", "pileup.txt"))
@@ -443,8 +419,6 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                 record["input_tables"] = region.copy()
                 record_request()
                 native = prepare_fetal_sex(request, caller_warnings=warnings, caller_normalizations=normalizations)
-                cwd = work
-                activate_settings()
             elif step["workflow"] == "contamination":
                 selected = []
                 for number, reference in enumerate(step["inputs"]["samples"], 1):
@@ -453,8 +427,7 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                 request["panel"] = step["inputs"]["panel"]
                 request["samples"] = selected
                 record_request()
-                native, cwd = prepare_contamination(request), work
-                activate_settings()
+                native = prepare_contamination(request)
             elif step["workflow"] == "cpi":
                 selections, pairs = _cpi_bindings(step)
                 # Retain the explicit identities even when R leaves only
@@ -474,8 +447,7 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                 })
                 record_request(pairs)
                 persist()
-                native, cwd = prepare_cpi(request), work
-                activate_settings()
+                native = prepare_cpi(request)
             else:
                 selections, trios = _cpin_bindings(step)
                 record["trio_mapping"] = [{key: item[key] for key in ("trio", "mother", "father", "child", "native_trio")} for item in trios]
@@ -487,54 +459,23 @@ def _execute_step(plan, step, record, root, scripts, samples, outputs, cancellat
                 })
                 record_request(trios)
                 persist()
-                native, cwd = prepare_cpin(request), work
-                activate_settings()
-        if cancellation.signum is not None:
-            raise KeyboardInterrupt
+                native = prepare_cpin(request)
+            if step["workflow"] not in CALLERS:
+                execution.activate(settings_stack)
+        execution.checkpoint()
         record["scientific_settings"] = _artifact(work / "effective-scientific-settings.json", root, work)
         validation_report = work / "input-validation.json"
         record["input_validation"] = _artifact(validation_report, root, work)
         record["input_warnings"] = json.loads(validation_report.read_text(encoding="utf-8"))["warnings"]
-        with phase("presentation-preparation", workflow=step["workflow"], step=step["id"]):
-            command = prepare_presentation(request, scripts[step["workflow"]], native)
-        record["command"] = command
-        persist()
-        print(f"Workflow step {step['id']}: {step['workflow']} (log: {record['log']})", file=sys.stderr, flush=True)
-        with dnp_environment(step["workflow"], work), \
-                execution_environment(work), \
-                phase("r-execution", workflow=step["workflow"], step=step["id"]) as progress_state:
-            code = (run_process(command, cwd, directory / "command.log") if run_process is not None
-                    else _run_process(command, cwd, directory / "command.log", cancellation))
-            if cancellation.signum is not None:
-                progress_state["outcome"] = "cancelled"
-            elif code:
-                progress_state["outcome"] = "failed"
-        if cancellation.signum is not None:
-            raise KeyboardInterrupt
-        if type(code) is not int or code < 0:
-            raise PlanExecutionError("execution.process", "The scientific process returned an invalid exit code.")
-        record["exit_code"] = code
-        if code:
-            raise PlanExecutionError("execution.process", f"{step['id']} exited with code {code}; see {record['log']}.")
-        with phase("output-validation", workflow=step["workflow"], step=step["id"]):
-            if step["workflow"] == "fetal-sex":
-                publish_fetal_sex_outputs(request)
-            elif step["workflow"] == "cpi":
-                publish_cpi_summary(request)
-            artifacts = _collect_outputs(step, request, root, output, reviewed_identity=reviewed_identity)
-        with phase("presentation-finalization", workflow=step["workflow"], step=step["id"]):
-            presentation = finish_presentation(request, root)
-        if presentation is not None:
-            artifacts["presentation"] = presentation
-        for warning in artifacts.get("quality_warnings", []):
-            print(f"NewPat output warning [{warning['code']}]: {warning}", file=sys.stderr, flush=True)
-        if cancellation.signum is not None:
-            raise KeyboardInterrupt
-        record.update(status="succeeded", artifacts=artifacts, finished_utc=_utc())
-        if step["workflow"] in {"dnp-call", "snp-call"}:
-            for artifact in artifacts["dnp-tables" if step["workflow"] == "dnp-call" else "snp-tables"]:
-                outputs[(step["id"], artifact["sample"])] = root / artifact["path"]
-        persist()
+        artifacts = execution.calculate(
+            scripts[step["workflow"]], native,
+            lambda: _collect_outputs(step, request, root, output, reviewed_identity=reviewed_identity), root)
+    execution.checkpoint()
+    record.update(status="succeeded", artifacts=artifacts, finished_utc=_utc())
+    if step["workflow"] in CALLERS:
+        for artifact in artifacts["dnp-tables" if step["workflow"] == "dnp-call" else "snp-tables"]:
+            outputs[(step["id"], artifact["sample"])] = root / artifact["path"]
+    persist()
 
 
 def execute_plan(document: object, *, run_dir: Path, script_paths: dict[str, Path], run_process=None) -> dict:
@@ -545,13 +486,16 @@ def execute_plan(document: object, *, run_dir: Path, script_paths: dict[str, Pat
     invalid external inputs and unsuitable aliases fail before creating a run.
     Once claimed, the directory remains diagnostic evidence even after failure.
     """
-    with phase("plan-preflight"):
-        validated, root, scripts = _preflight(document, run_dir, script_paths)
-    with shared_input_indexes(root.parent):
-        return _run_validated_plan(validated, root, scripts, run_process)
+    with _Cancellation() as cancellation:
+        with phase("plan-preflight") as state:
+            validated, root, scripts = _preflight(document, run_dir, script_paths)
+            if cancellation.signum is not None:
+                state["outcome"] = "cancelled"
+        with shared_input_indexes(root.parent):
+            return _run_validated_plan(validated, root, scripts, run_process, cancellation)
 
 
-def _run_validated_plan(validated, root, scripts, run_process):
+def _run_validated_plan(validated, root, scripts, run_process, cancellation):
     plan = validated["plan"]
     samples = {sample["id"]: sample for sample in plan["samples"]}
     state = {
@@ -570,8 +514,6 @@ def _run_validated_plan(validated, root, scripts, run_process):
     from newpat_scientific.desktop_scheduling import DesktopStepBudget
     control = os.environ.get("NEWPAT_DESKTOP_SCHEDULER")
     scheduler = DesktopStepBudget(control, _atomic_json) if control else None
-    cancellation = _Cancellation()
-    previous = {}
     outputs = {}
     active = None
     # mkdir is the exclusive ownership operation; a concurrent invocation cannot
@@ -605,9 +547,8 @@ def _run_validated_plan(validated, root, scripts, run_process):
             record_cancellation()
 
     try:
-        for signum in (signal.SIGINT, signal.SIGTERM):
-            previous[signum] = signal.getsignal(signum)
-            signal.signal(signum, cancellation.receive)
+        if cancellation.signum is not None:
+            raise KeyboardInterrupt
         from newpat_scientific.snp_parallel import execute_ready_callers, execute_independent_snp_steps
         if run_process is None and execute_ready_callers(plan, state, root, scripts, cancellation, atomic_json=_atomic_json):
             register_tables(state["steps"])
@@ -663,34 +604,30 @@ def _run_validated_plan(validated, root, scripts, run_process):
         if active is not None:
             active.update(status="failed", exit_code=2, error=state["error"], finished_utc=_utc())
     finally:
-        try:
-            if scheduler is not None:
-                scheduler.restore()
-            if state["status"] in {"failed", "cancelled"}:
-                for record in state["steps"]:
-                    if record["status"] == "pending":
-                        record.update(status="blocked", finished_utc=_utc(),
-                                      error={"code": "execution.stopped", "message": "The plan stops after a failed or cancelled step."})
-            if "presentation" in plan:
-                try:
-                    with phase("plan-presentation"):
-                        state["presentation"] = finish_plan_presentation(plan, state, root, before_publish=before_publish)
-                except (OSError, ValueError, ValidationError) as exc:
-                    state["presentation_error"] = str(exc)
-                    if state["status"] == "succeeded":
-                        state.update(status="failed", exit_code=2,
-                                     error={"code": "presentation.output", "message": str(exc)})
-            else:
-                before_publish()
-            # The HTML and JSON use the same final status. Keep signal handlers
-            # installed while publishing both so a late stop cannot split them.
-            state["finished_utc"] = _utc()
-            if os.environ.get("NEWPAT_CALLER_BENCHMARK") == "1":
-                _record_caller_peak(root)
-            _atomic_json(root / "workflow-state.json", state)
-        finally:
-            for signum, handler in previous.items():
-                signal.signal(signum, handler)
+        if scheduler is not None:
+            scheduler.restore()
+        if state["status"] in {"failed", "cancelled"}:
+            for record in state["steps"]:
+                if record["status"] == "pending":
+                    record.update(status="blocked", finished_utc=_utc(),
+                                  error={"code": "execution.stopped", "message": "The plan stops after a failed or cancelled step."})
+        if "presentation" in plan:
+            try:
+                with phase("plan-presentation"):
+                    state["presentation"] = finish_plan_presentation(plan, state, root, before_publish=before_publish)
+            except (OSError, ValueError, ValidationError) as exc:
+                state["presentation_error"] = str(exc)
+                if state["status"] == "succeeded":
+                    state.update(status="failed", exit_code=2,
+                                 error={"code": "presentation.output", "message": str(exc)})
+        else:
+            before_publish()
+        # The HTML and JSON use the same final status. Keep signal handlers
+        # installed while publishing both so a late stop cannot split them.
+        state["finished_utc"] = _utc()
+        if os.environ.get("NEWPAT_CALLER_BENCHMARK") == "1":
+            _record_caller_peak(root)
+        _atomic_json(root / "workflow-state.json", state)
     return state
 
 

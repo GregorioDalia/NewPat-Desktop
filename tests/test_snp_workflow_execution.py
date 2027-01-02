@@ -102,6 +102,52 @@ class SnpWorkflowExecutionTests(unittest.TestCase):
         self.assertEqual((self.run / "steps/snp/command.log").read_text(), "R output\n")
         self.assertEqual(before, {path.name: path.read_bytes() for path in self.inputs.iterdir()})
 
+    def test_caller_uses_one_grant_for_acquisition_and_r_and_resets_the_environment(self):
+        from newpat_scientific.parallel import THREAD_LIMITS
+
+        grant = json.dumps({"interface": "newpat-fixed-resources-v1", "worker_ceiling": 2,
+                            "memory_capacity_mib": 4096, "memory_reserve_fraction": .2})
+        captures = []
+
+        def process(command, cwd, log):
+            captures.append((os.environ["NEWPAT_FIXED_RESOURCE_BUDGET"], os.getenv("NEWPAT_CPU_LIMIT"),
+                             os.environ["NEWPAT_INPUT_INDEX_DIR"], os.environ["NEWPAT_PARALLEL_LOG_DIR"],
+                             {key: os.getenv(key) for key in THREAD_LIMITS}))
+            # An embedding hook must not change admission for the next command.
+            os.environ.update(NEWPAT_FIXED_RESOURCE_BUDGET="{}", NEWPAT_CPU_LIMIT="96", VROOM_THREADS="9")
+            return self.fake_process(command, cwd, log)
+
+        with patch.dict(os.environ, NEWPAT_FIXED_RESOURCE_BUDGET=grant, NEWPAT_CPU_LIMIT="2", VROOM_THREADS="8"):
+            result = self.execute(process)
+            self.assertEqual(os.environ["NEWPAT_FIXED_RESOURCE_BUDGET"], grant)
+            self.assertEqual(os.environ["NEWPAT_CPU_LIMIT"], "2")
+            self.assertEqual(os.environ["VROOM_THREADS"], "8")
+        self.assertEqual(result["status"], "succeeded", result["error"])
+        work = self.run / "steps/snp/work"
+        private = captures[0][2]
+        self.assertEqual(captures, [(grant, "2", private, str(work / "parallel"), THREAD_LIMITS)] * 4)
+        self.assertFalse(Path(private).exists())
+        report = json.loads((work / "caller-coordination.json").read_bytes())
+        self.assertEqual(report["resources"]["NEWPAT_FIXED_RESOURCE_BUDGET"], grant)
+        self.assertEqual(report["status"], "succeeded")
+        self.assertEqual([x["stage"] for x in report["commands"]],
+                         ["bam-header", "alignment-index", "pileup", "r-execution"])
+
+    def test_failed_acquisition_discards_partial_output_and_preserves_the_exit_code(self):
+        def process(command, cwd, log):
+            if command[:2] == ["samtools", "mpileup"]:
+                (cwd / "pileup.txt").write_text("partial")
+                return 27
+            return self.fake_process(command, cwd, log)
+
+        result = self.execute(process)
+        work = self.run / "steps/snp/work"
+        report = json.loads((work / "caller-coordination.json").read_bytes())
+        self.assertEqual((report["status"], report["stage"], report["exit_code"]), ("failed", "pileup", 27))
+        self.assertEqual(report["error"], result["error"]["code"])
+        self.assertFalse((work / "pileup.txt").exists())
+        self.assertFalse((work.parent / "command.log").exists())
+
     def test_snp_progress_has_measured_boundaries_and_original_plan_identity(self):
         events_dir = self.root / "progress"
         with patch.dict(os.environ, {"NEWPAT_PROGRESS_DIR": str(events_dir), "NEWPAT_PERFORMANCE_DIR": ""}):

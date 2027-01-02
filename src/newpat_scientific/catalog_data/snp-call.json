@@ -854,7 +854,7 @@
               5,
               8
             ],
-            "sha256": "4ed6b28e7f8175e353325fe2fb51c3a4c06ce174aa25d55d862eaf219c747080"
+            "sha256": "d6970405a47a7a5161004391da8dc267e24095f1cfd967f2f8e75420c053fdac"
           },
           {
             "path": "src/newpat_scientific/settings.py",
@@ -1106,10 +1106,10 @@
           {
             "path": "engine/main.py",
             "source_lines": [
-              518,
-              525
+              391,
+              398
             ],
-            "sha256": "295fcf987ec2944929fc7639ba58311d731bf8c4c40ee1be3e513a887acd41f6"
+            "sha256": "dceb138be2364c8c44adb6f00502c20f8c674f88577dd766e470f7abd1773dc5"
           },
           {
             "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
@@ -1214,6 +1214,14 @@
               298
             ],
             "sha256": "d9740f0fdb9bc20bcde53cd0d48ea9565d991e938fb20c603b7145fd41f57585"
+          },
+          {
+            "path": "src/newpat_scientific/coordination.py",
+            "source_lines": [
+              1,
+              235
+            ],
+            "sha256": "3c4f7b4c997891140911c9c7ffaabd3a16354532562a41becec72b7ef68b569f"
           }
         ]
       }
@@ -1268,10 +1276,10 @@
           },
           {
             "path": "src/newpat_scientific/executor.py",
-            "sha256": "5c91824dbd1c4562e4e8b045be016bb32cbe76b59773729e23a44321a9b44420",
+            "sha256": "e78a6f8fa5a25705fc77ddea79972558ad91e949ecfa6a1bf7553ae67a84b512",
             "source_lines": [
               1,
-              711
+              648
             ]
           },
           {
@@ -1582,10 +1590,10 @@
           {
             "path": "src/newpat_scientific/executor.py",
             "source_lines": [
-              554,
-              711
+              498,
+              648
             ],
-            "sha256": "5c91824dbd1c4562e4e8b045be016bb32cbe76b59773729e23a44321a9b44420"
+            "sha256": "e78a6f8fa5a25705fc77ddea79972558ad91e949ecfa6a1bf7553ae67a84b512"
           },
           {
             "path": "src/newpat/experiments/runner.py",

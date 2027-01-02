@@ -398,7 +398,7 @@ class WorkflowExecutionTests(unittest.TestCase):
         self.assertEqual(result, self.saved())
 
     def test_unexpected_preparation_error_is_a_failed_run(self):
-        with patch("newpat_scientific.executor.prepare_dnp", side_effect=RuntimeError("unexpected adapter fault")):
+        with patch("newpat_scientific.dnp.prepare_dnp", side_effect=RuntimeError("unexpected adapter fault")):
             result = self.execute()
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["exit_code"], 2)

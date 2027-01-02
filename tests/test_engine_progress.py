@@ -128,19 +128,21 @@ class StandaloneProgressTests(unittest.TestCase):
                                    ("cpin", "cpin.prepare_cpin"), ("fetal-sex", "fetal_sex.prepare_fetal_sex")):
             with self.subTest(workflow=workflow):
                 request = self.root / (workflow + ".json")
-                request.write_text(json.dumps({"workflow": workflow, "marker_type": "DNP", "work_dir": str(self.root / workflow / "work"), "presentation": {
-                    "samples": {"sample_0001": "original.bam"}}}))
+                fields = {"workflow": workflow, "work_dir": str(self.root / workflow / "work"),
+                          "out_dir": str(self.root / workflow / "output")}
                 if workflow == "fetal-sex":
-                    request.write_text(json.dumps({"workflow": workflow, "autosomes": "/inputs/sample_0001.txt",
-                                                   "work_dir": str(self.root / workflow / "work")}))
+                    fields["autosomes"] = "/inputs/sample_0001.txt"
+                else:
+                    fields.update(marker_type="DNP", presentation={"samples": {"sample_0001": "original.bam"}})
+                request.write_text(json.dumps(fields))
                 prepared = (SimpleNamespace(native_arguments=[], working_dir=Path.cwd(), preparation_command=None)
                             if workflow in {"snp-call", "dnp-call"} else [])
                 def execute(*args):
                     self.assertEqual(os.environ["NEWPAT_PROGRESS_WORKFLOW"], workflow)
                     self.assertEqual(json.loads(os.environ["NEWPAT_PROGRESS_SAMPLE_IDS"]), ["sample_0001"])
-                    return 0
+                    return {}
                 with patch("newpat_scientific." + function, return_value=prepared), \
-                        patch.object(self.engine, "run_validated_request", side_effect=execute):
+                        patch("newpat_scientific.coordination.ScientificStep.calculate", side_effect=execute):
                     self.assertEqual(self.engine.main(["execute", workflow, "--request", str(request)]), 0)
         events = self.events()
         self.assertEqual({row["workflow"] for row in events}, set(self.engine.SCRIPT_PATHS))
@@ -154,9 +156,16 @@ class StandaloneProgressTests(unittest.TestCase):
         self.assertIn("NewPat scientific engine:", self.errors.getvalue())
         self.assertEqual(self.events(), [])
 
+    def snp_request(self, root):
+        from types import SimpleNamespace
+        prepared = SimpleNamespace(native_arguments=[], preparation_command=None)
+        self.enterContext(patch("newpat_scientific.snp.prepare_snp", return_value=prepared))
+        return self.engine.normalize_request_settings({
+            "workflow": "snp-call", "work_dir": str(root), "out_dir": str(root / "output")})
+
     def test_cancellation_during_output_validation_cannot_report_success(self):
         import signal
-        request = {"workflow": "snp-call", "work_dir": str(self.root), "out_dir": str(self.root / "output")}
+        request = self.snp_request(self.root)
 
         def cancel_after_r(*_args):
             signal.raise_signal(signal.SIGTERM)
@@ -166,15 +175,15 @@ class StandaloneProgressTests(unittest.TestCase):
                 patch("newpat_scientific.executor._run_process", return_value=0), \
                 patch("newpat_scientific.outputs.validate_standalone_outputs", side_effect=cancel_after_r), \
                 patch("newpat_scientific.presentation.finish_presentation") as finish:
-            result = self.engine.run_validated_request(request, Path("snp.R"), [])
+            result = self.engine.run_validated_request(request, Path("snp.R"))
         self.assertEqual(result, 128 + signal.SIGTERM)
         finish.assert_not_called()
         self.assertFalse((self.root / "scientific-validation.json").exists())
 
     def test_r_nonzero_and_cancellation_events_match_real_exit_outcome(self):
         import signal
-        request = {"workflow": "snp-call", "work_dir": str(self.root), "out_dir": str(self.root / "output")}
         for cancel, code in ((False, 17), (True, 0)):
+            request = self.snp_request(self.root / str(code))
             def process(command, cwd, log, cancellation):
                 if cancel:
                     cancellation.receive(signal.SIGTERM, None)
@@ -182,7 +191,7 @@ class StandaloneProgressTests(unittest.TestCase):
             with progress.context("snp-call", sample_ids=["sample_0001"]), \
                     patch("newpat_scientific.presentation.prepare_presentation", return_value=[]), \
                     patch("newpat_scientific.executor._run_process", side_effect=process):
-                result = self.engine.run_validated_request(request, Path("snp.R"), [])
+                result = self.engine.run_validated_request(request, Path("snp.R"))
                 self.assertEqual(result, 143 if cancel else 17)
         ends = [row["outcome"] for row in self.events() if row["phase"] == "r-execution" and row["event"] == "end"]
         self.assertCountEqual(ends, ["failed", "cancelled"])

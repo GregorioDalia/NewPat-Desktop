@@ -13,9 +13,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
-import signal
-import subprocess
 import sys
 
 
@@ -30,7 +27,7 @@ SCRIPT_PATHS = {
 }
 PREPARATION_FILES = (
     "__init__.py", "checked_bai.c", "dnp_index.c", "errors.py", "chromosomes.py", "locus_review.py", "panels.py", "files.py", "contamination.py", "snp.py", "dnp.py", "cpi.py",
-    "catalog.py", "plan.py", "executor.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "performance.py",
+    "catalog.py", "plan.py", "executor.py", "coordination.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "performance.py",
     "scratch.py", "reference_index.py", "overlap.py", "cpi_staging.py", "cpi_frequencies.py", "cpin_precision.py", "dnp_frequency_usage.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R",
     "parallel.py", "parallel.R", "plots.R", "snp_summary.py", "snp_parallel.py", "caller_budget.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "read_identity.R", "settings_data.json",
 )
@@ -140,6 +137,7 @@ def verify_bundle(bundle_root: Path) -> dict:
         "bam_pair_screen": "checked-bai-v1",
         "dnp_index_reader": "dnp-block-index-v1",
         "desktop_scheduling": "step-budget-v1",
+        "caller_coordination": "caller-coordination-v1",
         "experimental_caller_overlap": "fixed-grant-caller-overlap-v1",
         "scientific_validation": {
             "interface": "scientific-validation-v1",
@@ -216,44 +214,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def run_preparation(command: list[str], *, finish_scan=None) -> int:
-    """Run samtools with inherited output and forward container stop signals.
-
-    Python is PID 1 until it replaces itself with R. Explicit handlers ensure
-    cancellation also reaches samtools; R is never started after cancellation,
-    even when the child catches the signal and returns success.
-    """
-    child = None
-    received_signal = None
-
-    def forward(signum, _frame):
-        nonlocal received_signal
-        received_signal = signum
-        if child is not None and child.poll() is None:
-            try:
-                child.send_signal(signum)
-            except ProcessLookupError:
-                pass
-
-    previous = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
-    try:
-        for signum in previous:
-            signal.signal(signum, forward)
-        print("$ " + shlex.join(command), flush=True)
-        child = subprocess.Popen(command)
-        if received_signal is not None:
-            forward(received_signal, None)
-        returncode = child.wait()
-        if finish_scan is not None:
-            finish_scan(child, cancelled=received_signal is not None)
-        if received_signal is not None:
-            return 128 + received_signal
-        return returncode if returncode >= 0 else 128 - returncode
-    finally:
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
-
-
 def normalize_request_settings(request: dict, workflow: str | None = None) -> dict:
     """Resolve effective settings before creating a work directory."""
     from newpat_scientific.errors import ValidationError
@@ -281,65 +241,49 @@ def normalize_request_settings(request: dict, workflow: str | None = None) -> di
         raise BundleError(f"Invalid scientific request: {exc}") from exc
 
 
-def run_validated_request(request: dict, script: Path, native_arguments: list[str]) -> int:
-    """Supervise unchanged R and validate the same outputs as a plan step."""
+def run_validated_request(request: dict, script: Path) -> int:
+    """Keep the same stop token from preparation through final validation."""
+    from newpat_scientific.coordination import CALLERS, ProcessFailure, ScientificStep
     from newpat_scientific.executor import _Cancellation, _run_process, _atomic_json
     from newpat_scientific.outputs import validate_standalone_outputs
-    from newpat_scientific.presentation import prepare_presentation, finish_presentation
     from newpat_scientific.progress import observed_phase as phase
-    from newpat_scientific.scratch import dnp_environment
-    from newpat_scientific.parallel import execution_environment
-    from newpat_scientific.settings import normalize_settings, settings_context
 
-    request = normalize_request_settings(request)
-    cancellation = _Cancellation()
-    previous = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
-    try:
-        for signum in previous:
-            signal.signal(signum, cancellation.receive)
-        with phase("presentation-preparation", workflow=request["workflow"]):
-            command = prepare_presentation(request, script, native_arguments)
-        with settings_context(request["workflow"], request["scientific_settings"], Path(request["work_dir"])), \
-                dnp_environment(request["workflow"], Path(request["work_dir"])), \
-                execution_environment(Path(request["work_dir"])), \
-                phase("r-execution", workflow=request["workflow"]) as progress_state:
-            code = _run_process(command, Path.cwd(), None, cancellation)
-            if cancellation.signum is not None:
-                progress_state["outcome"] = "cancelled"
-            elif code:
-                progress_state["outcome"] = "failed"
-        if code or cancellation.signum is not None:
-            return cancellation.exit_code if cancellation.signum is not None else code
-        with phase("output-validation", workflow=request["workflow"]) as validation_state:
-            if request["workflow"] == "fetal-sex":
-                from newpat_scientific.fetal_sex import publish_outputs
-                publish_outputs(request)
-            elif request["workflow"] == "cpi":
-                from newpat_scientific.cpi import publish_cpi_summary
-                publish_cpi_summary(request)
-            artifacts = validate_standalone_outputs(request)
-            if cancellation.signum is not None:
-                validation_state["outcome"] = "cancelled"
-                return cancellation.exit_code
-        with phase("presentation-finalization", workflow=request["workflow"]) as presentation_state:
-            presentation = finish_presentation(request, Path(request["out_dir"]).parent)
-            if cancellation.signum is not None:
-                presentation_state["outcome"] = "cancelled"
-                return cancellation.exit_code
-        if presentation is not None:
-            artifacts["presentation"] = presentation
-        report = Path(request["work_dir"]) / "scientific-validation.json"
-        _atomic_json(report, {"schema_version": 1, "workflow": request["workflow"],
-                              "status": "validated", "artifacts": artifacts,
-                              "quality_warnings": artifacts.get("quality_warnings", []),
-                              "scientific_settings": request["scientific_settings"]})
-        for warning in artifacts.get("quality_warnings", []):
-            print(f"NewPat output warning [{warning['code']}]: {warning}", file=sys.stderr, flush=True)
-        print(f"Scientific output contract verified: {report}", flush=True)
-        return 0
-    finally:
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
+    workflow = request["workflow"]
+    with _Cancellation() as cancellation:
+        def launch(command, cwd, log):
+            return _run_process(command, cwd, log, cancellation)
+
+        execution = ScientificStep(request, cancellation, launch, _atomic_json)
+        report = execution.work / "scientific-validation.json"
+        published = False
+        try:
+            with ExitStack() as stack:
+                with phase("preparation", workflow=workflow):
+                    if workflow in CALLERS:
+                        native = execution.prepare_caller(stack)
+                    else:
+                        from newpat_scientific import contamination, cpi, cpin, fetal_sex
+                        adapters = {"contamination": contamination.prepare_contamination, "cpi": cpi.prepare_cpi,
+                                    "cpin": cpin.prepare_cpin, "fetal-sex": fetal_sex.prepare_fetal_sex}
+                        native = adapters[workflow](request)
+                        execution.activate(stack)
+                artifacts = execution.calculate(script, native, lambda: validate_standalone_outputs(request),
+                                                Path(request["out_dir"]).parent)
+                _atomic_json(report, {"schema_version": 1, "workflow": workflow,
+                                      "status": "validated", "artifacts": artifacts,
+                                      "quality_warnings": artifacts.get("quality_warnings", []),
+                                      "scientific_settings": request["scientific_settings"]})
+                published = True
+                execution.checkpoint()
+            print(f"Scientific output contract verified: {report}", flush=True)
+            return 0
+        except KeyboardInterrupt:
+            if published:
+                report.unlink(missing_ok=True)
+            return cancellation.exit_code
+        except ProcessFailure as exc:
+            print(str(exc), file=sys.stderr, flush=True)
+            return exc.returncode
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -357,7 +301,6 @@ def main(argv: list[str] | None = None) -> int:
             sys.path.insert(0, str(library))
             from newpat_scientific.performance import PerformanceSession, oom_kill_counter, report_oom_kills
             from newpat_scientific import progress
-            from newpat_scientific.progress import observed_phase as phase
             oom_token = os.environ.get("NEWPAT_OOM_TOKEN", "")
             if re.fullmatch(r"[a-f0-9]{32}", oom_token):
                 initial_oom_count = oom_kill_counter()
@@ -433,81 +376,11 @@ def main(argv: list[str] | None = None) -> int:
                 request = json.loads(arguments.request.read_text(encoding="utf-8"))
             except (ValueError, UnicodeError) as exc:
                 raise BundleError(str(exc)) from exc
-            from newpat_scientific.settings import normalize_settings, settings_context
             request = normalize_request_settings(request, arguments.workflow)
-            from newpat_scientific.scratch import shared_input_indexes
-            with progress.context(arguments.workflow, sample_ids=progress.request_sample_ids(request)), ExitStack() as stack:
+            script = BUNDLE_ROOT / description["workflows"][arguments.workflow]["script"]
+            with progress.context(arguments.workflow, sample_ids=progress.request_sample_ids(request)):
                 try:
-                    with phase("preparation", workflow=arguments.workflow) as preparation_state:
-                        if arguments.workflow == "contamination":
-                            from newpat_scientific.contamination import prepare_contamination
-                            native_arguments = prepare_contamination(request)
-                        elif arguments.workflow == "fetal-sex":
-                            from newpat_scientific.fetal_sex import prepare_fetal_sex
-                            native_arguments = prepare_fetal_sex(request)
-                        elif arguments.workflow == "cpi":
-                            from newpat_scientific.cpi import prepare_cpi
-                            native_arguments = prepare_cpi(request)
-                        elif arguments.workflow == "cpin":
-                            from newpat_scientific.cpin import prepare_cpin
-                            native_arguments = prepare_cpin(request)
-                        elif arguments.workflow == "dnp-call":
-                            from newpat_scientific.dnp import prepare_dnp
-                            prepared = prepare_dnp(request)
-                            native_arguments = prepared.native_arguments
-                            stack.enter_context(shared_input_indexes(prepared.working_dir))
-                            os.chdir(prepared.working_dir)
-                        else:
-                            from newpat_scientific.files import require_snp_pileup
-                            from newpat_scientific.snp import observe_direct_scan, prepare_snp
-                            prepared = prepare_snp(request)
-                            if prepared.preparation_command is not None:
-                                stack.enter_context(shared_input_indexes(Path(request["work_dir"])))
-                                def run_snp_check(command):
-                                    code = run_preparation(command)
-                                    if code:
-                                        raise subprocess.CalledProcessError(code, command)
-                                    return code
-
-                                from newpat_scientific.dnp_pileup import Cancellation, cancellation_handlers
-
-                                stop = Cancellation()
-                                try:
-                                    # Cancellation must also interrupt waits for the private index lock.
-                                    with cancellation_handlers(stop):
-                                        returncode, acquisition = prepared.plan_acquisition(
-                                            run_snp_check, Path(request["work_dir"]),
-                                            cancelled=lambda: stop.signum is not None)
-                                        if stop.signum is not None:
-                                            raise KeyboardInterrupt
-                                except KeyboardInterrupt:
-                                    if stop.signum is None:
-                                        raise
-                                    preparation_state["outcome"] = "cancelled"
-                                    return 128 + stop.signum
-                                except subprocess.CalledProcessError as exc:
-                                    stage = "SNP index budget" if exc.cmd[0] == "Rscript" else f"samtools {exc.cmd[1]}"
-                                    print(f"{stage} exited with code {exc.returncode}: "
-                                          f"{exc.cmd[-1]}", file=sys.stderr)
-                                    preparation_state["outcome"] = "failed"
-                                    return exc.returncode
-                                if returncode:
-                                    preparation_state["outcome"] = "failed"
-                                    return returncode
-                                with phase("pileup", workflow=arguments.workflow) as pileup_state:
-                                    returncode = run_preparation(
-                                        acquisition, finish_scan=observe_direct_scan(acquisition, Path(request["work_dir"])))
-                                    if returncode:
-                                        pileup_state["outcome"] = "failed"
-                                        preparation_state["outcome"] = "failed"
-                                        return returncode
-                                require_snp_pileup(prepared.generated_pileup, generated=True)
-                            native_arguments = prepared.native_arguments
-                except (ValidationError, ValueError) as exc:
-                    raise BundleError(str(exc)) from exc
-                script = BUNDLE_ROOT / description["workflows"][arguments.workflow]["script"]
-                try:
-                    return run_validated_request(request, script, native_arguments)
+                    return run_validated_request(request, script)
                 except (ValidationError, ValueError) as exc:
                     raise BundleError(str(exc)) from exc
         else:

@@ -182,6 +182,19 @@ class BundledRunnerTests(unittest.TestCase):
                 validate(description, workflow)
         self.assertEqual(validate(description, "contamination"), description)
 
+    def test_caller_coordination_capability_requires_its_verified_module(self):
+        validate = DockerComposeRunner._validate_engine_description
+        for workflow in ("dnp-call", "snp-call", "workflow-plan-all"):
+            with self.subTest(workflow=workflow):
+                description = self.plan_metadata()
+                description["plan_execution"]["workflows"] = list(description["workflows"])
+                self.assertEqual(validate(description, workflow), description)
+                description["caller_coordination"] = "caller-coordination-v1"
+                with self.assertRaises(RuntimeExecutionError):
+                    validate(description, workflow)
+                description["preparation"]["file_sha256"]["lib/newpat_scientific/coordination.py"] = "a" * 64
+                self.assertEqual(validate(description, workflow), description)
+
     def test_optional_desktop_step_budget_requires_its_hashed_module(self):
         description = engine_metadata()
         validate = DockerComposeRunner._validate_engine_description
