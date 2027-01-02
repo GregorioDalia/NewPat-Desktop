@@ -174,6 +174,7 @@ _PHASE_LABELS = {
     "presentation-preparation": "Preparazione dei risultati leggibili",
     "r-execution": "Calcolo R", "output-validation": "Controllo dei risultati",
     "presentation-finalization": "Esportazione dei risultati",
+    "verify-bai": "Verifica del BAI sul BAM completo",
     "plan-presentation": "Riepilogo del workflow", "pileup": "Preparazione pileup",
     "pileup-index": "Indicizzazione del pileup", "pileup-reading": "Lettura pileup",
     "dnp-processing": "Calcolo DNP", "plots": "Creazione grafici",

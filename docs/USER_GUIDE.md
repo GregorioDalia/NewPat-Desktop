@@ -115,7 +115,14 @@ For double-nucleotide polymorphism (DNP) calling, supply one or more BAM or CRAM
 | --- | --- |
 | Reference FASTA | Pass the sequence file to `--reference` with a matching `.fai` alongside it. BGZF also requires a `.gzi`. The [desktop reference catalog](GUI.md#choose-a-reference-genome) can import gzip or ZIP and prepare private BGZF indexes if missing or mismatched. |
 | CRAM | Select the local FASTA used for encoding. NewPat supplies it to samtools for every decoding step, including target selection. Both callers verify available `@SQ M5` tags against local sequence digests before acquisition. |
-| Alignment indexes | Each experiment builds its own [private indexes](RESOURCES.md#lifetime-of-private-alignment-indexes). DNPcall and SNPcall can share an index during that experiment. Adjacent indexes remain optional and unchanged. NewPat uses BAI or CSI for BAM and CRAI for CRAM. [IGV](GUI.md#inspect-alignments-in-igv) builds a separate CRAI for a coordinate-sorted CRAM. |
+| Alignment indexes | By default each experiment builds its own [private indexes](RESOURCES.md#lifetime-of-private-alignment-indexes). DNPcall and SNPcall can share an index during that experiment. Adjacent indexes remain optional and unchanged. NewPat uses BAI or CSI for BAM and CRAI for CRAM. [IGV](GUI.md#inspect-alignments-in-igv) builds a separate CRAI for a coordinate-sorted CRAM. |
+
+For `workflow analyze`, choose at most one option per BAM sample ID. You may repeat the options for different samples. Without either option, NewPat generates a fresh temporary index and ignores existing files next to the BAM.
+
+- `--save-index Mother DIR` saves the generated whole-file index after a successful analysis. Select a writable directory outside the experiment archive. For `Mother.bam` the copy is `Mother.bam.bai` or `Mother.bam.csi` according to the actual format. If the name is taken, choose a different folder. A later write failure is recorded separately from analysis success. Use a copy only with its original, unchanged BAM.
+- `--use-bai Mother FILE.bai --confirm-external-bai` selects an external index for this invocation. Even a readable index may omit reads if built for an older BAM. NewPat checks the entire BAM before admitting the BAI. Verification takes time, cannot establish provenance and can reject other index layouts. A failed check stops the experiment. Reselect the file or omit the option to generate a fresh index.
+
+For the desktop controls, see [Choose how to index each BAM](GUI.md#choose-how-to-index-each-bam).
 
 The reference dictionary is generated once per reference version in an experiment. DNPcall produces one seven-column pileup per sample. It can use the private index to retrieve just the reads overlapping the panel, including in serial mode. If the temporary selection would be too large, NewPat scans the original alignment. With one eligible, coordinate-sorted BAM, chromosome workers read the original file directly using the experiment’s index. They keep the same panel and scientific settings. If the overlap or depth checks require a single scan, NewPat reads the original BAM in order.
 

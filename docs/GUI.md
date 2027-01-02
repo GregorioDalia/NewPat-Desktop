@@ -36,6 +36,16 @@ For **Contamination** from imported counts, select the matching panel and check 
 
 Switching from tables to mixed inputs and back keeps the prenatal CPI panels, their order and the names you chose. It also keeps a postnatal panel selected with **Browse**. In **Review**, check the files listed for each family and marker before starting.
 
+### Choose how to index each BAM
+
+Under **Samples → BAM indexes**, review each sample ID and BAM filename. The reference FAI and the internal pileup lookup serve separate purposes.
+
+- Leave **Create a new index (recommended)** selected to build a temporary full-file index from the current BAM. There is no need to supply a BAI. DNPcall and SNPcall share the index within the experiment. NewPat ignores any existing indexes beside the BAM.
+- To keep that index, check **Save a copy of the generated index** and select an existing writable folder outside the experiment archive. You can use the BAM folder if the name is free. Choose different folders for identically named BAMs. A successful analysis can still have an export error. Check the per-sample outcome and final path in Results. The copy survives cleanup. Request saving again if you repeat the experiment.
+- **Use my .bai (advanced)** requires a specific BAI for the displayed BAM. A readable, outdated index can silently hide reads or make a covered region appear empty. Review the paths and confirm them for each experiment, including repeats. NewPat checks the index against the entire BAM before using it. This takes time and does not establish file provenance. Some valid layouts may be rejected. If verification fails or the selected file changes, choose a different BAI or explicitly return to creating a new index.
+
+See [verification and file lifetime](RESOURCES.md#lifetime-of-private-alignment-indexes) for the checks and limits.
+
 ### Choose bundled panels
 
 In **Input files**, open **Bundled panels**. A named reference fixes the assembly. For a custom FASTA, a pileup or imported tables, select the assembly matching your data. The lists and their population frequencies are available offline for GRCh37 and GRCh38. Choose an **Autosomal cutoff** separately for DNP and SNP. NewPat leaves that choice to you.
@@ -245,10 +255,12 @@ When you open an alignment from a result, NewPat checks the recorded sample and 
 | Input | Matching index |
 | --- | --- |
 | Reference FASTA (`.fa` or `.fasta`) | Its `.fai`. The reference picker verifies or prepares both `.fai` and `.gzi` for BGZF. |
-| Sample BAM | Prepared by NewPat from the current BAM, including regions outside the calling panel. |
+| Sample BAM | Automatic by default. You can explicitly select a BAI for the entire BAM, including regions outside the calling panel. |
 | Sample CRAM | NewPat builds a private full-file CRAI |
 
-For a plain FASTA or indexed annotation, place its matching index alongside the file or select it explicitly. The BGZF reference picker verifies or prepares the required index pair. NewPat reads small BAM tracks in full. For larger BAMs and all CRAMs, the installed runtime scans the coordinate-sorted alignment and builds a private, whole-file CSI or CRAI for this viewer session. Preparation can take time on large files. The same index can be reused for navigation and report figures while its source identity matches. You can open the reference on its own; add an alignment track to view sample reads. A reported contig length mismatch calls for checking which reference assembly was used for alignment.
+For a plain FASTA or indexed annotation, place its matching index alongside the file or select it explicitly. The BGZF reference picker verifies or prepares the required index pair. In automatic mode NewPat reads small BAM tracks in full. For larger BAMs and all CRAMs, the installed runtime scans the coordinate-sorted alignment and builds a private, whole-file CSI or CRAI for this viewer session. Preparation can take time on large files. The same index can be reused for navigation and report figures while its source identity matches. You can open the reference on its own; add an alignment track to view sample reads. A reported contig length mismatch calls for checking which reference assembly was used for alignment.
+
+To supply an index, enable **Use my .bai (advanced)** on the BAM track and choose the file. The viewer checks it against the entire BAM before opening the track. A stale BAI can hide some or all reads in a region. A failed check blocks loading, so correct the selection or turn off the option. Saved sessions with this explicit choice are checked again on load. The viewer never infers consent from the analysis, a nearby file or an older session’s index path alone.
 
 Select a chromosome from the list of names in the loaded reference. If both `1` and `chr1` are present, each opens its own sequence and alignments. Enter a locus in the form `chromosome:start-end`, then choose **Go to region**. For example, `1:100000-101000` describes the interval only if the reference uses `1` as a contig name. Coverage depends on your sample. Select `X` by name when the reference labels it `X`. While a region loads, you can type the next interval. Press Enter to search or Esc to restore the current coordinates.
 

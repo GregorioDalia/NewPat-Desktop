@@ -7,8 +7,8 @@ NewPat can record wall time, CPU, memory, I/O and process activity for a single 
 The scientific image builds [libdeflate](https://github.com/ebiggers/libdeflate) from a pinned
 upstream archive and links it into samtools. HTSlib still reads and checks
 the BGZF blocks and indexes the records. The CPU policy, target selection
-and private index lifetime are unchanged. Each new experiment builds its
-own index when needed.
+and private index lifetime are unchanged. By default each new experiment builds its
+own index when needed. For a [selected BAI](RESOURCES.md#lifetime-of-private-alignment-indexes), include whole-file verification and any separate paired-read checks in the total.
 
 When comparing builds, record the bundled codec from the component inventory
 along with the samtools version. Compare fresh processes with identical BAM
@@ -1061,6 +1061,24 @@ use of the low-level helper.
 The source repository contains the protocol in `scripts/perf26/README.md`
 and all measurements and verification hashes in
 `docs/validation/1.0-perf26-linux.json`.
+
+### CON-18 A — Generating an index and checking a selected BAI
+
+Two Linux x86-64 rounds at `b6f8b43` measured the complete native `execute_plan` call, including verification or generation and R output. Each run used a fresh Python 3.12.16 process, samtools and HTSlib 1.25, R 4.5.0, automatic execution with a three-worker ceiling and a new run directory. The measurements exclude desktop preparation, container startup and optional export. The BAI existed before the measured call. No cache flush was attempted.
+
+The small fixture used `scripts/perf25/fixture.py` with `--small` and a samtools subsample of 0.009 with seed 41. The resulting BAM had 1,159 records and SHA-256 `231634abb2b4f908731c8b0bb94cd0cebef0b15aa97049a00a930b6c56fa82bc`. Each panel retained one site per contig, starting at position 64. Combined plans used two separate files with identical bytes. Each pair reversed its order in round 2.
+
+| Plan | First mode in round 1 | Generated, round 1 | External, round 1 | Generated, round 2 | External, round 2 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| DNP, one BAM | Generated | 9.16 s | 8.61 s | 7.69 s | 9.66 s |
+| SNP, one BAM | External | 10.09 s | 8.21 s | 9.66 s | 9.03 s |
+| DNP and SNP, two BAMs | Generated | 27.56 s | 38.42 s | 28.82 s | 27.35 s |
+
+All 24 individual tables matched their serial controls byte for byte. An independent sequential `samtools view` read of the synthetic alignments reproduced reference, alternate, other and total counts in all 96 rows. The single-caller runs used three chromosome workers and checked pairs before splitting. In the two-sample runs both callers scanned sequentially despite having prepared the indexes. A separate one-BAM combined test confirmed direct access through the same verified BAI in both callers.
+
+A mixed experiment used the complete 128,002-record fixture twice, with a selected BAI for one sample and an export for the other. The four tables matched sequential counts at 128 sites each. After removal of the working files, an explicit query of the exported BAI at `chrTiming01:64-64` returned the same 1,000 records in the same order as the sequential scan.
+
+These are functional checks on synthetic inputs. DNP and combined timings changed direction between rounds. Two SNP pairs on this workload do not establish an advantage on large BAMs or installed systems. Keep fresh generation as the default. Include the whole-BAM check in comparisons because it occurs before caller-level index timers start.
 
 ### Container checks for caller comparisons
 

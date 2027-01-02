@@ -65,7 +65,15 @@ Per tornare a un esperimento che hai già modificato, scegli **Panoramica → Ri
 
 Se cambiando la sorgente in **File di input** rischi di perdere campioni o impostazioni, NewPat chiede conferma. Scegli **Annulla** per conservare la bozza. Per usare insieme allineamenti e tabelle scegli la modalità mista. Se selezioni il tipo di file pileup, il piano cambia solo quando aggiungi effettivamente un nuovo file.
 
-Puoi combinare BAM e CRAM nello stesso esperimento. Per i CRAM scegli il FASTA locale usato per la codifica. NewPat genera gli indici degli allineamenti per il singolo esperimento e lascia intatti quelli già presenti. Quando distribuisce un BAM idoneo su più cromosomi, legge direttamente il file originale con lo stesso indice privato, senza preparare un altro BAM e il relativo indice. Nel desktop puoi scegliere anche un FASTA compresso con gzip o uno ZIP con un solo FASTA. Per i dati della demo usa sempre il riferimento incluso.
+Puoi combinare BAM e CRAM nello stesso esperimento. Per i CRAM scegli il FASTA locale usato per la codifica. Nel desktop puoi scegliere anche un FASTA compresso con gzip o uno ZIP con un solo FASTA. Per i dati della demo usa sempre il riferimento incluso.
+
+Nella candidata 1.0, in **Campioni → Indici dei BAM** scegli come gestire ogni BAM. Il FAI riguarda il FASTA. Anche l’indice interno del pileup è separato.
+
+- **Crea un nuovo indice (consigliato)** è la scelta iniziale. NewPat indicizza il BAM originale per questo esperimento. DNPcall e SNPcall condividono l’indice. Puoi procedere senza BAI e lasciare intatti gli eventuali indici già presenti.
+- **Salva una copia dell’indice generato** è facoltativo. Scegli una cartella scrivibile fuori dall’archivio, anche quella del BAM se il nome è libero. Per esempio, da `campione.bam` otterrai una sola copia `campione.bam.bai` oppure `campione.bam.csi`. Controlla nei risultati il percorso o l’eventuale errore di salvataggio. La copia resta disponibile dopo la pulizia. Ricrea l’indice se il BAM cambia. Negli esperimenti successivi il salvataggio va richiesto di nuovo.
+- **Usa il mio .bai (avanzato)** richiede di selezionare un BAI per quel BAM e confermare l’associazione a ogni avvio, anche se ripeti un esperimento. Un vecchio indice può nascondere parte o tutte le letture di una regione. NewPat controlla l’intero BAM senza ricostruire l’indice. Il controllo richiede tempo, può rifiutare varianti del formato e non certifica la provenienza del file. Se fallisce, scegli un altro BAI o torna alla creazione di un nuovo indice.
+
+In **IGV** la scelta è indipendente. Per usare un BAI attiva l’opzione avanzata sulla traccia BAM e indica il file. NewPat lo verifica prima di mostrare le letture, anche fuori dal pannello di analisi.
 
 Le liste DNP e SNP in GRCh37 (hg19) richiedono un FASTA GRCh37, quelle in GRCh38 (hg38) un FASTA GRCh38. Per entrambi puoi registrare il file locale o scegliere **Scarica da UCSC**. Per BAM o CRAM verifica anche che sia la stessa versione usata per l’allineamento.
 

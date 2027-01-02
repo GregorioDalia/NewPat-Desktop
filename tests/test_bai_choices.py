@@ -1,5 +1,6 @@
 """Whole-file, independent checks for opt-in BAI use and experiment isolation."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -82,7 +83,12 @@ def test_no_generation_or_integrated_pair_screen_for_external_index(pair, tmp_pa
     with shared_input_indexes(tmp_path):
         samples = {"A": {"path": str(bam), "index": _external(good)}}
         state, stop = {}, Cancellation()
-        identities = _prepare_indexes(samples, state, stop)
+        events = tmp_path / "progress"
+        with patch.dict(os.environ, {"NEWPAT_PROGRESS_DIR": str(events)}):
+            identities = _prepare_indexes(samples, state, stop)
+        checks = [json.loads(line) for log in events.glob("*.jsonl") for line in log.read_text().splitlines()]
+        assert [e["event"] for e in checks] == ["start", "end"]
+        assert all(e["phase"] == "verify-bai" and e["sample_ids"] == ["A"] and e["step_id"] is None for e in checks)
         for _ in range(2):
             entry = prepare_alignment_index(bam, {"1": 1000000}, run, screen_pairs=True, extra_threads=3)
             assert entry["action"] == "external" and "pair_screen" not in entry

@@ -67,7 +67,7 @@ SNP processing from BAM or CRAM keeps `work/snp_regions.bed`, `work/pileup.txt` 
 | `private-alignment-index` | Chromosome workers read the original BAM with the experiment’s private BAI or CSI. No panel BAM or second index is written. |
 | `sequential-scan` | One scan of the original alignment, including when overlap checks rule out direct chromosome access. |
 | `private-target-scan` | One scan of a temporary selection of reads overlapping the panel. |
-| `private-target-index` | Chromosome workers read an indexed copy of the selected reads. This can occur with CRAM, low-level calls without an experiment index and older BAM runs. |
+| `private-target-index` | Chromosome workers read an indexed copy of the selected reads. This can occur in standalone calls without an experiment index and in older runs. Managed experiments avoid indexing intermediate BAMs. |
 
 For a run with `strategy: indexed-chromosomes`, check `index_access` to distinguish the two indexed methods. On the direct path, `staged_bytes` is zero. This field measures temporary alignment selections and their indexes. It excludes the private index of the original file and the pileup itself.
 
@@ -80,6 +80,10 @@ In DNPcall, `parallel.budget.index_thread_limit` gives the allocation for privat
 When SNPcall builds a BAI during acquisition, `work/snp-acquisition.json` reports `alignment_index.extra_threads`. For an early R allocation, `parallel.budget.index_thread_limit` gives the total allowance. When the index is built during a coverage check, look for `index_extra_threads` in `parallel/snp/sample-estimates.json` or in `snp_probes` in `parallel/caller-admission/decision.json`. These counts describe the requested decoders. Reused indexes have no new decoder request.
 
 ### Private index records
+
+The desktop records per-sample requests and outcomes under `parameters.alignment_indexes` in `run.json` and in `execution.log`. Each entry identifies the original BAM, the requested mode and, when confirmed, the effective index source. For a selected BAI, check the path, SHA-256 and verification result. A successful export records `saved_path`, size and digest. A failed export is separate from the analysis outcome. An exported index is outside the experiment archive and can contain coverage information.
+
+The `alignment_index` action `external` identifies an explicitly selected BAI that passed the whole-file check. `external_indexes_selected` records availability and `external_indexes_used` records access during acquisition. Inspect `index_access` for the final method, including a sequential retry. A separate SNP coverage estimate can record `index_action` as `external` even if the caller later reads the BAM in order.
 
 The `alignment_index` action `generated` records a fresh build. The action `reused` means an earlier step in **this experiment** already prepared the index. For an index built during an SNP coverage check, look for `index_action` in the estimate. A failed build stops the analysis.
 

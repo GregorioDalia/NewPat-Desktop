@@ -481,7 +481,7 @@ def _prepare_indexes(samples, state, cancellation):
         if choice["mode"] == "external":
             index = Path(choice["path"])
             try:
-                with phase("verify-bai", step=sid):
+                with progress.context("analysis", sample_ids=[sid]), phase("verify-bai"):
                     identities[index] = import_bai(bam, index, choice["sha256"], sid, cancellation.requested)
             except (OSError, ValidationError) as exc:
                 result["verification"] = "failed"

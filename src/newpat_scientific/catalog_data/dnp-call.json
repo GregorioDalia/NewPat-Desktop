@@ -2165,7 +2165,7 @@
               528,
               680
             ],
-            "sha256": "7e507ed827985d6c81ff64622ac80c3adebdf5be4acda2b98462e92bba8f94cd"
+            "sha256": "04a113e829e94e7354b209a8eef4dabf59a2483e7cac274594607acc8c3dec68"
           },
           {
             "path": "src/newpat/experiments/runner.py",
@@ -2320,7 +2320,7 @@
           },
           {
             "path": "src/newpat_scientific/executor.py",
-            "sha256": "7e507ed827985d6c81ff64622ac80c3adebdf5be4acda2b98462e92bba8f94cd",
+            "sha256": "04a113e829e94e7354b209a8eef4dabf59a2483e7cac274594607acc8c3dec68",
             "source_lines": [
               1,
               680

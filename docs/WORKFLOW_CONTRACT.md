@@ -14,13 +14,21 @@ Before each R invocation, the engine performs the [input content checks](INPUT_V
 
 A request contains `schema_version`, `samples` and `steps`. It may also include `presentation`. Unknown fields and missing required fields cause validation errors. The caller must supply required orchestration options. Omitted scientific options take their defaults from the engine registry. The engine records the effective settings for each step.
 
-Each entry in `samples` has three fields.
+Each entry in `samples` has three required fields and one optional field for BAM files.
 
 | Field | Meaning |
 | --- | --- |
 | `id` | Sample identity within the plan, independent of the filename. |
 | `kind` | `bam` for BAM and CRAM alignments, `dnp-table`, `snp-table` or `snp-pileup`. The alignment mode for SNPcall is also named `bam` for both formats. |
 | `path` | Absolute POSIX path inside the container. |
+| `index` | Optional for a `.bam` file only. Omit for a fresh temporary index. |
+
+Explicit choices require the engine capability `alignment_indexes` with value `verified-bai-v1`. For each BAM, the client can send one of the following objects.
+
+- `{"mode":"export"}` stages one copy of the generated index in `index-exports/` under the workflow root. The basename is the zero-based sample position in the normalized plan. The extension is `.bai` or `.csi`. The host verifies the input and staged digest, publishes without replacement to the requested folder and removes the staging copy. Host destinations never enter the plan.
+- `{"mode":"external","path":"/workspace/inputs/selected/0.bai","sha256":"…"}` requires a read-only BAI path and the full 64-character lowercase hex digest of the selected bytes. The client must confirm the association for the current experiment. The engine verifies the snapshot against the entire original BAM before admission. A mismatch stops the plan. There is no implicit switch to a generated index.
+
+For explicit requests, `workflow-state.json` records `alignment_indexes` by sample ID. The engine reports verification or staging, while the host records [final export outcomes](RUNS.md#private-index-records).
 
 Sample, step, pair and trio identifiers contain 1–64 ASCII characters. The first character must be a letter. Subsequent characters may be letters, digits, `_` or `-`. Identifiers must be unique even when compared without regard to case. Each reference must match the declared spelling exactly. Two samples cannot register the same path string. The validator compares path strings without resolving symlinks, hard links or other names for the same physical file.
 
