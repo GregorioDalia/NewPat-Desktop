@@ -78,7 +78,8 @@ def single(field, monkeypatch):
             if dnp and opts.suite == suite.PERF22:
                 blocks = work / "dnp-blocks.json"
                 write(blocks, {**bench.read(blocks), "index_seconds": .1,
-                               "index_block_scans": int(not name.startswith("paired-4"))})
+                               "index_block_scans": int(not name.startswith("paired-4")),
+                               "index_stream_scans": int(name.startswith("paired-4"))})
             write(work / "input-validation.json", dict(reference_check=dict(
                 reused=False, elapsed_seconds=4.5, cpu_seconds=1.2, readers=2, read_seconds=3.1,
                 bytes_read=12345678, reader_cpu_seconds=.2, secret="fixture")))
@@ -312,6 +313,7 @@ def test_perf22_spends_more_pairs_on_dnp_then_probes_only_remaining_time(single,
         assert summary["preparation_probe"]["status"] == status
     assert summary["completed_scenarios"] == (0 if failed else 2)
     assert summary["scenarios"]["primary-dnp"]["screen_evidence"]["block_index_runs"] == 3
+    assert summary["scenarios"]["primary-dnp"]["screen_evidence"]["stream_index_runs"] == 1
     for name, rounds in (("primary-dnp", 4), ("primary-snp", 2)):
         report = reports[name]
         assert len(report["trials"]) == 2 + 2 * rounds
@@ -323,16 +325,22 @@ def test_perf22_spends_more_pairs_on_dnp_then_probes_only_remaining_time(single,
             assert len(report["comparison"]["pairs"]) == rounds
     assert reports["primary-dnp"]["trials"][3]["steps"][0]["index_block_scans"] == 1
     with ZipFile(next(output.glob("*/NewPat-Benchmark.zip"))) as z:
-        assert "Lettore a blocchi in 3/4" in z.read("LEGGIMI.txt").decode()
+        text = z.read("LEGGIMI.txt").decode()
+        assert "Lettore a blocchi in 3/4" in text
+        assert "Mappa durante la scrittura in 1/4" in text
 
 
-def test_perf22_requires_the_actual_reader_metric_and_complete_pairs(single, monkeypatch):
+@pytest.mark.parametrize("both", [False, True])
+def test_perf22_requires_the_actual_reader_metric_and_complete_pairs(single, monkeypatch, both):
     args, events, _ = single
     args[0].suite = suite.PERF22
     original = suite._single_evidence
 
     def incomplete(name, trials, **kw):
-        del trials[3]["steps"][0]["index_block_scans"]
+        if both:
+            trials[3]["steps"][0]["index_stream_scans"] = 1
+        else:
+            del trials[3]["steps"][0]["index_block_scans"]
         return original(name, trials, **kw)
 
     monkeypatch.setattr(suite, "_single_evidence", incomplete)

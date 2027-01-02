@@ -30,7 +30,7 @@ _STEP = {
     **_numbers("assembly_seconds assembly_bytes"),
     "compatibility_reasons": [{"legacy-unmatched-coordinate-groups", "legacy-repeated-qname-within-position"}],
     "snp_profile": {phase: _numbers("seconds calls rss_mib") for phase in SNP_PHASES},
-    **_numbers("ordinal wall_seconds index_seconds index_block_scans alignment_index_seconds pileup_seconds r_seconds "
+    **_numbers("ordinal wall_seconds index_seconds index_block_scans index_stream_scans alignment_index_seconds pileup_seconds r_seconds "
                "planned_samtools assigned_samtools observed_samtools budget_workers "
                "worker_address_limit_bytes planned_r observed_r staged_bytes "
                "selection_failures selection_sigxfsz selection_min_limit_bytes selection_max_limit_bytes "
@@ -187,6 +187,9 @@ def _readme(summary, reports):
             scans = evidence.get("block_index_runs")
             if perf22 and type(scans) is int and 0 <= scans <= rounds:
                 lines.append(f"{name}    Lettore a blocchi in {scans}/{rounds} prove cronometrate della 1.0.")
+            streamed = evidence.get("stream_index_runs")
+            if perf22 and type(streamed) is int and 0 <= streamed <= rounds:
+                lines.append(f"{name}    Mappa durante la scrittura in {streamed}/{rounds} prove cronometrate della 1.0.")
             if type(count) is int and 0 <= count <= rounds:
                 lines.append(f"{name}    Verifica integrata in {count}/{rounds} prove cronometrate della 1.0.")
                 if count < rounds:

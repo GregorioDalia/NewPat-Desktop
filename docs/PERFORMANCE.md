@@ -41,7 +41,7 @@ The same global option works for a workflow. `newpat --performance-diagnostics w
 | Automatic | `--execution-mode auto` |
 | Automatic with up to two workers | `--execution-mode auto --max-workers 2` |
 
-Each run records its fixed allocation at admission. Each phase selects its pool when its inputs are available, within the run's CPU, memory and worker ceilings. A coordinator is accounted for separately. Nested work cannot multiply the worker limit. DNP first acquires a pileup, possibly processing independent target chromosomes concurrently, then builds a global index and computes blocks in R. Start with the same requested limits, normally **32 MiB of raw input** and **64 loci** per block. Record both requested and effective targets. Indivisible groups can exceed them. Raw pileup bytes and resident R memory measure different things. [Resource policy](RESOURCES.md)
+Each run records its fixed allocation at admission. Each phase selects its pool when its inputs are available, within the run's CPU, memory and worker ceilings. A coordinator is accounted for separately. Nested work cannot multiply the worker limit. DNP can acquire different chromosomes concurrently. It builds a row map for each sample during assembly or in a separate pass, then computes blocks in R. Start with the same requested limits, normally **32 MiB of raw input** and **64 loci** per block. Record both requested and effective targets. Indivisible groups can exceed them. Raw pileup bytes and resident R memory measure different things. [Resource policy](RESOURCES.md)
 
 In the terminal menu, change parallelism and block size in the run summary. Save reusable defaults in the resources, performance and provenance preferences. On Windows, set `$newpat` to the installed CLI launcher as shown in the [user guide](USER_GUIDE.md), then run the two commands from the folder containing the inputs.
 
@@ -369,7 +369,7 @@ A Linux acquisition test compared `df6dce7` with this change on the same two syn
 
 In the dense case, both previous selections hit the size guard in every pair. A separate regression with two 563,574,335-byte BAMs exercised the 64 MiB limit. Both previous selections exited with −25. The regional run recorded zero selection processes and returned identical pileups. In the dispersed case, small selections succeeded and the new workers traversed more off-panel data. The median delta uses individual pair differences. The measurements cover one acquisition stage on a shared Linux host. The full Windows comparison with 0.9.100 remains a separate experiment.
 
-The Windows archive reports `selection_failures`, `selection_sigxfsz` (Linux return code −25), and the smallest and largest file limits in bytes when observed. It excludes free-text error details. `index_build_seconds` is the union of recorded private index process intervals. `alignment_index_seconds` also covers coordination and lookup. `index_seconds` for DNP refers to indexing the text pileup in R. These durations can overlap.
+The Windows archive reports `selection_failures`, `selection_sigxfsz` (Linux return code −25), and the smallest and largest file limits in bytes when observed. It excludes free-text error details. `index_build_seconds` is the union of recorded private index process intervals. `alignment_index_seconds` also covers coordination and lookup. `index_seconds` for DNP covers R indexing or decoding the row map after acquisition. These durations can overlap.
 
 For each trial, `caller_active_seconds` is the union of DNP and SNP step intervals. `outside_callers_seconds` measures the remainder of CLI wall time. Within a DNP step, `outside_dnp_acquisition_seconds` includes R processing and all other work outside acquisition. The extended diagnostic runs can also expose preparation and output validation times. SNP preparation includes its pileup. Missing or inconsistent bounds leave derived intervals unknown. `analysis.diagnostics` summarizes resources separately by version. First access and warmup occur in a fixed order and cannot establish a speed comparison.
 
@@ -519,10 +519,10 @@ on these paths, without extrapolating prefix throughput to a complete run.
 
 ### PERF-22 — DNP row indexing and a separate preparation experiment
 
-For single-sample DNP pileups of at least 1 MiB, the scientific image
-scans canonical seven-column text in 4 MiB windows. The R extension
-records byte lengths, coordinates, reference bases and repeated read
-names within each row. Comparisons use the entire name. The extension
+When a separate scan is needed for a single-sample DNP pileup of at least
+1 MiB, the scientific image scans canonical seven-column text in 4 MiB
+windows. The R extension records byte lengths, coordinates, reference
+bases and the presence of repeated names within each row. Comparisons use the entire name. The extension
 keeps no file handles or data between calls. R still validates positions
 and panel bases, plans intact windows and reads the selected rows for
 the original scientific calculations. This in-memory row map is distinct
@@ -723,7 +723,7 @@ validation, private scratch space and scoped cancellation. It records
 successful fragment assembly in acquisition metadata. Only fully assembled
 fragments contribute to `assembly_bytes` and `assembly_seconds`, which
 are part of acquisition. A serial path may never assemble fragments.
-DNP records row scan bytes and time, block count, logical reread bytes,
+DNP records indexed bytes and time, block count, logical reread bytes,
 block read and compute time, and compatibility reasons. Worker times can
 overlap. Do not sum them to estimate application wall time. Process read
 counters, logical pileup bytes and sampled block-device I/O are separate
@@ -736,6 +736,98 @@ seconds including worker waits, number of intervals and largest sampled
 parent RSS at phase boundaries in MiB when available. This is separate
 from the engine cgroup peak. A missing phase stays unknown. The diagnostic
 file is outside scientific outputs and never becomes input to another run.
+
+### PERF-24 — DNP row maps during fragment assembly
+
+For each sample, the engine knows the total length of its completed
+chromosome fragments before concatenation. From 32 MiB (one default raw
+block) it also parses the bytes as it writes them. The 4 MiB parser is
+shared with PERF-22. It keeps an incomplete line across input chunks.
+Each nonempty fragment must end in LF. The output must match the expected
+size. A short write, an incomplete transfer or a changed file stops the run.
+
+R receives only the chromosome, position, reference base, byte length and
+a flag for repeated read names at that position. The sum of preceding
+lengths gives each starting byte offset. The row IDs of flagged positions
+are kept separately for each sample. Existing block reads and per-window
+identity decisions still use the original pileup. The writer transfers
+the map through a pipe after publishing the complete pileup. R verifies
+the file identity, size and timestamps before using the map and around
+each block read. No map file or cross-run cache is created.
+
+The combined payload of encoded rows stays below 8 MiB per invocation.
+This limit excludes R objects, raw buffers and parser workspace. If a
+sample would exhaust that budget, has a row exceeding 4 MiB or uses an
+unsupported format such as CRLF, discard its whole map and restart its
+ordinary reader at byte zero. A direct scan, an empty file or a smaller
+assembly also retains the ordinary reader. An optional standalone test
+can set `NEWPAT_DNP_STREAM_INDEX=0` for PERF-22 or `1` to remove the
+assembly size threshold. Neither mode changes samtools options or the
+worker budget.
+
+Use `index_stream_scans` and `index_block_scans` in `work/dnp-blocks.json`
+to distinguish an accepted map from an independent native scan. With
+one sample, two zeros indicate the R line reader. For an accepted map,
+`index_bytes` is the covered pileup size. Construction is part of
+`assembly_seconds` and acquisition. Only decoding and verification
+contribute to `index_seconds`. Compare acquisition plus indexing and
+the elapsed engine command. Counting assembly again would double-count
+work.
+
+#### Native Linux comparison
+
+The first comparison timed the Python helper launch, ordered assembly
+of four completed fragments, transfer and creation of a usable R map.
+Each pair used the same bytes. Four timed pairs alternated order after
+a warm-up pair. The larger fixture repeated each fragment eight times
+to exercise the reader only. All corresponding maps agreed, including
+offsets and ambiguous row IDs.
+
+| Pileup bytes | PERF-22 median | During assembly median | Faster during assembly |
+| ---: | ---: | ---: | ---: |
+| 12,157,168 | 0.326 s | 0.340 s | 2/4 |
+| 97,257,344 | 1.441 s | 0.903 s | 4/4 |
+
+The 32 MiB cutoff is a conservative engineering choice between the two
+sizes tested. The comparison does not locate an exact crossover. An
+exploratory serial prototype also routed samtools output through Python.
+In three complete pairs on the smaller input, median acquisition plus
+indexing went from 1.077 s to 1.205 s. Serial acquisition keeps the
+direct file write.
+
+A separate end-to-end check used Python 3.12.16, R 4.5.0 and samtools
+1.25 on Linux. Prefixing every name in the distributed timing BAM with
+168 copies of `x` left all 128,000 alignment identities distinct and
+produced a 98,173,168-byte pileup with 512 rows. The panel and reference
+were unchanged. Both arms used the same scientific code, BAQ enabled,
+two acquisition workers, one R worker and a 4,096 MiB planning limit.
+Only the assembly-time map was toggled. An earlier validation pair retained
+identical pileups. Timed runs omitted that diagnostic copy. The individual
+table, summary and settings were byte-identical across all measured runs.
+Each of 128 sites had 600 reference, 400 alternative and zero other observations,
+with genotype `0/1`.
+
+The table includes all three complete pairs from the fixed source copy.
+Earlier development trials are excluded. Each numeric cell lists the PERF-22
+value first, then the assembly-time map value. Engine time includes
+startup, acquisition, indexing, computation, output and validation.
+Peak memory is the maximum sampled sum of proportional set sizes (PSS)
+for the engine and its live descendants, using Linux `smaps_rollup` and
+a 20 ms wait between polls. Sampling can miss transient peaks.
+
+| First arm | Acquisition + indexing (s) | Engine (s) | Peak PSS (MiB) |
+| --- | ---: | ---: | ---: |
+| Assembly | 4.69 / 6.73 | 48.10 / 50.77 | 353.63 / 314.13 |
+| PERF-22 | 4.70 / 4.74 | 59.78 / 40.94 | 355.75 / 318.03 |
+| Assembly | 5.03 / 4.91 | 36.86 / 33.39 | 358.45 / 318.97 |
+
+The observed memory peak fell by 37.7–39.5 MiB in all three pairs.
+The median paired change was +0.041 s for acquisition and indexing
+together, and −3.474 s for the engine command. Individual engine changes
+ranged from −18.846 s to +2.671 s. The host was shared and other test
+workloads varied. The timings do not establish a consistent
+end-to-end speedup or predict performance on the installed Windows and
+Apple Silicon builds.
 
 ### Container checks for caller comparisons
 

@@ -203,7 +203,8 @@ def _single_evidence(name, trials, *, rounds=2, compare_screen=False, check_read
                                                           "alignment_index_seconds")),
                 "Indice privato o verifica completa del riferimento assenti.")
         if check_reader and kind == "dnp-call":
-            require(step.get("index_block_scans") in (0, 1) and step.get("index_seconds") is not None,
+            readers = step.get("index_block_scans"), step.get("index_stream_scans", 0)
+            require(readers in ((0, 0), (1, 0), (0, 1)) and step.get("index_seconds") is not None,
                     "Lettore o tempo di indicizzazione del pileup non documentati.")
         if step.get("index_screen") is not None:
             require(step.get("index_scan_seconds") is not None and step.get("index_cpu_seconds") is not None,
@@ -221,6 +222,7 @@ def _single_evidence(name, trials, *, rounds=2, compare_screen=False, check_read
     reader = {}
     if check_reader and kind == "dnp-call":
         reader["block_index_runs"] = sum(step["index_block_scans"] for step in measured)
+        reader["stream_index_runs"] = sum(step.get("index_stream_scans", 0) for step in measured)
     return {**reader, "timed_candidate_runs": len(measured),
             "screened_runs": sum(s.get("index_screen") in ("clear", "review") for s in measured),
             "integrated_runs": sum(s.get("overlap_checked_at_index") is True for s in measured),
@@ -354,7 +356,8 @@ def run(options, app, output):
                     evidence = _single_evidence(name, report["trials"], rounds=request.rounds,
                                                 compare_screen=compare_screen, check_reader=perf22)
                     if "block_index_runs" in evidence:
-                        print(f"Lettore DNP a blocchi in {evidence['block_index_runs']}/{request.rounds} prove.",
+                        print(f"Lettore DNP a blocchi in {evidence['block_index_runs']}/{request.rounds} prove. "
+                              f"Mappa durante la scrittura in {evidence['stream_index_runs']}/{request.rounds} prove.",
                               flush=True)
                     if compare_screen:
                         current["panel_comparison"] = _panel_comparison(report["trials"])

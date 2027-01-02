@@ -295,4 +295,8 @@ Reimporting the intact distinct-name SNP rows without a final newline and
 with a higher acquisition threshold reproduced the full table. The
 DNP reader checks in `tests/test_native_r_dnp_reader.py` verify that a last
 row with repeated names survives the block reader fallback, and reject a
-missing final field. These checks do not validate arbitrary pileup grammars.
+missing final field. A newly generated chromosome fragment must end on a
+complete line before the engine can append another fragment. A changed
+file, a missing sample or an incomplete map transfer stops processing.
+An unsupported but complete row restarts the independent reader for that
+sample. These checks do not validate arbitrary pileup grammars.
