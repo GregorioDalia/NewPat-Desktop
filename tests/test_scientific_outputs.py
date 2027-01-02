@@ -307,6 +307,7 @@ class ScientificOutputTests(unittest.TestCase):
                         "sample_0002\t01\t20\t21\t22\trepeated_qname\texclude_group\n"
                         "sample_0002\t01\t20\t21\t21\trepeated_qname\texclude_group\n")
         artifacts, alerts, excluded = _read_identity(self.output, self.root, "DNP", names, loci)
+        self.assertEqual(artifacts["read-identity-check"], {"schema_version": 1, "events": 5})
         self.assertEqual(artifacts["read-identity"]["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
         self.assertEqual(excluded, {("sample_0002", ("01", 10, 11))})
         self.assertEqual([(a["sample"], a["excluded_markers"], a["missing_names"], a["partial_markers"])
@@ -315,6 +316,8 @@ class ScientificOutputTests(unittest.TestCase):
     def test_snp_identity_rejects_malformed_decisions_and_retained_evidence(self):
         path = self.output / "read_identity.tsv"
         self.snp("NA", 0)
+        self.assertEqual(validate_standalone_outputs(self.request)["read-identity-check"],
+                         {"schema_version": 1, "events": 0})
         header = "sample\tchr\tpos1\tpos2\tposition\treason\taction\n"
         row = "sample_0001\tchr1\t10\t10\t11\tmissing_qname\texclude_marker\n"
         for invalid in ("", row * 2, row.replace("0001", "0002"), row.replace("chr1", "1"),
@@ -337,7 +340,9 @@ class ScientificOutputTests(unittest.TestCase):
         with self.assertRaisesRegex(PlanExecutionError, "identity report"):
             validate_standalone_outputs(self.request)
         path.write_text(header + row)
-        alert, = validate_standalone_outputs(self.request)["quality_warnings"]
+        artifacts = validate_standalone_outputs(self.request)
+        self.assertEqual(artifacts["read-identity-check"], {"schema_version": 1, "events": 1})
+        alert, = artifacts["quality_warnings"]
         self.assertEqual((alert["code"], alert["excluded_markers"]), ("output.read_identity", 1))
         table = self.snp("1")
         for genotype in ("0/0", "NA"):

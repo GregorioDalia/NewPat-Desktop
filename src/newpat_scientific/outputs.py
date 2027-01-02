@@ -700,8 +700,11 @@ def _read_identity(output: Path, root: Path, marker: str, samples: dict, loci: d
                    decisions: dict | None = None) -> tuple[dict, list, set]:
     """Bind the caller's decisions to native samples and exact panel windows."""
     path = output / "read_identity.tsv"
+    # A missing optional TSV alone cannot distinguish a clean result from a
+    # caller predating the check. Publish the validated event count in both cases.
+    checked = {"read-identity-check": {"schema_version": 1, "events": 0}}
     if not path.exists() and not path.is_symlink():
-        return {}, [], set()
+        return checked, [], set()
     artifact = _artifact(path, root, output)
     columns = {"sample", "chr", "pos1", "pos2", "position", "reason", "action"}
     seen, unavailable, partial, missing = set(), set(), set(), set()
@@ -729,7 +732,8 @@ def _read_identity(output: Path, root: Path, marker: str, samples: dict, loci: d
     if not seen:
         raise PlanExecutionError("execution.output", "Empty read identity report.")
     warnings = _identity_warnings(marker, samples, unavailable, partial, missing)
-    return {"read-identity": artifact}, warnings, unavailable
+    checked["read-identity-check"]["events"] = len(seen)
+    return {**checked, "read-identity": artifact}, warnings, unavailable
 
 
 def _identity_warnings(marker, samples, unavailable, partial, missing):
