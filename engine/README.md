@@ -48,7 +48,7 @@ Before running any workflow, the engine checks all six R sources against the bun
 
 Verification rejects missing modules and paths outside the bundle. The preparation hashes identify bytes installed in the image. The engine also checks each R hash against the manifest. Build evidence and run metadata supply the release commit, distributed archive and image ID.
 
-`execute` validates the inputs and results and handles signals during scientific execution. Verification and startup errors return exit code 2. For SNPcall from BAM, the engine also forwards signals to samtools and only starts R after successful preparation. The image supplies the dependencies before the engine runs.
+`execute` validates the inputs and results. Verification and startup errors return exit code 2. Single requests and plans use the same [caller coordination](../docs/WORKFLOW_CONTRACT.md#caller-coordination) from preparation through output validation. The supervisor stops the scientific process group on cancellation and keeps the first signal's exit code. For SNPcall from BAM, the scientific script starts after successful acquisition. The image supplies the dependencies before the engine runs.
 
 `catalog` exposes the bilingual scientific catalog and checks its correspondence with the R sources in the image. `validate-plan` reads JSON and returns the canonical plan and dependency order without reading sample files, creating outputs or invoking R or samtools. See the [workflow plan contract](../docs/WORKFLOW_CONTRACT.md) and [scientific catalog](../docs/SCIENTIFIC_CATALOG.md).
 

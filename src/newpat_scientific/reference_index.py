@@ -91,7 +91,8 @@ def _input_stream(source, prefetch):
 
 class _HashedReader(io.RawIOBase):
     """Hash the on-disk representation while validating the FASTA sequence."""
-    def __init__(self, source, digest):
+    def __init__(self, source, digest, cancelled):
+        self.cancelled = cancelled
         self.source = source
         self.digest = digest
         self.read_seconds = 0.0
@@ -101,6 +102,8 @@ class _HashedReader(io.RawIOBase):
         return True
 
     def readinto(self, buffer):
+        if self.cancelled and self.cancelled():
+            raise KeyboardInterrupt
         start = time.monotonic()
         count = self.source.readinto(buffer)
         self.read_seconds += time.monotonic() - start
@@ -146,13 +149,15 @@ def gzi_blocks(source, error):
     source.seek(0)
 
 
-def _verify_gzi(source, gzi, error):
+def _verify_gzi(source, gzi, error, cancelled):
     with gzi.open("rb") as index:
         count = index.read(8)
         if (len(count) != 8 or gzi.stat().st_size > 32 * 1024 * 1024
                 or gzi.stat().st_size != 8 + 16 * int.from_bytes(count, "little")):
             raise ValidationError(error)
         for compressed, uncompressed, terminal in gzi_blocks(source, error):
+            if cancelled and cancelled():
+                raise KeyboardInterrupt
             entry = index.read(16)
             if (entry or not terminal) and entry != struct.pack("<QQ", compressed, uncompressed):
                 raise ValidationError(error)
@@ -241,18 +246,20 @@ def _verify_indexed_rows(sequences, index, error):
             raise ValidationError(error)
 
 
-def verify_layout(fasta, fai, compressed, language, gzi=None, *, prefetch=False, metrics=None):
+def verify_layout(fasta, fai, compressed, language, gzi=None, *, prefetch=False, metrics=None, cancelled=None):
     """Check every FASTA line and return the digest of the validated file."""
     error = ("The reference indexes do not match the FASTA. Select the matching indexes or regenerate them."
              if language == "en" else
              "Gli indici del riferimento non corrispondono al FASTA. Seleziona gli indici corretti o rigenerali.")
+    if cancelled and cancelled():
+        raise KeyboardInterrupt
     digest = hashlib.sha256()
     try:
         with fasta.open("rb") as source, fai.open("rb") as index:
             if compressed:
-                _verify_gzi(source, gzi or Path(str(fasta) + ".gzi"), error)
+                _verify_gzi(source, gzi or Path(str(fasta) + ".gzi"), error, cancelled)
             with _input_stream(source, prefetch and not compressed) as stream:
-                reader = _HashedReader(stream, digest)
+                reader = _HashedReader(stream, digest, cancelled)
                 with io.BufferedReader(reader, buffer_size=_BLOCK) as raw:
                     decoder = gzip.GzipFile(fileobj=raw) if compressed else nullcontext(raw)
                     with decoder as sequences:
@@ -264,7 +271,9 @@ def verify_layout(fasta, fai, compressed, language, gzi=None, *, prefetch=False,
     except _ReaderUnavailable:
         # Only thread creation can take this path. Join and close the original
         # handles before restarting from byte zero. Never retry bad input.
-        return verify_layout(fasta, fai, compressed, language, gzi, metrics=metrics)
+        return verify_layout(fasta, fai, compressed, language, gzi, metrics=metrics, cancelled=cancelled)
     except (ValidationError, ValueError, OSError, EOFError, zlib.error) as exc:
         raise ValidationError(error) from exc
+    if cancelled and cancelled():
+        raise KeyboardInterrupt
     return digest.hexdigest()

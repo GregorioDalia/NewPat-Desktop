@@ -144,3 +144,43 @@ def test_compressed_references_keep_gzi_and_serial_validation(managed, tmp_path)
             patch.object(ref, "_OrderedInput", side_effect=AssertionError), pytest.raises(ValidationError):
         ref.verify_layout(path, index, True, "en", gzi, prefetch=True)
     verify.assert_called_once()
+
+
+@pytest.mark.parametrize("prefetch", [False, True])
+def test_stop_during_fasta_scan_discards_verification_and_joins_readers(managed, tmp_path, prefetch):
+    path, index = _write(tmp_path)
+    stopped = Event()
+    readinto = ref._HashedReader.readinto
+    bytes_seen = []
+
+    def cancel_after_first_block(reader, buffer):
+        count = readinto(reader, buffer)
+        bytes_seen.append(count)
+        stopped.set()
+        return count
+
+    with scratch.shared_input_indexes(tmp_path), patch.object(scratch, "_prefetch_reference", return_value=prefetch):
+        directory = Path(os.environ["NEWPAT_INPUT_INDEX_DIR"])
+        with patch.object(ref._HashedReader, "readinto", cancel_after_first_block), pytest.raises(KeyboardInterrupt):
+            scratch.verify_reference_indexes(path, index, cancelled=stopped.is_set)
+        assert 0 < sum(bytes_seen) < path.stat().st_size
+        assert not list(directory.glob("*.verified-fasta"))
+        assert not any(item.is_dir() for item in directory.iterdir())
+        fresh = scratch.verify_reference_indexes(path, index)
+        assert not fresh["reused"] and fresh["bytes_read"] == path.stat().st_size
+        assert fresh["readers"] == (2 if prefetch else 1)
+    assert not directory.exists()
+
+
+def test_cancelled_prefetch_fallback_never_restarts_validation(managed, tmp_path):
+    path, index = _write(tmp_path)
+    stopped = Event()
+
+    def cannot_start(*args):
+        stopped.set()
+        raise RuntimeError("thread unavailable")
+
+    with patch.object(ref.ThreadPoolExecutor, "submit", side_effect=cannot_start), \
+            patch.object(ref, "_verify_indexed_rows") as scan, pytest.raises(KeyboardInterrupt):
+        ref.verify_layout(path, index, False, "en", prefetch=True, cancelled=stopped.is_set)
+    scan.assert_not_called()

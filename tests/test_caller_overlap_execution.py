@@ -212,6 +212,26 @@ def test_fallback_keeps_the_ordinary_plan(experiment, cpus, overrides):
     assert datetime.fromisoformat(dnp["finished_utc"]) <= datetime.fromisoformat(snp["started_utc"])
 
 
+def test_default_mixed_plan_uses_one_grant_and_records_both_callers(experiment, monkeypatch):
+    plan, run, _, start = experiment
+    del plan["steps"][2:]
+    monkeypatch.delenv("NEWPAT_EXPERIMENTAL_CALLER_OVERLAP")
+    state = result(start(), run)
+    assert state["status"] == "succeeded", state
+    assert "caller_overlap" not in state
+    dnp, snp = state["steps"]
+    assert datetime.fromisoformat(dnp["finished_utc"]) <= datetime.fromisoformat(snp["started_utc"])
+    grant = fixed_execution_budget({"runtime": {"effective": {"cpus": 4, "memory_mib": 8192}}})
+    for step in (dnp, snp):
+        report = json.loads((run / step["work_dir"] / "caller-coordination.json").read_bytes())
+        assert report["interface"] == "caller-coordination-v1"
+        assert report["workflow"] == step["workflow"] and report["step_id"] == step["id"]
+        assert report["status"] == "succeeded" and report["exit_code"] == 0
+        assert report["threads"] == THREAD_LIMITS
+        assert json.loads(report["resources"]["NEWPAT_FIXED_RESOURCE_BUDGET"]) == grant
+        assert report["commands"][-1] == {"stage": "r-execution", "exit_code": 0}
+
+
 def test_extended_diagnostics_preserve_dnp_and_snp_phase_timings(experiment):
     plan, run, _, start = experiment
     del plan["steps"][2:]

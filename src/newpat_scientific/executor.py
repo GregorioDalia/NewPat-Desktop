@@ -40,6 +40,7 @@ from newpat_scientific.snp import observe_direct_scan
 from newpat_scientific import progress
 from newpat_scientific.progress import observed_phase as phase
 from newpat_scientific.scratch import shared_input_indexes
+from newpat_scientific.parallel import Cancellation as _Cancellation, cancellation_handlers
 from newpat_scientific.coordination import CALLERS, ScientificStep
 from newpat_scientific.presentation import step_presentation, finish_plan_presentation
 
@@ -224,36 +225,6 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
     if any(path.is_relative_to(root) for path in [*sources, *scripts.values()]):
         raise PlanExecutionError("execution.overlap", "Inputs and bundled scripts must be outside the new run directory.")
     return report, root, scripts
-
-
-class _Cancellation:
-    def __init__(self):
-        self.signum = None
-
-    def __enter__(self):
-        self.previous = {}
-        try:
-            for signum in (signal.SIGINT, signal.SIGTERM):
-                self.previous[signum] = signal.signal(signum, self.receive)
-        except BaseException:
-            self._restore()
-            raise
-        return self
-
-    def _restore(self):
-        for signum, handler in self.previous.items():
-            signal.signal(signum, handler)
-
-    def __exit__(self, *_exc):
-        self._restore()
-
-    def receive(self, signum, _frame):
-        if self.signum is None:
-            self.signum = signum
-
-    @property
-    def exit_code(self):
-        return 128 + (self.signum or signal.SIGINT)
 
 
 def _stop_process(process: subprocess.Popen, *, own_group: bool, force: bool) -> None:
@@ -486,7 +457,7 @@ def execute_plan(document: object, *, run_dir: Path, script_paths: dict[str, Pat
     invalid external inputs and unsuitable aliases fail before creating a run.
     Once claimed, the directory remains diagnostic evidence even after failure.
     """
-    with _Cancellation() as cancellation:
+    with cancellation_handlers() as cancellation:
         with phase("plan-preflight") as state:
             validated, root, scripts = _preflight(document, run_dir, script_paths)
             if cancellation.signum is not None:

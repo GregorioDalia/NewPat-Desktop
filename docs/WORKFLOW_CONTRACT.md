@@ -184,6 +184,14 @@ Downstream steps wait for their tables. The scheduler groups ready independent S
 
 Contamination receives individual SNP or DNP tables and records both the sample and the producing step. It stages tables as `table_0001.txt`, `table_0002.txt` and so on in the consumer's declared order. The state records the original sample identity separately.
 
+### Caller coordination
+
+The CLI and desktop client assign the resource budget at admission. In the ordinary schedule both callers use that grant in sequence. A phase can use fewer workers to fit the work and memory limits. Preparation and R inherit the same limits on library threads. Each experiment gets a fresh private index directory. Steps in that experiment can share verified indexes for unchanged inputs. A new experiment checks its inputs again.
+
+The engine describes the shared Python interface as `caller_coordination` with value `caller-coordination-v1`. After a caller has prepared its working directory, the coordinator records the outcome in `work/caller-coordination.json` when the step ends. This applies to single requests and to each caller step in a plan. The file identifies the workflow, step, resources, thread limits, supervised commands by stage, final stage, status, exit code and error code. A DNP acquisition runs inside the supervised R command. Its subprocess details are in `work/dnp-pileup.json`. For SNP alignments see `work/snp-acquisition.json`. A stop during initial input checks can precede the creation of these files.
+
+The first interrupt or termination signal determines the cancellation code, 130 for SIGINT and 143 for SIGTERM. A child that then exits successfully cannot restart the calculation. The engine cleans up private indexes, temporary DNP files and incomplete SNP pileups from interrupted or failed acquisition commands. It preserves imported inputs and completed SNP preparation evidence if the scientific script later fails. Use `workflow-state.json` for the overall plan outcome and `work/scientific-validation.json` for the validated artifacts of a single request.
+
 ### Read identity across steps
 
 An affected count table carries the same read identity decisions whether passed as a typed reference or imported as a file. The preparer records them while validating inputs. Each downstream step writes `output/read_identity.tsv` when decisions exist, with logical sample IDs for plan inputs. A CPI uses the union of unavailable coordinates within each family, including before prenatal fetal fraction estimation. See [exclusion rules](INPUT_VALIDATION.md#how-unavailable-markers-affect-calculations) for the other analyses and the distinction from manual review.
@@ -243,6 +251,7 @@ The tab-separated `Summary_Postnatal_CPI.txt` has one row per trio. It reports `
 | `steps/<id>/preparation.log` | samtools messages for SNPcall steps that start from BAM |
 | `steps/<id>/work` | Panels, lists and tables prepared for R |
 | `steps/<id>/work/effective-scientific-settings.json` | Effective parameters and model constants |
+| `steps/<id>/work/caller-coordination.json` | DNPcall or SNPcall resource settings, execution stages and outcome |
 | `steps/<id>/output` | Scientific results for the step |
 
 The engine replaces the state file atomically. Overall states are `running`, `succeeded`, `failed` and `cancelled`. Steps can also be `pending` or `blocked`. The result collections `dnp-tables`, `snp-tables` and `contamination-tables` record the sample, internal name, path relative to the run directory and SHA-256 digest. Contamination also records each source table and a separate summary path and checksum.

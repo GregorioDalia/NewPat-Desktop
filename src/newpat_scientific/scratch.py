@@ -153,7 +153,7 @@ def _prefetch_reference():
     return bool(grant and grant["worker_ceiling"] >= 3 and grant["memory_budget_mib"] >= 1024)
 
 
-def verify_reference_indexes(reference, fai, gzi=None):
+def verify_reference_indexes(reference, fai, gzi=None, *, cancelled=None):
     """Reuse a full verification only inside this engine invocation and for unchanged files."""
     from newpat_scientific.reference_index import verify_layout
 
@@ -162,7 +162,8 @@ def verify_reference_indexes(reference, fai, gzi=None):
 
     def check():
         prefetch = bool(directory and gzi is None and _prefetch_reference())
-        return verify_layout(reference, fai, gzi is not None, "it", gzi, prefetch=prefetch, metrics=metrics)
+        return verify_layout(reference, fai, gzi is not None, "it", gzi, prefetch=prefetch, metrics=metrics,
+                             cancelled=cancelled)
 
     start = time.monotonic()
     cpu = time.thread_time()
@@ -174,7 +175,7 @@ def verify_reference_indexes(reference, fai, gzi=None):
             destination.write_text(check(), encoding="ascii")
 
         indexes = (fai, gzi) if gzi else (fai,)
-        _, reused = _cached_index(reference, Path(directory), ".verified-fasta", build, None, sidecars=indexes)
+        _, reused = _cached_index(reference, Path(directory), ".verified-fasta", build, cancelled, sidecars=indexes)
     return {**metrics, "reused": reused, "elapsed_seconds": time.monotonic() - start,
             "cpu_seconds": time.thread_time() - cpu}
 

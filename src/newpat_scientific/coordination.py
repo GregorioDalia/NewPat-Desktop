@@ -59,8 +59,7 @@ class ScientificStep:
         self.stage = "preparation"
 
     def checkpoint(self):
-        if self.cancellation.signum is not None:
-            raise KeyboardInterrupt
+        self.cancellation.check()
 
     def _restore_resources(self):
         # The desktop owns the grant. Only a new step may accept a different
@@ -116,10 +115,10 @@ class ScientificStep:
                 raise PlanExecutionError("execution.destination", f"Existing caller evidence: {name}.")
         stack.callback(self._restore_resources)
         if self.workflow == "dnp-call":
-            prepared = dnp.prepare_dnp(self.request)
+            prepared = dnp.prepare_dnp(self.request, cancelled=self.cancellation.requested)
             self.cwd = prepared.working_dir
         elif self.workflow == "snp-call":
-            prepared = snp.prepare_snp(self.request)
+            prepared = snp.prepare_snp(self.request, cancelled=self.cancellation.requested)
         else:
             raise PlanExecutionError("execution.workflow", "Expected a calling module.")
         stack.enter_context(self._diagnostics())
@@ -142,7 +141,7 @@ class ScientificStep:
             return self._command(command, name)
 
         status, command = prepared.plan_acquisition(
-            check, self.work, cancelled=lambda: self.cancellation.signum is not None)
+            check, self.work, cancelled=self.cancellation.requested)
         self.checkpoint()
         if status:
             raise ProcessFailure("SNP preparation", status)

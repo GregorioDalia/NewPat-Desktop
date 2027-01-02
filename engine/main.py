@@ -244,12 +244,13 @@ def normalize_request_settings(request: dict, workflow: str | None = None) -> di
 def run_validated_request(request: dict, script: Path) -> int:
     """Keep the same stop token from preparation through final validation."""
     from newpat_scientific.coordination import CALLERS, ProcessFailure, ScientificStep
-    from newpat_scientific.executor import _Cancellation, _run_process, _atomic_json
+    from newpat_scientific.executor import _run_process, _atomic_json
+    from newpat_scientific.parallel import cancellation_handlers
     from newpat_scientific.outputs import validate_standalone_outputs
     from newpat_scientific.progress import observed_phase as phase
 
     workflow = request["workflow"]
-    with _Cancellation() as cancellation:
+    with cancellation_handlers() as cancellation:
         def launch(command, cwd, log):
             return _run_process(command, cwd, log, cancellation)
 

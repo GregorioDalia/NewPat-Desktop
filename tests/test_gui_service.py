@@ -1834,16 +1834,25 @@ with ticket.registration():
                 stopped.set()
             return {"backend_matches": True, "containers": [{"owned": True, "state": "running",
                                     "cleanup": {"status": "removed"} if stop else {}}]}
-        manager = JobManager(runner_factory=BlockingRunner, reconcile=reconcile)
-        with patch.object(DockerComposeRunner, "run", fake_run):
-            job = manager.start(prepare_analysis(self.draft(), self.layout))
-            self.assertTrue(running.wait(5))
-            manager.cancel(job["id"])
-            result = manager.wait(job["id"], 8)
-        self.assertEqual(result["status"], "interrupted", result)
-        self.assertEqual(calls, [False, True])
-        metadata = json.loads((self.layout.runs_dir / result["run_id"] / "run.json").read_text(encoding="utf-8"))
-        self.assertEqual(metadata["status"], "interrupted")
+        for caller in ("dnp", "snp"):
+            with self.subTest(caller=caller), patch.object(DockerComposeRunner, "run", fake_run):
+                running.clear()
+                stopped.clear()
+                calls.clear()
+                manager = JobManager(runner_factory=BlockingRunner, reconcile=reconcile)
+                service = self.service(jobs=manager)
+                preview = service.call("plan.preview", {"draft": self.draft(caller)})
+                job = service.call("analysis.start", {"preview_id": preview["preview_id"]})
+                self.assertTrue(running.wait(5))
+                service.call("jobs.cancel", {"job_id": job["id"]})
+                result = manager.wait(job["id"], 8)
+                self.assertEqual(result["status"], "interrupted", result)
+                self.assertEqual(calls, [False, True])
+                run = self.layout.runs_dir / result["run_id"]
+                metadata = json.loads((run / "run.json").read_bytes())
+                self.assertEqual(metadata["status"], "interrupted")
+                plan = json.loads((run / "work/engine-plan.json").read_bytes())
+                self.assertEqual({step["workflow"] for step in plan["steps"]}, {caller + "-call"})
 
     def test_cancel_retries_when_runtime_has_not_confirmed_stop(self):
         running = threading.Event()

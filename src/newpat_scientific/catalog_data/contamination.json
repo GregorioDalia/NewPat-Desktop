@@ -521,10 +521,10 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/parallel.py",
-            "sha256": "377746e76818c6ea73bfdf17c161273ed0fef810134a081e6eecf0f21f0d0d48",
+            "sha256": "a0819c966cf5b33d8bcdf1c85de4a4e1ad76d4138cb240b7db0639c74dffc453",
             "source_lines": [
               1,
-              46
+              48
             ]
           },
           {

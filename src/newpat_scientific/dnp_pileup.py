@@ -17,11 +17,9 @@ from pathlib import Path
 import re
 import select
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 # R invokes this source-verified helper by its absolute filename. Resolve only
@@ -30,7 +28,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from newpat_scientific import progress
 from newpat_scientific.overlap import OverlapCheck
-from newpat_scientific.parallel import wait_for_pool_change
+from newpat_scientific.parallel import Cancellation, Cancelled, cancellation_handlers, wait_for_pool_change
 from newpat_scientific.errors import ValidationError
 from newpat_scientific.scratch import bam_uses_bai, existing_alignment_index, prepare_alignment_index, verify_reference_md5
 from newpat_scientific.files import alignment_index_suffixes, cram_reference_options, input_text, require_sidecar
@@ -88,38 +86,6 @@ def _watch_guarded_pool(active, parallel):
             _stop_processes([(child, started)])
     parallel["sampled_pool_rss_peak_bytes"] = max(rss, parallel.get("sampled_pool_rss_peak_bytes", 0))
     parallel["sampled_worker_vm_peak_bytes"] = max(largest, parallel.get("sampled_worker_vm_peak_bytes", 0))
-
-
-class Cancelled(KeyboardInterrupt):
-    def __init__(self, signum):
-        self.signum = signum
-        super().__init__(f"Pileup acquisition cancelled by signal {signum}")
-
-
-class Cancellation:
-    def __init__(self):
-        self.signum = None
-
-    def receive(self, signum, _frame):
-        self.signum = signum
-
-    def check(self):
-        if self.signum is not None:
-            raise Cancelled(self.signum)
-
-
-@contextmanager
-def cancellation_handlers(cancellation):
-    previous = {}
-    if threading.current_thread() is threading.main_thread():
-        for signum in (signal.SIGINT, signal.SIGTERM):
-            previous[signum] = signal.getsignal(signum)
-            signal.signal(signum, cancellation.receive)
-    try:
-        yield
-    finally:
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
 
 
 def _stop_processes(processes):

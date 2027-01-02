@@ -19,7 +19,7 @@ if __package__ in {None, ""}:
 
 from newpat_scientific import dnp_pileup as pileup_pool
 from newpat_scientific import progress
-
+from newpat_scientific.parallel import Cancelled, cancellation_handlers
 from newpat_scientific.scratch import (
     bam_uses_bai, existing_alignment_index, prepare_alignment_index, verify_reference_indexes, verify_reference_md5,
 )
@@ -190,8 +190,7 @@ def _run_acquisition(metadata, arguments):
         raise ValidationError("Input o output mpileup non valido.")
     output = Path(arguments[-2])
     command = ["samtools", "mpileup", *arguments[:-3], arguments[-1]]
-    cancellation = pileup_pool.Cancellation()
-    with pileup_pool.cancellation_handlers(cancellation), TemporaryDirectory(
+    with cancellation_handlers() as cancellation, TemporaryDirectory(
             prefix=".snp-acquisition-", dir=output.parent) as tmp:
         staging = Path(tmp)
         budget_path = staging / "budget.json"
@@ -229,7 +228,10 @@ def _run_acquisition(metadata, arguments):
             document["status"] = "cancelled" if cancellation.signum else "failed"
             raise
         finally:
-            pileup_pool._write_json(metadata, document)
+            try:
+                pileup_pool._write_json(metadata, document)
+            except OSError as exc:
+                print(f"SNP acquisition metrics unavailable: {exc}", file=sys.stderr)
 
 
 def _select_target_bam(bam, bed, index, staging, command, cancellation, document, metadata):
@@ -328,7 +330,7 @@ def _absolute_path(value: object, label: str) -> Path:
     return path.resolve()
 
 
-def prepare_snp(request: object) -> SnpPreparation:
+def prepare_snp(request: object, *, cancelled=None) -> SnpPreparation:
     """Validate a request before writes and describe samtools/R execution.
 
     SNPcall 2.0 uses three-base windows and base qualities, with uncapped depth by default.
@@ -370,7 +372,7 @@ def prepare_snp(request: object) -> SnpPreparation:
         if reference.suffix.lower() in {".gz", ".bgz", ".bgzf"}:
             gzi = require_sidecar(reference, ".gzi", "Indice FASTA BGZF").resolve()
             sources.append(gzi)
-        reference_check = verify_reference_indexes(reference, fasta_index, gzi)
+        reference_check = verify_reference_indexes(reference, fasta_index, gzi, cancelled=cancelled)
         lengths = reference_lengths(fasta_index)
         contigs = lengths.keys()
         for suffix in alignment_index_suffixes(bam):
@@ -468,7 +470,7 @@ def observe_direct_scan(command: list[str], work_dir: Path):
 if __name__ == "__main__":
     try:
         _run_acquisition(Path(sys.argv[1]), sys.argv[2:])
-    except pileup_pool.Cancelled as exc:
+    except Cancelled as exc:
         sys.exit(128 + exc.signum)
     except (OSError, ValueError, ValidationError, pileup_pool.PileupError) as exc:
         print(f"SNP acquisition: {exc}", file=sys.stderr)

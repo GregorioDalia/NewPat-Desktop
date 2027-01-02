@@ -818,6 +818,29 @@ class EnginePackageTests(unittest.TestCase):
         self.assertTrue(event["output"])
         self.assertEqual(Path(request["panel"]).read_text(), "chr1 100 101 ac gt\n")
 
+    @unittest.skipUnless(os.name == "posix", "Exercise scientific engine signals.")
+    def test_both_callers_stop_inside_reference_check_before_creating_a_work_directory(self):
+        from newpat_scientific import reference_index
+
+        original = reference_index._HashedReader.readinto
+        previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+
+        def stop(reader, buffer):
+            count = original(reader, buffer)
+            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGTERM)
+            return count
+
+        for path, request in (self.dnp_request(), self.snp_request()):
+            with self.subTest(workflow=request["workflow"]), patch.object(sys, "path", list(sys.path)), \
+                    patch.object(reference_index._HashedReader, "readinto", stop), \
+                    patch("newpat_scientific.executor._run_process") as runner:
+                code, _, errors = self.call_main(["execute", request["workflow"], "--request", str(path)])
+                self.assertEqual(code, 130, errors)
+                self.assertFalse(Path(request["work_dir"]).exists())
+                runner.assert_not_called()
+                self.assertEqual({sig: signal.getsignal(sig) for sig in previous}, previous)
+
     @unittest.skipUnless(os.name == "posix", "Exercise real signal handling in the standalone engine.")
     def test_dnp_stop_after_staging_prevents_r_and_restores_the_parent(self):
         import newpat_scientific.dnp as dnp

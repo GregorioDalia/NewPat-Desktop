@@ -26,7 +26,7 @@ from newpat_scientific.errors import PlanExecutionError, ValidationError
 from newpat_scientific.files import cram_reference_options
 from newpat_scientific.panels import (read_bam_dictionary, read_snp_positions, reference_lengths,
                                      require_bam_targets, require_reference_windows)
-from newpat_scientific.parallel import THREAD_LIMITS, wait_for_pool_change
+from newpat_scientific.parallel import THREAD_LIMITS, cancellation_handlers, wait_for_pool_change
 from newpat_scientific.settings import normalize_settings
 from newpat_scientific.scratch import existing_alignment_index, prepare_alignment_index
 
@@ -686,7 +686,12 @@ def _worker_process(command, cwd, log_path, cancellation):
 
 
 def _worker(job_path):
-    from newpat_scientific.executor import _atomic_json, _Cancellation, _execute_step
+    with cancellation_handlers() as cancellation:
+        return _run_worker(job_path, cancellation)
+
+
+def _run_worker(job_path, cancellation):
+    from newpat_scientific.executor import _atomic_json, _execute_step
 
     job = json.loads(job_path.read_text(encoding="utf-8"))
     root = Path(job["root"])
@@ -694,9 +699,6 @@ def _worker(job_path):
     step = next(item for item in plan["steps"] if item["id"] == job["step_id"])
     record = job["record"]
     state_path = job_path.parent / f"state-{step['id']}.json"
-    cancellation = _Cancellation()
-    for signum in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(signum, cancellation.receive)
     os.environ.update(THREAD_LIMITS)
     if "allocation" in job:
         grant = job["allocation"]

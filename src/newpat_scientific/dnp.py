@@ -62,7 +62,7 @@ def valid_sample_alias(path: Path, position: int, count: int) -> bool:
             and re.fullmatch(r"sample_(?:[0-9]{4}|[1-9][0-9]{4,})", path.stem) is not None)
 
 
-def prepare_dnp(request: object) -> DnpPreparation:
+def prepare_dnp(request: object, *, cancelled=None) -> DnpPreparation:
     """Validate all inputs before writing the native R panel and sample list."""
     if (not isinstance(request, dict) or not REQUEST_FIELDS.issubset(request)
             or set(request) - REQUEST_FIELDS - {"presentation", "scientific_settings"}):
@@ -94,7 +94,7 @@ def prepare_dnp(request: object) -> DnpPreparation:
     if reference.suffix.lower() in {".gz", ".bgz", ".bgzf"}:
         gzi = require_sidecar(reference, ".gzi", "Indice FASTA BGZF").resolve()
         sources.append(gzi)
-    reference_check = verify_reference_indexes(reference, fasta_index, gzi)
+    reference_check = verify_reference_indexes(reference, fasta_index, gzi, cancelled=cancelled)
 
     bams: list[str] = []
     seen: set[tuple[int, int]] = set()

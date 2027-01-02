@@ -4,6 +4,8 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import select
+import signal
+import threading
 import time
 
 
@@ -73,3 +75,47 @@ def wait_for_pool_change(processes):
             for descriptor in descriptors:
                 os.close(descriptor)
     time.sleep(0.05)
+
+
+class Cancelled(KeyboardInterrupt):
+    def __init__(self, signum):
+        self.signum = signum
+        super().__init__(f"Scientific execution cancelled by signal {signum}")
+
+
+class Cancellation:
+    """One stop request per supervisor. Keep the first signal as the exit reason."""
+
+    def __init__(self):
+        self.signum = None
+
+    def receive(self, signum, _frame):
+        if self.signum is None:
+            self.signum = signum
+
+    def requested(self):
+        return self.signum is not None
+
+    def check(self):
+        if self.requested():
+            raise Cancelled(self.signum)
+
+    @property
+    def exit_code(self):
+        return 128 + (self.signum or signal.SIGINT)
+
+
+@contextmanager
+def cancellation_handlers(cancellation=None):
+    """Keep handlers installed through publication and restore them on every exit."""
+    if cancellation is None:
+        cancellation = Cancellation()
+    previous = {}
+    try:
+        if threading.current_thread() is threading.main_thread():
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                previous[signum] = signal.signal(signum, cancellation.receive)
+        yield cancellation
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)

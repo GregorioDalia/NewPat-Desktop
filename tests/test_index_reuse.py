@@ -179,7 +179,8 @@ def test_standalone_preparation_cannot_read_the_previous_directory(tmp_path, mon
     monkeypatch.setenv("NEWPAT_INPUT_INDEX_DIR", str(tmp_path))
     monkeypatch.setattr(sys, "path", sys.path.copy())
 
-    def prepare(_request):
+    def prepare(_request, *, cancelled):
+        assert not cancelled()
         assert "NEWPAT_INPUT_INDEX_DIR" not in os.environ
         raise ValidationError("stop after verifying isolation")
 
