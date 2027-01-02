@@ -829,6 +829,109 @@ workloads varied. The timings do not establish a consistent
 end-to-end speedup or predict performance on the installed Windows and
 Apple Silicon builds.
 
+### PERF-25 — Integrated BAM scan experiment
+
+Keep the ordinary acquisition for 1.0. The prototype in
+`scripts/perf25` is confined to the source repository. It has no desktop,
+engine or installer switch. The experiment asks whether combining index
+construction with pileup production saves time once the DNP row map and
+the existing regional read optimizations are included.
+
+The standalone build indexes each original BGZF offset before mpileup
+filters or changes the record. It requires coordinate order and a clean
+end of input. The combined experiment gives SNP its own BED and options
+via a second mpileup process. A bounded pipe carries the original records
+in order, serialized as BAM at compression level zero. This removes a
+scan of the original compressed input but adds serialization, decoding
+and waiting between processes. It creates no intermediate BAM on disk.
+
+#### Comparison and scope
+
+The native Linux comparison used code `9f3128e` with the application at
+`8643cce`, Python 3.12.16, R 4.5.0 and samtools/HTSlib 1.25. Inputs were
+on ext4 and trial output on tmpfs. The shared host had nine logical CPUs
+available by affinity. The ordinary arm used a fixed grant of up to four
+workers after admission, with a 2,304 MiB pool. Each integrated consumer
+had a 576 MiB address-space limit. Caches were left intact.
+
+The synthetic timing BAM had 128,000 original records with name padding,
+one extra mapped record beyond the final target and one unplaced record.
+Both panels had 128 loci on four contigs. A second comparison used the
+same 19,344,831-byte BAM and just the first three loci per panel on one
+contig. Each arm built a fresh private BAI. The ordinary combined
+arm reused that index within the run. The full panels qualified for
+regional reads and for transferring the DNP overlap check to SNP. The
+three-locus case used bounded target selection for each caller.
+
+An instrumented build summed the bytes returned by reads of the original BAM inode.
+The union of compressed byte intervals covered the entire file in each
+trial. Reread bytes are the total less that union, including header checks,
+read-ahead and seeks. Physical storage traffic, temporary files and pipe
+traffic are outside these counters.
+
+| Panel and caller | Ordinary bytes | Integrated bytes | Ordinary reread bytes | Integrated reread bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Full DNP | 38,815,371 | 19,357,055 | 19,470,540 | 12,224 |
+| Full SNP | 38,815,371 | 19,357,055 | 19,470,540 | 12,224 |
+| Full combined | 58,273,687 | 19,357,055 | 38,928,856 | 12,224 |
+| Three loci combined | 20,325,619 | 19,357,055 | 980,788 | 12,224 |
+
+The uninstrumented comparison alternated order over four pairs per case.
+Paired values give the ordinary median followed by the integrated median.
+Acquisition includes the private index and pileups after common checks.
+The map interval runs from R launching the helper until the DNP map is
+ready, including SNP acquisition in a combined trial. Command time covers
+the complete probe including startup and shutdown. CPU includes the
+child tree. Peak memory is the maximum sampled sum of process PSS with
+a 20 ms wait between polls. Sampling can miss short peaks.
+
+| Panel and caller | Acquisition (s) | Through map (s) | Command (s) | CPU (s) | Peak PSS (MiB) | Faster integrated commands |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full DNP | 2.04 / 2.86 | 2.80 / 4.20 | 3.54 / 4.61 | 7.03 / 4.87 | 96.99 / 115.66 | 0/4 |
+| Full SNP | 1.82 / 3.19 | — | 2.38 / 3.71 | 6.17 / 4.16 | 29.34 / 26.49 | 0/4 |
+| Full combined | 4.73 / 5.20 | 5.59 / 6.64 | 6.04 / 7.10 | 15.82 / 10.73 | 101.18 / 115.65 | 0/4 |
+| Three loci combined | 0.34 / 0.56 | 1.26 / 1.17 | 1.65 / 1.59 | 1.75 / 1.87 | 88.46 / 93.20 | 2/4 |
+
+The full DNP pileup contained 110,461,168 bytes. The ordinary arm built
+the map during chromosome assembly. The integrated arm reread that
+pileup with the block reader. The smaller panel used the block reader
+in both arms. PERF-24 and PERF-25 savings therefore cannot be added.
+
+For the full combined panel, the integrated arm reduced logical BAM
+reads by 66.8% and used less CPU in all four pairs. Each command took
+0.665–1.453 s longer and added 14.39–14.58 MiB at the sampled peak. The
+ordinary command also finished first in all eight single-caller pairs.
+
+On the three-locus panel, ordinary selection had already removed most
+rereads. Integration saved 4.8% of source bytes and won two pairs out
+of four. The median paired change was −0.036 s, with changes from
+−0.599 to +0.362 s. That small gain was not repeatable.
+Installed Windows and Apple Silicon performance, full scientific runtime
+and comparisons against 0.9.100 remain outside this experiment.
+
+#### Correctness checks
+
+Every measured arm matched a separate stock BAI and independent
+whole-file pileup per caller, including DNP map totals where applicable.
+Regional queries retrieved both tail records. Additional tests covered
+reversed and distinct panels, filtered records, an empty BAM, stale
+adjacent indexes, invalid order, missing EOF, truncation, corrupt CRC,
+memory limit failure, a changed input, a failing consumer and cancellation
+with a blocked pipe. A failed trial left no result group.
+
+A separate native run omitted name padding. The ordinary serial engine
+and replay of the combined pileups produced byte-identical pileups,
+count tables and genotype summaries for each caller. Both tables matched
+the archived timing digests. All 128 loci per caller had 600 reference,
+400 alternative and zero other observations with genotype `0/1`.
+The scientific comparison was outside the timed trials.
+
+The repository contains reproduction instructions in
+`scripts/perf25/README.md` and the input hashes, counters, all four pairs
+per case and native output hashes in `docs/validation/1.0-perf25-linux.json`.
+Only the fixed source version above is included. Development runs used
+to check memory sampling, target selection and overlap proof reuse are excluded.
+
 ### Container checks for caller comparisons
 
 The scientific CI job runs `scripts/verify_performance.py` against the built image. It uses three separate containers with the bundled synthetic timing BAM. The ordinary and experimental plans request two CPUs and 6,144 MiB each. The third requests overlap with two CPUs and 3,072 MiB. The checks use the effective grants. When the lower grant cannot fit both callers, admission should skip optional SNP coverage probes and index creation. The analysis can still build its required index later.

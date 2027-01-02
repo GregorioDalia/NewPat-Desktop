@@ -1,0 +1,887 @@
+{
+  "schema_version": 1,
+  "source_commit": "9f3128e820d4419a414f1e45680a1aa07c6c2157",
+  "application_commit": "8643ccec3003d16604c99e313e88779135a2dbd0",
+  "scope": "Private acquisition experiment on Linux. No desktop scheduling, scientific computation or reporting in the timed intervals. Control and probe start from the same immutable synthetic data. Each trial has a fresh private BAI.",
+  "environment": {
+    "host": "Shared Linux x86_64",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "cpus_by_affinity": 9,
+    "python": "3.12.16",
+    "psutil": "7.2.2",
+    "r": "4.5.0",
+    "samtools": "1.25+htslib-1.25",
+    "libdeflate": "1.23",
+    "inputs": "ext4",
+    "scratch": "tmpfs",
+    "cache": "No cache eviction",
+    "max_workers": 4,
+    "blas_threads": 1,
+    "ordinary_pool_mib": 2304,
+    "fused_process_address_limit_mib": 576
+  },
+  "procedure": "scripts/perf25/README.md",
+  "units": "Times in seconds. Peak process-tree PSS in MiB. Pair 0 has logical read counters only. Each remaining pair is given in execution order.",
+  "independent_reference": "Each reported arm matched independent samtools index and whole-file pileup digests, including off-panel records in the BAI. DNP map totals also matched when applicable.",
+  "fixtures": {
+    "dense": {
+      "dnp.tsv": {
+        "bytes": 3512,
+        "sha256": "3e8ef8123158adbaa11b3717224e65c4e1fea448d51d1537904dfda07a8941cf"
+      },
+      "reference.fa": {
+        "bytes": 16692,
+        "sha256": "2ed4b6af989224f840fc1df92f0bb1b59de2b3691640a7d7e8ada9683aea1a09"
+      },
+      "reference.fa.fai": {
+        "bytes": 111,
+        "sha256": "e3477028a42b3b97dea3e0dd9aada4f54dcdb87587f37f22b186a3a1b32284d6"
+      },
+      "sample_0001.bam": {
+        "bytes": 19344831,
+        "sha256": "28e4f4294287ca5724d8fdd1b990d7b21bf9ffbf29da527a7205fcb29aa004bb"
+      },
+      "snp.tsv": {
+        "bytes": 2664,
+        "sha256": "1be4ae49aee181ab2cd8130be017b0c33a78d1b39a8a3071d24e475878f959ec"
+      }
+    },
+    "sparse": {
+      "dnp.tsv": {
+        "bytes": 76,
+        "sha256": "4baf3b93d9ad8f774766feea6649137348c958fc45015ad94c419987fdd7d009"
+      },
+      "reference.fa": {
+        "bytes": 16692,
+        "sha256": "2ed4b6af989224f840fc1df92f0bb1b59de2b3691640a7d7e8ada9683aea1a09"
+      },
+      "reference.fa.fai": {
+        "bytes": 111,
+        "sha256": "e3477028a42b3b97dea3e0dd9aada4f54dcdb87587f37f22b186a3a1b32284d6"
+      },
+      "sample_0001.bam": {
+        "bytes": 19344831,
+        "sha256": "28e4f4294287ca5724d8fdd1b990d7b21bf9ffbf29da527a7205fcb29aa004bb"
+      },
+      "snp.tsv": {
+        "bytes": 71,
+        "sha256": "c2e2fd651f2ff0e9fc4c20db15656c908de7d5ed58ea928ce48bd848caa298ba"
+      }
+    }
+  },
+  "measurements": {
+    "dense": [
+      {
+        "callers": "dnp",
+        "mode": "ordinary",
+        "pair": 0,
+        "calls": 1417,
+        "source_bytes": 38815371,
+        "unique_bytes": 19344831,
+        "reread_bytes": 19470540,
+        "strategies": [
+          "private-alignment-index"
+        ],
+        "dnp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        },
+        "reader": "stream"
+      },
+      {
+        "callers": "dnp",
+        "mode": "fused",
+        "pair": 0,
+        "calls": 24,
+        "source_bytes": 19357055,
+        "unique_bytes": 19344831,
+        "reread_bytes": 12224,
+        "strategies": [
+          "integrated"
+        ],
+        "reader": "blocks"
+      },
+      {
+        "callers": "dnp",
+        "mode": "fused",
+        "pair": 1,
+        "wall": 4.836456791000273,
+        "cpu": 5.136608000000001,
+        "peak_pss_mib": 115.6591796875,
+        "samples": 160,
+        "reader": "blocks",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 4.388,
+        "acquisition": 2.8822176069998022,
+        "strategies": [
+          "integrated"
+        ]
+      },
+      {
+        "callers": "dnp",
+        "mode": "ordinary",
+        "pair": 1,
+        "wall": 2.9458456450001904,
+        "cpu": 6.870612000000001,
+        "peak_pss_mib": 98.8486328125,
+        "samples": 95,
+        "reader": "stream",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 2.558,
+        "acquisition": 2.0202169160002086,
+        "strategies": [
+          "private-alignment-index"
+        ],
+        "dnp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "dnp",
+        "mode": "ordinary",
+        "pair": 2,
+        "wall": 4.380239923999397,
+        "cpu": 7.191721000000001,
+        "peak_pss_mib": 98.16015625,
+        "samples": 136,
+        "reader": "stream",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 3.036,
+        "acquisition": 2.0687483629999406,
+        "strategies": [
+          "private-alignment-index"
+        ],
+        "dnp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "dnp",
+        "mode": "fused",
+        "pair": 2,
+        "wall": 6.482094616999348,
+        "cpu": 6.896941999999996,
+        "peak_pss_mib": 115.9208984375,
+        "samples": 201,
+        "reader": "blocks",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 5.165,
+        "acquisition": 4.025391357999979,
+        "strategies": [
+          "integrated"
+        ]
+      },
+      {
+        "callers": "dnp",
+        "mode": "fused",
+        "pair": 3,
+        "wall": 4.230357673000071,
+        "cpu": 4.593806000000001,
+        "peak_pss_mib": 115.4560546875,
+        "samples": 151,
+        "reader": "blocks",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 3.904,
+        "acquisition": 2.8449515590000374,
+        "strategies": [
+          "integrated"
+        ]
+      },
+      {
+        "callers": "dnp",
+        "mode": "ordinary",
+        "pair": 3,
+        "wall": 4.1394332350000695,
+        "cpu": 9.284658,
+        "peak_pss_mib": 95.8115234375,
+        "samples": 125,
+        "reader": "stream",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 3.694,
+        "acquisition": 3.184998524000548,
+        "strategies": [
+          "private-alignment-index"
+        ],
+        "dnp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "dnp",
+        "mode": "ordinary",
+        "pair": 4,
+        "wall": 2.5011255620001975,
+        "cpu": 5.241177999999998,
+        "peak_pss_mib": 94.0576171875,
+        "samples": 93,
+        "reader": "stream",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 2.135,
+        "acquisition": 1.6066941090002729,
+        "strategies": [
+          "private-alignment-index"
+        ],
+        "dnp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "dnp",
+        "mode": "fused",
+        "pair": 4,
+        "wall": 4.384741412999574,
+        "cpu": 4.517025000000004,
+        "peak_pss_mib": 115.6552734375,
+        "samples": 154,
+        "reader": "blocks",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 4.009,
+        "acquisition": 2.411023835999913,
+        "strategies": [
+          "integrated"
+        ]
+      },
+      {
+        "callers": "snp",
+        "mode": "ordinary",
+        "pair": 0,
+        "calls": 1417,
+        "source_bytes": 38815371,
+        "unique_bytes": 19344831,
+        "reread_bytes": 19470540,
+        "strategies": [
+          "private-alignment-index"
+        ],
+        "snp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "snp",
+        "mode": "fused",
+        "pair": 0,
+        "calls": 24,
+        "source_bytes": 19357055,
+        "unique_bytes": 19344831,
+        "reread_bytes": 12224,
+        "strategies": [
+          "integrated"
+        ]
+      },
+      {
+        "callers": "snp",
+        "mode": "fused",
+        "pair": 1,
+        "wall": 3.74032618199999,
+        "cpu": 4.168223999999995,
+        "peak_pss_mib": 26.5341796875,
+        "samples": 140,
+        "acquisition": 3.141480610999679,
+        "strategies": [
+          "integrated"
+        ]
+      },
+      {
+        "callers": "snp",
+        "mode": "ordinary",
+        "pair": 1,
+        "wall": 2.5290274569997564,
+        "cpu": 6.516385999999997,
+        "peak_pss_mib": 48.537109375,
+        "samples": 85,
+        "acquisition": 1.8601482639996902,
+        "strategies": [
+          "private-alignment-index"
+        ],
+        "snp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "snp",
+        "mode": "ordinary",
+        "pair": 2,
+        "wall": 2.239958660999946,
+        "cpu": 5.830959000000007,
+        "peak_pss_mib": 29.3134765625,
+        "samples": 89,
+        "acquisition": 1.770143280999946,
+        "strategies": [
+          "private-alignment-index"
+        ],
+        "snp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "snp",
+        "mode": "fused",
+        "pair": 2,
+        "wall": 4.352386578999358,
+        "cpu": 4.753354999999999,
+        "peak_pss_mib": 26.5185546875,
+        "samples": 153,
+        "acquisition": 3.8341306709999117,
+        "strategies": [
+          "integrated"
+        ]
+      },
+      {
+        "callers": "snp",
+        "mode": "fused",
+        "pair": 3,
+        "wall": 3.6718034759996954,
+        "cpu": 4.158850000000001,
+        "peak_pss_mib": 26.4599609375,
+        "samples": 132,
+        "acquisition": 3.2411527000003844,
+        "strategies": [
+          "integrated"
+        ]
+      },
+      {
+        "callers": "snp",
+        "mode": "ordinary",
+        "pair": 3,
+        "wall": 2.72542631000033,
+        "cpu": 6.960796000000002,
+        "peak_pss_mib": 29.37109375,
+        "samples": 94,
+        "acquisition": 1.885875875000238,
+        "strategies": [
+          "private-alignment-index"
+        ],
+        "snp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "snp",
+        "mode": "ordinary",
+        "pair": 4,
+        "wall": 1.5864212520000365,
+        "cpu": 4.154775999999998,
+        "peak_pss_mib": 29.19140625,
+        "samples": 69,
+        "acquisition": 1.235676606999732,
+        "strategies": [
+          "private-alignment-index"
+        ],
+        "snp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "snp",
+        "mode": "fused",
+        "pair": 4,
+        "wall": 3.134033869999257,
+        "cpu": 3.3379910000000024,
+        "peak_pss_mib": 26.3974609375,
+        "samples": 123,
+        "acquisition": 2.1824305530008132,
+        "strategies": [
+          "integrated"
+        ]
+      },
+      {
+        "callers": "both",
+        "mode": "ordinary",
+        "pair": 0,
+        "calls": 2810,
+        "source_bytes": 58273687,
+        "unique_bytes": 19344831,
+        "reread_bytes": 38928856,
+        "strategies": [
+          "private-alignment-index",
+          "private-alignment-index"
+        ],
+        "dnp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        },
+        "snp_checks": {
+          "at_index": false,
+          "from_dnp": true,
+          "panel_tasks": 0
+        },
+        "reader": "stream"
+      },
+      {
+        "callers": "both",
+        "mode": "fused",
+        "pair": 0,
+        "calls": 24,
+        "source_bytes": 19357055,
+        "unique_bytes": 19344831,
+        "reread_bytes": 12224,
+        "strategies": [
+          "integrated",
+          "integrated"
+        ],
+        "reader": "blocks"
+      },
+      {
+        "callers": "both",
+        "mode": "fused",
+        "pair": 1,
+        "wall": 7.816301965000093,
+        "cpu": 11.634430000000009,
+        "peak_pss_mib": 115.6357421875,
+        "samples": 243,
+        "reader": "blocks",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 7.453,
+        "acquisition": 5.79665389999991,
+        "strategies": [
+          "integrated",
+          "integrated"
+        ]
+      },
+      {
+        "callers": "both",
+        "mode": "ordinary",
+        "pair": 1,
+        "wall": 6.6997666199995365,
+        "cpu": 18.40879400000003,
+        "peak_pss_mib": 101.2373046875,
+        "samples": 174,
+        "reader": "stream",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 6.329,
+        "acquisition": 5.666162779999468,
+        "strategies": [
+          "private-alignment-index",
+          "private-alignment-index"
+        ],
+        "dnp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        },
+        "snp_checks": {
+          "at_index": false,
+          "from_dnp": true,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "both",
+        "mode": "ordinary",
+        "pair": 2,
+        "wall": 6.315429222000603,
+        "cpu": 15.761856999999964,
+        "peak_pss_mib": 101.12890625,
+        "samples": 160,
+        "reader": "stream",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 5.933,
+        "acquisition": 4.783559821000381,
+        "strategies": [
+          "private-alignment-index",
+          "private-alignment-index"
+        ],
+        "dnp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        },
+        "snp_checks": {
+          "at_index": false,
+          "from_dnp": true,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "both",
+        "mode": "fused",
+        "pair": 2,
+        "wall": 7.7680848179998065,
+        "cpu": 11.595078,
+        "peak_pss_mib": 115.6474609375,
+        "samples": 239,
+        "reader": "blocks",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 7.28,
+        "acquisition": 5.682004614000107,
+        "strategies": [
+          "integrated",
+          "integrated"
+        ]
+      },
+      {
+        "callers": "both",
+        "mode": "fused",
+        "pair": 3,
+        "wall": 6.429652356000588,
+        "cpu": 9.865250000000032,
+        "peak_pss_mib": 115.6591796875,
+        "samples": 202,
+        "reader": "blocks",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 6.009,
+        "acquisition": 4.711832750000212,
+        "strategies": [
+          "integrated",
+          "integrated"
+        ]
+      },
+      {
+        "callers": "both",
+        "mode": "ordinary",
+        "pair": 3,
+        "wall": 5.764910936999513,
+        "cpu": 15.872996999999998,
+        "peak_pss_mib": 101.07421875,
+        "samples": 146,
+        "reader": "stream",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 5.256,
+        "acquisition": 4.6795725450001555,
+        "strategies": [
+          "private-alignment-index",
+          "private-alignment-index"
+        ],
+        "dnp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        },
+        "snp_checks": {
+          "at_index": false,
+          "from_dnp": true,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "both",
+        "mode": "ordinary",
+        "pair": 4,
+        "wall": 4.856739732999813,
+        "cpu": 12.252463999999975,
+        "peak_pss_mib": 101.2646484375,
+        "samples": 150,
+        "reader": "stream",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 4.514,
+        "acquisition": 4.001185281999824,
+        "strategies": [
+          "private-alignment-index",
+          "private-alignment-index"
+        ],
+        "dnp_checks": {
+          "at_index": true,
+          "from_dnp": false,
+          "panel_tasks": 0
+        },
+        "snp_checks": {
+          "at_index": false,
+          "from_dnp": true,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "both",
+        "mode": "fused",
+        "pair": 4,
+        "wall": 6.095578555999964,
+        "cpu": 9.290234000000055,
+        "peak_pss_mib": 115.6591796875,
+        "samples": 208,
+        "reader": "blocks",
+        "rows": 512,
+        "bytes": 110461168,
+        "repeated": 0,
+        "through_map": 5.648,
+        "acquisition": 4.282076262999908,
+        "strategies": [
+          "integrated",
+          "integrated"
+        ]
+      }
+    ],
+    "sparse": [
+      {
+        "callers": "both",
+        "mode": "ordinary",
+        "pair": 0,
+        "calls": 1454,
+        "source_bytes": 20325619,
+        "unique_bytes": 19344831,
+        "reread_bytes": 980788,
+        "strategies": [
+          "private-target-scan",
+          "private-target-scan"
+        ],
+        "snp_checks": {
+          "at_index": false,
+          "from_dnp": false,
+          "panel_tasks": 0
+        },
+        "reader": "blocks"
+      },
+      {
+        "callers": "both",
+        "mode": "fused",
+        "pair": 0,
+        "calls": 24,
+        "source_bytes": 19357055,
+        "unique_bytes": 19344831,
+        "reread_bytes": 12224,
+        "strategies": [
+          "integrated",
+          "integrated"
+        ],
+        "reader": "blocks"
+      },
+      {
+        "callers": "both",
+        "mode": "fused",
+        "pair": 1,
+        "wall": 1.2415023550001933,
+        "cpu": 1.4301600000000008,
+        "peak_pss_mib": 93.09375,
+        "samples": 49,
+        "reader": "blocks",
+        "rows": 12,
+        "bytes": 2576296,
+        "repeated": 0,
+        "through_map": 0.893,
+        "acquisition": 0.3193001279996679,
+        "strategies": [
+          "integrated",
+          "integrated"
+        ]
+      },
+      {
+        "callers": "both",
+        "mode": "ordinary",
+        "pair": 1,
+        "wall": 1.840560312000889,
+        "cpu": 1.8744249999999987,
+        "peak_pss_mib": 88.5,
+        "samples": 55,
+        "reader": "blocks",
+        "rows": 12,
+        "bytes": 2576296,
+        "repeated": 0,
+        "through_map": 1.539,
+        "acquisition": 0.3705462850002732,
+        "strategies": [
+          "private-target-scan",
+          "private-target-scan"
+        ],
+        "snp_checks": {
+          "at_index": false,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "both",
+        "mode": "ordinary",
+        "pair": 2,
+        "wall": 1.6889815139993516,
+        "cpu": 1.820253000000001,
+        "peak_pss_mib": 88.4345703125,
+        "samples": 53,
+        "reader": "blocks",
+        "rows": 12,
+        "bytes": 2576296,
+        "repeated": 0,
+        "through_map": 1.276,
+        "acquisition": 0.5339260920000015,
+        "strategies": [
+          "private-target-scan",
+          "private-target-scan"
+        ],
+        "snp_checks": {
+          "at_index": false,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "both",
+        "mode": "fused",
+        "pair": 2,
+        "wall": 1.6944790110001122,
+        "cpu": 1.9829839999999983,
+        "peak_pss_mib": 93.18359375,
+        "samples": 65,
+        "reader": "blocks",
+        "rows": 12,
+        "bytes": 2576296,
+        "repeated": 0,
+        "through_map": 1.296,
+        "acquisition": 0.6393630709999343,
+        "strategies": [
+          "integrated",
+          "integrated"
+        ]
+      },
+      {
+        "callers": "both",
+        "mode": "fused",
+        "pair": 3,
+        "wall": 1.9800090310000087,
+        "cpu": 2.232058000000002,
+        "peak_pss_mib": 93.2109375,
+        "samples": 63,
+        "reader": "blocks",
+        "rows": 12,
+        "bytes": 2576296,
+        "repeated": 0,
+        "through_map": 1.338,
+        "acquisition": 0.5852619239994965,
+        "strategies": [
+          "integrated",
+          "integrated"
+        ]
+      },
+      {
+        "callers": "both",
+        "mode": "ordinary",
+        "pair": 3,
+        "wall": 1.6181023600001936,
+        "cpu": 1.6891309999999997,
+        "peak_pss_mib": 88.421875,
+        "samples": 53,
+        "reader": "blocks",
+        "rows": 12,
+        "bytes": 2576296,
+        "repeated": 0,
+        "through_map": 1.252,
+        "acquisition": 0.2646274329999869,
+        "strategies": [
+          "private-target-scan",
+          "private-target-scan"
+        ],
+        "snp_checks": {
+          "at_index": false,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "both",
+        "mode": "ordinary",
+        "pair": 4,
+        "wall": 1.5703477669994754,
+        "cpu": 1.640467000000001,
+        "peak_pss_mib": 88.4765625,
+        "samples": 59,
+        "reader": "blocks",
+        "rows": 12,
+        "bytes": 2576296,
+        "repeated": 0,
+        "through_map": 1.163,
+        "acquisition": 0.30302711199965415,
+        "strategies": [
+          "private-target-scan",
+          "private-target-scan"
+        ],
+        "snp_checks": {
+          "at_index": false,
+          "from_dnp": false,
+          "panel_tasks": 0
+        }
+      },
+      {
+        "callers": "both",
+        "mode": "fused",
+        "pair": 4,
+        "wall": 1.4930257759997403,
+        "cpu": 1.7523969999999984,
+        "peak_pss_mib": 93.212890625,
+        "samples": 55,
+        "reader": "blocks",
+        "rows": 12,
+        "bytes": 2576296,
+        "repeated": 0,
+        "through_map": 1.046,
+        "acquisition": 0.5403666060001342,
+        "strategies": [
+          "integrated",
+          "integrated"
+        ]
+      }
+    ]
+  },
+  "native_control": {
+    "scope": "Separate native serial control versus combined pileup replay, using the same two tail records and no name padding. SHA-256 values match across arms. Each table contains 128 rows with counts 600/400/0 and genotype 0/1.",
+    "bam_sha256": "484d74981c85b1f2b27de5f5816586b58e9b02fc93e029faedc360740bf21183",
+    "callers": {
+      "dnp": {
+        "pileup_sha256": "4c2b6d4bebe7ef014edff76d6c67e7e9d87c950ac6fc8d340089b2908a34d4a3",
+        "table_sha256": "af4ad1fcfe1db05dc3438d79d4937dbf6a524177e5a1cce5a1a065f96ff256f4",
+        "genotypes_sha256": "59a9f874625e7630622d60537f6715c0b7eaf93737240417a77609f4dc95f6ed"
+      },
+      "snp": {
+        "pileup_sha256": "aa8a82656b73fc04f835ad1fe6f4259afd76da040c192009b7c629e7a06bc54f",
+        "table_sha256": "d4d7e18da28dacefbece7b3c777649ce85c937839a2512957cc525bd08accf3d",
+        "genotypes_sha256": "974a4f267a49dc1d076dae10d4df8ed8f7cc5dd277ce4cca6a96b6fe9ebea366"
+      }
+    }
+  },
+  "tool_sha256": {
+    "count/checked-bai": "7683076a6c70c28dfe4d823f538179f429312d93ddb212bcf7154eaec6eeed25",
+    "count/samtools": "c708ecbe85ec0f04e50debc39410aa48ea238c36abd63397c14fbecb18d84cb8",
+    "count/scan": "36eda6cc18c1fb2e18bfbc18b7841df62c828b0cff56faba69f503587815ecf9",
+    "dnp_index.so": "1f36fb4b6eb41f60428da819c97365ff8ddc31c51275f029e5b08f90451b1db0",
+    "dnp_writer.so": "881037745f14ab92447b9be1d9ab6e8df7ae102172763172c67370e56540ae84",
+    "plain/checked-bai": "0b9b5ac29a4ee7ff462955e7d89411ec40bba86684b810cded2991e00d71ec35",
+    "plain/samtools": "7f406fc09ae420f7fb560bc2da3b501890c1b77a9dcb8ae3f2088048212552b5",
+    "plain/scan": "9e224feebf1f0de4e72921067e93cbeec67e57c005b28bb26ad5e59fc4b8c1cc"
+  }
+}
