@@ -1,6 +1,7 @@
-"""PERF-23. One monotonic budget, independent runs and verified ZIP checkpoints."""
+"""PERF-23 R. One monotonic budget, independent runs and verified ZIP checkpoints."""
 import argparse
 from datetime import datetime
+import errno
 import os
 from pathlib import Path
 import shutil
@@ -15,6 +16,7 @@ if __name__ == "__main__":  # Embedded Windows interpreter in isolated mode.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import caller_comparison as callers
+from caller_evidence import CONTROL, Evidence, filters
 import field_benchmark as bench
 from field_benchmark import require
 from field_archive import write_archive
@@ -32,12 +34,26 @@ DNP, SNP, BOTH = "primary-dnp", "primary-snp", "primary-both"
 # Seconds per launch for admission only. Historical reports #127 and #124.
 FORECAST = {DNP: 151.4, SNP: 207.0, BOTH: 390.56}
 PROBE = 240
+# Headroom for the staged ZIP and local JSON, not an estimate of BAM processing space.
+CHECKPOINT_RESERVE = 4 * 2**20
 
 
-def schedule(name, rounds):
+def _check_space(directory):
+    if shutil.disk_usage(directory).free < CHECKPOINT_RESERVE:
+        raise OSError(errno.ENOSPC, "Spazio insufficiente per preservare la chiusura del collaudo.")
+
+
+def _disk_full(exc):
+    return isinstance(exc, OSError) and (exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in (39, 112))
+
+
+def schedule(name, rounds, *, defaults=False):
     if name == BOTH:
         return list(callers.schedule(rounds, "ordinary"))
-    return list(versions.schedule(rounds, False))
+    plan = list(versions.schedule(rounds, False))
+    if defaults:
+        plan[2:2] = [(CONTROL, 0, "stable"), (CONTROL, 0, "candidate")]
+    return plan
 
 
 def estimate(name, count, rows):
@@ -47,8 +63,11 @@ def estimate(name, count, rows):
         if trial["stage"] == "paired" and trial["status"] == "PASS":
             pairs.setdefault(trial["pair"], []).append(trial["wall_seconds"])
     observed = [sum(pair) / 2 for pair in pairs.values() if len(pair) == 2]
-    if not observed and len(rows) == 2 and all(r["stage"] != "paired" for r in rows):
-        observed.append(sum(r["wall_seconds"] for r in rows) / 2)
+    if not observed:
+        for stages in (("first-access", "warmup"), (CONTROL,)):
+            initial = [r["wall_seconds"] for r in rows if r["stage"] in stages and r["status"] == "PASS"]
+            if len(initial) == 2:
+                observed.append(sum(initial) / 2)
     # Keep a 5% margin for orchestration. Do not select by direction of the difference.
     return round(count * max([FORECAST[name], *observed]) * 1.05, 2)
 
@@ -106,8 +125,13 @@ class Session:
         self.reports = {}
         self.finished = set()
         self.resources = None
-        self.summary = dict(schema_version=1, protocol=suite.PERF23, profile="windows-field-suite",
-                            status="IN_CORSO", planned_comparison_runs=22, completed_scenarios=0,
+        self.evidence = Evidence()
+        self.defaults = options.suite == suite.DEFAULTS
+        self.names = (DNP, SNP) if self.defaults else (DNP, SNP, BOTH)
+        self.planned = sum(len(schedule(name, 4 if name == DNP else 2, defaults=self.defaults))
+                           for name in self.names)
+        self.summary = dict(schema_version=1, protocol=options.suite, profile="windows-field-suite",
+                            status="IN_CORSO", planned_comparison_runs=self.planned, completed_scenarios=0,
                             compute_budget_seconds=COMPUTE, total_budget_seconds=TOTAL,
                             smoke={"status": "NON_ESEGUITO"}, preparation_probe={"status": "NON_ESEGUITO"},
                             extension="NON_ESEGUITO", scenarios={}, final_verification=False)
@@ -115,23 +139,29 @@ class Session:
     def checkpoint(self):
         self.summary["elapsed_seconds"] = round(time.monotonic() - self.options.started, 3)
         archive = write_archive(self.directory, self.summary, self.reports)
-        bench.save(self.directory, self.summary)
+        try:
+            bench.save(self.directory, self.summary)
+        except OSError:
+            # The verified ZIP is authoritative if only the redundant local copy fails.
+            print("Copia locale del riepilogo non aggiornata. Usa lo ZIP verificato.", file=sys.stderr)
         return archive
 
     def _unchanged(self):
         require(suite._stamps(self.plan) == self.initial, "Input o indici cambiati durante la sessione.")
 
     def prepare(self):
+        _check_space(self.directory)
         self.plan = suite.prepare(self.options, self.app)
         self.initial = suite._stamps(self.plan)
         self.summary["scenarios"] = {k: suite._description(k, v) for k, v in self.plan.items()}
-        self.samples = callers.sample_paths(self.plan[BOTH].bam)
-        inputs = self.plan[BOTH]
-        self.files = callers.input_files(self.samples, inputs.reference, inputs.dnp_panel, inputs.snp_panel)
+        inputs = self.plan[DNP]
+        self.samples = callers.sample_paths(inputs.bam)
+        self.files = callers.input_files(self.samples, inputs.reference, inputs.dnp_panel, self.plan[SNP].snp_panel)
         self.installs, self.helpers = versions.prepare(self.app, self.options.baseline, self.directory)
         self.builds = {arm: dict(version=v.version, commit=v.commit, image=v.image) for arm, v in self.installs.items()}
         self.hashes = bench.snapshot(self.files, deadline=self.deadline)
         self._unchanged()
+        _check_space(self.directory)
         self.summary["smoke"]["status"] = "IN_CORSO"
         self.checkpoint()
         print("Controllo sintetico dei quattro moduli a valle.", flush=True)
@@ -152,12 +182,14 @@ class Session:
     def launch(self, name, report, stage, pair, arm):
         self._unchanged()
         bench.bounded_wait(self.deadline, 0)
+        _check_space(self.directory)
         both = name == BOTH
         install = self.installs["candidate" if both else arm]
         bench.verify_installation(install)
-        diagnostic = not both and stage != "paired"
+        diagnostic = not both and stage in ("first-access", "warmup", CONTROL)
         request = self.plan[name]
         inputs = (self.samples, request.reference, request.dnp_panel, request.snp_panel)
+        mask, overrides = filters(self.defaults, stage, arm, request)
         # A separate data and runs directory for every launch, including warmups.
         label = f"{stage}-{pair}-{arm}"
         folder = self.directory / name / label
@@ -167,7 +199,7 @@ class Session:
         print(f"{name} · {label} · {(self.deadline - time.monotonic()) / 60:.1f} min disponibili", flush=True)
         self.checkpoint()
         code, seconds = callers.time_job(install, folder, label, arm == "overlap", *inputs,
-                                         ordinary_cli=not both, diagnostics=diagnostic, deadline=self.deadline)
+                                         limits=overrides, ordinary_cli=not both, diagnostics=diagnostic, deadline=self.deadline)
         require(versions._positive_number(seconds), "Durata non valida.")
         row["wall_seconds"] = seconds
         job = folder / "runs" / label
@@ -180,7 +212,12 @@ class Session:
         # Machine-local provenance only. No table hashes, identifiers or raw output in the ZIP.
         bench.save(folder, {"build": self.builds["candidate" if both else arm],
                             "stage": stage, "arm": arm, "pair": pair, "signatures": signature})
-        versions._check_signatures(report, signature, dnp_only_warmup=False)
+        counts = self.evidence.record(job, signature, arm != "stable", mask, diagnostic)
+        row["excluded_flags"] = mask
+        if counts:
+            row["read_identity"] = counts
+        if both or (arm == "candidate" and stage != CONTROL):
+            versions._check_signatures(report, signature, dnp_only_warmup=False)
         if both:
             _check_combined(signature, self.reports)
             row.update(_combined(job, arm == "overlap", self.samples))
@@ -197,7 +234,7 @@ class Session:
     def block(self, name, *, extension=False):
         rounds = 4 if extension else self.plan[name].rounds
         current = self.summary["scenarios"][name]
-        plan = schedule(name, rounds)
+        plan = schedule(name, rounds, defaults=self.defaults)
         before = self.reports.get(name, {}).get("trials", [])
         remaining = plan[len(before):]
         cost = estimate(name, len(remaining), before)
@@ -209,10 +246,11 @@ class Session:
         if extension:
             require(len(remaining) == 4 and name in self.finished, "Estensione SNP non bilanciata.")
             self.finished.remove(name)
-            self.summary.update(extension="IN_CORSO", planned_comparison_runs=26)
+            self.summary.update(extension="IN_CORSO", planned_comparison_runs=self.planned + 4)
         both = name == BOTH
         report = self.reports.setdefault(name, dict(
             schema_version=1, profile="windows-caller-pairs" if both else "windows-version-pairs",
+            comparison_scope="candidate-modes" if both else "user-defaults" if self.defaults else "matched-filters",
             builds={"candidate": self.builds["candidate"]} if both else self.builds, trials=[]))
         report.update(rounds=rounds, status="IN_CORSO")
         current.update(status="IN_CORSO", rounds=rounds, estimated_block_seconds=cost,
@@ -220,8 +258,8 @@ class Session:
         print(f"{current['output_free_mib']} MiB liberi sul disco dei risultati.", flush=True)
         for stage, pair, arm in remaining:
             self.launch(name, report, stage, pair, arm)
-            if stage == "warmup":
-                cost = estimate(name, rounds * 2, report["trials"])
+            if stage == "warmup" or (stage == CONTROL and arm == "candidate"):
+                cost = estimate(name, len(plan) - len(report["trials"]), report["trials"])
                 current["estimated_timed_seconds"] = cost
                 if time.monotonic() + cost > self.deadline:
                     raise bench.TimeBudgetExpired(f"Tempo insufficiente per le coppie complete di {name}.")
@@ -230,10 +268,13 @@ class Session:
             self.summary["extension"] = "ESEGUITO"
 
     def run_blocks(self):
-        for name in (DNP, SNP, BOTH):
+        for name in self.names:
             self.block(name)
-        if time.monotonic() + PROBE <= self.deadline:
+        if self.defaults:
+            self.summary["preparation_probe"] = {"status": "NON_PREVISTO"}
+        elif time.monotonic() + PROBE <= self.deadline:
             self._unchanged()
+            _check_space(self.directory)
             self.summary["preparation_probe"] = io_probe.compare_preparation(
                 self.app, self.plan[DNP], self.reports[DNP], self.deadline)
             require(self.summary["preparation_probe"]["status"] != "DATI_DIVERSI",
@@ -247,18 +288,24 @@ class Session:
     def qualify(self, name, report):
         rows = report["trials"]
         scenario = self.summary["scenarios"][name]
-        # Check the measured run as well as the diagnostic launch. A zero is
-        # evidence only if the runtime actually emitted the counter.
+        require([(r["stage"], r["pair"], r["arm"]) for r in rows]
+                == schedule(name, report["rounds"], defaults=self.defaults)
+                and all(r["status"] == "PASS" for r in rows), "Piano di confronto incompleto.")
+        # Distinguish raw DNP rows from decisions on individual windows. A raw
+        # repeat without a corresponding decision is still inconclusive.
         if name != SNP:
-            eligible = [row for row in rows if row["arm"] != "stable"]
-            counts = [step.get("repeated_qname_rows") for row in eligible
-                      for step in row["steps"] if step["kind"] == "dnp-call"]
-            if len(counts) != len(eligible) or any(type(n) is not int or n < 0 for n in counts):
-                scenario["reason"] = "QNAME_NON_VERIFICATO"
-                return
-            if any(counts):
-                scenario["reason"] = "QNAME_AMBIGUO"
-                return
+            for row in rows:
+                if row["arm"] == "stable":
+                    continue
+                step, = [s for s in row["steps"] if s["kind"] == "dnp-call"]
+                count = step.get("repeated_qname_rows")
+                checks = row["read_identity"]["dnp"]
+                if type(count) is not int or count < checks["repeated_positions"]:
+                    scenario["reason"] = "QNAME_NON_VERIFICATO"
+                    return
+                if count > checks["repeated_positions"] + checks["missing_only_positions"]:
+                    scenario["reason"] = "QNAME_NON_SPIEGATO"
+                    return
         if name == BOTH:
             comparison = _mode_summary(rows)
             if comparison is None:
@@ -266,6 +313,13 @@ class Session:
                 return
         else:
             suite._validate(name, report, {})
+            kind = name.removeprefix("primary-")
+            decisions = self.evidence.compare(kind, self.defaults)
+            scenario["scientific_checks"] = decisions
+            if not self.defaults and (decisions["identity_changes"] or decisions["zero_depth_changes"]):
+                scenario["reason"] = "RISULTATI_NON_EQUIVALENTI"
+                return
+            rows = [r for r in rows if r["stage"] != CONTROL]
             scenario["screen_evidence"] = suite._single_evidence(name, rows, rounds=report["rounds"], check_reader=True)
             if name == SNP:
                 profile = rows[1]["steps"][0].get("snp_profile") or {}
@@ -275,7 +329,10 @@ class Session:
                     return
             status, comparison = versions.summarize(rows, report["rounds"], None, None)
             require(status == "PASS", "Confronto fra versioni incompleto.")
-            scenario["analysis"] = analyze(rows)
+            if self.defaults:
+                comparison.pop("candidate_faster")
+            else:
+                scenario["analysis"] = analyze(rows)
         report.update(status="PASS", comparison=comparison)
         scenario["status"] = "PASS"
 
@@ -289,6 +346,8 @@ class Session:
             require(image == install.image, "Immagine del motore cambiata.")
         require(versions.baseline_app(self.options.baseline)[0] == self.installs["stable"].app,
                 "Installazione di riferimento cambiata.")
+        self.evidence.verify(self.finish)
+        self._unchanged()
         for name, report in self.reports.items():
             report.update(inputs_unchanged=True, status="CONFRONTO_INCOMPLETO")
             self.summary["scenarios"][name]["status"] = "CONFRONTO_INCOMPLETO"
@@ -306,6 +365,7 @@ class Session:
                 report.pop("comparison", None)
                 scenario = self.summary["scenarios"][name]
                 scenario.pop("analysis", None)
+                scenario.pop("scientific_checks", None)
                 scenario["status"] = status
         for report in self.reports.values():
             for trial in report["trials"]:
@@ -319,14 +379,24 @@ class Session:
         if self.summary["extension"] == "IN_CORSO":
             self.summary["extension"] = status
         self.summary["status"] = status
-        archive = self.checkpoint()
-        print(f"{status} · {self.summary['completed_scenarios']}/3 scenari validi\nZIP da condividere: {archive}", flush=True)
+        try:
+            archive = self.checkpoint()
+        except (Exception, KeyboardInterrupt) as exc:
+            reason = "SPAZIO_INSUFFICIENTE" if _disk_full(exc) else "ZIP_NON_VERIFICATO"
+            self.summary.update(status="FAIL", reason=reason)
+            previous = self.directory / "NewPat-Benchmark.zip"
+            if previous.is_file():
+                print(f"Chiusura non riuscita. Resta lo ZIP provvisorio verificato in {previous}", file=sys.stderr)
+            else:
+                print("Chiusura non riuscita. Nessuno ZIP verificato disponibile.", file=sys.stderr)
+            return 1
+        print(f"{status} · {self.summary['completed_scenarios']}/{len(self.names)} scenari validi\nZIP da condividere: {archive}", flush=True)
         return 0 if status == "PASS" else 1
 
     def execute(self):
-        self.checkpoint()
         status = "FAIL"
         try:
+            self.checkpoint()
             self.prepare()
             try:
                 self.run_blocks()
@@ -335,7 +405,7 @@ class Session:
                 status = "TEMPO_ESAURITO"
             self.verify()
             if status != "TEMPO_ESAURITO":
-                status = "PASS" if self.summary["completed_scenarios"] == 3 else "CONFRONTO_INCOMPLETO"
+                status = "PASS" if self.summary["completed_scenarios"] == len(self.names) else "CONFRONTO_INCOMPLETO"
         except bench.TimeBudgetExpired:
             status = "TEMPO_ESAURITO"
         except KeyboardInterrupt:
@@ -346,6 +416,8 @@ class Session:
             print(str(exc), file=sys.stderr)
         except Exception as exc:
             status = "FAIL"
+            if _disk_full(exc):
+                self.summary["reason"] = "SPAZIO_INSUFFICIENTE"
             try:
                 (self.directory / "errore-locale.log").write_text(traceback.format_exc(), encoding="utf-8")
             except OSError:
@@ -373,11 +445,13 @@ def supervise(options, app, output):
     started = options.started
     directory = output / ("NP-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:6])
     directory.mkdir(parents=True)
-    print(f"PERF-23 · massimo 120 minuti · 22 avvii e 4 facoltativi\n{directory}", flush=True)
-    archive = Session(options, app, directory).checkpoint()
+    session = Session(options, app, directory)
+    scope = "valori predefiniti" if session.defaults else "filtri uguali"
+    print(f"PERF-23 R · {scope} · massimo 120 minuti · {session.planned} avvii e 4 facoltativi\n{directory}", flush=True)
+    archive = session.checkpoint()
     command = [sys.executable, "-I", "-B", "-X", "utf8", "-u", str(Path(__file__).resolve()),
                "--app", str(app), "--baseline", str(options.baseline), "--data-dir", str(options.data_dir),
-               "--directory", str(directory), "--started", str(started)]
+               "--directory", str(directory), "--started", str(started), "--suite", options.suite]
     worker = subprocess.Popen(command)
     status = wait_worker(worker, started + TOTAL - 5)
     if getattr(options, "show_archive", False):
@@ -393,6 +467,6 @@ if __name__ == "__main__":
     for flag in ("app", "baseline", "data-dir", "directory"):
         parser.add_argument("--" + flag, type=Path, required=True)
     parser.add_argument("--started", type=float, required=True)
+    parser.add_argument("--suite", choices=(suite.PERF23, suite.DEFAULTS), required=True)
     args = parser.parse_args()
-    args.suite = suite.PERF23
     sys.exit(Session(args, args.app, args.directory).execute())

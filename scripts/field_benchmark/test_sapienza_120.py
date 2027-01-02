@@ -1,10 +1,12 @@
 """PERF-23. Real kit, installed-output validation and ZIP, disposable clients and clock."""
+import csv
 import json
 import os
 from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 import pytest
 
@@ -14,6 +16,98 @@ from test_caller_comparison import installed_command
 from test_field_benchmark import write
 from test_single_60 import document
 from test_windows_suite import field, archive
+from newpat.scientific_options import effective_config, load_scientific_config
+
+
+def _write_table(root, path, rows):
+    with path.open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]), delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    return dict(path=path.relative_to(root).as_posix(), sha256=bench.digest(path))
+
+
+def _results(root, step, argv, fixture):
+    kind = step["workflow"].split("-")[0]
+    dnp = kind == "dnp"
+    stable = Path(argv[argv.index("--fake-app") + 1]).name == "stable"
+    overrides = [argv[i + 1] for i, flag in enumerate(argv) if flag == "--set"]
+    settings = load_scientific_config(None, overrides)
+    params = effective_config(settings, [step["workflow"]])[step["workflow"]]
+    if stable and step["workflow"] not in settings:
+        params["excluded_flags"] = 1796
+    mask = params["excluded_flags"]
+    base = root / "steps" / step["id"]
+    out = base / "output"
+    diagnostic = "--performance-diagnostics" in argv
+    defect = fixture.defect if kind == fixture.kind and not stable else None
+    if defect == "wrong-mask":
+        params["excluded_flags"] = 1796
+    if defect == "wrong-quality":
+        params["min_base_quality"] += 1
+    for target in (out / "scientific-settings.json", base / "work/effective-scientific-settings.json"):
+        write(target, dict(workflow=step["workflow"], parameters=params))
+    artifacts = step["artifacts"]
+    alias = artifacts[kind + "-tables"][0]["sample"]
+    rows, summaries, events = [], [], []
+    action = fixture.action_qname if not stable and fixture.kind in (kind, "both") else None
+    for i, start in enumerate((220021, 220046, 220058)):
+        ref, alt = ("AA", "GG") if dnp else ("A", "G")
+        locus = dict(chr="chr1", REF=ref, ALT=alt)
+        locus.update(dict(pos1=start, pos2=start+1) if dnp else dict(pos=start))
+        empty = dict(N_REF=0, N_ALT=0, N_Other=0, total_count="NA" if dnp else 0, GT="NA",
+                     GL0=0 if dnp else "NA", GL1=0 if dnp else "NA", GL2=0 if dnp else "NA",
+                     combined_bases="NA", combined_counts="NA", reads_discarded_for_indels="NA",
+                     ratio_reads_discarded_for_indels="NA")
+        if not dnp:
+            empty["ratio"] = "NA"
+        depth = 1 + int(i == 0 and mask == 1796 and fixture.supplementary)
+        if i == 0 and (defect == "other-locus" or (defect == "late" and not diagnostic)
+                       or (defect == "wrong-control" and mask == 1796)):
+            depth += 1
+        row = dict(locus, **dict(empty, N_REF=depth, total_count=depth, GT="0/0", combined_bases=ref,
+                                 combined_counts=depth, GL0=-.01, GL1=-.71, GL2=-1.38))
+        if not dnp:
+            row["ratio"] = 1
+        if dnp and fixture.placeholder and i == 2:
+            row.update(empty)
+            if stable:
+                row.update(reads_discarded_for_indels=1, ratio_reads_discarded_for_indels=1)
+            elif diagnostic:
+                _write_table(root, base / "work/dnp-zero-depth.tsv", [
+                    dict(chr="chr1", position=p) for p in range(start-1, start + (2 if defect == "gap" else 3))])
+        if action and i == 1:
+            reason = fixture.reason
+            events.append(dict(sample="sample_0001", chr="chr1", pos1=start, pos2=start + dnp,
+                               position=start-1, reason=reason, action=action))
+            if action == "exclude_marker":
+                row.update(empty)
+            if defect == "residual":
+                row["GL1"] = 1
+            if defect == "group-change":
+                row["N_REF"] += 1
+            row["read_identity"] = f"{start-1}:{reason}:{action}"
+            if defect == "wrong-event":
+                events[-1]["position"] += 1
+        elif action:
+            row["read_identity"] = "NA"
+        rows.append(row)
+        summaries.append(dict(locus, GT_sample_0001="1/1" if defect == "summary" else row["GT"]))
+    item = _write_table(root, out / "counts.tsv", rows)
+    if dnp:
+        item["native_name"] = "sample_0001"
+    artifacts[kind + "-tables"] = [dict(item, sample=alias)]
+    artifacts[kind + "-summary"]["genotypes"] = _write_table(root, out / "genotypes.tsv", summaries)
+    artifacts["quality_warnings"] = []
+    if not stable and defect != "unchecked":
+        artifacts["read-identity-check"] = dict(schema_version=1, events=len(events))
+    if events:
+        artifacts["read-identity"] = _write_table(root, out / "read_identity.tsv", events)
+        artifacts["quality_warnings"].append(dict(code="output.read_identity", sample=alias, marker=kind.upper(),
+            excluded_markers=int(action == "exclude_marker"), partial_markers=int(action == "exclude_group"),
+            missing_names=int(fixture.reason == "missing_qname"), message="privato"))
+        if defect == "wrong-warning":
+            artifacts["quality_warnings"][0]["partial_markers"] += 1
 
 
 def emit(argv, env, fixture):
@@ -53,6 +147,7 @@ def emit(argv, env, fixture):
         step["id"] = definition["id"] = identifier
         step["work_dir"] = target + "/work"
         step["artifacts"] = json.loads(json.dumps(step["artifacts"]).replace(old + "/", target + "/"))
+        _results(root, step, argv, fixture)
         work = root / target / "work"
         acquisition = work / ("dnp-pileup.json" if dnp else "snp-acquisition.json")
         doc = bench.read(acquisition)
@@ -86,7 +181,8 @@ def session(field, monkeypatch):
     folder = output / "test"
     folder.mkdir(parents=True)
     state = SimpleNamespace(now=100, events=[], action="generated", repeated=0, oom=False, profile=True,
-                            probe="PASS", advance=0, timeout=None, interrupt=None, changed=None, hashes=0,
+                            kind="snp", defect=None, action_qname=None, reason="repeated_qname",
+                            supplementary=False, placeholder=False, probe="PASS", advance=0, timeout=None, interrupt=None, changed=None, hashes=0,
                             final_delay=0, probe_calls=0, cancelled=[], output=output, options=opts)
     timer = SimpleNamespace(monotonic=lambda: state.now)
     monkeypatch.setattr(kit, "time", timer)
@@ -286,3 +382,158 @@ def test_no_admission_for_unaffordable_block(session):
     assert session.run.execute() == 1
     summary, reports = archive(session.output)
     assert summary["status"] == "TEMPO_ESAURITO" and not reports and not session.events
+
+
+def _defaults(session):
+    session.options.suite = kit.suite.DEFAULTS
+    session.run = kit.Session(session.options, session.run.app, session.run.directory)
+
+
+def test_defaults_cross_check_both_masks_without_timing_the_controls(session):
+    _defaults(session)
+    session.supplementary = True
+    session.kind = "both"
+    session.action_qname = "exclude_marker"
+    session.repeated = 1
+    session.placeholder = True
+    assert session.run.execute() == 0
+    summary, reports = archive(session.output)
+    assert summary["protocol"] == kit.suite.DEFAULTS
+    assert summary["completed_scenarios"] == 2 and session.probe_calls == 0
+    assert summary["planned_comparison_runs"] == len(session.events) == 24
+    assert set(reports) == {kit.DNP, kit.SNP}
+    for cmd in session.events:
+        control = cmd[cmd.index("--run-name") + 1].startswith("filter-control-")
+        assert ("--set" in cmd) is control
+    for name, report in reports.items():
+        scenario = summary["scenarios"][name]
+        checks = scenario["scientific_checks"]
+        assert checks["markers"] == 3 and checks["filter_changes"] == 1
+        assert checks["identity_changes"] == checks["legacy_identity_changes"] == 1
+        assert checks["zero_depth_changes"] == checks["legacy_zero_depth_changes"] == int(name == kit.DNP)
+        assert checks["changed_markers"] == 2 + (name == kit.DNP)
+        assert report["comparison_scope"] == "user-defaults"
+        assert "analysis" not in scenario and "candidate_faster" not in report["comparison"]
+        assert len(report["comparison"]["pairs"]) == 4
+        trials = report["trials"]
+        assert [(r["stage"], r["pair"], r["arm"]) for r in trials] == kit.schedule(name, 4, defaults=True)
+        assert [r["excluded_flags"] for r in trials[:4]] == [1796, 3844, 3844, 1796]
+        for trial in trials[4:]:
+            assert trial["excluded_flags"] == (1796 if trial["arm"] == "stable" else 3844)
+    with ZipFile(session.run.directory / "NewPat-Benchmark.zip") as z:
+        assert "Tempo percepito" in z.read("LEGGIMI.txt").decode()
+        data = b"".join(z.read(name) for name in z.namelist())
+        assert all(secret not in data for secret in (b"sample_0001", b"220046", b"read_identity.tsv", b"chr1"))
+
+
+@pytest.mark.parametrize("kind", ["dnp", "snp"])
+@pytest.mark.parametrize("action,reason", [("exclude_group", "repeated_qname"),
+                                            ("exclude_marker", "missing_qname"),
+                                            ("exclude_marker", "repeated_qname")])
+def test_matched_comparison_requires_equivalent_results(session, kind, action, reason):
+    session.kind, session.action_qname, session.reason = kind, action, reason
+    session.repeated = int(kind == "dnp" and reason == "repeated_qname")
+    assert session.run.execute() == int(action == "exclude_marker")
+    summary, reports = archive(session.output)
+    name = "primary-" + kind
+    assert all(r["excluded_flags"] == 3844 for report in reports.values() for r in report["trials"])
+    assert all(cmd.count("--set") == (2 if "both" in cmd else 1) for cmd in session.events)
+    assert reports[name]["comparison_scope"] == "matched-filters"
+    scenario = summary["scenarios"][name]
+    checks = scenario["scientific_checks"]
+    assert checks["excluded_markers"] == checks["identity_changes"] == int(action == "exclude_marker")
+    assert checks["partial_markers"] == int(action == "exclude_group")
+    assert checks["missing_names"] == int(reason == "missing_qname")
+    for row in reports[kit.BOTH]["trials"]:
+        assert row["read_identity"][kind]["excluded_markers"] == checks["excluded_markers"]
+    if action == "exclude_marker":
+        assert scenario["reason"] == "RISULTATI_NON_EQUIVALENTI"
+        assert "analysis" not in scenario and "comparison" not in reports[name]
+    else:
+        assert scenario["status"] == "PASS" and reports[name]["comparison"]["pairs"]
+
+
+@pytest.mark.parametrize("defect", ["wrong-mask", "wrong-quality", "unchecked", "summary", "residual",
+                                    "wrong-control", "wrong-warning", "wrong-event", "other-locus", "late",
+                                    "group-change", "gap"])
+def test_scientific_discrepancy_invalidates_even_previous_pairs(session, defect):
+    if defect == "wrong-control":
+        _defaults(session)
+    if defect == "gap":
+        session.kind = "dnp"
+        session.placeholder = True
+    session.defect = defect
+    if defect not in ("unchecked", "gap"):
+        session.action_qname = "exclude_group" if defect == "group-change" else "exclude_marker"
+    assert session.run.execute() == 1
+    summary, reports = archive(session.output)
+    assert summary["status"] == "FAIL" and not summary["final_verification"]
+    assert not any("comparison" in report for report in reports.values())
+    assert all("analysis" not in s for s in summary["scenarios"].values())
+
+
+def test_complete_zero_depth_window_is_a_scientific_change_not_equivalent_work(session):
+    session.placeholder = True
+    assert session.run.execute() == 1
+    summary, reports = archive(session.output)
+    dnp = summary["scenarios"][kit.DNP]
+    assert dnp["scientific_checks"]["zero_depth_changes"] == 1
+    assert dnp["reason"] == "RISULTATI_NON_EQUIVALENTI" and "comparison" not in reports[kit.DNP]
+    assert reports[kit.SNP]["status"] == "PASS"
+
+
+@pytest.mark.parametrize("filename", ["output/counts.tsv", "work/effective-scientific-settings.json",
+                                      "output/read_identity.tsv"])
+def test_rechecks_private_results_after_last_pair(session, monkeypatch, filename):
+    finish = session.run.verify
+
+    def change():
+        step = next(session.run.directory.glob("primary-dnp/warmup-*/runs/*/output/workflow/steps/dnp"))
+        (step / filename).write_bytes(b"edited")
+        finish()
+
+    monkeypatch.setattr(session.run, "verify", change)
+    assert session.run.execute() == 1
+    summary, reports = archive(session.output)
+    assert summary["status"] == "FAIL" and not any("comparison" in report for report in reports.values())
+
+
+@pytest.mark.parametrize("when", [0, 3])
+def test_check_free_space_before_start_and_every_launch(session, monkeypatch, when):
+    def usage(path):
+        return SimpleNamespace(free=kit.CHECKPOINT_RESERVE - 1 if len(session.events) >= when else 2**30)
+
+    monkeypatch.setattr(kit.shutil, "disk_usage", usage)
+    assert session.run.execute() == 1 and len(session.events) == when
+    summary, reports = archive(session.output)
+    assert summary["reason"] == "SPAZIO_INSUFFICIENTE" and summary["status"] == "FAIL"
+    assert not any("comparison" in r for r in reports.values())
+
+
+def test_disk_fills_during_last_zip_retains_last_verified_checkpoint(session, monkeypatch):
+    save = kit.write_archive
+    previous = []
+
+    def interrupted(directory, summary, reports):
+        if summary["status"] == "PASS":
+            previous.append((directory / "NewPat-Benchmark.zip").read_bytes())
+            raise OSError(kit.errno.ENOSPC, "disk full")
+        return save(directory, summary, reports)
+
+    monkeypatch.setattr(kit, "write_archive", interrupted)
+    assert session.run.execute() == 1
+    assert session.run.summary["reason"] == "SPAZIO_INSUFFICIENTE"
+    assert previous == [(session.run.directory / "NewPat-Benchmark.zip").read_bytes()]
+    summary, reports = archive(session.output)
+    assert summary["status"] == "IN_CORSO" and not summary["final_verification"]
+    assert not any("comparison" in r for r in reports.values())
+
+
+def test_timeout_during_filter_control_never_qualifies_defaults(session):
+    _defaults(session)
+    session.timeout = 4
+    assert session.run.execute() == 1
+    summary, reports = archive(session.output)
+    assert session.cancelled == ["filter-control-0-candidate"]
+    assert summary["status"] == "TEMPO_ESAURITO" and summary["completed_scenarios"] == 0
+    assert "comparison" not in reports[kit.DNP]

@@ -161,3 +161,26 @@ def test_linux_selection_failure_and_index_cost_survive_the_filtered_archive(tmp
         item = _acquisition_costs(dict(processes=[dict(selection, returncode=code)]))
         assert item.get("selection_sigxfsz") == (0 if type(code) is int else None)
     assert "selection_failures" not in _acquisition_costs({})
+
+
+@pytest.mark.parametrize("defect", ["omitted", "stale", "interrupted"])
+def test_well_formed_but_incomplete_zip_never_replaces_previous_checkpoint(tmp_path, monkeypatch, defect):
+    path = write_archive(tmp_path, {"status": "IN_CORSO"}, {})
+    before = path.read_bytes()
+    write = ZipFile.writestr
+
+    def incomplete(self, member, payload, **kwargs):
+        if member.filename == "reports/primary-snp.json":
+            if defect == "omitted":
+                return
+            if defect == "interrupted":
+                raise KeyboardInterrupt
+            payload = "{}"
+        return write(self, member, payload, **kwargs)
+
+    monkeypatch.setattr(ZipFile, "writestr", incomplete)
+    with pytest.raises(KeyboardInterrupt if defect == "interrupted" else ValueError):
+        write_archive(tmp_path, {"status": "PASS"}, {"primary-snp": {"status": "PASS"}})
+    assert path.read_bytes() == before and list(tmp_path.iterdir()) == [path]
+    with ZipFile(path) as z:
+        assert z.testzip() is None and json.loads(z.read("summary.json"))["status"] == "IN_CORSO"

@@ -49,6 +49,7 @@ FOCUSED = "joint-60"
 SINGLE = "single-60"
 PERF22 = "perf22-60"
 PERF23 = "perf23-120"
+DEFAULTS = "perf23-defaults-120"
 # Leave time to request a scoped stop, check the last input hashes and finish the ZIP.
 COMPUTE_SECONDS = 58 * 60 + 30
 
@@ -68,9 +69,10 @@ def prepare(options, app):
     selected = "joint" if options.suite == FOCUSED else options.suite
     names = ("primary-dnp", "primary-snp") if selected in (SINGLE, PERF22) else (selected,)
     cases = [case for case in CASES if selected == "full" or case.name in names]
-    if selected == PERF23:
-        cases = [Case("primary-dnp", (0,), "dnp", rounds=4), Case("primary-snp", (0,), "snp"),
-                 Case("primary-both", (0,))]
+    if selected in (PERF23, DEFAULTS):
+        cases = [Case("primary-dnp", (0,), "dnp", rounds=4), Case("primary-snp", (0,), "snp")]
+        if selected == PERF23:
+            cases.append(Case("primary-both", (0,)))
     require(cases, "Scenario sconosciuto.")
     directory = app / "src/newpat/desktop/panel_data"
     catalog = bench.read(directory / "catalog.json")
@@ -258,7 +260,7 @@ def run(options, app, output):
     compare_screen = getattr(options, "compare_screen", False)
     require(not (probe or compare_screen) or options.suite == SINGLE,
             "Le misure aggiuntive richiedono --suite single-60.")
-    if options.suite == PERF23:
+    if options.suite in (PERF23, DEFAULTS):
         from sapienza_120 import supervise
         return supervise(options, app, output)
     plan = prepare(options, app)
@@ -430,7 +432,7 @@ def main(argv):
     downloads = Path.home() / "Downloads"
     parser = argparse.ArgumentParser(description="Benchmark Windows con pannelli integrati GRCh37.")
     parser.add_argument("--app", type=Path, required=True)
-    parser.add_argument("--suite", choices=["full", FOCUSED, SINGLE, PERF22, PERF23, *(case.name for case in CASES)], required=True)
+    parser.add_argument("--suite", choices=["full", FOCUSED, SINGLE, PERF22, PERF23, DEFAULTS, *(case.name for case in CASES)], required=True)
     parser.add_argument("--probe-io", action="store_true")
     parser.add_argument("--compare-screen", action="store_true")
     parser.add_argument("--baseline", type=Path, default=downloads / "NewPat-0.9.100-Windows-complete/NewPat/current.json")
@@ -438,7 +440,7 @@ def main(argv):
     parser.add_argument("--output", type=Path)
     options = parser.parse_args(argv)
     options.started = started
-    options.show_archive = options.suite in (FOCUSED, SINGLE, PERF22, PERF23)
+    options.show_archive = options.suite in (FOCUSED, SINGLE, PERF22, PERF23, DEFAULTS)
     require(sys.platform == "win32", "La suite richiede le due installazioni Windows.")
     app = options.app.expanduser().resolve(strict=True)
     read_identity(app)

@@ -58,8 +58,9 @@ sys.platform = "win32"
 
 def run(options, app, output):
     assert sys.flags.isolated and sys.flags.utf8_mode and sys.flags.dont_write_bytecode
-    assert options.suite in ("full", "joint-60", "single-60", "perf22-60", "perf23-120") and output.name == "Risultati privati"
-    assert options.show_archive is (options.suite in ("joint-60", "single-60", "perf22-60", "perf23-120"))
+    focused = ("joint-60", "single-60", "perf22-60", "perf23-120", "perf23-defaults-120")
+    assert options.suite in ("full", *focused) and output.name == "Risultati privati"
+    assert options.show_archive is (options.suite in focused)
     Path("launched.json").write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
     return 17
 """)
@@ -72,12 +73,14 @@ def _run(tmp_path, command):
 
 
 @pytest.mark.parametrize("flags", [["--suite", "full"], ["--suite", "perf22-60"], ["--suite", "perf23-120"],
-                                   ["--suite", "single-60", "--probe-io", "--compare-screen"]])
+                                   ["--suite", "perf23-defaults-120"], ["--suite", "single-60", "--probe-io", "--compare-screen"]])
 def test_isolated_python_dispatches_from_the_extracted_kit(tmp_path, extracted, flags):
     """Keep the real Python half executable on builders without PowerShell."""
     app = tmp_path / "ZIP con spazi è"
     _installation(app, extracted)
     assert "--suite perf23-120" in (extracted / "Benchmark-Sapienza-PERF23.cmd").read_text()
+    assert "--suite perf23-defaults-120" in (extracted / "Benchmark-Sapienza-PERF23-Default.cmd").read_text()
+    assert (extracted / "field_benchmark/caller_evidence.py").is_file()
     assert (extracted / "field_benchmark/sapienza_120.py").is_file()
     assert "--suite perf22-60" in (extracted / "Benchmark-Sapienza-PERF22.cmd").read_text()
     assert (extracted / "field_benchmark/preparation_probe.py").is_file()
@@ -119,7 +122,8 @@ def test_powershell_selects_exactly_one_ready_installation_without_dialogs(tmp_p
 
     _write(app / ".runtime/backend.json", BINDING)
     for flag in (["--suite=full"], ["--suite", "full"], ["--suite", "joint-60"], ["--suite", "single-60"],
-                 ["--suite", "perf22-60"], ["--suite", "perf23-120"], ["--suite", "single-60", "--probe-io", "--compare-screen"]):
+                 ["--suite", "perf22-60"], ["--suite", "perf23-120"], ["--suite", "perf23-defaults-120"],
+                 ["--suite", "single-60", "--probe-io", "--compare-screen"]):
         args = [*flag, "--output", str(tmp_path / "Risultati privati")]
         result = _run(tmp_path, [*command, *args])
         assert result.returncode == 17, result.stdout

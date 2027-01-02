@@ -77,6 +77,9 @@ _USAGE = {
     "telemetry_status": {"complete", "partial", "unavailable"},
 }
 _TRIAL = {
+    "excluded_flags": float,
+    "read_identity": {k: _numbers("markers excluded_markers partial_markers missing_names repeated_positions missing_only_positions")
+                      for k in ("dnp", "snp")},
     **_numbers("overlap_seconds worker_overlap_seconds admission_seconds cgroup_peak_mib admission_index_seconds"),
     "decision": {"ordinary", "admitted", "fallback"}, "worker_records_complete": bool,
     "reason": {"admitted", "runtime-capacity-or-dnp-estimate-unavailable", "runtime-worker-ceiling",
@@ -86,13 +89,14 @@ _TRIAL = {
                     for kind in ("dnp-call", "snp-call")},
     **_numbers("pair wall_seconds caller_active_seconds outside_callers_seconds host_reference_check_seconds"), "performance_diagnostics": bool,
     "caller": {"dnp", "both"},
-    "stage": {"first-access", "warmup", "paired", "panel-control"}, "arm": {"candidate", "stable", "ordinary", "overlap"}, "status": _STATUS,
+    "stage": {"first-access", "warmup", "paired", "panel-control", "filter-control"}, "arm": {"candidate", "stable", "ordinary", "overlap"}, "status": _STATUS,
     "budget": _numbers("worker_ceiling cpu_limit memory_capacity_mib memory_budget_mib memory_reserve_fraction"),
     "vm": _numbers("cpus memory_mib"),
     "admission": {**_numbers("participants_at_admission assigned_cpus assigned_memory_mib"), "waited": bool},
     "isolated": bool, "steps": [_STEP], "snp_estimates": [_ESTIMATE], "usage": _USAGE,
 }
 _REPORT = {
+    "comparison_scope": {"candidate-modes", "matched-filters", "user-defaults"},
     "warmup_scope": {"joint-dnp-only"},
     **_numbers("schema_version rounds requested_cpus requested_memory_mib preparation_seconds"),
     "profile": {"windows-version-pairs", "windows-caller-pairs"}, "status": _STATUS, "inputs_unchanged": bool,
@@ -143,14 +147,25 @@ def _readme(summary, reports):
     status = _project(summary.get("status"), _STATUS)
     lines = ["NewPat | Confronto delle versioni installate", "",
              "Stato della suite  " + (status or "non disponibile")]
-    if summary.get("protocol") == "perf23-120":
-        lines += ["PERF-23 · 120 minuti inclusa la chiusura. IN_CORSO indica uno ZIP provvisorio.",
-                  "DNP e SNP separati confrontano le versioni. Il combinato confronta solo la stessa 1.0.",
-                  "Per il combinato la differenza è simultanea meno ordinaria. Un ripiego non dimostra simultaneità.",
-                  "I tempi interni SNP e la memoria del processo R sono diagnostici, esclusi dalle coppie.",
-                  "Le letture logiche e i contatori di processo non misurano il traffico fisico del disco.",
-                  "Controllare le righe DNP con nomi ripetuti. Il comportamento scientifico è in verifica.",
-                  "Non usare per conclusioni uno scenario incompleto o privo della verifica finale."]
+    if summary.get("protocol") in ("perf23-120", "perf23-defaults-120"):
+        lines += ["PERF-23 R · 120 minuti inclusa la chiusura. IN_CORSO indica uno ZIP provvisorio.",
+                  "Per DNP e SNP, excluded_markers conta i marker esclusi e partial_markers gli altri marker",
+                  "con gruppi incompleti omessi. missing_names è un sottoinsieme dei marker esclusi.",
+                  "Il numero di posizioni con nomi ripetuti può differire dal numero dei marker interessati.",
+                  "zero_depth_changes conta le correzioni DNP dovute ai segnaposto a profondità zero.",
+                  "Usare solo scenari completi con verifica finale. La diagnostica è esclusa dalle coppie."]
+        if summary["protocol"] == "perf23-defaults-120":
+            lines += ["Tempo percepito con i valori predefiniti, 1796 nella 0.9.100 e 3844 nella 1.0.",
+                      "Questi tempi includono il cambio di filtro e non isolano la velocità del codice.",
+                      "I controlli incrociati filter-control sono esclusi dalle coppie.",
+                      "filter_changes misura l’effetto della maschera nella 0.9.100. identity_changes misura",
+                      "le differenze per identità a 3844. I due insiemi possono sovrapporsi.",
+                      "changed_markers riporta il totale dei marker con valori diversi fra i due profili.",
+                      "I parametri della 1.0 sono in signatures. La maschera effettiva è in ogni prova."]
+        else:
+            lines += ["DNP e SNP separati confrontano le versioni con gli stessi filtri (3844).",
+                      "Il combinato confronta la stessa 1.0, simultanea meno ordinaria.",
+                      "Un ripiego non dimostra simultaneità. I contatori logici non misurano il traffico fisico."]
     if summary.get("protocol") in ("single-60", "perf22-60"):
         perf22 = summary["protocol"] == "perf22-60"
         lines += ["Un BAM intero, quattro coppie DNP e due SNP a ordine invertito." if perf22 else
@@ -221,12 +236,12 @@ def _readme(summary, reports):
         delta = (report.get("comparison") or {}).get("median_delta_seconds")
         if delta is not None:
             line += f"  {delta:+.2f} s".replace(".", ",")
-        if summary.get("protocol") == "perf23-120":
+        if summary.get("protocol") in ("perf23-120", "perf23-defaults-120"):
             reason = summary["scenarios"][name].get("reason")
             if reason:
                 line += "    " + reason
         lines.append(line)
-        if summary.get("protocol") in ("joint-60", "single-60", "perf22-60", "perf23-120") and report.get("status") == "PASS":
+        if summary.get("protocol") in ("joint-60", "single-60", "perf22-60", "perf23-120", "perf23-defaults-120") and report.get("status") == "PASS":
             for pair in (report.get("comparison") or {}).get("pairs", []):
                 if report.get("profile") == "windows-caller-pairs":
                     keys = ("pair", "ordinary_seconds", "overlap_seconds", "delta_seconds", "delta_percent")
@@ -254,16 +269,18 @@ def write_archive(session: Path, summary: dict, reports: dict[str, dict]) -> Pat
         raise ValueError("Nome di scenario non riconosciuto.")
     public = {key: _public_report(report) for key, report in reports.items()}
     destination = session / "NewPat-Benchmark.zip"
+    members = {"summary.json": _json(summary), "LEGGIMI.txt": _readme(summary, public)}
+    members.update({f"reports/{name}.json": _json(report) for name, report in public.items()})
     with TemporaryDirectory(dir=session) as staging:
         path = Path(staging) / destination.name
         with ZipFile(path, "x") as archive:
             # ZipInfo avoids copying any filesystem metadata or local timestamps.
-            archive.writestr(ZipInfo("summary.json"), _json(summary), compress_type=ZIP_DEFLATED)
-            archive.writestr(ZipInfo("LEGGIMI.txt"), _readme(summary, public), compress_type=ZIP_DEFLATED)
-            for name, report in public.items():
-                archive.writestr(ZipInfo(f"reports/{name}.json"), _json(report), compress_type=ZIP_DEFLATED)
+            for name, content in members.items():
+                archive.writestr(ZipInfo(name), content, compress_type=ZIP_DEFLATED)
         with ZipFile(path) as archive:
-            if archive.testzip() is not None:
+            # A truncated set of members or stale but valid JSON can also pass CRC.
+            if (archive.namelist() != list(members) or archive.testzip() is not None
+                    or any(archive.read(k) != v.encode("utf-8") for k, v in members.items())):
                 raise ValueError("Verifica dello ZIP non riuscita.")
         path.replace(destination)
     return destination
