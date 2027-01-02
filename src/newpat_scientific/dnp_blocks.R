@@ -371,7 +371,7 @@ newpat_dnp_worker_memory_mib <- function(plan) {
 # Each task holds at most one parsed block. Keep the input descriptor local
 # to the worker and release each sample's scientific workspace before the next.
 newpat_dnp_run_sample_group <- function(index, block, labels, ref_alt, computations,
-                                       columns, sample_numbers, block_number) {
+                                       columns, sample_numbers, block_number, audit_zero = FALSE) {
   started_at <- as.numeric(Sys.time())
   read_start <- proc.time()[["elapsed"]]
   connection <- file(index$path, open = "rb")
@@ -392,6 +392,14 @@ newpat_dnp_run_sample_group <- function(index, block, labels, ref_alt, computati
     compute_start <- proc.time()[["elapsed"]]
     result <- computations[[number]](sample, block_labels, block_refs)
     compute_seconds <- proc.time()[["elapsed"]] - compute_start
+    # The legacy DNP reader could count the '*' placeholders as one
+    # discarded indel. Keep only the coordinates needed to prove that case
+    # in the single-sample diagnostic run. Never retain bases or read names.
+    zero <- NULL
+    if (audit_zero) {
+      at <- which(sample$V4 == 0L & sample$V5 == "*" & sample$V6 == "*" & sample$V7 == "*")
+      if (length(at)) zero <- data.frame(chr = sample$V1[at], position = as.integer(sample$V2[at]))
+    }
     rm(sample)
     if (i == length(sample_numbers)) pileup <<- NULL
     # Count the shared read once, on the first sample in the scheduled group.
@@ -401,7 +409,7 @@ newpat_dnp_run_sample_group <- function(index, block, labels, ref_alt, computati
                    compute_seconds = compute_seconds,
                    elapsed_seconds = proc.time()[["elapsed"]] - sample_elapsed)
     gc(verbose = FALSE)
-    list(result = result, metric = metric, started_at = sample_start,
+    list(result = result, metric = metric, zero = zero, started_at = sample_start,
          finished_at = as.numeric(Sys.time()), sample_number = number, block_number = block_number)
   })
 }
@@ -501,12 +509,13 @@ newpat_dnp_process_samples <- function(index, plan, labels, ref_alt, computation
     task_count <- length(block_numbers)
   }
   completed <- integer(sample_count)
+  audit_zero <- per_sample && sample_count == 1L && nzchar(Sys.getenv("NEWPAT_PERFORMANCE_DIR"))
   run_task <- function(number) {
     if (per_sample) {
       sample <- sample_ids[[number]]
       block <- block_ids[[number]]
       return(newpat_dnp_run_sample_group(index[[sample]], plan[[sample]]$blocks[[block]],
-        labels, ref_alt, computations, NULL, sample, block))
+        labels, ref_alt, computations, NULL, sample, block, audit_zero))
     }
     if (shared) {
       block_number <- block_numbers[[number]]
@@ -551,6 +560,11 @@ newpat_dnp_process_samples <- function(index, plan, labels, ref_alt, computation
     })
   pool_workers <- attr(groups, "workers")
   values <- unlist(groups, recursive = FALSE, use.names = FALSE)
+  if (audit_zero) {
+    zero <- do.call(rbind, lapply(values, function(value) value$zero))
+    if (!is.null(zero)) write.table(unique(zero), file.path("work", "dnp-zero-depth.tsv"),
+                                    sep = "\t", quote = FALSE, row.names = FALSE)
+  }
   # Count observed concurrency separately from the resource-policy upper bound.
   # End events precede start events at equal timestamps; empty intervals do not
   # imply overlap. These timestamps describe successful tasks, not predictions.

@@ -172,7 +172,7 @@ class WindowEvidence(unittest.TestCase):
             fields = dict(samples=[{"sample_id": control.stem, "path": str(control)}], parallel=False)
             output = "individual_outputs/full_output_sample_0001.txt"
         proc = execute_workflow(workflow, run, scientific_settings=PROFILE, panel=str(panel),
-                                env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1"),
+                                env=dict(os.environ, NEWPAT_DNP_KEEP_PILEUP="1", NEWPAT_PERFORMANCE_DIR=str(root / "metrics")),
                                 reference=str(ref), timeout=180, **fields)
         self.assertEqual(proc.returncode, 0, proc.stderr[-1500:])
         calls = table(run / "output" / output)
@@ -196,6 +196,11 @@ class WindowEvidence(unittest.TestCase):
             self.assertNotIn(int(fields[1]), self.rows)
             self.rows[int(fields[1])] = fields
         self.assertEqual(max(self.rows), targets[-1] + width)
+        if width == 2:
+            zero = table(run / "work/dnp-zero-depth.tsv")
+            self.assertCountEqual([(r["chr"], int(r["position"])) for r in zero],
+                                  [(r[0], pos) for pos, r in self.rows.items() if r[3] == "0"])
+            self.assertEqual(set(zero[0]), {"chr", "position"})
         self.check_pairs()
         self.check_multiple_names_and_neighbors()
         self.check_indels()
@@ -218,6 +223,8 @@ class WindowEvidence(unittest.TestCase):
                                 env=dict(os.environ, NEWPAT_DNP_BLOCK_LOCI="19", NEWPAT_MAX_WORKERS="2"),
                                 execution_mode="auto", reference=str(ref), timeout=240, **fields)
         self.assertEqual(proc.returncode, 0, proc.stderr[-1500:])
+        if not os.environ.get("NEWPAT_PERFORMANCE_DIR"):
+            self.assertFalse((run / "work/dnp-zero-depth.tsv").exists())
         result = {int(r["pos" if snp else "pos1"]): normalized(r) for r in table(run / "output" / output)}
         self.assertEqual(sorted(result), targets)
         expected = set()
