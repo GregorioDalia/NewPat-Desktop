@@ -1,0 +1,1359 @@
+{
+  "schema_version": 1,
+  "source_commit": "cabdc478794d323167649951bb112eb04296b7e8",
+  "application_commit": "fcf2c87bf40a35b0fc1778bafe68dae78286afe1",
+  "scope": "Isolated Linux PERF-26 experiments, default application behavior unchanged. Each trial starts a fresh process and private directory. Pair 0 is warm-up. Subsequent pairs alternate order.",
+  "protocol": "scripts/perf26/README.md",
+  "environment": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "host": "Shared Linux x86_64",
+    "python": "3.12.16",
+    "psutil": "7.2.2",
+    "r": "4.5.0",
+    "samtools": "1.25+htslib-1.25",
+    "libdeflate": "1.23",
+    "openssl": "3.5.10",
+    "poppler": "26.05.0",
+    "cpus_by_affinity": 9,
+    "blas_threads": 1,
+    "storage": "ext4",
+    "cache": "No flushing",
+    "prep_decoder_threads": 4,
+    "hash_decoder_threads": 2
+  },
+  "units": "Wall, cpu and phases in seconds. Sampled process-tree PSS in MiB. Space, logical I/O and storage totals in bytes. I/O syscr, syscw and index_reads count calls. Workspace includes trial outputs, excludes pre-existing inputs and binaries.",
+  "verification": "Independent samtools BAI, SHA-256 file passes, full client tracking digest for both hash sizes, PERF-25 SNP table and genotype digests, 128 expected count and genotype rows, and matching PPM pixels across all five plot files per invocation.",
+  "tools_sha256": {
+    "checked-bai": "d1badc5bca67165b63bb2058873fe2939bf01fad1dbf19a5dfb0821c4f9764d6",
+    "hash-index": "e37d54dea2a00752581fb8d31934e798eb301d7e24ca9d874d6e582c72049f90",
+    "samtools": "7f406fc09ae420f7fb560bc2da3b501890c1b77a9dcb8ae3f2088048212552b5"
+  },
+  "reports": {
+    "snp": {
+      "case": "snp",
+      "inputs": {
+        "dnp.tsv": {
+          "bytes": 3512,
+          "sha256": "3e8ef8123158adbaa11b3717224e65c4e1fea448d51d1537904dfda07a8941cf"
+        },
+        "reference.fa": {
+          "bytes": 16692,
+          "sha256": "2ed4b6af989224f840fc1df92f0bb1b59de2b3691640a7d7e8ada9683aea1a09"
+        },
+        "reference.fa.fai": {
+          "bytes": 111,
+          "sha256": "e3477028a42b3b97dea3e0dd9aada4f54dcdb87587f37f22b186a3a1b32284d6"
+        },
+        "sample_0001.bam": {
+          "bytes": 406384,
+          "sha256": "484d74981c85b1f2b27de5f5816586b58e9b02fc93e029faedc360740bf21183"
+        },
+        "snp.pileup": {
+          "bytes": 9117876,
+          "sha256": "aa8a82656b73fc04f835ad1fe6f4259afd76da040c192009b7c629e7a06bc54f"
+        },
+        "snp.tsv": {
+          "bytes": 2664,
+          "sha256": "1be4ae49aee181ab2cd8130be017b0c33a78d1b39a8a3071d24e475878f959ec"
+        }
+      },
+      "evidence": {
+        "pileup_sha256": "aa8a82656b73fc04f835ad1fe6f4259afd76da040c192009b7c629e7a06bc54f",
+        "table_sha256": "d4d7e18da28dacefbece7b3c777649ce85c937839a2512957cc525bd08accf3d",
+        "genotypes_sha256": "974a4f267a49dc1d076dae10d4df8ed8f7cc5dd277ce4cca6a96b6fe9ebea366",
+        "loci": 128,
+        "plot_pixels_sha256": {
+          "plots/sample_0001/sample_0001_Alt_read_count.pdf": "3fddcfb12689e601972c56edb3b07dd7fc770357d37709be3893e6116ef36f0a",
+          "plots/sample_0001/sample_0001_N_genotypes.pdf": "9b0ce012843861ef4e71bade2bcc0f6802f93d3122315b1a627b3678d6559c0b",
+          "plots/sample_0001/sample_0001_Other_read_count.pdf": "0802a3e54bfb878dd94cbbb6e594752ed4114759bff210a2fc910b97f197597f",
+          "plots/sample_0001/sample_0001_Ref_read_count.pdf": "6aa30efb503a76125796c0c256d89934d31cbe2ed44f3b3f1d8d75a0bdb48160",
+          "summary/Unassigned_genotypes.pdf": "502f992c4feb740d6c1f79cd660363cf8f433dea7826ea15914f0a27ba2d7d7f"
+        }
+      },
+      "trials": [
+        {
+          "pair": 0,
+          "mode": "ordinary",
+          "wall": 17.184205509000094,
+          "cpu": 16.956284999999998,
+          "peak_pss_mib": 233.80078125,
+          "samples": 725,
+          "peak_workspace_bytes": 94715,
+          "peak_allocated_bytes": 118784,
+          "final_workspace_bytes": 94715,
+          "io": {
+            "rchar": 30011557,
+            "wchar": 95164,
+            "syscr": 2663,
+            "syscw": 38,
+            "read_bytes": 438272,
+            "write_bytes": 118784,
+            "cancelled_write_bytes": 0
+          },
+          "phases": {
+            "rscript": 16.99956961999942
+          }
+        },
+        {
+          "pair": 0,
+          "mode": "profile",
+          "wall": 40.52025563999996,
+          "cpu": 37.89308199999999,
+          "peak_pss_mib": 233.0107421875,
+          "samples": 1231,
+          "peak_workspace_bytes": 95345,
+          "peak_allocated_bytes": 122880,
+          "final_workspace_bytes": 95345,
+          "io": {
+            "rchar": 30055572,
+            "wchar": 95794,
+            "syscr": 2745,
+            "syscw": 39,
+            "read_bytes": 290816,
+            "write_bytes": 122880,
+            "cancelled_write_bytes": 0
+          },
+          "phases": {
+            "read": 4.859,
+            "parse": 1.242,
+            "group": 3.322,
+            "counts": 1.159,
+            "likelihood": 2.356,
+            "format": 0.352,
+            "write": 0.02,
+            "plots": 6.905,
+            "residual": 19.889095044000133
+          }
+        },
+        {
+          "pair": 1,
+          "mode": "profile",
+          "wall": 20.58857573000023,
+          "cpu": 20.144284,
+          "peak_pss_mib": 231.9287109375,
+          "samples": 897,
+          "peak_workspace_bytes": 95343,
+          "peak_allocated_bytes": 122880,
+          "final_workspace_bytes": 95343,
+          "io": {
+            "rchar": 30055513,
+            "wchar": 95792,
+            "syscr": 2745,
+            "syscw": 39,
+            "read_bytes": 20480,
+            "write_bytes": 122880,
+            "cancelled_write_bytes": 0
+          },
+          "phases": {
+            "read": 1.596,
+            "parse": 1.408,
+            "group": 2.219,
+            "counts": 0.925,
+            "likelihood": 1.229,
+            "format": 0.253,
+            "write": 0.096,
+            "plots": 4.708,
+            "residual": 7.957043100000387
+          }
+        },
+        {
+          "pair": 1,
+          "mode": "ordinary",
+          "wall": 21.42402656200011,
+          "cpu": 21.073909999999998,
+          "peak_pss_mib": 233.626953125,
+          "samples": 824,
+          "peak_workspace_bytes": 94720,
+          "peak_allocated_bytes": 118784,
+          "final_workspace_bytes": 94720,
+          "io": {
+            "rchar": 30011833,
+            "wchar": 95169,
+            "syscr": 2664,
+            "syscw": 38,
+            "read_bytes": 40960,
+            "write_bytes": 118784,
+            "cancelled_write_bytes": 0
+          },
+          "phases": {
+            "rscript": 21.217039731000114
+          }
+        },
+        {
+          "pair": 2,
+          "mode": "ordinary",
+          "wall": 21.319124344000556,
+          "cpu": 20.771762999999993,
+          "peak_pss_mib": 232.9912109375,
+          "samples": 967,
+          "peak_workspace_bytes": 94718,
+          "peak_allocated_bytes": 118784,
+          "final_workspace_bytes": 94718,
+          "io": {
+            "rchar": 30011695,
+            "wchar": 95167,
+            "syscr": 2663,
+            "syscw": 38,
+            "read_bytes": 0,
+            "write_bytes": 118784,
+            "cancelled_write_bytes": 0
+          },
+          "phases": {
+            "rscript": 21.05020101500031
+          }
+        },
+        {
+          "pair": 2,
+          "mode": "profile",
+          "wall": 14.728760027000135,
+          "cpu": 14.379879999999986,
+          "peak_pss_mib": 232.7529296875,
+          "samples": 729,
+          "peak_workspace_bytes": 95350,
+          "peak_allocated_bytes": 122880,
+          "final_workspace_bytes": 95350,
+          "io": {
+            "rchar": 30055781,
+            "wchar": 95799,
+            "syscr": 2745,
+            "syscw": 39,
+            "read_bytes": 0,
+            "write_bytes": 122880,
+            "cancelled_write_bytes": 0
+          },
+          "phases": {
+            "read": 0.971,
+            "parse": 1.014,
+            "group": 2.454,
+            "counts": 0.785,
+            "likelihood": 1.185,
+            "format": 0.106,
+            "write": 0.022,
+            "plots": 3.579,
+            "residual": 4.185190025000324
+          }
+        },
+        {
+          "pair": 3,
+          "mode": "profile",
+          "wall": 17.330511621999904,
+          "cpu": 16.90761600000002,
+          "peak_pss_mib": 234.80859375,
+          "samples": 791,
+          "peak_workspace_bytes": 95347,
+          "peak_allocated_bytes": 122880,
+          "final_workspace_bytes": 95347,
+          "io": {
+            "rchar": 30055757,
+            "wchar": 95796,
+            "syscr": 2745,
+            "syscw": 39,
+            "read_bytes": 0,
+            "write_bytes": 122880,
+            "cancelled_write_bytes": 0
+          },
+          "phases": {
+            "read": 1.089,
+            "parse": 1.085,
+            "group": 3.691,
+            "counts": 1.327,
+            "likelihood": 0.989,
+            "format": 0.182,
+            "write": 0.016,
+            "plots": 3.954,
+            "residual": 4.790509859000478
+          }
+        },
+        {
+          "pair": 3,
+          "mode": "ordinary",
+          "wall": 22.799005308999767,
+          "cpu": 22.594144999999997,
+          "peak_pss_mib": 226.107421875,
+          "samples": 1019,
+          "peak_workspace_bytes": 94710,
+          "peak_allocated_bytes": 118784,
+          "final_workspace_bytes": 94710,
+          "io": {
+            "rchar": 30011727,
+            "wchar": 95159,
+            "syscr": 2663,
+            "syscw": 38,
+            "read_bytes": 0,
+            "write_bytes": 118784,
+            "cancelled_write_bytes": 0
+          },
+          "phases": {
+            "rscript": 22.55575417
+          }
+        },
+        {
+          "pair": 4,
+          "mode": "ordinary",
+          "wall": 29.276969675000146,
+          "cpu": 28.389883000000026,
+          "peak_pss_mib": 232.9697265625,
+          "samples": 937,
+          "peak_workspace_bytes": 94717,
+          "peak_allocated_bytes": 118784,
+          "final_workspace_bytes": 94717,
+          "io": {
+            "rchar": 30011740,
+            "wchar": 95166,
+            "syscr": 2663,
+            "syscw": 38,
+            "read_bytes": 0,
+            "write_bytes": 118784,
+            "cancelled_write_bytes": 0
+          },
+          "phases": {
+            "rscript": 28.312503547999768
+          }
+        },
+        {
+          "pair": 4,
+          "mode": "profile",
+          "wall": 25.84230240099987,
+          "cpu": 25.890625999999997,
+          "peak_pss_mib": 234.087890625,
+          "samples": 955,
+          "peak_workspace_bytes": 95337,
+          "peak_allocated_bytes": 122880,
+          "final_workspace_bytes": 95337,
+          "io": {
+            "rchar": 30055775,
+            "wchar": 95786,
+            "syscr": 2745,
+            "syscw": 39,
+            "read_bytes": 0,
+            "write_bytes": 122880,
+            "cancelled_write_bytes": 0
+          },
+          "phases": {
+            "read": 2.431,
+            "parse": 2.325,
+            "group": 5.809,
+            "counts": 1.183,
+            "likelihood": 0.885,
+            "format": 0.31,
+            "write": 0.019,
+            "plots": 5.37,
+            "residual": 6.859737091000504
+          }
+        }
+      ]
+    },
+    "prep": {
+      "case": "prep",
+      "inputs": {
+        "reference.fa": {
+          "bytes": 34078772,
+          "sha256": "77812020a6c2a32761a3b7fb66f5fa6533de68dcfcc0f036cac3856dc055d5ae"
+        },
+        "reference.fa.fai": {
+          "bytes": 133,
+          "sha256": "fbdd021ff659684c313853f6539d71062bbe6bc843db662584402db6b8cc9fa4"
+        },
+        "sample_0001.bam": {
+          "bytes": 19344985,
+          "sha256": "47effbc6af5bef967ecb4b98ceadd9d91ec83d435a9a9178dda38cd8816e15e0"
+        }
+      },
+      "evidence": {
+        "fasta_sha256": "77812020a6c2a32761a3b7fb66f5fa6533de68dcfcc0f036cac3856dc055d5ae",
+        "fasta_bytes": 34078772,
+        "fasta_readers": 1,
+        "bai_sha256": "670bf30dac1f86a731f5702cfa7f4be6443f6eafd4623e3d8a08d8560f80641e",
+        "bai_bytes": 336,
+        "m5_checked": 4,
+        "screen": "clear"
+      },
+      "trials": [
+        {
+          "pair": 0,
+          "mode": "ordinary",
+          "wall": 1.802505353000015,
+          "cpu": 1.8683939999999999,
+          "peak_pss_mib": 30.9423828125,
+          "samples": 112,
+          "peak_workspace_bytes": 972,
+          "peak_allocated_bytes": 12288,
+          "final_workspace_bytes": 492,
+          "io": {
+            "rchar": 132404385,
+            "wchar": 1882,
+            "syscr": 2603,
+            "syscw": 6,
+            "read_bytes": 0,
+            "write_bytes": 24576,
+            "cancelled_write_bytes": 12288
+          },
+          "phases": {
+            "host_fasta": 0.11631692300034047,
+            "header": 0.015278397000656696,
+            "m5": 0.7543886229996133,
+            "pair": 0.392430515000342,
+            "engine_fasta": 0.17201286099952995,
+            "bai": 0.22000091599966254,
+            "overlap": 0.0
+          }
+        },
+        {
+          "pair": 0,
+          "mode": "parallel",
+          "wall": 2.0812411309998424,
+          "cpu": 2.383113,
+          "peak_pss_mib": 30.892578125,
+          "samples": 122,
+          "peak_workspace_bytes": 1308,
+          "peak_allocated_bytes": 16384,
+          "final_workspace_bytes": 507,
+          "io": {
+            "rchar": 132404386,
+            "wchar": 1897,
+            "syscr": 2604,
+            "syscw": 6,
+            "read_bytes": 0,
+            "write_bytes": 24576,
+            "cancelled_write_bytes": 12288
+          },
+          "phases": {
+            "host_fasta": 0.3194632559998354,
+            "header": 0.019860886999595095,
+            "m5": 0.5662576400000034,
+            "pair": 0.45750769400001445,
+            "engine_fasta": 0.355524754999351,
+            "bai": 0.44553305599947635,
+            "overlap": 0.35176473399951647
+          }
+        },
+        {
+          "pair": 1,
+          "mode": "parallel",
+          "wall": 1.4651034449998406,
+          "cpu": 1.6186750000000005,
+          "peak_pss_mib": 30.943359375,
+          "samples": 95,
+          "peak_workspace_bytes": 1308,
+          "peak_allocated_bytes": 16384,
+          "final_workspace_bytes": 505,
+          "io": {
+            "rchar": 133424762,
+            "wchar": 1895,
+            "syscr": 2605,
+            "syscw": 6,
+            "read_bytes": 0,
+            "write_bytes": 24576,
+            "cancelled_write_bytes": 12288
+          },
+          "phases": {
+            "host_fasta": 0.12592484000015247,
+            "header": 0.04196038300051441,
+            "m5": 0.36510738099968876,
+            "pair": 0.3069868160000624,
+            "engine_fasta": 0.2307875199994669,
+            "bai": 0.295859250999456,
+            "overlap": 0.2219866279992857
+          }
+        },
+        {
+          "pair": 1,
+          "mode": "ordinary",
+          "wall": 2.6736552990005293,
+          "cpu": 2.781294999999999,
+          "peak_pss_mib": 43.759765625,
+          "samples": 142,
+          "peak_workspace_bytes": 1308,
+          "peak_allocated_bytes": 16384,
+          "final_workspace_bytes": 490,
+          "io": {
+            "rchar": 132404385,
+            "wchar": 1880,
+            "syscr": 2603,
+            "syscw": 6,
+            "read_bytes": 0,
+            "write_bytes": 24576,
+            "cancelled_write_bytes": 12288
+          },
+          "phases": {
+            "host_fasta": 0.37867767500029004,
+            "header": 0.06367222399967432,
+            "m5": 0.3373033199995916,
+            "pair": 0.769424989000072,
+            "engine_fasta": 0.2701971449996563,
+            "bai": 0.49543951000032393,
+            "overlap": 0.0
+          }
+        },
+        {
+          "pair": 2,
+          "mode": "ordinary",
+          "wall": 1.595580799000345,
+          "cpu": 1.5461019999999994,
+          "peak_pss_mib": 30.951171875,
+          "samples": 107,
+          "peak_workspace_bytes": 1390,
+          "peak_allocated_bytes": 20480,
+          "final_workspace_bytes": 492,
+          "io": {
+            "rchar": 132404385,
+            "wchar": 1882,
+            "syscr": 2603,
+            "syscw": 6,
+            "read_bytes": 0,
+            "write_bytes": 24576,
+            "cancelled_write_bytes": 12288
+          },
+          "phases": {
+            "host_fasta": 0.07174459799989563,
+            "header": 0.09264893399995344,
+            "m5": 0.47785001900047064,
+            "pair": 0.4678559160001896,
+            "engine_fasta": 0.16557971600013843,
+            "bai": 0.3016507960001036,
+            "overlap": 0.0
+          }
+        },
+        {
+          "pair": 2,
+          "mode": "parallel",
+          "wall": 3.721931326000231,
+          "cpu": 3.616269000000001,
+          "peak_pss_mib": 50.697265625,
+          "samples": 171,
+          "peak_workspace_bytes": 1390,
+          "peak_allocated_bytes": 20480,
+          "final_workspace_bytes": 506,
+          "io": {
+            "rchar": 132404386,
+            "wchar": 1896,
+            "syscr": 2604,
+            "syscw": 6,
+            "read_bytes": 0,
+            "write_bytes": 24576,
+            "cancelled_write_bytes": 12288
+          },
+          "phases": {
+            "host_fasta": 0.4134424100002434,
+            "header": 0.047786076000193134,
+            "m5": 0.6887997330004509,
+            "pair": 0.9558464020001338,
+            "engine_fasta": 0.4161074789999475,
+            "bai": 0.9272874719999891,
+            "overlap": 0.39475843200034433
+          }
+        },
+        {
+          "pair": 3,
+          "mode": "parallel",
+          "wall": 1.4143433549998008,
+          "cpu": 1.6500660000000007,
+          "peak_pss_mib": 31.001953125,
+          "samples": 90,
+          "peak_workspace_bytes": 1308,
+          "peak_allocated_bytes": 16384,
+          "final_workspace_bytes": 509,
+          "io": {
+            "rchar": 132404386,
+            "wchar": 1899,
+            "syscr": 2604,
+            "syscw": 6,
+            "read_bytes": 0,
+            "write_bytes": 24576,
+            "cancelled_write_bytes": 12288
+          },
+          "phases": {
+            "host_fasta": 0.11276961899966409,
+            "header": 0.010428046000015456,
+            "m5": 0.21915772299962555,
+            "pair": 0.5034030249998978,
+            "engine_fasta": 0.24353968399918813,
+            "bai": 0.5000804850005807,
+            "overlap": 0.24173819699990418
+          }
+        },
+        {
+          "pair": 3,
+          "mode": "ordinary",
+          "wall": 1.7587445350000053,
+          "cpu": 1.8483410000000013,
+          "peak_pss_mib": 30.896484375,
+          "samples": 121,
+          "peak_workspace_bytes": 972,
+          "peak_allocated_bytes": 12288,
+          "final_workspace_bytes": 491,
+          "io": {
+            "rchar": 132404385,
+            "wchar": 1881,
+            "syscr": 2603,
+            "syscw": 6,
+            "read_bytes": 0,
+            "write_bytes": 24576,
+            "cancelled_write_bytes": 12288
+          },
+          "phases": {
+            "host_fasta": 0.1098107389998404,
+            "header": 0.01717806600026961,
+            "m5": 0.6332124129994554,
+            "pair": 0.43746625400035555,
+            "engine_fasta": 0.25772352700005285,
+            "bai": 0.1792769439998665,
+            "overlap": 0.0
+          }
+        },
+        {
+          "pair": 4,
+          "mode": "ordinary",
+          "wall": 2.093051834000107,
+          "cpu": 2.0018819999999984,
+          "peak_pss_mib": 30.943359375,
+          "samples": 134,
+          "peak_workspace_bytes": 1390,
+          "peak_allocated_bytes": 20480,
+          "final_workspace_bytes": 491,
+          "io": {
+            "rchar": 132404385,
+            "wchar": 1881,
+            "syscr": 2603,
+            "syscw": 6,
+            "read_bytes": 0,
+            "write_bytes": 24576,
+            "cancelled_write_bytes": 12288
+          },
+          "phases": {
+            "host_fasta": 0.1873158610005703,
+            "header": 0.04007921900029032,
+            "m5": 0.47568626100019173,
+            "pair": 0.8429982320003546,
+            "engine_fasta": 0.40988664999986213,
+            "bai": 0.4317717789999733,
+            "overlap": 0.0
+          }
+        },
+        {
+          "pair": 4,
+          "mode": "parallel",
+          "wall": 1.5343651220000538,
+          "cpu": 1.593233999999999,
+          "peak_pss_mib": 30.935546875,
+          "samples": 91,
+          "peak_workspace_bytes": 1390,
+          "peak_allocated_bytes": 20480,
+          "final_workspace_bytes": 508,
+          "io": {
+            "rchar": 132404386,
+            "wchar": 1898,
+            "syscr": 2604,
+            "syscw": 6,
+            "read_bytes": 0,
+            "write_bytes": 24576,
+            "cancelled_write_bytes": 12288
+          },
+          "phases": {
+            "host_fasta": 0.13317612599985296,
+            "header": 0.023229759000059857,
+            "m5": 0.6427888540001732,
+            "pair": 0.4059894270003497,
+            "engine_fasta": 0.20105865200002881,
+            "bai": 0.3484975840001425,
+            "overlap": 0.19587935100025788
+          }
+        }
+      ]
+    },
+    "hash": {
+      "case": "hash",
+      "inputs": {
+        "sample_0001.bam": {
+          "bytes": 19344831,
+          "sha256": "28e4f4294287ca5724d8fdd1b990d7b21bf9ffbf29da527a7205fcb29aa004bb"
+        }
+      },
+      "evidence": {
+        "bam_sha256": "28e4f4294287ca5724d8fdd1b990d7b21bf9ffbf29da527a7205fcb29aa004bb",
+        "bai_sha256": "4e780c21e70f7aa65f3901c6803ee34a5763aaeb9e557f498d06ff341600ff1d",
+        "bai_bytes": 336,
+        "screen": "clear"
+      },
+      "trials": [
+        {
+          "pair": 0,
+          "mode": "ordinary",
+          "wall": 1.1589291230002345,
+          "cpu": 0.7077450000000001,
+          "peak_pss_mib": 15.548828125,
+          "samples": 59,
+          "peak_workspace_bytes": 461,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 461,
+          "io": {
+            "rchar": 40339606,
+            "wchar": 988,
+            "syscr": 241,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 0.749785073,
+            "index": 0.696286249,
+            "separate_sha256": 0.053498823999999945
+          },
+          "source_io": {
+            "index_bytes": 19348835,
+            "index_reads": 21,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 19344831
+          }
+        },
+        {
+          "pair": 0,
+          "mode": "integrated",
+          "wall": 1.1816355989994918,
+          "cpu": 0.7502329999999999,
+          "peak_pss_mib": 15.5390625,
+          "samples": 61,
+          "peak_workspace_bytes": 418,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 413,
+          "io": {
+            "rchar": 20994775,
+            "wchar": 940,
+            "syscr": 221,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 0.814977417,
+            "index": 0.814936906
+          },
+          "source_io": {
+            "index_bytes": 19348835,
+            "index_reads": 21,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 0
+          }
+        },
+        {
+          "pair": 1,
+          "mode": "integrated",
+          "wall": 0.7294282089997068,
+          "cpu": 0.6894759999999998,
+          "peak_pss_mib": 15.5927734375,
+          "samples": 57,
+          "peak_workspace_bytes": 413,
+          "peak_allocated_bytes": 4096,
+          "final_workspace_bytes": 413,
+          "io": {
+            "rchar": 20994775,
+            "wchar": 940,
+            "syscr": 221,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 0.362327158,
+            "index": 0.362294198
+          },
+          "source_io": {
+            "index_bytes": 19348835,
+            "index_reads": 21,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 0
+          }
+        },
+        {
+          "pair": 1,
+          "mode": "ordinary",
+          "wall": 0.392295424000622,
+          "cpu": 0.4766110000000001,
+          "peak_pss_mib": 15.6015625,
+          "samples": 29,
+          "peak_workspace_bytes": 460,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 460,
+          "io": {
+            "rchar": 40339606,
+            "wchar": 987,
+            "syscr": 241,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 0.223952206,
+            "index": 0.203730608,
+            "separate_sha256": 0.02022159799999998
+          },
+          "source_io": {
+            "index_bytes": 19348835,
+            "index_reads": 21,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 19344831
+          }
+        },
+        {
+          "pair": 2,
+          "mode": "ordinary",
+          "wall": 0.6447960109999258,
+          "cpu": 0.8254239999999999,
+          "peak_pss_mib": 15.5625,
+          "samples": 44,
+          "peak_workspace_bytes": 461,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 461,
+          "io": {
+            "rchar": 40339607,
+            "wchar": 989,
+            "syscr": 241,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 0.367214639,
+            "index": 0.339418828,
+            "separate_sha256": 0.027795811000000004
+          },
+          "source_io": {
+            "index_bytes": 19348835,
+            "index_reads": 21,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 19344831
+          }
+        },
+        {
+          "pair": 2,
+          "mode": "integrated",
+          "wall": 0.6564638979998563,
+          "cpu": 0.7081939999999998,
+          "peak_pss_mib": 15.546875,
+          "samples": 34,
+          "peak_workspace_bytes": 418,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 413,
+          "io": {
+            "rchar": 20994775,
+            "wchar": 940,
+            "syscr": 221,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 0.304877615,
+            "index": 0.304844755
+          },
+          "source_io": {
+            "index_bytes": 19348835,
+            "index_reads": 21,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 0
+          }
+        },
+        {
+          "pair": 3,
+          "mode": "integrated",
+          "wall": 0.3469862619995183,
+          "cpu": 0.42317300000000024,
+          "peak_pss_mib": 15.6201171875,
+          "samples": 28,
+          "peak_workspace_bytes": 413,
+          "peak_allocated_bytes": 4096,
+          "final_workspace_bytes": 413,
+          "io": {
+            "rchar": 20994775,
+            "wchar": 940,
+            "syscr": 221,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 0.245114808,
+            "index": 0.245088719
+          },
+          "source_io": {
+            "index_bytes": 19348835,
+            "index_reads": 21,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 0
+          }
+        },
+        {
+          "pair": 3,
+          "mode": "ordinary",
+          "wall": 0.4903020640003888,
+          "cpu": 0.6824160000000008,
+          "peak_pss_mib": 15.53515625,
+          "samples": 37,
+          "peak_workspace_bytes": 461,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 461,
+          "io": {
+            "rchar": 40339607,
+            "wchar": 989,
+            "syscr": 241,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 0.354592593,
+            "index": 0.324190602,
+            "separate_sha256": 0.030401991000000017
+          },
+          "source_io": {
+            "index_bytes": 19348835,
+            "index_reads": 21,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 19344831
+          }
+        },
+        {
+          "pair": 4,
+          "mode": "ordinary",
+          "wall": 0.37489318899952195,
+          "cpu": 0.5030099999999997,
+          "peak_pss_mib": 15.5390625,
+          "samples": 28,
+          "peak_workspace_bytes": 460,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 460,
+          "io": {
+            "rchar": 40339607,
+            "wchar": 988,
+            "syscr": 241,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 0.27218598,
+            "index": 0.252229793,
+            "separate_sha256": 0.019956187000000014
+          },
+          "source_io": {
+            "index_bytes": 19348835,
+            "index_reads": 21,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 19344831
+          }
+        },
+        {
+          "pair": 4,
+          "mode": "integrated",
+          "wall": 1.0470334040001035,
+          "cpu": 1.179812,
+          "peak_pss_mib": 15.61328125,
+          "samples": 61,
+          "peak_workspace_bytes": 420,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 416,
+          "io": {
+            "rchar": 22015156,
+            "wchar": 948,
+            "syscr": 222,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 0.929618784,
+            "index": 0.929571372
+          },
+          "source_io": {
+            "index_bytes": 20369211,
+            "index_reads": 22,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 1024352,
+            "separate_bytes": 0
+          }
+        }
+      ]
+    },
+    "hash-large": {
+      "case": "hash",
+      "inputs": {
+        "sample_0001.bam": {
+          "bytes": 154606905,
+          "sha256": "bd8134632b914c4b2198fec56feacf023b2590b34a15c8537bcba2c21d07440f"
+        }
+      },
+      "evidence": {
+        "bam_sha256": "bd8134632b914c4b2198fec56feacf023b2590b34a15c8537bcba2c21d07440f",
+        "bai_sha256": "8fc0f8ff6347b08651988b083601bf2dc71eaa5235c6f3286810515ffbcc94ac",
+        "bai_bytes": 336,
+        "screen": "clear"
+      },
+      "trials": [
+        {
+          "pair": 0,
+          "mode": "ordinary",
+          "wall": 3.365782011999727,
+          "cpu": 3.5515420000000004,
+          "peak_pss_mib": 22.498046875,
+          "samples": 191,
+          "peak_workspace_bytes": 463,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 463,
+          "io": {
+            "rchar": 310863763,
+            "wchar": 997,
+            "syscr": 499,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 3.129814431,
+            "index": 2.944847415,
+            "separate_sha256": 0.18496701599999987
+          },
+          "source_io": {
+            "index_bytes": 154610909,
+            "index_reads": 150,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 154606905
+          }
+        },
+        {
+          "pair": 0,
+          "mode": "integrated",
+          "wall": 3.2199333520002256,
+          "cpu": 4.019095,
+          "peak_pss_mib": 15.578125,
+          "samples": 193,
+          "peak_workspace_bytes": 423,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 415,
+          "io": {
+            "rchar": 156256858,
+            "wchar": 949,
+            "syscr": 350,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 2.928343029,
+            "index": 2.927877508
+          },
+          "source_io": {
+            "index_bytes": 154610909,
+            "index_reads": 150,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 0
+          }
+        },
+        {
+          "pair": 1,
+          "mode": "integrated",
+          "wall": 2.9493692129999545,
+          "cpu": 3.950904999999999,
+          "peak_pss_mib": 15.458984375,
+          "samples": 206,
+          "peak_workspace_bytes": 414,
+          "peak_allocated_bytes": 4096,
+          "final_workspace_bytes": 414,
+          "io": {
+            "rchar": 156256858,
+            "wchar": 948,
+            "syscr": 350,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 2.78489793,
+            "index": 2.784842046
+          },
+          "source_io": {
+            "index_bytes": 154610909,
+            "index_reads": 150,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 0
+          }
+        },
+        {
+          "pair": 1,
+          "mode": "ordinary",
+          "wall": 2.0786818030001086,
+          "cpu": 2.7240150000000014,
+          "peak_pss_mib": 15.44140625,
+          "samples": 128,
+          "peak_workspace_bytes": 463,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 463,
+          "io": {
+            "rchar": 310863763,
+            "wchar": 997,
+            "syscr": 499,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 1.888106259,
+            "index": 1.750957749,
+            "separate_sha256": 0.13714851000000006
+          },
+          "source_io": {
+            "index_bytes": 154610909,
+            "index_reads": 150,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 154606905
+          }
+        },
+        {
+          "pair": 2,
+          "mode": "ordinary",
+          "wall": 2.73669514500034,
+          "cpu": 3.4473570000000002,
+          "peak_pss_mib": 15.4189453125,
+          "samples": 171,
+          "peak_workspace_bytes": 463,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 463,
+          "io": {
+            "rchar": 310863763,
+            "wchar": 997,
+            "syscr": 499,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 2.469930819,
+            "index": 2.195875454,
+            "separate_sha256": 0.27405536500000016
+          },
+          "source_io": {
+            "index_bytes": 154610909,
+            "index_reads": 150,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 154606905
+          }
+        },
+        {
+          "pair": 2,
+          "mode": "integrated",
+          "wall": 4.213497308000115,
+          "cpu": 4.1962399999999995,
+          "peak_pss_mib": 15.7763671875,
+          "samples": 233,
+          "peak_workspace_bytes": 415,
+          "peak_allocated_bytes": 4096,
+          "final_workspace_bytes": 415,
+          "io": {
+            "rchar": 156256858,
+            "wchar": 949,
+            "syscr": 350,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 3.881570028,
+            "index": 3.881542387
+          },
+          "source_io": {
+            "index_bytes": 154610909,
+            "index_reads": 150,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 0
+          }
+        },
+        {
+          "pair": 3,
+          "mode": "integrated",
+          "wall": 3.0346939640003256,
+          "cpu": 3.8119380000000014,
+          "peak_pss_mib": 15.63671875,
+          "samples": 151,
+          "peak_workspace_bytes": 415,
+          "peak_allocated_bytes": 4096,
+          "final_workspace_bytes": 415,
+          "io": {
+            "rchar": 156256858,
+            "wchar": 949,
+            "syscr": 350,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 2.665739172,
+            "index": 2.665678481
+          },
+          "source_io": {
+            "index_bytes": 154610909,
+            "index_reads": 150,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 0
+          }
+        },
+        {
+          "pair": 3,
+          "mode": "ordinary",
+          "wall": 5.150309109999398,
+          "cpu": 6.463732999999998,
+          "peak_pss_mib": 15.6650390625,
+          "samples": 232,
+          "peak_workspace_bytes": 462,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 462,
+          "io": {
+            "rchar": 310863763,
+            "wchar": 996,
+            "syscr": 499,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 4.807725359,
+            "index": 4.539055204,
+            "separate_sha256": 0.2686701549999997
+          },
+          "source_io": {
+            "index_bytes": 154610909,
+            "index_reads": 150,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 154606905
+          }
+        },
+        {
+          "pair": 4,
+          "mode": "ordinary",
+          "wall": 3.106559854999432,
+          "cpu": 3.7332619999999963,
+          "peak_pss_mib": 15.7744140625,
+          "samples": 193,
+          "peak_workspace_bytes": 463,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 463,
+          "io": {
+            "rchar": 310863763,
+            "wchar": 997,
+            "syscr": 499,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 2.719247571,
+            "index": 2.536257177,
+            "separate_sha256": 0.18299039399999995
+          },
+          "source_io": {
+            "index_bytes": 154610909,
+            "index_reads": 150,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 154606905
+          }
+        },
+        {
+          "pair": 4,
+          "mode": "integrated",
+          "wall": 2.8984102470003563,
+          "cpu": 3.662550000000003,
+          "peak_pss_mib": 15.7314453125,
+          "samples": 167,
+          "peak_workspace_bytes": 423,
+          "peak_allocated_bytes": 8192,
+          "final_workspace_bytes": 414,
+          "io": {
+            "rchar": 156256858,
+            "wchar": 948,
+            "syscr": 350,
+            "syscw": 4,
+            "read_bytes": 0,
+            "write_bytes": 12288,
+            "cancelled_write_bytes": 4096
+          },
+          "phases": {
+            "index_and_fingerprint": 2.584974345,
+            "index": 2.58494442
+          },
+          "source_io": {
+            "index_bytes": 154610909,
+            "index_reads": 150,
+            "eof_probe_bytes": 28,
+            "overlap_bytes": 3976,
+            "separate_bytes": 0
+          }
+        }
+      ]
+    }
+  },
+  "snp_source_only": {
+    "scope": "Separate process for each source() call without newpat_snp_main(). First invocation excluded from summaries. Elapsed and process CPU seconds exclude Rscript startup.",
+    "runs": [
+      {
+        "elapsed": 2.877,
+        "user": 2.422,
+        "system": 0.357
+      },
+      {
+        "elapsed": 3.172,
+        "user": 2.765,
+        "system": 0.379
+      },
+      {
+        "elapsed": 2.891,
+        "user": 2.546,
+        "system": 0.322
+      },
+      {
+        "elapsed": 1.639,
+        "user": 1.534,
+        "system": 0.089
+      },
+      {
+        "elapsed": 2.48,
+        "user": 2.317,
+        "system": 0.156
+      }
+    ]
+  }
+}

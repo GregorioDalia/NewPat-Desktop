@@ -932,6 +932,136 @@ per case and native output hashes in `docs/validation/1.0-perf25-linux.json`.
 Only the fixed source version above is included. Development runs used
 to check memory sampling, target selection and overlap proof reuse are excluded.
 
+### PERF-26 — SNP timing, reference preparation and BAM fingerprints
+
+Keep the existing execution order and input verification policy for 1.0.
+These isolated experiments used `cabdc47` on top of `fcf2c87`. They do
+not change the application, the scientific image or the installers.
+
+The shared Linux host ran Python 3.12.16, R 4.5.0 and samtools/HTSlib 1.25
+on ext4. Each case used a warm-up pair and four measured pairs, alternating
+which arm started first. Each invocation had fresh private storage. No
+cache flush was attempted. Times cover individual commands and exclude
+the external comparison against independent results. They do not measure
+a complete desktop workflow, a Windows filesystem mount or Apple Silicon.
+
+Paired cells show the ordinary median followed by the variant median.
+The delta is the median of within-pair changes in command time. A negative
+value means less time in the variant. CPU covers the reaped process tree.
+
+| Factor | Command (s) | Paired delta (s) | Variant faster | CPU (s) | Peak PSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SNP instrumentation | 22.112 / 18.960 | -4.452 | 4/4 | 21.834 / 18.526 | 232.98 / 233.42 |
+| FASTA and BAI | 1.926 / 1.500 | -0.452 | 3/4 | 1.925 / 1.634 | 30.95 / 30.97 |
+| SHA-256, 19.3 MB | 0.441 / 0.693 | +0.174 | 1/4 | 0.593 / 0.699 | 15.55 / 15.60 |
+| SHA-256, 154.6 MB | 2.922 / 2.992 | +0.331 | 2/4 | 3.590 / 3.881 | 15.55 / 15.68 |
+
+| Factor | Logical reads (MB) | Logical writes (bytes) | Peak allocated workspace (KiB) |
+| --- | ---: | ---: | ---: |
+| SNP instrumentation | 30.012 / 30.056 | 95166.5 / 95794.0 | 116 / 120 |
+| FASTA and BAI | 132.404 / 132.404 | 1881.0 / 1897.0 | 18 / 18 |
+| SHA-256, 19.3 MB | 40.340 / 20.995 | 988.5 / 940.0 | 8 / 6 |
+| SHA-256, 154.6 MB | 310.864 / 156.257 | 997.0 / 948.5 | 8 / 4 |
+
+Logical I/O includes imports, pipes, checks and result writing. Kernel
+storage read counters had a median of zero in every arm. Logical reads
+cannot be interpreted as physical disk traffic. The observer waited 10 ms
+between samples of process-tree PSS and file space. Short peaks and files
+removed between polls can be missed. Each BAI measured exactly 336 bytes
+before removal. The private space figures exclude fixed inputs and binaries.
+
+#### SNPcall in R
+
+The only switch was the existing phase recorder. Both arms ran the same
+serial scientific script on the unpadded PERF-25 pileup. The input covered
+128 loci and 384,000 observations in three blocks. The two tables matched the archived count and
+genotype digests, including 600 reference, 400 alternative and zero other
+observations with genotype `0/1` at each locus. All pages of five plot
+documents matched after rendering at 72 dpi outside the timer.
+
+| Profiled R phase | Median (s) | Range (s) |
+| --- | ---: | ---: |
+| Read inputs and plan windows | 1.343 | 0.971–2.431 |
+| Parse observations | 1.246 | 1.014–2.325 |
+| Group by window and read | 3.072 | 2.219–5.809 |
+| Count and calculate likelihoods | 2.111 | 1.970–2.316 |
+| Format and write results | 0.264 | 0.128–0.349 |
+| Plot and write identity information | 4.331 | 3.579–5.370 |
+| Outside phase timers | 5.825 | 4.185–7.957 |
+
+The median profiled Rscript duration was 18.757 s. Combined phases are
+summed within each run before taking the median. Separate medians need
+not sum to the command total. The residual includes package loading,
+startup, bookkeeping and shutdown. A separate check timed only
+`source("scientific/vendor/NEWPAT/SNPcall/SNPcall.R")` with the checkout
+helpers in five fresh Rscript sessions. After warm-up its median was
+2.686 s. This interval overlaps work in the residual and cannot be added
+to it or subtracted as a fixed cost.
+
+To reproduce the separate load check from the repository root, set
+`NEWPAT_PARALLEL_HELPER`, `NEWPAT_SETTINGS_HELPER` and
+`NEWPAT_SETTINGS_REGISTRY` to the absolute paths of `parallel.R`,
+`settings.R` and `settings_data.json` in `src/newpat_scientific`.
+Use `Rscript --vanilla` and take the difference between `proc.time()`
+immediately before and after the source call. Sourcing the file leaves
+the main function uncalled.
+
+Plotting and grouping were the largest named phases. Inspect these and
+package startup first in a future installed profile. Recording phases
+finished sooner in these pairs, but both arms perform the same scientific
+work and the host showed substantial variation. This observation does
+not establish a speed benefit from instrumentation.
+
+#### Preparing FASTA and BAI
+
+The 34,078,772-byte FASTA and 19,344,985-byte BAM had four matching
+contigs with M5 tags. Both command times include the full client FASTA/FAI
+check, header validation and M5 verification before the two operations below.
+The only change was whether the engine's full FASTA check and the private
+BAI build overlapped. Both used one FASTA reader and four extra BAM decoder
+threads. The client and engine FASTA digests matched an independent pass.
+The index matched stock samtools and the pair screen stayed clear.
+
+The median time of the two operations together fell from 0.619 to 0.455 s,
+with 0.232 s of median overlap. The variant won two of four comparisons
+within this interval. Whole-command changes ranged from −1.209 to +2.126 s.
+The larger apparent gain in command medians also reflects variation in
+common steps. Recheck on the mounted target filesystem before changing
+scheduling. Retain both FASTA checks.
+
+#### SHA-256 of original BAM bytes
+
+The ordinary arm built the private BAI and then hashed the original BAM
+in a separate pass. The variant updated the same OpenSSL SHA-256 digest
+while HTSlib read compressed input for that BAI. Both used two extra
+decoder threads. The observer skipped already processed prefixes and
+deferred the early EOF probe. Changing just the gzip timestamp preserved
+the BAI and changed the fingerprint, as expected.
+
+The integrated arm eliminated a separate read of 19,344,831 or 154,606,905
+bytes. On the larger file both indexers read 154,610,909 bytes, including
+an early 28-byte probe and 3,976 duplicate bytes. The index and hash
+interval had medians of 2.595 and 2.725 s respectively for the ordinary
+and integrated arms. Total time did not improve consistently at either
+size. All digests matched independent file reads and the full client
+hash. All index bytes matched the independent stock index.
+
+This comparison applies to one requested full digest. In automatic mode
+the client records metadata for these BAMs because they exceed 16 MiB.
+A digest recorded during indexing cannot replace provenance checks before
+or after execution. No new hashing policy or index reuse is enabled.
+
+Keep the header preflight. In a separate negative test a 70-byte input
+truncated within the first BGZF block exceeded a four-second deadline
+when passed directly to the threaded checked BAI builder. The ordinary
+header check and the probe's independent single-threaded indexer both
+rejected it before the threaded path. This observation concerns direct
+use of the low-level helper.
+
+The source repository contains the protocol in `scripts/perf26/README.md`
+and all measurements and verification hashes in
+`docs/validation/1.0-perf26-linux.json`.
+
 ### Container checks for caller comparisons
 
 The scientific CI job runs `scripts/verify_performance.py` against the built image. It uses three separate containers with the bundled synthetic timing BAM. The ordinary and experimental plans request two CPUs and 6,144 MiB each. The third requests overlap with two CPUs and 3,072 MiB. The checks use the effective grants. When the lower grant cannot fit both callers, admission should skip optional SNP coverage probes and index creation. The analysis can still build its required index later.
