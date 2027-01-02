@@ -893,18 +893,18 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              113,
-              131
+              114,
+              132
             ],
-            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
+            "sha256": "cdcf4ca33a1ee2baf00b00d736096d809164f98b2c349a83e544b87cc2207106"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              278,
-              310
+              279,
+              311
             ],
-            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
+            "sha256": "cdcf4ca33a1ee2baf00b00d736096d809164f98b2c349a83e544b87cc2207106"
           },
           {
             "path": "src/newpat/desktop/jobs.py",

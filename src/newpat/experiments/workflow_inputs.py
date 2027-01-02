@@ -24,8 +24,10 @@ def bind_alignment(mounts: InputMounts, bam: Path, target: PurePosixPath) -> lis
             raise ValidationError(f"{bam.name}: intestazione CRAM mancante o incompleta.")
     mounts.bind_file(bam, target=target)
     inputs = [bam]
-    # Keep optional source indexes in the experiment input record.
-    # Scientific callers build their own indexes when they need regional reads.
+    # BAM sidecars are not experiment inputs unless selected explicitly.
+    # Preserve the separate legacy CRAM input inventory.
+    if alignment_suffix(bam) != ".cram":
+        return inputs
     for suffix in alignment_index_suffixes(bam):
         for candidate in (Path(str(bam) + suffix), bam.with_suffix(suffix)):
             if candidate.is_file():

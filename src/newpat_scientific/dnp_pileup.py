@@ -551,6 +551,7 @@ def _validated_targets(bams, samples, bed, reference, staging, samtools, cancell
     _prepare_samples(prepare, bams, samples, workers)
     if all("alignment_index" in sample for sample in samples):
         document["alignment_index_seconds"] = time.monotonic() - index_started
+        document["external_indexes_selected"] = any(s["alignment_index"]["action"] == "external" for s in samples)
     return windows, lengths, targets, dictionary, all_coordinate_sorted
 
 
@@ -756,6 +757,8 @@ def select_for_scan(bam, index, bed, target, samtools, cancellation, document, s
     limit = _selection_limit(bam)
     record = {"stage": "scan-targets", "sample_id": sample_id, "selection_limit_bytes": limit}
     with existing_alignment_index(bam) as private:
+        if index.get("action") == "external":
+            document["external_indexes_used"] = True
         if private is None or str(private) != index["path"]:
             raise ValidationError(f"{bam.name}: indice privato non più valido.")
         guard = ["prlimit", f"--fsize={limit}", "--core=0", "--"]
@@ -977,8 +980,11 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
         inputs, access = _scan_inputs(bams, samples, bed, staging, samtools, cancellation, document)
     managed = [sample.get("alignment_index") for sample in samples]
     direct = contigs and all(managed) and all(bam.suffix.lower() == ".bam" for bam in bams)
+    if contigs and not direct and all(managed):
+        # A mixed/CRAM batch must not index intermediate BAMs.
+        contigs, reason = [], "cram-sequential"
     if contigs and not direct:
-        # Standalone helpers and CRAM retain the compatibility path. Never
+        # Standalone helpers retain the compatibility path. Never
         # project a managed BAM in response to a failed direct read.
         private = staging / "targets"
         try:
@@ -997,6 +1003,7 @@ def _acquire(bams, samples, bed, reference, staging, output, cancellation, docum
     validation = direct_alignment_indexes(bams, managed) if direct else nullcontext()
     with validation as indexes:
         if contigs:
+            document["external_indexes_used"] = bool(document.get("external_indexes_selected"))
             blocker = _region_blocker(inputs, samples, bed, windows, contigs, samtools, cancellation,
                                       document, indexes, staging, metadata)
             if blocker:
@@ -1078,6 +1085,7 @@ def _acquire_per_sample(bams, samples, bed, reference, staging, directory, cance
     if (contigs and all(managed) and all(b.suffix.lower() == ".bam" for b in bams)
             and all(s["input_bytes"] >= _SCAN_MIN_BYTES for s in samples)):
         with direct_alignment_indexes(bams, managed) as indexes:
+            document["external_indexes_used"] = bool(document.get("external_indexes_selected"))
             blocker = _region_blocker(bams, samples, bed, windows, contigs, samtools, cancellation,
                                       document, indexes, staging, metadata)
             if blocker is None:

@@ -54,6 +54,7 @@ _OPTIONAL_FILES = (
     ("experimental_index_reuse", "session-bai-v1", "index_reuse.py"),
     ("manual_locus_review", "table-step-v1", "locus_review.py"),
     ("dnp_index_reader", "dnp-block-index-v1", "dnp_index.c"),
+    ("alignment_indexes", "verified-bai-v1", "bai.py"),
     ("bam_pair_screen", "checked-bai-v1", "checked_bai.c"),
     ("caller_coordination", "caller-coordination-v1", "coordination.py"),
     ("desktop_scheduling", "step-budget-v1", "desktop_scheduling.py"),

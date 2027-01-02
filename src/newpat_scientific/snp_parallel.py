@@ -28,7 +28,7 @@ from newpat_scientific.panels import (read_bam_dictionary, read_snp_positions, r
                                      require_bam_targets, require_reference_windows)
 from newpat_scientific.parallel import THREAD_LIMITS, cancellation_handlers, wait_for_pool_change
 from newpat_scientific.settings import normalize_settings
-from newpat_scientific.scratch import existing_alignment_index, prepare_alignment_index
+from newpat_scientific.scratch import existing_alignment_index, has_selected_bai, prepare_alignment_index
 
 _STARTED = time.monotonic()
 _STATE_READ_ATTEMPTS = 20
@@ -229,6 +229,8 @@ def _sample_estimate(step, source, directory, cancellation, *, admission_indexes
             measured, evidence["probe_status"] = _indexed_observations(
                 source, positions, reference, directory, step["id"], cancellation, fasta,
                 source_index=source_index, admission_indexes=admission_indexes)
+        if source_index is not None and has_selected_bai(source):
+            evidence["index_action"] = "external"
         if measured is not None:
             observations, peak = measured
             basis = "indexed-window-coverage"

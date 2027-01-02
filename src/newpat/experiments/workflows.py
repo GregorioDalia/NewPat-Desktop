@@ -719,12 +719,14 @@ class Workflows:
         # Record their full identity even when automatic hashing skips large alignments.
         table_ids = {s["id"] for s in plan["samples"] if s["kind"] in {"dnp-table", "snp-table"}}
         count_files = frozenset(Path(row["original_path"]) for row in mapping if row["sample_id"] in table_ids)
+        count_files |= frozenset(Path(row["bai"]) for row in mounts.alignment_indexes if "bai" in row)
         run_dir = self.layout.new_run_dir("analysis", run_name)
         with self._record_run(
             run_dir, workflow="analysis", inputs=input_files, mounts=mounts,
             full_hash_inputs=count_files,
             bundled_workflow="workflow-plan-all", parameters={
                 "caller": caller, "analyses": analyses,
+                **({"alignment_indexes": mounts.alignment_indexes} if mounts.alignment_indexes else {}),
                 "analyses_by_marker": branch_analyses,
                 **({"calling_review": checkpoint} if checkpoint else {}),
                 **({"fetal_sex": fetal_metadata} if fetal_metadata else {}),

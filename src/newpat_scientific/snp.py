@@ -81,6 +81,8 @@ class SnpPreparation:
             reason = "requested-serial"
         elif os.getenv("NEWPAT_PARALLEL_CHILD") == "1" or os.getenv("NEWPAT_MAX_WORKERS") == "1":
             reason = "shared-worker-limit"
+        elif self.bam.suffix.lower() == ".cram" and os.getenv("NEWPAT_INPUT_INDEX_DIR"):
+            reason = "cram-sequential"
         elif not sorted_header or len(contigs) < 2:
             reason = "non-coordinate-header" if not sorted_header else "single-chromosome"
         elif any(name == "." or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) for name in contigs):
@@ -123,6 +125,7 @@ class SnpPreparation:
             if not reason and self.bam.suffix.lower() == ".bam" and self.regions:
                 plan["regions"] = self.regions
             plan["alignment_index"] = index
+            plan["external_indexes_selected"] = index["action"] == "external"
             plan["alignment_index_seconds"] = index_seconds
         pileup_pool._write_json(metadata, plan)
         if reason and not (sorted_header and pileup_pool.can_select_for_scan(self.bam, index)):
@@ -263,6 +266,7 @@ def _acquire_pileup(command, staged_output, cancellation, document, metadata):
     with validation as paths:
         if parallel or pileup_pool.can_select_for_scan(bam, index):
             if direct:
+                document["external_indexes_used"] = index.get("action") == "external"
                 document["staged_bytes"] = 0
                 fallback_reason = "regional-read-failed"
             else:

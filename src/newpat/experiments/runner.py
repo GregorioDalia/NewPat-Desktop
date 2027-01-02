@@ -17,7 +17,8 @@ from typing import Any, Callable, Iterable, Iterator, TextIO
 
 from newpat import __version__
 from newpat.environment import setting
-from newpat.errors import RuntimeExecutionError, RuntimeInterruptedError, ValidationError, run_error_record
+from newpat.errors import InputValidationError, RuntimeExecutionError, RuntimeInterruptedError, ValidationError, run_error_record
+from newpat.experiments.bam_indexes import finish_indexes
 from newpat.experiments.diagnostics import (
     diagnose, inspect_container, observe_lima_failure, sampled_oom_kills, settle_oom_observation,
 )
@@ -414,6 +415,10 @@ class DockerComposeRunner:
         verified = self._validate_engine_description(
             description, self._bundled_workflow,
         )
+        if (self._record and any("index" in item for item in
+                self._record.data.get("parameters", {}).get("plan", {}).get("samples", ()))
+                and verified.get("alignment_indexes") != "verified-bai-v1"):
+            raise RuntimeExecutionError("Il runtime installato non supporta la scelta degli indici BAM. Aggiornalo prima di avviare.")
         if self.options.dnp_pileup_workers is not None or self.options.dnp_r_workers is not None:
             plan = self._record.data.get("parameters", {}).get("plan", {}) if self._record else {}
             runs_dnp = (any(step.get("workflow") == "dnp-call" for step in plan["steps"]) if "steps" in plan
@@ -637,6 +642,8 @@ class DockerComposeRunner:
                     logs.enter_context(self._execution_log(record))
                     self._write(f"NewPat {workflow}: {run_dir}\n")
                     self._write_sample_mapping(parameters)
+                    for choice in parameters.get("alignment_indexes", ()):
+                        self._write("BAM " + json.dumps(choice, ensure_ascii=False) + "\n")
                     self.layout.ensure_storage_dirs()
                     record.data["execution_options"] = self.options.as_dict()
                     self._hash_progress_key = None
@@ -692,16 +699,30 @@ class DockerComposeRunner:
                     record.save()
                     yield record
                     self._verify_inputs("after_execution")
+                    if not self.dry_run:
+                        finish_indexes(record, lambda text: self._final_message(record, text), success=True)
                     self._finalize_status(record, "planned" if self.dry_run else "succeeded")
                 except BaseException as exc:
                     execution_error = exc
                     with _finish_cleanup():
                         status = "interrupted" if isinstance(exc, (KeyboardInterrupt, SystemExit, RuntimeInterruptedError)) else "failed"
-                        record.data["error"] = run_error_record(exc)
+                        if not self.dry_run:
+                            finish_indexes(record, lambda text: self._final_message(record, text), success=False)
+                        if status == "failed":
+                            for choice in parameters.get("alignment_indexes", ()):
+                                if choice.get("verification") == "failed":
+                                    sid = choice["sample_id"]
+                                    execution_error = InputValidationError(
+                                        "unverified_bai", f"{sid} · BAI non verificabile. Scegli un altro BAI "
+                                        "o crea un nuovo indice.", filename=sid)
+                                    break
+                        record.data["error"] = run_error_record(execution_error)
                         self._finalize_status(record, status)
                         self._final_message(record, f"{record.data['status']}: {type(exc).__name__}: {exc}\n")
                         if log_error := record.data.get("log_error"):
                             exc.add_note(log_error)
+                    if execution_error is not exc:
+                        raise execution_error from exc
                     raise
                 else:
                     self._final_message(record, f"{record.data['status']}: {workflow}\n")

@@ -174,7 +174,10 @@ def validate_plan(document: object) -> dict:
     samples = {}
     paths = {}
     for entry in _list(document["samples"], "Samples"):
-        _object(entry, {"id", "kind", "path"}, "Sample")
+        fields = {"id", "kind", "path"}
+        if isinstance(entry, dict) and "index" in entry:
+            fields.add("index")
+        _object(entry, fields, "Sample")
         identifier = _identifier(entry["id"], "Sample id")
         if identifier.casefold() in {sample.casefold() for sample in samples}:
             _fail("plan.duplicate", f"Duplicate or case-ambiguous sample id {identifier}.")
@@ -186,6 +189,17 @@ def validate_plan(document: object) -> dict:
             _fail("plan.duplicate", f"Samples {paths[path]} and {identifier} use the same input path.")
         paths[path] = identifier
         samples[identifier] = {"id": identifier, "kind": kind, "path": path}
+        if "index" in entry:
+            choice = entry["index"]
+            if kind != "bam" or not path.lower().endswith(".bam"):
+                _fail("plan.index", f"{identifier}: only BAM samples accept index options.")
+            if choice != {"mode": "export"}:
+                _object(choice, {"mode", "path", "sha256"}, "External BAI")
+                bai = _path(choice["path"], f"{identifier} BAI")
+                if (choice["mode"] != "external" or not bai.lower().endswith(".bai")
+                        or not isinstance(choice["sha256"], str) or not re.fullmatch("[0-9a-f]{64}", choice["sha256"])):
+                    _fail("plan.index", f"{identifier}: expected a selected BAI and its SHA-256.")
+            samples[identifier]["index"] = dict(choice)
 
     raw_steps = _list(document["steps"], "Steps")
     step_ids = []

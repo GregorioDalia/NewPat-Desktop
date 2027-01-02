@@ -200,7 +200,7 @@ class DnpWorkflowTests(unittest.TestCase):
             self.invoke()
         self.assert_not_started()
 
-    def test_compressed_reference_and_available_bam_indexes_keep_safe_aliases(self):
+    def test_compressed_reference_preserves_aliases_and_ignores_neighboring_indexes(self):
         reference = self.write_file(self.external / "genome $ compressed.bgz", bgzf_block(b">chr1\nACGT\n") + bgzf_block(b""))
         fai = self.write_file(Path(str(reference) + ".fai"), b"chr1\t4\t6\t4\t5\n")
         gzi = self.write_file(Path(str(reference) + ".gzi"), bytes(8))
@@ -215,11 +215,12 @@ class DnpWorkflowTests(unittest.TestCase):
             (reference, "/workspace/inputs/reference/genome.fa.gz"),
             (fai, "/workspace/inputs/reference/genome.fa.gz.fai"),
             (gzi, "/workspace/inputs/reference/genome.fa.gz.gzi"),
-            (bai, "/workspace/inputs/bams/sample_0001.bam.bai"),
-            (csi, "/workspace/inputs/bams/sample_0001.bam.csi"),
         ):
             self.assertEqual(mounted[path], alias)
             self.assertIn(path, record["inputs"])
+        for path in (bai, csi):
+            self.assertNotIn(path, mounted)
+            self.assertNotIn(path, record["inputs"])
 
     def test_missing_compressed_reference_index_is_rejected_before_run_creation(self):
         reference = self.write_file(self.external / "genome.fa.gz", bgzf_block(b">chr1\nACGT\n") + bgzf_block(b""))

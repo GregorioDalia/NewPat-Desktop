@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 from newpat.errors import ValidationError
+from newpat.experiments.bam_indexes import bind_indexes
 from newpat.experiments.mounts import INPUT_ROOT, InputMounts
 from newpat.experiments.workflow_inputs import (
     ReviewedReference, bind_alignment, bind_reference, sample_presentation, select_cpi_cutoffs,
@@ -536,7 +537,7 @@ def _apply_reviews(steps, locus_reviews, language):
 
 
 def build_analysis_plan(*, layout, caller: str, analyses: list[str],
-                        samples=None, pileups=None, dnp_tables=None, snp_tables=None,
+                        samples=None, bam_indexes=None, pileups=None, dnp_tables=None, snp_tables=None,
                         dnp_analyses=None, snp_analyses=None,
                         pairs=None, trios=None, reference=None,
                         dnp_panel=None, snp_panel=None, dnp_popfreq=None, snp_popfreq=None,
@@ -561,6 +562,7 @@ def build_analysis_plan(*, layout, caller: str, analyses: list[str],
     maternal_bam, sex_tables = _maternal_inputs(mounts, caller, fetal_sex, fetal_panels, project_regions, language)
     inputs = _PlanInputs(mounts, sex_tables, language)
     bam_ids = inputs.add_samples(samples, "bam")
+    bind_indexes(inputs, bam_indexes)
     if maternal_bam is not None and maternal_bam not in bam_ids:
         raise ValidationError(f"Il campione materno {maternal_bam} deve essere uno dei BAM selezionati.")
     pileup_ids = inputs.add_samples(pileups, "snp-pileup")

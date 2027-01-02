@@ -537,10 +537,10 @@
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          333,
-          477
+          337,
+          481
         ],
-        "sha256": "cf1b3cc551c49e718453f41aa76e18efb6d3f751242ef181d9406c09dbf4f81f"
+        "sha256": "ae024aeead102ecc809c1241d171c30d9111a230bee5be845653b1fde30fe96a"
       }
     },
     {
@@ -623,8 +623,7 @@
         "required_fasta": ".fai",
         "required_bgzf": ".gzi",
         "optional_bam": [
-          ".bai",
-          ".csi"
+          ".bai"
         ],
         "optional_cram": [
           ".crai"
@@ -633,16 +632,16 @@
       "applies_to": "bam",
       "origin": "newpat_engine",
       "description": {
-        "it": "Il riferimento FASTA richiede .fai e, se compresso con BGZF, .gzi. La GUI ricostruisce FAI/GZI mancanti o non validi di un BGZF nella cache privata. Il primo caller indicizza l’intero allineamento nello spazio privato dell’esperimento, con BAI o CSI per BAM e CRAI per CRAM. Solo i passaggi dello stesso esperimento condividono questo indice. Per ogni tag M5 presente, il caller controlla la sequenza del FASTA locale tramite MD5. Tutte le finestre devono rientrare nel riferimento. I contig condivisi devono avere uguali nomi e lunghezze e tutti i contig CRAM devono essere presenti nel FASTA locale, passato esplicitamente a samtools anche per la selezione dei target. Il visualizzatore crea un indice CRAI privato dal CRAM corrente e lo riusa nella stessa sessione finché il file e l’indice corrispondono alle identità registrate. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA. Per le anteprime dei riferimenti registrati e all’avvio, il desktop riutilizza la verifica della struttura solo dopo aver confrontato le impronte SHA-256 complete del FASTA e di ciascun indice. Il motore esegue un controllo indipendente. Su WSL il motore può leggere in anticipo fino a due blocchi da 1 MiB di un FASTA non compresso, verificandoli in ordine.",
-        "en": "The FASTA reference requires .fai and, for BGZF compression, .gzi. The desktop rebuilds missing or invalid BGZF FAI/GZI indexes in its private cache. The first caller indexes the entire alignment in experiment scratch using BAI or CSI for BAM and CRAI for CRAM. Only steps in the same experiment share this index. For every M5 tag present, the caller checks the MD5 of the corresponding local FASTA sequence. All windows must fit the reference. Shared contigs must match in name and length and every CRAM contig must exist in the local FASTA, explicitly passed to samtools during target selection. The viewer builds a private CRAI from the current CRAM and reuses it in the same session while the file and index match their recorded identities. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA. When previewing a registered reference or starting an analysis, the desktop reuses the layout check only after matching full SHA-256 digests of the FASTA and every index. The engine verifies the layout independently. On WSL the engine can read ahead up to two 1 MiB blocks of an uncompressed FASTA and validate them in order."
+        "it": "Il riferimento FASTA richiede .fai e, se compresso con BGZF, .gzi. La GUI ricostruisce FAI/GZI mancanti o non validi di un BGZF nella cache privata. Per impostazione predefinita il primo caller indicizza l’intero allineamento nello spazio privato dell’esperimento, con BAI o CSI per BAM e CRAI per CRAM. Solo i passaggi dello stesso esperimento condividono questo indice. Per ogni tag M5 presente, il caller controlla la sequenza del FASTA locale tramite MD5. Tutte le finestre devono rientrare nel riferimento. I contig condivisi devono avere uguali nomi e lunghezze e tutti i contig CRAM devono essere presenti nel FASTA locale, passato esplicitamente a samtools anche per la selezione dei target. Il visualizzatore crea un indice CRAI privato dal CRAM corrente e lo riusa nella stessa sessione finché il file e l’indice corrispondono alle identità registrate. La GUI, la CLI e il motore verificano che le posizioni e le lunghezze delle righe nel FAI e gli offset dei blocchi nel GZI corrispondano al FASTA. Per le anteprime dei riferimenti registrati e all’avvio, il desktop riutilizza la verifica della struttura solo dopo aver confrontato le impronte SHA-256 complete del FASTA e di ciascun indice. Il motore esegue un controllo indipendente. Su WSL il motore può leggere in anticipo fino a due blocchi da 1 MiB di un FASTA non compresso, verificandoli in ordine.",
+        "en": "The FASTA reference requires .fai and, for BGZF compression, .gzi. The desktop rebuilds missing or invalid BGZF FAI/GZI indexes in its private cache. By default, the first caller indexes the entire alignment in experiment scratch using BAI or CSI for BAM and CRAI for CRAM. Only steps in the same experiment share this index. For every M5 tag present, the caller checks the MD5 of the corresponding local FASTA sequence. All windows must fit the reference. Shared contigs must match in name and length and every CRAM contig must exist in the local FASTA, explicitly passed to samtools during target selection. The viewer builds a private CRAI from the current CRAM and reuses it in the same session while the file and index match their recorded identities. The desktop, CLI and engine verify FAI offsets and line widths and GZI block offsets against the FASTA. When previewing a registered reference or starting an analysis, the desktop reuses the layout check only after matching full SHA-256 digests of the FASTA and every index. The engine verifies the layout independently. On WSL the engine can read ahead up to two 1 MiB blocks of an uncompressed FASTA and validate them in order."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          333,
-          477
+          337,
+          481
         ],
-        "sha256": "cf1b3cc551c49e718453f41aa76e18efb6d3f751242ef181d9406c09dbf4f81f",
+        "sha256": "ae024aeead102ecc809c1241d171c30d9111a230bee5be845653b1fde30fe96a",
         "dependencies": [
           {
             "path": "src/newpat_scientific/files.py",
@@ -663,10 +662,10 @@
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
             "source_lines": [
-              731,
-              825
+              732,
+              828
             ],
-            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
+            "sha256": "599b74b2408d487d3688b64def19512115e9b13a8f53b0f0f62b18516aecbdd2"
           },
           {
             "path": "src/newpat/desktop/igv.py",
@@ -687,10 +686,10 @@
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
-              143,
-              299
+              187,
+              350
             ],
-            "sha256": "8373f22fecdb9fa76a9fb971568f1f24d2913f3362d2c9cd0527ef82f2ca3947"
+            "sha256": "466706f882c6ecd093ba2bb66c43feab5016f041c2410bebf7c6378fccfb50d0"
           },
           {
             "path": "src/newpat/desktop/references.py",
@@ -726,15 +725,15 @@
           },
           {
             "path": "src/newpat/experiments/workflow_inputs.py",
-            "sha256": "c465570b67ad9a5d9111123c2763464c90a3a202036b8534e9eafbdef52badf6",
+            "sha256": "b21a2bde83e3e3c1cf3897dac4a6595d941cd2e51482311f0c2e44eb3c8dc92c",
             "source_lines": [
-              40,
-              95
+              42,
+              97
             ]
           },
           {
             "path": "src/newpat/experiments/workflows.py",
-            "sha256": "5b19005ab45d1f491d686b502fcc6e983b836d4fdc8404f9e929e10b0c851177",
+            "sha256": "159edd27cc6a1ee1881a72618efefa971018da7641a6be5db110fd66789a9cb6",
             "source_lines": [
               684,
               691
@@ -775,31 +774,31 @@
       "applies_to": "bam",
       "origin": "newpat_engine",
       "description": {
-        "it": "Il comando usa FASTA e regioni BED, include QNAME e normalizza indel e fine lettura. -d 0 disattiva il limite di profondità per file e posizione, come SNPcall 2.0; le qualità sono conservate per le likelihood. Con più cromosomi idonei e risorse sufficienti, samtools mpileup -X -r legge direttamente il BAM originale con l’indice privato dell’esperimento. NewPat conserva il BED e ricompone il risultato nell’ordine del dizionario, senza scrivere un secondo BAM e il relativo CSI. Per i CRAM o per le chiamate dirette al modulo prive di indice dell’esperimento, i processi per cromosoma usano una copia indicizzata delle letture selezionate. Con un solo processo, sui BAM ordinati di almeno 16 MiB il motore Linux può selezionare le letture tramite lo stesso indice privato, senza creare un altro CSI. Con prlimit la copia deve restare sotto 64 MiB e sotto un ottavo del BAM. Il motore legge il file originale se la selezione non è disponibile, raggiunge il limite, fallisce o se i processi superano il budget di memoria. Se la correzione delle sovrapposizioni può richiedere di seguire lo stesso frammento tra cromosomi o il controllo resta inconcludente, un solo processo legge in ordine il BAM originale o la copia già selezionata.",
-        "en": "The command uses the FASTA and BED regions, includes QNAME and normalizes indels and read ends. -d 0 disables the depth cap per file and position, matching SNPcall 2.0; qualities are retained for likelihoods. With multiple eligible chromosomes and sufficient resources, samtools mpileup -X -r reads the original BAM directly with the experiment’s private index. NewPat retains the BED mask and joins results in dictionary order without writing a second BAM and CSI. For CRAM or low-level calls without an experiment index, chromosome tasks use an indexed copy of the selected reads. With one worker, the Linux engine can use the same private index to select reads from coordinate-sorted BAMs of at least 16 MiB without building another CSI. With prlimit the selection must stay below both 64 MiB and one eighth of the BAM size. The engine scans the original file if selection is unavailable, reaches its limit, fails or the pool exceeds its memory allowance. If overlap correction may need to follow the same template across chromosomes or the check is inconclusive, one process scans the original BAM or the prepared selection in order."
+        "it": "Il comando usa FASTA e regioni BED, include QNAME e normalizza indel e fine lettura. -d 0 disattiva il limite di profondità per file e posizione, come SNPcall 2.0; le qualità sono conservate per le likelihood. Con più cromosomi idonei e risorse sufficienti, samtools mpileup -X -r legge direttamente il BAM originale con l’indice privato dell’esperimento. NewPat conserva il BED e ricompone il risultato nell’ordine del dizionario, senza scrivere un secondo BAM e il relativo CSI. Gli esperimenti con CRAM usano la scansione ordinata. Solo le chiamate dirette al modulo prive di indice dell’esperimento possono indicizzare una copia delle letture selezionate. Con un solo processo, sui BAM ordinati di almeno 16 MiB il motore Linux può selezionare le letture tramite lo stesso indice privato, senza creare un altro CSI. Con prlimit la copia deve restare sotto 64 MiB e sotto un ottavo del BAM. Il motore legge il file originale se la selezione non è disponibile, raggiunge il limite, fallisce o se i processi superano il budget di memoria. Se la correzione delle sovrapposizioni può richiedere di seguire lo stesso frammento tra cromosomi o il controllo resta inconcludente, un solo processo legge in ordine il BAM originale o la copia già selezionata.",
+        "en": "The command uses the FASTA and BED regions, includes QNAME and normalizes indels and read ends. -d 0 disables the depth cap per file and position, matching SNPcall 2.0; qualities are retained for likelihoods. With multiple eligible chromosomes and sufficient resources, samtools mpileup -X -r reads the original BAM directly with the experiment’s private index. NewPat retains the BED mask and joins results in dictionary order without writing a second BAM and CSI. Managed CRAM runs use an ordered scan. Only low-level calls without an experiment index can index a copy of the selected reads. With one worker, the Linux engine can use the same private index to select reads from coordinate-sorted BAMs of at least 16 MiB without building another CSI. With prlimit the selection must stay below both 64 MiB and one eighth of the BAM size. The engine scans the original file if selection is unavailable, reaches its limit, fails or the pool exceeds its memory allowance. If overlap correction may need to follow the same template across chromosomes or the check is inconclusive, one process scans the original BAM or the prepared selection in order."
       },
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          333,
-          477
+          337,
+          481
         ],
-        "sha256": "cf1b3cc551c49e718453f41aa76e18efb6d3f751242ef181d9406c09dbf4f81f",
+        "sha256": "ae024aeead102ecc809c1241d171c30d9111a230bee5be845653b1fde30fe96a",
         "dependencies": [
           {
             "path": "src/newpat_scientific/snp.py",
             "source_lines": [
               54,
-              319
+              323
             ],
-            "sha256": "cf1b3cc551c49e718453f41aa76e18efb6d3f751242ef181d9406c09dbf4f81f"
+            "sha256": "ae024aeead102ecc809c1241d171c30d9111a230bee5be845653b1fde30fe96a"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452",
+            "sha256": "599b74b2408d487d3688b64def19512115e9b13a8f53b0f0f62b18516aecbdd2",
             "source_lines": [
-              731,
-              933
+              732,
+              936
             ]
           },
           {
@@ -808,7 +807,7 @@
               42,
               43
             ],
-            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
+            "sha256": "599b74b2408d487d3688b64def19512115e9b13a8f53b0f0f62b18516aecbdd2"
           }
         ]
       }
@@ -842,11 +841,11 @@
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          333,
-          477
+          337,
+          481
         ],
         "url": "https://www.htslib.org/doc/1.25/samtools-mpileup.html",
-        "sha256": "cf1b3cc551c49e718453f41aa76e18efb6d3f751242ef181d9406c09dbf4f81f",
+        "sha256": "ae024aeead102ecc809c1241d171c30d9111a230bee5be845653b1fde30fe96a",
         "dependencies": [
           {
             "path": "docker/scientific-runtime/Dockerfile",
@@ -854,7 +853,7 @@
               5,
               8
             ],
-            "sha256": "944170362a990564edf6abc5a2523a90770f6fa42dc4c290a223623aae48da35"
+            "sha256": "64177d2e41cb8703447395bd05e7b748b7c970f57c1f0a9ede4f9a6c13e0477b"
           },
           {
             "path": "src/newpat_scientific/settings.py",
@@ -914,10 +913,10 @@
       "evidence": {
         "path": "src/newpat_scientific/snp.py",
         "source_lines": [
-          333,
-          477
+          337,
+          481
         ],
-        "sha256": "cf1b3cc551c49e718453f41aa76e18efb6d3f751242ef181d9406c09dbf4f81f"
+        "sha256": "ae024aeead102ecc809c1241d171c30d9111a230bee5be845653b1fde30fe96a"
       }
     },
     {
@@ -1090,10 +1089,10 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              270,
-              277
+              271,
+              278
             ],
-            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
+            "sha256": "cdcf4ca33a1ee2baf00b00d736096d809164f98b2c349a83e544b87cc2207106"
           },
           {
             "path": "src/newpat_scientific/parallel.py",
@@ -1106,10 +1105,10 @@
           {
             "path": "engine/main.py",
             "source_lines": [
-              392,
-              399
+              393,
+              400
             ],
-            "sha256": "3547bbab600314194eed0f49613559ca976ee1a38b59a42e548b4e32058f639f"
+            "sha256": "825e3eae65f7aaa6ecfe4964a9a6cf367775a26bcd128eb6c58b44ae59326ce4"
           },
           {
             "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
@@ -1130,26 +1129,26 @@
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              113,
-              131
+              114,
+              132
             ],
-            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
+            "sha256": "cdcf4ca33a1ee2baf00b00d736096d809164f98b2c349a83e544b87cc2207106"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              278,
-              310
+              279,
+              311
             ],
-            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
+            "sha256": "cdcf4ca33a1ee2baf00b00d736096d809164f98b2c349a83e544b87cc2207106"
           },
           {
             "path": "src/newpat_scientific/snp_parallel.py",
             "source_lines": [
               50,
-              431
+              433
             ],
-            "sha256": "c08f9637067f23a596b782c6964c0b927bd8913a122d7dec09f4746a71e68ccc"
+            "sha256": "eb6ddf3b97c826e0138234ad75929c3c7e1b622166bc26ce661e71918dea43b3"
           },
           {
             "path": "scientific/vendor/NEWPAT/SNPcall/SNPcall.R",
@@ -1195,9 +1194,9 @@
             "path": "src/newpat_scientific/snp.py",
             "source_lines": [
               72,
-              162
+              165
             ],
-            "sha256": "cf1b3cc551c49e718453f41aa76e18efb6d3f751242ef181d9406c09dbf4f81f"
+            "sha256": "ae024aeead102ecc809c1241d171c30d9111a230bee5be845653b1fde30fe96a"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1205,15 +1204,15 @@
               441,
               463
             ],
-            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
+            "sha256": "599b74b2408d487d3688b64def19512115e9b13a8f53b0f0f62b18516aecbdd2"
           },
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
-              202,
-              299
+              246,
+              350
             ],
-            "sha256": "8373f22fecdb9fa76a9fb971568f1f24d2913f3362d2c9cd0527ef82f2ca3947"
+            "sha256": "466706f882c6ecd093ba2bb66c43feab5016f041c2410bebf7c6378fccfb50d0"
           },
           {
             "path": "src/newpat_scientific/coordination.py",
@@ -1252,10 +1251,10 @@
       },
       "evidence": {
         "path": "src/newpat_scientific/snp_parallel.py",
-        "sha256": "c08f9637067f23a596b782c6964c0b927bd8913a122d7dec09f4746a71e68ccc",
+        "sha256": "eb6ddf3b97c826e0138234ad75929c3c7e1b622166bc26ce661e71918dea43b3",
         "source_lines": [
           1,
-          737
+          739
         ],
         "dependencies": [
           {
@@ -1276,27 +1275,27 @@
           },
           {
             "path": "src/newpat_scientific/executor.py",
-            "sha256": "078e6181078533c33007b42321a0d61aea2e901ed8377eca8beda42bdf31e18c",
+            "sha256": "7e507ed827985d6c81ff64622ac80c3adebdf5be4acda2b98462e92bba8f94cd",
             "source_lines": [
               1,
-              619
+              680
             ]
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452",
+            "sha256": "599b74b2408d487d3688b64def19512115e9b13a8f53b0f0f62b18516aecbdd2",
             "source_lines": [
-              731,
-              737
+              732,
+              738
             ]
           },
           {
             "path": "src/newpat_scientific/scratch.py",
             "source_lines": [
               59,
-              140
+              184
             ],
-            "sha256": "8373f22fecdb9fa76a9fb971568f1f24d2913f3362d2c9cd0527ef82f2ca3947"
+            "sha256": "466706f882c6ecd093ba2bb66c43feab5016f041c2410bebf7c6378fccfb50d0"
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
@@ -1304,7 +1303,7 @@
               42,
               43
             ],
-            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452"
+            "sha256": "599b74b2408d487d3688b64def19512115e9b13a8f53b0f0f62b18516aecbdd2"
           }
         ]
       }
@@ -1574,10 +1573,10 @@
       "evidence": {
         "path": "src/newpat_scientific/snp_parallel.py",
         "source_lines": [
-          533,
-          588
+          535,
+          590
         ],
-        "sha256": "c08f9637067f23a596b782c6964c0b927bd8913a122d7dec09f4746a71e68ccc",
+        "sha256": "eb6ddf3b97c826e0138234ad75929c3c7e1b622166bc26ce661e71918dea43b3",
         "dependencies": [
           {
             "path": "src/newpat_scientific/caller_budget.py",
@@ -1590,18 +1589,18 @@
           {
             "path": "src/newpat_scientific/executor.py",
             "source_lines": [
-              469,
-              619
+              528,
+              680
             ],
-            "sha256": "078e6181078533c33007b42321a0d61aea2e901ed8377eca8beda42bdf31e18c"
+            "sha256": "7e507ed827985d6c81ff64622ac80c3adebdf5be4acda2b98462e92bba8f94cd"
           },
           {
             "path": "src/newpat/experiments/runner.py",
             "source_lines": [
-              289,
-              302
+              290,
+              303
             ],
-            "sha256": "99a3c0f2ca7f6b288ef88e562725c3970b7f41ee5280c72cb7625f8104e65456"
+            "sha256": "cdcf4ca33a1ee2baf00b00d736096d809164f98b2c349a83e544b87cc2207106"
           }
         ]
       }
@@ -1631,34 +1630,34 @@
         "dependencies": [
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452",
+            "sha256": "599b74b2408d487d3688b64def19512115e9b13a8f53b0f0f62b18516aecbdd2",
             "source_lines": [
-              828,
-              933
+              831,
+              936
             ]
           },
           {
             "path": "src/newpat_scientific/dnp_pileup.py",
-            "sha256": "0649aaeb5c6287900cc214db22e5b86602fff658b5714d02cb356a9c98c8b452",
+            "sha256": "599b74b2408d487d3688b64def19512115e9b13a8f53b0f0f62b18516aecbdd2",
             "source_lines": [
-              594,
-              677
+              595,
+              678
             ]
           },
           {
             "path": "src/newpat_scientific/scratch.py",
-            "sha256": "8373f22fecdb9fa76a9fb971568f1f24d2913f3362d2c9cd0527ef82f2ca3947",
+            "sha256": "466706f882c6ecd093ba2bb66c43feab5016f041c2410bebf7c6378fccfb50d0",
             "source_lines": [
               59,
-              140
+              184
             ]
           },
           {
             "path": "src/newpat_scientific/snp.py",
-            "sha256": "cf1b3cc551c49e718453f41aa76e18efb6d3f751242ef181d9406c09dbf4f81f",
+            "sha256": "ae024aeead102ecc809c1241d171c30d9111a230bee5be845653b1fde30fe96a",
             "source_lines": [
-              254,
-              319
+              257,
+              323
             ]
           },
           {
@@ -1671,10 +1670,10 @@
           },
           {
             "path": "src/newpat_scientific/scratch.py",
-            "sha256": "8373f22fecdb9fa76a9fb971568f1f24d2913f3362d2c9cd0527ef82f2ca3947",
+            "sha256": "466706f882c6ecd093ba2bb66c43feab5016f041c2410bebf7c6378fccfb50d0",
             "source_lines": [
-              206,
-              299
+              250,
+              350
             ]
           }
         ]
@@ -1712,6 +1711,62 @@
             "source_lines": [
               1,
               1076
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bam_index_choice",
+      "origin": "NewPat engine",
+      "applies_to": "BAM",
+      "value": {
+        "default": "generate",
+        "export": "optional BAI or CSI",
+        "external": "explicit BAI, checked against all records before admission"
+      },
+      "description": {
+        "it": "Per ciascun BAM il piano può richiedere una copia dell’indice generato oppure un BAI esterno. Un vecchio indice può nascondere letture. Il controllo sequenziale verifica intervalli, posizioni, metadati e conteggi su tutto il BAM. Non certifica la provenienza del file e può rifiutare formati alternativi. Un errore interrompe il piano. I controlli delle coppie restano attivi prima del lavoro per cromosoma.",
+        "en": "For each BAM, the plan can request a copy of the generated index or a selected external BAI. Stale indexes may hide reads. A sequential scan checks chunks, offsets, metadata and counts across the entire BAM. It cannot certify file provenance and may reject alternative layouts. A failed check stops the plan. Pair checks still apply before chromosome splitting."
+      },
+      "evidence": {
+        "path": "src/newpat_scientific/bai.py",
+        "sha256": "fc62c479769342bfa2706e4ff410c1eaf8594f084274c6f5bd4d81c5c4eea156",
+        "source_lines": [
+          1,
+          214
+        ],
+        "dependencies": [
+          {
+            "path": "src/newpat_scientific/scratch.py",
+            "sha256": "466706f882c6ecd093ba2bb66c43feab5016f041c2410bebf7c6378fccfb50d0",
+            "source_lines": [
+              1,
+              350
+            ]
+          },
+          {
+            "path": "src/newpat_scientific/executor.py",
+            "sha256": "7e507ed827985d6c81ff64622ac80c3adebdf5be4acda2b98462e92bba8f94cd",
+            "source_lines": [
+              1,
+              680
+            ]
+          },
+          {
+            "path": "src/newpat_scientific/plan.py",
+            "sha256": "ad88d627219129d578d82a570c781b1f97928fc3ca28b503e3f466ba0018b151",
+            "source_lines": [
+              1,
+              457
+            ]
+          },
+          {
+            "path": "src/newpat/experiments/bam_indexes.py",
+            "sha256": "8aa797f6187a69314c68cb2510f44c9e51c12812fab2fc71d0e3a7aac720c2bb",
+            "source_lines": [
+              1,
+              154
             ]
           }
         ]

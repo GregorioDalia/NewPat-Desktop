@@ -84,6 +84,47 @@ def _cache_path(directory, stamp, suffix):
     return directory / (name + suffix)
 
 
+def _external_marker(directory, source):
+    return _cache_path(Path(directory), str(source.resolve()), ".external")
+
+
+def import_bai(source, index, digest, sample, cancelled):
+    """Snapshot the selected bytes once. No consumer sees a partially checked BAI."""
+    from newpat_scientific.bai import verify_bai
+
+    directory = Path(os.environ["NEWPAT_INPUT_INDEX_DIR"])
+    source_id, index_id = file_identity(source), file_identity(index)
+    target = _cache_path(directory, source_id, ".bai")
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        copy = Path(tmp) / "selected.bai"
+        shutil.copyfile(index, copy)
+        with copy.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise ValidationError(f"{sample}: BAI changed after selection.")
+        verify_bai(source, copy, sample, "en", cancelled=cancelled)
+        if file_identity(source) != source_id or file_identity(index) != index_id:
+            raise ValidationError(f"{sample}: BAM or BAI changed during verification.")
+        copy.replace(target)
+    _external_marker(directory, source).write_text(repr((source_id, file_identity(target))), encoding="utf-8")
+    return index_id
+
+
+def has_selected_bai(source):
+    directory = os.environ.get("NEWPAT_INPUT_INDEX_DIR")
+    return bool(directory and _external_marker(directory, source).exists())
+
+
+def _external_index(directory, source, stamp):
+    marker = _external_marker(directory, source)
+    if not marker.exists():
+        return None
+    target = _cache_path(Path(directory), stamp, ".bai")
+    if (not target.is_file()
+            or marker.read_text(encoding="utf-8") != repr((stamp, file_identity(target)))):
+        raise ValidationError(f"{source.name}: BAM or verified external BAI changed.")
+    return target
+
+
 @contextmanager
 def existing_alignment_index(source):
     """Borrow a published index of the current input without waiting for or building one."""
@@ -92,10 +133,13 @@ def existing_alignment_index(source):
         yield None
         return
     stamp = file_identity(source)
+    external = _external_index(directory, source, stamp)
     for suffix in alignment_index_suffixes(source):
         index = _cache_path(Path(directory), stamp, suffix)
         if index.is_file():
             yield index
+            if external:
+                _external_index(directory, source, stamp)
             if file_identity(source) != stamp:
                 raise ValidationError(f"{source.name}: file modificato durante la misura della copertura.")
             return
@@ -266,6 +310,13 @@ def prepare_alignment_index(bam, lengths, run_command, *, samtools="samtools", c
         suffix, options = ".bai", ["-b"]
         if extra_threads:
             options.extend(["-@", str(extra_threads)])
+
+    external = _external_index(directory, bam, file_identity(bam))
+    if external:
+        if suffix != ".bai":
+            raise ValidationError(f"{bam.name}: external BAI is incompatible with this alignment.")
+        return {"format": "BAI", "action": "external", "source": str(bam),
+                "path": str(external), "bytes": external.stat().st_size}
 
     screen = None
     tool = (_matching_tool(samtools) if screen_pairs and suffix == ".bai"

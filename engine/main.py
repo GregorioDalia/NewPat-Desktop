@@ -28,7 +28,7 @@ SCRIPT_PATHS = {
 PREPARATION_FILES = (
     "__init__.py", "checked_bai.c", "dnp_index.c", "errors.py", "chromosomes.py", "locus_review.py", "panels.py", "files.py", "contamination.py", "snp.py", "dnp.py", "cpi.py",
     "catalog.py", "plan.py", "executor.py", "coordination.py", "desktop_scheduling.py", "outputs.py", "presentation.py", "presentation.R", "performance.py",
-    "scratch.py", "reference_index.py", "overlap.py", "cpi_staging.py", "cpi_frequencies.py", "cpin_precision.py", "dnp_frequency_usage.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R",
+    "scratch.py", "bai.py", "reference_index.py", "overlap.py", "cpi_staging.py", "cpi_frequencies.py", "cpin_precision.py", "dnp_frequency_usage.py", "dnp_pileup.py", "dnp_blocks.R", "progress.py", "progress.R",
     "parallel.py", "parallel.R", "plots.R", "snp_summary.py", "snp_parallel.py", "caller_budget.py", "cpin.py", "fetal_sex.py", "settings.py", "settings.R", "read_identity.R", "settings_data.json",
 )
 CATALOG_FILES = tuple(f"catalog_data/{workflow}.json" for workflow in SCRIPT_PATHS)
@@ -134,6 +134,7 @@ def verify_bundle(bundle_root: Path) -> dict:
         "workflows": workflows,
         "workflow_interfaces": WORKFLOW_INTERFACES.copy(),
         "manual_locus_review": "table-step-v1",
+        "alignment_indexes": "verified-bai-v1",
         "bam_pair_screen": "checked-bai-v1",
         "dnp_index_reader": "dnp-block-index-v1",
         "desktop_scheduling": "step-budget-v1",

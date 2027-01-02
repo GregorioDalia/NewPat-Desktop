@@ -338,6 +338,7 @@ src/newpat/environment.py
 src/newpat/errors.py
 src/newpat/experiments/__init__.py
 src/newpat/experiments/analysis_plan.py
+src/newpat/experiments/bam_indexes.py
 src/newpat/experiments/diagnostics.py
 src/newpat/experiments/engine_contract.py
 src/newpat/experiments/mounts.py
@@ -382,6 +383,7 @@ src/newpat/wizard_forms.py
 src/newpat/wizard_settings.py
 src/newpat/workflow_forms.py
 src/newpat_scientific/__init__.py
+src/newpat_scientific/bai.py
 src/newpat_scientific/caller_budget.py
 src/newpat_scientific/catalog.py
 src/newpat_scientific/catalog_data/contamination.json

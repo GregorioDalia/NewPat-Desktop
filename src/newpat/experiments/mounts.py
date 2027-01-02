@@ -32,6 +32,7 @@ class InputMounts:
         self.layout = layout
         self._files: dict[PurePosixPath, Path] = {}
         self._frozen = False
+        self.alignment_indexes: list[dict] = []
         self.fasta_sha256: str | None = None
         self.fasta_validation_seconds: float | None = None
 

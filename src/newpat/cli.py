@@ -9,7 +9,7 @@ from pathlib import Path
 from newpat import __version__
 from newpat.branding import PRODUCT_NAME, CLI_NAME
 from newpat.activity import activity_session
-from newpat.errors import NewPatError
+from newpat.errors import NewPatError, ValidationError
 from newpat.experiments.options import ExecutionOptions
 from newpat.experiments.recovery import cleanup_confirmed
 from newpat.desktop.admission import CoordinatedComposeRunner as DockerComposeRunner
@@ -155,6 +155,12 @@ def build_parser() -> argparse.ArgumentParser:
     for option, description in (("sample", "campione BAM o CRAM"), ("pileup", "pileup SNP"),
                                 ("dnp-table", "tabella DNP esistente"), ("snp-table", "tabella SNP esistente")):
         analyze.add_argument("--" + option, nargs=2, action="append", metavar=("ID", "PATH"), help=description + "; ripetibile")
+    analyze.add_argument("--use-bai", nargs=2, action="append", metavar=("ID", "BAI"),
+                         help="BAI esterno per questo BAM. Un indice obsoleto può nascondere letture. "
+                              "La verifica legge tutto il BAM. Richiede --confirm-external-bai.")
+    analyze.add_argument("--confirm-external-bai", action="store_true", help="Conferma per questa analisi.")
+    analyze.add_argument("--save-index", nargs=2, action="append", metavar=("ID", "DIR"),
+                         help="Salva l'indice generato per questo BAM in una cartella esistente, senza sostituire file.")
     analyze.add_argument("--pair", nargs=3, action="append", metavar=("ID", "CFDNA_ID", "FATHER_ID"),
                          help="CPI prenatale: riferimenti agli ID campione; ripetibile")
     analyze.add_argument("--trio", nargs=4, action="append", metavar=("ID", "MOTHER_ID", "FATHER_ID", "CHILD_ID"),
@@ -497,7 +503,16 @@ def main(argv: list[str] | None = None) -> int:
                             marker, path = choice
                             panels[role] = {"marker": marker.upper(), "path": path}
                     fetal_options["fetal_panels"] = panels
+                indexes = {}
+                if args.use_bai and not args.confirm_external_bai:
+                    raise ValidationError("Un BAI obsoleto può nascondere letture. Conferma con --confirm-external-bai.")
+                for mode, entries in (("external", args.use_bai), ("export", args.save_index)):
+                    for sid, path in entries or ():
+                        if sid in indexes:
+                            raise ValidationError(f"{sid}: scegliere una sola opzione per l'indice BAM.")
+                        indexes[sid] = {"mode": mode, "path": path}
                 run_dir = workflows.analyze(
+                    **({"bam_indexes": indexes} if indexes else {}),
                     caller=args.caller, analyses=[part.strip().lower() for part in args.analyses.split(",") if part.strip()],
                     samples=args.sample, pileups=args.pileup, dnp_tables=args.dnp_table, snp_tables=args.snp_table,
                     pairs=args.pair, trios=args.trio, reference=args.reference,

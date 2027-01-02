@@ -172,7 +172,7 @@ class InputModeTests(unittest.TestCase):
         self.assertEqual(len(mappings), 4)
         self.assertEqual(self.runner.records[0]["parameters"]["bam"], str(bam.resolve()))
 
-    def test_snp_compressed_reference_and_optional_indexes_keep_adjacent_safe_aliases(self):
+    def test_snp_compressed_reference_ignores_unselected_bam_indexes(self):
         panel = self.write("SNP.tsv", "pos\tref\talt\nchr1:100\tA\tC\n")
         bam = self.write("sample $ ,=.bam", "fixture")
         self.write("sample $ ,=.bai", "index")
@@ -187,7 +187,6 @@ class InputModeTests(unittest.TestCase):
         mappings = self.runner.records[0]["mounts"].mappings
         self.assertEqual({item["container_path"] for item in mappings}, {
             "/workspace/inputs/snp-list.tsv", "/workspace/inputs/bam/sample.bam",
-            "/workspace/inputs/bam/sample.bam.bai", "/workspace/inputs/bam/sample.bam.csi",
             "/workspace/inputs/reference/genome.fa.gz",
             "/workspace/inputs/reference/genome.fa.gz.fai",
             "/workspace/inputs/reference/genome.fa.gz.gzi",

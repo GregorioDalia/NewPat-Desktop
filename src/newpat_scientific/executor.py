@@ -39,7 +39,7 @@ from newpat_scientific.locus_review import cpi_loci, filter_counts, required_reg
 from newpat_scientific.snp import observe_direct_scan
 from newpat_scientific import progress
 from newpat_scientific.progress import observed_phase as phase
-from newpat_scientific.scratch import shared_input_indexes
+from newpat_scientific.scratch import existing_alignment_index, file_identity, import_bai, shared_input_indexes
 from newpat_scientific.parallel import Cancellation as _Cancellation, cancellation_handlers
 from newpat_scientific.coordination import CALLERS, ScientificStep
 from newpat_scientific.presentation import step_presentation, finish_plan_presentation
@@ -116,6 +116,8 @@ def _preflight(document: object, run_dir: Path, script_paths: dict[str, Path]) -
                                          f"The same input file represents samples {previous_id} and {item['id']}.")
         samples[item["id"]] = path
         sources.append(path)
+        if item.get("index", {}).get("mode") == "external":
+            sources.append(require_file(Path(item["index"]["path"]), f"{item['id']} BAI"))
     scripts = {}
     for workflow in {step["workflow"] for step in plan["steps"]}:
         if workflow not in script_paths:
@@ -466,6 +468,63 @@ def execute_plan(document: object, *, run_dir: Path, script_paths: dict[str, Pat
             return _run_validated_plan(validated, root, scripts, run_process, cancellation)
 
 
+def _prepare_indexes(samples, state, cancellation):
+    """One verified choice per original BAM, before any admission or caller read."""
+    identities = {}
+    for sid, item in samples.items():
+        choice = item.get("index")
+        if not choice:
+            continue
+        bam = Path(item["path"]).resolve()
+        result = state.setdefault("alignment_indexes", {})[sid] = {"requested": choice["mode"]}
+        identities[bam] = file_identity(bam)
+        if choice["mode"] == "external":
+            index = Path(choice["path"])
+            try:
+                with phase("verify-bai", step=sid):
+                    identities[index] = import_bai(bam, index, choice["sha256"], sid, cancellation.requested)
+            except (OSError, ValidationError) as exc:
+                result["verification"] = "failed"
+                raise PlanExecutionError("alignment.unverified_bai",
+                                         f"{sid}: cannot verify the selected BAI. Choose another or generate one.") from exc
+            result.update(verification="whole-bam", effective="external", sha256=choice["sha256"])
+    return identities
+
+
+def _finish_indexes(samples, state, root, identities, cancellation):
+    """Stage successful exports inside this run. The desktop owns the final destination."""
+    import shutil
+
+    for number, (sid, item) in enumerate(samples.items()):
+        if "index" not in item:
+            continue
+        source = Path(item["path"]).resolve()
+        result = state["alignment_indexes"][sid]
+        with existing_alignment_index(source) as index:
+            if index is None:
+                raise ValidationError(f"{sid}: missing requested alignment index.")
+            result.update(format=index.suffix[1:].upper(), bytes=index.stat().st_size)
+            if item["index"]["mode"] == "external":
+                if _sha256(index) != item["index"]["sha256"]:
+                    raise ValidationError(f"{sid}: changed external index.")
+            else:
+                result["effective"] = "generated"
+                folder = root / "index-exports"
+                destination = folder / (str(number) + index.suffix)
+                try:
+                    folder.mkdir(exist_ok=True)
+                    with index.open("rb") as src, destination.open("xb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    result.update(sha256=_sha256(index), export="staged")
+                except OSError:
+                    result["export"] = "failed"
+        if cancellation.requested():
+            raise KeyboardInterrupt
+    for path, stamp in identities.items():
+        if file_identity(path) != stamp:
+            raise ValidationError(f"{path.name}: alignment input changed during execution.")
+
+
 def _run_validated_plan(validated, root, scripts, run_process, cancellation):
     plan = validated["plan"]
     samples = {sample["id"]: sample for sample in plan["samples"]}
@@ -520,6 +579,7 @@ def _run_validated_plan(validated, root, scripts, run_process, cancellation):
     try:
         if cancellation.signum is not None:
             raise KeyboardInterrupt
+        index_inputs = _prepare_indexes(samples, state, cancellation)
         from newpat_scientific.snp_parallel import execute_ready_callers, execute_independent_snp_steps
         if run_process is None and execute_ready_callers(plan, state, root, scripts, cancellation, atomic_json=_atomic_json):
             register_tables(state["steps"])
@@ -556,6 +616,7 @@ def _run_validated_plan(validated, root, scripts, run_process, cancellation):
                 # A plotter stopped by SIGTERM reports a nonzero exit too.
                 if cancellation.signum is not None:
                     raise KeyboardInterrupt
+        _finish_indexes(samples, state, root, index_inputs, cancellation)
         state.update(status="succeeded", exit_code=0)
     except KeyboardInterrupt:
         record_cancellation()
